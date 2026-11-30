@@ -670,6 +670,22 @@ over unchanged. A full disk stops Postgres too.
     `conversation_messages`, the plans before and after, the dry run and the
     run's logs: `/root/webyar-migrate-304/`. RESPOK by its migrator on push
     (27 rows).
+    Then `305_billing_plans_pricing_group.sql` (a plan's pricing-page tab,
+    `pricing_group` human | human_ai, and its «پیشنهادی» badge,
+    `is_popular`; the Human / Human + AI pricing tabs), applied by hand
+    before its merge, 2026-11-30 16:44:54 UTC, after a dry run inside
+    `BEGIN … ROLLBACK` (both columns at their defaults on the 6 plans, a
+    second run a no-op, nothing left after the rollback). The file applied
+    is sha256 `abbf0d9a…`. It writes no data beyond the two columns'
+    defaults. A schema dump and a dump of `billing_plans` taken just before,
+    the dry run and the run's logs: `/root/webyar-migrate-305/`. RESPOK by
+    its migrator on push. The same day, by hand on both databases (owner,
+    2026-11-30; dumps and logs in `/root/plans-rename-20261130/`), the
+    public plans were renamed Free «رایگان», Startup «استارتاپ» (slug
+    `pro`) and Business «تجاری» (slug `enterprise`, sort_order 3), the plan
+    Pro «حرفه‌ای» (slug `professional`, sort_order 2) was added, Bale was
+    turned off in every RESPOK plan, and WebYar's `professional` got the
+    badge.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

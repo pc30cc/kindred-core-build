@@ -110,9 +110,16 @@ describe('Super Admin plan cards: pricing-page tab and badge', () => {
   it('the star saves the badge alone, on and off', async () => {
     renderPage();
     await screen.findByText(en.admin.plans.title);
-    fireEvent.click(screen.getByRole('button', { name: en.admin.plans.popular.mark }));
+    // A toggle button keeps one name; aria-pressed alone carries on/off.
+    const basic = screen.getByRole('button', { name: `${en.admin.plans.popular.label}: Basic` });
+    const ai = screen.getByRole('button', { name: `${en.admin.plans.popular.label}: AI` });
+    expect(basic.getAttribute('aria-pressed')).toBe('false');
+    expect(ai.getAttribute('aria-pressed')).toBe('true');
+    expect(basic.getAttribute('title')).toBe(en.admin.plans.popular.mark);
+    expect(ai.getAttribute('title')).toBe(en.admin.plans.popular.unmark);
+    fireEvent.click(basic);
     await waitFor(() => expect(updatePlan).toHaveBeenCalledWith({ planId: 'plan-basic', is_popular: true }));
-    fireEvent.click(screen.getByRole('button', { name: en.admin.plans.popular.unmark }));
+    fireEvent.click(ai);
     await waitFor(() => expect(updatePlan).toHaveBeenCalledWith({ planId: 'plan-ai', is_popular: false }));
   });
 

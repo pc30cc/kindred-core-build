@@ -1900,7 +1900,7 @@ export default function AdminPlansPage() {
                             size="icon"
                             className="h-8 w-8"
                             aria-pressed={plan.is_popular === true}
-                            aria-label={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
+                            aria-label={`${t('admin.plans.popular.label')}: ${planName(plan, locale)}`}
                             title={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
                             onClick={() => handleTogglePopular(plan)}
                             disabled={updatePlan.isPending}

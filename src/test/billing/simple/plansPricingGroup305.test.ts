@@ -222,7 +222,7 @@ describe('checkPlanBody (305)', () => {
     for (const body of [{ pricing_group: 'ai' }, { pricing_group: 'HUMAN' }, { pricing_group: null }, { is_popular: 'yes' }, { is_popular: 1 }, { is_popular: null }]) {
       const checked = checkPlanBody(body, 'update', null);
       expect(checked.ok, JSON.stringify(body)).toBe(false);
-      if (!checked.ok) expect(checked.body.code).toBe('INVALID_REQUEST');
+      if (checked.ok === false) expect(checked.body.code).toBe('INVALID_REQUEST');
     }
   });
 });

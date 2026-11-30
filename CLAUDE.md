@@ -693,9 +693,13 @@ over unchanged. A full disk stops Postgres too.
     The code's per-slug fallbacks name both sets. On the sites' pricing
     pages a card is "Contact sales" only for a plan with no price, never by
     its slug (owner).
-    `306_app_review_seed_plan_business.sql` (the App Review seed reads the
-    `business` plan, else `enterprise`) is applied by hand before the merge
-    of the rename's code; record it here when it is.
+    Then `306_app_review_seed_plan_business.sql` (the App Review seed reads
+    the `business` plan, else `enterprise`; it only replaces that function
+    and writes no data), applied by hand before its merge, 2026-11-30
+    20:51:49 UTC, after a dry run inside `BEGIN … ROLLBACK` (a second run a
+    no-op, EXECUTE for `service_role` only). The file applied is sha256
+    `fedfe681…`. The function before it, a schema dump, the dry run and the
+    run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

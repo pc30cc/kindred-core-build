@@ -110,6 +110,8 @@ const en = {
         interval: 'Billing period',
         current: 'Current',
         scheduled: 'Scheduled',
+        groups: { label: 'Plan type', human: 'Human support', human_ai: 'Human + AI' },
+        popular: 'Most popular',
         perMonth: '/ month',
         perYear: '/ year',
         buyNow: '{{plan}} starts now for {{amount}}.',
@@ -6931,6 +6933,8 @@ const en = {
       console: { title: "Workspace effective entitlements", description: "Select a workspace to inspect its resolved plan, overrides and usage. Source badges identify where each value comes from; clear an override to inherit the plan or registry default.", selectHint: "Select a workspace above to view its effective entitlements.", overrideApplied: "Override applied", overrideFailed: "Override failed", overrideIdMissing: "Override ID not found; reload and try again", confirmClear: "Remove this override? The workspace will inherit from its plan or the registry default.", overrideCleared: "Override removed; inheriting from plan", clearFailed: "Failed to clear override", enterLimit: "Enter a value; use -1 for unlimited", invalidLimit: "Value must be -1 or a non-negative integer", limitApplied: "Limit override applied", limitCleared: "Limit override removed; inheriting from plan", forcedOn: "Override active — forced on", forcedOff: "Override active — forced off", overrideActive: "Override active", note: "Note", forceOffTitle: "Force this capability off for this workspace", forceOnTitle: "Force this capability on for this workspace", forceOff: "Force off", forceOn: "Force on", clearTitle: "Remove override and inherit from plan or registry", clear: "Clear", renews: "Renews", limitHintBefore: "Use", limitHintAfter: "for unlimited. Values set here override this workspace's plan; clearing restores inheritance.", effective: "Effective", setLimitTitle: "Set a workspace override for this limit", usageSnapshot: "Usage snapshot" },
       diagnostics: { title: "Entitlement diagnostics", description: "Drift between stored plan JSON and the capability registry.", registry: "Registry", plansChecked: "Plans checked", unknownKeys: "Unknown database keys", missingKeys: "Unused registry keys", invalidLimits: "Invalid limits", unknownTitle: "Unknown database keys (legacy or drift)", noUnknown: "None; all stored keys match the registry.", unusedTitle: "Registry keys not used by any plan", allUsed: "Every registry key appears in at least one plan.", invalidTitle: "Invalid limit values" },
       assign: { title: "Assign plan to workspace", description: "Assign a plan manually without payment.", button: "Assign" },
+      pricingGroup: { label: "Pricing page tab", hint: "The tab of the site's pricing page this plan is shown in. The sites show the tabs only while both tabs have a plan.", human: "Human support", human_ai: "Human + AI" },
+      popular: { label: "Most popular badge", hint: "The plan wears the Most popular badge on the pricing page and in the plan picker. Several plans may wear it.", on: "Most popular", mark: "Mark as most popular", unmark: "Remove the most popular badge", marked: "Marked as most popular", unmarked: "Most popular badge removed" },
     },
 
     voiceVideo: {

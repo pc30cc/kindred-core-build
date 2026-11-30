@@ -4036,6 +4036,9 @@ const tr: TranslationKeys = {
     },
     install: {
       embedCode: 'Gömme kodu',
+      embedWhere: 'Aşağıdaki iki koddan birini bir kez, sitenizin şablonunda (tüm sayfaların ortak altbilgisi) {{tag}} etiketinin hemen önüne yapıştırın; widget her sayfada görünür.',
+      embedWhereDomains: 'Widget yalnızca aşağıdaki izinli alan adlarında görünür.',
+      embedWhereSwitch: 'Çağrı merkezi, sayfanın üstündeki anahtarla açık olmalıdır.',
       workspaceIdInstall: 'Çalışma alanı ID ile kurulum',
       publicKeyInstall: 'Genel anahtar ile kurulum',
       publicKeyNotAvailable: 'Genel anahtar henüz yok.',

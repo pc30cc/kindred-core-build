@@ -97,6 +97,13 @@ export default function InstallPage() {
       {/* Embed code */}
       <Panel className="space-y-4">
         <SectionHeading icon={Code2} title={t('callCenter.install.embedCode')} />
+        {/* Where to put it (owner, 2026-11-28): short, three lines. The tag is
+            isolated left-to-right so it reads </body> inside Persian text. */}
+        <ol data-embed-where className="list-decimal space-y-1 ps-5 text-xs text-muted-foreground">
+          <li>{t('callCenter.install.embedWhere', { tag: '\u2066</body>\u2069' })}</li>
+          <li>{t('callCenter.install.embedWhereDomains')}</li>
+          <li>{t('callCenter.install.embedWhereSwitch')}</li>
+        </ol>
         <div>
           <div className="text-xs text-muted-foreground mb-1">{t('callCenter.install.workspaceIdInstall')}</div>
           <pre className="overflow-x-auto rounded-lg border border-border/60 bg-muted/60 p-3 text-xs">{snippetWs}</pre>

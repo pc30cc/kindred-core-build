@@ -4032,6 +4032,9 @@ const fa: TranslationKeys = {
     },
     install: {
       embedCode: 'کد جاسازی',
+      embedWhere: 'یکی از دو کد زیر را یک بار، درست قبل از {{tag}}، در قالب سایت بگذارید (فوتری که در همهٔ صفحه‌ها هست) تا ویجت در همهٔ صفحه‌ها باشد.',
+      embedWhereDomains: 'ویجت فقط روی دامنه‌های مجاز پایین همین صفحه نشان داده می‌شود.',
+      embedWhereSwitch: 'مرکز تماس باید با کلید بالای صفحه روشن باشد.',
       workspaceIdInstall: 'نصب با شناسهٔ فضای کاری',
       publicKeyInstall: 'نصب با کلید عمومی',
       publicKeyNotAvailable: 'کلید عمومی هنوز در دسترس نیست.',

@@ -4049,6 +4049,9 @@ const en = {
     },
     install: {
       embedCode: 'Embed code',
+      embedWhere: 'Paste one of the two snippets once, just before {{tag}}, in your site\'s template (the footer every page shares), so the widget is on every page.',
+      embedWhereDomains: 'The widget shows only on the allowed domains below.',
+      embedWhereSwitch: 'The call center must be switched on with the switch at the top of the page.',
       workspaceIdInstall: 'Workspace ID install',
       publicKeyInstall: 'Public key install',
       publicKeyNotAvailable: 'Public key not available yet.',

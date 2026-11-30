@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE } from '@/lib/api';
+import type { PricingGroup } from '../../shared/pricingGroup';
 
 async function plansFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -34,6 +35,10 @@ export interface PlanRow {
   locked_data_retention_days?: number | null;
   /** Monthly AI credit per currency, in the AI wallet's unit (IRR: Rial; others: minor units). */
   ai_allowance?: Record<string, number> | null;
+  /** The pricing-page tab (migration 305); missing before 305, read as 'human'. */
+  pricing_group?: PricingGroup | null;
+  /** The «پیشنهادی» / Most popular badge (migration 305); missing before 305, read as false. */
+  is_popular?: boolean | null;
 }
 
 /** A `workspace_subscriptions` row (with its plan where the endpoint joins it). */

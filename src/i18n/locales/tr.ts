@@ -112,6 +112,8 @@ const tr: TranslationKeys = {
         interval: 'Fatura dönemi',
         current: 'Mevcut',
         scheduled: 'Planlandı',
+        groups: { label: 'Plan türü', human: 'İnsan desteği', human_ai: 'İnsan + Yapay Zekâ' },
+        popular: 'En popüler',
         perMonth: '/ ay',
         perYear: '/ yıl',
         buyNow: '{{plan}} şimdi {{amount}} karşılığında başlar.',
@@ -6915,6 +6917,8 @@ const tr: TranslationKeys = {
       console: { title: "Çalışma alanı etkin yetkileri", description: "Çözümlenen planı, geçersiz kılmaları ve kullanımı incelemek için çalışma alanı seçin. Kaynak rozetleri her değerin kaynağını gösterir; geçersiz kılmayı temizlemek plan veya kayıt varsayılanını devralır.", selectHint: "Etkin yetkileri görmek için yukarıdan bir çalışma alanı seçin.", overrideApplied: "Geçersiz kılma uygulandı", overrideFailed: "Geçersiz kılma başarısız", overrideIdMissing: "Geçersiz kılma kimliği bulunamadı; yeniden yükleyin", confirmClear: "Bu geçersiz kılma kaldırılsın mı? Plan veya kayıt varsayılanı devralınacak.", overrideCleared: "Geçersiz kılma kaldırıldı; plan devralınıyor", clearFailed: "Geçersiz kılma kaldırılamadı", enterLimit: "Bir değer girin; sınırsız için -1 kullanın", invalidLimit: "Değer -1 veya negatif olmayan bir tam sayı olmalıdır", limitApplied: "Sınır geçersiz kılması uygulandı", limitCleared: "Sınır geçersiz kılması kaldırıldı", forcedOn: "Geçersiz kılma etkin — zorunlu açık", forcedOff: "Geçersiz kılma etkin — zorunlu kapalı", overrideActive: "Geçersiz kılma etkin", note: "Not", forceOffTitle: "Bu çalışma alanında özelliği zorunlu kapat", forceOnTitle: "Bu çalışma alanında özelliği zorunlu aç", forceOff: "Zorunlu kapat", forceOn: "Zorunlu aç", clearTitle: "Geçersiz kılmayı kaldır ve planı veya kaydı devral", clear: "Temizle", renews: "Yenileme", limitHintBefore: "Sınırsız için", limitHintAfter: "kullanın. Buradaki değer plan sınırını geçersiz kılar; temizlemek devralmayı geri getirir.", effective: "Etkin", setLimitTitle: "Bu sınır için çalışma alanı geçersiz kılması ayarla", usageSnapshot: "Kullanım özeti" },
       diagnostics: { title: "Yetki tanılama", description: "Kaydedilmiş plan JSON'u ile özellik kaydı arasındaki sapma.", registry: "Kayıt", plansChecked: "Kontrol edilen planlar", unknownKeys: "Bilinmeyen veritabanı anahtarları", missingKeys: "Kullanılmayan kayıt anahtarları", invalidLimits: "Geçersiz sınırlar", unknownTitle: "Bilinmeyen veritabanı anahtarları (eski veya sapma)", noUnknown: "Yok; tüm kayıtlı anahtarlar özellik kaydıyla eşleşiyor.", unusedTitle: "Hiçbir planda kullanılmayan kayıt anahtarları", allUsed: "Her kayıt anahtarı en az bir planda yer alıyor.", invalidTitle: "Geçersiz sınır değerleri" },
       assign: { title: "Çalışma alanına plan ata", description: "Ödeme olmadan elle plan atayın.", button: "Ata" },
+      pricingGroup: { label: "Fiyat sayfası sekmesi", hint: "Bu planın sitenin fiyat sayfasında gösterildiği sekme. Siteler sekmeleri yalnızca iki sekmede de plan varken gösterir.", human: "İnsan desteği", human_ai: "İnsan + Yapay Zekâ" },
+      popular: { label: "En popüler rozeti", hint: "Plan, fiyat sayfasında ve plan seçiminde En popüler rozetini taşır. Birden fazla plan taşıyabilir.", on: "En popüler", mark: "En popüler olarak işaretle", unmark: "En popüler rozetini kaldır", marked: "En popüler olarak işaretlendi", unmarked: "En popüler rozeti kaldırıldı" },
     },
 
     voiceVideo: {

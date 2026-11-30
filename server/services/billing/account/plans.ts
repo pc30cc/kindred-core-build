@@ -21,6 +21,8 @@ import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEve
 import { aiWalletRate } from './aiPacks.js';
 import { walletToMinor } from '../../../../shared/aiPacks.js';
 import { planAiAllowance } from '../../../../shared/planLimits.js';
+import { readWithColumnFallback } from '../../../lib/missingColumn.js';
+import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
 
 export type BillingInterval = 'monthly' | 'yearly';
 
@@ -44,7 +46,16 @@ export interface PlanOption {
   ai_credit_monthly: number;
   /** The same in minor units of the account currency (the billing page's rate); null without a rate. */
   ai_credit_monthly_minor: number | null;
+  /** The pricing-page tab (migration 305): 'human' (Human support) or 'human_ai' (Human + AI). */
+  pricing_group: PricingGroup;
+  /** The «پیشنهادی» / Most popular badge (migration 305). */
+  is_popular: boolean;
 }
+
+const PLAN_OPTION_COLUMNS_BEFORE_305 =
+  'id, slug, name, description, localized, is_free, is_hidden, is_active, sort_order, limits, entitlements, prices, ai_allowance';
+/** With migration 305's tab and badge; before 305 they read as 'human' and false. */
+const PLAN_OPTION_COLUMNS = `${PLAN_OPTION_COLUMNS_BEFORE_305}, pricing_group, is_popular`;
 
 const RESERVED_SLUGS = new Set(['trial']);
 
@@ -83,13 +94,19 @@ async function planAiCredits(
 
 /** The plans a workspace can choose: active, shown, and sold in its currency (Free always). */
 export async function listPlanOptions(config: ServerConfig, currency: string, workspaceId: string | null = null): Promise<PlanOption[]> {
-  const { data, error } = await getServiceClient(config)
-    .from('billing_plans')
-    .select('id, slug, name, description, localized, is_free, is_hidden, is_active, sort_order, limits, entitlements, prices, ai_allowance')
-    .eq('is_active', true)
-    .eq('is_hidden', false)
-    .order('sort_order', { ascending: true });
-  if (error) throw new Error(error.message || 'plans read failed');
+  const sb = getServiceClient(config);
+  const { data, error } = await readWithColumnFallback(
+    (columns) => sb
+      .from('billing_plans')
+      .select(columns)
+      .eq('is_active', true)
+      .eq('is_hidden', false)
+      .order('sort_order', { ascending: true }),
+    PLAN_OPTION_COLUMNS,
+    PLAN_OPTION_COLUMNS_BEFORE_305,
+    PLAN_COLUMNS_305,
+  );
+  if (error) throw new Error((error as { message?: string }).message || 'plans read failed');
   const rows = ((data ?? []) as Array<Record<string, unknown>>).filter((row) => !RESERVED_SLUGS.has(String(row.slug ?? '')));
   const [aiCredits, rate] = await Promise.all([planAiCredits(config, workspaceId, rows), aiWalletRate(config, currency)]);
   const out: PlanOption[] = [];
@@ -114,6 +131,8 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
       price_yearly_minor: yearly,
       ai_credit_monthly: aiCredits.get(String(row.id)) ?? 0,
       ai_credit_monthly_minor: walletToMinor(aiCredits.get(String(row.id)) ?? 0, rate, currency),
+      pricing_group: pricingGroupOf(row.pricing_group),
+      is_popular: row.is_popular === true,
     });
   }
   return out;

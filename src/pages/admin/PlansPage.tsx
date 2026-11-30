@@ -23,6 +23,7 @@ import {
   useRevokePlan,
 } from '@/hooks/usePlans';
 import type { PlanRow, SubscriptionRow } from '@/hooks/usePlans';
+import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../shared/pricingGroup';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
 import {
@@ -62,6 +63,7 @@ import {
   RefreshCw,
   Info,
   RotateCcw,
+  Star,
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useQuery } from '@tanstack/react-query';
@@ -178,6 +180,10 @@ interface PlanFormData {
   is_free: boolean;
   is_active: boolean;
   is_hidden: boolean;
+  /** The pricing-page tab (migration 305). */
+  pricing_group: PricingGroup;
+  /** The «پیشنهادی» / Most popular badge (migration 305). */
+  is_popular: boolean;
   sort_order: number;
   trial_days: number;
   default_currency: string;
@@ -340,6 +346,8 @@ function buildFormFromRegistry(
     is_free: plan?.is_free || false,
     is_active: plan ? plan.is_active !== false : true,
     is_hidden: plan?.is_hidden || false,
+    pricing_group: pricingGroupOf(plan?.pricing_group),
+    is_popular: plan?.is_popular === true,
     sort_order: plan?.sort_order || 0,
     trial_days: plan?.trial_days || 0,
     default_currency: plan?.default_currency || 'USD',
@@ -400,6 +408,8 @@ function formToPayload(form: PlanFormData) {
     is_free: form.is_free,
     is_active: form.is_active,
     is_hidden: form.is_hidden,
+    pricing_group: form.pricing_group,
+    is_popular: form.is_popular,
     sort_order: form.sort_order,
     trial_days: form.trial_days,
     default_currency: form.default_currency,
@@ -685,6 +695,39 @@ function PlanFormDialog({
                     value={form.trial_days}
                     onChange={(e) => setForm((f) => ({ ...f, trial_days: parseInt(e.target.value) || 0 }))}
                   />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="plan-pricing-group">{t('admin.plans.pricingGroup.label')}</Label>
+                  <Select
+                    value={form.pricing_group}
+                    onValueChange={(v) => setForm((f) => ({ ...f, pricing_group: pricingGroupOf(v) }))}
+                  >
+                    <SelectTrigger id="plan-pricing-group" data-testid="plan-pricing-group">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRICING_GROUPS.map((group) => (
+                        <SelectItem key={group} value={group}>
+                          {t(`admin.plans.pricingGroup.${group}` as TranslationKey)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[10px] text-muted-foreground">{t('admin.plans.pricingGroup.hint')}</p>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 pt-6">
+                    <Switch
+                      id="plan-is-popular"
+                      checked={form.is_popular}
+                      onCheckedChange={(v) => setForm((f) => ({ ...f, is_popular: v }))}
+                      data-testid="plan-is-popular"
+                    />
+                    <Label htmlFor="plan-is-popular">{t('admin.plans.popular.label')}</Label>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">{t('admin.plans.popular.hint')}</p>
                 </div>
               </div>
               <div className="space-y-1 sm:max-w-[50%]">
@@ -1594,6 +1637,7 @@ export default function AdminPlansPage() {
   const { data: workspaces } = useAdminWorkspaces();
   const { data: platformConfig } = usePlatformLocales();
   const deletePlan = useDeletePlan();
+  const updatePlan = useUpdatePlan();
   const assignPlan = useAssignPlan();
   const revokePlan = useRevokePlan();
 
@@ -1658,6 +1702,17 @@ export default function AdminPlansPage() {
         </CardContent>
       </Card>
     );
+  }
+
+  /** The card's star: the plan's «پیشنهادی» / Most popular badge, saved at once. */
+  async function handleTogglePopular(plan: AdminPlan) {
+    const next = plan.is_popular !== true;
+    try {
+      await updatePlan.mutateAsync({ planId: plan.id, is_popular: next });
+      toast.success(t(next ? 'admin.plans.popular.marked' : 'admin.plans.popular.unmarked'));
+    } catch (e) {
+      toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
+    }
   }
 
   async function handleDelete(planId: string) {
@@ -1811,6 +1866,20 @@ export default function AdminPlansPage() {
                                   {t('admin.plans.hidden')}
                                 </Badge>
                               )}
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] font-normal"
+                                title={t('admin.plans.pricingGroup.label')}
+                                data-testid={`plan-group-${plan.slug}`}
+                              >
+                                {t(`admin.plans.pricingGroup.${pricingGroupOf(plan.pricing_group)}` as TranslationKey)}
+                              </Badge>
+                              {plan.is_popular === true && (
+                                <Badge variant="secondary" className="text-[10px] gap-1">
+                                  <Star className="w-3 h-3 fill-current" aria-hidden />
+                                  {t('admin.plans.popular.on')}
+                                </Badge>
+                              )}
                               {legacyCount > 0 && (
                                 <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-600">
                                   {t('admin.plans.legacyCount', { count: legacyCount })}
@@ -1826,6 +1895,22 @@ export default function AdminPlansPage() {
                           <Badge variant={plan.is_active ? 'default' : 'destructive'} className="text-[10px]">
                             {plan.is_active ? t('admin.plans.active') : t('admin.plans.inactive')}
                           </Badge>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            aria-pressed={plan.is_popular === true}
+                            aria-label={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
+                            title={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
+                            onClick={() => handleTogglePopular(plan)}
+                            disabled={updatePlan.isPending}
+                            data-testid={`plan-popular-toggle-${plan.slug}`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${plan.is_popular === true ? 'fill-amber-400 text-amber-500' : 'text-muted-foreground'}`}
+                              aria-hidden
+                            />
+                          </Button>
                           <Dialog open={editPlan?.id === plan.id} onOpenChange={(v) => !v && setEditPlan(null)}>
                             <DialogTrigger asChild>
                               <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditPlan(plan)}>

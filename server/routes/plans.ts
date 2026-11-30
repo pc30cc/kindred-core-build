@@ -17,6 +17,7 @@ import {
   SELF_HOST_UNLIMITED,
 } from '../middleware/featureGating.js';
 import { isRelationMissing } from '../services/billing/entitlementParse.js';
+import { isMissingColumnError, readWithColumnFallback } from '../lib/missingColumn.js';
 import {
   CAPABILITY_REGISTRY,
   type CapabilityType,
@@ -31,6 +32,7 @@ import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
+import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
 import {
   handleWorkspaceEntitlementChanged,
   handlePlanDefinitionChanged,
@@ -96,8 +98,15 @@ plansRouter.use('/admin', async (req, res, next) => {
 });
 
 /** Public plan fields — never expose provider price ids or internal metadata. */
-const PUBLIC_PLAN_COLUMNS =
+const PUBLIC_PLAN_COLUMNS_BEFORE_305 =
   'id, name, slug, description, prices, entitlements, limits, is_free, is_active, sort_order, trial_days, default_currency, localized, ai_allowance';
+/**
+ * With migration 305's pricing-page tab and badge. A database without them
+ * yet (RESPOK's backend may start before its migrator, WebYar's are applied
+ * by hand) is read with the columns before 305, and every plan then answers
+ * 'human' and false: the sites show one list with no badge, as before.
+ */
+export const PUBLIC_PLAN_COLUMNS = `${PUBLIC_PLAN_COLUMNS_BEFORE_305}, pricing_group, is_popular`;
 
 // ═══════════════════════════════════════════════════════════
 // PUBLIC ROUTES
@@ -107,21 +116,35 @@ const PUBLIC_PLAN_COLUMNS =
 plansRouter.get('/', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { data, error } = await supabase
-    .from('billing_plans')
-    .select(PUBLIC_PLAN_COLUMNS)
-    .eq('is_active', true)
-    .eq('is_hidden', false)
-    .order('sort_order');
+  const { data, error } = await readWithColumnFallback(
+    (columns) => supabase
+      .from('billing_plans')
+      .select(columns)
+      .eq('is_active', true)
+      .eq('is_hidden', false)
+      .order('sort_order'),
+    PUBLIC_PLAN_COLUMNS,
+    PUBLIC_PLAN_COLUMNS_BEFORE_305,
+    PLAN_COLUMNS_305,
+  );
   if (error) return res.status(500).json({ error: 'Failed to load plans' });
   // Storage is `storage_mb` only (the landing pages' pricing tables read it
   // since webyarlanding#83). The monthly AI credit is the plan's ai_allowance (what the grant gives);
   // ai_credits_per_month, which 271 removed from plans, is derived from it
   // for those readers too, so no page shows a second, different number.
+  // pricing_group and is_popular (305) are on every plan, defaulted before 305.
+  type PublicRow = {
+    limits?: Record<string, unknown> | null;
+    ai_allowance?: Record<string, unknown> | null;
+    pricing_group?: unknown;
+    is_popular?: unknown;
+  };
   res.json({
-    plans: ((data || []) as Array<{ limits?: Record<string, unknown> | null; ai_allowance?: Record<string, unknown> | null }>).map((p) => ({
+    plans: ((data || []) as PublicRow[]).map((p) => ({
       ...p,
       limits: { ...p.limits, ai_credits_per_month: planAiAllowance(p) },
+      pricing_group: pricingGroupOf(p.pricing_group),
+      is_popular: p.is_popular === true,
     })),
   });
 });
@@ -407,6 +430,10 @@ const planAdminSchema = z.object({
   localized: jsonObject.optional(),
   locked_data_retention_days: retentionDaysField.optional(),
   ai_allowance: aiAllowanceField.optional(),
+  /** The pricing-page tab (migration 305). */
+  pricing_group: z.enum(PRICING_GROUPS).optional(),
+  /** The «پیشنهادی» / Most popular badge (migration 305). */
+  is_popular: z.boolean().optional(),
 });
 
 const planCreateSchema = planAdminSchema.strict();
@@ -525,7 +552,7 @@ plansRouter.post('/admin', async (req, res) => {
   const checked = checkPlanBody(req.body, 'create', edition);
   if (checked.ok === false) return res.status(400).json(checked.body);
   const body = withAllowanceMirror(checked.data, null);
-  const { name, slug, description, prices, entitlements, limits, is_free, is_active, is_hidden, sort_order, trial_days, default_currency, provider_price_ids, localized, locked_data_retention_days, ai_allowance } = body;
+  const { name, slug, description, prices, entitlements, limits, is_free, is_active, is_hidden, sort_order, trial_days, default_currency, provider_price_ids, localized, locked_data_retention_days, ai_allowance, pricing_group, is_popular } = body;
 
   // Soft validation: report registry issues but stay backward-compatible.
   const validation = validatePlanPayload({ entitlements, limits });
@@ -538,7 +565,7 @@ plansRouter.post('/admin', async (req, res) => {
   // a value the admin supplied. Legacy/unknown keys pass through untouched.
   const normalizedLimits = normalizePlanLimitsForCreate(limits);
 
-  const { data, error } = await supabase.from('billing_plans').insert({
+  const row: Record<string, unknown> = {
     name, slug, description: description || null,
     prices: prices || {}, entitlements: entitlements || {}, limits: normalizedLimits,
     is_free: is_free || false, is_active: is_active !== false,
@@ -549,7 +576,16 @@ plansRouter.post('/admin', async (req, res) => {
     localized: localized || {},
     locked_data_retention_days: locked_data_retention_days ?? null,
     ai_allowance: ai_allowance || {},
-  }).select().single();
+    pricing_group: pricing_group ?? 'human',
+    is_popular: is_popular === true,
+  };
+  let { data, error } = await supabase.from('billing_plans').insert(row).select().single();
+  // Before migration 305 a plan with the defaults is still created (the
+  // columns then read as those defaults); another tab or the badge needs 305.
+  if (error && isMissingColumnError(error, PLAN_COLUMNS_305) && row.pricing_group === 'human' && row.is_popular === false) {
+    const { pricing_group: _group, is_popular: _popular, ...before305 } = row;
+    ({ data, error } = await supabase.from('billing_plans').insert(before305).select().single());
+  }
 
   if (error) return res.status(500).json({ error: 'Request failed' });
   clearEntitlementCache();
@@ -584,7 +620,18 @@ plansRouter.put('/admin/:planId', async (req, res) => {
     }
   }
 
-  const { data, error } = await supabase.from('billing_plans').update(updates).eq('id', req.params.planId).select().single();
+  let { data, error } = await supabase.from('billing_plans').update(updates).eq('id', req.params.planId).select().single();
+  // Before migration 305 the editor's save still goes through while it keeps
+  // the defaults (every plan reads them then); another tab or the badge needs 305.
+  if (
+    error
+    && isMissingColumnError(error, PLAN_COLUMNS_305)
+    && (updates.pricing_group ?? 'human') === 'human'
+    && updates.is_popular !== true
+  ) {
+    const { pricing_group: _group, is_popular: _popular, ...before305 } = updates;
+    ({ data, error } = await supabase.from('billing_plans').update(before305).eq('id', req.params.planId).select().single());
+  }
   if (error) return res.status(500).json({ error: 'Request failed' });
   // A plan-definition edit changes the effective entitlements of every
   // workspace on that plan. Queue a DURABLE fan-out job. A queueing failure

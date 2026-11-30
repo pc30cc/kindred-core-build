@@ -188,6 +188,10 @@ export interface PlanOption {
   ai_credit_monthly?: number;
   /** The same in minor units of the account currency; null without a rate. */
   ai_credit_monthly_minor?: number | null;
+  /** The pricing-page tab (migration 305); missing from an older server: 'human'. */
+  pricing_group?: 'human' | 'human_ai';
+  /** The «پیشنهادی» / Most popular badge (migration 305). */
+  is_popular?: boolean;
 }
 
 export type QuoteKind = 'purchase' | 'upgrade' | 'schedule' | 'cancel_change' | 'current' | 'unavailable';

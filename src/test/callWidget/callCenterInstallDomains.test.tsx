@@ -155,7 +155,11 @@ describe('the allowed domains of the call widget', () => {
     // Nor the line under the embed code naming the asset and API hosts.
     expect(screen.queryByText(/اسکریپت ویجت از/)).toBeNull();
     expect('embedCodeHint' in I).toBe(false);
-    // What stays: the embed code and the domains.
+    // What stays: the embed code, with where to put it, and the domains.
+    const where = document.querySelector('[data-embed-where]');
+    expect(where?.querySelectorAll('li').length).toBe(3);
+    expect(where?.textContent).toContain('\u2066</body>\u2069');
+    expect(where?.textContent).toContain(I.embedWhereDomains);
     expect(screen.getByText(I.embedCode)).toBeTruthy();
     expect(screen.getByText(I.allowedDomains)).toBeTruthy();
   });

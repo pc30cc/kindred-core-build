@@ -2114,7 +2114,7 @@ const fa: TranslationKeys = {
     welcomeMessage: 'پیام خوش‌آمدگویی',
     position: 'موقعیت',
     primaryColor: 'رنگ اصلی',
-    installInstructions: 'این کد را قبل از تگ بسته </head> به وبسایت خود اضافه کنید.',
+    installInstructions: 'این کد را قبل از تگ بسته ‎</head>‎ به وبسایت خود اضافه کنید.',
   },
   memberBan: {
     banAction: 'مسدودسازی در ورک‌اسپیس',
@@ -2711,20 +2711,20 @@ const fa: TranslationKeys = {
       sdk: 'SDK نیتیو به‌زودی منتشر می‌شود.',
     },
     html: {
-      step1: 'فایل یا قالب HTML شامل تگ </body> پایانی را باز کنید.',
-      step2: 'اسنیپت را بلافاصله قبل از </body> قرار دهید. ذخیره و دیپلوی کنید.',
+      step1: 'فایل یا قالب HTML شامل تگ ‎</body>‎ پایانی را باز کنید.',
+      step2: 'اسنیپت را بلافاصله قبل از ‎</body>‎ قرار دهید. ذخیره و دیپلوی کنید.',
       step3: 'سایت را رفرش کنید — چت‌باکس در گوشه پایین ظاهر می‌شود.',
     },
     wordpress: {
       step1: 'در پنل وردپرس به Appearance → Theme File Editor بروید (یا از افزونه header/footer استفاده کنید).',
       step2: 'فایل footer.php قالب فعال را باز کنید.',
-      step3: 'اسنیپت را قبل از </body> پیست کنید و Update File را بزنید.',
+      step3: 'اسنیپت را قبل از ‎</body>‎ پیست کنید و Update File را بزنید.',
       step4: 'هر صفحه‌ای از سایت را باز کنید تا بارگذاری چت‌باکس را تأیید کنید.',
     },
     shopify: {
       step1: 'در پنل Shopify به Online Store → Themes → ⋯ → Edit code بروید.',
       step2: 'فایل Layout / theme.liquid را باز کنید.',
-      step3: 'اسنیپت را درست قبل از {% endif %}{% endif %}</body> قرار دهید.',
+      step3: 'اسنیپت را درست قبل از ‎{% endif %}{% endif %}</body>‎ قرار دهید.',
       step4: 'Save را بزنید و فروشگاه را رفرش کنید.',
     },
     prestashop: {
@@ -2745,7 +2745,7 @@ const fa: TranslationKeys = {
     },
     whmcs: {
       step1: 'در نصب WHMCS فایل templates/active-template/footer.tpl را باز کنید.',
-      step2: 'اسنیپت را قبل از </body> قرار دهید و فایل را ذخیره کنید.',
+      step2: 'اسنیپت را قبل از ‎</body>‎ قرار دهید و فایل را ذخیره کنید.',
       step3: 'کش قالب WHMCS را پاک کرده و Client Area را رفرش کنید.',
     },
   },
@@ -6052,7 +6052,7 @@ const fa: TranslationKeys = {
       updates: {
         title: 'به‌روزرسانی',
         caption: 'اپلیکیشن دسکتاپ نسخه‌های جدید را از کجا دریافت کند و کدام نسخه‌ها هنوز پشتیبانی می‌شوند.',
-        feedHelp: 'جایی که اپلیکیشن ویندوز به‌روزرسانی‌ها را از آن می‌خواند: یک مخزن انتشار GitHub ‏(https://github.com/<owner>/<repo> یا آدرس …/releases/latest/download آن) یا هر پوشهٔ HTTPS که فایل‌های انتشار را ارائه دهد (latest.yml برای اپ فعلی، releases.win.json برای اپ نیتیو). اپلیکیشن به‌روزرسانی‌ها را از همین منبع بررسی می‌کند.',
+        feedHelp: 'جایی که اپلیکیشن ویندوز به‌روزرسانی‌ها را از آن می‌خواند: یک مخزن انتشار GitHub ‏(‎https://github.com/<owner>/<repo>‎ یا آدرس …/releases/latest/download آن) یا هر پوشهٔ HTTPS که فایل‌های انتشار را ارائه دهد (latest.yml برای اپ فعلی، releases.win.json برای اپ نیتیو). اپلیکیشن به‌روزرسانی‌ها را از همین منبع بررسی می‌کند.',
         feedUrl: 'آدرس منبع به‌روزرسانی',
         feedUrlHint: 'فقط HTTPS. برای بازگشت به منبع پیش‌فرض، خالی بگذارید.',
         channel: 'کانال به‌روزرسانی',
@@ -12467,7 +12467,7 @@ const fa: TranslationKeys = {
         },
         pubsubTopic: {
           label: 'GMAIL_PUBSUB_TOPIC',
-          hint: 'یک تاپیک Cloud Pub/Sub (مثلاً projects/<project>/topics/gmail-inbox-push) که به gmail-api-push@system.gserviceaccount.com دسترسی Publish داده شده — این یک سرویس‌اکانت ثابت متعلق به خود گوگل است، نه چیزی که شما بسازید.',
+          hint: 'یک تاپیک Cloud Pub/Sub (مثلاً ‎projects/<project>/topics/gmail-inbox-push‎) که به gmail-api-push@system.gserviceaccount.com دسترسی Publish داده شده — این یک سرویس‌اکانت ثابت متعلق به خود گوگل است، نه چیزی که شما بسازید.',
         },
         pubsubPushAudience: {
           label: 'GMAIL_PUBSUB_PUSH_AUDIENCE',
@@ -13142,8 +13142,8 @@ const fa: TranslationKeys = {
         },
         missing_title: {
           title: 'عنوان صفحه موجود نیست',
-          description: 'این صفحات قابل ایندکس، برچسب <title> ندارند که یکی از قوی‌ترین سیگنال‌های رتبه‌بندی درون‌صفحه‌ای است.',
-          recommendation: 'به هر صفحه یک <title> منحصربه‌فرد و توصیفی اضافه کنید.',
+          description: 'این صفحات قابل ایندکس، برچسب ‎<title>‎ ندارند که یکی از قوی‌ترین سیگنال‌های رتبه‌بندی درون‌صفحه‌ای است.',
+          recommendation: 'به هر صفحه یک ‎<title>‎ منحصربه‌فرد و توصیفی اضافه کنید.',
         },
         title_length: {
           title: 'طول عنوان خارج از بازه توصیه‌شده',
@@ -13232,8 +13232,8 @@ const fa: TranslationKeys = {
         },
         missing_lang: {
           title: 'ویژگی lang در HTML موجود نیست',
-          description: 'این صفحات فاقد ویژگی lang روی عنصر <html> هستند که به موتورهای جستجو و فناوری‌های کمکی در تشخیص زبان کمک می‌کند.',
-          recommendation: 'یک ویژگی lang (مثلاً lang="fa") به تگ <html> اضافه کنید.',
+          description: 'این صفحات فاقد ویژگی lang روی عنصر ‎<html>‎ هستند که به موتورهای جستجو و فناوری‌های کمکی در تشخیص زبان کمک می‌کند.',
+          recommendation: 'یک ویژگی lang (مثلاً lang="fa") به تگ ‎<html>‎ اضافه کنید.',
         },
         missing_open_graph: {
           title: 'برچسب‌های Open Graph موجود نیست',

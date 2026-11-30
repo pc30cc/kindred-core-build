@@ -29,7 +29,7 @@ import {
 } from '../services/billing/capabilityRegistry.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
+import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
@@ -116,24 +116,30 @@ export const PUBLIC_PLAN_COLUMNS = `${PUBLIC_PLAN_COLUMNS_BEFORE_305}, pricing_g
 plansRouter.get('/', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { data, error } = await readWithColumnFallback(
-    (columns) => supabase
-      .from('billing_plans')
-      .select(columns)
-      .eq('is_active', true)
-      .eq('is_hidden', false)
-      .order('sort_order'),
-    PUBLIC_PLAN_COLUMNS,
-    PUBLIC_PLAN_COLUMNS_BEFORE_305,
-    PLAN_COLUMNS_305,
-  );
+  const [{ data, error }, edition] = await Promise.all([
+    readWithColumnFallback(
+      (columns) => supabase
+        .from('billing_plans')
+        .select(columns)
+        .eq('is_active', true)
+        .eq('is_hidden', false)
+        .order('sort_order'),
+      PUBLIC_PLAN_COLUMNS,
+      PUBLIC_PLAN_COLUMNS_BEFORE_305,
+      PLAN_COLUMNS_305,
+    ),
+    getPlatformEditionOrNull(serverConfigOf(req)).catch(() => null),
+  ]);
   if (error) return res.status(500).json({ error: 'Failed to load plans' });
   // Storage is `storage_mb` only (the landing pages' pricing tables read it
   // since webyarlanding#83). The monthly AI credit is the plan's ai_allowance (what the grant gives);
   // ai_credits_per_month, which 271 removed from plans, is derived from it
   // for those readers too, so no page shows a second, different number.
   // pricing_group and is_popular (305) are on every plan, defaulted before 305.
+  // A channel this edition does not offer (Bale outside Iran) is never
+  // advertised, even if a plan row still has it on (unknown edition: as stored).
   type PublicRow = {
+    entitlements?: Record<string, unknown> | null;
     limits?: Record<string, unknown> | null;
     ai_allowance?: Record<string, unknown> | null;
     pricing_group?: unknown;
@@ -142,6 +148,7 @@ plansRouter.get('/', async (req, res) => {
   res.json({
     plans: ((data || []) as PublicRow[]).map((p) => ({
       ...p,
+      entitlements: entitlementsForEdition(p.entitlements, edition),
       limits: { ...p.limits, ai_credits_per_month: planAiAllowance(p) },
       pricing_group: pricingGroupOf(p.pricing_group),
       is_popular: p.is_popular === true,

@@ -23,6 +23,8 @@ import { walletToMinor } from '../../../../shared/aiPacks.js';
 import { planAiAllowance } from '../../../../shared/planLimits.js';
 import { readWithColumnFallback } from '../../../lib/missingColumn.js';
 import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
+import { entitlementsForEdition } from '../../../../shared/edition.js';
+import { getPlatformEditionOrNull } from '../../platformRegion.js';
 
 export type BillingInterval = 'monthly' | 'yearly';
 
@@ -92,20 +94,27 @@ async function planAiCredits(
   return out;
 }
 
-/** The plans a workspace can choose: active, shown, and sold in its currency (Free always). */
+/**
+ * The plans a workspace can choose: active, shown, and sold in its currency (Free always).
+ * A channel the edition does not offer (Bale outside Iran) is left out of
+ * each plan's entitlements; an unknown edition leaves them as stored.
+ */
 export async function listPlanOptions(config: ServerConfig, currency: string, workspaceId: string | null = null): Promise<PlanOption[]> {
   const sb = getServiceClient(config);
-  const { data, error } = await readWithColumnFallback(
-    (columns) => sb
-      .from('billing_plans')
-      .select(columns)
-      .eq('is_active', true)
-      .eq('is_hidden', false)
-      .order('sort_order', { ascending: true }),
-    PLAN_OPTION_COLUMNS,
-    PLAN_OPTION_COLUMNS_BEFORE_305,
-    PLAN_COLUMNS_305,
-  );
+  const [{ data, error }, edition] = await Promise.all([
+    readWithColumnFallback(
+      (columns) => sb
+        .from('billing_plans')
+        .select(columns)
+        .eq('is_active', true)
+        .eq('is_hidden', false)
+        .order('sort_order', { ascending: true }),
+      PLAN_OPTION_COLUMNS,
+      PLAN_OPTION_COLUMNS_BEFORE_305,
+      PLAN_COLUMNS_305,
+    ),
+    getPlatformEditionOrNull(config).catch(() => null),
+  ]);
   if (error) throw new Error((error as { message?: string }).message || 'plans read failed');
   const rows = ((data ?? []) as Array<Record<string, unknown>>).filter((row) => !RESERVED_SLUGS.has(String(row.slug ?? '')));
   const [aiCredits, rate] = await Promise.all([planAiCredits(config, workspaceId, rows), aiWalletRate(config, currency)]);
@@ -126,7 +135,7 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
       is_free: isFree,
       sort_order: Number(row.sort_order ?? 0),
       limits: (row.limits as Record<string, unknown>) ?? {},
-      entitlements: (row.entitlements as Record<string, unknown>) ?? {},
+      entitlements: entitlementsForEdition((row.entitlements as Record<string, unknown> | null) ?? {}, edition),
       price_monthly_minor: monthly,
       price_yearly_minor: yearly,
       ai_credit_monthly: aiCredits.get(String(row.id)) ?? 0,

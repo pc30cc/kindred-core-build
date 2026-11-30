@@ -23,6 +23,7 @@ import { serviceClientFor } from '../lib/serviceClient.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { editionErrorResponse, getBillingRegion, getPlatformEdition, isProviderAllowedInEdition } from '../services/billing/edition.js';
+import { entitlementsForEdition } from '../../shared/edition.js';
 import {
   LOOKUP_WEBHOOK_PROVIDERS,
   findAccountPaymentByProviderPayment,
@@ -89,8 +90,11 @@ billingRouter.get('/plans', async (req, res) => {
     if (locale === 'tr') return 'TRY';
     return plan.default_currency || 'USD';
   };
+  // A channel this edition does not offer (Bale outside Iran) is never
+  // advertised, as on GET /api/plans (shared/edition.ts).
   const plans = ((data || []) as PlanListRow[]).map((plan) => ({
     ...plan,
+    entitlements: entitlementsForEdition(plan.entitlements as Record<string, unknown> | null | undefined, edition),
     displayPrice: plan.prices?.[displayCurrencyOf(plan)],
     displayCurrency: displayCurrencyOf(plan),
   }));

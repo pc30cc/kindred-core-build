@@ -255,6 +255,26 @@ export function isChannelAllowedInEdition(id: unknown, edition: Edition): boolea
   return EDITION_PROFILE[edition].allowsIranianProviders || !isIranianChannel(id);
 }
 
+/**
+ * A plan's entitlements without the channels this edition does not offer
+ * (Bale outside the Iranian edition), so a plan list never advertises one:
+ * GET /api/plans (the public sites) and the customer plan picker
+ * (listPlanOptions) both pass their plans through it. An unknown edition
+ * (null) strips nothing, as the capability catalogue lists everything then.
+ * Returns the same object when nothing is stripped.
+ */
+export function entitlementsForEdition<T extends Record<string, unknown> | null | undefined>(
+  entitlements: T,
+  edition: Edition | null,
+): T {
+  if (!edition || !entitlements || typeof entitlements !== 'object' || Array.isArray(entitlements)) return entitlements;
+  const keys = Object.keys(entitlements);
+  if (keys.every((key) => isChannelAllowedInEdition(key, edition))) return entitlements;
+  return Object.fromEntries(
+    Object.entries(entitlements).filter(([key]) => isChannelAllowedInEdition(key, edition)),
+  ) as T;
+}
+
 /** The default time zone of each edition: Tehran in Iran, UTC elsewhere (or the browser's on the client). */
 export function editionDefaultTimeZone(edition: Edition): 'Asia/Tehran' | 'UTC' {
   return edition === 'iran' ? 'Asia/Tehran' : 'UTC';

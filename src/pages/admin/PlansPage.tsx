@@ -70,7 +70,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAdminAccount, useSimpleBillingSettings } from '@/lib/adminSimpleBillingApi';
 import { AI_PACK_CURRENCIES } from '../../../shared/aiPacks';
 import { PLAN_RETENTION_DAYS } from '../../../shared/simpleBillingAdmin';
-import type { Edition } from '../../../shared/edition';
+import { isChannelAllowedInEdition, type Edition } from '../../../shared/edition';
 import BillingSettingsPanel from '@/components/admin/BillingSettingsPanel';
 import AiPacksPanel from '@/components/admin/AiPacksPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -566,7 +566,11 @@ function PlanFormDialog({
     setForm((f) => ({ ...f, localized: { ...f.localized, [locale]: { ...f.localized[locale], [field]: value } } }));
   }
 
-  const hasLegacy = Object.keys(form.legacyEntitlements).length + Object.keys(form.legacyLimits).length > 0;
+  // A stored channel this edition does not offer (Bale outside Iran) stays
+  // in the saved payload (formToPayload) but is never named in the editor.
+  const shownLegacyEntitlements = Object.entries(form.legacyEntitlements)
+    .filter(([k]) => isChannelAllowedInEdition(k, edition.edition));
+  const hasLegacy = shownLegacyEntitlements.length + Object.keys(form.legacyLimits).length > 0;
   const retentionInvalid = Number.isNaN(retentionDaysValue(form.locked_data_retention_days) as number);
   const aiAllowanceText = (cur: string) => form.ai_allowance[cur] ?? planPriceInputValue(form.storedAiAllowance[cur], cur);
   const vatCurrencies = shownCurrencies.filter((cur) => billingSettings?.vat_currencies?.includes(cur));
@@ -975,13 +979,13 @@ function PlanFormDialog({
                 <AlertTriangle className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
                 <div className="text-xs text-muted-foreground">{t('admin.plans.form.legacyHint')}</div>
               </div>
-              {Object.keys(form.legacyEntitlements).length > 0 && (
+              {shownLegacyEntitlements.length > 0 && (
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">
                     {t('admin.plans.form.legacyEntitlements')}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(form.legacyEntitlements).map(([k, v]) => (
+                    {shownLegacyEntitlements.map(([k, v]) => (
                       <Badge key={k} variant="outline" className="text-[11px] font-mono">
                         {k} = {String(v)}
                       </Badge>
@@ -1643,7 +1647,14 @@ export default function AdminPlansPage() {
 
   // Registry-driven capability catalog
   const { capabilities, loading: catLoading, error: catError } = useCapabilityCatalog();
-  const caps = capabilities || [];
+  // A channel this edition does not offer (Bale outside Iran) is neither
+  // shown nor offered in the plan editor, the plan cards or the workspace
+  // console, even when the server could not tell its edition and listed
+  // everything. A plan that still has it keeps it as a legacy key.
+  const caps = useMemo(
+    () => (capabilities || []).filter((c) => c.type !== 'channel' || isChannelAllowedInEdition(c.key, edition.edition)),
+    [capabilities, edition.edition],
+  );
 
   const locales = platformConfig?.locales || ['en'];
 

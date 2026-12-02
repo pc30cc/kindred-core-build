@@ -31,7 +31,7 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
-import { planAiAllowance } from '../../shared/planLimits.js';
+import { aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
 import {
   handleWorkspaceEntitlementChanged,
@@ -49,6 +49,7 @@ import { renewalDueNotice } from '../services/billing/account/renewalNotice.js';
 import { afterAdminAssignment } from '../services/billing/account/plans.js';
 import type { PlanDefinitionLike } from '../services/billing/entitlementFanout.js';
 import { lockSummary } from '../services/billing/locks/state.js';
+import { aiWalletRate } from '../services/billing/account/aiPacks.js';
 
 
 export const plansRouter = Router();
@@ -117,7 +118,7 @@ export const PUBLIC_PLAN_COLUMNS = `${PUBLIC_PLAN_COLUMNS_BEFORE_305}, pricing_g
 plansRouter.get('/', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const [{ data, error }, edition, trialDays] = await Promise.all([
+  const [{ data, error }, edition, trialDays, usdRate] = await Promise.all([
     readWithColumnFallback(
       (columns) => supabase
         .from('billing_plans')
@@ -133,6 +134,9 @@ plansRouter.get('/', async (req, res) => {
     // The trial a NEW signup gets (the pricing pages' free-trial banner):
     // never fails the plans list.
     signupTrialDays(serverConfigOf(req)).catch(() => null),
+    // The rate the AI wallet charges with (IRR per US dollar), once per
+    // request, for each plan's ai_credit.usd: never fails the plans list.
+    aiWalletRate(serverConfigOf(req), 'USD').catch(() => null),
   ]);
   if (error) return res.status(500).json({ error: 'Failed to load plans' });
   // Storage is `storage_mb` only (the landing pages' pricing tables read it
@@ -140,6 +144,10 @@ plansRouter.get('/', async (req, res) => {
   // ai_credits_per_month, which 271 removed from plans, is derived from it
   // for those readers too, so no page shows a second, different number.
   // pricing_group and is_popular (305) are on every plan, defaulted before 305.
+  // ai_credit (owner, 2026-12-02: the Human + AI cards' "Monthly AI credit"
+  // row) is that same allowance as { irr, usd, conversations }, or null for
+  // a plan with none (shared/planLimits.ts aiCreditOf); usd is null when the
+  // AI wallet's USD rate cannot be read.
   // A channel this edition does not offer (Bale outside Iran) is never
   // advertised, even if a plan row still has it on (unknown edition: as stored).
   type PublicRow = {
@@ -154,6 +162,7 @@ plansRouter.get('/', async (req, res) => {
       ...p,
       entitlements: entitlementsForEdition(p.entitlements, edition),
       limits: { ...p.limits, ai_credits_per_month: planAiAllowance(p) },
+      ai_credit: aiCreditOf(planAiAllowance(p), usdRate),
       pricing_group: pricingGroupOf(p.pricing_group),
       is_popular: p.is_popular === true,
     })),

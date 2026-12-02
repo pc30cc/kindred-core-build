@@ -43,6 +43,24 @@ export function bytesToMb(bytes: number): number {
   return bytes / BYTES_PER_MB;
 }
 
+/** The suffix of a Human + AI plan's slug (startup-ai, pro-ai, business-ai; owner, 2026-12-02). */
+export const AI_PLAN_SLUG_SUFFIX = '-ai';
+
+/**
+ * The slug a per-slug fallback table is read under: lower-cased, and a Human
+ * + AI plan's slug (`<base>-ai`) as its base plan's, so startup-ai, pro-ai
+ * and business-ai get exactly what startup, pro and business get when they
+ * do not set a key. Only the fallback lookup uses it; a plan's own values
+ * always win. '' for a missing slug.
+ */
+export function planFallbackSlug(slug: string | null | undefined): string {
+  const s = typeof slug === 'string' ? slug.trim().toLowerCase() : '';
+  if (s.length > AI_PLAN_SLUG_SUFFIX.length && s.endsWith(AI_PLAN_SLUG_SUFFIX)) {
+    return s.slice(0, -AI_PLAN_SLUG_SUFFIX.length);
+  }
+  return s;
+}
+
 /** The AI wallet's unit: monthly AI credit and every lot count in it. */
 export const AI_WALLET_UNIT = 'IRR';
 

@@ -205,3 +205,55 @@ describe('per-plan fallbacks after the plan slugs rename', () => {
     expect(planEmbeddingBudgetFallback('unknown')).toBe(200);
   });
 });
+
+/**
+ * The Human + AI plans (owner, 2026-12-02: startup-ai, pro-ai, business-ai)
+ * read every per-slug fallback table under their base plan's slug
+ * (planFallbackSlug), so they get exactly what startup, pro and business get.
+ */
+describe('per-plan fallbacks of the Human + AI plans', () => {
+  const PAIRS = [['startup-ai', 'startup'], ['pro-ai', 'pro'], ['business-ai', 'business']] as const;
+
+  it.each(PAIRS)('SEO crawl tuning: %s as %s', async (aiSlug, base) => {
+    planInfo = info(base, {});
+    const expected = (await seo.resolveSeoLimits(CONFIG, 'ws')).limits;
+    planInfo = info(aiSlug, {});
+    const out = await seo.resolveSeoLimits(CONFIG, 'ws');
+    expect(out.limits).toEqual(expected);
+    expect(out.planSlug).toBe(aiSlug);
+  });
+
+  it.each(PAIRS)('AI KB Builder legacy keys: %s as %s', async (aiSlug, base) => {
+    planInfo = info(base, {});
+    const expected = (await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits;
+    planInfo = info(aiSlug, {});
+    const out = await aiKb.resolveAiKbLimits(CONFIG, 'ws');
+    expect(out.limits).toEqual(expected);
+    expect(out.planSlug).toBe(aiSlug);
+  });
+
+  it.each(PAIRS)('knowledge embedding budget: %s as %s', async (aiSlug, base) => {
+    const { planEmbeddingBudgetFallback } = await import('../../../server/services/ai-agent/knowledgeIndex/sync.js');
+    expect(planEmbeddingBudgetFallback(aiSlug)).toBe(planEmbeddingBudgetFallback(base));
+    expect(planEmbeddingBudgetFallback(aiSlug.toUpperCase())).toBe(planEmbeddingBudgetFallback(base));
+  });
+
+  it('pins the values the -ai plans now get (not the defaults)', async () => {
+    const { planEmbeddingBudgetFallback } = await import('../../../server/services/ai-agent/knowledgeIndex/sync.js');
+    expect(planEmbeddingBudgetFallback('startup-ai')).toBe(500);
+    expect(planEmbeddingBudgetFallback('pro-ai')).toBe(500);
+    expect(planEmbeddingBudgetFallback('business-ai')).toBe(10000);
+    planInfo = info('business-ai', {});
+    expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(3600);
+    expect((await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits.maxArticles).toBe(300);
+    planInfo = info('pro-ai', {});
+    expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(1800);
+    expect((await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits.maxArticles).toBe(30);
+  });
+
+  it('a value the -ai plan sets still wins over its base plan\'s fallback', async () => {
+    planInfo = info('business-ai', { seo_max_duration_seconds: 42, ai_kb_max_articles: 5 });
+    expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(42);
+    expect((await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits.maxArticles).toBe(5);
+  });
+});

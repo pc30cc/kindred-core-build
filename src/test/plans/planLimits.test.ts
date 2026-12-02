@@ -4,7 +4,7 @@
  * as billing_plan_ai_allowance reads a plan.
  */
 import { describe, expect, it } from 'vitest';
-import { mbToGb, planAiAllowance, storageLimitMb } from '../../../shared/planLimits';
+import { mbToGb, planAiAllowance, planFallbackSlug, storageLimitMb } from '../../../shared/planLimits';
 import { formatBytesAsMb, formatMb } from '@/lib/storageUnits';
 
 describe('storage in MB', () => {
@@ -46,5 +46,29 @@ describe('the monthly AI credit of a plan', () => {
     expect(planAiAllowance({ ai_allowance: { USD: 5 }, limits: { ai_credits_per_month: 7000 } })).toBe(7000);
     expect(planAiAllowance({ limits: { ai_credits_per_month: -1 } })).toBe(0);
     expect(planAiAllowance(null)).toBe(0);
+  });
+});
+
+describe('planFallbackSlug', () => {
+  it('reads a Human + AI plan as its base plan', () => {
+    expect(planFallbackSlug('startup-ai')).toBe('startup');
+    expect(planFallbackSlug('pro-ai')).toBe('pro');
+    expect(planFallbackSlug('business-ai')).toBe('business');
+    expect(planFallbackSlug('Business-AI')).toBe('business');
+  });
+
+  it('lower-cases every other slug and leaves it as it is', () => {
+    for (const slug of ['free', 'startup', 'pro', 'business', 'enterprise', 'trial', 'app-review']) {
+      expect(planFallbackSlug(slug)).toBe(slug);
+    }
+    expect(planFallbackSlug('Pro')).toBe('pro');
+    expect(planFallbackSlug(' pro ')).toBe('pro');
+    // Only a trailing "-ai" is stripped, and never down to nothing.
+    expect(planFallbackSlug('ai-starter')).toBe('ai-starter');
+    expect(planFallbackSlug('pro-air')).toBe('pro-air');
+    expect(planFallbackSlug('-ai')).toBe('-ai');
+    expect(planFallbackSlug('')).toBe('');
+    expect(planFallbackSlug(null)).toBe('');
+    expect(planFallbackSlug(undefined)).toBe('');
   });
 });

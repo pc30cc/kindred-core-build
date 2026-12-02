@@ -44,6 +44,7 @@ import {
   unlimitedEntitlements,
 } from '../services/billing/effectiveEntitlements.js';
 import { isUsageSupported, resolveUsage } from '../services/billing/usageResolvers.js';
+import { signupTrialDays } from '../services/billing/signupPlan.js';
 import { renewalDueNotice } from '../services/billing/account/renewalNotice.js';
 import { afterAdminAssignment } from '../services/billing/account/plans.js';
 import type { PlanDefinitionLike } from '../services/billing/entitlementFanout.js';
@@ -116,7 +117,7 @@ export const PUBLIC_PLAN_COLUMNS = `${PUBLIC_PLAN_COLUMNS_BEFORE_305}, pricing_g
 plansRouter.get('/', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const [{ data, error }, edition] = await Promise.all([
+  const [{ data, error }, edition, trialDays] = await Promise.all([
     readWithColumnFallback(
       (columns) => supabase
         .from('billing_plans')
@@ -129,6 +130,9 @@ plansRouter.get('/', async (req, res) => {
       PLAN_COLUMNS_305,
     ),
     getPlatformEditionOrNull(serverConfigOf(req)).catch(() => null),
+    // The trial a NEW signup gets (the pricing pages' free-trial banner):
+    // never fails the plans list.
+    signupTrialDays(serverConfigOf(req)).catch(() => null),
   ]);
   if (error) return res.status(500).json({ error: 'Failed to load plans' });
   // Storage is `storage_mb` only (the landing pages' pricing tables read it
@@ -153,6 +157,7 @@ plansRouter.get('/', async (req, res) => {
       pricing_group: pricingGroupOf(p.pricing_group),
       is_popular: p.is_popular === true,
     })),
+    signup_trial_days: trialDays,
   });
 });
 

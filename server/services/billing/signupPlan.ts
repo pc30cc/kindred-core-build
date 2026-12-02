@@ -13,7 +13,7 @@
  * Express-only; no edge functions.
  */
 import type { ServerConfig } from '../../config.js';
-import { getServiceClient } from '../../supabase.js';
+import { getServiceClient, type ServiceClient } from '../../supabase.js';
 import { handleWorkspaceEntitlementChanged } from './entitlementChange.js';
 
 export type SignupPlanMode = 'free' | 'trial';
@@ -58,6 +58,49 @@ export async function getSignupPlanPolicy(config: ServerConfig): Promise<SignupP
 }
 
 /**
+ * The plan a trial signup starts on: the active, non-free plan with slug
+ * `trial` (any visibility). Null when there is none or the read fails.
+ */
+async function readSignupTrialPlan(
+  sb: ServiceClient,
+): Promise<{ id: string; trial_days: number | null } | null> {
+  const { data } = await sb
+    .from('billing_plans')
+    .select('id, trial_days')
+    .eq('slug', 'trial')
+    .eq('is_active', true)
+    .eq('is_free', false)
+    .maybeSingle();
+  return (data as { id: string; trial_days: number | null } | null) || null;
+}
+
+/** A trial length taken from the plan's own card: a finite number above 0, else null. */
+function validTrialDays(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const days = Number(value);
+  return Number.isFinite(days) && days > 0 ? days : null;
+}
+
+/**
+ * How many days a NEW signup gets on the trial, exactly as
+ * applySignupPlanToWorkspace gives it: the policy is 'trial' and the trial
+ * plan has a valid trial_days. Null otherwise, and on any error (the public
+ * plans list, GET /api/plans, shows it to the pricing pages as
+ * `signup_trial_days`).
+ */
+export async function signupTrialDays(config: ServerConfig): Promise<number | null> {
+  try {
+    const policy = await getSignupPlanPolicy(config);
+    if (policy.mode !== 'trial') return null;
+    const plan = await readSignupTrialPlan(getServiceClient(config));
+    return plan ? validTrialDays(plan.trial_days) : null;
+  } catch (err) {
+    console.warn('[signup-plan] trial days unavailable:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/**
  * Gives a freshly provisioned workspace its starting subscription.
  * No-op when the policy is 'free', when the workspace already has a
  * subscription, or when no suitable paid plan exists.
@@ -78,19 +121,12 @@ export async function applySignupPlanToWorkspace(
     .maybeSingle();
   if (existing) return;
 
-  const { data } = await sb
-    .from('billing_plans')
-    .select('id, trial_days')
-    .eq('slug', 'trial')
-    .eq('is_active', true)
-    .eq('is_free', false)
-    .maybeSingle();
-  const plan = (data as { id: string; trial_days: number | null } | null) || null;
+  const plan = await readSignupTrialPlan(sb);
   if (!plan) return;
 
   // Trial length always comes from the plan's own card (Plans page).
-  const days = Number(plan.trial_days);
-  if (!Number.isFinite(days) || days <= 0) {
+  const days = validTrialDays(plan.trial_days);
+  if (days === null) {
     console.error('[signup-plan] Trial plan has no valid trial_days value');
     return;
   }

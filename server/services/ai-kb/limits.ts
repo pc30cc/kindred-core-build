@@ -30,12 +30,22 @@ export interface AiKbLimits {
 /** Registry limits: override ?? plan ?? registry default. */
 export const AI_KB_BUILDER_PLAN_KEYS = ['ai_kb_max_pages', 'ai_kb_max_depth', 'ai_kb_jobs_per_month'] as const;
 
-/** Legacy keys the registry does not define, per plan slug. */
+const PRO_LEGACY = { ai_kb_max_articles: 30, ai_kb_max_chars: 100_000, ai_kb_monthly_credits: 200 };
+const ENTERPRISE_LEGACY = { ai_kb_max_articles: 300, ai_kb_max_chars: 1_000_000, ai_kb_monthly_credits: 5000 };
+
+/**
+ * Legacy keys the registry does not define, per plan slug. After the public
+ * plans' rename (owner, 2026-11-30: 'pro' → 'startup', 'professional' → 'pro',
+ * 'enterprise' → 'business') Startup keeps the row it had as 'pro', Pro gets
+ * the same (never below Startup; on a self-host chain, seed 239, 'pro' is
+ * still the Startup tier), and Business keeps the row it had as 'enterprise'.
+ */
 const LEGACY_FALLBACKS = {
   free: { ai_kb_max_articles: 3, ai_kb_max_chars: 10_000, ai_kb_monthly_credits: 10 },
-  pro: { ai_kb_max_articles: 30, ai_kb_max_chars: 100_000, ai_kb_monthly_credits: 200 },
-  business: { ai_kb_max_articles: 150, ai_kb_max_chars: 500_000, ai_kb_monthly_credits: 1000 },
-  enterprise: { ai_kb_max_articles: 300, ai_kb_max_chars: 1_000_000, ai_kb_monthly_credits: 5000 },
+  startup: PRO_LEGACY,
+  pro: PRO_LEGACY,
+  business: ENTERPRISE_LEGACY,
+  enterprise: ENTERPRISE_LEGACY,
 };
 
 export async function resolveAiKbLimits(

@@ -685,7 +685,21 @@ over unchanged. A full disk stops Postgres too.
     `pro`) and Business «تجاری» (slug `enterprise`, sort_order 3), the plan
     Pro «حرفه‌ای» (slug `professional`, sort_order 2) was added, Bale was
     turned off in every RESPOK plan, and WebYar's `professional` got the
-    badge.
+    badge. Later that day (owner, 2026-11-30), by hand on both databases,
+    the slugs were renamed: `pro` → `startup` (Startup), `professional` →
+    `pro` (Pro), `enterprise` → `business` (Business); `free`, `trial` and
+    `app-review` unchanged. The public lineup is now free, startup, pro,
+    business; a self-host chain (seed 239) still has free, pro, enterprise.
+    The code's per-slug fallbacks name both sets. On the sites' pricing
+    pages a card is "Contact sales" only for a plan with no price, never by
+    its slug (owner).
+    Then `306_app_review_seed_plan_business.sql` (the App Review seed reads
+    the `business` plan, else `enterprise`; it only replaces that function
+    and writes no data), applied by hand before its merge, 2026-11-30
+    20:51:49 UTC, after a dry run inside `BEGIN … ROLLBACK` (a second run a
+    no-op, EXECUTE for `service_role` only). The file applied is sha256
+    `fedfe681…`. The function before it, a schema dump, the dry run and the
+    run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

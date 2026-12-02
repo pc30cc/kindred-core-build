@@ -40,7 +40,7 @@ const names305 = (row: Row) => 'pricing_group' in row || 'is_popular' in row;
 
 function planClient() {
   return {
-    from() {
+    from(table: string) {
       let columns = '';
       let filterId: unknown;
       let mode: 'select' | 'insert' | 'update' = 'select';
@@ -49,7 +49,10 @@ function planClient() {
         select: (cols?: string) => {
           if (mode === 'select') {
             columns = cols ?? '*';
-            h.selects.push(columns);
+            // Only the plan list's reads: GET /api/plans also reads the signup
+            // trial (platform_settings, then the trial plan), which these tests
+            // do not count (plansSignupTrialDays.test.ts covers it).
+            if (table === 'billing_plans' && columns !== 'id, trial_days') h.selects.push(columns);
           }
           return b;
         },

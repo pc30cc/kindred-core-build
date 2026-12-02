@@ -1376,6 +1376,13 @@ plan guessed from its position.
   anything else is 400 `INVALID_REQUEST`); a new plan defaults to `human`
   and `false`. Before 305 a save that keeps those defaults still goes
   through; another tab or the badge needs 305.
+- **`signup_trial_days`** (owner, 2026-12-02; top level, next to `plans`):
+  the days a new signup gets on the trial, read as
+  `applySignupPlanToWorkspace` gives it (`signupTrialDays()` in
+  `server/services/billing/signupPlan.ts`: the signup policy is `trial` and
+  the active, non-free plan `trial` has `trial_days` > 0), else `null`, also
+  on any read error (the plans are still returned); the sites show their
+  free-trial banner only for a number above 0, never a hard-coded length.
 - **Super Admin → Plans.** Each plan card shows its tab as a chip and a star
   that turns the badge on or off at once (a `PUT` of `is_popular` alone);
   the plan editor's General section has «تب صفحهٔ قیمت» (the tab) and the

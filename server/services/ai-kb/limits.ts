@@ -39,6 +39,8 @@ const ENTERPRISE_LEGACY = { ai_kb_max_articles: 300, ai_kb_max_chars: 1_000_000,
  * 'enterprise' → 'business') Startup keeps the row it had as 'pro', Pro gets
  * the same (never below Startup; on a self-host chain, seed 239, 'pro' is
  * still the Startup tier), and Business keeps the row it had as 'enterprise'.
+ * startup-ai, pro-ai and business-ai read their base plan's row
+ * (planFallbackSlug, through unregisteredLimits).
  */
 const LEGACY_FALLBACKS = {
   free: { ai_kb_max_articles: 3, ai_kb_max_chars: 10_000, ai_kb_monthly_credits: 10 },

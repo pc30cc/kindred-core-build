@@ -17,6 +17,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getWorkspacePlanInfo, type WorkspacePlanInfo } from '../../middleware/featureGating.js';
 import { resolveEffectiveLimit } from './effectiveEntitlements.js';
+import { planFallbackSlug } from '../../../shared/planLimits.js';
 
 export type PlanLimitSource = Pick<WorkspacePlanInfo, 'plan' | 'limits' | 'planLimits' | 'limitOverrides'>;
 
@@ -58,13 +59,15 @@ function finiteNumber(value: unknown): number | null {
 /**
  * Limits the registry does not define: the plan's value (workspace override
  * applied) or the service's own fallback for the plan's slug (Free's for an
- * unknown slug or an unreadable plan).
+ * unknown slug or an unreadable plan). The table is read under
+ * planFallbackSlug: lower-cased, and a Human + AI plan (startup-ai, pro-ai,
+ * business-ai) under its base plan's slug.
  */
 export function unregisteredLimits<K extends string>(
   info: PlanLimitSource | null | undefined,
   fallbacks: Readonly<Record<string, Readonly<Record<K, number>>>> & { free: Readonly<Record<K, number>> },
 ): Record<K, number> {
-  const fallback = fallbacks[servicePlanIdentity(info).planSlug] || fallbacks.free;
+  const fallback = fallbacks[planFallbackSlug(servicePlanIdentity(info).planSlug)] || fallbacks.free;
   const values: Record<string, unknown> = info?.limits || {};
   const out = {} as Record<K, number>;
   for (const key of Object.keys(fallback) as K[]) out[key] = finiteNumber(values[key]) ?? fallback[key];

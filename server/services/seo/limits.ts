@@ -65,6 +65,8 @@ const PRO_TUNING: SeoCrawlTuning = {
  * 'enterprise' → 'business') Startup keeps the tuning it had as 'pro', Pro
  * gets the same (never below Startup; on a self-host chain, seed 239, 'pro'
  * is still the Startup tier), and Business keeps Business's.
+ * startup-ai, pro-ai and business-ai read their base plan's row
+ * (planFallbackSlug, through unregisteredLimits).
  */
 const TUNING_FALLBACKS = {
   free: {

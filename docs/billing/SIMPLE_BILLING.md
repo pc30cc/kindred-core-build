@@ -1383,6 +1383,15 @@ plan guessed from its position.
   the active, non-free plan `trial` has `trial_days` > 0), else `null`, also
   on any read error (the plans are still returned); the sites show their
   free-trial banner only for a number above 0, never a hard-coded length.
+- **`ai_credit`** (owner, 2026-12-02; on every plan): `null` when the plan's
+  monthly AI credit (`planAiAllowance`) is 0, else `{ irr, usd,
+  conversations }` (`aiCreditOf` in `shared/planLimits.ts`): `usd` at the AI
+  wallet's rate (`aiWalletRate(config, 'USD')`, read once per request; 2
+  decimals; `null` when the rate cannot be read or the amount rounds to $0,
+  never failing the list), `conversations` = `irr / AI_CONVERSATION_COST_IRR`
+  (5000 Rial, measured 2026-12-02) rounded to 10 / 50 / 100, at least 10. The
+  sites show it as the Human + AI cards' «اعتبار هوش مصنوعی ماهانه» /
+  "Monthly AI credit" row; the legacy `limits.ai_credits_per_month` stays.
 - **Super Admin → Plans.** Each plan card shows its tab as a chip and a star
   that turns the badge on or off at once (a `PUT` of `is_popular` alone);
   the plan editor's General section has «تب صفحهٔ قیمت» (the tab) and the

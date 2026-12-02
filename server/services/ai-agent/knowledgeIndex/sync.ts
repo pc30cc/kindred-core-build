@@ -17,6 +17,7 @@ import { isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings
 import { getOrCreateSettings } from '../settings.js';
 import { isKbArticleLocked, resolveKbLock } from '../../knowledge-base/locks.js';
 import { readRows, readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
+import { planFallbackSlug } from '../../../../shared/planLimits.js';
 
 /**
  * Embedding budget per plan slug, for a plan that does not set
@@ -37,9 +38,13 @@ const PLAN_BUDGETS: Record<string, number> = {
 };
 const DEFAULT_BUDGET = 200;
 
-/** The embedding budget for a plan slug whose plan does not set the key. */
+/**
+ * The embedding budget for a plan slug whose plan does not set the key. A
+ * Human + AI plan (startup-ai, pro-ai, business-ai) reads its base plan's row
+ * (planFallbackSlug).
+ */
 export function planEmbeddingBudgetFallback(slug: string): number {
-  return PLAN_BUDGETS[slug.toLowerCase()] ?? DEFAULT_BUDGET;
+  return PLAN_BUDGETS[planFallbackSlug(slug)] ?? DEFAULT_BUDGET;
 }
 
 function errorMessage(err: unknown): string {

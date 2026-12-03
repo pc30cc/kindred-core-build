@@ -163,7 +163,10 @@ describe('Super Admin plan editor in Persian', () => {
     expect(limits).not.toMatch(/\b(per_month|per_day)\b/);
 
     const pricing = await showSection(dialog, sections.pricing);
-    for (const code of ['USD', 'EUR', 'TRY', 'IRR']) expect(pricing).toContain(`${persianName('currency', code)} (${code})`);
+    for (const code of ['USD', 'EUR', 'TRY']) expect(pricing).toContain(`${persianName('currency', code)} (${code})`);
+    // The Iranian price card and the monthly AI credit read Toman, never Rial (owner, 2026-12-03).
+    expect(pricing).toContain('ماهانه (تومان)');
+    expect(pricing).not.toMatch(/ریال|IRR/);
     expect(pricing).toContain(fa.admin.simpleBilling.plans.aiAllowance);
 
     const translations = await showSection(dialog, sections.translations);

@@ -122,7 +122,7 @@ export function zarinpalSettingsProblem(config: BillingProviderConfig | null | u
     return 'ZarinPal: Merchant ID must be the 36-character UUID from the ZarinPal panel (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).';
   }
   const currency = config ? zarinpalCurrency(config) : 'IRR';
-  if (currency !== 'IRR' && currency !== 'IRT') return 'ZarinPal: currency must be IRR (Rial) or IRT (Toman).';
+  if (currency !== 'IRR' && currency !== 'IRT') return 'ZarinPal: currency must be IRR or IRT (the unit the ZarinPal API takes).';
   return null;
 }
 

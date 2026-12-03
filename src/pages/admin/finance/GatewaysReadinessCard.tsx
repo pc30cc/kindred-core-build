@@ -18,6 +18,7 @@ import { useGatewayReadiness, type GatewayListingReason, type GatewayReadiness }
 import { gatewayLabel } from '@/pages/app/billing/account/accountUi';
 import { ErrorState } from '@/pages/app/billing/shared';
 import { sbLabel } from './financeUi';
+import { currencyCodeLabel } from '@/lib/money';
 
 /** Where each reason is fixed: the gateways table below, or the provider's settings. */
 function fixHref(reason: GatewayListingReason | 'card_auto_renew', provider: string): string | null {
@@ -112,7 +113,7 @@ export default function GatewaysReadinessCard({ refreshKey }: { refreshKey?: str
               <TableHeader>
                 <TableRow>
                   <TableHead>{sbLabel(t, 'gateways.gateway')}</TableHead>
-                  {data.currencies.map((c) => <TableHead key={c}>{c}</TableHead>)}
+                  {data.currencies.map((c) => <TableHead key={c}>{currencyCodeLabel(c, locale)}</TableHead>)}
                 </TableRow>
               </TableHeader>
               <TableBody>

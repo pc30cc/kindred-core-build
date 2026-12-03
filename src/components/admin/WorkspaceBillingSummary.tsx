@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useAdminAccount } from '@/lib/adminSimpleBillingApi';
 import { useEdition } from '@/hooks/useEdition';
+import { isRialCurrency } from '../../../shared/edition';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 /** A date in the admin's language (Jalali in Persian). */
@@ -93,7 +94,10 @@ export default function WorkspaceBillingSummary({ workspaceId }: { workspaceId: 
               <span dir="ltr" data-testid="workspace-billing-balance">
                 {edition.formatAmount(account.balance_minor, account.currency)}
               </span>{' '}
-              <Badge variant="outline" className="ms-1 text-[10px] font-mono">{account.currency}</Badge>
+              {/* A Rial balance already reads «… تومان» in the Iranian edition: no IRR code beside it. */}
+              {!(edition.isIran && isRialCurrency(account.currency)) && (
+                <Badge variant="outline" className="ms-1 text-[10px] font-mono">{account.currency}</Badge>
+              )}
             </Row>
             <Row label={t('admin.simpleBilling.accounts.col.plan')}>
               {adminPlanName(account.plan.name, account.plan.localized, locale)}

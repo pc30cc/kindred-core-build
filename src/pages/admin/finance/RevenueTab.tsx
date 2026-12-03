@@ -29,6 +29,7 @@ import {
   type RevenueSums,
 } from '@/lib/adminSimpleBillingApi';
 import { ErrorState, money } from '@/pages/app/billing/shared';
+import { currencyCodeLabel } from '@/lib/money';
 import {
   displayUnits, downloadCsv, fileDate, kindLabel, kpiRows, monthLabel, revenueCsvRows, sbLabel, shortMonthLabel, type Translate,
 } from './financeUi';
@@ -394,14 +395,14 @@ function YtdRow({ ytd, currency }: { ytd: YtdState; currency: string }) {
 }
 
 function CurrencySection({ report, ytd, currency }: { report: RevenueReport; ytd: YtdState; currency: string }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { lastMonth } = kpiRows(report, currency);
   const empty = (report.totals[currency]?.payments ?? 0) === 0 && (report.totals[currency]?.refunds ?? 0) === 0;
   return (
     <Card data-testid={`revenue-section-${currency}`}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-lg">
-          {t('admin.simpleBilling.revenue.section', { currency })}
+          {t('admin.simpleBilling.revenue.section', { currency: currencyCodeLabel(currency, locale) })}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">

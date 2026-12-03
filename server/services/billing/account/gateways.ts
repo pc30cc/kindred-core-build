@@ -130,7 +130,7 @@ const GATEWAY_NOTES: Record<string, string> = {
   idpay: 'IDPay did not answer from the production server (Canada) within 15 s in the October 2026 probe, and the service has been reported shut down. Press Test in Providers first: checkout fails after 20 s while IDPay does not answer.',
   idpay_test: 'IDPay did not answer from the production server (Canada) within 15 s in the October 2026 probe. Checkout fails after 20 s while it does not answer.',
   sep_shaparak: 'SEP (Saman) did not answer from the production server (Canada) within 15 s in the October 2026 probe: SEP answers only registered server IPs, in practice inside Iran. Press Test in Providers first: checkout fails after 20 s while SEP does not answer.',
-  payping: 'PayPing charges whole Toman: a total that is not a multiple of 10 Rial is refused at checkout.',
+  payping: 'PayPing charges whole Toman: a total with a fraction of a Toman is refused at checkout.',
   lemon_squeezy: 'Lemon Squeezy is confirmed only by its webhook; account payments need a server-side lookup, so it is not offered for them.',
   iyzico: 'iyzico has no server-side payment lookup in this platform yet, so it is not offered for account payments.',
   paytr: 'PayTR has no server-side payment lookup in this platform yet, so it is not offered for account payments.',

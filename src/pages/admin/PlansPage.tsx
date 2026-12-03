@@ -88,6 +88,8 @@ import {
   planPriceInputValue,
   planPriceUnitLabel,
 } from '@/lib/planPrice';
+import { tomanLabel } from '@/lib/money';
+import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
 import { useEdition } from '@/hooks/useEdition';
 
 // ─── Constants ───
@@ -154,8 +156,13 @@ function planName(plan: { name?: string | null; localized?: Record<string, { nam
 const capName = (cap: CapabilityDefinition, locale: string) => capabilityLabel(cap.key, locale, cap.label);
 const capText = (cap: CapabilityDefinition, locale: string) => capabilityDescription(cap.key, locale, cap.description);
 
-/** A currency's name in the admin's language with its code, e.g. «دلار آمریکا (USD)». */
-function currencyName(code: string, locale: string): string {
+/**
+ * A currency's name in the admin's language with its code, e.g. «دلار آمریکا (USD)».
+ * IRR prices are typed and read in Toman, so IRR is named `iranName` (the
+ * caller's «ایران (تومان)», admin.simpleBilling.vatFor.IRR), never Rial.
+ */
+function currencyName(code: string, locale: string, iranName: string): string {
+  if (code.toUpperCase() === 'IRR') return iranName;
   try {
     const name = new Intl.DisplayNames([locale], { type: 'currency' }).of(code);
     return name && name !== code ? `${name} (${code})` : code;
@@ -219,14 +226,14 @@ interface PlanFormData {
  */
 const LOCK_LIMIT_KEYS = ['max_agents', 'max_contacts', 'max_kb_articles', 'data_retention_days'] as const;
 
-/**
- * The limit older readers still take the monthly AI credit from. Where the
+/*
+ * AI_ALLOWANCE_LIMIT_KEY (src/lib/aiCreditLimit.ts) is the limit older
+ * readers still take the monthly AI credit from. Where the
  * form edits `ai_allowance.IRR` under Pricing (Iran), the limits editor hides
  * it (one value is never edited in two places) and the payload mirrors it;
  * elsewhere the limit stays in the limits editor and `ai_allowance.IRR`
  * follows it.
  */
-const AI_ALLOWANCE_LIMIT_KEY = 'included_ai_allowance_irr';
 
 /**
  * The `ai_allowance` currencies the monthly grant reads
@@ -810,17 +817,30 @@ function PlanFormDialog({
                       <div key={cap.key} className="space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Label className="text-xs">{capName(cap, locale)}</Label>
-                          {cap.unit && (
+                          {isTomanLimit(cap.key, edition.isIran) ? (
+                            <Badge variant="outline" className="text-[9px] font-normal">
+                              {tomanLabel(locale)}
+                            </Badge>
+                          ) : cap.unit && (
                             <Badge variant="outline" className="text-[9px] font-normal">
                               {capabilityUnitLabel(cap.unit, locale)}
                             </Badge>
                           )}
                         </div>
-                        <Input
-                          type="number"
-                          value={form.limits[cap.key] ?? 0}
-                          onChange={(e) => setLimit(cap.key, parseInt(e.target.value) || 0)}
-                        />
+                        {isTomanLimit(cap.key, edition.isIran) ? (
+                          <TomanLimitInput
+                            limitKey={cap.key}
+                            label={`${capName(cap, locale)} (${tomanLabel(locale)})`}
+                            value={form.limits[cap.key] ?? 0}
+                            onChange={(rial) => setLimit(cap.key, rial)}
+                          />
+                        ) : (
+                          <Input
+                            type="number"
+                            value={form.limits[cap.key] ?? 0}
+                            onChange={(e) => setLimit(cap.key, parseInt(e.target.value) || 0)}
+                          />
+                        )}
                         {capText(cap, locale) && <p className="text-[10px] text-muted-foreground">{capText(cap, locale)}</p>}
                       </div>
                     ))}
@@ -845,7 +865,7 @@ function PlanFormDialog({
                   return (
                     <Card key={cur} className="bg-muted/20 border-border">
                       <CardContent className="pt-3 pb-3 space-y-2">
-                        <p className="text-xs font-bold text-foreground">{currencyName(cur, locale)}</p>
+                        <p className="text-xs font-bold text-foreground">{currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR'))}</p>
                         <div className="grid grid-cols-2 gap-2">
                           {PRICE_INTERVALS.map((iv) => {
                             const id = `plan-price-${cur}-${iv}`;
@@ -896,7 +916,7 @@ function PlanFormDialog({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs" data-testid="plan-vat-line">
                   {vatCurrencies.map((cur) => (
                     <span key={cur} className="text-muted-foreground">
-                      <span className="font-medium text-foreground">{currencyName(cur, locale)}:</span>{' '}
+                      <span className="font-medium text-foreground">{currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR'))}:</span>{' '}
                       {vatPercent(cur) === null
                         ? t('admin.simpleBilling.plans.vatNone')
                         : t('admin.simpleBilling.plans.vatFromSettings', { percent: vatPercent(cur)!.toLocaleString(locale) })}
@@ -923,7 +943,8 @@ function PlanFormDialog({
                     return (
                       <div key={cur} className="space-y-1">
                         <Label htmlFor={id} className="text-[11px]">
-                          {currencyName(cur, locale)} ({unit})
+                          {/* «ایران (تومان)» already names its unit. */}
+                          {cur === 'IRR' ? currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR')) : `${currencyName(cur, locale, '')} (${unit})`}
                         </Label>
                         <Input
                           id={id}
@@ -1048,9 +1069,54 @@ function PlanFormDialog({
   );
 }
 
+/**
+ * The monthly AI credit limit in the plan form (Iranian edition): stored Rial,
+ * typed Toman (÷10 shown, ×10 saved, so 15 Rial reads 1.5), -1 unlimited. The
+ * text typed stays as typed (no re-derivation on each keystroke); what is not
+ * an amount, a negative other than -1, or finer than a whole Rial is marked
+ * invalid and leaves the stored value as it was. An empty field is 0.
+ */
+function TomanLimitInput({
+  limitKey,
+  label,
+  value,
+  onChange,
+}: {
+  limitKey: string;
+  label: string;
+  value: number;
+  onChange: (rial: number) => void;
+}) {
+  const parse = (text: string) => (text.trim() === '' ? 0 : limitOverrideValue(limitKey, text, true));
+  const [draft, setDraft] = useState(() => limitFieldText(limitKey, value, true));
+  // A value set from outside (another plan opened, a reset) replaces the draft.
+  useEffect(() => {
+    setDraft((d) => (parse(d) === value ? d : limitFieldText(limitKey, value, true)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, limitKey]);
+  const invalid = parse(draft) === null;
+  return (
+    <Input
+      type="text"
+      inputMode="decimal"
+      dir="ltr"
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      value={draft}
+      onChange={(e) => {
+        const text = e.target.value;
+        setDraft(text);
+        const rial = parse(text);
+        if (rial !== null) onChange(rial);
+      }}
+    />
+  );
+}
+
 // ─── Effective Console & Overrides ───
 function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition[] }) {
   const { t, locale } = useTranslation();
+  const { isIran } = useEdition();
   const { data: workspaces } = useAdminWorkspaces();
   const [workspaceId, setWorkspaceId] = useState<string>('');
   const { data, loading, error, reload } = useWorkspaceEffectiveEntitlements(workspaceId || null);
@@ -1148,8 +1214,8 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
       toast.error(t('admin.plans.console.enterLimit'));
       return;
     }
-    const n = Number(trimmed);
-    if (!Number.isFinite(n) || !Number.isInteger(n) || n < -1) {
+    const n = limitOverrideValue(key, trimmed, isIran);
+    if (n === null) {
       toast.error(t('admin.plans.console.invalidLimit'));
       return;
     }
@@ -1393,12 +1459,15 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                 {limitCaps.map((cap) => {
                   const eff = data.limits?.[cap.key];
                   const val = eff?.value;
+                  const tomanLimit = isTomanLimit(cap.key, isIran);
                   const display =
                     val === -1
                       ? t('admin.plans.unlimited')
                       : val == null
                         ? '—'
-                        : Number(val).toLocaleString(locale);
+                        : limitValueText(cap.key, Number(val), locale, isIran);
+                  /** The override field shows (and takes) the AI credit in Toman. */
+                  const fieldText = (v: number) => limitFieldText(cap.key, v, isIran);
                   const isOverride = eff?.source === 'override';
                   const ov = limitOvIds[cap.key];
                   const draft = limitDrafts[cap.key] ?? '';
@@ -1431,8 +1500,8 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                         </div>
                         <div className="text-[10px] text-muted-foreground mt-0.5">
                           {t('admin.plans.console.effective')}:{' '}
-                          <span className="font-mono text-foreground">{display}</span>
-                          {cap.unit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
+                          <span className="font-mono text-foreground" data-testid={`console-limit-${cap.key}`}>{display}</span>
+                          {cap.unit && !tomanLimit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
                         </div>
                         {eff?.note && (
                           <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -1443,11 +1512,14 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                       {canOverride && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <Input
-                            type="number"
-                            step={1}
-                            min={-1}
+                            type={tomanLimit ? 'text' : 'number'}
+                            inputMode={tomanLimit ? 'decimal' : undefined}
+                            dir={tomanLimit ? 'ltr' : undefined}
+                            step={tomanLimit ? undefined : 1}
+                            min={tomanLimit ? undefined : -1}
+                            aria-label={tomanLimit ? `${capName(cap, locale)} (${tomanLabel(locale)})` : undefined}
                             className="h-7 w-24 text-xs font-mono"
-                            placeholder={ov ? String(ov.value) : typeof val === 'number' ? String(val) : ''}
+                            placeholder={ov ? fieldText(ov.value) : typeof val === 'number' ? fieldText(val) : ''}
                             value={draft}
                             onChange={(e) => setLimitDrafts((d) => ({ ...d, [cap.key]: e.target.value }))}
                             onKeyDown={(e) => {
@@ -1976,8 +2048,9 @@ export default function AdminPlansPage() {
                             if (!p?.monthly && !p?.yearly) return null;
                             return (
                               <div key={cur} className="bg-muted/40 rounded-lg px-3 py-1.5 text-sm">
-                                <span className="font-bold text-foreground">{cur}</span>
-                                <span className="text-muted-foreground ms-1.5">
+                                {/* An IRR price already reads «… تومان»: no Rial code before it. */}
+                                {cur !== 'IRR' && <span className="font-bold text-foreground me-1.5">{cur}</span>}
+                                <span className="text-muted-foreground">
                                   {formatPlanPrice(p.monthly, cur, locale)}/{t('admin.plans.monthShort')}
                                 </span>
                                 {p.yearly > 0 && (
@@ -2026,8 +2099,8 @@ export default function AdminPlansPage() {
                           if (val === undefined) return null;
                           return (
                             <Badge key={cap.key} variant="secondary" className="text-[11px] font-normal">
-                              {capName(cap, locale)}: {val === -1 ? '∞' : val?.toLocaleString(locale)}
-                              {cap.unit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
+                              {capName(cap, locale)}: {val == null ? '—' : limitValueText(cap.key, Number(val), locale, edition.isIran)}
+                              {cap.unit && !isTomanLimit(cap.key, edition.isIran) ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
                             </Badge>
                           );
                         })}

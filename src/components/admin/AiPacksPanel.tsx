@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { API_BASE } from '@/lib/apiBase';
+import { currencyCodeLabel, formatToman } from '@/lib/money';
 import { parsePlanPriceInput, planPriceFromDisplay, planPriceInputValue, planPriceUnitLabel } from '@/lib/planPrice';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -185,7 +186,7 @@ export default function AiPacksPanel() {
   };
 
   const problemText = (found: Problem): string => {
-    const currency = found.field.split('.')[0];
+    const currency = currencyCodeLabel(found.field.split('.')[0], locale, view?.edition);
     if (found.reason === 'duplicate') return t(k('errors.duplicate'), { currency });
     if (found.reason === 'too_many') return t(k('errors.tooMany'), { max: AI_PACK_LIMITS.maxPerCurrency });
     if (found.reason === 'currency') return t(k('errors.currency'), { currency });
@@ -307,9 +308,14 @@ export default function AiPacksPanel() {
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                       {bonus > 0 && <span data-testid="ai-pack-bonus">{t(k('bonus'), { percent: numberText(bonus) })}</span>}
                       {rate === null ? (
-                        <span className="text-amber-700 dark:text-amber-400" data-testid="ai-pack-no-rate">{t(k('noRate'), { currency })}</span>
+                        <span className="text-amber-700 dark:text-amber-400" data-testid="ai-pack-no-rate">{t(k('noRate'), { currency: currencyCodeLabel(currency, locale, view.edition) })}</span>
                       ) : wallet !== null ? (
-                        <span data-testid="ai-pack-wallet">{t(k('walletEquivalent'), { wallet: numberText(wallet) })}</span>
+                        <span data-testid="ai-pack-wallet">
+                          {/* The AI wallet is Rial: the Iranian edition reads it as Toman. */}
+                          {view.edition === 'iran'
+                            ? t(k('walletEquivalentToman'), { amount: formatToman(wallet, intlTag(locale), { maximumFractionDigits: 1 }) })
+                            : t(k('walletEquivalent'), { wallet: numberText(wallet) })}
+                        </span>
                       ) : null}
                     </div>
 

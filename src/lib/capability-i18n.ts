@@ -483,7 +483,7 @@ const FA: Record<string, CapabilityText> = {
   },
   included_ai_allowance_irr: {
     label: 'سهمیه‌ی ماهانه‌ی هوش مصنوعی',
-    description: 'سهمیه‌ی ریالی هوش مصنوعی که در ابتدای هر دوره‌ی صورتحساب یک بار به فضای کاری داده می‌شود و در پایان همان دوره منقضی می‌شود؛ باقی‌مانده به دوره‌ی بعد منتقل نمی‌شود و به اعتبار خریداری‌شده تبدیل نمی‌شود. مصرف آن هزینه‌ای است که از استفاده‌ی واقعی از سرویس‌دهنده‌ها محاسبه می‌شود. محدودیت فقط در حالت «اعمال» صورتحساب هوش مصنوعی اجرا می‌شود؛ در حالت «فقط اندازه‌گیری» مصرف ثبت می‌شود اما مانع نمی‌شود. مقدار ۰ یعنی بدون سهمیه.',
+    description: 'سهمیه‌ی پولی هوش مصنوعی که در ابتدای هر دوره‌ی صورتحساب یک بار به فضای کاری داده می‌شود و در پایان همان دوره منقضی می‌شود؛ باقی‌مانده به دوره‌ی بعد منتقل نمی‌شود و به اعتبار خریداری‌شده تبدیل نمی‌شود. مصرف آن هزینه‌ای است که از استفاده‌ی واقعی از سرویس‌دهنده‌ها محاسبه می‌شود. محدودیت فقط در حالت «اعمال» صورتحساب هوش مصنوعی اجرا می‌شود؛ در حالت «فقط اندازه‌گیری» مصرف ثبت می‌شود اما مانع نمی‌شود. مقدار ۰ یعنی بدون سهمیه.',
   },
   seo_max_pages_per_crawl: {
     label: 'سئو — حداکثر صفحه در هر ممیزی',
@@ -940,7 +940,7 @@ const TR: Record<string, CapabilityText> = {
   },
   included_ai_allowance_irr: {
     label: 'Aylık Yapay Zekâ Payı',
-    description: 'Her fatura döneminin başında çalışma alanına bir kez verilen ve dönem sonunda sona eren parasal (IRR) yapay zekâ payı; kullanılmayan kısım devretmez ve satın alınmış krediye dönüşmez. Tüketim, sağlayıcıların gerçek kullanımından hesaplanan müşteri ücretidir. Sınır yalnızca yapay zekâ faturalandırması "uygulama" modundayken işler; "yalnızca ölçüm" modunda kullanım ölçülür ama engellenmez. 0 = pay yok.',
+    description: 'Her fatura döneminin başında çalışma alanına bir kez verilen ve dönem sonunda sona eren parasal yapay zekâ payı; kullanılmayan kısım devretmez ve satın alınmış krediye dönüşmez. Tüketim, sağlayıcıların gerçek kullanımından hesaplanan müşteri ücretidir. Sınır yalnızca yapay zekâ faturalandırması "uygulama" modundayken işler; "yalnızca ölçüm" modunda kullanım ölçülür ama engellenmez. 0 = pay yok.',
   },
   seo_max_pages_per_crawl: {
     label: 'SEO — Denetim Başına Maks. Sayfa',

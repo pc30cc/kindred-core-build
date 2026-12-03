@@ -88,7 +88,8 @@ describe('Super Admin AI credit packs', () => {
     expect(credit.value).toBe('220000');
     expect((row('IRR.0').getByLabelText('ID') as HTMLInputElement).readOnly).toBe(true);
     expect(row('IRR.0').getByTestId('ai-pack-bonus').textContent).toBe('+10% bonus');
-    expect(row('IRR.0').getByTestId('ai-pack-wallet').textContent).toBe('≈ 2,200,000 AI wallet units');
+    // The AI wallet holds Rial (2,200,000): the Iranian edition reads it as Toman.
+    expect(row('IRR.0').getByTestId('ai-pack-wallet').textContent).toBe('≈ 220,000 Toman in the AI wallet');
 
     // Persian digits and separators are read as typed.
     fireEvent.change(price, { target: { value: '۳۰۰٬۰۰۰' } });
@@ -161,7 +162,7 @@ describe('Super Admin AI credit packs', () => {
     fireEvent.change(added.getByLabelText(/^Price/), { target: { value: '1000' } });
     fireEvent.change(added.getByLabelText(/^AI credit/), { target: { value: '1000' } });
     fireEvent.click(screen.getByRole('button', { name: p.save }));
-    expect(screen.getByRole('alert').textContent).toBe('Two packs in IRR have the same ID.');
+    expect(screen.getByRole('alert').textContent).toBe('Two packs in Toman have the same ID.');
     expect(added.getByLabelText('ID').getAttribute('aria-invalid')).toBe('true');
 
     fireEvent.change(added.getByLabelText('ID'), { target: { value: 'b' } });
@@ -201,7 +202,8 @@ describe('Super Admin AI credit packs', () => {
   it('speaks Persian with Toman units', async () => {
     await renderPanel(IRAN, 'fa');
     expect(screen.getByText(fa.admin.billingSettings.aiPacks.title)).toBeInTheDocument();
-    expect(row('IRR.0').getByTestId('ai-pack-wallet').textContent).toBe('≈ ۲٬۲۰۰٬۰۰۰ واحد کیف پول هوش مصنوعی');
+    expect(row('IRR.0').getByTestId('ai-pack-wallet').textContent).toBe('≈ ۲۲۰٬۰۰۰ تومان در کیف پول هوش مصنوعی');
+    expect(screen.getByTestId('ai-packs-panel').textContent).not.toMatch(/ریال|IRR/);
     expect(row('IRR.0').getByLabelText(/^قیمت/).closest('div')?.textContent).toContain('تومان');
   });
 });

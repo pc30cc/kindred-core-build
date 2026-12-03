@@ -33,6 +33,22 @@ export function tomanLabel(locale?: string): string {
   return 'Toman';
 }
 
+/**
+ * A currency code as a label beside amounts: in the Iranian edition a Rial
+ * code (IRR, IRT, TOMAN) reads Toman, because every Rial amount is shown in
+ * Toman there; every other code, and every code in the International edition
+ * (which shows a legacy Rial amount as plain IRR), stays as it is.
+ */
+export function currencyCodeLabel(
+  code: string | null | undefined,
+  locale?: string,
+  edition: Edition = currentEdition(),
+): string {
+  const upper = String(code ?? '').toUpperCase();
+  if (edition === 'iran' && isRialCurrency(upper)) return tomanLabel(locale);
+  return upper;
+}
+
 /** Formats a stored IRR amount as a Toman string, e.g. "۱٬۲۵۰ تومان". */
 export function formatToman(
   irr: number | string | null | undefined,

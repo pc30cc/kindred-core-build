@@ -660,21 +660,21 @@ const billingVendors: ProviderVendor[] = [
   // ── Iranian (FA) — IRR / Toman ──────────────────
   {
     name: 'zarinpal', label: 'زرین‌پال (ZarinPal)',
-    description: 'درگاه پرداخت آنلاین — ریال / تومان',
+    description: 'درگاه پرداخت آنلاین',
     docsUrl: 'https://docs.zarinpal.com',
     locales: ['fa'], currency: 'IRR',
     fields: [
       { key: 'merchant_id', label: 'شناسه مرچنت (Merchant ID)', type: 'password', required: true, placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', hint: '36 کاراکتر UUID — پنل زرین‌پال ← درگاه‌ها (ترمینال). دامنهٔ اپ باید روی ترمینال ثبت شده باشد؛ اگر ترمینال محدودیت IP دارد، IP سرور را اضافه کنید' },
       // No sandbox switch here: live ZarinPal always runs live (providers/zarinpal.ts).
       // To test, use the separate "ZarinPal-Test" gateway (zarinpal_test).
-      { key: 'currency', label: 'واحد پول', type: 'select', options: [
-        { value: 'IRR', label: 'ریال (IRR)' }, { value: 'IRT', label: 'تومان (IRT)' },
+      { key: 'currency', label: 'واحد مبلغ در API درگاه', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
       ]},
     ],
   },
   {
     name: 'idpay', label: 'آیدی پی (IDPay)',
-    description: 'درگاه پرداخت اینترنتی رایگان — ریال / تومان',
+    description: 'درگاه پرداخت اینترنتی رایگان',
     docsUrl: 'https://idpay.ir/web-service',
     locales: ['fa'], currency: 'IRR',
     fields: [
@@ -688,8 +688,8 @@ const billingVendors: ProviderVendor[] = [
     description: 'درگاه شبیه‌سازی‌شدهٔ داخلی برای تست کامل چرخهٔ مالی — بدون اتصال به بانک و بدون تراکنش واقعی. نتیجهٔ پرداخت را خودتان انتخاب می‌کنید.',
     locales: ['fa', 'en', 'tr'], currency: 'IRR',
     fields: [
-      { key: 'currency', label: 'واحد پول', type: 'select', options: [
-        { value: 'IRR', label: 'ریال (IRR)' }, { value: 'IRT', label: 'تومان (IRT)' },
+      { key: 'currency', label: 'واحد مبلغ در API درگاه', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
       ]},
     ],
   },
@@ -700,8 +700,8 @@ const billingVendors: ProviderVendor[] = [
     locales: ['fa'], currency: 'IRR',
     fields: [
       { key: 'merchant_id', label: 'مرچنت آیدی سندباکس (UUID)', type: 'text', required: false, hint: 'اختیاری — در سندباکس هر UUID دلخواهی پذیرفته می‌شود؛ در صورت خالی بودن یک UUID پیش‌فرض استفاده می‌شود' },
-      { key: 'currency', label: 'واحد پول', type: 'select', options: [
-        { value: 'IRR', label: 'ریال (IRR)' }, { value: 'IRT', label: 'تومان (IRT)' },
+      { key: 'currency', label: 'واحد مبلغ در API درگاه', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
       ]},
     ],
   },
@@ -727,9 +727,9 @@ const billingVendors: ProviderVendor[] = [
     docsUrl: 'https://docs.irandargah.com/#8614460e98',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'currency', label: 'واحد پول تنظیم‌شده در پلن‌ها', type: 'select', options: [
-        { value: 'IRR', label: 'ریال (IRR)' }, { value: 'IRT', label: 'تومان (IRT)' },
-      ], hint: 'مرچنت سندباکس طبق مستندات به‌صورت خودکار TEST است؛ مبلغ نهایی همیشه به ریال ارسال می‌شود' },
+      { key: 'currency', label: 'واحد مبلغ‌ها در پلن‌ها', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
+      ], hint: 'مرچنت سندباکس طبق مستندات به‌صورت خودکار TEST است؛ مبلغ نهایی همیشه به واحد IRR درگاه فرستاده می‌شود' },
     ],
   },
   {
@@ -738,12 +738,12 @@ const billingVendors: ProviderVendor[] = [
     docsUrl: 'https://nextpay.org/docs',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true, hint: 'پنل نکست‌پی ← درگاه‌ها ← کلید API (مبلغ همیشه به ریال ارسال می‌شود)' },
+      { key: 'api_key', label: 'کلید API', type: 'password', required: true, hint: 'پنل نکست‌پی ← درگاه‌ها ← کلید API (مبلغ همیشه به واحد IRR درگاه فرستاده می‌شود)' },
     ],
   },
   {
     name: 'payping', label: 'پی‌پینگ (PayPing)',
-    description: 'درگاه پرداخت و لینک پرداخت — ریال',
+    description: 'درگاه پرداخت و لینک پرداخت',
     docsUrl: 'https://docs.payping.ir',
     locales: ['fa'], currency: 'IRR',
     fields: [
@@ -752,7 +752,7 @@ const billingVendors: ProviderVendor[] = [
   },
   {
     name: 'zibal', label: 'زیبال (Zibal)',
-    description: 'درگاه پرداخت اینترنتی زیبال — ریال / تومان',
+    description: 'درگاه پرداخت اینترنتی زیبال',
     docsUrl: 'https://docs.zibal.ir',
     locales: ['fa'], currency: 'IRR',
     fields: [

@@ -22,6 +22,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from '@/hooks/use-toast';
 import { aiAgentApi, type PlatformAiAgentSettings } from '@/lib/ai-agent-api';
 import { useTranslation } from '@/i18n';
+import { useEdition } from '@/hooks/useEdition';
+import { formatToman } from '@/lib/money';
 
 type Patch = Partial<PlatformAiAgentSettings>;
 
@@ -62,7 +64,8 @@ function Toggle({
 }
 
 export default function AiAgentControlPage() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const edition = useEdition();
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({
     queryKey: ['admin-ai-agent-platform-settings'],
@@ -299,7 +302,10 @@ export default function AiAgentControlPage() {
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.ctaClicked')} value={proactiveStats.counters.cta_clicked} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.conversations')} value={proactiveStats.counters.conversation_started} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.cost')} value={`$${proactiveStats.aiUsage.costUsd.toFixed(2)}`} />
-                <StatTile label={t('admin.aiAgentControl.proactive.stats.charge')} value={proactiveStats.aiUsage.chargeIrr.toLocaleString()} />
+                <StatTile label={t('admin.aiAgentControl.proactive.stats.charge')} value={edition.isIran
+                    // Stored Rial, read as Toman; one decimal so a few Rial do not read as 0.
+                    ? formatToman(proactiveStats.aiUsage.chargeIrr, locale, { maximumFractionDigits: 1 })
+                    : edition.formatAmount(proactiveStats.aiUsage.chargeIrr, 'IRR')} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.evaluated24h')} value={proactiveStats.last24h.evaluated} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.suppressed24h')} value={proactiveStats.last24h.suppressed} />
               </div>

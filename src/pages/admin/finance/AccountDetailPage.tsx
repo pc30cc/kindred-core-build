@@ -39,6 +39,7 @@ import { BILLING_PROFILE_KEYS } from '../../../../shared/simpleBilling';
 import AdjustBalanceDialog from './AdjustBalanceDialog';
 import { CardStatusBadge, PlanStatusBadge } from './AccountsTab';
 import { intervalLabel, kindLabel, sbLabel, type AdjustDirection } from './financeUi';
+import { currencyCodeLabel } from '@/lib/money';
 
 const PAGE_SIZE = 20;
 
@@ -64,7 +65,7 @@ function BalanceCard({ account, onAdjust }: { account: AdminAccountDetail; onAdj
       <CardContent className="space-y-3">
         <div className="text-2xl font-bold tabular-nums" data-testid="detail-balance">{money(account.balance_minor, locale, account.currency)}</div>
         {!account.has_account && (
-          <p className="text-xs text-muted-foreground">{t('admin.simpleBilling.detail.noAccount', { currency: account.currency })}</p>
+          <p className="text-xs text-muted-foreground">{t('admin.simpleBilling.detail.noAccount', { currency: currencyCodeLabel(account.currency, locale) })}</p>
         )}
         <Field label={sbLabel(t, 'detail.autoRenew')}>{sbLabel(t, account.auto_renew ? 'common.yes' : 'common.no')}</Field>
         {account.vat_percent !== null && <Field label={sbLabel(t, 'detail.vat')}>{`${account.vat_percent}%`}</Field>}
@@ -456,7 +457,7 @@ function ReceiptDialog({ workspaceId, ledgerId, onClose }: { workspaceId: string
 
 export default function AccountDetailPage() {
   const { workspaceId = '' } = useParams<{ workspaceId: string }>();
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const { data: account, isLoading, isError, error, refetch } = useAdminAccount(workspaceId);
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [direction, setDirection] = useState<AdjustDirection>('credit');
@@ -520,7 +521,7 @@ export default function AccountDetailPage() {
               </span>
             )}
             <span>{sbLabel(t, 'detail.edition')}: {sbLabel(t, `detail.editions.${account.edition}`, account.edition)}</span>
-            <span>{sbLabel(t, 'detail.currency')}: {account.currency}</span>
+            <span>{sbLabel(t, 'detail.currency')}: {currencyCodeLabel(account.currency, locale)}</span>
           </div>
         </div>
       </div>

@@ -22,6 +22,8 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useEdition } from '@/hooks/useEdition';
 import { useTranslation } from '@/i18n';
+import { formatToman } from '@/lib/money';
+import { isRialCurrency, type Edition } from '../../../shared/edition';
 import { getSchemaForEdition } from '@/features/providers/schemas';
 import {
   adminGetSmsProvider, adminSaveSmsProvider, adminDeleteSmsProvider, adminTestSmsProvider,
@@ -29,6 +31,33 @@ import {
 } from '@/lib/api';
 
 const VERIFY_TEMPLATE_PATTERN = /^[A-Za-z0-9]{1,64}$/;
+
+/**
+ * A vendor's account balance as Super Admin reads it. Kavenegar documents its
+ * remaincredit in Rial, which the Iranian edition shows in Toman (÷10), never
+ * Rial. SMS.ir does not document the unit of its credit (the server reports
+ * 'IRR' only by convention, providers/smsir.ts), so it is shown as the plain
+ * number, neither converted nor labelled as money. Any other balance is the
+ * number with its own code.
+ */
+function providerBalanceText(
+  provider: string | null | undefined,
+  balance: number | null | undefined,
+  currency: string | null | undefined,
+  locale: string,
+  edition: Edition,
+): string {
+  const n = Number(balance);
+  if (balance == null || !Number.isFinite(n)) return '—';
+  const plain = new Intl.NumberFormat(locale || undefined, { maximumFractionDigits: 2 }).format(n);
+  if (provider === 'smsir') return plain;
+  const code = (currency || 'IRR').toUpperCase();
+  if (edition === 'iran' && provider === 'kavenegar' && isRialCurrency(code)) {
+    return formatToman(n, locale, { maximumFractionDigits: 1 });
+  }
+  return `${plain} ${code}`;
+}
+
 const LINE_NUMBER_PATTERN = /^[0-9]{1,20}$/;
 const PARAMETER_NAME_PATTERN = /^[A-Za-z0-9_]{1,50}$/;
 /**
@@ -75,7 +104,7 @@ export function AdminSmsProviderPanel() {
 
 export function AdminSmsProviderCard() {
   const { toast } = useToast();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { edition, allowsProvider } = useEdition();
   // The vendors with a live runtime in this edition, in display order.
   const offered = RUNTIME_VENDORS.filter((v) => allowsProvider(v));
@@ -403,8 +432,10 @@ export function AdminSmsProviderCard() {
                       </span>
                     ) : (
                     <span className="flex items-center gap-1 text-foreground">
-                      <Wallet className="h-3 w-3" /> Balance:{' '}
-                      {testResult.balance ?? '—'} {testResult.currency ?? 'IRR'}
+                      <Wallet className="h-3 w-3" />{' '}
+                      <span data-testid="sms-test-balance">
+                        {t('adminProviders.smsTest.balance', { amount: providerBalanceText(testResult.provider, testResult.balance, testResult.currency, locale, edition) })}
+                      </span>
                       {testResult.accountType ? ` · ${testResult.accountType}` : ''}
                     </span>
                     )}

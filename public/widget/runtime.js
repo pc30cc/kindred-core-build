@@ -5634,6 +5634,9 @@
       },
 
       getLastMergedAiMessage: function () { return lastMergedNewAiMessage; },
+      // The call surface lives in __gs_runtime.init's closure, which cannot
+      // see this one: its hang-up reaches the invitation's /end through here.
+      postCallInvitationAction: postCallInvitationAction,
       // What runtime-ext.js builds on (renderer features), in the order its
       // create() reads them (src/test/widget/runtimeExt.test.ts).
       x: [qnaState, QNA_COLLAPSED_COUNT, loadQnaSuggestions, wireQnaChips, prechatValues,
@@ -6602,13 +6605,16 @@
       // BEFORE we tear down LiveKit locally, so the operator inbox sees
       // a `call:ended` event with reason='visitor_ended' and a duration.
       // Idempotent server-side; we never block the local teardown.
+      // postCallInvitationAction is createChatUI's (this closure cannot see
+      // it): it used to be called here by name, which threw a ReferenceError
+      // the catch below swallowed, so a hang-up never reached the server.
       try {
-        if (manualHangup && snap && snap.invitationId) {
+        if (manualHangup && snap && snap.invitationId && chatUI && chatUI.postCallInvitationAction) {
           Util.log('[gs-call] visitor ending call', {
             call_session_id: snap.callId || null,
             invitation_id: snap.invitationId,
           });
-          postCallInvitationAction(snap.invitationId, 'end')
+          chatUI.postCallInvitationAction(snap.invitationId, 'end')
             .then(function (resp) {
               Util.log('[gs-call] visitor end endpoint success', {
                 duration_seconds: resp && resp.duration_seconds,
@@ -8257,7 +8263,7 @@
         attSub.textContent = s.status === 'error'
           ? statusLabel
           : statusLabel + ' · ' + humanSizeShell(s.sizeBytes || 0)
-            + (s.status === 'uploading' ? ' · ' + pct + '%' : '');
+            + (s.status === 'uploading' ? ' · ' + localPercent(pct) : '');
       }
       if (attTrack) attTrack.hidden = s.status !== 'uploading';
       if (attBar) attBar.style.width = pct + '%';
@@ -8283,11 +8289,20 @@
       var v = n / Math.pow(1024, u);
       return localNumber(u && v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + ' ' + t(['sizeB', 'sizeKB', 'sizeMB'][u]);
     }
+    function numberLocale() {
+      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
+      return l === 'fa' ? 'fa-IR' : l === 'tr' ? 'tr-TR' : 'en-US';
+    }
     function localNumber(n) {
       try {
-        var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-        return new Intl.NumberFormat(l === 'fa' ? 'fa-IR' : l === 'tr' ? 'tr-TR' : 'en-US', { maximumFractionDigits: 1 }).format(n);
+        return new Intl.NumberFormat(numberLocale(), { maximumFractionDigits: 1 }).format(n);
       } catch (_) { return String(n); }
+    }
+    // An upload's percent in the visitor's digits and sign: «۴۰٪», «%40», "40%".
+    function localPercent(pct) {
+      try {
+        return new Intl.NumberFormat(numberLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(pct / 100);
+      } catch (_) { return pct + '%'; }
     }
     // What a refused file may be: the size limit, and the kinds allowed.
     function tooLargeText(maxBytes) {

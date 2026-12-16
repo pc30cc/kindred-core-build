@@ -199,4 +199,28 @@ describe('the composer and attachments', () => {
     expect(await choose(big)).toBe('حجم فایل بیش از حد مجاز است (حداکثر ۲ مگابایت)');
     expect(await choose(new File(['x'], 'a.zip', { type: 'application/zip' }))).toBe('این نوع فایل مجاز نیست. نوع‌های مجاز: PNG، JPG، PDF');
   });
+
+  it('an upload\'s percent is in the visitor\'s digits and sign, as its size is', async () => {
+    // The upload stays in flight: /init answers, the bytes never finish.
+    const uploading = (config: Record<string, unknown>) => chat({
+      config: { attachments: { enabled: true, maxSizeMb: 2, allowedMimes: ['image/png'] }, ...config },
+      api: (url) => {
+        if (url.includes('/api/widget/attachments/init')) return { body: { attachment_id: 'att-1' } };
+        if (/\/api\/widget\/attachments\/[^/]+\/upload/.test(url)) return new Promise<ApiAnswer>(() => {});
+        return undefined;
+      },
+    });
+    const pick = async (h: H) => {
+      const input = h.q<HTMLInputElement>('[data-attach-input]')!;
+      const file = new File(['x'], 'a.png', { type: 'image/png' });
+      Object.defineProperty(file, 'size', { value: 40 * 1024 });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new Event('change'));
+      await flush(10);
+      return h.q('[data-attach-sub]')!.textContent;
+    };
+    expect(await pick(await uploading({}))).toBe('در حال بارگذاری… · ۴۰ کیلوبایت · ۴۰٪');
+    resetWindow();
+    expect(await pick(await uploading({ locale: 'en' }))).toBe('Uploading… · 40 KB · 40%');
+  });
 });

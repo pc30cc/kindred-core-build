@@ -230,5 +230,9 @@ export const aiModelsApi = {
     saved: boolean;
   }>('/profile/measure', json('POST', confirm ? { confirm: true } : {})),
   setPublicPrices: (enabled: boolean) => call<{ success: true }>('/profile/public-prices', json('PUT', { enabled })),
-  importLegacy: () => call<{ success: true; provider: string; model: string | null; chained: boolean; reason?: string }>('/import-legacy', json('POST', {})),
+  importLegacy: () => call<{
+    success: true; provider: string; model: string | null; chained: boolean; reason?: string;
+    fallbacks?: string[]; skipped?: Array<{ model: string; reason: string }>;
+  }>('/import-legacy', json('POST', {})),
+  removeLegacyKey: () => call<{ success: true; provider: string }>('/legacy/remove-key', json('POST', {})),
 };

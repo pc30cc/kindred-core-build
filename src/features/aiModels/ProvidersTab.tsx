@@ -21,7 +21,7 @@ import { toast } from '@/hooks/use-toast';
 import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
 import { aiModelsApi, type AiModelsOverview, type AiProviderState } from '@/lib/aiModelsApi';
-import { Latin } from './shared';
+import { Latin, TLatin } from './shared';
 import { errorText, useRefreshOverview } from './logic';
 
 function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderState; encryptionAvailable: boolean }) {
@@ -31,15 +31,19 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl ?? '');
   const [orgId, setOrgId] = useState(provider.orgId ?? '');
   const [enabled, setEnabled] = useState(provider.enabled);
-  const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: React.ReactNode } | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
 
+  // Only what was changed here goes to the server: the card starts from the
+  // server's row (ProvidersTab keys it by the row's updatedAt, so a change
+  // made elsewhere, e.g. "Move the current key here", shows at once), and a
+  // field left alone is never sent back over a newer value.
   const save = useMutation({
     mutationFn: () => aiModelsApi.saveProvider(provider.id, {
-      enabled,
+      ...(enabled !== provider.enabled ? { enabled } : {}),
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-      ...(provider.requiresBaseUrl || baseUrl || provider.baseUrl ? { baseUrl: baseUrl.trim() || null } : {}),
-      ...(provider.takesOrgId ? { orgId: orgId.trim() || null } : {}),
+      ...(baseUrl.trim() !== (provider.baseUrl ?? '') ? { baseUrl: baseUrl.trim() || null } : {}),
+      ...(provider.takesOrgId && orgId.trim() !== (provider.orgId ?? '') ? { orgId: orgId.trim() || null } : {}),
     }),
     onSuccess: async () => {
       setApiKey('');
@@ -68,8 +72,8 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
     onMutate: () => setOutcome(null),
     onSuccess: async (r) => {
       setOutcome(r.ok
-        ? { ok: true, text: t('adminAiModels.providers.testOk', { ms: r.latencyMs ?? 0, model: r.model }) }
-        : { ok: false, text: t('adminAiModels.providers.testFailed', { error: r.error ?? '' }) });
+        ? { ok: true, text: <TLatin text={(v) => t('adminAiModels.providers.testOk', { ...v, ms: r.latencyMs ?? 0 })} values={{ model: r.model }} /> }
+        : { ok: false, text: <TLatin text={(v) => t('adminAiModels.providers.testFailed', v)} values={{ error: r.error ?? '' }} /> });
       await refresh();
     },
     onError: (err) => setOutcome({ ok: false, text: errorText(t, err) }),
@@ -82,8 +86,12 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
       const missing = r.missingFromChain.map((m) => m.model).join(', ');
       setOutcome({
         ok: !missing,
-        text: [t('adminAiModels.providers.synced', { listed: r.listed, added: r.added }), missing ? t('adminAiModels.providers.syncMissing', { models: missing }) : '']
-          .filter(Boolean).join(' '),
+        text: (
+          <>
+            {t('adminAiModels.providers.synced', { listed: r.listed, added: r.added })}
+            {missing ? <> <TLatin text={(v) => t('adminAiModels.providers.syncMissing', v)} values={{ models: missing }} /></> : null}
+          </>
+        ),
       });
       await refresh();
     },
@@ -126,7 +134,7 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
               <p className="text-[11px] text-destructive">{t('adminAiModels.providers.apiKeyUnreadable')}</p>
             ) : provider.secretSet ? (
               <p className="text-[11px] text-muted-foreground">
-                {t('adminAiModels.providers.apiKeySet', { fingerprint: provider.fingerprint ?? '' })}
+                <TLatin text={(v) => t('adminAiModels.providers.apiKeySet', v)} values={{ fingerprint: provider.fingerprint ?? '' }} />
               </p>
             ) : provider.keyOptional ? (
               <p className="text-[11px] text-muted-foreground">{t('adminAiModels.providers.keyOptional')}</p>
@@ -203,12 +211,67 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
   );
 }
 
+/**
+ * The earlier single-provider setting (`default_ai_provider`), while it still
+ * holds a plaintext key: what it is for, and its one action, removing that
+ * key (design §2.4), with the warning about the workers that cannot read
+ * encrypted keys.
+ */
+function LegacyKeyCard({ overview }: { overview: AiModelsOverview }) {
+  const { t } = useI18n();
+  const refresh = useRefreshOverview();
+  const [open, setOpen] = useState(false);
+  const remove = useMutation({
+    mutationFn: aiModelsApi.removeLegacyKey,
+    onSuccess: async () => {
+      setOpen(false);
+      await refresh();
+      toast({ title: t('adminAiModels.legacy.removed') });
+    },
+    onError: (err) => {
+      setOpen(false);
+      toast({ title: errorText(t, err), variant: 'destructive' });
+    },
+  });
+  const legacy = overview.legacy;
+  if (!legacy) return null;
+  return (
+    <Card className="border-amber-500/40" data-testid="legacy-key-card">
+      <CardContent className="space-y-2 p-4">
+        <p className="text-sm font-medium text-foreground">{t('adminAiModels.legacy.title')}</p>
+        <p className="text-xs text-muted-foreground">
+          <TLatin text={(v) => t('adminAiModels.legacy.body', v)} values={{ provider: legacy.provider, model: legacy.model ?? '—' }} />
+        </p>
+        <Button size="sm" variant="outline" className="text-destructive" onClick={() => setOpen(true)} disabled={remove.isPending}>
+          <Trash2 className="me-1 h-3.5 w-3.5" />
+          {t('adminAiModels.legacy.remove')}
+        </Button>
+      </CardContent>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('adminAiModels.legacy.removeTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('adminAiModels.legacy.removeBody')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('adminAiModels.price.cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => remove.mutate()}>{t('adminAiModels.legacy.remove')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
+  );
+}
+
 export function ProvidersTab({ overview }: { overview: AiModelsOverview }) {
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      {overview.providers.map((p) => (
-        <ProviderCard key={p.id} provider={p} encryptionAvailable={overview.encryptionAvailable} />
-      ))}
+    <div className="space-y-3">
+      <div className="grid gap-3 lg:grid-cols-2">
+        {overview.providers.map((p) => (
+          <ProviderCard key={`${p.id}:${p.updatedAt ?? ''}`} provider={p} encryptionAvailable={overview.encryptionAvailable} />
+        ))}
+      </div>
+      <LegacyKeyCard overview={overview} />
     </div>
   );
 }

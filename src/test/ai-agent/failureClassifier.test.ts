@@ -43,6 +43,18 @@ describe('classifyProviderFailure — provider HTTP failures (runtime side)', ()
     [{ status: 400, code: 'context_length_exceeded', message: 'maximum context length' }, 'bad_request'],
     [{ status: 422, message: 'invalid json' }, 'bad_request'],
     [{ status: 400, code: 'content_filter', message: 'blocked' }, 'content_filter'],
+    // Anthropic answers an empty prepaid balance with a plain 400.
+    [
+      {
+        status: 400,
+        code: 'invalid_request_error',
+        message: 'Anthropic error: Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.',
+      },
+      'provider_quota',
+    ],
+    // Gemini answers a bad key with 400 INVALID_ARGUMENT.
+    [{ status: 400, code: 'INVALID_ARGUMENT', message: 'Gemini error: API key not valid. Please pass a valid API key.' }, 'auth'],
+    [{ status: 400, code: 'API_KEY_INVALID', message: 'Gemini error: invalid' }, 'auth'],
   ])('%j → %s', (input, expected) => {
     expect(classifyProviderFailure(input)).toBe(expected);
   });

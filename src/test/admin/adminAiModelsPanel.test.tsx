@@ -22,20 +22,22 @@ import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
 import type { AiModelsOverview, AiModelRow } from '@/lib/aiModelsApi';
-import { moveItem } from '@/features/aiModels/logic';
+import { errorText, moveItem, routableModels } from '@/features/aiModels/logic';
+import { AiModelsApiError } from '@/lib/aiModelsApi';
 
 vi.mock('@/lib/apiBase', () => ({ API_BASE: '' }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
 
 import AdminAiModelsPanel from '@/features/aiModels/AdminAiModelsPanel';
 
-function modelRow(model: string, irr: number, customer: number, chainPosition: number | null, usd: string): AiModelRow {
+function modelRow(model: string, irr: number, customer: number, chainPosition: number | null, usd: string,
+  per1M: { input: number; output: number } = { input: 693617, output: 3468086 }): AiModelRow {
   return {
     provider: 'openai', model, displayName: null, kind: 'chat', lifecycle: 'active', storedLifecycle: 'active',
     retiresAt: null, replacement: null, selectable: true, workspaceSelectable: false, capabilities: { json: true, tools: true },
     source: 'catalog', notListedByProvider: false, health: { state: 'ok', until: null }, chainPosition,
     price: { rateCardId: `c-${model}`, version: 1, effectiveFrom: '2026-12-16', input: '0.10', output: '0.50', cachedInput: null, embedding: null },
-    priced: true, suggestedPrice: null, perConversation: { usd, irr, customer }, customerPer1M: { input: 693617, output: 3468086 },
+    priced: true, suggestedPrice: null, perConversation: { usd, irr, customer }, customerPer1M: per1M,
   };
 }
 
@@ -62,7 +64,8 @@ function overview(edition: 'iran' | 'international'): AiModelsOverview {
       options: {}, lastTest: null, modelsSyncedAt: null, updatedAt: null, updatedBy: null, usable: true,
     }],
     models: [
-      modelRow('gpt-6-luna', 4509, iran ? 4509 : 0.0026, 0, '0.00065'),
+      // International: customer amounts in USD (0.10 / 0.50 USD per 1M × 4), never the IRR figures.
+      modelRow('gpt-6-luna', 4509, iran ? 4509 : 0.0026, 0, '0.00065', iran ? undefined : { input: 0.4, output: 2 }),
       modelRow('gpt-5.4-nano', 9884, iran ? 9884 : 0.0057, 1, '0.001425'),
       modelRow('gpt-5.4-mini', 37000, iran ? 37000 : 0.0213, 2, '0.0053'),
     ],
@@ -137,6 +140,8 @@ describe('customer prices follow the edition', () => {
     await openTab(en.adminAiModels.tabs.models);
     const cells = await screen.findAllByTestId('per-conversation');
     expect(cells[1].textContent).toBe('$0.0057');
+    const luna = document.querySelector('[data-model="openai/gpt-6-luna"]')!;
+    expect(luna.querySelectorAll('td')[4].textContent).toBe('$0.40 · $2.00');
     expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|IRR|ریال/);
   });
 
@@ -175,7 +180,39 @@ describe('routing', () => {
   });
 });
 
+/** Text a Persian reader sees outside Latin islands (model ids, prices, URLs), with the words that are Latin by nature. */
+function latinOutsideIslands(root: HTMLElement): string[] {
+  // Latin by nature, and the shared dialog's screen-reader "Close" (src/components/ui/dialog.tsx, not this panel's copy).
+  const ALLOWED = /\b(API|JSON|USD|https|Close)\b/g;
+  const out: string[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement;
+    if (!el || el.closest('[data-latin-digits], [dir="ltr"], script, style')) continue;
+    const text = (n.textContent ?? '').replace(ALLOWED, '');
+    if (/[A-Za-z]{2,}/.test(text)) out.push(text.trim());
+  }
+  return out;
+}
+
 describe('the copy comes from the locale', () => {
+  it('Persian: no English word outside the Latin islands, on every tab and in the price dialog', async () => {
+    current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: true },
+      health: [{ provider: 'openai', model: 'gpt-5-nano', state: 'dead', failureClass: 'model_unavailable', cooldownUntil: new Date(Date.now() + 3600_000).toISOString(), consecutiveFailures: 1, lastError: 'The model does not exist', lastFailureAt: null, lastSuccessAt: null, updatedAt: null }] };
+    renderPanel('fa');
+    await screen.findByRole('tab', { name: fa.adminAiModels.tabs.models });
+    for (const tab of ['providers', 'models', 'routing', 'health'] as const) {
+      await openTab(fa.adminAiModels.tabs[tab]);
+      await waitFor(() => expect(document.body.textContent).toContain(fa.adminAiModels.tabs[tab]));
+      expect(latinOutsideIslands(document.body), tab).toEqual([]);
+    }
+    await openTab(fa.adminAiModels.tabs.models);
+    fireEvent.click((await screen.findAllByRole('button', { name: fa.adminAiModels.models.editPrice }))[0]);
+    const dialog = await screen.findByRole('dialog');
+    expect(latinOutsideIslands(dialog)).toEqual([]);
+  });
+
+
   it('Persian shows the Persian tabs and none of the English panel copy', async () => {
     current = overview('iran');
     renderPanel('fa');
@@ -276,3 +313,95 @@ function cleanupAndMeasured() {
     sampleSize: 420, usedForPublicPrices: false,
   };
 }
+
+describe('the provider card follows the server', () => {
+  it('after a change made elsewhere it shows the new state, and Save sends only what was changed here', async () => {
+    current = overview('iran');
+    current.providers[0] = { ...current.providers[0], enabled: false, usable: false, updatedAt: '2026-12-16T10:00:00Z' };
+    renderPanel('en');
+    const card = async () => (await screen.findByText('OpenAI')).closest('[data-provider="openai"]') as HTMLElement;
+    expect(within(await card()).getByRole('switch').getAttribute('aria-checked')).toBe('false');
+
+    // "Move the current key here" turned it on (the overview is read again).
+    current = overview('iran');
+    current.providers[0] = { ...current.providers[0], enabled: true, usable: true, baseUrl: 'https://gateway.example.test/v1', updatedAt: '2026-12-16T10:05:00Z' };
+    fireEvent.click(within(await card()).getByRole('button', { name: en.adminAiModels.providers.test }));
+    await waitFor(async () => expect(within(await card()).getByRole('switch').getAttribute('aria-checked')).toBe('true'));
+    expect((within(await card()).getByLabelText(en.adminAiModels.providers.baseUrl) as HTMLInputElement).value).toBe('https://gateway.example.test/v1');
+
+    fireEvent.change(within(await card()).getByLabelText(en.adminAiModels.providers.orgId), { target: { value: 'org-1' } });
+    fireEvent.click(within(await card()).getByRole('button', { name: en.adminAiModels.providers.save }));
+    await waitFor(() => expect(requests.some((r) => r.method === 'PUT')).toBe(true));
+    expect(requests.find((r) => r.method === 'PUT')!.body).toEqual({ orgId: 'org-1' });
+  });
+});
+
+describe('health rows', () => {
+  it('a mark whose end has passed reads expired and needs no Clear', async () => {
+    current = { ...overview('iran'), health: [
+      { provider: 'openai', model: 'gpt-5-nano', state: 'dead', failureClass: 'model_unavailable', cooldownUntil: new Date(Date.now() - 1000).toISOString(), consecutiveFailures: 1, lastError: null, lastFailureAt: null, lastSuccessAt: null, updatedAt: null },
+      { provider: 'openai', model: 'gpt-4o-mini', state: 'cooling', failureClass: 'rate_limited', cooldownUntil: new Date(Date.now() + 60_000).toISOString(), consecutiveFailures: 1, lastError: null, lastFailureAt: null, lastSuccessAt: null, updatedAt: null },
+    ] };
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.health);
+    const expired = await waitFor(() => document.querySelector('[data-health="openai/gpt-5-nano"]') as HTMLElement);
+    expect(expired.querySelector('[data-state]')!.getAttribute('data-state')).toBe('expired');
+    expect(within(expired).queryByRole('button', { name: en.adminAiModels.health.clear })).toBeNull();
+    const cooling = document.querySelector('[data-health="openai/gpt-4o-mini"]') as HTMLElement;
+    expect(within(cooling).getByRole('button', { name: en.adminAiModels.health.clear })).toBeTruthy();
+    // The live mark is listed first.
+    const rows = [...document.querySelectorAll('[data-health]')].map((r) => r.getAttribute('data-health'));
+    expect(rows).toEqual(['openai/gpt-4o-mini', 'openai/gpt-5-nano']);
+  });
+});
+
+describe('the earlier plaintext key', () => {
+  it('has its own card and a confirmed removal', async () => {
+    current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: true } };
+    renderPanel('en');
+    const card = await screen.findByTestId('legacy-key-card');
+    fireEvent.click(within(card).getByRole('button', { name: en.adminAiModels.legacy.remove }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(en.adminAiModels.legacy.removeBody);
+    fireEvent.click(within(dialog).getByRole('button', { name: en.adminAiModels.legacy.remove }));
+    await waitFor(() => expect(requests.some((r) => r.url === '/api/admin/ai/legacy/remove-key' && r.method === 'POST')).toBe(true));
+  });
+});
+
+describe('refusals and an incomplete price', () => {
+  const t = ((key: string) => {
+    const path = key.split('.');
+    let v: unknown = en;
+    for (const p of path) v = (v as Record<string, unknown>)?.[p];
+    return typeof v === 'string' ? v : key;
+  }) as never;
+
+  it('a refusal about the embedding provider says so, not "a chain model"', () => {
+    expect(errorText(t, new AiModelsApiError('price_required', 422, 'embedding'), 'routing')).toBe(en.adminAiModels.routing.errors.price_required_embedding);
+    expect(errorText(t, new AiModelsApiError('price_required', 422, 'chain.1'), 'routing')).toBe(en.adminAiModels.routing.errors.price_required);
+    expect(errorText(t, new AiModelsApiError('price_incomplete', 422), 'models')).toBe(en.adminAiModels.models.errors.price_incomplete);
+  });
+
+  it('without a customer price nothing is routable and the switches are locked; turning Enabled off sends both switches off', async () => {
+    expect(routableModels({ ...overview('iran'), priceComplete: false })).toEqual([]);
+    current = overview('iran');
+    current.models = current.models.map((m) => ({ ...m, selectable: false }));
+    current.priceComplete = false;
+    const { unmount } = renderPanel('en');
+    await openTab(en.adminAiModels.tabs.models);
+    const row = await waitFor(() => document.querySelector('[data-model="openai/gpt-6-luna"]') as HTMLElement);
+    const [enabled, offered] = within(row).getAllByRole('switch');
+    expect(enabled.hasAttribute('disabled')).toBe(true);
+    expect(offered.hasAttribute('disabled')).toBe(true);
+    unmount();
+
+    current = overview('iran');
+    current.models = current.models.map((m) => ({ ...m, workspaceSelectable: true }));
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.models);
+    const row2 = await waitFor(() => document.querySelector('[data-model="openai/gpt-5.4-mini"]') as HTMLElement);
+    fireEvent.click(within(row2).getAllByRole('switch')[0]);
+    await waitFor(() => expect(requests.some((r) => r.method === 'PUT')).toBe(true));
+    expect(requests.find((r) => r.method === 'PUT')!.body).toEqual({ selectable: false, workspaceSelectable: false });
+  });
+});

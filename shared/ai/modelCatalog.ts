@@ -192,3 +192,14 @@ export function effectiveLifecycle(stored: ModelLifecycle, retiresAt: string | u
 
 /** The embedding model the vector index was built with (1536 dimensions); never failed over. */
 export const EMBEDDING_MODEL = 'text-embedding-3-small';
+
+/**
+ * Chat or embedding: the index's embedding model is an embedding model on
+ * every vendor that serves it (an OpenAI-compatible gateway too), so its
+ * price is EMBEDDING_TOKENS wherever it is published; anything else reads as
+ * its suggestion says, else chat.
+ */
+export function modelKindOf(provider: string, id: string): ModelKind {
+  if (id === EMBEDDING_MODEL) return 'embedding';
+  return suggestedModel(provider, id)?.kind ?? 'chat';
+}

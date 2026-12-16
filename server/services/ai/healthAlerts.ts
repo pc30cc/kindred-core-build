@@ -75,6 +75,20 @@ export async function claimAiAlertSlot(config: ServerConfig, provider: string, m
   }
 }
 
+/** Gives back a slot this process claimed at `now` (only if nobody claimed it since). Never throws. */
+export async function releaseAiAlertSlot(config: ServerConfig, provider: string, model: string, now: number): Promise<void> {
+  try {
+    await getServiceClient(config)
+      .from('ai_model_health')
+      .update({ last_alerted_at: null })
+      .eq('provider', provider)
+      .eq('model_key', model)
+      .eq('last_alerted_at', new Date(now).toISOString());
+  } catch {
+    /* the slot then simply runs its 6 h */
+  }
+}
+
 /** The template's values in one language (healthAlertWords.ts), named here so the template catalog's test reads its keys. */
 function alertValues(input: AiAlertInput, locale: string) {
   const v = aiAlertValues(input, locale);
@@ -107,7 +121,10 @@ export async function sendAiHealthAlert(config: ServerConfig, input: AiAlertInpu
   try {
     if (!(await claimAiAlertSlot(config, input.provider, input.model, now))) return 0;
     const admins = await platformAdmins(config);
-    if (!admins.length) return 0;
+    if (!admins.length) {
+      await releaseAiAlertSlot(config, input.provider, input.model, now);
+      return 0;
+    }
     const [{ sendPlatformEmail, resolveEmailScope }, { operatorLocale }, { resolveAppBaseUrl }] = await Promise.all([
       import('../email/index.js'),
       import('../operatorLocale.js'),
@@ -142,6 +159,9 @@ export async function sendAiHealthAlert(config: ServerConfig, input: AiAlertInpu
       if (result?.success) sent += 1;
     }
     console.warn(`[ai-alert] ${input.kind} ${input.provider}/${input.model}: told ${sent} of ${admins.length} platform admin(s)`);
+    // Nobody was told (no provider, every send refused): give the slot back,
+    // so the next mark tries again instead of staying silent for 6 h.
+    if (sent === 0) await releaseAiAlertSlot(config, input.provider, input.model, now);
     return sent;
   } catch (err) {
     console.warn('[ai-alert] alert failed:', err instanceof Error ? err.message : err);

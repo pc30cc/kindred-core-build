@@ -31,6 +31,7 @@ import { ModelsTab } from './ModelsTab';
 import { RoutingTab } from './RoutingTab';
 import { HealthTab } from './HealthTab';
 import { errorText, overviewBanners, useRefreshOverview } from './logic';
+import { TLatin } from './shared';
 
 function Banner({ tone, children, action }: { tone: 'warn' | 'info'; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -58,6 +59,9 @@ export default function AdminAiModelsPanel() {
         title: t('adminAiModels.banners.legacyImported', {
           detail: r.chained ? t('adminAiModels.banners.legacyChained') : t('adminAiModels.banners.legacyNotChained', { reason }),
         }),
+        ...(r.skipped?.length ? {
+          description: <TLatin text={(v) => t('adminAiModels.legacy.skipped', v)} values={{ models: r.skipped.map((x) => x.model).join(', ') }} />,
+        } : {}),
       });
     },
     onError: (err) => toast({ title: errorText(t, err), variant: 'destructive' }),
@@ -91,9 +95,10 @@ export default function AdminAiModelsPanel() {
             </Button>
           ) : undefined}
         >
-          {t(`adminAiModels.banners.${b.key}` as never, {
-            models: b.models ?? '', provider: o.legacy?.provider ?? '', model: o.legacy?.model ?? '—',
-          } as never)}
+          <TLatin
+            text={(v) => t(`adminAiModels.banners.${b.key}` as never, v as never)}
+            values={{ models: b.models ?? '', provider: o.legacy?.provider ?? '', model: o.legacy?.model ?? '—' }}
+          />
         </Banner>
       ))}
       <Tabs defaultValue="providers" className="space-y-3">

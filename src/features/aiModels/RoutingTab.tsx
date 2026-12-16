@@ -32,7 +32,7 @@ import { DEFAULT_FAILOVER } from '../../../shared/ai/modelRouting';
 import { EMBEDDING_MODEL } from '../../../shared/ai/modelCatalog';
 import { aiConversationsEstimate } from '../../../shared/planLimits';
 import { formatCount, formatCustomer, formatUsd } from './format';
-import { Latin } from './shared';
+import { Latin, TLatin } from './shared';
 import { ProfileCard } from './ProfileCard';
 import { customerAmount, errorText, moveItem, refKey, routableModels, useRefreshOverview } from './logic';
 
@@ -146,7 +146,10 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
   const dirty = JSON.stringify({ chain, embedding, failover }) !== JSON.stringify({
     chain: stored?.chain ?? [], embedding: stored?.embedding ?? null, failover: stored?.failover ?? DEFAULT_FAILOVER,
   });
-  const embeddingProviders = overview.providers.filter((p) => p.embeddings && p.usable);
+  // Only a provider whose text-embedding-3-small has a price can be the
+  // embedding provider (no price, no route); the saved one stays listed.
+  const embeddingProviders = overview.providers.filter((p) => p.embeddings && p.usable
+    && (overview.models.some((m) => m.provider === p.id && m.model === EMBEDDING_MODEL && m.priced) || p.id === stored?.embedding?.provider));
 
   const save = useMutation({
     mutationFn: () => aiModelsApi.saveRouting({ chain, embedding, failover }),
@@ -262,7 +265,7 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
 
           <div className="space-y-1">
             <Label className="text-sm">{t('adminAiModels.routing.embedding')}</Label>
-            <p className="text-[11px] text-muted-foreground">{t('adminAiModels.routing.embeddingHint')}</p>
+            <p className="text-[11px] text-muted-foreground">{t('adminAiModels.routing.embeddingHint')}{' '}<TLatin text={(v) => t('adminAiModels.routing.embeddingNeedsPrice', v)} values={{ model: EMBEDDING_MODEL }} /></p>
             <Select value={embedding?.provider ?? NONE} onValueChange={(v) => setEmbedding(v === NONE ? null : { provider: v, model: EMBEDDING_MODEL })}>
               <SelectTrigger className="max-w-md"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -291,8 +294,8 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
                 <li key={refKey(r)} className={`flex items-start gap-1.5 text-xs ${r.ok ? 'text-emerald-500' : 'text-destructive'}`}>
                   {r.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
                   <span>{r.ok
-                    ? t('adminAiModels.routing.testOk', { model: r.model, ms: r.latencyMs ?? 0 })
-                    : t('adminAiModels.routing.testFailed', { model: r.model, error: r.error ?? '' })}</span>
+                    ? <TLatin text={(v) => t('adminAiModels.routing.testOk', { ...v, ms: r.latencyMs ?? 0 })} values={{ model: r.model }} />
+                    : <TLatin text={(v) => t('adminAiModels.routing.testFailed', v)} values={{ model: r.model, error: r.error ?? '' }} />}</span>
                 </li>
               ))}
             </ul>

@@ -9,6 +9,7 @@
  * never Rial; these texts never name a currency themselves.
  */
 export const adminAiModelsEn = {
+  financeLink: 'Models, their prices and the routing chain: Providers → AI',
   title: 'AI models and providers',
   description: 'Connect AI vendors, choose which models answer and in which order, and set what each model costs. A change applies from the next message.',
   loading: 'Loading the AI settings…',
@@ -199,6 +200,7 @@ export const adminAiModelsEn = {
 };
 
 export const adminAiModelsFa: typeof adminAiModelsEn = {
+  financeLink: 'مدل‌ها، قیمت‌ها و زنجیرهٔ مسیریابی: ارائه‌دهندگان ← هوش مصنوعی',
   title: 'مدل‌ها و ارائه‌دهندگان هوش مصنوعی',
   description: 'ارائه‌دهندگان هوش مصنوعی را وصل کنید، انتخاب کنید کدام مدل‌ها و به چه ترتیبی پاسخ دهند و هزینهٔ هر مدل را تعیین کنید. هر تغییر از پیام بعدی اعمال می‌شود.',
   loading: 'در حال بارگذاری تنظیمات هوش مصنوعی…',
@@ -389,6 +391,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
 };
 
 export const adminAiModelsTr: typeof adminAiModelsEn = {
+  financeLink: 'Modeller, fiyatları ve yönlendirme zinciri: Sağlayıcılar → Yapay zekâ',
   title: 'Yapay zekâ modelleri ve sağlayıcılar',
   description: 'Yapay zekâ sağlayıcılarını bağlayın, hangi modellerin hangi sırayla yanıt vereceğini seçin ve her modelin maliyetini belirleyin. Değişiklik bir sonraki mesajdan itibaren geçerlidir.',
   loading: 'Yapay zekâ ayarları yükleniyor…',

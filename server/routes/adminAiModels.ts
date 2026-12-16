@@ -37,10 +37,9 @@ import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { redactSecrets } from '../lib/redactSecrets.js';
 import { isPluginCryptoConfigured } from '../lib/pluginCrypto.js';
-import { EditionUnavailableError, getPlatformEdition, getPlatformRegionMode } from '../services/platformRegion.js';
+import { EditionUnavailableError } from '../services/platformRegion.js';
 import { getBillingMode } from '../services/ai-billing/mode.js';
-import { resolveFx } from '../services/ai-billing/rates.js';
-import { aiWalletRate } from '../services/billing/account/aiPacks.js';
+import { inCurrency, priceContext, readConversationProfile } from '../services/ai/customerPrice.js';
 import { AiRuntimeError, isAiRuntimeConfigured, runtimeTestConnection } from '../services/ai/runtimeClient.js';
 import {
   AiMigrationRequiredError,
@@ -76,13 +75,10 @@ import { syncProviderModels } from '../services/ai/catalogSync.js';
 import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, suggestedModel } from '../../shared/ai/modelCatalog.js';
 import { parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
-  DEFAULT_CONVERSATION_PROFILE,
   conversationCostIrr,
   conversationCostUsd,
   perMillionIrr,
-  readProfile,
 } from '../../shared/ai/conversationCost.js';
-import { currencyForEditionRegion } from '../../shared/edition.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
 
 export const adminAiModelsRouter = Router();
@@ -152,55 +148,6 @@ function runtimeFailure(err: unknown): { code: string; message: string } {
 
 // ─── Overview ────────────────────────────────────────────────────────────
 
-/** What the customer pays, in the edition's terms (Toman/IRR in Iran; USD or TRY elsewhere, never Rial). */
-interface PriceContext {
-  edition: 'iran' | 'international';
-  /** IRR in Iran (shown as Toman), else the region's currency. */
-  currency: string;
-  fxUsdToIrr: string | null;
-  multiplier: string | null;
-  /** AI wallet units (IRR) per one unit of `currency`; 1 in Iran. Null when missing. */
-  walletRate: number | null;
-}
-
-async function priceContext(config: ServerConfig): Promise<PriceContext> {
-  const edition = await getPlatformEdition(config);
-  let regionMode: unknown = null;
-  try {
-    regionMode = await getPlatformRegionMode(config);
-  } catch {
-    regionMode = null;
-  }
-  const currency = currencyForEditionRegion(edition, regionMode);
-  const fx = await resolveFx(config, 'USD', 'IRR');
-  const { data: policy } = await getServiceClient(config)
-    .from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle();
-  const multiplier = (policy as { multiplier?: unknown } | null)?.multiplier;
-  const walletRate = currency === 'IRR' ? 1 : await aiWalletRate(config, currency);
-  return {
-    edition,
-    currency,
-    fxUsdToIrr: fx?.rate ?? null,
-    multiplier: multiplier === null || multiplier === undefined ? null : String(multiplier),
-    walletRate,
-  };
-}
-
-/** An IRR amount in the edition's currency: IRR as is in Iran (the panel shows Toman), else ÷ wallet rate. */
-function inCurrency(irr: number | null, pc: PriceContext): number | null {
-  if (irr === null) return null;
-  if (pc.currency === 'IRR') return irr;
-  if (!pc.walletRate) return null;
-  return Math.round((irr / pc.walletRate) * 1e6) / 1e6;
-}
-
-async function readProfileRow(config: ServerConfig): Promise<{ profile: typeof DEFAULT_CONVERSATION_PROFILE; measured: boolean }> {
-  const { data } = await getServiceClient(config)
-    .from('app_runtime_config').select('value').eq('key', 'ai_conversation_profile').maybeSingle();
-  const measured = readProfile((data as { value?: unknown } | null)?.value);
-  return measured ? { profile: measured, measured: true } : { profile: DEFAULT_CONVERSATION_PROFILE, measured: false };
-}
-
 adminAiModelsRouter.get('/overview', route(async (req, res) => {
   const config = cfg(req);
   const providers = await listProvidersForAdmin(config); // 409 before 307
@@ -210,7 +157,7 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     readRouting(config),
     readHealthRows(config),
     priceContext(config),
-    readProfileRow(config),
+    readConversationProfile(config),
     readLegacyDefaultProvider(config),
     getServiceClient(config).from('billing_plans').select('id, slug, name, localized, pricing_group, limits, ai_allowance, is_active'),
     loadProviderSecrets(config),

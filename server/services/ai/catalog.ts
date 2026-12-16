@@ -341,6 +341,11 @@ export interface PlatformChain {
   capabilities: Record<string, EntryCapabilities>;
 }
 
+/** What one catalog model can do (its own capabilities, else its provider's). */
+export function capabilitiesOfModel(snap: CatalogSnapshot, ref: RouteRef): EntryCapabilities {
+  return capabilitiesOf(snap.models.get(modelKey(ref.provider, ref.model)), ref.provider);
+}
+
 function capabilitiesOf(row: CatalogModelRow | undefined, provider: string): EntryCapabilities {
   const meta = catalogProvider(provider);
   const caps = row?.capabilities ?? {};

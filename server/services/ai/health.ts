@@ -69,6 +69,20 @@ export interface AiHealthTransition {
   consecutiveFailures: number;
   lastError: string | null;
   at: number;
+  /**
+   * False when the mark was earned with a credential the platform's shared
+   * health does not describe: the legacy plaintext key in a process that
+   * cannot decrypt the platform's keys (workers before they hold
+   * PLUGIN_SECRETS_MASTER_KEY). Kept in this process's memory only, never
+   * persisted, shared or alerted (healthPersistence.ts).
+   */
+  persist: boolean;
+}
+
+/** Options of a recorded outcome. */
+export interface AiHealthRecordOptions {
+  /** See AiHealthTransition.persist (default true). */
+  persist?: boolean;
 }
 
 type TransitionListener = (t: AiHealthTransition) => void;
@@ -80,7 +94,7 @@ export function onAiHealthTransition(listener: TransitionListener): () => void {
   return () => listeners.delete(listener);
 }
 
-function announce(provider: string, model: string, e: HealthEntry, now: number): void {
+function announce(provider: string, model: string, e: HealthEntry, now: number, persist = true): void {
   if (!listeners.size) return;
   const t: AiHealthTransition = {
     provider,
@@ -91,6 +105,7 @@ function announce(provider: string, model: string, e: HealthEntry, now: number):
     consecutiveFailures: e.failures.length,
     lastError: e.lastError,
     at: now,
+    persist,
   };
   for (const l of listeners) {
     try {
@@ -129,7 +144,7 @@ function entryFor(provider: string, model: string): HealthEntry {
   return e;
 }
 
-function cool(e: HealthEntry, cls: AiFailureClass, ms: number, now: number, state: HealthState = 'cooling', at?: { provider: string; model: string }): void {
+function cool(e: HealthEntry, cls: AiFailureClass, ms: number, now: number, state: HealthState = 'cooling', at?: { provider: string; model: string; persist?: boolean }): void {
   const before = e.state;
   const beforeUntil = e.cooldownUntil;
   e.state = state;
@@ -139,7 +154,7 @@ function cool(e: HealthEntry, cls: AiFailureClass, ms: number, now: number, stat
   e.failures = [];
   e.probeUntil = 0;
   // A new mark (or one renewed after it ran out) is a state change.
-  if (at && (before !== state || beforeUntil <= now)) announce(at.provider, at.model, e, now);
+  if (at && (before !== state || beforeUntil <= now)) announce(at.provider, at.model, e, now, at.persist !== false);
 }
 
 function countInWindow(e: HealthEntry, now: number): number {
@@ -155,7 +170,9 @@ export function recordAiFailure(
   cls: AiFailureClass,
   message?: string | null,
   now = Date.now(),
+  opts: AiHealthRecordOptions = {},
 ): void {
+  const persist = opts.persist !== false;
   const modelEntry = entryFor(provider, model);
   modelEntry.lastFailureAt = now;
   modelEntry.lastError = message ? String(message).slice(0, 300) : null;
@@ -163,18 +180,18 @@ export function recordAiFailure(
   switch (cls) {
     case 'model_unavailable':
     case 'model_incompatible':
-      cool(modelEntry, cls, HEALTH_RULES.deadMs, now, 'dead', { provider, model });
+      cool(modelEntry, cls, HEALTH_RULES.deadMs, now, 'dead', { provider, model, persist });
       return;
     case 'auth':
     case 'provider_quota': {
       const p = entryFor(provider, PROVIDER_WIDE);
       p.lastFailureAt = now;
       p.lastError = modelEntry.lastError;
-      cool(p, cls, cls === 'auth' ? HEALTH_RULES.authCoolMs : HEALTH_RULES.quotaCoolMs, now, 'cooling', { provider, model: PROVIDER_WIDE });
+      cool(p, cls, cls === 'auth' ? HEALTH_RULES.authCoolMs : HEALTH_RULES.quotaCoolMs, now, 'cooling', { provider, model: PROVIDER_WIDE, persist });
       return;
     }
     case 'rate_limited':
-      cool(modelEntry, cls, HEALTH_RULES.rateLimitCoolMs, now, 'cooling', { provider, model });
+      cool(modelEntry, cls, HEALTH_RULES.rateLimitCoolMs, now, 'cooling', { provider, model, persist });
       return;
     case 'overloaded':
     case 'unknown':
@@ -184,7 +201,7 @@ export function recordAiFailure(
         cls === 'timeout' || cls === 'network' ? HEALTH_RULES.transportThreshold : HEALTH_RULES.overloadThreshold;
       // Half-open probe failed: straight back to cooling.
       if (modelEntry.tripped || countInWindow(modelEntry, now) >= threshold) {
-        cool(modelEntry, cls, HEALTH_RULES.circuitCoolMs, now, 'cooling', { provider, model });
+        cool(modelEntry, cls, HEALTH_RULES.circuitCoolMs, now, 'cooling', { provider, model, persist });
       }
       return;
     }
@@ -196,7 +213,7 @@ export function recordAiFailure(
 }
 
 /** A success clears the model's entry and its provider's. */
-export function recordAiSuccess(provider: string, model: string, now = Date.now()): void {
+export function recordAiSuccess(provider: string, model: string, now = Date.now(), opts: AiHealthRecordOptions = {}): void {
   for (const [m, k] of [[model, key(provider, model)], [PROVIDER_WIDE, key(provider, PROVIDER_WIDE)]] as const) {
     const e = entries.get(k);
     if (!e) continue;
@@ -205,7 +222,7 @@ export function recordAiSuccess(provider: string, model: string, now = Date.now(
     fresh.lastFailureAt = e.lastFailureAt;
     fresh.lastError = e.lastError;
     entries.set(k, fresh);
-    if (e.state !== 'ok') announce(provider, m, fresh, now);
+    if (e.state !== 'ok') announce(provider, m, fresh, now, opts.persist !== false);
   }
   if (!entries.has(key(provider, model))) {
     const fresh = blank();

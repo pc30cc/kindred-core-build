@@ -815,11 +815,32 @@ export async function saveRouting(
 
 // ─── Health persistence (§2.7) ───────────────────────────────────────────
 
-const HEALTH_WRITE_MIN_MS = 30_000;
-const lastHealthWrite = new Map<string, { at: number; state: HealthState }>();
+/**
+ * What this process last WROTE (successfully) per entity: its state and the
+ * end of its mark. A transition is written unless the row already says the
+ * same thing (same state, a mark that does not end later). So:
+ *   - a mark renewed after it ran out (dead → expired → dead) is written:
+ *     its cooldown_until moves, or every node would treat a still-dead model
+ *     as healthy;
+ *   - a recovery ('ok') is always written when the last write was a mark:
+ *     health.ts announces a recovery once, so a dropped one would leave a
+ *     stale '*' row trimming every node's chain;
+ *   - a failed write is not remembered, so the next transition retries it.
+ * health.ts announces only real changes (a new mark, a renewed one, a
+ * recovery), and its shortest mark lasts 60 s, so this needs no time
+ * throttle of its own.
+ */
+const lastHealthWrite = new Map<string, { state: HealthState; until: number }>();
 
 export function resetHealthWriteThrottle(): void {
   lastHealthWrite.clear();
+}
+
+/** Forgets what was written for a provider (model null) or one model: a Clear, here or from the bus. */
+export function forgetHealthWrites(provider: string, model: string | null): void {
+  for (const k of [...lastHealthWrite.keys()]) {
+    if (k.startsWith(`${provider}\u0000`) && (model === null || k === modelKey(provider, model))) lastHealthWrite.delete(k);
+  }
 }
 
 export interface HealthTransition {
@@ -835,21 +856,17 @@ export interface HealthTransition {
 }
 
 /**
- * Writes a model's (or provider's) health on a STATE CHANGE, at most once per
- * entity per 30 s, and publishes 'ai' so the other nodes skip a dead model at
- * once. Fire-and-forget: a failure is logged, never thrown (the in-process
- * memory still holds). A no-op before 307.
+ * Writes a model's (or provider's) health on a change (see lastHealthWrite)
+ * and publishes 'ai' so the other nodes skip a dead model at once.
+ * Fire-and-forget: a failure is logged, never thrown (the in-process memory
+ * still holds). A no-op before 307.
  */
 export async function persistHealthTransition(config: ServerConfig, t: HealthTransition): Promise<boolean> {
   const key = modelKey(t.provider, t.model);
   const now = (t.at ?? new Date()).getTime();
+  const until = t.state === 'ok' ? 0 : (t.cooldownUntil?.getTime() ?? 0);
   const last = lastHealthWrite.get(key);
-  // State changes only; and at most one write per entity per 30 s, except
-  // that a model turning dead is always written (the other nodes must skip
-  // it at once).
-  if (last && last.state === t.state) return false;
-  if (last && now - last.at < HEALTH_WRITE_MIN_MS && t.state !== 'dead') return false;
-  lastHealthWrite.set(key, { at: now, state: t.state });
+  if (last && last.state === t.state && until <= last.until) return false;
   const iso = new Date(now).toISOString();
   const row: Record<string, unknown> = {
     provider: t.provider,
@@ -872,6 +889,7 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
       if (!isAiCatalogSchemaMissing(error)) console.warn('[ai] health write failed:', error.message);
       return false;
     }
+    lastHealthWrite.set(key, { state: t.state, until });
     publishCacheInvalidation(['ai']);
     return true;
   } catch (err) {
@@ -898,9 +916,7 @@ export async function clearHealth(
     if (isAiCatalogSchemaMissing(error)) throw new AiMigrationRequiredError();
     return { ok: false, status: 500, error: 'storage_error' };
   }
-  for (const k of [...lastHealthWrite.keys()]) {
-    if (k.startsWith(`${input.provider}\u0000`) && (model === null || k === modelKey(input.provider, model))) lastHealthWrite.delete(k);
-  }
+  forgetHealthWrites(input.provider, model);
   await audit(config, 'admin.ai_health.cleared', actor.userId, { provider: input.provider, model });
   // Every node: its snapshot reloads ('ai') and its in-process memory forgets
   // the mark (healthPersistence.ts; '*' alone clears the provider-wide mark).

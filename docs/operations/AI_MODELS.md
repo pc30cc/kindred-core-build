@@ -371,7 +371,12 @@ provider's key is rejected (`auth`, model `*`) or its quota runs out
   AI. It answers an empty list before 307, never 409.
 - **Email** to every platform admin (`user_roles.role = 'admin'`), through
   `sendPlatformEmail` (the email provider registry, the suppression list, the
-  brand's layout). It says what happened and what to do; it names the
+  brand's layout), as the stored template **`ai_model_alert`** (migration
+  307b: fa, en and tr for both editions; listed in Super Admin → Branding →
+  Email templates, where it can be edited). Its values are
+  `{alert_title}`, `{what}`, `{todo}`, `{last_error}`, `{action_url}`
+  (`server/services/ai/healthAlertWords.ts`); while the row is missing the
+  sender's own text goes out. It says what happened and what to do; it names the
   provider and the model, never a key (the provider's error is redacted again
   and cut to 300 characters). Language: each admin's dashboard language when
   the platform's email languages include it, else the region's first one
@@ -386,8 +391,8 @@ provider's key is rejected (`auth`, model `*`) or its quota runs out
 
 
 
-0. WebYar: migration 307 applied by hand before the merge (CLAUDE.md
-   ledger); RESPOK: its migrator on push.
+0. WebYar: migrations 307 and 307b applied by hand before the merge
+   (CLAUDE.md ledger); RESPOK: its migrator on push.
 1. Providers → AI → **Move the current key here** (or type the OpenAI key).
 2. Add the other vendors' keys when the owner provides them; **Test** each.
 3. **Sync models**, **Import suggestions**.

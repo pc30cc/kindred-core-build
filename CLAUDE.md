@@ -763,6 +763,10 @@ over unchanged. A full disk stops Postgres too.
     run a no-op). The file applied is sha256 `<to be filled>`. A schema dump
     of `ai_models` and the run's logs: `/root/webyar-migrate-307/`. RESPOK by
     its migrator on push.
+    With it, `307b_ai_model_alert_email_template.sql` (the AI health alert's
+    email template `ai_model_alert`, fa/en/tr for both editions, added only
+    where no row exists): APPLIED AT <time, UTC, to be filled by the
+    coordinator>, sha256 `<to be filled>`. RESPOK by its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

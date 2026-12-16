@@ -602,9 +602,14 @@ follows the model that answers, not a fixed amount
   route, and only on a plan with `ai_model_choice`: the plan picker counts
   each other plan at the public number (that plan would use the platform
   default), and the AI card uses the saved model only while the current
-  plan allows choosing (`server/services/ai/pricingChoice.ts`). Everything
-  else reads the public number. The website shows the model's display name
-  only.
+  plan allows choosing (`server/services/ai/pricingChoice.ts`, over PR 3's
+  `getStoredChoice`, `workspacePlanAllowsChoice` and `isOfferedIn`, plus the
+  dead check). Everything else reads the public number.
+- **Model names.** The public pricing pages show the effective default's
+  display name only (`ai_credit.model.display_name`, design §2.10: a public
+  page, not a workspace). In the panel (owner decision 5) a workspace whose
+  current plan lacks `ai_model_choice` sees the same counts with no model
+  named: `ai_conversation_model` and the AI card's `model` are `null`.
 - **The token profile** (`app_runtime_config.ai_conversation_profile`:
   `input_tokens`, `output_tokens`, `window_days`, `measured_at`,
   `measured_by`, `sample_size`, `use_for_public_prices`). Routing tab →

@@ -56,7 +56,11 @@ export interface AiConversationEstimate {
   cost_wallet: number;
   /** The same in minor units of the account currency; null without a rate. */
   cost_minor: number | null;
-  /** The model the estimate follows (display name only); null on the fixed basis. */
+  /**
+   * The model the estimate follows (display name only); null on the fixed
+   * basis, and for a workspace whose plan lacks ai_model_choice (owner
+   * decision 5: no model names without the key).
+   */
   model: string | null;
   /** About how many conversations the wallet holds now (rounded down, never padded). */
   available: number;

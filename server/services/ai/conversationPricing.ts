@@ -42,6 +42,7 @@ import {
   type CatalogSnapshot,
   type OpenPrice,
 } from './catalog.js';
+import { isOfferedIn } from './workspaceModelChoice.js';
 import { planAllowsChoice, savedChoiceRef } from './pricingChoice.js';
 import { suggestedModel } from '../../../shared/ai/modelCatalog.js';
 import type { RouteRef } from '../../../shared/ai/modelRouting.js';
@@ -200,16 +201,14 @@ export async function publicConversationBasis(config: ServerConfig): Promise<Con
 }
 
 /**
- * Whether a saved workspace choice can be priced now: on a usable provider,
- * enabled, offered to workspaces, not retired, priced and not dead. A
- * cooldown does not count against it (owner decision 2: numbers must not
- * flicker with an outage), unlike the call route, which skips a cooling
- * choice for that one call.
+ * Whether a saved workspace choice cannot be priced now: not on offer to
+ * workspaces (PR 3's isOfferedIn: enabled, "Workspaces may choose", not
+ * retired, priced, on a usable provider) or dead. A cooldown does not count
+ * against it (owner decision 2: numbers must not flicker with an outage),
+ * unlike the call route, which skips a cooling choice for that one call.
  */
 function choiceProblem(snap: CatalogSnapshot, ref: RouteRef): boolean {
-  if (entryProblem(snap, ref, {}, true) !== null) return true;
-  const row = snap.models.get(modelKey(ref.provider, ref.model));
-  if (!row?.workspace_selectable) return true;
+  if (!isOfferedIn(snap, ref)) return true;
   return healthVerdict(snap, ref).state === 'dead';
 }
 
@@ -256,13 +255,23 @@ export function planBasis(
 /**
  * A workspace's basis now (the billing page's AI card): its saved model's
  * when its current plan allows choosing and the model can be priced, else
- * the public basis (the website's number). Never throws.
+ * the public basis (the website's number). Owner decision 5: a workspace
+ * whose plan lacks `ai_model_choice` is never told a model name, so the
+ * basis then carries none (the count is unchanged). Never throws.
  */
 export async function workspaceConversationBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
-  const [pub, choice] = await Promise.all([publicConversationBasis(config), workspaceChoiceBasis(config, workspaceId)]);
-  if (!choice || !workspaceId) return pub;
-  const allowed = await planAllowsChoice(config, workspaceId).catch(() => false);
-  return allowed ? choice : pub;
+  const [pub, choice, allowed] = await Promise.all([
+    publicConversationBasis(config),
+    workspaceChoiceBasis(config, workspaceId),
+    workspaceId ? planAllowsChoice(config, workspaceId).catch(() => false) : Promise.resolve(false),
+  ]);
+  if (!allowed) return withoutModelName(pub);
+  return choice ?? pub;
+}
+
+/** The same count with no model named (owner decision 5). */
+export function withoutModelName(basis: ConversationBasis): ConversationBasis {
+  return basis.modelDisplayName === null ? basis : { costIrr: basis.costIrr, modelDisplayName: null };
 }
 
 // ─── Measuring the profile ───────────────────────────────────────────────

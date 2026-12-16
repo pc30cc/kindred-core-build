@@ -21,7 +21,8 @@ import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEve
 import { aiWalletRate } from './aiPacks.js';
 import { walletToMinor } from '../../../../shared/aiPacks.js';
 import { aiConversationsEstimate, planAiAllowance } from '../../../../shared/planLimits.js';
-import { planBasis, publicConversationBasis, workspaceChoiceBasis } from '../../ai/conversationPricing.js';
+import { planBasis, publicConversationBasis, withoutModelName, workspaceChoiceBasis } from '../../ai/conversationPricing.js';
+import { planAllowsChoice } from '../../ai/pricingChoice.js';
 import { readWithColumnFallback } from '../../../lib/missingColumn.js';
 import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
 import { entitlementsForEdition } from '../../../../shared/edition.js';
@@ -56,7 +57,11 @@ export interface PlanOption {
    * basis while the public-prices switch is off). 0 without credit.
    */
   ai_conversations: number;
-  /** The model the estimate follows (display name only); null on the fixed basis. */
+  /**
+   * The model the estimate follows (display name only); null on the fixed
+   * basis, and always null for a workspace whose plan lacks ai_model_choice
+   * (owner decision 5: no model names without the key).
+   */
   ai_conversation_model: string | null;
   /** The pricing-page tab (migration 305): 'human' (Human support) or 'human_ai' (Human + AI). */
   pricing_group: PricingGroup;
@@ -132,11 +137,19 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
     aiWalletRate(config, currency),
     // The public basis, and the workspace's saved model's (applied only to
     // plans with ai_model_choice: another plan would use the platform default).
-    Promise.all([publicConversationBasis(config), workspaceChoiceBasis(config, workspaceId)]),
+    Promise.all([
+      publicConversationBasis(config),
+      workspaceChoiceBasis(config, workspaceId),
+      workspaceId ? planAllowsChoice(config, workspaceId).catch(() => false) : Promise.resolve(false),
+    ]),
   ]);
-  const [publicBasis, choiceBasis] = bases;
-  const basisOf = (row: Record<string, unknown>) =>
-    planBasis({ entitlements: row.entitlements as Record<string, unknown> | null }, publicBasis, choiceBasis);
+  const [publicBasis, choiceBasis, mayNameModels] = bases;
+  // Owner decision 5: model names only for a workspace whose current plan has
+  // ai_model_choice; the counts are the same either way.
+  const basisOf = (row: Record<string, unknown>) => {
+    const basis = planBasis({ entitlements: row.entitlements as Record<string, unknown> | null }, publicBasis, choiceBasis);
+    return mayNameModels ? basis : withoutModelName(basis);
+  };
   const out: PlanOption[] = [];
   for (const row of rows) {
     const slug = String(row.slug ?? '');

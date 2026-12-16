@@ -12,6 +12,8 @@
  *   - the plan picker applies the saved model only to plans with
  *     ai_model_choice; every other plan reads the public basis (review, PR 4);
  *   - the AI card applies it only while the current plan allows choosing;
+ *   - owner decision 5: a workspace whose current plan lacks ai_model_choice
+ *     is never told a model name (the counts are unchanged);
  *   - the switch off keeps the fixed 5000 Rial basis whatever was saved;
  *   - the AI section carries the cost of one conversation in the
  *     account currency (Rial stored for Toman in Iran; USD or TRY cents
@@ -163,10 +165,12 @@ describe('workspaceConversationBasis (the AI card)', () => {
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(MINI);
   });
 
-  it('a saved choice on a plan without ai_model_choice: the public basis', async () => {
+  it('a saved choice on a plan without ai_model_choice: the public count, and no model named (owner decision 5)', async () => {
     h.saved = MINI_REF;
     h.allows = false;
-    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual({ costIrr: LUNA.costIrr, modelDisplayName: null });
+    h.saved = null;
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual({ costIrr: LUNA.costIrr, modelDisplayName: null });
   });
 
   it('a cooling chosen model keeps its numbers; a dead one falls back', async () => {
@@ -210,13 +214,33 @@ describe('the plan picker (listPlanOptions)', () => {
     prices: credit === 0 ? {} : { USD: { monthly: 2900 } }, ai_allowance: credit ? { IRR: credit } : {},
   });
 
-  it('the public basis on every plan without a saved choice', async () => {
+  it('the public basis on every plan without a saved choice; model names only with the key (owner decision 5)', async () => {
     h.plans = [plan('p1', 'free', 0), plan('p2', 'pro-ai', 11_000_000), plan('p3', 'business-ai', 33_000_000, { ai_model_choice: true })];
-    const options = await listPlanOptions(cfg, 'USD', 'ws-1');
+    h.allows = true;
+    let options = await listPlanOptions(cfg, 'USD', 'ws-1');
     expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
       ['free', 0, 'GPT-6 Luna'],
       ['pro-ai', 750, 'GPT-6 Luna'],
       ['business-ai', 2300, 'GPT-6 Luna'],
+    ]);
+    // The current plan lacks ai_model_choice: the same counts, no model anywhere.
+    h.allows = false;
+    options = await listPlanOptions(cfg, 'USD', 'ws-1');
+    expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
+      ['free', 0, null],
+      ['pro-ai', 750, null],
+      ['business-ai', 2300, null],
+    ]);
+  });
+
+  it('without the key a saved choice still counts on the plans that would allow it, unnamed', async () => {
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.allows = false;
+    h.plans = [plan('p2', 'pro-ai', 11_000_000), plan('p3', 'business-ai', 33_000_000, { ai_model_choice: true })];
+    const options = await listPlanOptions(cfg, 'USD', 'ws-1');
+    expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
+      ['pro-ai', 750, null],
+      ['business-ai', 300, null],
     ]);
   });
 
@@ -249,9 +273,13 @@ describe('the AI card (aiSection)', () => {
     h.account = { currency: 'USD' };
     h.lots = lots(1_000_000);
     h.packs = { USD: [{ id: 's', price_minor: 500, credit_minor: 500, active: true }, { id: 'm', price_minor: 2000, credit_minor: 2400, active: true }] };
+    h.allows = true;
     const s = await aiSection(cfg, 'ws-1');
     // 14659 Rial ÷ 2,200,000 × 100 = 0.67 cents → 0; $5 = 11,000,000 Rial → 750; $24 = 52,800,000 → 3602 → 3600.
     expect(s.conversations).toEqual({ cost_wallet: 14_659, cost_minor: 0, model: 'GPT-6 Luna', available: 68, packs: { s: 750, m: 3600 } });
+    // Without the key: the same numbers, no model named (owner decision 5).
+    h.allows = false;
+    expect((await aiSection(cfg, 'ws-1')).conversations).toEqual({ cost_wallet: 14_659, cost_minor: 0, model: null, available: 68, packs: { s: 750, m: 3600 } });
     expect(s.currency).toBe('USD');
   });
 

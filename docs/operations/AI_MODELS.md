@@ -633,7 +633,13 @@ follows the model that answers, not a fixed amount
   `profile_required`) is **off by default** (owner decision 11): while it is
   off every customer number keeps `AI_CONVERSATION_COST_IRR` (5000 Rial), as
   before PR 4. A later measurement keeps the switch as it is, so with it on a
-  saved re-measurement moves public numbers at once.
+  saved re-measurement moves public numbers at once. Both writes are
+  compare-and-set on the row's `updated_at` (a changed row is read again):
+  a save writes only the token fields and the switch only the switch, so
+  neither undoes the other, and a failed read is refused (500
+  `storage_error`), never read as "no profile". The card says "on" only when
+  the server really counts with the model; on but on the fixed amount (the
+  default's price, the rate or the multiplier missing) it says so.
 - **Fallback.** Anything missing (no profile, no priced chain model, no FX
   rate or multiplier, a failed read) keeps 5000 Rial; the plans list never
   fails for it. Public numbers are memoized 60 s per process and dropped by
@@ -642,9 +648,12 @@ follows the model that answers, not a fixed amount
   the fixed basis for a workspace's own model too; a saved model that cannot
   be priced falls back to the public number.
 - **Currency.** Iran: Rial stored, Toman shown. International: the
-  customer's USD or TRY through `billing_ai_wallet_rate` (the card's cost
-  of a conversation in cents or kuruş, hidden under one minor unit), never
-  Rial or Toman.
+  customer's USD or TRY through `billing_ai_wallet_rate`, never Rial or
+  Toman. The AI card's cost of a conversation is sent unrounded (minor
+  units with decimals: a price is never floored like a balance) and shown
+  with up to 4 decimals ($0.0173), hidden under half a minor unit. A pack's
+  "≈ N conversations" is rounded down like the wallet line, never the
+  pricing pages' rounding (which pads to at least 10).
 
 #### Rollout of PR 4 (each brand, its own Super Admin)
 

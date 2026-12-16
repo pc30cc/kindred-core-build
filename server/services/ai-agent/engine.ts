@@ -35,7 +35,7 @@ import { runAnswerStage } from './engine/answerStage.js';
 import { runGenerationStage } from './engine/generationStage.js';
 import { runDeliveryStage } from './engine/deliveryStage.js';
 import { logRun } from './logs.js';
-import { resolveAIConfig } from '../ai/index.js';
+import { resolveAIConfig, routeEntriesOf } from '../ai/index.js';
 import {
   beginAiRunGuarded,
   settleAiRun,
@@ -98,8 +98,9 @@ async function runGuarded(
     }
 
     return await runInternal(config, input);
-  } catch (err: any) {
-    console.warn('[ai-agent] engine failed:', err?.message || err);
+  } catch (caught: unknown) {
+    const err = caught as { message?: string } | null;
+    console.warn('[ai-agent] engine failed:', err?.message || caught);
     // Persist the failure so a silent AI (no reply, no run row) is always
     // diagnosable from ai_agent_runs instead of only from server stdout.
     try {
@@ -111,7 +112,7 @@ async function runGuarded(
         status: 'failed',
         inputText: input.question || null,
         outputText: null,
-        metadata: { error: String(err?.message || err), stack: String(err?.stack || '').slice(0, 2000) },
+        metadata: { error: String(err?.message || caught), stack: String((caught as { stack?: string } | null)?.stack || '').slice(0, 2000) },
       });
     } catch { /* logging must never mask the original failure */ }
     return { ran: false, action: 'failed', reason: err?.message || 'engine_error' };
@@ -137,8 +138,8 @@ async function runInternal(
     const result = await runStages(config, input, pre);
     if (runCtx) await closeTurnRun(config, runCtx, null);
     return result;
-  } catch (err: any) {
-    if (runCtx) await closeTurnRun(config, runCtx, String(err?.message || 'engine_error'));
+  } catch (err: unknown) {
+    if (runCtx) await closeTurnRun(config, runCtx, String((err as { message?: string } | null)?.message || 'engine_error'));
     throw err;
   }
 }
@@ -152,11 +153,17 @@ async function openTurnRun(
   // here is a cheap DB read (the generation stage resolves the same config).
   let estimateProvider: string | undefined;
   let estimateModel: string | undefined;
+  // The route's fallbacks: under ENFORCED the first PRICED model sizes the
+  // reservation, so an unpriced head does not refuse a turn a fallback can take.
+  let estimateCandidates: Array<{ provider: string; model: string }> = [];
   try {
     const aiConfig = await resolveAIConfig(config, input.workspaceId);
     if (aiConfig) {
       estimateProvider = aiConfig.provider;
       estimateModel = aiConfig.model;
+      estimateCandidates = routeEntriesOf(aiConfig)
+        .slice(1)
+        .map((e) => ({ provider: e.provider, model: e.model }));
     }
   } catch {
     /* fall through: billing decides how to treat a missing estimate */
@@ -185,6 +192,7 @@ async function openTurnRun(
         promptChars: (input.question || '').length,
         provider: estimateProvider,
         model: estimateModel,
+        ...(estimateCandidates.length > 0 ? { candidates: estimateCandidates } : {}),
       },
     });
 
@@ -211,7 +219,7 @@ async function closeTurnRun(
     else await failAiRun(config, ctx, 'no_billable_usage');
   } catch (err) {
     // The recovery worker settles/releases anything left behind.
-    console.warn('[ai-billing] run not closed:', (err as any)?.message);
+    console.warn('[ai-billing] run not closed:', (err as { message?: string } | null)?.message);
   }
 }
 

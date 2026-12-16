@@ -305,6 +305,8 @@ If the source is thin, still produce a useful article from what is there — nev
       maxTokens: 4096,
       temperature: 0.2,
       jsonMode: true,
+      // Nobody waits on a KB article: the longer failover budget applies.
+      latencyClass: 'background',
     });
   } catch (caught: unknown) {
     const err = caught as { message?: string; name?: string; stack?: string } | null | undefined;

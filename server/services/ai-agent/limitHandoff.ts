@@ -21,6 +21,7 @@ import type { AgentSettings } from './settings.js';
 import { logRun } from './logs.js';
 import { insertAiMessage, deriveAgentDisplay } from './responder.js';
 import { commitNeedsHuman, routeAfterHandoff, type HandoffReason } from './handoffState.js';
+import { AiBillingError } from '../ai-billing/errors.js';
 
 export type LimitReason =
   | 'max_replies_reached'
@@ -51,14 +52,14 @@ export function pickLimitHandoffMessage(
 async function readMeta(
   config: ServerConfig,
   conversationId: string,
-): Promise<Record<string, any>> {
+): Promise<Record<string, unknown>> {
   const sb = getServiceClient(config);
   const { data } = await sb
     .from('conversations')
     .select('metadata')
     .eq('id', conversationId)
     .maybeSingle();
-  return ((data as any)?.metadata || {}) as Record<string, any>;
+  return ((data as { metadata?: Record<string, unknown> } | null)?.metadata || {}) as Record<string, unknown>;
 }
 
 /** Atomic shallow metadata patch (migration 057) — no lost updates. */
@@ -118,7 +119,7 @@ export async function runLimitHandoff(
   config: ServerConfig,
   input: RunLimitHandoffInput,
 ): Promise<RunLimitHandoffResult> {
-  const fallbackBehavior = (input.settings as any).fallback_behavior || 'handoff';
+  const fallbackBehavior = (input.settings as { fallback_behavior?: string }).fallback_behavior || 'handoff';
   const suppressMessage = fallbackBehavior === 'silent' || input.suppressVisitorMessage === true;
   const meta = await readMeta(config, input.conversationId);
 
@@ -282,7 +283,7 @@ export async function runLimitHandoff(
         .select('metadata')
         .eq('id', inserted.id)
         .maybeSingle();
-      const m = ((msgRow as any)?.metadata || {}) as Record<string, unknown>;
+      const m = ((msgRow as { metadata?: Record<string, unknown> } | null)?.metadata || {}) as Record<string, unknown>;
       await sb
         .from('conversation_messages')
         .update({
@@ -302,21 +303,33 @@ export async function runLimitHandoff(
 }
 
 
-/** Detect credit / plan limit errors coming from the AI provider layer. */
-export function detectLimitErrorReason(message: string | undefined | null): LimitReason | null {
-  if (!message) return null;
-  const m = message.toLowerCase();
+/**
+ * Detects a WORKSPACE limit behind an AI failure: its AI credit ran out
+ * (Core's own AiBillingError `ai_allowance_exhausted`) or its plan refused.
+ *
+ * Checked on the error object first. A provider's own "insufficient
+ * credits" / "quota" message is the PLATFORM's vendor account running dry,
+ * never the workspace's credit: it is a failover class
+ * (`provider_quota`, shared/ai/failover.ts), not a reason to tell the visitor
+ * the business is out of credit (2026-12-16). Only Core's own wording is
+ * matched in a bare message.
+ */
+export function detectLimitErrorReason(errOrMessage: unknown): LimitReason | null {
+  if (errOrMessage instanceof AiBillingError) {
+    return errOrMessage.code === 'ai_allowance_exhausted' ? 'no_credits' : null;
+  }
+  const name = (errOrMessage as { name?: unknown } | null)?.name;
+  if (name === 'AiRuntimeError' || name === 'AiFailoverError') return null;
+  const raw =
+    typeof errOrMessage === 'string'
+      ? errOrMessage
+      : (errOrMessage as { message?: unknown } | null)?.message;
+  if (typeof raw !== 'string' || !raw) return null;
+  const m = raw.toLowerCase();
   if (m.includes('plan_limit') || m.includes('plan limit') || m.includes('upgrade required')) {
     return 'plan_limit_reached';
   }
-  if (
-    m.includes('no_credits') ||
-    m.includes('insufficient_credits') ||
-    m.includes('insufficient credit') ||
-    m.includes('out of credits') ||
-    m.includes('credit_limit') ||
-    m.includes('quota') && m.includes('credit')
-  ) {
+  if (m.includes('ai_allowance_exhausted') || m.includes('ai balance exhausted')) {
     return 'no_credits';
   }
   return null;

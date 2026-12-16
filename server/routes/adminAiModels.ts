@@ -592,11 +592,13 @@ adminAiModelsRouter.post('/import-legacy', route(async (req, res) => {
     turnedOn.add(id);
     return null;
   };
+  /** Turned off again (saveModel publishes, like every catalog write). */
+  const turnedOff = new Set<string>();
   const turnOff = async (ids: Iterable<string>) => {
     for (const id of [...ids]) {
-      if (!turnedOn.has(id)) continue;
+      if (!turnedOn.has(id) || turnedOff.has(id)) continue;
       await saveModel(config, provider, id, { selectable: false }, actor);
-      turnedOn.delete(id);
+      turnedOff.add(id);
     }
   };
 

@@ -137,6 +137,8 @@ import { startGmailWatchRenewalTicker } from './services/channels/gmail/watchRen
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
 import { startChatRoutingTicker } from './services/chatRoutingTicker.js';
 import { startConversationIdleCloseTicker } from './services/conversationIdleCloseTicker.js';
+import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
+import { startAiCatalogCheckTicker } from './services/ai/catalogSync.js';
 import { startTeamCallTicker } from './services/teamCallTicker.js';
 import { startAppReviewVisitorsTicker } from './services/appReview/visitorsTicker.js';
 import { startDatabaseBackupScheduler } from './services/backup/databaseBackup.js';
@@ -1028,6 +1030,14 @@ const httpServer = app.listen(config.port, () => {
   // while the Super Admin's switch is off, a no-op before migration 284; the
   // widget only before 286). See server/services/conversationIdleCloseTicker.ts.
   startConversationIdleCloseTicker(config);
+
+  // AI models (migration 307; docs/operations/AI_MODELS.md): the failover
+  // loop's health marks are written to ai_model_health and fanned out on the
+  // cache bus, and once a night (hourly ticks, leased) each enabled
+  // provider's model list is read through the AI Runtime, flagging chain
+  // models the provider no longer lists. Both are no-ops before 307.
+  startAiHealthPersistence(config);
+  startAiCatalogCheckTicker(config);
 
   // Colleague calls — a call still ringing 45 s after it was placed is
   // missed: the callee's Android phones stop, both members are told, and the

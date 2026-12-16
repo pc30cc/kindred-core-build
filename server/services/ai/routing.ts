@@ -15,29 +15,48 @@
  *     failover loop iterates. A bare {provider, model} (engine test mocks,
  *     hand-built worker configs) stays a single-attempt route.
  *
- * Today's sources (no migration needed):
+ * Sources, in order (docs/design/2026-12-16-ai-models.md §2.5):
  *   1. Workspace BYOK — an active `provider_configs` row of type 'ai' with an
  *      api_key: that config ALONE. Never a platform fallback behind it,
  *      because a fallback would change who pays the provider.
- *   2. Legacy platform default — `app_runtime_config.default_ai_provider`
+ *   2. Workspace choice — HOOK for PR 3 (migration 308,
+ *      `workspace_ai_model_choice`, plan key `ai_model_choice`): the chosen
+ *      model at the head, then the platform chain without it. Not wired yet:
+ *      resolveWorkspaceChoice() answers null.
+ *   3. Platform chain — `app_runtime_config.ai_model_routing` over the
+ *      catalog (migration 307), filtered by server/services/ai/catalog.ts
+ *      (provider enabled and its key decrypts, model enabled and not
+ *      retired, persisted health, capabilities, priced under ENFORCED),
+ *      with the Super Admin's failover budget.
+ *   4. Legacy platform default — `app_runtime_config.default_ai_provider`
  *      (flat or nested shape) plus its optional `fallback_models`: model ids
- *      of the SAME provider, tried with the same key and endpoint.
- *   3. Nothing → null (the "No AI provider configured" path and the
+ *      of the SAME provider, tried with the same key and endpoint. Used
+ *      before 307 is applied, while no routing is saved, or when nothing in
+ *      the chain is usable.
+ *   5. Nothing → null (the "No AI provider configured" path and the
  *      `no_ai_provider` handoff).
  *
  * Database only — no provider contact, no provider hostnames (the AI Runtime
- * owns the endpoint catalog). Nothing is cached: a change applies to the
- * next call.
+ * owns the endpoint catalog). The catalog part is a per-process snapshot
+ * (15 s, dropped at once by cache scopes 'ai' and 'all', on every node), so a
+ * Super Admin change applies from the next message; BYOK and the legacy row
+ * are read per call, as before.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
+import type { FailoverBudget } from '../../../shared/ai/modelRouting.js';
+import { resolvePlatformChain, type EntryCapabilities } from './catalog.js';
 
-export type AIRouteSource = 'workspace_byok' | 'legacy_default';
+export type AIRouteSource = 'workspace_byok' | 'workspace_choice' | 'platform_chain' | 'legacy_default';
 
 export interface AIRoute {
   entries: AIConfig[];
   source: AIRouteSource;
+  /** The Super Admin's failover budget (platform chain only). */
+  failover?: FailoverBudget;
+  /** What each entry can do, keyed `provider/model` (platform chain only). */
+  capabilities?: Record<string, EntryCapabilities>;
 }
 
 /** What the call needs from a model (used by the catalog resolver; the legacy route ignores it). */
@@ -112,7 +131,7 @@ function withRoute(route: AIRoute): RoutedAIConfig {
 export async function resolveAIRoute(
   serverConfig: ServerConfig,
   workspaceId: string,
-  _needs: AIRouteNeeds = {},
+  needs: AIRouteNeeds = {},
 ): Promise<AIRoute | null> {
   const sb = getServiceClient(serverConfig);
 
@@ -164,7 +183,21 @@ export async function resolveAIRoute(
     }
   }
 
-  // 2. Global default from runtime config
+  // 2. The workspace's own choice (PR 3).
+  const chosen = await resolveWorkspaceChoice(serverConfig, workspaceId, needs);
+  if (chosen) return chosen;
+
+  // 3. The platform chain (migration 307). Null before 307, without a saved
+  // routing, or when nothing in it is usable now: the legacy row answers.
+  const chain = await resolvePlatformChain(serverConfig, needs).catch((err: unknown) => {
+    console.warn('[ai] platform chain unavailable, using the legacy default:', err instanceof Error ? err.message : err);
+    return null;
+  });
+  if (chain && chain.entries.length > 0) {
+    return { source: 'platform_chain', entries: chain.entries, failover: chain.failover, capabilities: chain.capabilities };
+  }
+
+  // 4. Global default from runtime config
   const { data: globalConfig } = await sb
     .from('app_runtime_config')
     .select('value')
@@ -209,8 +242,25 @@ export async function resolveAIRoute(
 }
 
 /**
+ * HOOK for PR 3 (workspace model choice by plan): when the plan has
+ * `ai_model_choice` and `workspace_ai_model_choice` names a model that is
+ * enabled, offered to workspaces and priced on an enabled provider, the
+ * route is that model followed by the platform chain without it
+ * (resolvePlatformChain(cfg, needs, { exclude })), source 'workspace_choice'.
+ * Until then nobody chooses: null.
+ */
+export async function resolveWorkspaceChoice(
+  _serverConfig: ServerConfig,
+  _workspaceId: string,
+  _needs: AIRouteNeeds,
+): Promise<AIRoute | null> {
+  return null;
+}
+
+/**
  * Resolve AI provider config from DB for a workspace (the route's head).
- * Resolution: workspace provider_configs → global app_runtime_config → null.
+ * Resolution: workspace provider_configs → (workspace choice) → platform
+ * chain → global default_ai_provider → null.
  * The full route rides along on the non-enumerable `route` field.
  */
 export async function resolveAIConfig(serverConfig: ServerConfig, workspaceId: string): Promise<RoutedAIConfig | null> {
@@ -223,4 +273,28 @@ export async function resolveAIConfig(serverConfig: ServerConfig, workspaceId: s
 export function routeEntriesOf(aiConfig: AIConfig): AIConfig[] {
   const route = (aiConfig as RoutedAIConfig).route;
   return route && Array.isArray(route.entries) && route.entries.length > 0 ? route.entries : [aiConfig];
+}
+
+/**
+ * The entries a call with these needs may try: a JSON-mode call skips models
+ * that cannot answer in JSON (Anthropic, whose runtime handler ignores
+ * jsonMode), a tools call those without tools. Only the platform chain knows
+ * capabilities; any other route is returned as is. Never empties a route:
+ * when nothing fits, the route is kept whole (the model then answers as it
+ * can, as before).
+ */
+export function entriesForNeeds(aiConfig: AIConfig, entries: AIConfig[], needs: AIRouteNeeds): AIConfig[] {
+  const caps = (aiConfig as RoutedAIConfig).route?.capabilities;
+  if (!caps || (!needs.json && !needs.tools)) return entries;
+  const fit = entries.filter((e) => {
+    const c = caps[`${e.provider}/${e.model}`];
+    if (!c) return true;
+    return !(needs.json && c.json === false) && !(needs.tools && c.tools === false);
+  });
+  return fit.length ? fit : entries;
+}
+
+/** The route's failover budget, when the Super Admin saved one. */
+export function routeFailoverOf(aiConfig: AIConfig): FailoverBudget | null {
+  return (aiConfig as RoutedAIConfig).route?.failover ?? null;
 }

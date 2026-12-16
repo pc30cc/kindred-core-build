@@ -213,12 +213,9 @@ export function resetCatalogSnapshot(): void {
   generation += 1;
 }
 
-onInvalidate('ai', () => {
-  resetCatalogSnapshot();
-  // A newly published price applies on every node at once (the rate memo's
-  // 15 s TTL stays as the backstop).
-  resetRateCache();
-});
+// The rate memo (ai-billing/rates.ts) and the billing mode listen to 'ai'
+// themselves.
+onInvalidate('ai', () => resetCatalogSnapshot());
 
 function emptySnapshot(status: CatalogSnapshot['status']): CatalogSnapshot {
   return { status, providers: new Map(), models: new Map(), prices: new Map(), routing: null, health: new Map(), loadedAt: Date.now() };
@@ -331,10 +328,26 @@ export function entryProblem(
   return null;
 }
 
+export interface EntryCapabilities {
+  json: boolean;
+  tools: boolean;
+}
+
 export interface PlatformChain {
   entries: AIConfig[];
   failover: FailoverBudget;
   skipped: Array<{ ref: RouteRef; reason: ChainSkipReason }>;
+  /** Keyed `provider/model`: what each entry can do (the loop skips a misfit for a JSON or tools call). */
+  capabilities: Record<string, EntryCapabilities>;
+}
+
+function capabilitiesOf(row: CatalogModelRow | undefined, provider: string): EntryCapabilities {
+  const meta = catalogProvider(provider);
+  const caps = row?.capabilities ?? {};
+  return {
+    json: caps.json ?? meta?.json ?? true,
+    tools: caps.tools ?? meta?.tools ?? true,
+  };
 }
 
 /**
@@ -379,7 +392,9 @@ export async function resolvePlatformChain(
     entries.push(providerAiConfig(snap.providers.get(bestCooling.ref.provider)!, bestCooling.ref.model));
   }
   if (!entries.length) return null;
-  return { entries, failover: snap.routing.failover, skipped };
+  const capabilities: Record<string, EntryCapabilities> = {};
+  for (const e of entries) capabilities[`${e.provider}/${e.model}`] = capabilitiesOf(snap.models.get(modelKey(e.provider, e.model)), e.provider);
+  return { entries, failover: snap.routing.failover, skipped, capabilities };
 }
 
 /**
@@ -388,7 +403,7 @@ export async function resolvePlatformChain(
  * the caller may still use the legacy key). Never failed over: stored
  * vectors and `embedding_model` must match.
  */
-export async function resolveEmbeddingProvider(config: ServerConfig): Promise<{
+export async function resolvePlatformEmbedding(config: ServerConfig): Promise<{
   provider: string; apiKey: string; model: string; baseUrl?: string; orgId?: string; endpointScope: 'platform';
 } | null> {
   const snap = await getCatalogSnapshot(config);
@@ -887,6 +902,8 @@ export async function clearHealth(
     if (k.startsWith(`${input.provider}\u0000`) && (model === null || k === modelKey(input.provider, model))) lastHealthWrite.delete(k);
   }
   await audit(config, 'admin.ai_health.cleared', actor.userId, { provider: input.provider, model });
-  publishCacheInvalidation(['ai']);
+  // Every node: its snapshot reloads ('ai') and its in-process memory forgets
+  // the mark (healthPersistence.ts; '*' alone clears the provider-wide mark).
+  publishCacheInvalidation(['ai', `ai_health_clear:${input.provider}|${model ?? ''}`]);
   return { ok: true, cleared: Array.isArray(data) ? data.length : 0 };
 }

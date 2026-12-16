@@ -17,8 +17,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
-import * as runtimeClient from './runtimeClient.js';
-import { AiRuntimeError } from './runtimeClient.js';
+import { AiRuntimeError, runtimeListModels } from './runtimeClient.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
 import {
   loadProviderSecrets,
@@ -38,31 +37,21 @@ export interface ListedModel {
   kind?: string;
 }
 
-type ListModels = (config: ServerConfig, aiConfig: AIConfig) => Promise<ListedModel[] | { models?: ListedModel[] }>;
-
-/** runtimeClient's model listing (the AI Runtime's /models route), when this build has it. */
-function listModelsFn(): ListModels | null {
-  const fn = (runtimeClient as unknown as { runtimeListModels?: ListModels }).runtimeListModels;
-  return typeof fn === 'function' ? fn : null;
-}
-
 export type SyncResult =
   | { ok: true; listed: number; added: number; missingFromChain: Array<{ provider: string; model: string }> }
   | { ok: false; status: number; error: string; message?: string };
 
 /** Lists one provider's models through the runtime and records them in the catalog. */
 export async function syncProviderModels(config: ServerConfig, row: ProviderSecretRow): Promise<SyncResult> {
-  const list = listModelsFn();
-  if (!list) return { ok: false, status: 501, error: 'runtime_not_updated' };
   let models: ListedModel[];
   try {
-    // The listing needs only the key; the model is a placeholder the runtime ignores.
-    const out = await list(config, providerAiConfig(row, 'list'));
-    models = Array.isArray(out) ? out : out?.models ?? [];
+    // The listing needs only the key and endpoint.
+    const { model: _model, ...providerConfig } = providerAiConfig(row, '');
+    models = await runtimeListModels(config, providerConfig);
   } catch (err) {
     if (err instanceof AiRuntimeError) {
-      // An older runtime has no /models route: 404 invalid_request.
-      if (err.code === 'invalid_request') return { ok: false, status: 502, error: 'runtime_not_updated' };
+      // An older runtime has no /models route (runtimeClient marks it outdated).
+      if (err.runtimeOutdated) return { ok: false, status: 502, error: 'runtime_not_updated' };
       return { ok: false, status: 502, error: err.code, message: redactSecrets(err.message).slice(0, 500) };
     }
     return { ok: false, status: 502, error: 'internal_error', message: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 500) };
@@ -92,7 +81,6 @@ export interface CatalogCheckPass {
 /** One pass (exported for its tests; the timer calls it). Never throws. */
 export async function runCatalogCheckOnce(config: ServerConfig, now = Date.now()): Promise<CatalogCheckPass> {
   const pass: CatalogCheckPass = { checked: [], missingFromChain: [], failed: [] };
-  if (!listModelsFn()) return pass;
   const loaded = await loadProviderSecrets(config).catch(() => null);
   if (!loaded || loaded.status !== 'ok') return pass; // before 307, or unreadable
   const { data: synced } = await getServiceClient(config).from('ai_platform_providers').select('provider, models_synced_at')

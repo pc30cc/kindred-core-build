@@ -1,0 +1,60 @@
+/**
+ * AI HEALTH — persistence and fan-out (migration 307, `ai_model_health`).
+ *
+ * The failover loop's in-process memory (./health.ts) announces each state
+ * change; this writes it to `ai_model_health` (catalog.ts
+ * persistHealthTransition: state changes only, at most once per entity per
+ * 30 s, a dead mark always) and publishes cache scope 'ai', so every other
+ * node's catalog snapshot reloads and skips a dead model at once
+ * (catalog.ts resolvePlatformChain). The Super Admin's Clear goes the other
+ * way: scope `ai_health_clear:<provider>|<model or empty for the provider>`
+ * drops the mark from every process's memory.
+ *
+ * Started once per process that runs AI calls: the API (server/index.ts)
+ * and the workers (worker/index.ts). Before 307 the writes are no-ops.
+ */
+import type { ServerConfig } from '../../config.js';
+import { onInvalidate } from '../../lib/cacheBus.js';
+import { clearAiHealth, onAiHealthTransition } from './health.js';
+import { persistHealthTransition } from './catalog.js';
+
+export const AI_HEALTH_CLEAR_SCOPE = 'ai_health_clear';
+
+/** The cache-bus scope that clears one mark (model) or a provider's marks (model null) everywhere. */
+export function aiHealthClearScope(provider: string, model: string | null): string {
+  return `${AI_HEALTH_CLEAR_SCOPE}:${provider}|${model ?? ''}`;
+}
+
+let stop: (() => void) | null = null;
+
+export function startAiHealthPersistence(config: ServerConfig): void {
+  if (stop) return;
+  const offTransition = onAiHealthTransition((t) => {
+    void persistHealthTransition(config, {
+      provider: t.provider,
+      model: t.model,
+      state: t.state,
+      failureClass: t.failureClass,
+      cooldownUntil: t.cooldownUntil ? new Date(t.cooldownUntil) : null,
+      consecutiveFailures: t.consecutiveFailures,
+      lastError: t.lastError,
+      at: new Date(t.at),
+    });
+  });
+  const offClear = onInvalidate(AI_HEALTH_CLEAR_SCOPE, (k) => {
+    if (!k) return; // 'all' is a cache resync, not a Clear
+    const bar = k.indexOf('|');
+    if (bar <= 0) return;
+    const model = k.slice(bar + 1);
+    clearAiHealth(k.slice(0, bar), model ? model : null);
+  });
+  stop = () => {
+    offTransition();
+    offClear();
+  };
+}
+
+export function stopAiHealthPersistence(): void {
+  stop?.();
+  stop = null;
+}

@@ -140,6 +140,28 @@ async function main() {
     mod.startRetentionWorker?.();
   }
 
+  // AI-calling workers (the KB builder, the regression runner) resolve the
+  // platform's AI routing from a per-process snapshot (server/services/ai/
+  // catalog.ts). They listen on the cache bus like the API, so a Super Admin
+  // change (routing, a price, a dead model) reaches them at once instead of
+  // after the snapshot's 15 s, and their failover health marks are persisted
+  // and shared (docs/operations/AI_MODELS.md). One dedicated connection each.
+  if (runs('intelligence') || runs('regression-runner')) {
+    const [{ loadConfig }, bus, health] = await Promise.all([
+      import('../server/config.js'),
+      import('../server/lib/cacheBus.js'),
+      import('../server/services/ai/healthPersistence.js'),
+    ]);
+    bus.startCacheBusListener();
+    // Best-effort: a worker whose env does not carry the backend's full
+    // config keeps working; its marks then stay in its own memory.
+    try {
+      health.startAiHealthPersistence(loadConfig());
+    } catch (err) {
+      console.warn('[worker] AI health marks not persisted from this worker:', (err as Error)?.message);
+    }
+  }
+
   if (runsAll) {
     console.warn('[worker] WORKER_KIND=all is allowed but not recommended for production isolation');
   }

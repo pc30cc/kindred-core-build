@@ -31,13 +31,14 @@ import {
 } from '../ai-billing/runContext.js';
 import { normalizeUsage } from '../ai-billing/normalize.js';
 import { AiBillingError } from '../ai-billing/errors.js';
-import { routeEntriesOf } from './routing.js';
+import { entriesForNeeds, routeEntriesOf, routeFailoverOf } from './routing.js';
 import {
   failoverPolicyFor,
   classifyAttemptError,
   AiFailoverError,
   MIN_ATTEMPT_MS,
   type AiAttemptRecord,
+  type FailoverPolicy,
 } from './failover.js';
 import { orderByHealth, recordAiFailure, recordAiSuccess, claimAiProbe, aiHealthOf } from './health.js';
 import type { AiFailureVerdict } from '../../../shared/ai/failover.js';
@@ -151,7 +152,23 @@ function attemptEntries(aiConfig: AIConfig, request: AIRequest): AIConfig[] {
   if (request.model && request.model !== entries[0].model) {
     return [{ ...entries[0], model: request.model }];
   }
-  return entries;
+  // A JSON-mode or tools call skips the platform chain's models that cannot
+  // serve it (routing.ts entriesForNeeds; never empties the route).
+  return entriesForNeeds(aiConfig, entries, { json: !!request.jsonMode, tools: !!request.tools?.length });
+}
+
+/**
+ * The Super Admin's failover budget (Super Admin → Providers → AI →
+ * Routing), when the route carries one: its deadlines replace the defaults,
+ * its attempt cap applies to interactive calls, and background calls keep at
+ * least their own default cap.
+ */
+function applyRouteBudget(policy: FailoverPolicy, aiConfig: AIConfig): FailoverPolicy {
+  const budget = routeFailoverOf(aiConfig);
+  if (!budget) return policy;
+  return policy.kind === 'background'
+    ? { ...policy, deadlineMs: budget.background_deadline_ms, maxAttempts: Math.max(policy.maxAttempts, budget.max_attempts) }
+    : { ...policy, deadlineMs: budget.interactive_deadline_ms, maxAttempts: budget.max_attempts };
 }
 
 function runtimeErrorDetail(err: unknown): string | undefined {
@@ -216,7 +233,7 @@ async function runOneCompletion(
     ownsRun = !!ctx;
   }
 
-  const policy = failoverPolicyFor(request, ctx?.entryPoint);
+  const policy = applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig);
   const startedAt = Date.now();
   const deadline = startedAt + policy.deadlineMs;
   const { usable, skipped } = orderByHealth(entries, startedAt);

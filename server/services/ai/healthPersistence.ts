@@ -10,6 +10,9 @@
  * way: scope `ai_health_clear:<provider>|<model or empty for the provider>`
  * drops the mark from every process's memory.
  *
+ * A mark worth an admin's attention (a dead model, a rejected key, an empty
+ * quota) also sends the decision-8 alert mail (healthAlerts.ts).
+ *
  * Started once per process that runs AI calls: the API (server/index.ts)
  * and the workers (worker/index.ts). Before 307 the writes are no-ops.
  */
@@ -17,6 +20,7 @@ import type { ServerConfig } from '../../config.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
 import { clearAiHealth, onAiHealthTransition } from './health.js';
 import { persistHealthTransition } from './catalog.js';
+import { aiAlertKind, sendAiHealthAlert } from './healthAlerts.js';
 
 export const AI_HEALTH_CLEAR_SCOPE = 'ai_health_clear';
 
@@ -30,7 +34,7 @@ let stop: (() => void) | null = null;
 export function startAiHealthPersistence(config: ServerConfig): void {
   if (stop) return;
   const offTransition = onAiHealthTransition((t) => {
-    void persistHealthTransition(config, {
+    const write = persistHealthTransition(config, {
       provider: t.provider,
       model: t.model,
       state: t.state,
@@ -40,6 +44,16 @@ export function startAiHealthPersistence(config: ServerConfig): void {
       lastError: t.lastError,
       at: new Date(t.at),
     });
+    // Owner decision 8: a dead model, a rejected key or an empty quota is
+    // told to the platform admins, at most once per 6 h per (provider,
+    // model) across every process (healthAlerts.ts claims the slot on the
+    // row just written). Never awaited by the AI call.
+    const kind = aiAlertKind(t);
+    if (kind) {
+      void write.then(() => sendAiHealthAlert(config, { kind, provider: t.provider, model: t.model, lastError: t.lastError }));
+    } else {
+      void write;
+    }
   });
   const offClear = onInvalidate(AI_HEALTH_CLEAR_SCOPE, (k) => {
     if (!k) return; // 'all' is a cache resync, not a Clear

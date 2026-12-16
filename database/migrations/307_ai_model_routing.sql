@@ -18,7 +18,10 @@
 --    append-only ai_rate_cards, published through ai_publish_rate_card.
 -- C. public.ai_model_health: the dead/cooling memory of a model, or of a
 --    whole provider (model_key '*': a rejected key, an exhausted quota),
---    written on state changes only (server/services/ai/routing.ts).
+--    written on state changes only (server/services/ai/healthPersistence.ts).
+--    last_alerted_at dedups the Super Admin alert mail (owner decision 8:
+--    at most once per 6 h per provider and model, across every process):
+--    server/services/ai/healthAlerts.ts claims it with one conditional UPDATE.
 --
 -- The routing itself (the default model, the ordered fallbacks, the
 -- embedding provider) is the app_runtime_config row 'ai_model_routing',
@@ -116,6 +119,7 @@ CREATE TABLE IF NOT EXISTS public.ai_model_health (
   last_error           text,
   last_failure_at      timestamptz,
   last_success_at      timestamptz,
+  last_alerted_at      timestamptz,
   updated_at           timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ai_model_health_pkey PRIMARY KEY (provider, model_key),
   CONSTRAINT ai_model_health_state_check CHECK (state IN ('ok', 'cooling', 'dead')),

@@ -5,6 +5,8 @@
  * platform admins only (the admin router's gate, and this router's own when
  * it is mounted alone). Runbook: docs/operations/AI_MODELS.md.
  *
+ *   GET  /alerts                         the dashboard banner's marks (a dead model, a rejected
+ *                                        key, an empty quota); empty before 307, never 409
  *   GET  /overview                       providers (redacted), catalog with open prices and customer
  *                                        prices, FX, multiplier, routing, health, the edition's currency
  *   PUT  /providers/:provider            enable, key (blank keeps it), base URL, org
@@ -72,6 +74,7 @@ import {
   type CatalogWriteResult,
 } from '../services/ai/catalog.js';
 import { syncProviderModels } from '../services/ai/catalogSync.js';
+import { activeAiAlerts } from '../services/ai/healthAlerts.js';
 import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, suggestedModel } from '../../shared/ai/modelCatalog.js';
 import { parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
@@ -147,6 +150,12 @@ function runtimeFailure(err: unknown): { code: string; message: string } {
 }
 
 // ─── Overview ────────────────────────────────────────────────────────────
+
+// The Super Admin dashboard's banner (owner decision 8). Read on every
+// dashboard load, so it never answers 409: before 307 there is nothing to show.
+adminAiModelsRouter.get('/alerts', route(async (req, res) => {
+  res.json({ alerts: await activeAiAlerts(cfg(req)) });
+}));
 
 adminAiModelsRouter.get('/overview', route(async (req, res) => {
   const config = cfg(req);

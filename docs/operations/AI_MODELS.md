@@ -368,8 +368,10 @@ whatever host was typed.
   the global sell multiplier, in the wallet's unit. Until the profile is
   measured (`ai_conversation_profile`, PR 4) it assumes 4,000 input and 500
   output tokens, and the screen says so. A measured profile replaces the
-  assumption at once in the sort order and the confirmation; customers'
-  numbers follow it only with the public-prices switch on.
+  assumption at once in the sort order, the confirmation, the billing
+  page's estimates (plan picker, AI card, packs) and the workspace model
+  card; the website's pricing pages follow it only with the public-prices
+  switch on.
 - **Iran**: shown as Toman (`src/lib/money.ts`), never Rial.
 - **International**: USD (or TRY in a Turkish region) through
   `billing_ai_wallet_rate`; never Rial or Toman. A missing FX rate or
@@ -685,9 +687,11 @@ amount (`server/services/ai/conversationPricing.ts`; pricing-page fields:
   customer's USD or TRY through `billing_ai_wallet_rate`, never Rial or
   Toman. The AI card's cost of a conversation is sent unrounded (minor
   units with decimals: a price is never floored like a balance) and shown
-  with up to 4 decimals ($0.0173), hidden under half a minor unit. A pack's
-  "≈ N conversations" is rounded down like the wallet line, never the
-  pricing pages' rounding (which pads to at least 10).
+  with up to 4 decimals ($0.0173, $0.0026), hidden only when it would read
+  as zero (under 0.005 of a cent or kuruş; under 5 Rial, 0 Toman). The plan
+  picker's and a pack's "≈ N conversations" are rounded down like the wallet
+  line and the model card, never the pricing pages' rounding (which pads to
+  at least 10): only the website rounds that way.
 
 #### Rollout of PR 4 (each brand, its own Super Admin)
 

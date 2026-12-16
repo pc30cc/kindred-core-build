@@ -4,9 +4,11 @@
  * 30 days of agent_turn usage and shows the result with its sample size,
  * "Save this profile" (the server measures again and saves, audited), and
  * the "Use the measured profile for public prices" switch (off by default,
- * owner decision 11; it needs a saved profile). The line under it says what
- * customers count one conversation at now, in the edition's currency
- * (Toman in Iran; USD or TRY elsewhere, never Rial).
+ * owner decision 11; it needs a saved profile), which governs the website's
+ * pricing pages only: the billing page and the model card use the saved
+ * profile (else the 4,000 / 500 assumption) whatever the switch. The line
+ * under it says what the website counts one conversation at now, in the
+ * edition's currency (Toman in Iran; USD or TRY elsewhere, never Rial).
  */
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';

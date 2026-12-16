@@ -43,9 +43,11 @@ export interface AiSection {
   sellable: boolean;
   reason: AiSectionReason;
   /**
-   * "≈ N conversations" at the workspace's effective head model
-   * (server/services/ai/conversationPricing.ts; the fixed 5000 Rial basis
-   * while the public-prices switch is off or anything is missing).
+   * "≈ N conversations" at the workspace's effective model (its saved choice
+   * while the plan allows it, else the platform default), always, whatever
+   * the public-prices switch (that switch is the website's only); the same
+   * inputs as the model card (server/services/ai/conversationPricing.ts).
+   * The fixed 5000 Rial basis only when an input is missing.
    */
   conversations: AiConversationEstimate;
 }

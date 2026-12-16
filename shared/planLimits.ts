@@ -89,12 +89,14 @@ export function planAiAllowance(plan: {
  * days, about 7 AI replies per conversation (rounded up to 5000).
  *
  * Since 2026-12-16 (docs/design/2026-12-16-ai-models.md §2.10, owner
- * decision 11) the basis follows the effective model: its rate card × FX ×
- * sell multiplier × the measured token profile
- * (server/services/ai/conversationPricing.ts). This constant answers while
- * the Super Admin's "Use the measured profile for public prices" switch is
- * off, and whenever a price, the FX rate, the multiplier or the profile is
- * missing. An estimate only, never a limit.
+ * decision 11) the basis follows a model: its rate card × FX × sell
+ * multiplier × the token profile (server/services/ai/conversationPricing.ts),
+ * by two rules. The website (GET /api/plans) keeps this constant while the
+ * Super Admin's "Use the measured profile for public prices" switch is off,
+ * and whenever a price, the FX rate, the multiplier or the profile is
+ * missing. The billing page always follows the model, whatever the switch,
+ * and falls back to this constant only when an input is missing. An
+ * estimate only, never a limit.
  */
 export const AI_CONVERSATION_COST_IRR = 5000;
 

@@ -189,9 +189,10 @@ export interface PlanOption {
   /** The same in minor units of the account currency; null without a rate. */
   ai_credit_monthly_minor?: number | null;
   /**
-   * About how many AI conversations that credit pays for, at this
-   * workspace's model (the fixed basis while Super Admin's public-prices
-   * switch is off); missing from an older server.
+   * About how many AI conversations that credit pays for, rounded down, at
+   * this workspace's model whatever the public-prices switch (that switch is
+   * the website's only; the fixed basis only when an input is missing);
+   * missing from an older server.
    */
   ai_conversations?: number;
   /** The model the estimate follows (display name only); null on the fixed basis. */
@@ -420,7 +421,7 @@ export interface AiSection {
   sellable: boolean;
   reason: null | 'mode' | 'no_packs' | 'no_rate';
   can_manage?: boolean;
-  /** "≈ N conversations" at this workspace's model; missing from an older server. */
+  /** "≈ N conversations" at this workspace's model, whatever the public-prices switch; missing from an older server. */
   conversations?: {
     /** One conversation in the wallet's unit (IRR). */
     cost_wallet: number;

@@ -194,7 +194,7 @@ export const adminAiModelsEn = {
   profile: {
     title: 'Token profile of a conversation',
     description: 'How many tokens an average AI conversation uses. Customer estimates ("≈ N conversations") are its tokens × the model\'s price × the exchange rate × the sell multiplier. The billing page always uses it (the assumed figures until it is measured); the website only with the switch below.',
-    assumed: 'Not measured yet: an assumed {{input}} input and {{output}} output tokens are used to sort models.',
+    assumed: 'Not measured yet: an assumed {{input}} input and {{output}} output tokens are used to sort the models, and for the billing page\'s estimates and the workspace model card.',
     measuredLine: '{{input}} input · {{output}} output tokens, from {{sample}} conversations over {{days}} days (measured {{date}}).',
     measure: 'Measure (last 30 days)',
     measuring: 'Measuring…',
@@ -452,7 +452,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
   profile: {
     title: 'نیم‌رخ توکنی یک گفتگو',
     description: 'یک گفتگوی هوش مصنوعی به‌طور میانگین چند توکن مصرف می‌کند. برآورد مشتری («≈ N گفتگو») برابر است با توکن‌های آن × قیمت مدل × نرخ ارز × ضریب فروش. صفحهٔ صورتحساب همیشه از آن استفاده می‌کند (تا پیش از اندازه‌گیری، با اعداد فرضی)؛ وب‌سایت فقط با کلید زیر.',
-    assumed: 'هنوز اندازه‌گیری نشده: برای مرتب‌سازی مدل‌ها {{input}} توکن ورودی و {{output}} توکن خروجی فرض می‌شود.',
+    assumed: 'هنوز اندازه‌گیری نشده: {{input}} توکن ورودی و {{output}} توکن خروجی فرض می‌شود؛ برای مرتب‌سازی مدل‌ها و برای برآوردهای صفحهٔ صورتحساب و کارت انتخاب مدل در فضای کاری.',
     measuredLine: '{{input}} توکن ورودی · {{output}} توکن خروجی، از {{sample}} گفتگو در {{days}} روز (اندازه‌گیری {{date}}).',
     measure: 'اندازه‌گیری (۳۰ روز گذشته)',
     measuring: 'در حال اندازه‌گیری…',
@@ -710,7 +710,7 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
   profile: {
     title: 'Bir konuşmanın belirteç profili',
     description: 'Ortalama bir yapay zekâ konuşmasının kullandığı belirteç sayısı. Müşteri tahminleri ("≈ N konuşma") bu belirteçler × modelin fiyatı × döviz kuru × satış çarpanıdır. Faturalama sayfası onu her zaman kullanır (ölçülene kadar varsayılan değerlerle); web sitesi yalnızca aşağıdaki anahtarla.',
-    assumed: 'Henüz ölçülmedi: modelleri sıralamak için varsayılan {{input}} giriş ve {{output}} çıkış belirteci kullanılır.',
+    assumed: 'Henüz ölçülmedi: modelleri sıralamak, faturalama sayfasının tahminleri ve çalışma alanının model kartı için varsayılan {{input}} giriş ve {{output}} çıkış belirteci kullanılır.',
     measuredLine: '{{input}} giriş · {{output}} çıkış belirteci, {{days}} günde {{sample}} konuşmadan ({{date}} tarihinde ölçüldü).',
     measure: 'Ölç (son 30 gün)',
     measuring: 'Ölçülüyor…',

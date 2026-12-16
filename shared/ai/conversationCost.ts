@@ -14,9 +14,11 @@
  * The token profile is the measured average of a conversation
  * (`app_runtime_config.ai_conversation_profile`, measured from 30 days of
  * usage). Until one is measured, DEFAULT_CONVERSATION_PROFILE stands in for
- * ordering and comparison, and the screens say it is assumed. Anything
- * missing (price, FX, multiplier) answers null: the caller shows "price
- * incomplete" (or, for the website, keeps AI_CONVERSATION_COST_IRR).
+ * the ordering and comparison, the billing page's estimates and the model
+ * card, and the screens say it is assumed. Anything missing (price, FX,
+ * multiplier) answers null: the caller shows "price incomplete" (or keeps
+ * AI_CONVERSATION_COST_IRR: the website, and the billing page when no model
+ * can be priced).
  */
 
 export interface ConversationProfile {
@@ -27,7 +29,9 @@ export interface ConversationProfile {
 /**
  * Assumed until the profile is measured: a short support conversation with
  * its system prompt and knowledge context (about 4,000 input tokens, 500
- * output). Used only for sort order and the Super Admin's comparison.
+ * output). Until a profile is measured it sets the Super Admin's sort order
+ * and comparison, the billing page's estimates and the workspace model card
+ * (the website keeps the fixed 5000 Rial until its switch is on).
  */
 export const DEFAULT_CONVERSATION_PROFILE: ConversationProfile = Object.freeze({ input_tokens: 4000, output_tokens: 500 });
 
@@ -122,8 +126,10 @@ export const PROFILE_WINDOW_DAYS = 30;
 
 /**
  * The measured profile as stored. `use_for_public_prices` is the Super
- * Admin's switch (owner decision 11, default off): while it is off every
- * customer-facing "≈ N conversations" keeps AI_CONVERSATION_COST_IRR.
+ * Admin's switch (owner decision 11, default off), the WEBSITE's only: while
+ * it is off the pricing pages (GET /api/plans) keep AI_CONVERSATION_COST_IRR.
+ * The billing page and the model card use the stored profile whatever the
+ * switch.
  */
 export interface StoredConversationProfile extends ConversationProfile {
   window_days: number;

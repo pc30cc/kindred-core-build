@@ -20,7 +20,8 @@ import { locksEnabled } from '../locks/state.js';
 import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEvents.js';
 import { aiWalletRate } from './aiPacks.js';
 import { walletToMinor } from '../../../../shared/aiPacks.js';
-import { aiConversationsEstimate, planAiAllowance } from '../../../../shared/planLimits.js';
+import { planAiAllowance } from '../../../../shared/planLimits.js';
+import { conversationsFor } from '../../../../shared/ai/conversationCost.js';
 import { planBasis, withoutModelName, workspaceBases } from '../../ai/conversationPricing.js';
 import { readWithColumnFallback } from '../../../lib/missingColumn.js';
 import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
@@ -50,10 +51,12 @@ export interface PlanOption {
   /** The same in minor units of the account currency (the billing page's rate); null without a rate. */
   ai_credit_monthly_minor: number | null;
   /**
-   * About how many AI conversations that credit pays for: at the model the
-   * workspace saved on a plan with ai_model_choice, else at the platform
-   * default (server/services/ai/conversationPricing.ts; the fixed 5000 Rial
-   * basis while the public-prices switch is off). 0 without credit.
+   * About how many AI conversations that credit pays for, rounded down (as
+   * the AI card and the model card count): at the model the workspace saved
+   * on a plan with ai_model_choice, else at the platform default, whatever
+   * the public-prices switch (the website's only;
+   * server/services/ai/conversationPricing.ts). The fixed 5000 Rial basis
+   * only when an input is missing. 0 without credit.
    */
   ai_conversations: number;
   /**
@@ -169,7 +172,9 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
       price_yearly_minor: yearly,
       ai_credit_monthly: aiCredits.get(String(row.id)) ?? 0,
       ai_credit_monthly_minor: walletToMinor(aiCredits.get(String(row.id)) ?? 0, rate, currency),
-      ai_conversations: aiConversationsEstimate(aiCredits.get(String(row.id)) ?? 0, basisOf(row).costIrr),
+      // Rounded down, like the AI card, the packs and the model card: never
+      // the website's rounding, which can promise more than the credit buys.
+      ai_conversations: conversationsFor(aiCredits.get(String(row.id)) ?? 0, basisOf(row).costIrr) ?? 0,
       ai_conversation_model: basisOf(row).modelDisplayName,
       pricing_group: pricingGroupOf(row.pricing_group),
       is_popular: row.is_popular === true,

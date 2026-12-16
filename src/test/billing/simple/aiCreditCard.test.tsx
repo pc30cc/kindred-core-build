@@ -360,16 +360,36 @@ describe('AiCreditCard', () => {
     expect(document.body.textContent ?? '').not.toMatch(/Rial|ریال/);
   });
 
-  it('the price of a conversation is never floored: sub-cent amounts keep their decimals; under half a cent is hidden', async () => {
+  it('the price of a conversation is never floored: sub-cent amounts keep their decimals; only what reads as zero is hidden', async () => {
     // RESPOK USD: 30,000 Rial a conversation at 1,734,000 Rial a dollar = 1.7301 cents.
     api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 30_000, cost_minor: 1.7301, model: null, available: 64, packs: {} } });
     const first = card();
     expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.0173"');
     first.unmount();
-    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 5000, cost_minor: 0.42, model: null, available: 64, packs: {} } });
+    // RESPOK luna at live prices: 0.26 cents reads "$0.0026", as the model card shows it.
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 5775, cost_minor: 0.26, model: null, available: 64, packs: {} } });
+    const second = card();
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.0026"');
+    second.unmount();
+    // Under 0.005 of a cent it would read $0.0000: hidden.
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 5, cost_minor: 0.004, model: null, available: 64, packs: {} } });
     card();
     await screen.findByTestId('ai-conversations');
     expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+  });
+
+  it('IRR: hidden only when it would read 0 Toman (under 5 Rial)', async () => {
+    edition.current = 'iran';
+    const base = { ...SECTION, currency: 'IRR', display: { available_minor: 25_000_000, plan_remaining_minor: 0, purchased_remaining_minor: 25_000_000 }, packs: [] };
+    api.ai.mockResolvedValue({ ...base, conversations: { cost_wallet: 4, cost_minor: 4, model: null, available: 64, packs: {} } });
+    const first = card({ currency: 'IRR' });
+    await screen.findByTestId('ai-conversations');
+    expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+    first.unmount();
+    api.ai.mockResolvedValue({ ...base, conversations: { cost_wallet: 5775, cost_minor: 5775, model: null, available: 64, packs: {} } });
+    card({ currency: 'IRR' });
+    const { money } = await import('@/pages/app/billing/shared');
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent(money(5775, 'en', 'IRR'));
   });
 
   it('TRY keeps its decimals too', async () => {

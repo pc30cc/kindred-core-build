@@ -292,9 +292,10 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
       sampleSize: profile.stored?.sample_size ?? null,
       usedForPublicPrices: profile.stored?.use_for_public_prices === true,
     },
-    // What the website and the billing page count "≈ N conversations" with
-    // now (AI_CONVERSATION_COST_IRR while the switch is off or anything is
-    // missing), and the model the public number follows.
+    // What the WEBSITE counts "≈ N conversations" with now
+    // (AI_CONVERSATION_COST_IRR while the switch is off or anything is
+    // missing), and the model it follows. The billing page does not read
+    // this: it always follows the model (conversationPricing.ts).
     publicBasis: {
       costIrr: publicBasis.costIrr,
       customer: inCurrency(publicBasis.costIrr, pc),

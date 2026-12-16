@@ -4,17 +4,22 @@
  * conversationPricing.ts workspaceConversationBasis, used by
  * listPlanOptions and aiSection):
  *
- *   - without a saved choice every number is the public basis (the website's);
+ *   - the panel always follows the model, whatever the public-prices switch
+ *     (that switch is the website's only): without a saved choice every
+ *     number is the platform default's, at the workspace's multiplier and
+ *     PR 3's profile reader (measured, else 4,000 / 500);
  *   - a SAVED choice (PR 3; server/services/ai/pricingChoice.ts) is priced
  *     from the catalog, never from the live route: a cooling chosen model
  *     keeps its numbers (owner decision 2); a dead, retired, unoffered or
- *     unpriced one falls back to the public basis;
+ *     unpriced one falls back to the platform default;
  *   - the plan picker applies the saved model only to plans with
- *     ai_model_choice; every other plan reads the public basis (review, PR 4);
+ *     ai_model_choice; every other plan reads the platform default (review,
+ *     PR 4); its counts are rounded down, as the model card's;
  *   - the AI card applies it only while the current plan allows choosing;
  *   - owner decision 5: a workspace whose current plan lacks ai_model_choice
  *     is never told a model name (the counts are unchanged);
- *   - the switch off keeps the fixed 5000 Rial basis whatever was saved;
+ *   - the panel agrees with PR 3's model card; the website (GET /api/plans)
+ *     keeps 5000 Rial until its switch is on;
  *   - the AI section carries the cost of one conversation in the
  *     account currency (Rial stored for Toman in Iran; USD or TRY cents
  *     abroad, at billing_ai_wallet_rate), the wallet's conversations
@@ -260,7 +265,7 @@ describe('the plan picker (listPlanOptions)', () => {
     expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
       ['free', 0, 'GPT-6 Luna'],
       ['pro-ai', 750, 'GPT-6 Luna'],
-      ['business-ai', 2300, 'GPT-6 Luna'],
+      ['business-ai', 2251, 'GPT-6 Luna'], // 33,000,000 / 14,659 = 2251.2, rounded down
     ]);
     // The current plan lacks ai_model_choice: the same counts, no model anywhere.
     h.allows = false;
@@ -268,7 +273,7 @@ describe('the plan picker (listPlanOptions)', () => {
     expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
       ['free', 0, null],
       ['pro-ai', 750, null],
-      ['business-ai', 2300, null],
+      ['business-ai', 2251, null],
     ]);
   });
 
@@ -279,7 +284,7 @@ describe('the plan picker (listPlanOptions)', () => {
     const options = await listPlanOptions(cfg, 'USD', 'ws-1');
     expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
       ['pro-ai', 750, null],
-      ['business-ai', 300, null],
+      ['business-ai', 284, null],
     ]);
   });
 
@@ -288,11 +293,11 @@ describe('the plan picker (listPlanOptions)', () => {
     h.allows = true;
     h.plans = [plan('p2', 'pro-ai', 11_000_000), plan('p3', 'business-ai', 33_000_000, { ai_model_choice: true }), plan('p4', 'odd', 33_000_000, { ai_model_choice: 'yes' })];
     const options = await listPlanOptions(cfg, 'USD', 'ws-1');
-    // 33,000,000 / 115,936 = 284.6 → 300 (nearest 50); pro-ai and 'odd' (not exactly true) at luna.
+    // 33,000,000 / 115,936 = 284.6 → 284 (rounded down, like the model card); pro-ai and 'odd' (not exactly true) at luna.
     expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
       ['pro-ai', 750, 'GPT-6 Luna'],
-      ['business-ai', 300, 'Mini (fast)'],
-      ['odd', 2300, 'GPT-6 Luna'],
+      ['business-ai', 284, 'Mini (fast)'],
+      ['odd', 2251, 'GPT-6 Luna'],
     ]);
   });
 
@@ -301,8 +306,8 @@ describe('the plan picker (listPlanOptions)', () => {
     h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
     h.plans = [plan('p3', 'business-ai', 11_000_000, { ai_model_choice: true })];
     const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
-    // gpt-5.4-mini, 4000/500: (0.003 + 0.00225) × 2221000 × 4 = 46641 Rial; 11,000,000 / 46,641 = 235.8 → 250.
-    expect(o).toMatchObject({ ai_conversations: 250, ai_conversation_model: null });
+    // gpt-5.4-mini, 4000/500: (0.003 + 0.00225) × 2221000 × 4 = 46641 Rial; 11,000,000 / 46,641 = 235.8 → 235.
+    expect(o).toMatchObject({ ai_conversations: 235, ai_conversation_model: null });
   });
 });
 
@@ -464,5 +469,20 @@ describe('a failed read of the saved choice is unknown, never "none" (verificati
     h.plans = [{ id: 'p3', slug: 'business-ai', name: 'b', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: { ai_model_choice: true }, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } }];
     const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
     expect(o).toMatchObject({ ai_conversations: 750, ai_conversation_model: null });
+  });
+});
+
+describe('the plan picker never promises more than the credit buys (verification round)', () => {
+  it('rounds down with no minimum, like the model card: 1,000,000 Rial at a 250,000 Rial model reads 4, not 10', async () => {
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.profile = { ...MEASURED };
+    const snap = snapshot();
+    // A pricier model: (12000 × 2 + 900 × 13.5) / 1M = 0.03615 USD × 2221000 × 4 = 321,156.6 → 321,157 Rial.
+    snap.prices.set(modelKey('openai', 'gpt-5.4-mini'), { rateCardId: 'c', version: 1, currency: 'USD', effectiveFrom: null, input: '2.00', output: '13.50', cachedInput: null, embedding: null });
+    h.snapshot = snap;
+    h.plans = [{ id: 'p3', slug: 'business-ai', name: 'b', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: { ai_model_choice: true }, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 1_000_000 } }];
+    const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
+    expect(o.ai_conversations).toBe(3); // 1,000,000 / 321,157 = 3.1
   });
 });

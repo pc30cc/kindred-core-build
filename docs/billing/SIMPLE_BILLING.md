@@ -1424,7 +1424,8 @@ plan guessed from its position.
     `conversations` (the cost of one conversation in the account currency,
     unrounded: Rial shown as Toman in Iran, USD or TRY abroad at
     `billing_ai_wallet_rate`; the wallet's conversations and each pack's
-    rounded down).
+    rounded down). The picker's `ai_conversations` are rounded down too, as
+    the model card counts; only the website uses the pricing-page rounding.
 - **Super Admin → Plans.** Each plan card shows its tab as a chip and a star
   that turns the badge on or off at once (a `PUT` of `is_popular` alone);
   the plan editor's General section has «تب صفحهٔ قیمت» (the tab) and the

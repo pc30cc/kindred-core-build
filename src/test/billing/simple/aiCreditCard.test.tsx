@@ -13,7 +13,8 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const i18n = vi.hoisted(() => ({
   locale: 'en',
-  t: (k: string, vars?: Record<string, string | number>) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
+  // JSON.stringify escapes the \u0001 marks a Latin island (TLatin) splits on: put them back.
+  t: (k: string, vars?: Record<string, string | number>) => (vars ? `${k} ${JSON.stringify(vars).replace(/\\u0001/g, '\u0001')}` : k),
 }));
 const edition = vi.hoisted(() => ({ current: 'international' }));
 vi.mock('@/i18n', () => ({
@@ -313,6 +314,22 @@ describe('AiCreditCard', () => {
     expect(screen.getByTestId('ai-pack-conversations-m')).toHaveTextContent('"count":"1,200"');
     // International: never Toman or Rial.
     expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|ریال|IRR/);
+  });
+
+  it('the model name is a Latin island (no Persian digits in fa)', async () => {
+    i18n.locale = 'fa';
+    try {
+      api.ai.mockResolvedValue({
+        ...SECTION,
+        conversations: { cost_wallet: 4400, cost_minor: 1, model: 'GPT-6 Luna', available: 437, packs: {} },
+      });
+      card();
+      const line = await screen.findByTestId('ai-conversations');
+      const island = [...line.querySelectorAll('[data-latin-digits]')].find((el) => el.textContent === 'GPT-6 Luna');
+      expect(island?.getAttribute('dir')).toBe('ltr');
+    } finally {
+      i18n.locale = 'en';
+    }
   });
 
   it('on the fixed basis: no model named, and a cost under a cent is not shown', async () => {

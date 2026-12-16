@@ -32,6 +32,7 @@ import { billingDate, money } from '../shared';
 import { bonusPercent, packLabel } from '../../../../../shared/aiPacks';
 import type { PayOnlineRequest } from './PayOnlineDialog';
 import { accountErrorText, aiSectionOf, newPurchaseKey } from './accountUi';
+import { TLatin } from '@/features/aiModels/shared';
 
 /** Refusals after which the card shows what is on offer now. */
 const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACKS_UNAVAILABLE', 'AI_CREDIT_UNAVAILABLE']);
@@ -181,7 +182,13 @@ export default function AiCreditCard({
             {conv && (
               <p className="text-xs text-muted-foreground" data-testid="ai-conversations">
                 {conv.model
-                  ? t('billing.account.ai.conversationsAvailableModel', { count: count(conv.available), model: conv.model })
+                  ? (
+                    // The model name stays Latin (never Persian digits).
+                    <TLatin
+                      text={(v) => t('billing.account.ai.conversationsAvailableModel', { count: count(conv.available), model: v.model })}
+                      values={{ model: conv.model }}
+                    />
+                  )
                   : t('billing.account.ai.conversationsAvailable', { count: count(conv.available) })}
                 {typeof conv.cost_minor === 'number' && conv.cost_minor > 0 && (
                   <span data-testid="ai-conversation-cost">

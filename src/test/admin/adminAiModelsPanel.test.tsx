@@ -405,3 +405,21 @@ describe('refusals and an incomplete price', () => {
     expect(requests.find((r) => r.method === 'PUT')!.body).toEqual({ selectable: false, workspaceSelectable: false });
   });
 });
+
+describe('model ids stay Latin in Persian sentences (review, PR 4)', () => {
+  it('the public basis line keeps "gpt-6-luna" with Latin digits under the Persian-digit pass', async () => {
+    const { installPersianDigits } = await import('@/lib/persian-digits');
+    installPersianDigits();
+    current = overview('iran');
+    current.profile = { ...current.profile, measured: true, sampleSize: 420, windowDays: 30, usedForPublicPrices: true };
+    current.publicBasis = { costIrr: 4509, customer: 4509, followsModel: true, model: { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna' } };
+    renderPanel('fa');
+    await openTab(fa.adminAiModels.tabs.routing);
+    const line = await screen.findByTestId('ai-public-basis');
+    await waitFor(() => expect(line.textContent).toMatch(/[۰-۹]/)); // the amount is in Persian digits
+    expect(line.textContent).toContain('gpt-6-luna');
+    expect(line.textContent).not.toMatch(/gpt-[۰-۹]/);
+    const island = [...line.querySelectorAll('[data-latin-digits]')].find((el) => el.textContent === 'gpt-6-luna');
+    expect(island?.getAttribute('dir')).toBe('ltr');
+  });
+});

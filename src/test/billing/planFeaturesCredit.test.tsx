@@ -22,8 +22,14 @@ import tr from '@/i18n/locales/tr';
 import { CAPABILITY_REGISTRY } from '../../../server/services/billing/capabilityRegistry';
 import { isPoweredByAllowedForPlan } from '../../../server/services/widget/poweredBy';
 
+const i18nMock = vi.hoisted(() => ({ withModel: false }));
 vi.mock('@/i18n', () => ({
-  useTranslation: () => ({ locale: 'en', dir: 'ltr', t: (k: string) => k }),
+  useTranslation: () => ({
+    locale: 'en',
+    dir: 'ltr',
+    // With withModel, the model value is interpolated (to see where it lands).
+    t: (k: string, vars?: Record<string, string>) => (i18nMock.withModel && vars?.model ? `${k} ${vars.model}` : k),
+  }),
 }));
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ features: { bale: true } }) }));
 
@@ -149,5 +155,17 @@ describe('the monthly AI credit and its conversations (PR 4)', () => {
     }
     expect(fa.billing.plans.aiConversations).not.toBe(en.billing.plans.aiConversations);
     expect(tr.billing.plans.aiConversations).not.toBe(en.billing.plans.aiConversations);
+  });
+});
+
+describe('the model name stays Latin (review, PR 4)', () => {
+  it('is its own Latin island, so the Persian-digit pass never touches it', () => {
+    document.body.innerHTML = '';
+    i18nMock.withModel = true;
+    render(<PlanFeatures limits={{}} entitlements={{}} aiCredit="500 Toman" aiConversations={750} aiConversationModel="GPT-6 Luna" />);
+    i18nMock.withModel = false;
+    const island = [...document.querySelectorAll('[data-latin-digits]')].find((el) => el.textContent === 'GPT-6 Luna');
+    expect(island).toBeTruthy();
+    expect(island?.getAttribute('dir')).toBe('ltr');
   });
 });

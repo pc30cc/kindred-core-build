@@ -20,6 +20,7 @@ import { useI18n } from '@/i18n';
 import { aiModelsApi, type AiModelsOverview, type AiProfileMeasurement } from '@/lib/aiModelsApi';
 import { formatCount, formatCustomer } from './format';
 import { errorText, useRefreshOverview } from './logic';
+import { TLatin } from './shared';
 
 /** Below this many conversations the card asks for a second look before saving. */
 const SMALL_SAMPLE = 30;
@@ -115,10 +116,14 @@ export function ProfileCard({ overview }: { overview: AiModelsOverview }) {
               {basis && (
                 <>
                   {' '}
-                  {t('adminAiModels.profile.publicNow', {
-                    amount: formatCustomer(basis.customer, overview, locale),
-                    model: basis.followsModel && basis.model ? t('adminAiModels.profile.publicModel', { model: basis.model.model }) : '',
-                  })}
+                  {/* The model id stays Latin (never Persian digits). */}
+                  <TLatin
+                    text={(v) => t('adminAiModels.profile.publicNow', {
+                      amount: formatCustomer(basis.customer, overview, locale),
+                      model: basis.followsModel && basis.model ? t('adminAiModels.profile.publicModel', { model: v.model }) : '',
+                    })}
+                    values={{ model: basis.model?.model ?? '' }}
+                  />
                 </>
               )}
             </p>

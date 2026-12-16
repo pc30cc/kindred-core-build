@@ -20,31 +20,33 @@ import {
   AI_RUNTIME_CONTRACT_VERSION,
 } from '../../../shared/ai/internalRoutes.js';
 
-const baseConfig: any = {
+type CoreConfig = Parameters<typeof runtimeComplete>[0];
+const baseConfig = {
   aiRuntimeBaseUrl: 'https://ai-runtime.example.com',
   aiRuntimeInternalSecret: 'runtime-secret',
-};
+} as unknown as CoreConfig;
+const noRuntime = {} as unknown as CoreConfig;
 
 describe('Core → AI Runtime client', () => {
   beforeEach(() => vi.restoreAllMocks());
 
   it('fails closed with runtime_not_configured when no runtime is deployed', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch' as any);
+    const spy = vi.spyOn(globalThis, 'fetch');
     await expect(
-      runtimeComplete({} as any, { provider: 'openai', apiKey: 'k', model: 'm' }, {
+      runtimeComplete(noRuntime, { provider: 'openai', apiKey: 'k', model: 'm' }, {
         workspaceId: 'w',
         prompt: 'hi',
       }),
     ).rejects.toMatchObject({ code: 'runtime_not_configured' });
     // The decisive assertion: no outbound request at all from Core.
     expect(spy).not.toHaveBeenCalled();
-    expect(isAiRuntimeConfigured({} as any)).toBe(false);
+    expect(isAiRuntimeConfigured(noRuntime)).toBe(false);
   });
 
   it('posts to the shared route with both credential headers and the contract version', async () => {
-    let seen: any;
-    vi.spyOn(globalThis, 'fetch' as any).mockImplementation(async (url: any, init: any) => {
-      seen = { url, init };
+    let seen: { url: unknown; init: RequestInit & { headers: Record<string, string> } } | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      seen = { url, init: init as RequestInit & { headers: Record<string, string> } };
       return new Response(
         JSON.stringify({ ok: true, response: { text: 'hi', model: 'm', provider: 'openai', promptTokens: 1, completionTokens: 1, totalTokens: 2, latencyMs: 5 } }),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -64,7 +66,7 @@ describe('Core → AI Runtime client', () => {
   });
 
   it('surfaces the runtime error code instead of a generic failure', async () => {
-    vi.spyOn(globalThis, 'fetch' as any).mockResolvedValue(
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'provider_error', message: 'OpenAI error: bad key' }), { status: 502 }),
     );
     await expect(
@@ -73,7 +75,7 @@ describe('Core → AI Runtime client', () => {
   });
 
   it('classifies a transport failure as runtime_unreachable', async () => {
-    vi.spyOn(globalThis, 'fetch' as any).mockRejectedValue(new Error('fetch failed'));
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('fetch failed'));
     await expect(
       runtimeComplete(baseConfig, { provider: 'openai', apiKey: 'k', model: 'm' }, { workspaceId: 'w', prompt: 'x' }),
     ).rejects.toMatchObject({ code: 'runtime_unreachable' });
@@ -82,7 +84,7 @@ describe('Core → AI Runtime client', () => {
 
 describe('AI Runtime handlers', () => {
   it('rejects malformed requests before touching a provider', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch' as any);
+    const spy = vi.spyOn(globalThis, 'fetch');
     expect(await handleComplete({})).toMatchObject({ ok: false, code: 'invalid_request' });
     expect(await handleComplete({ config: { provider: 'openai', model: 'm' } })).toMatchObject({
       ok: false,
@@ -110,10 +112,11 @@ describe('AI Runtime handlers', () => {
   });
 
   it('blocks a private-network baseUrl during a connection test (SSRF)', async () => {
-    const res: any = await handleTest({
+    const res = await handleTest({
       config: { provider: 'azure_openai', apiKey: 'k', model: 'm', baseUrl: 'https://127.0.0.1/v1' },
     });
     expect(res.ok).toBe(true);
+    if (!res.ok) return;
     expect(res.data.result.success).toBe(false);
     expect(String(res.data.result.error)).toMatch(/blocked_ip|host_not_allowed|network error/i);
   });
@@ -121,7 +124,8 @@ describe('AI Runtime handlers', () => {
   it('maps failure codes to sane HTTP statuses', () => {
     expect(statusForCode('runtime_unauthorized')).toBe(401);
     expect(statusForCode('contract_mismatch')).toBe(409);
-    expect(statusForCode('provider_error')).toBe(502);
+    // 424, not 502: Cloudflare replaces an origin 502 body with its own page.
+    expect(statusForCode('provider_error')).toBe(424);
     expect(statusForCode('internal_error')).toBe(500);
   });
 });

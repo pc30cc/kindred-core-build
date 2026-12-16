@@ -31,6 +31,12 @@ export const AI_RUNTIME_ROUTES = {
   test: '/internal/ai/test',
   /** Embedding generation for OpenAI-compatible providers. */
   embed: '/internal/ai/embed',
+  /**
+   * Lists a provider's models with the given key (added 2026-12-16 without a
+   * contract bump: an older runtime answers 404, which Core reports as
+   * "AI runtime not updated yet").
+   */
+  models: '/internal/ai/models',
 } as const;
 
 export type AiRuntimeRouteKey = keyof typeof AI_RUNTIME_ROUTES;
@@ -60,7 +66,25 @@ export interface AiRuntimeErrorBody {
   /** Redacted, human-readable detail. Never contains an API key. */
   message: string;
   contractVersion?: string;
+  /**
+   * Optional, additive (2026-12-16, contract still '1'): for `provider_error`,
+   * the provider's HTTP status, its own error code (OpenAI `error.code` /
+   * `type`, Anthropic `error.type`, Gemini `error.status`) and the runtime's
+   * failure class (shared/ai/failover.ts). An older Core ignores them; an
+   * older runtime omits them and Core falls back to message heuristics.
+   */
+  providerStatus?: number;
+  providerCode?: string;
+  errorClass?: string;
 }
+
+/**
+ * HTTP status the runtime answers for a provider failure. 424 (Failed
+ * Dependency), not 502: the runtime sits behind Cloudflare, which replaces an
+ * origin 5xx body with its own HTML page and so drops the provider's message.
+ * Core parses the JSON body whatever the status, so old and new pairs work.
+ */
+export const AI_RUNTIME_PROVIDER_ERROR_STATUS = 424;
 
 /** True when the failure is worth a bounded retry by the caller. */
 export function isRetryableRuntimeError(code: AiRuntimeErrorCode): boolean {

@@ -50,6 +50,12 @@ export interface AIRequest {
     conversationId?: string | null;
     channel?: string | null;
   };
+  /**
+   * Failover budget class (Core only; the runtime ignores it). Unset, Core
+   * derives it from `billing.entryPoint`: background callers get a longer
+   * deadline and one more attempt (docs/operations/AI_MODELS.md).
+   */
+  latencyClass?: 'interactive' | 'background';
   /** Force JSON object response (OpenAI/compatible: response_format json_object). */
   jsonMode?: boolean;
   /** Optional OpenAI-compatible function tools for structured output. */
@@ -96,6 +102,23 @@ export interface AIResponse {
   finishReason?: AIFinishReason;
   /** Echo of AIRequest.requestId, for correlating one logical execution. */
   requestId?: string;
+  /**
+   * The model id the provider reported (e.g. a dated snapshot), for logs
+   * only. `model` stays the requested id: it is the rate-card key.
+   */
+  providerModel?: string;
+}
+
+/** One entry of a provider's model list (`POST /internal/ai/models`). */
+export interface AIModelInfo {
+  id: string;
+  displayName?: string;
+  contextWindow?: number;
+  maxOutput?: number;
+  /** 'chat' | 'embedding' | 'other', guessed from the provider's metadata. */
+  kind?: 'chat' | 'embedding' | 'other';
+  /** List price in USD per 1M tokens, when the provider publishes one (OpenRouter). */
+  pricing?: { inputPerMTokUsd?: number; outputPerMTokUsd?: number };
 }
 
 

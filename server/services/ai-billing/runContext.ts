@@ -44,14 +44,15 @@ const VOLATILE_KEYS = new Set([
 
 /** Deterministic canonical JSON of a business payload, volatile fields removed. */
 export function canonicalPayload(payload: unknown): string {
-  const walk = (v: any): any => {
+  const walk = (v: unknown): unknown => {
     if (v === null || v === undefined) return null;
     if (Array.isArray(v)) return v.map(walk);
     if (typeof v === 'object') {
-      const out: Record<string, any> = {};
-      for (const key of Object.keys(v).sort()) {
+      const obj = v as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(obj).sort()) {
         if (VOLATILE_KEYS.has(key)) continue;
-        out[key] = walk(v[key]);
+        out[key] = walk(obj[key]);
       }
       return out;
     }
@@ -80,7 +81,19 @@ export interface AiRunContext {
   billingCycleId: string;
   /** running totals, kept as decimal strings */
   totals: { providerCostUsd: D.Dec; internalCostIrr: D.Dec };
+  /**
+   * Highest step seq that recorded usage. Callers read `stepSeq > 0` as
+   * "billable usage happened" (settle rather than fail the run), so failed
+   * failover attempts never raise it.
+   */
   stepSeq: number;
+  /** Highest step seq allocated, failed-only steps included (allocateStepSeq). */
+  lastStepSeq?: number;
+  /**
+   * The (provider, model) the ENFORCED reservation was sized from (the first
+   * priced model of the route). Unknown for a resumed run.
+   */
+  reservationBasis?: { provider: string; model: string };
   unresolved: boolean;
   reused: boolean;
 }
@@ -98,8 +111,32 @@ export interface BeginRunArgs {
   entryPoint: string;
   channel?: string | null;
   conversationId?: string | null;
-  /** Estimation hints for the initial reservation (ENFORCED only). */
-  estimate?: { promptChars: number; maxTokens?: number | null; provider?: string; model?: string };
+  /**
+   * Estimation hints for the initial reservation (ENFORCED only). The
+   * reservation is sized from the route's head model; when the head has no
+   * open rate card, the first priced `candidates` entry (the route's
+   * fallbacks) is used instead, so an unpriced head does not refuse a turn a
+   * priced fallback can answer.
+   */
+  estimate?: {
+    promptChars: number;
+    maxTokens?: number | null;
+    provider?: string;
+    model?: string;
+    candidates?: Array<{ provider: string; model: string }>;
+  };
+}
+
+/** The row `ai_begin_run` returns (fields read here only). */
+interface BeginRunRow {
+  id: string;
+  reservation_id?: string | null;
+  sell_multiplier?: string | number | null;
+  billing_fx_rate?: string | number | null;
+  billing_fx_id?: string | null;
+  overage_policy?: AiRunContext['overagePolicy'] | null;
+  billing_quality?: string | null;
+  status?: string | null;
 }
 
 /**
@@ -161,7 +198,7 @@ export async function beginAiRun(config: ServerConfig, args: BeginRunArgs): Prom
     throw new AiBillingError('billing_internal_error', String(error.message), 500);
   }
 
-  const run: any = Array.isArray(data) ? data[0] : data;
+  const run = (Array.isArray(data) ? data[0] : data) as BeginRunRow;
 
   const ctx: AiRunContext = {
     runId: run.id,
@@ -174,7 +211,7 @@ export async function beginAiRun(config: ServerConfig, args: BeginRunArgs): Prom
     sellMultiplier: String(run.sell_multiplier ?? policy?.multiplier ?? '1'),
     billingFxRate: String(run.billing_fx_rate ?? fx?.rate ?? '0'),
     billingFxId: run.billing_fx_id ?? fx?.id ?? null,
-    overagePolicy: (run.overage_policy as any) ?? 'CAP_AND_ABSORB',
+    overagePolicy: run.overage_policy ?? 'CAP_AND_ABSORB',
     billingCycleId: billingCycleId(),
     totals: { providerCostUsd: 0n, internalCostIrr: 0n },
     stepSeq: 0,
@@ -201,8 +238,19 @@ async function reserveForRun(
   if (!est?.provider || !est?.model) {
     throw new AiBillingError('billing_estimate_missing', 'ENFORCED billing requires a provider/model estimate to open a reservation', 503);
   }
-  const card = await resolveRateCard(config, est.provider, est.model);
+  // Head first, then the route's fallbacks: the first priced model sizes the
+  // reservation (no price, no route — an unpriced model is never attempted).
+  let basis = { provider: est.provider, model: est.model };
+  let card = await resolveRateCard(config, est.provider, est.model);
+  for (const candidate of est.candidates || []) {
+    if (card) break;
+    if (!candidate?.provider || !candidate?.model) continue;
+    if (candidate.provider === est.provider && candidate.model === est.model) continue;
+    card = await resolveRateCard(config, candidate.provider, candidate.model);
+    if (card) basis = { provider: candidate.provider, model: candidate.model };
+  }
   if (!card) throw new AiBillingError('billing_rate_not_configured', `No rate card for ${est.provider}/${est.model}`, 503);
+  ctx.reservationBasis = basis;
   const providerCost = estimateProviderCost(card, estimateTokens({ promptChars: est.promptChars, maxTokens: est.maxTokens }));
   let amount = customerCharge(providerCost, ctx);
   if (amount === 0n) amount = D.fromString('1');
@@ -229,16 +277,36 @@ function customerCharge(providerCostUsd: D.Dec, ctx: AiRunContext): D.Dec {
   return applyMultiplier(irr, ctx);
 }
 
+export type AiStepKind = 'COMPLETION' | 'EMBEDDING' | 'RETRIEVAL' | 'TOOL';
+
 export interface RecordUsageArgs {
-  stepKind: 'COMPLETION' | 'EMBEDDING' | 'RETRIEVAL' | 'TOOL';
+  stepKind: AiStepKind;
+  /**
+   * The logical step this usage belongs to. The failover loop allocates one
+   * seq per logical completion (allocateStepSeq) and numbers its attempts;
+   * without it the next seq is taken.
+   */
+  stepSeq?: number;
   attemptNo?: number;
+  /**
+   * The usage of the attempt that ANSWERED: its provider and model price it
+   * (the customer pays the model that was used; no cap, owner 2026-12-16).
+   */
   usage: NormalizedUsage;
   providerRequestId?: string | null;
-  /** Set when this attempt ran on a platform-chosen fallback model. */
-  fallbackKind?: 'PLATFORM_FALLBACK' | null;
-  /** The model the user actually selected — used for the fallback price cap. */
-  userSelectedModel?: string | null;
+  /** True when earlier attempts of this step failed (ai_runs.fallback_kind = 'MODEL_FAILOVER'). */
+  failover?: boolean;
   succeeded?: boolean;
+}
+
+/**
+ * Takes the next logical step number of the run without marking it billed:
+ * `ctx.stepSeq` moves only when usage is recorded on it.
+ */
+export function allocateStepSeq(ctx: AiRunContext): number {
+  const next = Math.max(ctx.stepSeq, ctx.lastStepSeq ?? 0) + 1;
+  ctx.lastStepSeq = next;
+  return next;
 }
 
 /**
@@ -252,13 +320,20 @@ export async function recordStepUsage(
   args: RecordUsageArgs,
 ): Promise<{ providerCostUsd: string; internalCostIrr: string; ingested: string[] }> {
   const sb = getServiceClient(config);
-  ctx.stepSeq += 1;
+  let stepSeq: number;
+  if (args.stepSeq && args.stepSeq > 0) {
+    stepSeq = args.stepSeq;
+    if (stepSeq > ctx.stepSeq) ctx.stepSeq = stepSeq;
+  } else {
+    stepSeq = allocateStepSeq(ctx);
+    ctx.stepSeq = stepSeq;
+  }
   const model = args.usage.actualModel || args.usage.requestedModel || 'unknown';
 
   const { data: stepId, error: stepErr } = await sb.rpc('ai_open_step', {
     p_run_id: ctx.runId,
     p_step_kind: args.stepKind,
-    p_step_seq: ctx.stepSeq,
+    p_step_seq: stepSeq,
     p_attempt_no: args.attemptNo ?? 1,
     p_provider: args.usage.provider,
     p_requested_model: args.usage.requestedModel,
@@ -341,18 +416,12 @@ export async function recordStepUsage(
       primary_provider: args.usage.provider,
       primary_model: model,
       status: 'USAGE_RECORDED',
-      fallback_kind: args.fallbackKind ?? undefined,
+      fallback_kind: args.failover ? 'MODEL_FAILOVER' : undefined,
       billing_quality: args.usage.estimated ? 'ESTIMATED' : undefined,
       cost_source: args.usage.estimated ? 'ESTIMATED_TOKENS' : 'PROVIDER_USAGE',
       updated_at: new Date().toISOString(),
     })
     .eq('id', ctx.runId);
-
-  // Fallback price cap: the customer never pays more than the model they chose.
-  if (args.fallbackKind === 'PLATFORM_FALLBACK' && args.userSelectedModel) {
-    (ctx as any).__fallbackCapModel = args.userSelectedModel;
-    (ctx as any).__fallbackUsage = args.usage;
-  }
 
   return {
     providerCostUsd: D.toString(stepProviderUsd),
@@ -371,8 +440,80 @@ async function markUnresolved(config: ServerConfig, ctx: AiRunContext, reason: s
 }
 
 /**
+ * One failed provider attempt of a logical step: the step is opened with the
+ * attempt's provider and requested model and closed FAILED, with NO usage
+ * event — a failed attempt costs the customer nothing. Idempotent per
+ * (run, kind, seq, attempt) through ai_open_step.
+ */
+export async function recordFailedAttempt(
+  config: ServerConfig,
+  ctx: AiRunContext,
+  args: {
+    stepKind: AiStepKind;
+    stepSeq: number;
+    attemptNo: number;
+    provider: string;
+    requestedModel: string;
+  },
+): Promise<void> {
+  const sb = getServiceClient(config);
+  if (args.stepSeq > (ctx.lastStepSeq ?? 0)) ctx.lastStepSeq = args.stepSeq;
+  const { data: stepId, error } = await sb.rpc('ai_open_step', {
+    p_run_id: ctx.runId,
+    p_step_kind: args.stepKind,
+    p_step_seq: args.stepSeq,
+    p_attempt_no: args.attemptNo,
+    p_provider: args.provider,
+    p_requested_model: args.requestedModel,
+  });
+  if (error) throw new AiBillingError('billing_internal_error', String(error.message), 500);
+  await sb.from('ai_run_steps').update({ state: 'FAILED' }).eq('id', stepId);
+}
+
+/**
+ * ENFORCED: does the model have an open rate card? A model without one is
+ * never attempted (no price, no route). METER_ONLY and runs without billing
+ * always answer true: they never block.
+ */
+export async function isModelPricedForRun(
+  config: ServerConfig,
+  ctx: AiRunContext | null,
+  provider: string,
+  model: string,
+): Promise<boolean> {
+  if (!ctx || ctx.mode !== 'ENFORCED') return true;
+  return Boolean(await resolveRateCard(config, provider, model));
+}
+
+/**
+ * ENFORCED, before an attempt on a model other than the one the reservation
+ * was sized from (a fallback, or a health-reordered entry tried first): makes sure the reservation covers
+ * what this run has used so far plus the worst case of the next attempt on
+ * its own model (which may be pricier than the head the reservation was
+ * sized from). Throws `ai_allowance_exhausted` when it cannot be funded —
+ * that ends the loop and leads to the limit handoff, never to a failover.
+ */
+export async function ensureBudgetForAttempt(
+  config: ServerConfig,
+  ctx: AiRunContext | null,
+  args: { provider: string; model: string; promptChars: number; maxTokens?: number | null },
+): Promise<void> {
+  if (!ctx || ctx.mode !== 'ENFORCED') return;
+  const card = await resolveRateCard(config, args.provider, args.model);
+  if (!card) throw new AiBillingError('billing_rate_not_configured', `No rate card for ${args.provider}/${args.model}`, 503);
+  const expected = customerCharge(
+    estimateProviderCost(card, estimateTokens({ promptChars: args.promptChars, maxTokens: args.maxTokens })),
+    ctx,
+  );
+  await ensureBudgetForNextStep(config, ctx, D.toStoredIrr(expected));
+}
+
+/**
  * ENFORCED multi-step guard: the next billable step must be funded before it
  * runs. Never absorb-to-keep-spending — an unfunded step simply does not run.
+ *
+ * `expectedIrr` is the next step's worst-case CUSTOMER charge in IRR (the
+ * reservation's unit); what the run already used is converted the same way.
  */
 export async function ensureBudgetForNextStep(
   config: ServerConfig,
@@ -383,11 +524,17 @@ export async function ensureBudgetForNextStep(
   const sb = getServiceClient(config);
   const { data } = await sb
     .from('workspace_ai_reservations')
-    .select('amount')
+    .select('amount, state')
     .eq('id', ctx.reservationId ?? '')
     .maybeSingle();
-  const reserved = D.fromString(String(data?.amount ?? '0'));
-  const needed = D.add(ctx.totals.internalCostIrr, D.fromString(expectedIrr));
+  const row = data as { amount?: unknown; state?: unknown } | null;
+  // Only an ACTIVE reservation is topped up. A resumed run whose reservation
+  // was already SETTLED / RELEASED / EXPIRED (e.g. "AI reply now" twice on the
+  // same message) must not lock more balance that nothing would ever release;
+  // such a run proceeds as it did before failover existed (no top-up).
+  if (!row || row.state !== 'ACTIVE') return;
+  const reserved = D.fromString(String(row.amount ?? '0'));
+  const needed = D.add(applyMultiplier(ctx.totals.internalCostIrr, ctx), D.fromString(expectedIrr));
   if (needed <= reserved) return;
   const delta = D.sub(needed, reserved);
   const added = await ledger.topupReservation(config, ctx.runId, D.toStoredIrr(delta));
@@ -411,27 +558,16 @@ export async function settleAiRun(
 
   let providerUsd = 0n;
   let internalIrr = 0n;
-  for (const e of events || []) {
-    providerUsd = D.add(providerUsd, D.fromString(String((e as any).provider_cost_usd)));
-    internalIrr = D.add(internalIrr, D.fromString(String((e as any).internal_cost_irr)));
+  for (const e of (events || []) as Array<{ provider_cost_usd: unknown; internal_cost_irr: unknown }>) {
+    providerUsd = D.add(providerUsd, D.fromString(String(e.provider_cost_usd)));
+    internalIrr = D.add(internalIrr, D.fromString(String(e.internal_cost_irr)));
   }
 
-  let charge = applyMultiplier(internalIrr, ctx);
-
-  // Platform fallback: cap at the normal-model-equivalent charge.
-  const capModel = (ctx as any).__fallbackCapModel as string | undefined;
-  const fallbackUsage = (ctx as any).__fallbackUsage as NormalizedUsage | undefined;
-  if (capModel && fallbackUsage) {
-    const card = await resolveRateCard(config, fallbackUsage.provider, capModel);
-    if (card) {
-      let capUsd = 0n;
-      for (const comp of fallbackUsage.components) {
-        capUsd = D.add(capUsd, priceComponent(card, comp.componentType, comp.quantity).amount);
-      }
-      const capCharge = customerCharge(capUsd, ctx);
-      if (capCharge < charge) charge = capCharge;
-    }
-  }
+  // The customer pays the usage events of the model(s) that answered, at the
+  // frozen multiplier. There is no "never more than the chosen model" cap any
+  // more (removed with the failover engine, owner 2026-12-16): failed
+  // attempts carry no events, so they cost nothing.
+  const charge = applyMultiplier(internalIrr, ctx);
 
   await sb
     .from('ai_runs')
@@ -494,9 +630,10 @@ export async function beginAiRunGuarded(
 ): Promise<AiRunContext | null> {
   try {
     return await beginAiRun(config, args);
-  } catch (err: any) {
-    const code = err instanceof AiBillingError ? err.code : 'billing_internal_error';
-    if (code === 'idempotency_conflict' || code === 'ai_allowance_exhausted') throw err;
+  } catch (caught: unknown) {
+    const err = caught as { message?: unknown } | null;
+    const code = caught instanceof AiBillingError ? caught.code : 'billing_internal_error';
+    if (code === 'idempotency_conflict' || code === 'ai_allowance_exhausted') throw caught;
 
     let mode: BillingMode = 'METER_ONLY';
     try {
@@ -506,14 +643,14 @@ export async function beginAiRunGuarded(
       // proven, so METER_ONLY semantics (keep serving) apply — the failure is
       // still counted below.
     }
-    if (mode === 'ENFORCED') throw err;
+    if (mode === 'ENFORCED') throw caught;
 
     await recordBillingFailure(config, {
       stage: 'begin_run',
       workspaceId: args.workspaceId,
       entryPoint: args.entryPoint,
       operationKey: args.operationKey,
-      message: String(err?.message || err),
+      message: String(err?.message || caught),
     });
     return null;
   }

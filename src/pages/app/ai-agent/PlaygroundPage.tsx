@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Beaker, Loader2, AlertTriangle, Bot, ArrowRight, Microscope } from 'lucide-react';
+import { CURRENT_OPENAI_MODEL_IDS } from '@/features/providers/schemas';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -171,11 +172,9 @@ export default function PlaygroundPage() {
                       <SelectTrigger data-latin-digits=""><SelectValue /></SelectTrigger>
                       <SelectContent data-latin-digits="">
                         <SelectItem value="auto">{t('aiAgent.playground.reply.modelAuto')}</SelectItem>
-                        <SelectItem value="gpt-5-nano">gpt-5-nano</SelectItem>
-                        <SelectItem value="gpt-5-mini">gpt-5-mini</SelectItem>
-                        <SelectItem value="gpt-5">gpt-5</SelectItem>
-                        <SelectItem value="gpt-4o-mini">gpt-4o-mini</SelectItem>
-                        <SelectItem value="gpt-4o">gpt-4o</SelectItem>
+                        {CURRENT_OPENAI_MODEL_IDS.map((id) => (
+                          <SelectItem key={id} value={id}>{id}</SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>

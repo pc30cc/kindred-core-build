@@ -21,8 +21,7 @@ import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEve
 import { aiWalletRate } from './aiPacks.js';
 import { walletToMinor } from '../../../../shared/aiPacks.js';
 import { aiConversationsEstimate, planAiAllowance } from '../../../../shared/planLimits.js';
-import { planBasis, publicConversationBasis, withoutModelName, workspaceChoiceBasis } from '../../ai/conversationPricing.js';
-import { planAllowsChoice } from '../../ai/pricingChoice.js';
+import { planBasis, withoutModelName, workspaceBases } from '../../ai/conversationPricing.js';
 import { readWithColumnFallback } from '../../../lib/missingColumn.js';
 import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
 import { entitlementsForEdition } from '../../../../shared/edition.js';
@@ -135,17 +134,15 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
   const [aiCredits, rate, bases] = await Promise.all([
     planAiCredits(config, workspaceId, rows),
     aiWalletRate(config, currency),
-    // The public basis, and the workspace's saved model's (applied only to
-    // plans with ai_model_choice: another plan would use the platform default).
-    Promise.all([
-      publicConversationBasis(config),
-      workspaceChoiceBasis(config, workspaceId),
-      workspaceId ? planAllowsChoice(config, workspaceId).catch(() => false) : Promise.resolve(false),
-    ]),
+    // The platform default at this workspace's multiplier, and its saved
+    // model's (applied only to plans with ai_model_choice: another plan
+    // would use the platform default).
+    workspaceBases(config, workspaceId),
   ]);
-  const [publicBasis, choiceBasis, mayNameModels] = bases;
+  const { pub: publicBasis, choice: choiceBasis, mayNameModels } = bases;
   // Owner decision 5: model names only for a workspace whose current plan has
-  // ai_model_choice; the counts are the same either way.
+  // ai_model_choice (and never while its choice cannot be judged); the counts
+  // are the same either way.
   const basisOf = (row: Record<string, unknown>) => {
     const basis = planBasis({ entitlements: row.entitlements as Record<string, unknown> | null }, publicBasis, choiceBasis);
     return mayNameModels ? basis : withoutModelName(basis);

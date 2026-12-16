@@ -609,7 +609,12 @@ follows the model that answers, not a fixed amount
   display name only (`ai_credit.model.display_name`, design §2.10: a public
   page, not a workspace). In the panel (owner decision 5) a workspace whose
   current plan lacks `ai_model_choice` sees the same counts with no model
-  named: `ai_conversation_model` and the AI card's `model` are `null`.
+  named: `ai_conversation_model` and the AI card's `model` are `null`. Nor
+  is one named while the saved choice cannot be judged (an unreadable
+  catalog): the count is then the public one.
+- **Multiplier.** A workspace's figures use the multiplier its billing
+  charges (its WORKSPACE sell policy, else GLOBAL: `resolveSellPolicy`); the
+  website and the Super Admin's list use GLOBAL.
 - **The token profile** (`app_runtime_config.ai_conversation_profile`:
   `input_tokens`, `output_tokens`, `window_days`, `measured_at`,
   `measured_by`, `sample_size`, `use_for_public_prices`). Routing tab →

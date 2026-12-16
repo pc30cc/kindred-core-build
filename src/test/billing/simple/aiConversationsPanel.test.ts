@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   account: null as Row | null,
   packs: {} as Row,
   health: [] as Row[],
+  /** The workspace's own sell multiplier (WORKSPACE policy); null: none. */
+  wsMultiplier: null as string | null,
 }));
 
 function client() {
@@ -50,7 +52,11 @@ function client() {
         order: () => b,
         maybeSingle: async () => {
           if (table === 'app_runtime_config' && eqs.key === 'ai_conversation_profile') return { data: h.profile ? { value: h.profile } : null, error: null };
-          if (table === 'ai_sell_policies') return { data: { multiplier: '4' }, error: null };
+          if (table === 'ai_sell_policies') {
+            // A workspace's own policy (resolveSellPolicy reads it first), else GLOBAL ×4.
+            if (eqs.scope === 'WORKSPACE') return { data: h.wsMultiplier ? { id: 'sp-ws', multiplier: h.wsMultiplier, overage_policy: 'CAP_AND_ABSORB' } : null, error: null };
+            return { data: { id: 'sp-g', multiplier: '4', overage_policy: 'CAP_AND_ABSORB' }, error: null };
+          }
           return { data: null, error: null };
         },
         then: (resolve: (v: unknown) => unknown) => {
@@ -103,6 +109,7 @@ vi.mock('../../../../server/services/billing/account/index.js', async (importOri
 }));
 
 const { workspaceConversationBasis, resetConversationPricing } = await import('../../../../server/services/ai/conversationPricing.js');
+const { resetRateCache } = await import('../../../../server/services/ai-billing/rates.js');
 const { modelKey } = await import('../../../../server/services/ai/catalog.js');
 const { listPlanOptions } = await import('../../../../server/services/billing/account/plans.js');
 const { aiSection } = await import('../../../../server/services/billing/account/aiPacks.js');
@@ -138,6 +145,8 @@ const FIXED = { costIrr: 5000, modelDisplayName: null };
 
 beforeEach(() => {
   resetConversationPricing();
+  resetRateCache();
+  h.wsMultiplier = null;
   h.profile = { ...MEASURED };
   h.saved = null;
   h.allows = false;
@@ -306,5 +315,39 @@ describe('the AI card (aiSection)', () => {
     h.lots = lots(1_000_000);
     const s = await aiSection(cfg, 'ws-1');
     expect(s.conversations).toMatchObject({ cost_minor: null, available: 68, packs: {} });
+  });
+});
+
+describe('per workspace (review round 2)', () => {
+  it('a workspace with its own sell multiplier is counted at it; the website keeps GLOBAL', async () => {
+    h.wsMultiplier = '2';
+    h.allows = true;
+    // gpt-6-luna at ×2: (0.0012 + 0.00045) × 2221000 × 2 = 7329.3 → 7329.
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual({ costIrr: 7329, modelDisplayName: 'GPT-6 Luna' });
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    // gpt-5.4-mini at ×2: 0.01305 × 2221000 × 2 = 57968.1 → 57968.
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual({ costIrr: 57_968, modelDisplayName: 'Mini (fast)' });
+    const { publicConversationBasis } = await import('../../../../server/services/ai/conversationPricing.js');
+    expect(await publicConversationBasis(cfg)).toEqual(LUNA);
+  });
+
+  it('the plan picker counts every plan at the workspace\'s multiplier', async () => {
+    h.wsMultiplier = '2';
+    h.allows = true;
+    h.plans = [{ id: 'p2', slug: 'pro-ai', name: 'pro-ai', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: {}, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } }];
+    const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
+    // 11,000,000 / 7,329 = 1500.9 → 1500.
+    expect(o).toMatchObject({ ai_conversations: 1500, ai_conversation_model: 'GPT-6 Luna' });
+  });
+
+  it('a saved choice the catalog cannot judge: the public count, no model named', async () => {
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.snapshot = { status: 'error', providers: new Map(), models: new Map(), prices: new Map(), routing: null, health: new Map(), loadedAt: 0 };
+    const basis = await workspaceConversationBasis(cfg, 'ws-1');
+    expect(basis.modelDisplayName).toBeNull();
+    h.plans = [{ id: 'p3', slug: 'business-ai', name: 'b', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: { ai_model_choice: true }, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } }];
+    const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
+    expect(o.ai_conversation_model).toBeNull();
   });
 });

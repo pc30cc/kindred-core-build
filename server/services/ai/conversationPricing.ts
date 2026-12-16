@@ -30,7 +30,7 @@ import { getServiceClient } from '../../supabase.js';
 import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { insertAuditLogRows } from '../auditLog.js';
-import { resolveFx } from '../ai-billing/rates.js';
+import { resolveFx, resolveSellPolicy } from '../ai-billing/rates.js';
 import { readLegacyDefaultProvider } from './providerStore.js';
 import {
   entryProblem,
@@ -61,17 +61,25 @@ import { FALLBACK_CONVERSATION_BASIS, type ConversationBasis } from '../../../sh
 export interface SellInputs {
   /** The open USD→IRR row (the AI wallet's scale in both editions). */
   fxUsdToIrr: string | null;
-  /** The GLOBAL sell multiplier. */
+  /** The sell multiplier: the GLOBAL one, or for a workspace the one its billing charges. */
   multiplier: string | null;
 }
 
-/** FX and the sell multiplier, as the meter prices with; null parts when missing or unreadable. */
-export async function readSellInputs(config: ServerConfig): Promise<SellInputs> {
+/**
+ * FX and the sell multiplier, as the meter prices with; null parts when
+ * missing or unreadable. Without a workspace: the GLOBAL policy (the
+ * website, the Super Admin's list). With one: its own WORKSPACE policy, else
+ * the GLOBAL one (resolveSellPolicy, the lookup a billing Run freezes), so a
+ * workspace's figures match what it is charged.
+ */
+export async function readSellInputs(config: ServerConfig, workspaceId?: string | null): Promise<SellInputs> {
   const [fx, policy] = await Promise.all([
     resolveFx(config, 'USD', 'IRR').catch(() => null),
-    Promise.resolve(getServiceClient(config)
-      .from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle())
-      .then(({ data }) => (data as { multiplier?: unknown } | null)?.multiplier, () => null),
+    workspaceId
+      ? resolveSellPolicy(config, workspaceId).then((p) => p?.multiplier, () => null)
+      : Promise.resolve(getServiceClient(config)
+        .from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle())
+        .then(({ data }) => (data as { multiplier?: unknown } | null)?.multiplier, () => null),
   ]);
   return {
     fxUsdToIrr: fx?.rate ?? null,
@@ -212,30 +220,85 @@ function choiceProblem(snap: CatalogSnapshot, ref: RouteRef): boolean {
   return healthVerdict(snap, ref).state === 'dead';
 }
 
+/** A workspace's saved model, priced; `unknown` when the catalog could not be read (never "not offered"). */
+export interface WorkspaceChoiceEstimate {
+  basis: ConversationBasis | null;
+  unknown: boolean;
+}
+
 /**
  * The basis of the model the workspace SAVED (PR 3), from the saved choice
- * and the catalog, never from the live route: null when it saved none, the
- * model cannot be priced now (choiceProblem), or the basis is the fixed
- * fallback (the switch off, or FX, the multiplier or the profile missing).
- * It does not check the plan: the caller decides which plans it applies to.
- * Never throws.
+ * and the catalog, never from the live route, at the workspace's own sell
+ * multiplier. `basis` is null when it saved none, the model cannot be priced
+ * now (choiceProblem), or the basis is the fixed fallback (the switch off,
+ * or FX, the multiplier or the profile missing). A saved choice the catalog
+ * cannot judge now (an unreadable snapshot, a failed read) is `unknown`:
+ * the caller then counts at the public basis and names no model. It does
+ * not check the plan: the caller decides which plans it applies to. Never
+ * throws.
  */
-export async function workspaceChoiceBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis | null> {
-  if (!workspaceId) return null;
+export async function workspaceChoiceEstimate(config: ServerConfig, workspaceId: string | null): Promise<WorkspaceChoiceEstimate> {
+  if (!workspaceId) return { basis: null, unknown: false };
+  let ref: RouteRef | null;
   try {
-    const ref = await savedChoiceRef(config, workspaceId);
-    if (!ref) return null;
+    ref = await savedChoiceRef(config, workspaceId);
+  } catch {
+    return { basis: null, unknown: true };
+  }
+  if (!ref) return { basis: null, unknown: false };
+  try {
     const snap = await getCatalogSnapshot(config);
-    if (snap.status !== 'ok' || choiceProblem(snap, ref)) return null;
+    if (snap.status !== 'ok') return { basis: null, unknown: true };
+    if (choiceProblem(snap, ref)) return { basis: null, unknown: false };
     const price = snap.prices.get(modelKey(ref.provider, ref.model));
-    if (!price || !isPriced(price)) return null;
-    const [sell, profile] = await Promise.all([readSellInputs(config), readConversationProfile(config)]);
+    if (!price || !isPriced(price)) return { basis: null, unknown: false };
+    const [sell, profile] = await Promise.all([readSellInputs(config, workspaceId), readConversationProfile(config)]);
     const basis = basisFor({ displayName: displayNameOf(snap, ref.provider, ref.model), price }, sell, profile);
-    return basis === FALLBACK_CONVERSATION_BASIS ? null : basis;
+    return { basis: basis === FALLBACK_CONVERSATION_BASIS ? null : basis, unknown: false };
   } catch (err) {
     console.warn('[ai-pricing] workspace choice basis unavailable:', err instanceof Error ? err.message : err);
-    return null;
+    return { basis: null, unknown: true };
   }
+}
+
+/**
+ * The public basis for one workspace: the effective platform default at the
+ * multiplier its billing charges (its WORKSPACE policy, else GLOBAL). Without
+ * a workspace, the website's memoized basis. The fixed fallback while the
+ * switch is off or anything is missing. Never throws.
+ */
+export async function workspacePublicBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
+  if (!workspaceId) return publicConversationBasis(config);
+  try {
+    const profile = await readConversationProfile(config);
+    if (!profile?.use_for_public_prices) return FALLBACK_CONVERSATION_BASIS;
+    const [model, sell] = await Promise.all([effectivePlatformDefault(config).catch(() => null), readSellInputs(config, workspaceId)]);
+    return basisFor(model, sell, profile);
+  } catch (err) {
+    console.warn('[ai-pricing] workspace public basis unavailable:', err instanceof Error ? err.message : err);
+    return FALLBACK_CONVERSATION_BASIS;
+  }
+}
+
+/** Every basis a workspace's billing page needs, and whether it may name models. */
+export interface WorkspaceBases {
+  /** The platform default at the workspace's multiplier. */
+  pub: ConversationBasis;
+  /** Its saved model's, or null. */
+  choice: ConversationBasis | null;
+  /** Owner decision 5: names only with ai_model_choice on the current plan, and never while the choice is unknown. */
+  mayNameModels: boolean;
+  /** Whether the current plan has ai_model_choice. */
+  allowed: boolean;
+}
+
+export async function workspaceBases(config: ServerConfig, workspaceId: string | null): Promise<WorkspaceBases> {
+  const [pub, estimate, allowed] = await Promise.all([
+    workspacePublicBasis(config, workspaceId),
+    workspaceChoiceEstimate(config, workspaceId),
+    workspaceId ? planAllowsChoice(config, workspaceId).catch(() => false) : Promise.resolve(false),
+  ]);
+  return { pub, choice: estimate.basis, allowed, mayNameModels: allowed && !estimate.unknown };
 }
 
 /**
@@ -257,16 +320,13 @@ export function planBasis(
  * when its current plan allows choosing and the model can be priced, else
  * the public basis (the website's number). Owner decision 5: a workspace
  * whose plan lacks `ai_model_choice` is never told a model name, so the
- * basis then carries none (the count is unchanged). Never throws.
+ * basis then carries none (the count is unchanged); nor is one named while
+ * the saved choice cannot be judged (an unreadable catalog). Never throws.
  */
 export async function workspaceConversationBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
-  const [pub, choice, allowed] = await Promise.all([
-    publicConversationBasis(config),
-    workspaceChoiceBasis(config, workspaceId),
-    workspaceId ? planAllowsChoice(config, workspaceId).catch(() => false) : Promise.resolve(false),
-  ]);
-  if (!allowed) return withoutModelName(pub);
-  return choice ?? pub;
+  const { pub, choice, allowed, mayNameModels } = await workspaceBases(config, workspaceId);
+  const basis = allowed && choice ? choice : pub;
+  return mayNameModels ? basis : withoutModelName(basis);
 }
 
 /** The same count with no model named (owner decision 5). */

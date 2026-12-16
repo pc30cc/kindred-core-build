@@ -215,6 +215,31 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
     expect(orphan.c).toBe(0);
   });
 
+  it('a failed failover attempt is a FAILED step with no events; only the answer is costed', async () => {
+    const ws = wsId();
+    const run = await beginRun(ws, `k:${ws}`, 'h', { entryPoint: 'agent_turn' });
+    // Logical completion = step 1; attempt 1 (retired model) failed, attempt 2
+    // (another provider) answered — runContext.recordFailedAttempt / recordStepUsage.
+    const failed = await one(`SELECT public.ai_open_step($1,'COMPLETION',1,1,'openai','gone-model') AS id`, [run.id]);
+    await client.query(`UPDATE public.ai_run_steps SET state='FAILED' WHERE id=$1`, [failed.id]);
+    const answered = await one(`SELECT public.ai_open_step($1,'COMPLETION',1,2,'anthropic','claude-x') AS id`, [run.id]);
+    expect(answered.id).not.toBe(failed.id);
+    // Re-opening the failed attempt is idempotent (same step, still FAILED).
+    const again = await one(`SELECT public.ai_open_step($1,'COMPLETION',1,1,'openai','gone-model') AS id`, [run.id]);
+    expect(again.id).toBe(failed.id);
+    await ingest(answered.id, 'COMPLETION:2:OUTPUT_TOKENS:100', usage({ provider: 'anthropic', internal_cost_irr: '700' }));
+    const perStep = await client.query(
+      `SELECT s.attempt_no, s.state, count(e.id)::int c, COALESCE(SUM(e.internal_cost_irr),0) t
+         FROM public.ai_run_steps s LEFT JOIN public.ai_usage_events e ON e.step_id = s.id
+        WHERE s.run_id=$1 GROUP BY s.attempt_no, s.state ORDER BY s.attempt_no`,
+      [run.id],
+    );
+    expect(perStep.rows.map((r) => [r.attempt_no, r.state, r.c, num(r.t)])).toEqual([
+      [1, 'FAILED', 0, 0],
+      [2, 'PENDING', 1, 700],
+    ]);
+  });
+
   it('rejects UPDATE/DELETE on usage events (append-only)', async () => {
     const ws = wsId();
     const run = await beginRun(ws, `k:${ws}`, 'h');

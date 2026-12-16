@@ -455,7 +455,7 @@ export async function runGenerationStage(
       inputText: question,
       errorMessage: err?.message || 'ai_call_failed',
       provider: aiConfig.provider,
-      model: attemptedModels.join(', '),
+      model: failover ? attemptedModels.join(', ') : aiConfig.model,
       kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
       confidence: strategy.confidence,
       metadata: {

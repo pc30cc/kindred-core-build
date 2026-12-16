@@ -142,6 +142,32 @@ screen or admin route for it. A pair is written by hand on the database
 (user_a < user_b, both members). Guard (only `teamVisibility.ts` reads the
 table): `src/test/teamCalls/teamVisibility.test.ts`.
 
+## AI models, failover and prices (owner, 2026-12-16)
+
+When a model does not answer, the next one answers on its own, on both
+brands, and the customer pays the model that answered. Core decides, the AI
+Runtime executes one attempt per call: the failover loop is
+`runOneCompletion` (`server/services/ai/index.ts`), inside the idempotency
+memo and the operation's one billing Run; the route is `resolveAIRoute`
+(`server/services/ai/routing.ts`: a workspace BYOK row alone, else
+`default_ai_provider` plus its same-provider `fallback_models`); the failure
+classes are `shared/ai/failover.ts`; the in-process cooldowns
+`server/services/ai/health.ts`. Interactive calls get 40 s / 3 attempts,
+background ones 90 s / 4. A failed attempt is a FAILED billing step with no
+usage event (free); the answer is priced with its own provider and model
+(the old `PLATFORM_FALLBACK` cap is gone); under ENFORCED (both brands) a
+model without an open rate card is never called (no price, no route). When
+every model fails, the visitor is handed to the team (`no_ai_provider`). A
+provider's own "insufficient credits" is never the workspace's credit. The
+runtime answers a provider failure with 424, not 502 (Cloudflare, in front of
+`ai.webyar.ai`, replaces a 502 body with its own page), with optional
+`providerStatus`/`providerCode`/`errorClass`; contract stays `'1'`. gpt-5+
+and gpt-6* take `max_completion_tokens`, and a refused `max_tokens` /
+`temperature` is re-shaped once. Runbook, classes, cooldowns, billing and
+rollout: `docs/operations/AI_MODELS.md`; design and the later PRs (catalog,
+encrypted keys, prices on the panel, plan-level choice):
+`docs/design/2026-12-16-ai-models.md`.
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and

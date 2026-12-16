@@ -31,7 +31,10 @@ import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { insertAuditLogRows } from '../auditLog.js';
 import { getBillingMode } from '../ai-billing/mode.js';
-import { resetRateCache } from '../ai-billing/rates.js';
+import { resetRateCache, resolveFx } from '../ai-billing/rates.js';
+import { getPlatformEdition, getPlatformRegionMode } from '../platformRegion.js';
+import { aiWalletRate } from '../billing/account/aiPacks.js';
+import { currencyForEditionRegion } from '../../../shared/edition.js';
 import {
   AiMigrationRequiredError,
   isAiCatalogSchemaMissing,
@@ -46,6 +49,7 @@ import {
   effectiveLifecycle,
   isCatalogProvider,
   isValidModelId,
+  modelKindOf,
   suggestedModel,
   SUGGESTED_MODELS,
   type ModelCapabilities,
@@ -462,6 +466,32 @@ async function openPriceOf(config: ServerConfig, provider: string, model: string
   return (await readOpenPrices(config)).get(modelKey(provider, model)) ?? null;
 }
 
+/**
+ * Whether a customer price can be worked out at all: the open USD→IRR rate,
+ * the global sell multiplier and, outside Iran, the wallet rate of the
+ * region's currency. Without them the screens read "price incomplete", and
+ * no model may be turned on or routed (422 price_incomplete): it would be
+ * charged at a price nobody saw. Throws EditionUnavailableError (503) when
+ * the edition cannot be read.
+ */
+export async function customerPriceComplete(config: ServerConfig): Promise<boolean> {
+  const edition = await getPlatformEdition(config);
+  let regionMode: unknown = null;
+  try {
+    regionMode = await getPlatformRegionMode(config);
+  } catch {
+    regionMode = null;
+  }
+  const [fx, policy] = await Promise.all([
+    resolveFx(config, 'USD', 'IRR'),
+    getServiceClient(config).from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle(),
+  ]);
+  const multiplier = Number((policy.data as { multiplier?: unknown } | null)?.multiplier);
+  if (!fx?.rate || !(Number(fx.rate) > 0) || !(multiplier > 0)) return false;
+  const currency = currencyForEditionRegion(edition, regionMode);
+  return currency === 'IRR' || (await aiWalletRate(config, currency)) !== null;
+}
+
 export interface ModelInput {
   displayName?: unknown;
   selectable?: unknown;
@@ -544,11 +574,12 @@ export async function saveModel(
   if (next.workspace_selectable && !next.selectable) return { ok: false, status: 422, error: 'model_not_enabled', field: 'workspaceSelectable' };
   const turningOn = (next.selectable && !before?.selectable) || (next.workspace_selectable && !before?.workspace_selectable);
   if (turningOn) {
+    if (!(await customerPriceComplete(config))) return { ok: false, status: 422, error: 'price_incomplete' };
     const suggestion = suggestedModel(provider, model);
     if (next.lifecycle === 'retired' || effectiveLifecycle(next.lifecycle, suggestion?.retiresAt, today()) === 'retired') {
       return { ok: false, status: 422, error: 'model_retired' };
     }
-    const kind = suggestion?.kind ?? 'chat';
+    const kind = modelKindOf(provider, model);
     if (!isPriced(await openPriceOf(config, provider, model), kind)) return { ok: false, status: 422, error: 'price_required' };
   }
   const leavingRoute = (before?.selectable && !next.selectable) || (next.lifecycle === 'retired' && before?.lifecycle !== 'retired');
@@ -688,9 +719,10 @@ export async function recordSyncedModels(
   config: ServerConfig,
   provider: string,
   models: Array<{ id: string; displayName?: string; contextWindow?: number; maxOutput?: number; kind?: string }>,
+  /** The sync's one moment: provider_seen_at and the provider's models_synced_at must be equal (catalogSync.ts). */
+  now: string = new Date().toISOString(),
 ): Promise<{ added: number; seen: number }> {
   const existing = new Set((await readCatalogModels(config)).filter((m) => m.provider === provider).map((m) => m.model_key));
-  const now = new Date().toISOString();
   const valid = models.filter((m) => isValidModelId(m.id)).slice(0, 2000);
   const fresh = valid.filter((m) => !existing.has(m.id)).map((m) => {
     const caps: ModelCapabilities = {};
@@ -793,6 +825,7 @@ export async function saveRouting(
     const p = parsed.problem;
     return { ok: false, status: 400, error: p.code, ...('field' in p && p.field ? { field: p.field } : {}) };
   }
+  if (!(await customerPriceComplete(config))) return { ok: false, status: 422, error: 'price_incomplete' };
   const problem = await routingProblems(config, parsed.value);
   if (problem) return problem as CatalogWriteResult<{ routing: AiModelRouting; legacyMirror: LegacyMirror }>;
   const before = await readRouting(config);

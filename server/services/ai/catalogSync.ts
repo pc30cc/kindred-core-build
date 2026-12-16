@@ -56,8 +56,12 @@ export async function syncProviderModels(config: ServerConfig, row: ProviderSecr
     }
     return { ok: false, status: 502, error: 'internal_error', message: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 500) };
   }
-  const recorded = await recordSyncedModels(config, row.provider, models);
-  await markProviderSynced(config, row.provider);
+  // One moment for both writes: a listed model's provider_seen_at equals the
+  // provider's models_synced_at, so only an id the provider left out reads
+  // "not listed by the provider" (the overview compares the two).
+  const at = new Date().toISOString();
+  const recorded = await recordSyncedModels(config, row.provider, models, at);
+  await markProviderSynced(config, row.provider, at);
   const listed = new Set(models.map((m) => m.id));
   const routing = await readRouting(config);
   const missingFromChain = (routing?.chain ?? []).filter((r) => r.provider === row.provider && !listed.has(r.model));

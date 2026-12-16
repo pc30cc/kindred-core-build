@@ -21,6 +21,7 @@
  *   POST /routing/test                   one short call per chain entry
  *   POST /health/clear                   a dead or cooling mark cleared
  *   POST /import-legacy                  "Move the current key here"
+ *   POST /legacy/remove-key              blank the legacy plaintext key (default_ai_provider)
  *
  * Rules: every write is audited (the services write audit_logs) and
  * publishes its cache scope; before migration 307 every route answers 409
@@ -53,6 +54,7 @@ import {
   providerUsable,
   readLegacyDefaultProvider,
   recordProviderTest,
+  removeLegacyPlaintextKey,
   removeProviderKey,
   saveProvider,
   type ProviderSecretRow,
@@ -75,8 +77,9 @@ import {
   type CatalogWriteResult,
 } from '../services/ai/catalog.js';
 import { syncProviderModels } from '../services/ai/catalogSync.js';
+import { parseFallbackModels } from '../services/ai/routing.js';
 import { activeAiAlerts } from '../services/ai/healthAlerts.js';
-import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, suggestedModel } from '../../shared/ai/modelCatalog.js';
+import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, modelKindOf, suggestedModel } from '../../shared/ai/modelCatalog.js';
 import { parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
   DEFAULT_CONVERSATION_PROFILE,
@@ -247,11 +250,11 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     const key = modelKey(m.provider, m.model_key);
     const price = prices.get(key) ?? null;
     const suggestion = suggestedModel(m.provider, m.model_key);
-    const kind = suggestion?.kind ?? 'chat';
+    const kind = modelKindOf(m.provider, m.model_key);
     const usd = price ? conversationCostUsd({ input: price.input, output: price.output }, profile.profile) : null;
     const irr = price ? conversationCostIrr({ price: { input: price.input, output: price.output }, fxUsdToIrr: pc.fxUsdToIrr, multiplier: pc.multiplier, profile: profile.profile }) : null;
     const synced = providerView.get(m.provider)?.modelsSyncedAt ?? null;
-    const notListed = !!synced && (!m.provider_seen_at || m.provider_seen_at < synced) && m.source !== 'manual';
+    const notListed = !!synced && (!m.provider_seen_at || Date.parse(m.provider_seen_at) < Date.parse(synced)) && m.source !== 'manual';
     return {
       provider: m.provider,
       model: m.model_key,
@@ -392,7 +395,7 @@ async function testModelFor(config: ServerConfig, provider: string, asked: unkno
   if (inChain) return inChain.model;
   const models = await readCatalogModels(config);
   return models.find((m) => m.provider === provider && m.selectable)?.model_key
-    ?? models.find((m) => m.provider === provider && suggestedModel(m.provider, m.model_key)?.kind !== 'embedding' && lifecycleOf(m) !== 'retired')?.model_key
+    ?? models.find((m) => m.provider === provider && modelKindOf(m.provider, m.model_key) !== 'embedding' && lifecycleOf(m) !== 'retired')?.model_key
     ?? null;
 }
 
@@ -538,20 +541,51 @@ adminAiModelsRouter.post('/import-legacy', route(async (req, res) => {
   publishCacheInvalidation(['all']);
   const { provider, model } = imported.legacy;
   if (!model || !isValidModelId(model)) return res.json({ success: true, provider, model: null, chained: false, reason: 'model_missing' });
-  const exists = (await readCatalogModels(config)).some((m) => m.provider === provider && m.model_key === model);
-  if (!exists) {
-    const created = await saveModel(config, provider, model, { create: true }, actor);
-    if ('error' in created) return res.json({ success: true, provider, model, chained: false, reason: created.error });
+
+  /** In the catalog and enabled; the refusal (price_required, …) when it cannot be. */
+  const enable = async (id: string): Promise<string | null> => {
+    const exists = (await readCatalogModels(config)).some((m) => m.provider === provider && m.model_key === id);
+    if (!exists) {
+      const created = await saveModel(config, provider, id, { create: true }, actor);
+      if ('error' in created) return created.error;
+    }
+    const enabled = await saveModel(config, provider, id, { selectable: true }, actor);
+    return 'error' in enabled ? enabled.error : null;
+  };
+
+  const headProblem = await enable(model);
+  if (headProblem) return res.json({ success: true, provider, model, chained: false, reason: headProblem });
+  // The legacy row's same-provider fallback_models (PR 1) follow the head,
+  // each only once it has an open price (no price, no route).
+  const fallbacks: string[] = [];
+  const skipped: Array<{ model: string; reason: string }> = [];
+  for (const id of parseFallbackModels(imported.legacy.fallbackModels, model)) {
+    const problem = await enable(id);
+    if (problem) skipped.push({ model: id, reason: problem });
+    else fallbacks.push(id);
   }
-  const enabled = await saveModel(config, provider, model, { selectable: true }, actor);
-  if ('error' in enabled) return res.json({ success: true, provider, model, chained: false, reason: enabled.error });
+  const imports = [model, ...fallbacks];
   const routing = await readRouting(config);
-  const rest = (routing?.chain ?? []).filter((r) => !(r.provider === provider && r.model === model));
+  const rest = (routing?.chain ?? []).filter((r) => !(r.provider === provider && imports.includes(r.model)));
   const saved = await saveRouting(config, {
-    chain: [{ provider, model }, ...rest],
+    chain: [...imports.map((id) => ({ provider, model: id })), ...rest],
     embedding: routing?.embedding ?? null,
     failover: routing?.failover,
   }, actor);
-  if ('error' in saved) return res.json({ success: true, provider, model, chained: false, reason: saved.error });
-  return res.json({ success: true, provider, model, chained: true });
+  if ('error' in saved) return res.json({ success: true, provider, model, chained: false, reason: saved.error, fallbacks: [], skipped });
+  return res.json({ success: true, provider, model, chained: true, fallbacks, skipped });
+}));
+
+/**
+ * "Remove the earlier plaintext key": the explicit step after the move. The
+ * screen warns that the workers that cannot decrypt the platform's keys then
+ * have no AI. Audited; whether the AI is ready is a widget input, so 'all'.
+ */
+adminAiModelsRouter.post('/legacy/remove-key', route(async (req, res) => {
+  const config = cfg(req);
+  await requireCatalog(config);
+  const result = await removeLegacyPlaintextKey(config, actorOf(req));
+  if ('error' in result) return res.status(result.status).json({ error: result.error });
+  publishCacheInvalidation(['all']);
+  return res.json({ success: true, provider: result.provider });
 }));

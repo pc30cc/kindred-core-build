@@ -35,7 +35,8 @@
  *   - Handlers are LOCAL and must never publish (no loops). A handler that
  *     calls invalidateLocal() again is queued, not recursed into, and a scope
  *     already run in this pass is not run twice.
- *   - Only the API process listens (server/index.ts), on ONE dedicated
+ *   - The API process (server/index.ts) and the AI-calling workers
+ *     (worker/index.ts: intelligence, regression-runner) listen, each on ONE dedicated
  *     connection (not a pool slot). It must reach the PRIMARY directly: a
  *     standby or a transaction-mode pooler delivers no notifications.
  *   - Every (re)connect RESYNCS everything ('all' with `resync: true`):

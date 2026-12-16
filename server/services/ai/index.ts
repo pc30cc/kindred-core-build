@@ -31,13 +31,15 @@ import {
 } from '../ai-billing/runContext.js';
 import { normalizeUsage } from '../ai-billing/normalize.js';
 import { AiBillingError } from '../ai-billing/errors.js';
-import { routeEntriesOf } from './routing.js';
+import { entriesForNeeds, routeEntriesOf, routeFailoverOf, routeSourceOf } from './routing.js';
+import { isPluginCryptoConfigured } from '../../lib/pluginCrypto.js';
 import {
   failoverPolicyFor,
   classifyAttemptError,
   AiFailoverError,
   MIN_ATTEMPT_MS,
   type AiAttemptRecord,
+  type FailoverPolicy,
 } from './failover.js';
 import { orderByHealth, recordAiFailure, recordAiSuccess, claimAiProbe, aiHealthOf } from './health.js';
 import type { AiFailureVerdict } from '../../../shared/ai/failover.js';
@@ -150,7 +152,38 @@ export async function executeAICompletionWithConfig(
 function attemptEntries(aiConfig: AIConfig, request: AIRequest): AIConfig[] {
   const entries = routeEntriesOf(aiConfig);
   if (request.model) return [{ ...entries[0], model: request.model }];
-  return entries;
+  // A JSON-mode or tools call skips the platform chain's models that cannot
+  // serve it (routing.ts entriesForNeeds; never empties the route).
+  return entriesForNeeds(aiConfig, entries, { json: !!request.jsonMode, tools: !!request.tools?.length });
+}
+
+/**
+ * The Super Admin's failover budget (Super Admin → Providers → AI →
+ * Routing), when the route carries one: its deadlines replace the defaults,
+ * its attempt cap applies to interactive calls, and background calls keep at
+ * least their own default cap.
+ */
+function applyRouteBudget(policy: FailoverPolicy, aiConfig: AIConfig): FailoverPolicy {
+  const budget = routeFailoverOf(aiConfig);
+  if (!budget) return policy;
+  return policy.kind === 'background'
+    ? { ...policy, deadlineMs: budget.background_deadline_ms, maxAttempts: Math.max(policy.maxAttempts, budget.max_attempts) }
+    : { ...policy, deadlineMs: budget.interactive_deadline_ms, maxAttempts: budget.max_attempts };
+}
+
+/**
+ * Whether this call's health marks may be persisted and shared (and alerted):
+ * only marks earned with the platform's own credential as the shared health
+ * describes it. The platform chain always; the legacy plaintext row only in a
+ * process that can decrypt the platform's keys (a worker without
+ * PLUGIN_SECRETS_MASTER_KEY may hold an old plaintext key the Super Admin
+ * has since rotated in Providers → AI); never a workspace's own key.
+ */
+export function healthIsShared(serverConfig: ServerConfig, aiConfig: AIConfig): boolean {
+  const source = routeSourceOf(aiConfig);
+  if (source === 'workspace_byok' || aiConfig.endpointScope === 'workspace') return false;
+  if (source === 'platform_chain' || source === 'workspace_choice') return true;
+  return isPluginCryptoConfigured(serverConfig.pluginSecretsMasterKey);
 }
 
 function sameModel(a: { provider: string; model: string }, b: { provider: string; model: string } | undefined): boolean {
@@ -219,7 +252,8 @@ async function runOneCompletion(
     ownsRun = !!ctx;
   }
 
-  const policy = failoverPolicyFor(request, ctx?.entryPoint);
+  const healthOpts = { persist: healthIsShared(serverConfig, aiConfig) };
+  const policy = applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig);
   const startedAt = Date.now();
   const deadline = startedAt + policy.deadlineMs;
   const stepSeq = ctx ? allocateStepSeq(ctx) : 0;
@@ -276,7 +310,13 @@ async function runOneCompletion(
 
       attemptNo += 1;
       lastEntry = entry;
-      if (aiHealthOf(entry.provider, entry.model).state === 'half_open') claimAiProbe(entry.provider, entry.model);
+      // The platform's half-open probe is taken only by a call that will
+      // report its outcome (the same rule as recording): a workspace's own
+      // key (BYOK) never takes it, or it would hold the platform's probe for
+      // probeHoldMs without ever resolving it.
+      if (entry.endpointScope !== 'workspace' && aiHealthOf(entry.provider, entry.model).state === 'half_open') {
+        claimAiProbe(entry.provider, entry.model);
+      }
       const t0 = Date.now();
       try {
         // The ONLY outbound AI path in Core: an authenticated, private call to
@@ -288,7 +328,7 @@ async function runOneCompletion(
           timeoutMs: Math.max(MIN_ATTEMPT_MS, deadline - Date.now()),
         });
         answered = entry;
-        recordAiSuccess(entry.provider, entry.model);
+        if (entry.endpointScope !== 'workspace') recordAiSuccess(entry.provider, entry.model, Date.now(), healthOpts);
         if (attemptNo > 1 || attempts.length > 0) {
           attempts.push({ provider: entry.provider, model: entry.model, class: 'ok', ms: Date.now() - t0 });
         }
@@ -304,7 +344,9 @@ async function runOneCompletion(
           ...(err instanceof AiRuntimeError && err.providerStatus ? { status: err.providerStatus } : {}),
           ms: Date.now() - t0,
         });
-        recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err));
+        // A workspace's own key (BYOK) says nothing about the platform's
+        // health: never recorded (it would trim every other workspace's chain).
+        if (entry.endpointScope !== 'workspace') recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err), Date.now(), healthOpts);
         if (ctx) {
           await recordFailedAttempt(serverConfig, ctx, {
             stepKind: 'COMPLETION',

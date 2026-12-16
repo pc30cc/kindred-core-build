@@ -10,6 +10,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { onInvalidate } from '../../lib/cacheBus.js';
 
 export type BillingMode = 'METER_ONLY' | 'ENFORCED';
 
@@ -22,6 +23,9 @@ export function resetBillingModeCache(): void {
   cached = null;
 }
 
+// Cache scope 'ai' (an AI pricing or routing change): read the mode again.
+onInvalidate('ai', () => resetBillingModeCache());
+
 export async function getBillingMode(config: ServerConfig): Promise<BillingMode> {
   const now = Date.now();
   if (cached && now - cached.at < TTL_MS) return cached.value;
@@ -33,7 +37,8 @@ export async function getBillingMode(config: ServerConfig): Promise<BillingMode>
       .select('value')
       .eq('key', RUNTIME_KEY)
       .maybeSingle();
-    const raw = (data?.value as any)?.mode ?? (data?.value as any);
+    const stored = (data as { value?: unknown } | null)?.value;
+    const raw = (stored as { mode?: unknown } | null)?.mode ?? stored;
     if (raw === 'ENFORCED' || raw === 'METER_ONLY') value = raw;
   } catch {
     value = 'METER_ONLY';

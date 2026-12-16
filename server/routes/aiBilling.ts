@@ -25,6 +25,7 @@ import { getBillingDegradation } from '../services/ai-billing/degrade.js';
 import { getAiBillingRecoveryStatus } from '../services/ai-billing/recoveryTicker.js';
 import { editionErrorResponse, getPlatformEdition } from '../services/billing/edition.js';
 import { isCurrencyAllowedInEdition } from '../../shared/edition.js';
+import { AI_MODEL_ROUTING_KEY, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
 
 export const aiBillingRouter = Router();
@@ -208,6 +209,8 @@ interface AiModelRow {
   model?: string | null;
   model_key?: string | null;
   name?: string | null;
+  /** Migration 307: enabled for the routing chain (absent before it). */
+  selectable?: boolean | null;
 }
 
 interface UsageEventPathRow {
@@ -243,7 +246,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   const activeFilter = <Q extends EffectiveDatedQuery<Q>>(qb: Q): Q =>
     qb.lte('effective_from', nowIso).or(`effective_to.is.null,effective_to.gt.${nowIso}`);
 
-  const [cards, fx, policies, models, seenUsage, seenLogs, plans] = await Promise.all([
+  const [cards, fx, policies, models, routingRow, seenUsage, seenLogs, plans] = await Promise.all([
     activeFilter(
       sb
         .from('ai_rate_cards')
@@ -252,6 +255,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     activeFilter(sb.from('ai_exchange_rates').select('id, from_currency, to_currency, rate, version, effective_from, effective_to')),
     activeFilter(sb.from('ai_sell_policies').select('id, scope, workspace_id, multiplier, overage_policy, version, effective_from, effective_to')),
     sb.from('ai_models').select('*'),
+    sb.from('app_runtime_config').select('value').eq('key', AI_MODEL_ROUTING_KEY).maybeSingle(),
     // priced by the model that actually ran (runContext: actualModel, else
     // requestedModel) — ai_usage_events has no `model` column
     sb.from('ai_usage_events').select('provider, requested_model, actual_model').limit(5000),
@@ -268,7 +272,19 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     const key = `${provider}/${model}`;
     if (!runtimePaths.has(key)) runtimePaths.set(key, { provider, model, source });
   };
-  for (const m of (models.data || []) as AiModelRow[]) add(m.provider ?? m.provider_name, m.model ?? m.model_key ?? m.name, 'catalog');
+  // The routing chain and its embedding model (Super Admin → Providers → AI,
+  // migration 307) are billable paths whatever has run yet: coverage means
+  // every chain model is priced.
+  const routing = readStoredRouting((routingRow.data as { value?: unknown } | null)?.value ?? null);
+  for (const ref of routing?.chain ?? []) add(ref.provider, ref.model, 'routing');
+  if (routing?.embedding) add(routing.embedding.provider, routing.embedding.model, 'routing');
+  // A catalog row the Super Admin has not enabled (an imported suggestion, a
+  // synced id) is not a path any call can take: since 307 only `selectable`
+  // rows count. Before 307 every row counts, as before.
+  for (const m of (models.data || []) as AiModelRow[]) {
+    if (m.selectable === false) continue;
+    add(m.provider ?? m.provider_name, m.model ?? m.model_key ?? m.name, 'catalog');
+  }
   for (const u of (seenUsage.data || []) as UsageEventPathRow[]) add(u.provider, u.actual_model || u.requested_model, 'usage_event');
   for (const l of (seenLogs.data || []) as UsageLogPathRow[]) add(l.provider_name, l.model, 'legacy_log');
 

@@ -394,6 +394,13 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     productAnalyticsLoggingEnabled: envFlagEnabled('PRODUCT_ANALYTICS_LOGGING'),
     deliveryDiagnosticsLoggingEnabled: envFlagEnabled('DELIVERY_DIAGNOSTICS_LOGGING'),
     complianceAuditLoggingEnabled: envFlagEnabled('COMPLIANCE_AUDIT_LOGGING'),
+    // The platform's AI keys are stored encrypted (migration 307,
+    // server/services/ai/providerStore.ts). With the same, unchanged
+    // PLUGIN_SECRETS_MASTER_KEY as the backend this worker reads the routing
+    // chain too; without it the keys read as unreadable and it keeps the
+    // legacy default_ai_provider, whose model the routing save mirrors
+    // (docs/operations/AI_MODELS.md, owner decision 7).
+    pluginSecretsMasterKey: process.env.PLUGIN_SECRETS_MASTER_KEY || undefined,
   };
   const jobQueue = new DbJobQueueProvider(sb);
   const snap = job.plan_snapshot || {};

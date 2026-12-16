@@ -47,6 +47,7 @@ import { adminMacosAppRouter } from './adminMacosApp.js';
 import { adminNotificationsRouter } from './adminNotifications.js';
 import { adminNotificationEmailRouter } from './adminNotificationEmail.js';
 import { adminWidgetCatalogRouter } from './adminWidgetCatalog.js';
+import { adminAiModelsRouter } from './adminAiModels.js';
 import { normalizePhoneToE164 } from '../services/phoneVerification/phone.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
@@ -189,6 +190,11 @@ adminRouter.use('/providers/storage', adminStorageProvidersRouter);
 // tests and the suppression list (super admin only; secrets never leave the
 // server, every change is audited).
 adminRouter.use('/providers/email', adminEmailProvidersRouter);
+
+// The platform's AI providers (keys encrypted, never sent back), the model
+// catalog and its prices, the routing chain and its health (super admin
+// only; docs/operations/AI_MODELS.md).
+adminRouter.use('/ai', adminAiModelsRouter);
 
 // SEO Backlinks / Keyword Research / Rank Tracking — platform data
 // providers (DataForSEO). Same singleton-credential shape as the SMS

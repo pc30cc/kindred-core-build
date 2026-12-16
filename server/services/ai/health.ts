@@ -16,9 +16,12 @@
  * failure cools it again at once. Health never empties a route: when every
  * entry is cooling or dead, the one whose cooldown ends first is still tried.
  *
- * Nothing is persisted here (PR 2 adds `ai_model_health` and the cache-bus
- * fan-out); each backend process learns on its own. Pure in-memory state, no
- * I/O, so tests reset it with resetAiHealth().
+ * Nothing is persisted HERE: this module stays pure in-memory state, no I/O,
+ * so tests reset it with resetAiHealth(). A state change (ok → cooling/dead
+ * and back) is announced to the listeners of onAiHealthTransition();
+ * server/services/ai/healthPersistence.ts writes it to `ai_model_health`
+ * (migration 307) and fans it out on the cache bus, and the Super Admin's
+ * Clear comes back here through clearAiHealth().
  */
 import type { AiFailureClass } from '../../../shared/ai/failover.js';
 
@@ -56,6 +59,63 @@ interface HealthEntry {
 
 const entries = new Map<string, HealthEntry>();
 
+/** A state change of one entry (model, or provider '*'), for persistence. */
+export interface AiHealthTransition {
+  provider: string;
+  model: string;
+  state: HealthState;
+  failureClass: AiFailureClass | null;
+  cooldownUntil: number | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+  at: number;
+  /**
+   * False when the mark was earned with a credential the platform's shared
+   * health does not describe: the legacy plaintext key in a process that
+   * cannot decrypt the platform's keys (workers before they hold
+   * PLUGIN_SECRETS_MASTER_KEY). Kept in this process's memory only, never
+   * persisted, shared or alerted (healthPersistence.ts).
+   */
+  persist: boolean;
+}
+
+/** Options of a recorded outcome. */
+export interface AiHealthRecordOptions {
+  /** See AiHealthTransition.persist (default true). */
+  persist?: boolean;
+}
+
+type TransitionListener = (t: AiHealthTransition) => void;
+const listeners = new Set<TransitionListener>();
+
+/** Called on every state change. Returns an unregister function. Listeners must not throw (errors are swallowed). */
+export function onAiHealthTransition(listener: TransitionListener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function announce(provider: string, model: string, e: HealthEntry, now: number, persist = true): void {
+  if (!listeners.size) return;
+  const t: AiHealthTransition = {
+    provider,
+    model,
+    state: e.state,
+    failureClass: e.failureClass,
+    cooldownUntil: e.state === 'ok' ? null : e.cooldownUntil,
+    consecutiveFailures: e.failures.length,
+    lastError: e.lastError,
+    at: now,
+    persist,
+  };
+  for (const l of listeners) {
+    try {
+      l(t);
+    } catch {
+      /* a listener never breaks the call path */
+    }
+  }
+}
+
 function key(provider: string, model: string): string {
   return `${provider}\u0000${model}`;
 }
@@ -84,13 +144,17 @@ function entryFor(provider: string, model: string): HealthEntry {
   return e;
 }
 
-function cool(e: HealthEntry, cls: AiFailureClass, ms: number, now: number, state: HealthState = 'cooling'): void {
+function cool(e: HealthEntry, cls: AiFailureClass, ms: number, now: number, state: HealthState = 'cooling', at?: { provider: string; model: string; persist?: boolean }): void {
+  const before = e.state;
+  const beforeUntil = e.cooldownUntil;
   e.state = state;
   e.failureClass = cls;
   e.cooldownUntil = now + ms;
   e.tripped = true;
   e.failures = [];
   e.probeUntil = 0;
+  // A new mark (or one renewed after it ran out) is a state change.
+  if (at && (before !== state || beforeUntil <= now)) announce(at.provider, at.model, e, now, at.persist !== false);
 }
 
 function countInWindow(e: HealthEntry, now: number): number {
@@ -106,7 +170,9 @@ export function recordAiFailure(
   cls: AiFailureClass,
   message?: string | null,
   now = Date.now(),
+  opts: AiHealthRecordOptions = {},
 ): void {
+  const persist = opts.persist !== false;
   const modelEntry = entryFor(provider, model);
   modelEntry.lastFailureAt = now;
   modelEntry.lastError = message ? String(message).slice(0, 300) : null;
@@ -114,18 +180,18 @@ export function recordAiFailure(
   switch (cls) {
     case 'model_unavailable':
     case 'model_incompatible':
-      cool(modelEntry, cls, HEALTH_RULES.deadMs, now, 'dead');
+      cool(modelEntry, cls, HEALTH_RULES.deadMs, now, 'dead', { provider, model, persist });
       return;
     case 'auth':
     case 'provider_quota': {
       const p = entryFor(provider, PROVIDER_WIDE);
       p.lastFailureAt = now;
       p.lastError = modelEntry.lastError;
-      cool(p, cls, cls === 'auth' ? HEALTH_RULES.authCoolMs : HEALTH_RULES.quotaCoolMs, now);
+      cool(p, cls, cls === 'auth' ? HEALTH_RULES.authCoolMs : HEALTH_RULES.quotaCoolMs, now, 'cooling', { provider, model: PROVIDER_WIDE, persist });
       return;
     }
     case 'rate_limited':
-      cool(modelEntry, cls, HEALTH_RULES.rateLimitCoolMs, now);
+      cool(modelEntry, cls, HEALTH_RULES.rateLimitCoolMs, now, 'cooling', { provider, model, persist });
       return;
     case 'overloaded':
     case 'unknown':
@@ -135,7 +201,7 @@ export function recordAiFailure(
         cls === 'timeout' || cls === 'network' ? HEALTH_RULES.transportThreshold : HEALTH_RULES.overloadThreshold;
       // Half-open probe failed: straight back to cooling.
       if (modelEntry.tripped || countInWindow(modelEntry, now) >= threshold) {
-        cool(modelEntry, cls, HEALTH_RULES.circuitCoolMs, now);
+        cool(modelEntry, cls, HEALTH_RULES.circuitCoolMs, now, 'cooling', { provider, model, persist });
       }
       return;
     }
@@ -147,8 +213,8 @@ export function recordAiFailure(
 }
 
 /** A success clears the model's entry and its provider's. */
-export function recordAiSuccess(provider: string, model: string, now = Date.now()): void {
-  for (const k of [key(provider, model), key(provider, PROVIDER_WIDE)]) {
+export function recordAiSuccess(provider: string, model: string, now = Date.now(), opts: AiHealthRecordOptions = {}): void {
+  for (const [m, k] of [[model, key(provider, model)], [PROVIDER_WIDE, key(provider, PROVIDER_WIDE)]] as const) {
     const e = entries.get(k);
     if (!e) continue;
     const fresh = blank();
@@ -156,6 +222,7 @@ export function recordAiSuccess(provider: string, model: string, now = Date.now(
     fresh.lastFailureAt = e.lastFailureAt;
     fresh.lastError = e.lastError;
     entries.set(k, fresh);
+    if (e.state !== 'ok') announce(provider, m, fresh, now, opts.persist !== false);
   }
   if (!entries.has(key(provider, model))) {
     const fresh = blank();
@@ -244,6 +311,18 @@ export function aiHealthSnapshot(now = Date.now()): Array<{
     });
   }
   return out;
+}
+
+/**
+ * The Super Admin's Clear (and its fan-out from other nodes): the model's
+ * mark, or every mark of the provider when `model` is null, is forgotten
+ * here. Not announced: the clear is already persisted.
+ */
+export function clearAiHealth(provider: string, model: string | null): void {
+  for (const k of [...entries.keys()]) {
+    const [p, m] = k.split('\u0000');
+    if (p === provider && (model === null || m === model)) entries.delete(k);
+  }
 }
 
 /** Test/ops helper: forget everything. */

@@ -7,9 +7,11 @@ OpenAI retired `gpt-5-nano`, the platform default on both brands, and every AI
 reply failed. The design is `docs/design/2026-12-16-ai-models.md` (branch
 `claude/optimistic-euler-kej3u2`); this page is the runbook of what is built.
 
-This page covers **PR 1, the failover engine** (no migration). The Super Admin
-model catalog, encrypted provider keys, per-model prices on the panel and the
-workspace model choice come in the later PRs and extend this page.
+This page covers **PR 1, the failover engine** (no migration) and **PR 2, the
+Super Admin catalog** (migration 307: providers with encrypted keys, the model
+catalog and its prices, the routing chain, persisted health; see "Super Admin
+runbook" below). The workspace model choice (PR 3) and prices on the website
+(PR 4) extend this page.
 
 ## How a call runs
 
@@ -41,19 +43,39 @@ caller (engine turn, Say-now, operator assist, playground, KB worker, …)
 
 ## The route
 
-`resolveAIRoute(cfg, workspaceId, needs)` returns `{entries, source}`:
+`resolveAIRoute(cfg, workspaceId, needs)` returns `{entries, source}` (plus,
+for the platform chain, `failover` and per-entry `capabilities`):
 
 1. **Workspace BYOK** (`source: 'workspace_byok'`): an active
    `provider_configs` row of type `ai` with an `api_key` is used **alone**. A
    platform fallback behind it would change who pays the provider.
-2. **Legacy platform default** (`source: 'legacy_default'`):
+2. **Workspace choice** (`source: 'workspace_choice'`, PR 3): a hook,
+   `resolveWorkspaceChoice()`, answers null until PR 3 (migration 308, plan key
+   `ai_model_choice`) wires it.
+3. **Platform chain** (`source: 'platform_chain'`, migration 307):
+   `app_runtime_config.ai_model_routing` over the catalog, through a
+   per-process snapshot (`server/services/ai/catalog.ts`: 15 s, dropped at once
+   by cache scopes `ai` and `all` on every node). An entry is kept only when
+   its provider is enabled and its key decrypts, the model is enabled
+   (`selectable`) and not retired (a suggestion's shutdown day counts), it is
+   not dead or cooling in `ai_model_health`, and, under ENFORCED, it has an
+   open rate card with INPUT and OUTPUT. When health alone rules out every
+   entry, the one whose mark ends first is kept. The Super Admin's budget
+   (`failover`) replaces the defaults below.
+4. **Legacy platform default** (`source: 'legacy_default'`):
    `app_runtime_config.default_ai_provider` (flat or nested shape) plus its
    optional `fallback_models`: model ids of the **same provider**, tried with
    the same key and endpoint. Stored as an array or as the Super Admin form's
    free text (comma, semicolon or newline separated); at most 5; invalid ids
-   and the head model are dropped.
-3. **Nothing** → `null`: "No AI provider configured" and the `no_ai_provider`
+   and the head model are dropped. Used before 307, while no routing is saved,
+   or when nothing in the chain is usable (and by apps that cannot decrypt:
+   owner decision 7, below).
+5. **Nothing** → `null`: "No AI provider configured" and the `no_ai_provider`
    handoff, as before.
+
+A JSON-mode call (topic guard, nudge, KB worker) skips chain models that
+cannot answer in JSON (Anthropic: its runtime handler ignores `jsonMode`), a
+tools call those without tools (`entriesForNeeds`; it never empties a route).
 
 `resolveAIConfig()` keeps its signature: it returns `entries[0]` with the route
 on a non-enumerable, Core-only `route` field. Only the entry being executed is
@@ -71,6 +93,10 @@ is price-checked on it.
 |---|---|---|
 | Interactive: visitor turn, Say-now, operator assist, playground, topic guard | 40 s | 3 |
 | Background: KB worker (`latencyClass: 'background'`), test harness / regression, Brand Radar, nudge | 90 s | 4 |
+
+With a saved routing, Super Admin → Providers → AI → Routing sets the budget:
+its deadlines replace both rows', its attempt cap applies to interactive calls,
+and background calls keep at least their own cap (4).
 
 - Each attempt gets a Core-side timeout of `min(45 s, deadline − elapsed)`
   (`runtimeComplete(…, {timeoutMs})`); nothing changes on the wire. A Core
@@ -126,9 +152,32 @@ code sends only a message, so message heuristics are the last resort.
 
 ## Health memory
 
-`server/services/ai/health.ts`, in process (each backend process learns on its
-own; persistence in `ai_model_health` and the cache-bus fan-out come with the
-model catalog). Keys are `(provider, model)` and `(provider, '*')`.
+`server/services/ai/health.ts`, in process; keys are `(provider, model)` and
+`(provider, '*')`. Since 307 each **state change** is also written to
+`ai_model_health` (`server/services/ai/healthPersistence.ts` →
+`catalog.ts persistHealthTransition`: unless it repeats exactly what this
+process last wrote (same state, same end). A recovery (`ok`), a model turning
+dead and a mark renewed after it ran out are written at once, never
+deferred, so the final recovery is never lost, not even to the restart every
+merge brings. Any other mark (cooling, quota, a rejected key) within 30 s of
+the entity's last write is written once at the gap's end with the latest
+mark, conditionally: never over a row another process wrote since (it
+compares `updated_at`). The backend writes pending ones on shutdown; a lost
+one fails open. A model flipping cooling ⇄ ok on every request therefore
+costs a couple of writes and 'ai' reloads, not one per request. Only a successful
+write is remembered; the error redacted) and published as cache scope
+`ai`, so every other node's snapshot reloads and skips a dead model at once.
+Super Admin → Providers → AI → Health → **Clear** sets the row back to `ok`
+and publishes `ai_health_clear:<provider>|<model>`, which drops the mark from
+every process's memory (and what each process last wrote). The API and the
+AI-calling workers start this; before 307 the writes are no-ops.
+
+Only marks earned with the platform's own credential are shared: the
+platform chain's always, the legacy row's only in a process that can decrypt
+the platform's keys (a worker without `PLUGIN_SECRETS_MASTER_KEY` may hold an
+old plaintext key the Super Admin has since rotated; its marks stay in its
+memory). A workspace's own key (BYOK, `endpointScope: 'workspace'`) is never
+recorded at all: it says nothing about the platform's health.
 
 - After a cooldown an entry is **half-open**: one request probes (others skip
   it for up to 45 s); a success clears it, a failure cools it again at once.
@@ -137,8 +186,8 @@ model catalog). Keys are `(provider, model)` and `(provider, '*')`.
   first, so this applies to entries that can be attempted; if priced entries
   exist but none could be attempted, the call ends as an `AiFailoverError`
   (handoff), never as a billing error.
-- A restart clears the memory (a retired model then costs one fast 404 per
-  process before it is marked again).
+- A restart clears the in-process memory; a persisted dead mark still keeps
+  the platform chain off that model until it ends (6 h) or is cleared.
 
 ## Billing of attempts
 
@@ -199,14 +248,227 @@ model catalog). Keys are `(provider, model)` and `(provider, '*')`.
 
 - No migration. Deploy order does not matter (backend, runtime and workers
   auto-deploy at different minutes; every new field is optional).
-- After the runtime (21, RESPOK 30) is live, `gpt-6-luna` works. Then, on
-  each brand: publish its rate card in Finance → AI (ENFORCED: USD per 1M,
-  in 0.10, out 0.50 as of 2026-12-16), set Super Admin → Providers → AI →
-  Default Model to `gpt-6-luna`, and **Fallback Models** to `gpt-5.4-nano`
-  (priced: in 0.20, out 1.25). Each fallback needs its own open rate card
-  under ENFORCED, or it is skipped.
+- After the runtime (21, RESPOK 30) is live, `gpt-6-luna` works. PR 1 alone
+  (before PR 2's panel) set it through the generic Providers → AI form's
+  Default Model and Fallback Models fields; **since PR 2 those fields are
+  gone** and the chain is set in Super Admin → Providers → AI → Routing (see
+  "Super Admin runbook" below). Each model needs its own open rate card under
+  ENFORCED, or it is skipped (USD per 1M on 2026-12-16: `gpt-6-luna` in 0.10,
+  out 0.50; `gpt-5.4-nano` in 0.20, out 1.25).
 - Check: a playground run with `gpt-6-luna`; `ai_usage_logs` rows with
   `metadata->'attempts'` show failovers.
-- The way back: clear Fallback Models (single-model route, as before); the
-  failover loop then behaves like the old single call except that a failed
-  turn hands the visitor to the team.
+- The way back for the failover alone: a chain of one model (Routing), which
+  behaves like the old single call except that a failed turn hands the
+  visitor to the team.
+
+## Super Admin runbook (PR 2, migration 307)
+
+Super Admin → Providers → **AI** is its own panel (`src/features/aiModels`,
+`CUSTOM_PANELS` in `src/pages/admin/ProvidersPage.tsx`) over
+`/api/admin/ai` (`server/routes/adminAiModels.ts`, client
+`src/lib/aiModelsApi.ts`, copy `src/i18n/adminAiModels.ts` in en, fa, tr).
+Every route is for platform admins only, every write is audited
+(`audit_logs`: `admin.ai_provider.*`, `admin.ai_model.*`,
+`admin.ai_routing.changed`, `admin.ai_health.cleared`; never a key), and
+before 307 every route answers **409 `migration_required`** (the AI keeps
+working on the legacy row meanwhile).
+
+### Data (migration 307)
+
+- `ai_platform_providers`: one row per vendor the AI Runtime supports
+  (`shared/ai/providerIds.ts`; the panel's list is `CATALOG_PROVIDERS` in
+  `shared/ai/modelCatalog.ts`, pinned to it). The key is `api_key_enc`, an
+  AES-256-GCM envelope under `PLUGIN_SECRETS_MASTER_KEY`
+  (`server/services/ai/providerStore.ts`); a browser only sees `secretSet`
+  and `api_key_fingerprint`. Kept by Super Admin's data reset
+  (`admin_reset_settings_tables()`).
+- `ai_models` gains `lifecycle` (active, deprecated, retired), `selectable`
+  (in the routing), `workspace_selectable` (offered to plans with
+  `ai_model_choice`, PR 3), `capabilities`, `source` (rate_card, sync,
+  catalog, manual) and `provider_seen_at`.
+- `ai_model_health`: the persisted marks (may be purged).
+- `app_runtime_config.ai_model_routing`: `{version, chain: [{provider,
+  model}], embedding: {provider, model} | null, failover: {max_attempts,
+  interactive_deadline_ms, background_deadline_ms}, updated_by, updated_at}`.
+  Written **only** by `PUT /api/admin/ai/routing`; the generic runtime-config
+  PUT and DELETE refuse it (and `ai_conversation_profile`).
+- Prices stay where they were: the append-only `ai_rate_cards` (USD per 1M
+  tokens). "Edit price" calls `ai_publish_rate_card` (a new version; the old
+  one closes; Finance → AI keeps the history) and publishes `ai`, so every
+  node's rate memo and billing mode reload at once.
+
+### Tabs
+
+1. **Providers.** A card per vendor: Enabled, the key (a password field never
+   filled from the server; blank keeps the stored key; **Remove key** turns
+   the vendor off), the endpoint where the runtime has no default (https
+   only), the organisation id where the vendor takes one, **Test** (a short
+   call through the AI Runtime with the stored key; the result and latency
+   are kept) and **Sync models** (the runtime's `/models`: new ids are added,
+   not enabled and without a price; every listed id gets `provider_seen_at`).
+2. **Models and prices.** Every model across vendors, **cheapest
+   conversation first**: status (active, deprecated, retired, retires on,
+   not listed by the provider, not answering, its place in the chain),
+   capabilities, the provider's price (USD per 1M in · out), the customer's
+   price per 1M and per conversation, **Enabled** and **Workspaces may
+   choose**, Test, Edit price, and the price history in Finance → AI.
+   **Import suggestions** adds the known models of `shared/ai/modelCatalog.ts`
+   (OpenAI's Standard list prices read 2026-12-16, with shutdown days where
+   announced) **without** enabling them or publishing a price: each price is
+   confirmed in Edit price ("Use it" fills the list price). **Add model by
+   id** checks the id with a test call first.
+3. **Routing.** The default model (only enabled, priced, not retired models
+   on a usable provider are offered, each with its price per conversation),
+   the ordered fallbacks (up and down), the most attempts and the two time
+   limits, the embedding provider (OpenAI-compatible vendors with a key;
+   always `text-embedding-3-small`) and **Test chain** (one short call per
+   entry). A new default opens a confirmation with the old and new price per
+   1M, per conversation and the resulting "≈ N conversations" of each
+   Human + AI plan's monthly credit. Saving publishes `all`: new messages use
+   it at once.
+4. **Health.** Every mark with its end, last error (redacted) and last
+   success, and **Clear**.
+
+Banners: a chain model dead or not listed by its provider (or retired), no
+encryption key on the server, no AI Runtime, an incomplete price (FX or
+multiplier missing), no routing yet, no embedding provider, and the legacy key
+still to move.
+
+### No price, no route
+
+The server refuses with **422 `price_required`** to enable a model, offer it
+to workspaces, or put it (or the embedding provider) in the chain without an
+open rate card (INPUT and OUTPUT; EMBEDDING_TOKENS for the embedding model).
+A retired model cannot be enabled (`model_retired`); a model in the chain
+cannot be disabled or retired (409 `in_routing`: take it out first). Without
+a customer price (no open USD→IRR rate, no global sell multiplier or, outside
+Iran, no wallet rate) nothing can be enabled or routed: 422
+`price_incomplete`, and the screen locks the switches. `text-embedding-3-small`
+is an embedding model on every vendor that serves it (its price is
+EMBEDDING_TOKENS), and the Routing tab lists an embedding provider only once
+that model has a price there.
+
+A stored key goes only where it went: a save that moves a provider's
+endpoint (another base URL, or back to the vendor's default) must carry the
+key again (400 `missing_field`, `apiKey`), or the stored key would reach
+whatever host was typed.
+
+### Prices on the screen
+
+- Provider prices: always USD per 1M tokens (what the card stores).
+- Per conversation: `profile.input_tokens × in + profile.output_tokens × out`
+  (`shared/ai/conversationCost.ts`, fixed-point), × the open USD→IRR rate ×
+  the global sell multiplier, in the wallet's unit. Until the profile is
+  measured (`ai_conversation_profile`, PR 4) it assumes 4,000 input and 500
+  output tokens, and the screen says so.
+- **Iran**: shown as Toman (`src/lib/money.ts`), never Rial.
+- **International**: USD (or TRY in a Turkish region) through
+  `billing_ai_wallet_rate`; never Rial or Toman. A missing FX rate or
+  multiplier reads "price incomplete" and blocks enabling a model.
+
+### The legacy row and the workers (owner decision 7)
+
+Workers 17 (Intelligence) and 22 (Regression), and RESPOK's twins, build AI
+calls that may not decrypt the new keys until the owner copies the
+(unchanged) `PLUGIN_SECRETS_MASTER_KEY` to them; until then a provider whose
+key does not decrypt is unusable there and they keep the legacy
+`default_ai_provider`. So **every routing save mirrors the chain into that
+row**: the first chain entry on the legacy row's own provider (the head,
+whenever the head is on that provider) becomes its `model`. Only `model` is
+written: the provider, the plaintext key and the row's shape stay as they
+are, and no new plaintext key is ever written. The save's answer and audit
+row say what happened (`updated`, `unchanged`, `no_legacy_row`,
+`no_legacy_provider_in_chain`). The KB worker passes the master key into its
+hand-built config, and the AI-calling workers (`intelligence`,
+`regression-runner`) listen on the cache bus (one connection each), so a
+change reaches them at once.
+
+"Move the current key here" (`POST /api/admin/ai/import-legacy`) encrypts the
+legacy key into its provider's row (enabled) with its endpoint (an endpoint
+the store would refuse, not https, is refused: 422
+`legacy_base_url_invalid`, never dropped for the vendor's default), adds its
+model to the catalog and, when that model has an open price, enables it and
+puts it first in the chain, followed by the row's same-provider
+`fallback_models` that have a price (the others are named in the answer).
+The plaintext copy stays.
+
+**The legacy row's editor** is now the "Earlier single-provider setting" card
+under Providers: it says what the row still does and offers one action,
+**Remove the plaintext key** (`POST /api/admin/ai/legacy/remove-key`,
+audited as `admin.ai_legacy_key.removed`): only `api_key` goes; the provider,
+the model the routing save mirrors and the row's shape stay. Do it **only
+once every app that calls AI holds the master key** (the backend,
+Intelligence, Regression, on both brands): after it, an app that cannot
+decrypt has no AI. Until then, removing a vendor's key or turning it off in
+Providers stops it in the chain, but calls can still fall back to the legacy
+row while it holds that vendor's key (the Remove-key dialog says so).
+
+### Embeddings
+
+`server/services/ai-agent/embeddings/index.ts`: the workspace's own key
+(BYOK), else the routing's embedding provider, else the legacy row (when it
+is OpenAI-compatible), else keyword search. Never failed over to another
+model: stored vectors and `embedding_model` must match.
+
+### Nightly catalog check
+
+`server/services/ai/catalogSync.ts`: hourly ticks on the API, one replica at a
+time (ticker lease `ai_catalog_check`); each enabled provider is listed again
+once its last sync is 20 h old. A chain model the provider no longer lists is
+logged and shown as "not listed by the provider" with a banner, before the
+vendor retires it. An older runtime without `/models` makes it a no-op.
+
+### Alerts (owner decision 8)
+
+`server/services/ai/healthAlerts.ts`. When a model is marked dead because its
+provider retired or refused it (`model_unavailable`, `model_incompatible`), a
+provider's key is rejected (`auth`, model `*`) or its quota runs out
+(`provider_quota`, model `*`):
+
+- **Dashboard banner**: Super Admin's dashboard (`/admin`) shows
+  `AiHealthBanner` (`GET /api/admin/ai/alerts`: those marks while they last,
+  chain models first) with the provider and model and a link to Providers →
+  AI. It answers an empty list before 307, never 409.
+- **Email** to every platform admin (`user_roles.role = 'admin'`), through
+  `sendPlatformEmail` (the email provider registry, the suppression list, the
+  brand's layout), as the stored template **`ai_model_alert`** (migration
+  307b: fa, en and tr for both editions; listed in Super Admin → Branding →
+  Email templates, where it can be edited). Its values are
+  `{alert_title}`, `{what}`, `{todo}`, `{last_error}`, `{action_url}`
+  (`server/services/ai/healthAlertWords.ts`); while the row is missing the
+  sender's own text goes out. It says what happened and what to do; it names the
+  provider and the model, never a key (the provider's error is redacted again
+  and cut to 300 characters). Language: each admin's dashboard language when
+  the platform's email languages include it, else the region's first one
+  (Persian only in Iran). The words are `AI_ALERT_WORDS` (en, fa, tr), no
+  brand name.
+- **At most once per 6 h per (provider, model | `*`), across every process**:
+  the slot is claimed with one conditional UPDATE of
+  `ai_model_health.last_alerted_at` (`claimAiAlertSlot`); the row's lock
+  makes a simultaneous second claim match nothing.
+- **Best-effort**: started from the health persistence after the mark is
+  written, never awaited by the AI call; every failure is only logged. When
+  no mail went out (no admin, every send refused) the slot is given back, so
+  the next mark tries again. Marks that are not shared (above) never alert.
+
+### Rollout after the deploy (each brand, its own Super Admin)
+
+0. WebYar: migrations 307 and 307b applied by hand before the merge
+   (CLAUDE.md ledger); RESPOK: its migrator on push.
+1. Providers → AI → **Move the current key here** (or type the OpenAI key).
+2. Add the other vendors' keys when the owner provides them; **Test** each.
+3. **Sync models**, **Import suggestions**.
+4. Publish prices (Edit price → Use it, or the owner's prices), including
+   `text-embedding-3-small` (EMBEDDING 0.02).
+5. Routing: default `gpt-6-luna`, fallback `gpt-5.4-nano` (and a second
+   vendor's model when there is one), embedding provider OpenAI; **Test
+   chain**; Save.
+6. Check `/admin/pricing/coverage` (Finance → AI) shows no missing rate for a
+   chain model.
+7. Later: copy `PLUGIN_SECRETS_MASTER_KEY` to Intelligence (17, RESPOK 34) and
+   Regression (22 and RESPOK's), then blank the legacy plaintext key.
+
+The way back: delete the `ai_model_routing` row by hand (the generic route
+refuses it) or empty the chain's usable models; the legacy row then answers,
+as before 307, with the model the last routing save mirrored into it (not
+necessarily the one it held before PR 2) and while it still holds its key.

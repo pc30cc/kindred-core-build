@@ -168,6 +168,28 @@ rollout: `docs/operations/AI_MODELS.md`; design and the later PRs (catalog,
 encrypted keys, prices on the panel, plan-level choice):
 `docs/design/2026-12-16-ai-models.md`.
 
+Since migration 307 (PR 2) Super Admin → Providers → AI is its own panel
+(`src/features/aiModels`, `/api/admin/ai`, `server/routes/adminAiModels.ts`):
+several vendors at once, each key encrypted under `PLUGIN_SECRETS_MASTER_KEY`
+in `ai_platform_providers` (a browser sees a fingerprint only); the catalog
+(`ai_models` + the append-only rate cards, prices published through
+`ai_publish_rate_card`), sorted by cost per conversation; the routing chain
+`app_runtime_config.ai_model_routing` (default, ordered fallbacks, embedding
+provider, budget), written only by its own audited route (the generic
+runtime-config route refuses it); health marks in `ai_model_health`. No
+price, no route: 422 `price_required`. The resolver is BYOK → (workspace
+choice, PR 3) → platform chain → legacy `default_ai_provider`, from a
+per-process snapshot dropped by cache scopes `ai` and `all`. Every routing
+save mirrors the chain's model on the legacy row's provider into
+`default_ai_provider.model` (owner decision 7: workers 17/22 and RESPOK's
+twins cannot decrypt yet); its plaintext key stays until every AI-calling app
+holds the master key. A dead model, a rejected key or an empty
+quota shows a banner on `/admin` and mails every platform admin, at most
+once per 6 h per (provider, model) across processes
+(`ai_model_health.last_alerted_at`; `server/services/ai/healthAlerts.ts`;
+never a key in the mail). Super Admin runbook and rollout:
+`docs/operations/AI_MODELS.md`, "Super Admin runbook".
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and
@@ -732,6 +754,25 @@ over unchanged. A full disk stops Postgres too.
     no-op, EXECUTE for `service_role` only). The file applied is sha256
     `fedfe681…`. The function before it, a schema dump, the dry run and the
     run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
+    Then `307_ai_model_routing.sql` (AI providers with encrypted keys,
+    `ai_models`' catalog columns, `ai_model_health` with the alert slot
+    `last_alerted_at`; Super Admin's data reset keeps `ai_platform_providers`;
+    it writes no data) and `307b_ai_model_alert_email_template.sql` (the AI
+    health alert's email template `ai_model_alert`, fa/en/tr for both
+    editions, added only where no row exists), applied by hand in one run
+    before the merge of PR 2 (AI model catalog), 2026-12-16 18:07:07 UTC
+    (ledger 18:07:07.377 and 18:07:07.426), after a dry run of both inside one
+    `BEGIN … ROLLBACK` at 17:42 on WebYar and on RESPOK's database (both new
+    tables RLS on, `service_role` only; the 3 `ai_models` rows at the new
+    defaults; `admin_reset_settings_tables` 55 → 56 entries, the new one
+    `ai_platform_providers`, the rest as live; a second run a no-op; nothing
+    left after the rollback). 307b inserted the 6 `ai_model_alert` rows
+    (fa/en/tr × iran/international). The files applied are sha256
+    `aa8f9901…` (307) and `62925c24…` (307b). A schema dump of `ai_models`
+    and `email_templates`, a data dump of both, the function before, the dry
+    run and the run's logs: `/root/webyar-migrate-307/`. The ledger holds 316
+    files. RESPOK by its migrator on push (its overlay touches neither
+    table's new rows; the templates carry no brand name).
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

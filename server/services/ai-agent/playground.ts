@@ -6,7 +6,8 @@
  * conversation. Safe to call from the operator UI.
  */
 import type { ServerConfig } from '../../config.js';
-import { executeAICompletion, resolveAIConfig } from '../ai/index.js';
+import { executeAICompletionWithConfig, resolveAIConfig } from '../ai/index.js';
+import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from './settings.js';
 import { retrieveSources } from './retrieval.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
@@ -18,7 +19,12 @@ export interface PlaygroundInput {
   question: string;
   locale: string;
   guidanceOverride?: 'conservative' | 'balanced' | 'creative';
-  modelOverride?: string;
+  /**
+   * A model to test with, already checked against what the workspace may
+   * use (services/ai/playgroundModel.ts): pinned, one attempt, on its own
+   * provider's key.
+   */
+  modelConfig?: AIConfig;
 }
 
 export interface PlaygroundResult {
@@ -50,7 +56,7 @@ export async function runPlayground(
     ? { ...settings, answer_guidance: input.guidanceOverride }
     : settings;
 
-  const aiConfig = await resolveAIConfig(config, input.workspaceId);
+  const aiConfig = input.modelConfig ?? (await resolveAIConfig(config, input.workspaceId));
   const sources = await retrieveSources(
     config,
     input.workspaceId,
@@ -85,7 +91,7 @@ export async function runPlayground(
       outputText: null,
       skipReason: decision.reason ?? null,
       provider: aiConfig?.provider ?? null,
-      model: input.modelOverride || aiConfig?.model || null,
+      model: aiConfig?.model || null,
       kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
       confidence: decision.confidence,
       metadata: { decision },
@@ -96,7 +102,7 @@ export async function runPlayground(
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
       provider: aiConfig?.provider ?? null,
-      model: input.modelOverride || aiConfig?.model || null,
+      model: aiConfig?.model || null,
       creditsUsed: 0,
       runId,
       fallbackMessage: settings.fallback_message,
@@ -133,11 +139,10 @@ export async function runPlayground(
   const userPrompt = buildUserPrompt(input.question, sources);
 
   try {
-    const result = await executeAICompletion(config, {
+    const result = await executeAICompletionWithConfig(config, aiConfig, {
       workspaceId: input.workspaceId,
       prompt: userPrompt,
       systemPrompt,
-      model: input.modelOverride,
       maxTokens: 600,
       temperature: settings.answer_guidance === 'creative' ? 0.6 : settings.answer_guidance === 'balanced' ? 0.4 : 0.2,
       billing: { entryPoint: 'agent_playground' },
@@ -202,16 +207,17 @@ export async function runPlayground(
       fallbackMessage: settings.fallback_message,
       debug: { decision, latencyMs: result.latencyMs },
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error && err.message ? err.message : 'ai_call_failed';
     const runId = await logRun(config, {
       workspaceId: input.workspaceId,
       runType: 'playground',
       mode: settings.mode,
       status: 'failed',
       inputText: input.question,
-      errorMessage: err?.message || 'ai_call_failed',
+      errorMessage: message,
       provider: aiConfig.provider,
-      model: input.modelOverride || aiConfig.model,
+      model: aiConfig.model,
       kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
       confidence: decision.confidence,
     });
@@ -221,11 +227,11 @@ export async function runPlayground(
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
       provider: aiConfig.provider,
-      model: input.modelOverride || aiConfig.model,
+      model: aiConfig.model,
       creditsUsed: 0,
       runId,
       fallbackMessage: settings.fallback_message,
-      debug: { error: err?.message || 'ai_call_failed' },
+      debug: { error: message },
     };
   }
 }

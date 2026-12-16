@@ -569,6 +569,74 @@ describe('review fixes', () => {
     expect(routing.chain).toEqual([{ provider: 'openai', model: 'gpt-5.4-nano' }, { provider: 'openai', model: 'gpt-5.5' }]);
   });
 
+  const legacyModel = (m: string, fallbacks?: string) => {
+    const cfg = (state.tables.app_runtime_config[0].value as Json).config;
+    cfg.model = m;
+    if (fallbacks !== undefined) cfg.fallback_models = fallbacks;
+  };
+  const selectable = (id: string, provider = 'openai') => state.tables.ai_models.find((m) => m.provider === provider && m.model_key === id)?.selectable;
+  const routingRow = () => state.tables.app_runtime_config.find((r) => r.key === 'ai_model_routing');
+
+  it('(P3) an already enabled head retired by its shutdown day: not chained, model_retired, nothing turned on', async () => {
+    await enableOpenAi();
+    pricedModel('gpt-5-nano', { selectable: true });
+    legacyModel('gpt-5-nano', 'gpt-5.5');
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res.body).toMatchObject({ chained: false, reason: 'model_retired', fallbacks: [], skipped: [] });
+    expect(selectable('gpt-5.5')).toBe(false);
+    expect(routingRow()).toBeUndefined();
+  });
+
+  it('(P4) an already enabled head without a price: the head is blamed, not its fallback', async () => {
+    await enableOpenAi();
+    state.tables.ai_models.find((m) => m.model_key === 'gpt-6-luna')!.selectable = true;
+    legacyModel('gpt-6-luna', 'gpt-5.5');
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res.body).toMatchObject({ chained: false, reason: 'price_required', fallbacks: [], skipped: [] });
+    expect(selectable('gpt-5.5')).toBe(false);
+    expect(routingRow()).toBeUndefined();
+  });
+
+  it('(P6) a chain already holding eight models: chain_too_long before anything is turned on', async () => {
+    await enableOpenAi();
+    const ids = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'];
+    for (const id of ids) pricedModel(id, { selectable: true });
+    state.tables.app_runtime_config.push({ key: 'ai_model_routing', value: { version: 1, chain: ids.map((m) => ({ provider: 'openai', model: m })) } });
+    legacyModel('gpt-5.4-nano', 'gpt-5.5');
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res.body).toMatchObject({ chained: false, reason: 'chain_too_long', fallbacks: [], skipped: [] });
+    expect(selectable('gpt-5.4-nano')).toBe(false);
+    expect(selectable('gpt-5.5')).toBe(false);
+    expect((routingRow()!.value as Json).chain.map((r: Json) => r.model)).toEqual(ids);
+  });
+
+  it('(P7) a refusal caused by the stored chain (a retired model in it) blames no fallback and turns back off what it turned on', async () => {
+    await enableOpenAi();
+    pricedModel('gpt-5-nano', { selectable: true });
+    state.tables.app_runtime_config.push({ key: 'ai_model_routing', value: { version: 1, chain: [{ provider: 'openai', model: 'gpt-5-nano' }] } });
+    legacyModel('gpt-5.4-nano', 'gpt-5.5');
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res.body).toMatchObject({ chained: false, reason: 'model_retired', field: 'chain.2', fallbacks: [], skipped: [] });
+    expect(selectable('gpt-5.4-nano')).toBe(false);
+    expect(selectable('gpt-5.5')).toBe(false);
+    // A model that was on before the move keeps its state.
+    expect(selectable('gpt-5-nano')).toBe(true);
+    expect((routingRow()!.value as Json).chain).toEqual([{ provider: 'openai', model: 'gpt-5-nano' }]);
+  });
+
+  it('a refusal caused by another provider in the chain (its key removed) is reported as it is, with its field', async () => {
+    await enableOpenAi();
+    state.tables.ai_models.push({ provider: 'anthropic', model_key: 'claude-x', is_active: true, lifecycle: 'active', selectable: true, workspace_selectable: false, capabilities: {}, source: 'catalog', provider_seen_at: null });
+    state.tables.ai_rate_cards.push({ id: 'card-cx', provider: 'anthropic', model_key: 'claude-x', currency: 'USD', version: 1, effective_from: '2026-12-16', effective_to: null,
+      ai_rate_card_components: [{ component_type: 'INPUT_TOKENS', unit_amount: '1', per_units: '1000000' }, { component_type: 'OUTPUT_TOKENS', unit_amount: '2', per_units: '1000000' }] });
+    state.tables.app_runtime_config.push({ key: 'ai_model_routing', value: { version: 1, chain: [{ provider: 'anthropic', model: 'claude-x' }] } });
+    legacyModel('gpt-5.4-nano', 'gpt-5.5');
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res.body).toMatchObject({ chained: false, reason: 'provider_not_enabled', field: 'chain.2', fallbacks: [], skipped: [] });
+    expect(selectable('gpt-5.4-nano')).toBe(false);
+    expect(selectable('gpt-5.5')).toBe(false);
+  });
+
   it('an incomplete customer price (no FX or no multiplier) blocks enabling and routing: 422 price_incomplete', async () => {
     await enableOpenAi();
     state.tables.ai_sell_policies = [];

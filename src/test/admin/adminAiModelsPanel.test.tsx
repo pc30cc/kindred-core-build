@@ -348,3 +348,33 @@ describe('moving the earlier key: each skipped fallback says why', () => {
     expect(tr.adminAiModels.providers.errors.missing_field_apiKey).toBeTruthy();
   });
 });
+
+describe('toast sentences', () => {
+  it('Persian: the provider refusals, the skip reasons and the routing refusals have no English word outside a placeholder', () => {
+    const ALLOWED = /\b(API|JSON|USD|https)\b/g;
+    const strings = [
+      ...Object.values(fa.adminAiModels.providers.errors),
+      ...Object.values(fa.adminAiModels.legacy.reasons),
+      ...Object.values(fa.adminAiModels.routing.errors),
+      fa.adminAiModels.errors.model_missing,
+    ] as string[];
+    for (const text of strings) expect(text.replace(/\{\{\w+\}\}/g, '').replace(ALLOWED, ''), text).not.toMatch(/[A-Za-z]{2,}/);
+  });
+
+  it('a move refused by the stored chain says why in the routing words, never a raw code', async () => {
+    const { toast } = await import('@/hooks/use-toast');
+    vi.mocked(toast).mockClear();
+    current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: false } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+      JSON.stringify(url.endsWith('/overview') ? current
+        : { success: true, provider: 'openai', model: 'gpt-5.4-nano', chained: false, reason: 'provider_not_enabled', field: 'chain.2', fallbacks: [], skipped: [] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    renderPanel('en');
+    fireEvent.click(await screen.findByRole('button', { name: en.adminAiModels.banners.legacyImport }));
+    await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalled());
+    const { title } = vi.mocked(toast).mock.calls[0][0] as { title: string };
+    expect(title).toContain(en.adminAiModels.routing.errors.provider_not_enabled);
+    expect(title).not.toContain('provider_not_enabled');
+  });
+});

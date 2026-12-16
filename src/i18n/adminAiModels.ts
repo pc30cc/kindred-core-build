@@ -182,6 +182,7 @@ export const adminAiModelsEn = {
       model_not_enabled: 'A model in the chain is not enabled.',
       provider_not_enabled: 'A model in the chain is on a provider that is off or has no key.',
       model_retired: 'A model in the chain is retired.',
+      chain_too_long: 'The chain is full: it holds at most eight models.',
       chain_empty: 'Choose a default model.',
       duplicate_entry: 'A model is in the chain twice.',
       invalid_failover: 'A time limit or the number of attempts is out of range.',
@@ -231,6 +232,7 @@ export const adminAiModelsEn = {
     model_required: 'Add or choose a model of this provider to test it.',
     legacy_missing: 'There is no earlier key to move.',
     unknown_provider: 'This provider is not supported.',
+    model_missing: 'The earlier setting names no model, so nothing was added to the chain.',
   },
 };
 
@@ -297,7 +299,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     off: 'خاموش',
     errors: {
       missing_field_apiKey: 'کلید API را دوباره وارد کنید: ارائه‌دهنده فقط با کلید تایپ‌شده روشن می‌شود یا به نشانی دیگری می‌رود.',
-      missing_field_baseUrl: 'نشانی endpoint را وارد کنید: این ارائه‌دهنده به آن نیاز دارد.',
+      missing_field_baseUrl: 'نشانی سرویس را وارد کنید: این ارائه‌دهنده به آن نیاز دارد.',
     },
   },
   models: {
@@ -408,6 +410,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
       model_not_enabled: 'یکی از مدل‌های زنجیره فعال نیست.',
       provider_not_enabled: 'یکی از مدل‌های زنجیره روی ارائه‌دهنده‌ای است که خاموش است یا کلید ندارد.',
       model_retired: 'یکی از مدل‌های زنجیره بازنشسته است.',
+      chain_too_long: 'زنجیره پر است: حداکثر هشت مدل در آن جا می‌گیرد.',
       chain_empty: 'یک مدل پیش‌فرض انتخاب کنید.',
       duplicate_entry: 'یک مدل دو بار در زنجیره آمده است.',
       invalid_failover: 'مهلت یا تعداد تلاش خارج از بازهٔ مجاز است.',
@@ -457,6 +460,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     model_required: 'برای آزمایش، یک مدل از این ارائه‌دهنده اضافه یا انتخاب کنید.',
     legacy_missing: 'کلید قبلی برای انتقال وجود ندارد.',
     unknown_provider: 'این ارائه‌دهنده پشتیبانی نمی‌شود.',
+    model_missing: 'تنظیم قبلی مدلی ندارد، پس چیزی به زنجیره اضافه نشد.',
   },
 };
 
@@ -634,6 +638,7 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
       model_not_enabled: 'Zincirdeki bir model etkin değil.',
       provider_not_enabled: 'Zincirdeki bir model, kapalı veya anahtarı olmayan bir sağlayıcıda.',
       model_retired: 'Zincirdeki bir model kullanımdan kalktı.',
+      chain_too_long: 'Zincir dolu: en fazla sekiz model alır.',
       chain_empty: 'Bir varsayılan model seçin.',
       duplicate_entry: 'Bir model zincirde iki kez var.',
       invalid_failover: 'Bir süre sınırı veya deneme sayısı izin verilen aralığın dışında.',
@@ -683,5 +688,6 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     model_required: 'Test etmek için bu sağlayıcının bir modelini ekleyin veya seçin.',
     legacy_missing: 'Taşınacak önceki bir anahtar yok.',
     unknown_provider: 'Bu sağlayıcı desteklenmiyor.',
+    model_missing: 'Önceki ayarda model yok, bu yüzden zincire bir şey eklenmedi.',
   },
 };

@@ -54,7 +54,8 @@ export default function AdminAiModelsPanel() {
     mutationFn: aiModelsApi.importLegacy,
     onSuccess: async (r) => {
       await refresh();
-      const reason = r.reason ? errorText(t, new AiModelsApiError(r.reason, 422), 'models') : '';
+      // Save-time reasons in the routing section's words (never a raw code).
+      const reason = r.reason ? errorText(t, new AiModelsApiError(r.reason, 422, r.field), 'routing') : '';
       toast({
         title: t('adminAiModels.banners.legacyImported', {
           detail: r.chained ? t('adminAiModels.banners.legacyChained') : t('adminAiModels.banners.legacyNotChained', { reason }),
@@ -68,7 +69,7 @@ export default function AdminAiModelsPanel() {
                   <TLatin
                     text={(v) => t('adminAiModels.legacy.skippedItem', {
                       ...v,
-                      reason: tOr(t, `adminAiModels.legacy.reasons.${x.reason}`, errorText(t, new AiModelsApiError(x.reason, 422), 'models')),
+                      reason: tOr(t, `adminAiModels.legacy.reasons.${x.reason}`, errorText(t, new AiModelsApiError(x.reason, 422), 'routing')),
                     })}
                     values={{ model: x.model }}
                   />

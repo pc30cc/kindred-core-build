@@ -59,7 +59,9 @@ export default function AdminAiModelsPanel() {
       // reason, in the routing section's words (never a raw code).
       const aboutHead = !!r.reason && !r.field && (r.reason === 'price_required' || r.reason === 'model_retired');
       const reason = !r.reason ? ''
-        : aboutHead ? t(`adminAiModels.legacy.headReasons.${r.reason}`)
+        : aboutHead ? t(r.reason === 'price_required'
+          ? 'adminAiModels.legacy.headReasons.price_required'
+          : 'adminAiModels.legacy.headReasons.model_retired')
           : errorText(t, new AiModelsApiError(r.reason, 422, r.field), 'routing');
       toast({
         title: t('adminAiModels.banners.legacyImported', {

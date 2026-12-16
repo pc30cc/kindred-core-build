@@ -8,7 +8,7 @@
 -- (provider, model_key) of the catalog (307's ai_models). Written only by
 -- PUT /api/ai-agent/model-choice (server/routes/ai-agent/modelChoice.ts),
 -- read only by server/services/ai/workspaceModelChoice.ts. A row is KEPT
--- when the plan loses `ai_model_choice` or the Super Admin stops offering
+-- when the plan loses its model-choice feature or the Super Admin stops offering
 -- the model: the resolver then ignores it (the widget-template rule), and it
 -- applies again if the plan or the model comes back. No foreign key to
 -- ai_models on purpose: a model's catalog row may be renamed or removed
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS public.workspace_ai_model_choice (
 );
 
 COMMENT ON TABLE public.workspace_ai_model_choice IS
-  'The AI model a workspace chose (plan key ai_model_choice): head of its route when the plan allows it and the model is offered, priced and on an enabled provider; kept but ignored otherwise. Written by PUT /api/ai-agent/model-choice only. Server-only. Migration 308.';
+  'The AI model a workspace chose (a plan feature, shared/aiModelChoice.ts): head of its route when the plan allows it and the model is offered, priced and on an enabled provider; kept but ignored otherwise. Written by PUT /api/ai-agent/model-choice only. Server-only. Migration 308.';
 
 DO $m308$
 BEGIN

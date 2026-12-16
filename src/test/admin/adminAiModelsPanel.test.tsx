@@ -41,7 +41,7 @@ function overview(edition: 'iran' | 'international'): AiModelsOverview {
     walletRate: iran ? null : 1734042.872597,
     multiplier: '4',
     priceComplete: true,
-    billingMode: 'ENFORCED',
+    aiBillingMode: 'ENFORCED',
     encryptionAvailable: true,
     runtimeConfigured: true,
     profile: { input_tokens: 4000, output_tokens: 500, measured: false },

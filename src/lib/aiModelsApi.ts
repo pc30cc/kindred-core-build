@@ -103,7 +103,7 @@ export interface AiModelsOverview {
   walletRate: number | null;
   multiplier: string | null;
   priceComplete: boolean;
-  billingMode: string | null;
+  aiBillingMode: string | null;
   encryptionAvailable: boolean;
   runtimeConfigured: boolean;
   profile: { input_tokens: number; output_tokens: number; measured: boolean };

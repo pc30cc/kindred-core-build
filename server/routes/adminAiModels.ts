@@ -215,11 +215,11 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     getServiceClient(config).from('billing_plans').select('id, slug, name, localized, pricing_group, limits, ai_allowance, is_active'),
     loadProviderSecrets(config),
   ]);
-  let billingMode: string | null = null;
+  let aiBillingMode: string | null = null;
   try {
-    billingMode = await getBillingMode(config);
+    aiBillingMode = await getBillingMode(config);
   } catch {
-    billingMode = null;
+    aiBillingMode = null;
   }
   const secretRows = secrets.status === 'ok' ? secrets.rows : [];
   const snap: CatalogSnapshot = {
@@ -300,7 +300,7 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     walletRate: pc.currency === 'IRR' ? null : pc.walletRate,
     multiplier: pc.multiplier,
     priceComplete: !!pc.fxUsdToIrr && !!pc.multiplier && (pc.currency === 'IRR' || !!pc.walletRate),
-    billingMode,
+    aiBillingMode,
     encryptionAvailable: isPluginCryptoConfigured(config.pluginSecretsMasterKey),
     runtimeConfigured: isAiRuntimeConfigured(config),
     profile: { ...profile.profile, measured: profile.measured },

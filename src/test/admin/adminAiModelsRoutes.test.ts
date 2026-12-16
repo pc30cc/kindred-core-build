@@ -467,7 +467,7 @@ describe('before migration 307', () => {
 describe('overview prices per edition', () => {
   it('Iran: customer prices in the wallet unit (shown as Toman), sorted by cost per conversation', async () => {
     const res = await call('GET', '/api/admin/ai/overview');
-    expect(res.body).toMatchObject({ edition: 'iran', currency: 'IRR', multiplier: '4', priceComplete: true, billingMode: 'ENFORCED' });
+    expect(res.body).toMatchObject({ edition: 'iran', currency: 'IRR', multiplier: '4', priceComplete: true, aiBillingMode: 'ENFORCED' });
     const models = res.body.models.map((m: Json) => m.model);
     expect(models.indexOf('gpt-5.4-nano')).toBeLessThan(models.indexOf('gpt-5.5'));
     expect(models.at(-1)).toBe('gpt-6-luna'); // unpriced last

@@ -308,14 +308,20 @@ export async function endCallSession(
   }
 
   // 5. Realtime fan-out — operator inbox + per-conversation channel.
+  //    Who ended it is the row's: when a parallel end won the guarded write
+  //    above (the visitor's /end and the operator console's fallback a moment
+  //    later), this request's own labels would contradict the call_ended
+  //    message the winner wrote.
   if (finalRow.context_id) {
+    const endedBy = (finalRow.ended_by as EndCallActor) || input.endedBy;
+    const reason = (finalRow.end_reason as EndCallReason) || input.reason;
     try {
       // eslint-disable-next-line no-console
       console.info('[call:end] published call:ended', {
         inbox_channel: `ws:${finalRow.workspace_id}:inbox`,
         conv_channel: `ws:${finalRow.workspace_id}:conv:${finalRow.context_id}`,
         call_session_id: finalRow.id,
-        ended_by: input.endedBy,
+        ended_by: endedBy,
         duration_seconds: finalRow.duration_seconds ?? duration,
       });
     } catch { /* noop */ }
@@ -323,10 +329,10 @@ export async function endCallSession(
       kind: 'call:ended',
       conversation_id: finalRow.context_id,
       workspace_id: finalRow.workspace_id,
-      actor_id: input.endedByUserId ?? null,
+      actor_id: updated ? input.endedByUserId ?? null : finalRow.ended_by_user_id ?? null,
       call_session_id: finalRow.id,
-      ended_by: input.endedBy,
-      reason: input.reason,
+      ended_by: endedBy,
+      reason,
       duration_seconds: finalRow.duration_seconds ?? duration,
       ended_at: finalRow.ended_at,
     }).catch(() => { /* publish never throws */ });

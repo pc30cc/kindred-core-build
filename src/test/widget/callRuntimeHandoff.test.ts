@@ -117,7 +117,7 @@ describe('the chat runtime and a call', () => {
     expect(h.q('[data-call-host] .gs-call-surface')).toBeNull();
   });
 
-  it('the surface closing by itself (not the visitor\'s hang-up) sends no /end', async () => {
+  it('leaving a call the other side ended ("Back to chat") sends no /end', async () => {
     const h = boot({});
     await flush(20);
     const surface = (h.runtime as unknown as { __test: { callSurface(p: Dict): void } }).__test;
@@ -125,7 +125,24 @@ describe('the chat runtime and a call', () => {
     await flush(5);
     surface.callSurface({ phase: 'ended' });
     await flush(5);
+    const back = h.q<HTMLButtonElement>('[data-call-host] [data-call-action="close"]');
+    expect(back, 'the ended card offers the way back to the chat').toBeTruthy();
+    click(back);
+    await flush(5);
+    expect(h.q('[data-call-host] .gs-call-surface')).toBeNull();
     expect(h.posts.filter((p) => p.url.includes('/call-invitations/'))).toEqual([]);
+  });
+
+  it('two call:ended for one call (two ends at once) leave one line in the thread', async () => {
+    const h = boot({ hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1' }], history: { c1: [] } });
+    await flush(30);
+    const ended = (win.__gs_call as Dict).ended as (p: Dict) => void;
+    const payload = { call_session_id: 'call-1', ended_by: 'visitor', reason: 'visitor_ended', duration_seconds: 75 };
+    ended(payload);
+    ended({ ...payload });
+    await flush(5);
+    const lines = (h.runtime.__test.chatState().messages as Dict[]).filter((m) => m.id === 'call-ended-call-1');
+    expect(lines).toHaveLength(1);
   });
 
   it('the call clock moves every second while connected', async () => {

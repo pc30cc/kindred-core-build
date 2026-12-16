@@ -6685,9 +6685,13 @@
           : (t('csCallEnded') || 'Call ended');
         var body = headline + ' · ' + mm + ':' + ss;
         var s = chatStore.get();
+        var endedId = 'call-ended-' + (payload && (payload.call_session_id || payload.call_id) || Date.now());
+        // One line per call: two ends at once (the visitor's /end and the
+        // operator console's fallback) can each publish call:ended.
+        if ((s.messages || []).some(function (m) { return m && m.id === endedId; })) return;
         var msgs = (s.messages || []).slice();
         msgs.push({
-          id: 'call-ended-' + (payload && (payload.call_session_id || payload.call_id) || Date.now()),
+          id: endedId,
           sender: 'system', senderType: 'system', text: body, body: body,
           time: (payload && payload.ended_at) || new Date().toISOString(),
           metadata: { kind: 'call_ended_local' },

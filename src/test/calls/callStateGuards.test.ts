@@ -20,7 +20,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ||
 type Row = Record<string, unknown>;
 type Dict = Record<string, unknown>;
 
-const h = vi.hoisted(() => ({ closed: [] as string[], rung: [] as string[], stopped: [] as string[] }));
+const h = vi.hoisted(() => ({ closed: [] as string[], rung: [] as string[], stopped: [] as string[], published: [] as Record<string, unknown>[] }));
 
 /** One read of call_sessions answered with an older copy: the moment two accepts both read the call unassigned. */
 const stale: { row: Row | null } = { row: null };
@@ -101,6 +101,16 @@ vi.mock('../../../server/services/calls/monthlyMinutesLimit.js', async (importOr
   ...(await importOriginal<typeof import('../../../server/services/calls/monthlyMinutesLimit.js')>()),
   checkPlanMonthlyMinutesCeiling: async () => ({ allowed: true, limit: -1 }),
 }));
+vi.mock('../../../server/services/realtime/publish.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../server/services/realtime/publish.js')>();
+  return {
+    ...real,
+    publishOperatorEvent: async (...args: Parameters<typeof real.publishOperatorEvent>) => {
+      h.published.push({ ...(args[1] as unknown as Record<string, unknown>) });
+      return real.publishOperatorEvent(...args);
+    },
+  };
+});
 
 const WS = '22222222-2222-4222-8222-222222222222';
 const OTHER_WS = '99999999-9999-4999-8999-999999999999';
@@ -159,7 +169,7 @@ const lk = (event: string, call: { id: string }, extra: Dict = {}) => applyEvent
 } as never);
 
 beforeEach(() => {
-  h.closed.length = 0; h.rung.length = 0; h.stopped.length = 0;
+  h.closed.length = 0; h.rung.length = 0; h.stopped.length = 0; h.published.length = 0;
   limiter.resetCallRequestLimiter();
   db.platform_call_center_settings = [{ singleton: true, call_center_enabled: true, call_recording_enabled: false, queue_eta_seconds_per_position: 45 }];
   db.app_runtime_config = [
@@ -432,6 +442,22 @@ describe('calls-9: the visitor\'s cancel ends the call properly, once', () => {
     const ended = { ...callRow(call.id) };
     expect((await site.post(`/api/call-widget/calls/${call.id}/cancel`, {}, { 'x-cc-session': call.session })).status).toBe(200);
     expect(callRow(call.id)).toMatchObject({ state: 'ended', ended_by: 'operator', ended_at: ended.ended_at });
+  });
+
+  it('two ends at once: the one that lost the write publishes the winner\'s labels, not its own', async () => {
+    const call = waitingCall({ context_id: 'conv-race' });
+    expect((await accept(A, call.id)).status).toBe(200);
+    const live = { ...callRow(call.id) };
+    // The visitor's /end won; the operator's end read the call a moment before it.
+    expect((await endCallSession(CONFIG as never, { callId: call.id, reason: 'visitor_ended', endedBy: 'visitor' })).ok).toBe(true);
+    h.published.length = 0;
+    stale.row = live;
+    const lost = await endCallSession(CONFIG as never, { callId: call.id, reason: 'operator_ended', endedBy: 'operator', endedByUserId: A });
+    expect(lost.ok).toBe(true);
+    const ended = h.published.filter((e) => e.kind === 'call:ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ call_session_id: call.id, ended_by: 'visitor', reason: 'visitor_ended', actor_id: null });
+    expect(callRow(call.id)).toMatchObject({ ended_by: 'visitor', end_reason: 'visitor_ended' });
   });
 });
 

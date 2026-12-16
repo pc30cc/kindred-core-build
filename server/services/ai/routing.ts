@@ -6,7 +6,8 @@
  *   resolveAIRoute(cfg, workspaceId, needs?) → { entries, source } | null
  *     entries: AIConfig[] in try order (head first), each a complete config
  *              for one runtime call (provider, key, model, endpoint);
- *     source:  where the route came from ('workspace_byok' | 'legacy_default').
+ *     source:  where the route came from ('workspace_byok' | 'workspace_choice' |
+ *              'platform_chain' | 'legacy_default').
  *
  *   resolveAIConfig(cfg, workspaceId) → entries[0] with the route attached on
  *     a Core-only, non-enumerable `route` field (unchanged signature).
@@ -19,10 +20,10 @@
  *   1. Workspace BYOK — an active `provider_configs` row of type 'ai' with an
  *      api_key: that config ALONE. Never a platform fallback behind it,
  *      because a fallback would change who pays the provider.
- *   2. Workspace choice — HOOK for PR 3 (migration 308,
- *      `workspace_ai_model_choice`, plan key `ai_model_choice`): the chosen
- *      model at the head, then the platform chain without it. Not wired yet:
- *      resolveWorkspaceChoice() answers null.
+ *   2. Workspace choice — migration 308 (`workspace_ai_model_choice`) and
+ *      the plan key `ai_model_choice` (shared/aiModelChoice.ts): the chosen
+ *      model at the head, then the platform chain without it, when the plan
+ *      allows it and the model is on offer; otherwise ignored (kept).
  *   3. Platform chain — `app_runtime_config.ai_model_routing` over the
  *      catalog (migration 307), filtered by server/services/ai/catalog.ts
  *      (provider enabled and its key decrypts, model enabled and not
@@ -46,16 +47,25 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
 import type { FailoverBudget } from '../../../shared/ai/modelRouting.js';
-import { resolvePlatformChain, type EntryCapabilities } from './catalog.js';
+import {
+  capabilitiesOfModel,
+  entryProblem,
+  healthVerdict,
+  resolvePlatformChain,
+  type EntryCapabilities,
+} from './catalog.js';
+import { providerAiConfig } from './providerStore.js';
+import { getBillingMode } from '../ai-billing/mode.js';
+import { usableWorkspaceChoice } from './workspaceModelChoice.js';
 
 export type AIRouteSource = 'workspace_byok' | 'workspace_choice' | 'platform_chain' | 'legacy_default';
 
 export interface AIRoute {
   entries: AIConfig[];
   source: AIRouteSource;
-  /** The Super Admin's failover budget (platform chain only). */
+  /** The Super Admin's failover budget (platform chain and workspace choice). */
   failover?: FailoverBudget;
-  /** What each entry can do, keyed `provider/model` (platform chain only). */
+  /** What each entry can do, keyed `provider/model` (platform chain and workspace choice). */
   capabilities?: Record<string, EntryCapabilities>;
 }
 
@@ -242,24 +252,59 @@ export async function resolveAIRoute(
 }
 
 /**
- * HOOK for PR 3 (workspace model choice by plan): when the plan has
- * `ai_model_choice` and `workspace_ai_model_choice` names a model that is
- * enabled, offered to workspaces and priced on an enabled provider, the
- * route is that model followed by the platform chain without it
- * (resolvePlatformChain(cfg, needs, { exclude })), source 'workspace_choice'.
- * Until then nobody chooses: null.
+ * The workspace's own model (plan key `ai_model_choice`, migration 308;
+ * server/services/ai/workspaceModelChoice.ts): when the workspace saved a
+ * choice, its plan allows it and the model is on offer (enabled, offered to
+ * workspaces, priced, on an enabled provider, not retired), the route is
+ * that model followed by the platform chain without it, source
+ * 'workspace_choice'. Otherwise null and the platform chain answers; a saved
+ * choice is never deleted for that.
+ *
+ * The choice is skipped (null) when it cannot serve the call (a JSON or
+ * tools call it cannot answer) or its health is dead or cooling: the
+ * platform chain then answers as for every other workspace.
  */
 export async function resolveWorkspaceChoice(
-  _serverConfig: ServerConfig,
-  _workspaceId: string,
-  _needs: AIRouteNeeds,
+  serverConfig: ServerConfig,
+  workspaceId: string,
+  needs: AIRouteNeeds,
 ): Promise<AIRoute | null> {
-  return null;
+  if (!workspaceId) return null;
+  let usable: Awaited<ReturnType<typeof usableWorkspaceChoice>>;
+  try {
+    usable = await usableWorkspaceChoice(serverConfig, workspaceId);
+  } catch (err) {
+    console.warn('[ai] workspace model choice skipped:', err instanceof Error ? err.message : err);
+    return null;
+  }
+  if (!usable) return null;
+  const { ref, snap } = usable;
+  let enforced = true;
+  try {
+    enforced = (await getBillingMode(serverConfig)) === 'ENFORCED';
+  } catch {
+    enforced = true;
+  }
+  if (entryProblem(snap, ref, needs, enforced)) return null;
+  if (healthVerdict(snap, ref).state !== 'ok') return null;
+  const head = providerAiConfig(snap.providers.get(ref.provider)!, ref.model);
+  const chain = await resolvePlatformChain(serverConfig, needs, { exclude: ref }).catch(() => null);
+  const capabilities: Record<string, EntryCapabilities> = {
+    ...(chain?.capabilities ?? {}),
+    [`${head.provider}/${head.model}`]: capabilitiesOfModel(snap, ref),
+  };
+  const failover = chain?.failover ?? snap.routing?.failover;
+  return {
+    source: 'workspace_choice',
+    entries: [head, ...(chain?.entries ?? [])],
+    ...(failover ? { failover } : {}),
+    capabilities,
+  };
 }
 
 /**
  * Resolve AI provider config from DB for a workspace (the route's head).
- * Resolution: workspace provider_configs → (workspace choice) → platform
+ * Resolution: workspace provider_configs → workspace choice → platform
  * chain → global default_ai_provider → null.
  * The full route rides along on the non-enumerable `route` field.
  */

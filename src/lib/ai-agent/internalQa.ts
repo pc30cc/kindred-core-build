@@ -16,8 +16,9 @@ export interface PlaygroundResult {
   answer: string | null;
   retrievedArticles: Array<{ id: string; kind: 'qna' | 'kb_article'; title: string; slug: string | null; locale: string | null; score: number }>;
   confidence: number;
-  provider: string | null;
-  model: string | null;
+  /** Absent when the workspace's plan does not let it choose its AI model (no model is named then). */
+  provider?: string | null;
+  model?: string | null;
   creditsUsed: number;
   runId: string | null;
   fallbackMessage: string;
@@ -39,7 +40,7 @@ export interface SuggestedTestCase {
   name: string;
   input_message: string;
   locale: string | null;
-  page_context: any;
+  page_context: unknown;
   expected_behavior: 'answer' | 'no_answer' | 'handoff' | 'clarification';
   expected_source_type: string | null;
   expected_source_url: string | null;
@@ -48,7 +49,7 @@ export interface SuggestedTestCase {
   expected_not_contains: string[];
   min_confidence: number | null;
   reason: string | null;
-  metadata: any;
+  metadata: { converted_test_case_id?: string | null; [k: string]: unknown } | null;
   created_by: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -146,24 +147,24 @@ export interface TestRunResult {
   routing?: {
     matchedRuleIds: string[];
     matchedRuleNames: string[];
-    executedActions: any[];
-    plannedActions: any[];
-    skippedActions: any[];
+    executedActions: unknown[];
+    plannedActions: unknown[];
+    skippedActions: unknown[];
   };
   messageTriggers?: {
     matched: Array<{ id: string; name: string }>;
-    executed: any[];
-    planned: any[];
-    skipped: any[];
+    executed: unknown[];
+    planned: unknown[];
+    skipped: unknown[];
   };
   workflows?: {
     matchedWorkflowIds: string[];
     matchedWorkflowNames: string[];
-    wouldExecuteActions?: any[];
-    executedActions?: any[];
-    blockedActions?: any[];
-    plannedActions: any[];
-    skippedActions: any[];
+    wouldExecuteActions?: unknown[];
+    executedActions?: unknown[];
+    blockedActions?: unknown[];
+    plannedActions: unknown[];
+    skippedActions: unknown[];
     stopAiWouldBe?: boolean;
     runtimeExecutionEnabled: boolean;
     safeExecutionOnly?: boolean;
@@ -178,8 +179,8 @@ export interface TestRunResult {
   workflowMatches: Array<{ id: string; name: string; status: string }>;
   messageTriggersMatched: Array<{ id: string; name: string; event_type?: string; action_type?: string }>;
   decisionTimeline?: string[];
-  plannedActions?: any[];
-  executedActionsDryRun?: any[];
+  plannedActions?: unknown[];
+  executedActionsDryRun?: unknown[];
   finalAction?: string;
   answerStrategy: { action: string; reason: string | null; confidence: number };
   finalAnswer: string | null;
@@ -194,7 +195,7 @@ export interface TestCase {
   name: string;
   input_message: string;
   locale: string | null;
-  page_context: any;
+  page_context: unknown;
   expected_behavior: 'answer' | 'no_answer' | 'handoff' | 'clarification';
   expected_source_type: string | null;
   expected_source_url: string | null;
@@ -203,7 +204,7 @@ export interface TestCase {
   expected_not_contains: string[];
   min_confidence: number | null;
   enabled: boolean;
-  metadata: any;
+  metadata: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
@@ -218,8 +219,8 @@ export interface TestRun {
   actual_output: string | null;
   actual_status: string | null;
   confidence: number | null;
-  selected_sources: any[];
-  retrieval_debug: any;
+  selected_sources: unknown[];
+  retrieval_debug: unknown;
   answer_strategy: TestAnswerStrategy | null;
   failure_reasons: string[];
   metadata: TestRunMetadata;
@@ -261,8 +262,8 @@ export interface TestRunMetadata {
   runtime?: TestRunRuntime;
   runtime_parity?: TestRunRuntimeParity;
   excluded_summary?: Record<string, number> | null;
-  page_context?: any;
-  [k: string]: any;
+  page_context?: unknown;
+  [k: string]: unknown;
 }
 
 export interface BulkRunResponse {
@@ -290,7 +291,7 @@ export interface TestSummary {
 
 
 export const internalQaApi = {
-  playground: (input: { workspaceId: string; question: string; locale?: string; guidanceOverride?: AnswerGuidance; modelOverride?: string }) =>
+  playground: (input: { workspaceId: string; question: string; locale?: string; guidanceOverride?: AnswerGuidance; modelOverride?: string; modelProvider?: string }) =>
     jsonFetch(`/api/ai-agent/playground/test`, { method: 'POST', body: JSON.stringify(input) }) as Promise<PlaygroundResult>,
   testAi: (input: { workspaceId: string; message: string; locale?: string; pageContext?: { currentPageUrl?: string | null; currentPagePath?: string | null; currentPageOrigin?: string | null; currentPageTitle?: string | null } | null }) =>
     jsonFetch(`/api/ai-agent/test-ai`, { method: 'POST', body: JSON.stringify(input) }) as Promise<{
@@ -302,14 +303,14 @@ export const internalQaApi = {
       sources_hidden: boolean;
     }>,
   debugRetrieval: (input: { workspaceId: string; message: string; locale?: string; pageContext?: { currentPageUrl?: string | null; currentPagePath?: string | null; currentPageOrigin?: string | null; currentPageTitle?: string | null } | null }) =>
-    jsonFetch(`/api/ai-agent/debug/retrieval`, { method: 'POST', body: JSON.stringify(input) }) as Promise<any>,
+    jsonFetch(`/api/ai-agent/debug/retrieval`, { method: 'POST', body: JSON.stringify(input) }) as Promise<unknown>,
   getSourceHealth: (workspaceId: string, opts: { sourceType?: string; eligible?: boolean; query?: string; limit?: number } = {}) => {
     const p = new URLSearchParams({ workspaceId });
     if (opts.sourceType) p.set('sourceType', opts.sourceType);
     if (typeof opts.eligible === 'boolean') p.set('eligible', String(opts.eligible));
     if (opts.query) p.set('query', opts.query);
     if (opts.limit) p.set('limit', String(opts.limit));
-    return jsonFetch(`/api/ai-agent/source-health?${p.toString()}`) as Promise<any>;
+    return jsonFetch(`/api/ai-agent/source-health?${p.toString()}`) as Promise<{ items?: unknown[]; summary?: unknown }>;
   },
   testRun: (input: { workspaceId: string; message: string; pageUrl?: string; visitorLocale?: string }) =>
     jsonFetch(`/api/ai-agent/test-run`, { method: 'POST', body: JSON.stringify({ ...input, dryRun: true }) }) as Promise<TestRunResult>,
@@ -329,7 +330,7 @@ export const internalQaApi = {
   deleteTestCase: (id: string) =>
     jsonFetch(`/api/ai-agent/test-cases/${id}`, { method: 'DELETE' }) as Promise<{ ok: boolean }>,
   runTestCase: (id: string) =>
-    jsonFetch(`/api/ai-agent/test-cases/${id}/run`, { method: 'POST' }) as Promise<{ run: TestRun; result: any; evaluation: { passed: boolean; failure_reasons: string[] } }>,
+    jsonFetch(`/api/ai-agent/test-cases/${id}/run`, { method: 'POST' }) as Promise<{ run: TestRun; result: unknown; evaluation: { passed: boolean; failure_reasons: string[] } }>,
   runBulkTests: (workspaceId: string, ids?: string[]) =>
     jsonFetch(`/api/ai-agent/test-cases/run-bulk`, { method: 'POST', body: JSON.stringify({ workspaceId, ids }) }) as Promise<BulkRunResponse>,
   seedRecommendedTests: (workspaceId: string) =>
@@ -345,8 +346,8 @@ export const internalQaApi = {
     jsonFetch(`/api/ai-agent/test-runs/${id}`) as Promise<{ item: TestRun; test_case: TestCase | null }>,
   getTestSummary: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/test-summary?workspaceId=${workspaceId}`) as Promise<TestSummary>,
-  debugRunTest: (input: { workspaceId: string; message: string; locale?: string; pageContext?: any; callLLM?: boolean }) =>
-    jsonFetch(`/api/ai-agent/debug/run-test`, { method: 'POST', body: JSON.stringify(input) }) as Promise<any>,
+  debugRunTest: (input: { workspaceId: string; message: string; locale?: string; pageContext?: unknown; callLLM?: boolean }) =>
+    jsonFetch(`/api/ai-agent/debug/run-test`, { method: 'POST', body: JSON.stringify(input) }) as Promise<Record<string, unknown>>,
   // ─── E9 — Suggested regression test cases ───
   listSuggestedTestCases: (workspaceId: string, status: SuggestedTestCaseStatus | 'all' = 'pending') =>
     jsonFetch(`/api/ai-agent/suggested-test-cases?workspaceId=${workspaceId}&status=${status}`) as Promise<{ items: SuggestedTestCase[] }>,

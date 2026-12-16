@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentSettings } from '@/hooks/useAiAgent';
 import { aiAgentApi, type PlaygroundResult, type TestRunResult } from '@/lib/ai-agent-api';
@@ -14,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Beaker, Loader2, AlertTriangle, Bot, ArrowRight, Microscope } from 'lucide-react';
-import { CURRENT_OPENAI_MODEL_IDS } from '@/features/providers/schemas';
+import { aiModelChoiceApi, modelChoiceQueryKey, modelOptionValue, parseModelOptionValue } from '@/lib/aiModelChoiceApi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -54,6 +55,7 @@ const ERROR: Record<string, TranslationKey> = {
   test_run_failed: 'aiAgent.playground.error.test_run_failed',
   invalid_params: 'aiAgent.playground.error.invalid_params',
   network_error: 'aiAgent.playground.error.network_error',
+  model_not_available: 'aiAgent.playground.error.model_not_available',
 };
 
 function keyFor(map: Record<string, TranslationKey>, code: string | null | undefined): TranslationKey | undefined {
@@ -88,6 +90,17 @@ export default function PlaygroundPage() {
   const [question, setQuestion] = useState('');
   const [guidance, setGuidance] = useState<'conservative' | 'balanced' | 'creative' | 'auto'>('auto');
   const [model, setModel] = useState<string>('auto');
+  // The models this workspace may test with: those it may choose (plan key
+  // ai_model_choice), from the same answer as the Behavior page's AI model
+  // card; without the key only "Automatic" (the model that answers its
+  // visitors). The server checks the choice again against the catalog.
+  const { data: modelChoice } = useQuery({
+    queryKey: modelChoiceQueryKey(workspace?.id ?? ''),
+    queryFn: () => aiModelChoiceApi.get(workspace!.id),
+    enabled: !!workspace?.id,
+    staleTime: 30_000,
+  });
+  const modelOptions = modelChoice && modelChoice.access !== 'locked' ? modelChoice.options : [];
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<PlaygroundResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +120,10 @@ export default function PlaygroundPage() {
         question,
         locale: replyLocale,
         guidanceOverride: guidance === 'auto' ? undefined : guidance,
-        modelOverride: model === 'auto' ? undefined : model,
+        ...(() => {
+          const ref = model === 'auto' ? null : parseModelOptionValue(model);
+          return ref ? { modelOverride: ref.model, modelProvider: ref.provider } : {};
+        })(),
       });
       setResult(r);
     } catch (e) {
@@ -172,8 +188,8 @@ export default function PlaygroundPage() {
                       <SelectTrigger data-latin-digits=""><SelectValue /></SelectTrigger>
                       <SelectContent data-latin-digits="">
                         <SelectItem value="auto">{t('aiAgent.playground.reply.modelAuto')}</SelectItem>
-                        {CURRENT_OPENAI_MODEL_IDS.map((id) => (
-                          <SelectItem key={id} value={id}>{id}</SelectItem>
+                        {modelOptions.map((o) => (
+                          <SelectItem key={modelOptionValue(o)} value={modelOptionValue(o)}>{o.displayName}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -227,10 +243,13 @@ export default function PlaygroundPage() {
                         <p className="text-muted-foreground">{t('aiAgent.playground.result.confidence')}</p>
                         <p className="font-mono">{t('aiAgent.playground.format.percent', { value: percent(result.confidence) })}</p>
                       </div>
-                      <div className="rounded-md border p-2">
-                        <p className="text-muted-foreground">{t('aiAgent.playground.result.providerModel')}</p>
-                        <p className="font-mono truncate" data-latin-digits="">{result.provider || '—'} / {result.model || '—'}</p>
-                      </div>
+                      {/* The server names the model only when the plan lets the workspace choose it. */}
+                      {('provider' in result || 'model' in result) && (
+                        <div className="rounded-md border p-2" data-playground-model="">
+                          <p className="text-muted-foreground">{t('aiAgent.playground.result.providerModel')}</p>
+                          <p className="font-mono truncate" data-latin-digits="">{result.provider || '—'} / {result.model || '—'}</p>
+                        </div>
+                      )}
                     </div>
                     {result.retrievedArticles.length > 0 && (
                       <div>

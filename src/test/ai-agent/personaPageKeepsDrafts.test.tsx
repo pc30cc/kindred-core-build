@@ -37,6 +37,8 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
   const { store: s } = await import('./helpers/personaPage');
   return { usePlatformRegion: () => ({ mode: 'multi', allowedLocales: s.locales, canSwitchLanguage: s.locales.length > 1, currency: 'USD' }) };
 });
+// The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
+vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
   const h = await import('./helpers/personaPage');

@@ -43,9 +43,9 @@ import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { redactSecrets } from '../lib/redactSecrets.js';
 import { isPluginCryptoConfigured } from '../lib/pluginCrypto.js';
-import { EditionUnavailableError, getPlatformEdition, getPlatformRegionMode } from '../services/platformRegion.js';
+import { EditionUnavailableError } from '../services/platformRegion.js';
 import { getBillingMode } from '../services/ai-billing/mode.js';
-import { aiWalletRate } from '../services/billing/account/aiPacks.js';
+import { inCurrency, priceContext } from '../services/ai/customerPrice.js';
 import { AiRuntimeError, isAiRuntimeConfigured, runtimeTestConnection } from '../services/ai/runtimeClient.js';
 import {
   AiMigrationRequiredError,
@@ -84,7 +84,6 @@ import {
   measureConversationProfile,
   publicConversationBasis,
   readConversationProfile,
-  readSellInputs,
   saveMeasuredProfile,
   setPublicPricesSwitch,
 } from '../services/ai/conversationPricing.js';
@@ -99,7 +98,6 @@ import {
   perMillionIrr,
   type StoredConversationProfile,
 } from '../../shared/ai/conversationCost.js';
-import { currencyForEditionRegion } from '../../shared/edition.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
 
 export const adminAiModelsRouter = Router();
@@ -168,41 +166,6 @@ function runtimeFailure(err: unknown): { code: string; message: string } {
 }
 
 // ─── Overview ────────────────────────────────────────────────────────────
-
-/** What the customer pays, in the edition's terms (Toman/IRR in Iran; USD or TRY elsewhere, never Rial). */
-interface PriceContext {
-  edition: 'iran' | 'international';
-  /** IRR in Iran (shown as Toman), else the region's currency. */
-  currency: string;
-  fxUsdToIrr: string | null;
-  multiplier: string | null;
-  /** AI wallet units (IRR) per one unit of `currency`; 1 in Iran. Null when missing. */
-  walletRate: number | null;
-}
-
-async function priceContext(config: ServerConfig): Promise<PriceContext> {
-  const edition = await getPlatformEdition(config);
-  let regionMode: unknown = null;
-  try {
-    regionMode = await getPlatformRegionMode(config);
-  } catch {
-    regionMode = null;
-  }
-  const currency = currencyForEditionRegion(edition, regionMode);
-  const [sell, walletRate] = await Promise.all([
-    readSellInputs(config),
-    currency === 'IRR' ? Promise.resolve(1) : aiWalletRate(config, currency),
-  ]);
-  return { edition, currency, fxUsdToIrr: sell.fxUsdToIrr, multiplier: sell.multiplier, walletRate };
-}
-
-/** An IRR amount in the edition's currency: IRR as is in Iran (the panel shows Toman), else ÷ wallet rate. */
-function inCurrency(irr: number | null, pc: PriceContext): number | null {
-  if (irr === null) return null;
-  if (pc.currency === 'IRR') return irr;
-  if (!pc.walletRate) return null;
-  return Math.round((irr / pc.walletRate) * 1e6) / 1e6;
-}
 
 async function readProfileRow(config: ServerConfig): Promise<{ profile: typeof DEFAULT_CONVERSATION_PROFILE; measured: boolean; stored: StoredConversationProfile | null }> {
   const stored = await readConversationProfile(config);

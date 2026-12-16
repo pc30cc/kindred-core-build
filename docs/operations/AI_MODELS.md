@@ -50,9 +50,11 @@ for the platform chain, `failover` and per-entry `capabilities`):
 1. **Workspace BYOK** (`source: 'workspace_byok'`): an active
    `provider_configs` row of type `ai` with an `api_key` is used **alone**. A
    platform fallback behind it would change who pays the provider.
-2. **Workspace choice** (`source: 'workspace_choice'`, PR 3): a hook,
-   `resolveWorkspaceChoice()`, answers null until PR 3 (migration 308, plan key
-   `ai_model_choice`) wires it.
+2. **Workspace choice** (`source: 'workspace_choice'`, migration 308, plan
+   key `ai_model_choice`): the workspace's saved model at the head, then the
+   platform chain without it, when the plan allows it and the model is on
+   offer, healthy and fits the call; otherwise ignored (and kept). See
+   "Workspace model choice" below.
 3. **Platform chain** (`source: 'platform_chain'`, migration 307):
    `app_runtime_config.ai_model_routing` over the catalog, through a
    per-process snapshot (`server/services/ai/catalog.ts`: 15 s, dropped at once
@@ -84,9 +86,10 @@ sent to the runtime (`toWireConfig` in `runtimeClient.ts`), so the chain and
 other providers' keys never travel, and each attempt sends its own model in
 the request too (the runtime prefers `request.model`). A bare
 `{provider, model}` config (engine test doubles, hand-built configs) is a
-single-attempt route. Any explicit `request.model` (the playground's
-override), even one equal to the head, pins the call to that one model and
-is price-checked on it.
+single-attempt route. Any explicit `request.model`, even one equal to the
+head, pins the call to that one model and is price-checked on it. The
+playground no longer sends one: it passes a config pinned to the model it
+checked ("Workspace model choice", Playground, below).
 
 ## Deadlines and attempts
 
@@ -471,6 +474,110 @@ The way back: delete the `ai_model_routing` row by hand (the generic route
 refuses it) or empty the chain's usable models; the legacy row then answers,
 as before 307, with the model the last routing save mirrored into it (not
 necessarily the one it held before PR 2) and while it still holds its key.
+
+## Workspace model choice (PR 3, migration 308, plan key `ai_model_choice`)
+
+The owner's request (2026-12-16): workspaces may choose their model through
+their plan, when the Super Admin allows it on the plan; on now for «تجاری +
+هوش مصنوعی» (`business-ai`) on both brands.
+
+### Who and what
+
+- **The plan**: `ai_model_choice` (`server/services/billing/capabilityRegistry.ts`),
+  off by default, set per plan only (Super Admin → Plans). No migration names
+  it. One rule, `shared/aiModelChoice.ts`.
+- **The models on offer**: those the Super Admin enabled (`selectable`) and
+  offered to workspaces (**Workspaces may choose**, `workspace_selectable`),
+  not retired, with an open price (input and output) and on an enabled
+  provider whose key decrypts. "No price, no route" holds here too.
+- **Who changes it**: the workspace's owner and admins (403
+  `owner_or_admin_required` otherwise); every member sees the card. Without
+  the key: a locked card (the plan line and an upgrade link), no model names.
+
+### Data (migration 308)
+
+`public.workspace_ai_model_choice`: one row per workspace (`workspace_id` PK,
+FK to `workspaces` ON DELETE CASCADE; `provider`, `model_key`, `chosen_by`,
+`chosen_at`). Server-only (RLS on, `service_role` only), no definer function,
+writes no data. No foreign key to `ai_models` on purpose: the resolver checks
+the catalog on every read. Super Admin's data-only purge keeps it like every
+workspace setting (`admin_reset_settings_tables()` re-created: 307's list plus
+this table); the full purge removes it.
+
+### Routes
+
+`server/routes/ai-agent/modelChoice.ts`, both behind
+`requireModule('ai_assistant')`:
+
+- `GET /api/ai-agent/model-choice?workspaceId=`: `{access: locked|view|edit,
+  currency, options[], choice, monthlyCreditIrr, estimateAssumed, available}`.
+  `options` are the offered models, cheapest first, each with
+  `costPerConversation` (the account's currency: IRR in Iran, shown as Toman;
+  USD/TRY elsewhere through `billing_ai_wallet_rate`, never Rial) and
+  `conversationsWithCredit` (the plan's monthly AI credit,
+  `billing_plan_ai_allowance`, divided by the cost). The cost is
+  `shared/ai/conversationCost.ts` over the open card, FX, the sell multiplier
+  and the conversation profile (`server/services/ai/customerPrice.ts`, shared
+  with the Super Admin's list). `choice.inUse` is false when the saved model
+  is no longer on offer. Locked: `options: []`, `choice: null`.
+- `PUT /api/ai-agent/model-choice` `{workspaceId, choice: {provider, model} |
+  null}` (null: "Platform default"): 403 `owner_or_admin_required`, 403
+  `plan_upgrade_required`, 400 `model_not_available` (not on offer), 409
+  `migration_required` (before 308). Audited (`ai.model_choice.update`),
+  publishes cache scope `ai`.
+
+### Resolution
+
+`resolveWorkspaceChoice` (`server/services/ai/routing.ts`) after BYOK and
+before the platform chain: the saved row (a 15 s per-workspace cache,
+`server/services/ai/workspaceModelChoice.ts`, dropped by `ai` and `all` on
+every node), then the plan key (`checkEntitlementFromDB`, 60 s, dropped by
+`entitlements`), then the catalog snapshot. A workspace that never chose costs
+one cached primary-key read and no plan read. The head is the choice, then the
+platform chain without that model, with the Super Admin's budget. The choice is
+skipped (the platform chain answers as for everyone) when the plan does not
+have the key, the model is not on offer, it is dead or cooling, or it cannot
+serve the call (a JSON call on a model without JSON). A saved choice is never
+deleted for any of these: it applies again when the plan or the model comes
+back. A BYOK workspace keeps its own key alone. The choice and model names
+never reach visitors: the widget snapshot still carries only `providerReady`.
+
+### Playground
+
+`modelOverride` (+ optional `modelProvider`) is accepted only for the
+workspace's effective head model (whatever the plan) or, with the key, a model
+on offer (`server/services/ai/playgroundModel.ts`); anything else is 400
+`model_not_available`. The call runs pinned to that model on its own provider's
+key (one attempt, no failover). The page lists "Automatic" plus the models from
+the GET above; the hard-coded model list is gone.
+
+### Settings → Providers
+
+The workspace AI card is gone (it wrote `workspace_provider_settings`, which
+the resolver never read). `GET /api/workspace-integrations/:ws/providers` and
+the PUT's answer carry `secretSet` (the names of the stored secrets), never
+`secrets`; the PUT keeps a stored secret sent blank or left out (`null`
+removes it), so the webhook card sends only a new signing key. Nothing on the
+server reads the AI row's or the webhook row's secrets.
+
+### Rollout
+
+0. WebYar: migration 308 applied by hand before the merge (CLAUDE.md ledger);
+   RESPOK: its migrator on push. Before 308 the card reads, the resolver keeps
+   the platform chain and the PUT answers 409.
+1. After the deploy, on each brand: Super Admin → Providers → AI → Models and
+   prices: turn on **Workspaces may choose** for the models to offer (enabled
+   and priced).
+2. Super Admin → Plans → «تجاری + هوش مصنوعی» (`business-ai`, check first:
+   `select slug, name, localized->'fa'->>'name' from billing_plans where
+   pricing_group='human_ai'`): turn on **Choose the AI model**. Record the date
+   and actor in CLAUDE.md and the knowledge base.
+3. Check from a `business-ai` workspace: the card lists the offered models with
+   their prices; pick one; the playground answers with it; a workspace on
+   another plan sees the locked card.
+
+The way back: turn the key off on the plan (every saved choice is then
+ignored, nothing is deleted), or turn off **Workspaces may choose** on a model.
 
 ### Prices follow the model (PR 4, no migration)
 

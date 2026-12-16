@@ -16,6 +16,7 @@ import { IdentitySection } from './persona/IdentitySection';
 import { StyleSection } from './persona/StyleSection';
 import { BehaviorSection } from './persona/BehaviorSection';
 import { AdvancedSettings } from './persona/AdvancedSettings';
+import { ModelChoiceSection } from './persona/ModelChoiceSection';
 import { PersonaPreview } from './persona/PersonaPreview';
 import { SaveBar } from './persona/SaveBar';
 
@@ -27,7 +28,8 @@ const FALLBACK_LOCALES = ['fa', 'en', 'tr'];
  * clear settings first (identity, personality and style, behavior), the
  * specialist ones in closed Advanced groups below, a preview beside them,
  * and one Save for all of it (persona/personaForm.ts says what a save
- * sends). The picture, the answer rules and Remove of the saved custom
+ * sends). The AI model card (plan key ai_model_choice) saves on its own,
+ * at once. The picture, the answer rules and Remove of the saved custom
  * instruction apply at once and say so.
  */
 export default function BehaviorPage() {
@@ -174,6 +176,7 @@ function PersonaEditor({
             primary={primary}
             multiLanguage={multiLanguage}
           />
+          <ModelChoiceSection workspaceId={workspace.id} />
           <AdvancedSettings
             form={form}
             primary={primary}

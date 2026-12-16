@@ -137,8 +137,11 @@ describe('workspace provider settings still cover everything except email', () =
     const page = read('src/pages/app/settings/ProvidersPage.tsx');
     expect(page).not.toContain('EmailProviderCard');
     expect(stripTs(page)).not.toMatch(/provider_type:\s*'email'/);
-    // and still offers the ones a workspace does own
-    expect(page).toContain('AIProviderCard');
+    // and still offers the one a workspace does own. The AI card went too
+    // (2026-12-16, docs/operations/AI_MODELS.md "Workspace model choice"):
+    // it wrote a row the AI resolver never read; the model is chosen on the
+    // AI section's Behavior page when the plan allows it.
+    expect(page).not.toContain('AIProviderCard');
     expect(page).toContain('WebhookCard');
   });
 });

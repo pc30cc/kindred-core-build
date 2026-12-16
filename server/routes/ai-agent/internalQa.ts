@@ -13,6 +13,9 @@ import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js';
 import { requireModule } from '../../middleware/featureGating.js';
+import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
+import { workspacePlanAllowsChoice } from '../../services/ai/workspaceModelChoice.js';
+import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
 import { retrieveHybridSources } from '../../services/ai-agent/retrievalHybrid.js';
@@ -108,7 +111,11 @@ const playgroundSchema = z.object({
   question: z.string().min(1).max(2000),
   locale: z.string().max(10).optional(),
   guidanceOverride: z.enum(['conservative','balanced','creative']).optional(),
-  modelOverride: z.string().max(100).optional(),
+  // A model to test the reply with: the workspace's effective head model, or
+  // (plan key ai_model_choice) a model on offer to workspaces. Checked
+  // against the catalog below (services/ai/playgroundModel.ts).
+  modelOverride: z.string().max(128).optional(),
+  modelProvider: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/).optional(),
 });
 
 // Phase 1 entitlement enforcement: playground is by definition an
@@ -121,9 +128,19 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
   if (!parsed.success) {
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
-  const { workspaceId, question, locale, guidanceOverride, modelOverride } = parsed.data;
+  const { workspaceId, question, locale, guidanceOverride, modelOverride, modelProvider } = parsed.data;
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
+
+  let modelConfig: AIConfig | undefined;
+  if (modelOverride) {
+    try {
+      modelConfig = (await resolvePlaygroundModel(config, workspaceId, { model: modelOverride, provider: modelProvider })) ?? undefined;
+    } catch (err) {
+      return res.status(500).json({ error: 'playground_failed', details: errorMessage(err) });
+    }
+    if (!modelConfig) return res.status(400).json({ error: 'model_not_available' });
+  }
 
   if (!checkPlaygroundRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({
@@ -138,8 +155,18 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
       question,
       locale: locale || 'en',
       guidanceOverride,
-      modelOverride,
+      modelConfig,
     });
+    // Without the plan key a workspace is never told which model answers
+    // (owner decision 5, shared/aiModelChoice.ts): no provider, no model, and
+    // no raw AI error (a failover error names the models it tried). The
+    // Super Admin always sees them.
+    if (!auth.isAdmin && !(await workspacePlanAllowsChoice(config, workspaceId))) {
+      const { provider: _provider, model: _model, ...rest } = result;
+      const debug = { ...(rest.debug ?? {}) };
+      if ('error' in debug) debug.error = 'ai_call_failed';
+      return res.json({ ...rest, debug });
+    }
     return res.json(result);
   } catch (err) {
     return res.status(500).json({ error: 'playground_failed', details: errorMessage(err) });

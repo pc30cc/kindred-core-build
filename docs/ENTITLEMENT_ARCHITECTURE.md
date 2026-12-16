@@ -226,6 +226,31 @@ release as soft-warn entries; the seed mirror to `max_agents` has
 been applied. Audit, semantics, deprecation policy, and the
 future-removal checklist live in `docs/MAX_AGENTS_POLICY.md`.
 
+## 14b. Choose the AI model — `ai_model_choice` (owner, 2026-12-16)
+
+A plan-only feature in group `ai` (`defaultValue: false`,
+`planConfigurable: true`, `workspaceOverridable: false`, `userVisible: true`),
+added to the registry with **no migration**: no plan carries it, so it is off
+everywhere until the Super Admin turns it on in Super Admin → Plans
+(`handlePlanDefinitionChanged` clears the entitlement caches). Named in en, fa
+(«انتخاب مدل هوش مصنوعی») and tr (`src/lib/capability-i18n.ts`) and on the plan
+card (`billing.plans.feat.ai_model_choice`, `PlanFeatures` `FEATURE_KEYS`).
+
+One rule, `shared/aiModelChoice.ts`, for the panel and the server: the
+effective value exactly `true` (unreadable is off; the server reads it with
+`checkEntitlementFromDB`); with it the workspace's owner and admins choose,
+members see; without it the card is locked and names no model. The models on
+offer are the Super Admin's (enabled, "Workspaces may choose", priced, on an
+enabled provider, not retired). A saved choice (`workspace_ai_model_choice`,
+migration 308) is **kept** when the plan loses the key and simply ignored by
+the AI route resolver, like a widget template the plan no longer allows.
+Routes: `GET`/`PUT /api/ai-agent/model-choice` behind
+`requireModule('ai_assistant')`; the PUT answers 403 `plan_upgrade_required`
+without the key. App Review's seed (306) gives the App Review plan every key
+any plan carries, so it gets this one at its next reseed (harmless: web panel
+only). The value is a boolean, so the native apps' decoders are unaffected.
+Runbook: `docs/operations/AI_MODELS.md`, "Workspace model choice".
+
 ## 15. Deferred / preserved backlog
 
 Every intentionally preserved or deferred item in the plans system

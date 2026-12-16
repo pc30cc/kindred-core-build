@@ -459,20 +459,80 @@ async function audit(config: ServerConfig, action: string, actorId: string, newV
   if (error) console.warn(`[ai-pricing] ${action} was saved but not audited:`, error.message);
 }
 
-async function writeProfile(config: ServerConfig, value: StoredConversationProfile): Promise<boolean> {
-  const { error } = await getServiceClient(config).from('app_runtime_config')
-    .upsert({ key: AI_CONVERSATION_PROFILE_KEY, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
-  if (error) console.warn('[ai-pricing] profile not saved:', error.message);
-  return !error;
+/** The stored row for a write: "none" (no row), the row with its version, or a failed read (never mistaken for none). */
+type ProfileRead =
+  | { state: 'none' }
+  | { state: 'row'; value: StoredConversationProfile | null; raw: unknown; updatedAt: string | null }
+  | { state: 'error' };
+
+async function readProfileForWrite(config: ServerConfig): Promise<ProfileRead> {
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('app_runtime_config').select('value, updated_at').eq('key', AI_CONVERSATION_PROFILE_KEY).maybeSingle();
+    if (error) return { state: 'error' };
+    if (!data) return { state: 'none' };
+    const row = data as { value?: unknown; updated_at?: string | null };
+    return { state: 'row', value: readStoredProfile(row.value), raw: row.value, updatedAt: row.updated_at ?? null };
+  } catch {
+    return { state: 'error' };
+  }
+}
+
+const CAS_ATTEMPTS = 3;
+
+/**
+ * A compare-and-set write of the profile row: `next` is computed from the
+ * row as read, and the write applies only if nobody wrote the row since
+ * (the update is conditioned on the updated_at that was read; a missing row
+ * is inserted, and a concurrent insert loses on the key). A changed row is
+ * read again and `next` recomputed, so the measurement and the switch never
+ * overwrite each other. A failed read is refused (500 storage_error), never
+ * read as "no row".
+ */
+async function casWriteProfile(
+  config: ServerConfig,
+  next: (current: StoredConversationProfile | null) => ProfileWriteResult | { write: StoredConversationProfile; before: StoredConversationProfile | null },
+): Promise<ProfileWriteResult & { before?: StoredConversationProfile | null; written?: boolean }> {
+  const sb = getServiceClient(config);
+  for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt += 1) {
+    const read = await readProfileForWrite(config);
+    if (read.state === 'error') return { ok: false, status: 500, error: 'storage_error' };
+    const current = read.state === 'row' ? read.value : null;
+    const decided = next(current);
+    if (!('write' in decided)) return decided;
+    const updatedAt = new Date().toISOString();
+    if (read.state === 'none') {
+      const { error } = await sb.from('app_runtime_config')
+        .insert({ key: AI_CONVERSATION_PROFILE_KEY, value: decided.write, updated_at: updatedAt });
+      if (!error) return { ok: true, profile: decided.write, before: decided.before, written: true };
+      if ((error as { code?: string }).code === '23505') continue; // inserted meanwhile: read again
+      console.warn('[ai-pricing] profile not saved:', error.message);
+      return { ok: false, status: 500, error: 'storage_error' };
+    }
+    let update = sb.from('app_runtime_config')
+      .update({ value: decided.write, updated_at: updatedAt })
+      .eq('key', AI_CONVERSATION_PROFILE_KEY);
+    update = read.updatedAt === null ? update.is('updated_at', null) : update.eq('updated_at', read.updatedAt);
+    const { data, error } = await update.select('key');
+    if (error) {
+      console.warn('[ai-pricing] profile not saved:', error.message);
+      return { ok: false, status: 500, error: 'storage_error' };
+    }
+    if (Array.isArray(data) && data.length > 0) return { ok: true, profile: decided.write, before: decided.before, written: true };
+    // Written by someone else since the read: read again.
+  }
+  return { ok: false, status: 409, error: 'conflict' };
 }
 
 const auditView = (p: StoredConversationProfile | null) => (p ? { ...p } : null);
 
 /**
- * Saves a measurement as the profile (the Super Admin confirmed it). The
- * public-prices switch keeps its state: with it on, the new profile moves
- * the public numbers at once (the confirmation says so). Nothing measured,
- * nothing saved: 422 no_sample.
+ * Saves a measurement as the profile (the Super Admin confirmed it): only
+ * the token fields change; the public-prices switch keeps the state it has
+ * in the row at the moment of the write (compare-and-set), so a concurrent
+ * switch change is never undone and a failed read never turns it off. With
+ * it on, the new profile moves the public numbers at once (the confirmation
+ * says so). Nothing measured, nothing saved: 422 no_sample.
  */
 export async function saveMeasuredProfile(
   config: ServerConfig,
@@ -480,28 +540,32 @@ export async function saveMeasuredProfile(
   actor: { userId: string },
 ): Promise<ProfileWriteResult> {
   if (m.sample_size <= 0 || m.input_tokens + m.output_tokens <= 0) return { ok: false, status: 422, error: 'no_sample' };
-  const before = await readConversationProfile(config);
-  const value: StoredConversationProfile = {
-    input_tokens: m.input_tokens,
-    output_tokens: m.output_tokens,
-    window_days: m.window_days,
-    measured_at: m.to,
-    measured_by: actor.userId,
-    sample_size: m.sample_size,
-    use_for_public_prices: before?.use_for_public_prices === true,
-  };
-  if (!(await writeProfile(config, value))) return { ok: false, status: 500, error: 'storage_error' };
+  const result = await casWriteProfile(config, (before) => ({
+    before,
+    write: {
+      input_tokens: m.input_tokens,
+      output_tokens: m.output_tokens,
+      window_days: m.window_days,
+      measured_at: m.to,
+      measured_by: actor.userId,
+      sample_size: m.sample_size,
+      use_for_public_prices: before?.use_for_public_prices === true,
+    },
+  }));
+  if ('error' in result) return result;
   await audit(config, 'admin.ai_profile.measured', actor.userId,
-    { ...value, cached_input_tokens: m.cached_input_tokens, turns: m.turns, truncated: m.truncated }, auditView(before));
+    { ...result.profile, cached_input_tokens: m.cached_input_tokens, turns: m.turns, truncated: m.truncated }, auditView(result.before ?? null));
   // Every node's public basis (and the website's numbers) follow at once.
   resetConversationPricing();
   publishCacheInvalidation(['ai']);
-  return { ok: true, profile: value };
+  return { ok: true, profile: result.profile };
 }
 
 /**
- * The "Use the measured profile for public prices" switch. Turning it on
- * needs a measured profile (422 profile_required).
+ * The "Use the measured profile for public prices" switch: only the switch
+ * changes, compare-and-set against the row as read (the token fields stay
+ * whatever a concurrent save wrote). Turning it on needs a measured profile
+ * (422 profile_required); a failed read is 500 storage_error.
  */
 export async function setPublicPricesSwitch(
   config: ServerConfig,
@@ -509,17 +573,19 @@ export async function setPublicPricesSwitch(
   actor: { userId: string },
 ): Promise<ProfileWriteResult> {
   if (typeof on !== 'boolean') return { ok: false, status: 400, error: 'invalid_switch' };
-  const before = await readConversationProfile(config);
-  if (!before?.measured_at || before.sample_size <= 0) {
-    if (on) return { ok: false, status: 422, error: 'profile_required' };
-    return before ? { ok: true, profile: before } : { ok: false, status: 422, error: 'profile_required' };
-  }
-  if (before.use_for_public_prices === on) return { ok: true, profile: before };
-  const value: StoredConversationProfile = { ...before, use_for_public_prices: on };
-  if (!(await writeProfile(config, value))) return { ok: false, status: 500, error: 'storage_error' };
-  await audit(config, 'admin.ai_profile.public_prices', actor.userId, { use_for_public_prices: on }, { use_for_public_prices: before.use_for_public_prices });
+  const result = await casWriteProfile(config, (before) => {
+    if (!before?.measured_at || before.sample_size <= 0) {
+      if (on || !before) return { ok: false, status: 422, error: 'profile_required' };
+      return { ok: true, profile: before };
+    }
+    if (before.use_for_public_prices === on) return { ok: true, profile: before };
+    return { before, write: { ...before, use_for_public_prices: on } };
+  });
+  if ('error' in result) return result;
+  if (!result.written) return { ok: true, profile: result.profile };
+  await audit(config, 'admin.ai_profile.public_prices', actor.userId, { use_for_public_prices: on }, { use_for_public_prices: result.before?.use_for_public_prices === true });
   // Every node's public basis (and the website's numbers) follow at once.
   resetConversationPricing();
   publishCacheInvalidation(['ai']);
-  return { ok: true, profile: value };
+  return { ok: true, profile: result.profile };
 }

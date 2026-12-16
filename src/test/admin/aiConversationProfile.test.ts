@@ -29,6 +29,10 @@ const state = vi.hoisted(() => ({
   admin: true as boolean,
   published: [] as string[][],
   reads: [] as Array<{ table: string; gte?: unknown; lt?: unknown }>,
+  /** app_runtime_config reads fail (a lost connection, a timeout). */
+  configReadError: false,
+  /** Runs once, right after the next profile read: a concurrent writer. */
+  afterProfileRead: null as null | (() => void),
 }));
 const ADMIN = '00000000-0000-4000-8000-0000000000aa';
 const NOW = Date.now();
@@ -41,13 +45,19 @@ function fakeClient() {
       const filters: Array<(r: Row) => boolean> = [];
       const read: { table: string; gte?: unknown; lt?: unknown } = { table };
       let range: [number, number] | null = null;
+      let mode: 'select' | 'update' = 'select';
+      let patch: Row = {};
       const run = () => {
         state.reads.push(read);
+        if (mode === 'update') {
+          const hit = rows().filter((r) => filters.every((f) => f(r)));
+          for (const r of hit) Object.assign(r, structuredClone(patch));
+          return { data: structuredClone(hit), error: null };
+        }
         const hit = rows().filter((r) => filters.every((f) => f(r)));
         return { data: structuredClone(range ? hit.slice(range[0], range[1] + 1) : hit), error: null };
       };
       const b: Record<string, unknown> = {
-        select: () => b,
         eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return b; },
         is: (col: string, val: unknown) => { filters.push((r) => (r[col] ?? null) === val); return b; },
         in: (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return b; },
@@ -57,11 +67,25 @@ function fakeClient() {
         limit: () => b,
         range: (a: number, z: number) => { range = [a, z]; return b; },
         maybeSingle: async () => {
+          if (table === 'app_runtime_config' && state.configReadError) return { data: null, error: { message: 'connection reset' } };
           const out = run();
-          return { data: out.data[0] ?? null, error: null };
+          const row = out.data[0] ?? null;
+          if (table === 'app_runtime_config' && state.afterProfileRead) {
+            const hook = state.afterProfileRead;
+            state.afterProfileRead = null;
+            hook();
+          }
+          return { data: row, error: null };
         },
+        update: (p: Row) => { mode = 'update'; patch = p; return b; },
+        select: () => b,
         insert: (payload: Row | Row[]) => {
-          for (const r of Array.isArray(payload) ? payload : [payload]) rows().push(structuredClone(r));
+          for (const r of Array.isArray(payload) ? payload : [payload]) {
+            if (table === 'app_runtime_config' && rows().some((x) => x.key === r.key)) {
+              return { then: (resolve: (v: unknown) => unknown) => resolve({ data: null, error: { code: '23505', message: 'duplicate key' } }) };
+            }
+            rows().push(structuredClone(r));
+          }
           return { then: (resolve: (v: unknown) => unknown) => resolve({ data: null, error: null }) };
         },
         upsert: (payload: Row) => {
@@ -149,6 +173,8 @@ const stored = () => (state.tables.app_runtime_config ?? []).find((r) => r.key =
 
 beforeEach(() => {
   state.tables = { app_runtime_config: [], audit_logs: [], ai_runs: [], ai_usage_events: [] };
+  state.configReadError = false;
+  state.afterProfileRead = null;
   state.admin = true;
   state.published.length = 0;
   state.reads.length = 0;
@@ -282,5 +308,57 @@ describe('the generic runtime-config route', () => {
     });
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(stored()).toBeUndefined();
+  });
+});
+
+describe('profile writes never lose the switch (review round 2)', () => {
+  const stored0 = () => ({
+    key: 'ai_conversation_profile', updated_at: '2026-12-16T10:00:00.000Z',
+    value: { input_tokens: 4000, output_tokens: 500, window_days: 30, measured_at: at(40), measured_by: ADMIN, sample_size: 9, use_for_public_prices: true },
+  });
+
+  it('a failed read during "Save this profile" is 500 storage_error: nothing written, the switch stays on', async () => {
+    state.tables.app_runtime_config.push(stored0());
+    state.configReadError = true;
+    const res = await call('POST', '/api/admin/ai/profile/measure', { confirm: true });
+    expect(res.status).toBe(500);
+    expect(res.json.error).toBe('storage_error');
+    state.configReadError = false;
+    expect(stored()).toMatchObject({ input_tokens: 4000, use_for_public_prices: true });
+    expect(audits('admin.ai_profile.measured')).toHaveLength(0);
+  });
+
+  it('a failed read during the switch is 500 storage_error', async () => {
+    state.tables.app_runtime_config.push(stored0());
+    state.configReadError = true;
+    const res = await call('PUT', '/api/admin/ai/profile/public-prices', { enabled: false });
+    expect(res.status).toBe(500);
+    state.configReadError = false;
+    expect(stored()?.use_for_public_prices).toBe(true);
+  });
+
+  it('a switch change between the save\'s read and write is kept (compare-and-set, read again)', async () => {
+    state.tables.app_runtime_config.push(stored0());
+    // Right after the save reads the row, someone turns the switch off.
+    state.afterProfileRead = () => {
+      const row = state.tables.app_runtime_config[0];
+      row.value = { ...(row.value as Row), use_for_public_prices: false };
+      row.updated_at = '2026-12-16T10:00:05.000Z';
+    };
+    const res = await call('POST', '/api/admin/ai/profile/measure', { confirm: true });
+    expect(res.status).toBe(200);
+    expect(stored()).toMatchObject({ input_tokens: 6500, output_tokens: 600, use_for_public_prices: false });
+  });
+
+  it('a save between the switch\'s read and write is kept: the switch writes only the switch', async () => {
+    state.tables.app_runtime_config.push(stored0());
+    state.afterProfileRead = () => {
+      const row = state.tables.app_runtime_config[0];
+      row.value = { ...(row.value as Row), input_tokens: 7777, sample_size: 50 };
+      row.updated_at = '2026-12-16T10:00:07.000Z';
+    };
+    const res = await call('PUT', '/api/admin/ai/profile/public-prices', { enabled: false });
+    expect(res.status).toBe(200);
+    expect(stored()).toMatchObject({ input_tokens: 7777, sample_size: 50, use_for_public_prices: false });
   });
 });

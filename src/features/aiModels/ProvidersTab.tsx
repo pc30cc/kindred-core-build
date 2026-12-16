@@ -50,7 +50,7 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
       await refresh();
       toast({ title: t('adminAiModels.providers.saved'), description: provider.label });
     },
-    onError: (err) => toast({ title: errorText(t, err), variant: 'destructive' }),
+    onError: (err) => toast({ title: errorText(t, err, 'providers'), variant: 'destructive' }),
   });
 
   const remove = useMutation({

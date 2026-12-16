@@ -30,7 +30,7 @@ import { getServiceClient } from '../../supabase.js';
 import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { insertAuditLogRows } from '../auditLog.js';
-import { resolveFx, resolveSellPolicy } from '../ai-billing/rates.js';
+import { fxAndMultiplier } from './customerPrice.js';
 import { readLegacyDefaultProvider } from './providerStore.js';
 import {
   entryProblem,
@@ -66,25 +66,18 @@ export interface SellInputs {
 }
 
 /**
- * FX and the sell multiplier, as the meter prices with; null parts when
- * missing or unreadable. Without a workspace: the GLOBAL policy (the
- * website, the Super Admin's list). With one: its own WORKSPACE policy, else
- * the GLOBAL one (resolveSellPolicy, the lookup a billing Run freezes), so a
- * workspace's figures match what it is charged.
+ * FX and the sell multiplier, as the meter prices with: PR 3's one lookup
+ * (customerPrice.ts fxAndMultiplier: without a workspace the GLOBAL policy,
+ * the website's and the Super Admin's; with one, its WORKSPACE policy else
+ * GLOBAL, resolveSellPolicy, so a workspace's figures match what it is
+ * charged). Never throws: a failed read leaves both null (the fallback basis).
  */
 export async function readSellInputs(config: ServerConfig, workspaceId?: string | null): Promise<SellInputs> {
-  const [fx, policy] = await Promise.all([
-    resolveFx(config, 'USD', 'IRR').catch(() => null),
-    workspaceId
-      ? resolveSellPolicy(config, workspaceId).then((p) => p?.multiplier, () => null)
-      : Promise.resolve(getServiceClient(config)
-        .from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle())
-        .then(({ data }) => (data as { multiplier?: unknown } | null)?.multiplier, () => null),
-  ]);
-  return {
-    fxUsdToIrr: fx?.rate ?? null,
-    multiplier: policy === null || policy === undefined ? null : String(policy),
-  };
+  try {
+    return await fxAndMultiplier(config, workspaceId);
+  } catch {
+    return { fxUsdToIrr: null, multiplier: null };
+  }
 }
 
 /** The stored profile (measured or not), or null when none is stored or it cannot be read. */

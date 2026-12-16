@@ -35,7 +35,10 @@ export interface ModelChoiceView {
   access: AiModelChoiceAccess;
   currency: string;
   options: ModelChoiceOption[];
-  choice: { provider: string; model: string; displayName: string; inUse: boolean } | null;
+  /** `inUse` false: kept but no longer offered; null: unknown (the catalog could not be read). */
+  choice: { provider: string; model: string; displayName: string; inUse: boolean | null } | null;
+  /** False while the catalog cannot be read: the card shows a neutral line and saves nothing. */
+  catalogOk?: boolean;
   monthlyCreditIrr: number | null;
   estimateAssumed: boolean;
   available: boolean;

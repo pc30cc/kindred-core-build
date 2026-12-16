@@ -232,7 +232,7 @@ export const aiModelsApi = {
   setPublicPrices: (enabled: boolean) => call<{ success: true }>('/profile/public-prices', json('PUT', { enabled })),
   importLegacy: () => call<{
     success: true; provider: string; model: string | null; chained: boolean; reason?: string;
-    fallbacks?: string[]; skipped?: Array<{ model: string; reason: string }>;
+    fallbacks?: string[]; skipped?: Array<{ model: string; reason: string }>; field?: string;
   }>('/import-legacy', json('POST', {})),
   removeLegacyKey: () => call<{ success: true; provider: string }>('/legacy/remove-key', json('POST', {})),
 };

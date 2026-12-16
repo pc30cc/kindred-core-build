@@ -30,7 +30,7 @@ import { ProvidersTab } from './ProvidersTab';
 import { ModelsTab } from './ModelsTab';
 import { RoutingTab } from './RoutingTab';
 import { HealthTab } from './HealthTab';
-import { errorText, overviewBanners, useRefreshOverview } from './logic';
+import { errorText, overviewBanners, tOr, useRefreshOverview } from './logic';
 import { TLatin } from './shared';
 
 function Banner({ tone, children, action }: { tone: 'warn' | 'info'; children: React.ReactNode; action?: React.ReactNode }) {
@@ -54,13 +54,36 @@ export default function AdminAiModelsPanel() {
     mutationFn: aiModelsApi.importLegacy,
     onSuccess: async (r) => {
       await refresh();
-      const reason = r.reason ? errorText(t, new AiModelsApiError(r.reason, 422), 'models') : '';
+      // A field-less price_required / model_retired is about the moved model
+      // itself (it never reached the chain); anything else is a save-time
+      // reason, in the routing section's words (never a raw code).
+      const aboutHead = !!r.reason && !r.field && (r.reason === 'price_required' || r.reason === 'model_retired');
+      const reason = !r.reason ? ''
+        : aboutHead ? t(r.reason === 'price_required'
+          ? 'adminAiModels.legacy.headReasons.price_required'
+          : 'adminAiModels.legacy.headReasons.model_retired')
+          : errorText(t, new AiModelsApiError(r.reason, 422, r.field), 'routing');
       toast({
         title: t('adminAiModels.banners.legacyImported', {
           detail: r.chained ? t('adminAiModels.banners.legacyChained') : t('adminAiModels.banners.legacyNotChained', { reason }),
         }),
         ...(r.skipped?.length ? {
-          description: <TLatin text={(v) => t('adminAiModels.legacy.skipped', v)} values={{ models: r.skipped.map((x) => x.model).join(', ') }} />,
+          description: (
+            <span className="block" data-testid="legacy-skipped">
+              {t('adminAiModels.legacy.skipped')}
+              {r.skipped.map((x) => (
+                <span key={x.model} className="block">
+                  <TLatin
+                    text={(v) => t('adminAiModels.legacy.skippedItem', {
+                      ...v,
+                      reason: tOr(t, `adminAiModels.legacy.reasons.${x.reason}`, errorText(t, new AiModelsApiError(x.reason, 422), 'routing')),
+                    })}
+                    values={{ model: x.model }}
+                  />
+                </span>
+              ))}
+            </span>
+          ),
         } : {}),
       });
     },

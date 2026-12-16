@@ -406,6 +406,105 @@ describe('refusals and an incomplete price', () => {
   });
 });
 
+describe('moving the earlier key: each skipped fallback says why', () => {
+  for (const locale of ['en', 'fa', 'tr'] as const) {
+    it(`${locale}: the toast names the real reason of every skip, with the model ids Latin`, async () => {
+      const { toast } = await import('@/hooks/use-toast');
+      vi.mocked(toast).mockClear();
+      current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: false } };
+      const skipped = [
+        { model: 'gpt-5-nano', reason: 'model_retired' },
+        { model: 'gpt-5.5', reason: 'price_required' },
+        { model: 'gpt-5.4', reason: 'chain_too_long' },
+      ];
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+        JSON.stringify(url.endsWith('/overview') ? current : { success: true, provider: 'openai', model: 'gpt-5.4-nano', chained: true, fallbacks: [], skipped }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )));
+      const words = { en, fa, tr }[locale].adminAiModels;
+      renderPanel(locale);
+      fireEvent.click(await screen.findByRole('button', { name: words.banners.legacyImport }));
+      await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalled());
+      const { description } = vi.mocked(toast).mock.calls[0][0] as { description: React.ReactElement };
+      const { container } = render(<I18nProvider initialLocale={locale} initialTranslations={{ en, fa, tr }[locale]}>{description}</I18nProvider>);
+      const text = container.textContent ?? '';
+      expect(text).toContain(words.legacy.skipped);
+      for (const s of skipped) {
+        expect(text).toContain(`${s.model}: ${(words.legacy.reasons as Record<string, string>)[s.reason]}`);
+      }
+      // One blanket "(no price)" is gone: a retired model is not called unpriced.
+      expect(text.match(new RegExp(words.legacy.reasons.price_required, 'g'))?.length).toBe(1);
+    });
+  }
+
+  it('a save that moves the endpoint without the key asks for the key, not "a required field is empty"', () => {
+    const t = ((key: string) => {
+      let v: unknown = en;
+      for (const p of key.split('.')) v = (v as Record<string, unknown>)?.[p];
+      return typeof v === 'string' ? v : key;
+    }) as never;
+    expect(errorText(t, new AiModelsApiError('missing_field', 400, 'apiKey'), 'providers')).toBe(en.adminAiModels.providers.errors.missing_field_apiKey);
+    expect(errorText(t, new AiModelsApiError('missing_field', 400, 'baseUrl'), 'providers')).toBe(en.adminAiModels.providers.errors.missing_field_baseUrl);
+    expect(fa.adminAiModels.providers.errors.missing_field_apiKey).toBeTruthy();
+    expect(tr.adminAiModels.providers.errors.missing_field_apiKey).toBeTruthy();
+  });
+});
+
+describe('toast sentences', () => {
+  it('Persian: the provider refusals, the skip reasons and the routing refusals have no English word outside a placeholder', () => {
+    const ALLOWED = /\b(API|JSON|USD|https)\b/g;
+    const strings = [
+      ...Object.values(fa.adminAiModels.providers.errors),
+      ...Object.values(fa.adminAiModels.legacy.reasons),
+      ...Object.values(fa.adminAiModels.legacy.headReasons),
+      ...Object.values(fa.adminAiModels.routing.errors),
+      fa.adminAiModels.errors.model_missing,
+    ] as string[];
+    for (const text of strings) expect(text.replace(/\{\{\w+\}\}/g, '').replace(ALLOWED, ''), text).not.toMatch(/[A-Za-z]{2,}/);
+  });
+
+  it('a move refused by the stored chain says why in the routing words, never a raw code', async () => {
+    const { toast } = await import('@/hooks/use-toast');
+    vi.mocked(toast).mockClear();
+    current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: false } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+      JSON.stringify(url.endsWith('/overview') ? current
+        : { success: true, provider: 'openai', model: 'gpt-5.4-nano', chained: false, reason: 'provider_not_enabled', field: 'chain.2', fallbacks: [], skipped: [] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    renderPanel('en');
+    fireEvent.click(await screen.findByRole('button', { name: en.adminAiModels.banners.legacyImport }));
+    await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalled());
+    const { title } = vi.mocked(toast).mock.calls[0][0] as { title: string };
+    expect(title).toContain(en.adminAiModels.routing.errors.provider_not_enabled);
+    expect(title).not.toContain('provider_not_enabled');
+  });
+});
+
+describe('a move refused because of the moved model itself', () => {
+  for (const reason of ['price_required', 'model_retired'] as const) {
+    for (const locale of ['en', 'fa'] as const) {
+      it(`${locale}: ${reason} with no field speaks of this model, not of "a model in the chain"`, async () => {
+        const { toast } = await import('@/hooks/use-toast');
+        vi.mocked(toast).mockClear();
+        current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: false } };
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+          JSON.stringify(url.endsWith('/overview') ? current
+            : { success: true, provider: 'openai', model: 'gpt-5.4-nano', chained: false, reason, fallbacks: [], skipped: [] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )));
+        const words = { en, fa }[locale].adminAiModels;
+        renderPanel(locale);
+        fireEvent.click(await screen.findByRole('button', { name: words.banners.legacyImport }));
+        await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalled());
+        const { title } = vi.mocked(toast).mock.calls[0][0] as { title: string };
+        expect(title).toContain(words.legacy.headReasons[reason]);
+        expect(title).not.toContain(words.routing.errors[reason]);
+      });
+    }
+  }
+});
+
 describe('model ids stay Latin in Persian sentences (review, PR 4)', () => {
   it('the public basis line keeps "gpt-6-luna" with Latin digits under the Persian-digit pass', async () => {
     const { installPersianDigits } = await import('@/lib/persian-digits');

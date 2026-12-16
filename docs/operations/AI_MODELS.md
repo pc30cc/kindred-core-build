@@ -159,10 +159,17 @@ code sends only a message, so message heuristics are the last resort.
 `server/services/ai/health.ts`, in process; keys are `(provider, model)` and
 `(provider, '*')`. Since 307 each **state change** is also written to
 `ai_model_health` (`server/services/ai/healthPersistence.ts` →
-`catalog.ts persistHealthTransition`: unless the row already says the same
-(same state, a mark that does not end later), so a mark renewed after it ran
-out moves its `cooldown_until` and a recovery is always written; only a
-successful write is remembered; the error redacted) and published as cache scope
+`catalog.ts persistHealthTransition`: unless it repeats exactly what this
+process last wrote (same state, same end). A recovery (`ok`), a model turning
+dead and a mark renewed after it ran out are written at once, never
+deferred, so the final recovery is never lost, not even to the restart every
+merge brings. Any other mark (cooling, quota, a rejected key) within 30 s of
+the entity's last write is written once at the gap's end with the latest
+mark, conditionally: never over a row another process wrote since (it
+compares `updated_at`). The backend writes pending ones on shutdown; a lost
+one fails open. A model flipping cooling ⇄ ok on every request therefore
+costs a couple of writes and 'ai' reloads, not one per request. Only a successful
+write is remembered; the error redacted) and published as cache scope
 `ai`, so every other node's snapshot reloads and skips a dead model at once.
 Super Admin → Providers → AI → Health → **Clear** sets the row back to `ok`
 and publishes `ai_health_clear:<provider>|<model>`, which drops the mark from
@@ -510,18 +517,26 @@ this table); the full purge removes it.
 `requireModule('ai_assistant')`:
 
 - `GET /api/ai-agent/model-choice?workspaceId=`: `{access: locked|view|edit,
-  currency, options[], choice, monthlyCreditIrr, estimateAssumed, available}`.
+  currency, options[], choice, catalogOk, monthlyCreditIrr, estimateAssumed,
+  available}`.
   `options` are the offered models, cheapest first, each with
   `costPerConversation` (the account's currency: IRR in Iran, shown as Toman;
   USD/TRY elsewhere through `billing_ai_wallet_rate`, never Rial) and
   `conversationsWithCredit` (the plan's monthly AI credit,
   `billing_plan_ai_allowance`, divided by the cost). The cost is
-  `shared/ai/conversationCost.ts` over the open card, FX, the sell multiplier
-  and the conversation profile (`server/services/ai/customerPrice.ts`, shared
-  with the Super Admin's list). `choice.inUse` is false when the saved model
-  is no longer on offer. Locked: `options: []`, `choice: null`.
+  `shared/ai/conversationCost.ts` over the open card, FX, the conversation
+  profile and the sell multiplier the workspace's billing charges (its
+  WORKSPACE policy, else GLOBAL: `priceContextFor(config, currency, edition,
+  workspaceId)` in `server/services/ai/customerPrice.ts`; the Super Admin's
+  edition-wide list omits `workspaceId` and keeps GLOBAL). `choice.inUse` is
+  false when the saved model is no longer on offer, null while the catalog
+  cannot be read (`catalogOk: false`). Locked: `options: []`, `choice: null`.
 - `PUT /api/ai-agent/model-choice` `{workspaceId, choice: {provider, model} |
-  null}` (null: "Platform default"): 403 `owner_or_admin_required`, 403
+  null}` (null: "Platform default"; a model id up to the catalog's 160
+  characters, `isValidModelId`): 503 `catalog_unavailable` while the catalog
+  cannot be read (a choice, or clearing a stored one; the GET then answers
+  `catalogOk: false` and `inUse: null`, and the card saves nothing), 403
+  `owner_or_admin_required`, 403
   `plan_upgrade_required`, 400 `model_not_available` (not on offer), 409
   `migration_required` (before 308). Audited (`ai.model_choice.update`),
   publishes cache scope `ai`.
@@ -534,7 +549,11 @@ before the platform chain: the saved row (a 15 s per-workspace cache,
 every node), then the plan key (`checkEntitlementFromDB`, 60 s, dropped by
 `entitlements`), then the catalog snapshot. A workspace that never chose costs
 one cached primary-key read and no plan read. The head is the choice, then the
-platform chain without that model, with the Super Admin's budget. The choice is
+platform chain without that model, with the Super Admin's budget. While no
+platform chain is usable (none saved yet), the legacy default and its
+fallbacks follow the choice instead, as they answer every other workspace;
+their health follows the legacy rule (`route.entrySources`, `healthIsShared`),
+not the choice's. The choice is
 skipped (the platform chain answers as for everyone) when the plan does not
 have the key, the model is not on offer, it is dead or cooling, or it cannot
 serve the call (a JSON call on a model without JSON). A saved choice is never

@@ -73,6 +73,10 @@ describe('migration 308 — workspace_ai_model_choice', () => {
       .rejects.toThrow(/workspace_ai_model_choice_workspace_fkey/);
     await expect(db.query(`UPDATE public.workspace_ai_model_choice SET provider = 'Open AI'`)).rejects.toThrow(/workspace_ai_model_choice_provider_check/);
     await expect(db.query(`UPDATE public.workspace_ai_model_choice SET model_key = ''`)).rejects.toThrow(/workspace_ai_model_choice_model_check/);
+    // The catalog's own limit (shared/ai/modelCatalog.ts MODEL_ID_RE): 160.
+    await db.query(`UPDATE public.workspace_ai_model_choice SET model_key = repeat('m', 160)`);
+    await expect(db.query(`UPDATE public.workspace_ai_model_choice SET model_key = repeat('m', 161)`)).rejects.toThrow(/workspace_ai_model_choice_model_check/);
+    await db.query(`UPDATE public.workspace_ai_model_choice SET model_key = 'gpt-6-luna'`);
   });
 
   it('is server-only', async () => {

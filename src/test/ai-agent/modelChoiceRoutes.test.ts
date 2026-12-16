@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
   credit: 1_300_000,
   published: [] as string[][],
   playgroundInput: null as Row | null,
+  failModels: false,
 }));
 
 function fakeClient() {
@@ -42,8 +43,11 @@ function fakeClient() {
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = [];
       const missing = state.missing308 && table === 'workspace_ai_model_choice';
+      const broken = state.failModels && table === 'ai_models';
       const rows = () => (state.tables[table] ??= []);
-      const run = () => missing
+      const run = () => broken
+        ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        : missing
         ? { data: null, error: { code: '42P01', message: `relation "public.${table}" does not exist` } }
         : { data: structuredClone(rows().filter((r) => filters.every((f) => f(r)))), error: null };
       const b: Record<string, unknown> = {
@@ -132,6 +136,7 @@ const { modelChoiceRouter } = await import('../../../server/routes/ai-agent/mode
 const { internalQaRouter } = await import('../../../server/routes/ai-agent/internalQa');
 const { resetCatalogSnapshot } = await import('../../../server/services/ai/catalog');
 const { resetWorkspaceChoiceCache } = await import('../../../server/services/ai/workspaceModelChoice');
+const { resetRateCache } = await import('../../../server/services/ai-billing/rates');
 
 const app = express();
 app.use(express.json());
@@ -169,6 +174,8 @@ beforeEach(() => {
   state.credit = 1_300_000;
   state.published = [];
   state.playgroundInput = null;
+  state.failModels = false;
+  resetRateCache();
   state.tables = {
     provider_configs: [],
     ai_platform_providers: [provider('openai', 'sk-openai'), provider('gemini', 'g-key')],
@@ -324,6 +331,59 @@ describe('PUT /model-choice', () => {
     const res = await get();
     expect(res.body.choice).toEqual({ provider: 'gemini', model: 'gemini-pro', displayName: 'Gemini Pro', inUse: false });
     expect(res.body.options.map((o: Row) => o.model)).toEqual(['gpt-6-luna']);
+  });
+});
+
+const LONG_ID = `vendor/${'x'.repeat(130)}-instruct`; // 147 characters, valid in the catalog
+
+describe('review round 2', () => {
+  it('a model id up to the catalog\'s 160 characters can be chosen and tested', async () => {
+    expect(LONG_ID.length).toBeGreaterThan(128);
+    state.tables.ai_models.push(model('openai', LONG_ID, { display_name: 'Long' }));
+    state.tables.ai_rate_cards.push(card('openai', LONG_ID, '0.1', '0.5'));
+    const res = await put({ provider: 'openai', model: LONG_ID });
+    expect(res.status).toBe(200);
+    expect(res.body.choice).toMatchObject({ model: LONG_ID, inUse: true });
+    const play = await request(app).post('/api/ai-agent/playground/test')
+      .send({ workspaceId: WS, question: 'hi', modelOverride: LONG_ID, modelProvider: 'openai' });
+    expect(play.status).toBe(200);
+    expect(state.playgroundInput?.modelConfig).toMatchObject({ model: LONG_ID });
+    // Past 160, or not a catalog id: refused as before.
+    expect((await put({ provider: 'openai', model: 'x'.repeat(161) })).status).toBe(400);
+    expect((await put({ provider: 'openai', model: 'a//b' })).status).toBe(400);
+  });
+
+  it('prices with the workspace\'s own sell multiplier, as its billing charges (GLOBAL otherwise)', async () => {
+    state.tables.ai_sell_policies.push({ id: 'ws-policy', scope: 'WORKSPACE', workspace_id: WS, effective_to: null, multiplier: '2', overage_policy: 'BLOCK' });
+    const res = await get();
+    // 0.00065 USD × 1,000,000 × 2 = 1300 IRR; 1,300,000 / 1300 = 1000.
+    expect(res.body.options[0]).toMatchObject({ model: 'gpt-6-luna', costPerConversation: 1300, conversationsWithCredit: 1000 });
+  });
+
+  it('while the catalog cannot be read: the choice is unknown (not stale), and nothing is saved or cleared', async () => {
+    state.tables.workspace_ai_model_choice = [{ workspace_id: WS, provider: 'gemini', model_key: 'gemini-pro', chosen_by: 'u', chosen_at: 'x' }];
+    state.failModels = true;
+    resetCatalogSnapshot();
+    const view = await get();
+    expect(view.status).toBe(200);
+    expect(view.body.catalogOk).toBe(false);
+    expect(view.body.choice).toMatchObject({ provider: 'gemini', model: 'gemini-pro', inUse: null });
+    expect(view.body.options).toEqual([]);
+    const clear = await put(null);
+    expect(clear.status).toBe(503);
+    expect(clear.body.error).toBe('catalog_unavailable');
+    expect(state.tables.workspace_ai_model_choice).toHaveLength(1);
+    const pick = await put({ provider: 'openai', model: 'gpt-6-luna' });
+    expect(pick.status).toBe(503);
+    expect(state.tables.workspace_ai_model_choice[0].model_key).toBe('gemini-pro');
+  });
+
+  it('with nothing stored, "platform default" still answers while the catalog is down (nothing to delete)', async () => {
+    state.failModels = true;
+    resetCatalogSnapshot();
+    const res = await put(null);
+    expect(res.status).toBe(200);
+    expect(res.body.catalogOk).toBe(false);
   });
 });
 

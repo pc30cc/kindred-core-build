@@ -138,6 +138,7 @@ import { startNotificationEmailTicker } from './services/notificationEmail/ticke
 import { startChatRoutingTicker } from './services/chatRoutingTicker.js';
 import { startConversationIdleCloseTicker } from './services/conversationIdleCloseTicker.js';
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
+import { flushPendingHealthWrites } from './services/ai/catalog.js';
 import { startAiCatalogCheckTicker } from './services/ai/catalogSync.js';
 import { startTeamCallTicker } from './services/teamCallTicker.js';
 import { startAppReviewVisitorsTicker } from './services/appReview/visitorsTicker.js';
@@ -1037,6 +1038,8 @@ const httpServer = app.listen(config.port, () => {
   // provider's model list is read through the AI Runtime, flagging chain
   // models the provider no longer lists. Both are no-ops before 307.
   startAiHealthPersistence(config);
+  // A mark deferred within its 30 s gap is written before the process exits.
+  onProcessShutdown('ai-health-writes', () => flushPendingHealthWrites());
   startAiCatalogCheckTicker(config);
 
   // Colleague calls — a call still ringing 45 s after it was placed is

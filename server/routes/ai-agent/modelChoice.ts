@@ -42,7 +42,7 @@ import {
 } from '../../services/ai/workspaceModelChoice.js';
 import { conversationCostIrr, conversationsFor } from '../../../shared/ai/conversationCost.js';
 import { aiModelChoiceAccess, type AiModelChoiceAccess, type AiModelRef } from '../../../shared/aiModelChoice.js';
-import { suggestedModel } from '../../../shared/ai/modelCatalog.js';
+import { isValidModelId, suggestedModel } from '../../../shared/ai/modelCatalog.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 
 export const modelChoiceRouter: Router = express.Router();
@@ -63,8 +63,13 @@ export interface ModelChoiceView {
   currency: string;
   /** Empty when locked. */
   options: ModelChoiceOption[];
-  /** The saved choice (null when locked or none). `inUse` false: kept but not offered now. */
-  choice: { provider: string; model: string; displayName: string; inUse: boolean } | null;
+  /**
+   * The saved choice (null when locked or none). `inUse` false: kept but not
+   * offered now; null: not known (the catalog could not be read just now).
+   */
+  choice: { provider: string; model: string; displayName: string; inUse: boolean | null } | null;
+  /** The catalog was read: false while it cannot be (options are then empty and nothing can be saved). */
+  catalogOk: boolean;
   /** The plan's monthly AI credit in the wallet's unit (IRR); null when unknown or locked. */
   monthlyCreditIrr: number | null;
   /** The token profile is assumed (not measured yet): the figures are rougher. */
@@ -107,7 +112,7 @@ export async function buildModelChoiceView(
   const available = stored.status === 'ok';
   // Locked: no model, no price, so no currency either.
   if (access === 'locked') {
-    return { access, currency: '', options: [], choice: null, monthlyCreditIrr: null, estimateAssumed: false, available };
+    return { access, currency: '', options: [], choice: null, catalogOk: true, monthlyCreditIrr: null, estimateAssumed: false, available };
   }
 
   // The account's currency, else the region's (never a guess: IRR on an
@@ -116,7 +121,8 @@ export async function buildModelChoiceView(
 
   const [snap, pc, profile, credit] = await Promise.all([
     getCatalogSnapshot(config),
-    priceContextFor(config, currency),
+    // The workspace's own sell multiplier, as its billing charges.
+    priceContextFor(config, currency, undefined, workspaceId),
     readConversationProfile(config),
     monthlyCreditIrr(config, workspaceId),
   ]);
@@ -146,16 +152,19 @@ export async function buildModelChoiceView(
     })
     .map(({ irr: _irr, ...rest }) => rest);
 
+  const catalogOk = snap.status === 'ok';
   const row = stored.status === 'ok' ? stored.row : null;
   const choice = row
     ? {
       provider: row.provider,
       model: row.model,
       displayName: displayNameOf(snap, row.provider, row.model),
-      inUse: isOfferedIn(snap, { provider: row.provider, model: row.model }),
+      // A catalog read that failed says nothing about the model: unknown,
+      // never "no longer offered" (the card would offer to clear it).
+      inUse: catalogOk ? isOfferedIn(snap, { provider: row.provider, model: row.model }) : null,
     }
     : null;
-  return { access, currency, options, choice, monthlyCreditIrr: credit, estimateAssumed: !profile.measured, available };
+  return { access, currency, options, choice, catalogOk, monthlyCreditIrr: credit, estimateAssumed: !profile.measured, available };
 }
 
 function failure(res: Response, err: unknown) {
@@ -181,12 +190,12 @@ modelChoiceRouter.get('/model-choice', requireModule('ai_assistant'), async (req
 });
 
 // ─── PUT /model-choice ───
-const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 const putSchema = z.object({
   workspaceId: z.string().uuid(),
   choice: z.object({
     provider: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/),
-    model: z.string().regex(MODEL_ID),
+    // The catalog's own rule (up to 160 characters): any model it lists can be chosen.
+    model: z.string().refine(isValidModelId, 'invalid model id'),
   }).strict().nullable(),
 }).strict();
 
@@ -207,10 +216,17 @@ modelChoiceRouter.put('/model-choice', requireModule('ai_assistant'), async (req
     if (!(await workspacePlanAllowsChoice(config, workspaceId))) {
       return res.status(403).json({ error: 'plan_upgrade_required', feature: 'ai_model_choice', upgrade_required: true });
     }
+    const snap = await getCatalogSnapshot(config);
     if (choice) {
-      const snap = await getCatalogSnapshot(config);
       if (snap.status === 'missing') throw new AiMigrationRequiredError();
+      // Unknown is not "not offered": try again once the catalog reads.
+      if (snap.status !== 'ok') return res.status(503).json({ error: 'catalog_unavailable', retryable: true });
       if (!isOfferedIn(snap, choice)) return res.status(400).json({ error: 'model_not_available' });
+    } else if (snap.status !== 'ok') {
+      // Clearing a stored choice is decided against the catalog too (the card
+      // offers it only for a model no longer offered): never on a blip.
+      const stored = await readStoredChoice(config, workspaceId);
+      if (stored.status === 'ok' && stored.row) return res.status(503).json({ error: 'catalog_unavailable', retryable: true });
     }
     await saveWorkspaceChoice(config, workspaceId, choice, auth.userId);
     return res.json(await buildModelChoiceView(config, workspaceId, { role: auth.role, isPlatformAdmin: auth.isAdmin }));

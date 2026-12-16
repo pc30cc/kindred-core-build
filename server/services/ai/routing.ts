@@ -67,6 +67,14 @@ export interface AIRoute {
   failover?: FailoverBudget;
   /** What each entry can do, keyed `provider/model` (platform chain and workspace choice). */
   capabilities?: Record<string, EntryCapabilities>;
+  /**
+   * Entries that came from another source than the route's own, keyed
+   * `provider/model`: the legacy default appended behind a workspace choice
+   * while no platform chain is usable (none saved, or none of its entries
+   * usable). Their health follows that source's rule (index.ts
+   * healthIsShared), not the route's.
+   */
+  entrySources?: Record<string, AIRouteSource>;
 }
 
 /** What the call needs from a model (used by the catalog resolver; the legacy route ignores it). */
@@ -208,6 +216,15 @@ export async function resolveAIRoute(
   }
 
   // 4. Global default from runtime config
+  return resolveLegacyRoute(serverConfig);
+}
+
+/**
+ * The legacy platform default (`app_runtime_config.default_ai_provider`,
+ * flat or nested shape) plus its same-provider `fallback_models`, or null.
+ */
+export async function resolveLegacyRoute(serverConfig: ServerConfig): Promise<AIRoute | null> {
+  const sb = getServiceClient(serverConfig);
   const { data: globalConfig } = await sb
     .from('app_runtime_config')
     .select('value')
@@ -263,6 +280,10 @@ export async function resolveAIRoute(
  * The choice is skipped (null) when it cannot serve the call (a JSON or
  * tools call it cannot answer) or its health is dead or cooling: the
  * platform chain then answers as for every other workspace.
+ *
+ * Behind a choice, the legacy route (default_ai_provider and its fallbacks)
+ * is appended only when the platform chain itself, without the exclusion,
+ * has no usable entry (tagged in `entrySources`).
  */
 export async function resolveWorkspaceChoice(
   serverConfig: ServerConfig,
@@ -294,11 +315,26 @@ export async function resolveWorkspaceChoice(
     [`${head.provider}/${head.model}`]: capabilitiesOfModel(snap, ref),
   };
   const failover = chain?.failover ?? snap.routing?.failover;
+  let tail = chain?.entries ?? [];
+  const entrySources: Record<string, AIRouteSource> = {};
+  // Only when the platform chain itself (the choice included) is not usable,
+  // the same test resolveAIRoute applies to every other workspace: then the
+  // legacy default and its fallbacks answer behind the choice, as they answer
+  // everyone. A chain whose only usable entry is the chosen model gives the
+  // choice alone, as everyone else gets that model alone.
+  const platformUsable = tail.length > 0
+    || !!(await resolvePlatformChain(serverConfig, needs).catch(() => null))?.entries.length;
+  if (!platformUsable) {
+    const legacy = await resolveLegacyRoute(serverConfig).catch(() => null);
+    tail = (legacy?.entries ?? []).filter((e) => !(e.provider === head.provider && e.model === head.model));
+    for (const e of tail) entrySources[`${e.provider}/${e.model}`] = 'legacy_default';
+  }
   return {
     source: 'workspace_choice',
-    entries: [head, ...(chain?.entries ?? [])],
+    entries: [head, ...tail],
     ...(failover ? { failover } : {}),
     capabilities,
+    ...(Object.keys(entrySources).length ? { entrySources } : {}),
   };
 }
 
@@ -340,8 +376,13 @@ export function entriesForNeeds(aiConfig: AIConfig, entries: AIConfig[], needs: 
 }
 
 /** Where the route came from, or null for a bare config (a hand-built one, a test double). */
-export function routeSourceOf(aiConfig: AIConfig): AIRouteSource | null {
-  return (aiConfig as RoutedAIConfig).route?.source ?? null;
+export function routeSourceOf(aiConfig: AIConfig, entry?: AIConfig): AIRouteSource | null {
+  const route = (aiConfig as RoutedAIConfig).route;
+  if (entry) {
+    const own = route?.entrySources?.[`${entry.provider}/${entry.model}`];
+    if (own) return own;
+  }
+  return route?.source ?? null;
 }
 
 /** The route's failover budget, when the Super Admin saved one. */

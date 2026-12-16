@@ -73,7 +73,8 @@ const config = { supabaseUrl: 'x', supabaseServiceRoleKey: 'k', pluginSecretsMas
 const WS = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 
-const { resolveAIRoute } = await import('../../../server/services/ai/routing');
+const { resolveAIRoute, resolveAIConfig, routeEntriesOf } = await import('../../../server/services/ai/routing');
+const { healthIsShared } = await import('../../../server/services/ai/index');
 const { resetCatalogSnapshot } = await import('../../../server/services/ai/catalog');
 const { resetWorkspaceChoiceCache } = await import('../../../server/services/ai/workspaceModelChoice');
 const { invalidateLocal } = await import('../../../server/lib/cacheBus');
@@ -220,12 +221,70 @@ describe('the workspace choice in the route', () => {
     expect((await resolveAIRoute(config, WS))?.source).toBe('workspace_choice');
   });
 
-  it('a chosen model works without any platform chain', async () => {
+  it('without a platform chain the legacy default and its fallbacks follow the choice, under the legacy health rule', async () => {
     choose('gemini', 'gemini-y');
-    state.tables.app_runtime_config = [LEGACY];
+    state.tables.app_runtime_config = [{
+      key: 'default_ai_provider',
+      value: { provider_name: 'openai', config: { api_key: 'sk-legacy', model: 'gpt-5.4-nano', fallback_models: 'gpt-5.4, gpt-6-luna' } },
+    }];
     const route = await resolveAIRoute(config, WS);
     expect(route?.source).toBe('workspace_choice');
-    expect(models(route)).toEqual(['gemini/gemini-y']);
+    expect(models(route)).toEqual(['gemini/gemini-y', 'openai/gpt-5.4-nano', 'openai/gpt-5.4', 'openai/gpt-6-luna']);
+    expect(route?.entries.slice(1).map((e) => e.apiKey)).toEqual(['sk-legacy', 'sk-legacy', 'sk-legacy']);
+    expect(route?.entrySources).toEqual({
+      'openai/gpt-5.4-nano': 'legacy_default', 'openai/gpt-5.4': 'legacy_default', 'openai/gpt-6-luna': 'legacy_default',
+    });
+    // The choice's own marks are shared (the platform's key); the legacy
+    // entries follow the legacy rule: shared only where the platform's keys
+    // can be decrypted.
+    const head = await resolveAIConfig(config, WS);
+    const [choice, legacy] = routeEntriesOf(head!);
+    expect(healthIsShared(config, head!, choice)).toBe(true);
+    expect(healthIsShared(config, head!, legacy)).toBe(true);
+    const noMaster = { ...(config as object), pluginSecretsMasterKey: '' } as never;
+    expect(healthIsShared(noMaster, head!, choice)).toBe(true);
+    expect(healthIsShared(noMaster, head!, legacy)).toBe(false);
+  });
+
+  it('the legacy head equal to the choice is not tried twice; with no legacy row the choice stands alone', async () => {
+    choose('openai', 'gpt-5.4');
+    state.tables.app_runtime_config = [{ key: 'default_ai_provider', value: { provider_name: 'openai', config: { api_key: 'sk-legacy', model: 'gpt-5.4' } } }];
+    expect(models(await resolveAIRoute(config, WS))).toEqual(['openai/gpt-5.4']);
+    state.tables.app_runtime_config = [];
+    resetCatalogSnapshot();
+    const route = await resolveAIRoute(config, WS);
+    expect(models(route)).toEqual(['openai/gpt-5.4']);
+    expect(route?.entrySources).toBeUndefined();
+  });
+
+  it('a chain of exactly the chosen model gives the choice alone: no legacy tail', async () => {
+    choose('openai', 'gpt-6-luna');
+    state.tables.app_runtime_config = [
+      { key: 'default_ai_provider', value: { provider_name: 'openai', config: { api_key: 'sk-legacy', model: 'gpt-5.4-nano', fallback_models: 'gpt-5.4' } } },
+      { ...ROUTING, value: { ...ROUTING.value, chain: [{ provider: 'openai', model: 'gpt-6-luna' }] } },
+    ];
+    const route = await resolveAIRoute(config, WS);
+    expect(models(route)).toEqual(['openai/gpt-6-luna']);
+    expect(route?.entrySources).toBeUndefined();
+  });
+
+  it('a chain whose other entries are all unusable gives the choice alone: no legacy tail', async () => {
+    choose('openai', 'gpt-6-luna');
+    state.tables.app_runtime_config = [
+      { key: 'default_ai_provider', value: { provider_name: 'openai', config: { api_key: 'sk-legacy', model: 'gpt-5.4-nano', fallback_models: 'gpt-5.4' } } },
+      ROUTING,
+    ];
+    // claude-x disabled, gpt-5.4-nano unpriced: only the chosen model is usable in the chain.
+    state.tables.ai_models.find((m) => m.model_key === 'claude-x')!.selectable = false;
+    state.tables.ai_rate_cards = state.tables.ai_rate_cards.filter((c) => c.model_key !== 'gpt-5.4-nano');
+    const route = await resolveAIRoute(config, WS);
+    expect(models(route)).toEqual(['openai/gpt-6-luna']);
+    expect(route?.entrySources).toBeUndefined();
+  });
+
+  it('with a usable platform chain no legacy entry is added', async () => {
+    choose('gemini', 'gemini-y');
+    expect((await resolveAIRoute(config, WS))?.entrySources).toBeUndefined();
   });
 
   it('BYOK still wins over a choice (the workspace pays its own provider)', async () => {

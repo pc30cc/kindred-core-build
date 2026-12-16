@@ -27,6 +27,7 @@ import { detectInputLanguage, languageDisplayName } from './language.js';
 import { baseLocale, visitorAllowList, workspaceDefaultReplyLocale } from './replyLanguage.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
+import { routeEntriesOf } from '../ai/routing.js';
 import {
   beginAiRunGuarded,
   settleAiRun,
@@ -212,6 +213,9 @@ export async function operatorSayNow(
         promptChars: dictation.length + transcript.length,
         provider: aiCfg.provider,
         model: aiCfg.model,
+        // The route's fallbacks: an unpriced head with a priced fallback is
+        // still reservable under ENFORCED.
+        candidates: routeEntriesOf(aiCfg).slice(1).map((e) => ({ provider: e.provider, model: e.model })),
       },
     });
   } catch (err) {

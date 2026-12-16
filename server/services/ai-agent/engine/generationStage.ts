@@ -416,6 +416,39 @@ export async function runGenerationStage(
     // a provider's "insufficient credits") → human-friendly limit handoff
     // (no LLM, 0 credits, route to Needs human).
     const limitReason = detectLimitErrorReason(caught);
+    // The all-models-failed handoff speaks to the VISITOR, so it applies only
+    // to turns that would have answered them. A suggestion turn
+    // (operator-facing, e.g. operators online) keeps the plain failed run:
+    // no commit, no message, AI drafts continue.
+    const failoverHandoff = !!failover && decision.canAutoReply;
+    if (limitReason || failoverHandoff) {
+      // The attempts may have taken up to the whole deadline: an operator may
+      // have taken over or replied, or the visitor written again. Same
+      // checkpoint as a generated answer — a stale turn never hands off.
+      const freshAfter = await checkGenerationFreshness(config, {
+        workspaceId, conversationId, visitorMessageId, checkpoint: 'post_generation',
+      }).catch(() => null);
+      if (freshAfter && !freshAfter.fresh) {
+        decisionTimeline.push(`stale_${freshAfter.reason}`);
+        const runId = await logRun(config, {
+          workspaceId,
+          conversationId,
+          visitorMessageId,
+          runType: decision.canAutoReply ? 'auto_reply' : 'suggestion',
+          mode: settings.mode,
+          status: 'skipped',
+          inputText: question,
+          errorMessage: err?.message || 'ai_call_failed',
+          skipReason: `stale_${freshAfter.reason || 'superseded'}`,
+          provider: aiConfig.provider,
+          model: failover ? attemptedModels.join(', ') : aiConfig.model,
+          metadata: { ...baseRuntimeMeta(), ...failoverMeta, ...freshnessMeta(freshAfter) },
+        });
+        return {
+          terminal: { ran: false, action: 'skipped', reason: `stale_${freshAfter.reason || 'superseded'}`, runId },
+        };
+      }
+    }
     if (limitReason) {
       const result = await runLimitHandoff(config, {
         workspaceId,
@@ -472,7 +505,7 @@ export async function runGenerationStage(
     // visitor is handed to the team exactly like a missing provider — never
     // left silently unanswered. Same durable machinery (commit needs_human
     // first, then acknowledge, then route); idempotent per conversation.
-    if (failover) {
+    if (failoverHandoff) {
       const fallback = await runLimitHandoff(config, {
         workspaceId,
         conversationId,

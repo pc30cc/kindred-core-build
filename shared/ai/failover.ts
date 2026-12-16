@@ -145,6 +145,13 @@ export function classifyProviderFailure(input: {
   }
   if (status === 408) return 'timeout';
   if (OVERLOAD_CODES.has(code) || status === 529 || (status >= 500 && status <= 599)) return 'overloaded';
+  // Vendors that answer a key or billing problem with a plain 400:
+  // Anthropic's "Your credit balance is too low…" (invalid_request_error) and
+  // Gemini's INVALID_ARGUMENT "API key not valid" (reason API_KEY_INVALID).
+  if ((status === 400 || status === 403) && QUOTA_RE.test(message)) return 'provider_quota';
+  if ((status === 400 || status === 403) && (AUTH_RE.test(message) || /api_key_invalid/i.test(code) || /API_KEY_INVALID/.test(message))) {
+    return 'auth';
+  }
   if (code === 'context_length_exceeded' || CONTEXT_RE.test(message)) return 'bad_request';
   if (status >= 400 && status < 500) return 'bad_request';
   return classifyMessage(message);

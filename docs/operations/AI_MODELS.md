@@ -80,9 +80,12 @@ tools call those without tools (`entriesForNeeds`; it never empties a route).
 `resolveAIConfig()` keeps its signature: it returns `entries[0]` with the route
 on a non-enumerable, Core-only `route` field. Only the entry being executed is
 sent to the runtime (`toWireConfig` in `runtimeClient.ts`), so the chain and
-other providers' keys never travel. A bare `{provider, model}` config (engine
-test doubles, hand-built configs) is a single-attempt route. An explicit
-`request.model` (the playground's override) pins the call to that one model.
+other providers' keys never travel, and each attempt sends its own model in
+the request too (the runtime prefers `request.model`). A bare
+`{provider, model}` config (engine test doubles, hand-built configs) is a
+single-attempt route. Any explicit `request.model` (the playground's
+override), even one equal to the head, pins the call to that one model and
+is price-checked on it.
 
 ## Deadlines and attempts
 
@@ -114,8 +117,8 @@ code sends only a message, so message heuristics are the last resort.
 |---|---|---|---|
 | `model_unavailable` | 404, 410; 400/403 "model … not found / does not exist / decommissioned / deprecated / no access" | yes, next entry | model **dead 6 h** |
 | `model_incompatible` | 400 `unsupported_parameter` / `unsupported_value` (after the runtime's one re-shape) | yes | model dead 6 h |
-| `auth` | 401; a 403 not about a model | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
-| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits" | yes, skipping the provider | provider cooling 15 min |
+| `auth` | 401; a 403 not about a model; a 400 "API key not valid" (Gemini `INVALID_ARGUMENT` / `API_KEY_INVALID`) | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
+| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits"; a 400/403 "credit balance is too low" (Anthropic) | yes, skipping the provider | provider cooling 15 min |
 | `rate_limited` | 429 after the runtime's own retries | yes | model cooling 60 s |
 | `overloaded` | 500-504, 529, `overloaded_error`, Gemini `UNAVAILABLE` | yes | 3 failures in 2 min → cooling 60 s |
 | `timeout` / `network` | runtime budget, connection errors, Core per-attempt abort | yes | 2 failures in 2 min → cooling 60 s |
@@ -134,9 +137,14 @@ code sends only a message, so message heuristics are the last resort.
   with code `provider_error` (existing catch blocks keep working) carrying
   `.attempts` and `.lastError`. A non-failover class rethrows the original
   error unchanged. In the visitor engine (`generationStage.ts`), an
-  `AiFailoverError` **hands the conversation to the team** exactly like a
-  missing provider (`no_ai_provider`; owner decision 1), and the run log
-  records the attempted models (`attempted_models`, `attempts`).
+  `AiFailoverError` on an **auto-reply** turn **hands the conversation to the
+  team** exactly like a missing provider (`no_ai_provider`; owner decision
+  1); a suggestion (operator-facing) turn only logs the failed run. Before
+  either handoff (this one and the workspace-credit one) the turn passes the
+  same post-generation freshness check as an answer: if an operator took
+  over or replied, or the visitor wrote again, during the attempts, the turn
+  is skipped. The run log records the attempted models
+  (`attempted_models`, `attempts`).
 - **Workspace credit.** `detectLimitErrorReason` reads Core's `AiBillingError`
   first (`ai_allowance_exhausted` → `no_credits`). A provider's own
   "insufficient credits" text is the platform's vendor account running dry
@@ -158,7 +166,10 @@ every process's memory. The API and the AI-calling workers start this; before
 - After a cooldown an entry is **half-open**: one request probes (others skip
   it for up to 45 s); a success clears it, a failure cools it again at once.
 - Health never leaves zero attempts: when every entry is marked, the one whose
-  mark ends first is still tried.
+  mark ends first is still tried. Under ENFORCED, unpriced entries are dropped
+  first, so this applies to entries that can be attempted; if priced entries
+  exist but none could be attempted, the call ends as an `AiFailoverError`
+  (handoff), never as a billing error.
 - A restart clears the in-process memory; a persisted dead mark still keeps
   the platform chain off that model until it ends (6 h) or is cleared.
 
@@ -178,9 +189,15 @@ every process's memory. The API and the AI-calling workers start this; before
   "never more than the chosen model" cap is removed (owner decision 3).
 - **ENFORCED** (both brands): a model without an open rate card is never
   called (no price, no route); the reservation is sized from the route's first
-  priced model; before each fallback attempt the reservation is topped up to
-  that model's worst case (`ensureBudgetForAttempt`), and a denial ends the
-  loop with `ai_allowance_exhausted` (the limit handoff), never a failover.
+  priced model (`ctx.reservationBasis`; the engine turn, Say-now and operator
+  assist pass the route's fallbacks as `estimate.candidates`); before an
+  attempt on any other model (a fallback, or an entry health moved to the
+  front) the reservation is topped up to that model's worst case
+  (`ensureBudgetForAttempt`), and a denial ends the loop with
+  `ai_allowance_exhausted` (the limit handoff), never a failover. Only an
+  ACTIVE reservation is topped up: a resumed run whose reservation is already
+  settled or released proceeds without a top-up, so no balance is locked
+  that nothing would release.
   When no model of the route is priced the call fails with
   `billing_rate_not_configured` before any provider call.
 
@@ -200,7 +217,9 @@ every process's memory. The API and the AI-calling workers start this; before
   requested id: it is the rate-card key.
 - `POST /internal/ai/models {config}` → `{ok, models: [{id, displayName?,
   contextWindow?, maxOutput?, kind?, pricing?}]}` for OpenAI-compatible
-  vendors (`/models`; OpenRouter's prices converted to USD per 1M tokens),
+  vendors (`/models`, as `{data: [...]}` or a bare array; OpenRouter's prices
+  converted to USD per 1M tokens; any other body is an error, never an empty
+  list),
   Anthropic (`/v1/models`) and Gemini (`/models`). Core: `runtimeListModels`.
   An older runtime answers 404 → "AI runtime not updated yet".
 - **OpenAI request shaping**: gpt-5 and every later generation (`gpt-6-luna`,

@@ -78,7 +78,9 @@ const fail = (providerStatus: number, errorClass: string, message = `error ${pro
 function installRuntime() {
   vi.stubGlobal('fetch', vi.fn((_url: any, init: any) => {
     const body = JSON.parse(String(init.body));
-    const { provider, model, apiKey } = body.config;
+    // Like the executor: the request's model wins over the config's.
+    const { provider, apiKey } = body.config;
+    const model = body.request?.model || body.config.model;
     hits.push({ provider, model, apiKey });
     const answer = script[`${provider}/${model}`] ?? 'ok';
     if (answer === 'unreachable') return Promise.reject(new TypeError('fetch failed'));
@@ -299,6 +301,80 @@ describe('failover rules', () => {
     script['openai/x'] = fail(404, 'model_unavailable');
     await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi', model: 'x' }).catch(() => null);
     expect(hits.map((h) => h.model)).toEqual(['x']);
+  });
+});
+
+describe('the model each attempt actually runs', () => {
+  it('every fallback attempt sends its OWN model in the request too', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'a' }, { provider: 'openai', model: 'b' }]);
+    const seen: Array<{ cfg: string; req: string | undefined }> = [];
+    const inner = globalThis.fetch as any;
+    vi.stubGlobal('fetch', (url: any, init: any) => {
+      const body = JSON.parse(String(init.body));
+      seen.push({ cfg: body.config.model, req: body.request.model });
+      return inner(url, init);
+    });
+    script['openai/a'] = fail(404, 'model_unavailable');
+    const out = await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(out.text).toBe('answer from b');
+    expect(seen).toEqual([{ cfg: 'a', req: 'a' }, { cfg: 'b', req: 'b' }]);
+  });
+
+  it('an override equal to the head is a single pinned attempt: a retired head never marks the fallback dead', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'head' }, { provider: 'openai', model: 'healthy' }]);
+    script['openai/head'] = fail(404, 'model_unavailable');
+    const err = await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi', model: 'head' }).catch((e) => e);
+    expect(err).toBeInstanceOf(AiFailoverError);
+    expect(hits.map((h) => h.model)).toEqual(['head']);
+    expect(aiHealthOf('openai', 'healthy').state).toBe('ok');
+  });
+
+  it('ENFORCED: an override equal to an UNPRICED head never reaches the provider', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'unpriced-head' }, { provider: 'openai', model: 'priced' }]);
+    billing.unpriced.add('openai/unpriced-head');
+    const ctx: any = { runId: 'r1', mode: 'ENFORCED', stepSeq: 0, entryPoint: 'agent_playground' };
+    const err: any = await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi', model: 'unpriced-head' }, ctx).catch((e) => e);
+    expect(err).toBeInstanceOf(AiBillingError);
+    expect(err.code).toBe('billing_rate_not_configured');
+    expect(hits).toHaveLength(0);
+  });
+});
+
+describe('health and price together', () => {
+  it('a priced head that is dead plus an unpriced fallback: the head is still tried, never a billing error', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'head' }, { provider: 'openai', model: 'unpriced' }]);
+    billing.unpriced.add('openai/unpriced');
+    const ctx: any = { runId: 'r1', mode: 'ENFORCED', stepSeq: 0, entryPoint: 'agent_turn', reservationBasis: { provider: 'openai', model: 'head' } };
+    script['openai/head'] = fail(404, 'model_unavailable');
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' }, ctx).catch(() => null);
+    expect(aiHealthOf('openai', 'head').state).toBe('dead');
+    hits = [];
+    delete script['openai/head'];
+    const out = await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'again' }, { ...ctx });
+    expect(out.text).toBe('answer from head');
+    expect(hits.map((h) => h.model)).toEqual(['head']);
+  });
+
+  it('ENFORCED: a health-reordered fallback tried FIRST is funded before it runs', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'head' }, { provider: 'anthropic', model: 'pricier' }]);
+    // Mark the head dead, then run with a reservation sized for the head.
+    script['openai/head'] = fail(404, 'model_unavailable');
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'warm' }).catch(() => null);
+    hits = [];
+    billing.budget.mockClear();
+    const ctx: any = { runId: 'r1', mode: 'ENFORCED', stepSeq: 0, entryPoint: 'agent_turn', reservationBasis: { provider: 'openai', model: 'head' } };
+    const out = await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' }, ctx);
+    expect(out.text).toBe('answer from pricier');
+    expect(hits.map((h) => h.model)).toEqual(['pricier']);
+    expect(billing.budget).toHaveBeenCalledTimes(1);
+    expect(billing.budget.mock.calls[0][2]).toMatchObject({ provider: 'anthropic', model: 'pricier' });
+  });
+
+  it('ENFORCED: the head the reservation was sized for is not topped up', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'head' }, { provider: 'openai', model: 'b' }]);
+    const ctx: any = { runId: 'r1', mode: 'ENFORCED', stepSeq: 0, entryPoint: 'agent_turn', reservationBasis: { provider: 'openai', model: 'head' } };
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' }, ctx);
+    expect(billing.budget).not.toHaveBeenCalled();
   });
 });
 

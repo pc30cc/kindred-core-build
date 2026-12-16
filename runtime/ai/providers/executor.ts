@@ -575,6 +575,18 @@ export function guessModelKind(id: string, methods?: unknown): AIModelInfo['kind
   return 'chat';
 }
 
+/**
+ * The model rows of a list answer: `{<key>: [...]}` or a bare array (Together
+ * answers one). Any other body is an error, never an empty list read as
+ * "this key has no models".
+ */
+function modelRows(vendor: string, body: unknown, key: 'data' | 'models'): unknown[] {
+  if (Array.isArray(body)) return body;
+  const rows = asObj(body)?.[key];
+  if (Array.isArray(rows)) return rows;
+  throw new Error(`${vendor} error: unexpected model list (neither an array nor {${key}: [...]})`);
+}
+
 function sortModels(models: AIModelInfo[]): AIModelInfo[] {
   const seen = new Set<string>();
   return models
@@ -598,7 +610,7 @@ export async function listProviderModels(config: AIConfig, fetchImpl?: HttpFetch
       headers: { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
     }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
     if (!res.ok) throw new ProviderHttpError('Anthropic', res);
-    const rows = Array.isArray(asObj(res.data)?.data) ? (asObj(res.data)?.data as unknown[]) : [];
+    const rows = modelRows('Anthropic', res.data, 'data');
     return sortModels(
       rows.map((row) => {
         const r = asObj(row) || {};
@@ -618,7 +630,7 @@ export async function listProviderModels(config: AIConfig, fetchImpl?: HttpFetch
       method: 'GET',
     }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
     if (!res.ok) throw new ProviderHttpError('Gemini', res);
-    const rows = Array.isArray(asObj(res.data)?.models) ? (asObj(res.data)?.models as unknown[]) : [];
+    const rows = modelRows('Gemini', res.data, 'models');
     return sortModels(
       rows.map((row) => {
         const r = asObj(row) || {};
@@ -644,7 +656,7 @@ export async function listProviderModels(config: AIConfig, fetchImpl?: HttpFetch
     headers,
   }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
   if (!res.ok) throw new ProviderHttpError('OpenAI', res);
-  const rows = Array.isArray(asObj(res.data)?.data) ? (asObj(res.data)?.data as unknown[]) : [];
+  const rows = modelRows('OpenAI', res.data, 'data');
   return sortModels(
     rows.map((row) => {
       const r = asObj(row) || {};

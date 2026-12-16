@@ -89,6 +89,11 @@ export interface AiRunContext {
   stepSeq: number;
   /** Highest step seq allocated, failed-only steps included (allocateStepSeq). */
   lastStepSeq?: number;
+  /**
+   * The (provider, model) the ENFORCED reservation was sized from (the first
+   * priced model of the route). Unknown for a resumed run.
+   */
+  reservationBasis?: { provider: string; model: string };
   unresolved: boolean;
   reused: boolean;
 }
@@ -235,14 +240,17 @@ async function reserveForRun(
   }
   // Head first, then the route's fallbacks: the first priced model sizes the
   // reservation (no price, no route — an unpriced model is never attempted).
+  let basis = { provider: est.provider, model: est.model };
   let card = await resolveRateCard(config, est.provider, est.model);
   for (const candidate of est.candidates || []) {
     if (card) break;
     if (!candidate?.provider || !candidate?.model) continue;
     if (candidate.provider === est.provider && candidate.model === est.model) continue;
     card = await resolveRateCard(config, candidate.provider, candidate.model);
+    if (card) basis = { provider: candidate.provider, model: candidate.model };
   }
   if (!card) throw new AiBillingError('billing_rate_not_configured', `No rate card for ${est.provider}/${est.model}`, 503);
+  ctx.reservationBasis = basis;
   const providerCost = estimateProviderCost(card, estimateTokens({ promptChars: est.promptChars, maxTokens: est.maxTokens }));
   let amount = customerCharge(providerCost, ctx);
   if (amount === 0n) amount = D.fromString('1');
@@ -478,7 +486,8 @@ export async function isModelPricedForRun(
 }
 
 /**
- * ENFORCED, before a failover attempt: makes sure the reservation covers
+ * ENFORCED, before an attempt on a model other than the one the reservation
+ * was sized from (a fallback, or a health-reordered entry tried first): makes sure the reservation covers
  * what this run has used so far plus the worst case of the next attempt on
  * its own model (which may be pricier than the head the reservation was
  * sized from). Throws `ai_allowance_exhausted` when it cannot be funded —
@@ -515,10 +524,16 @@ export async function ensureBudgetForNextStep(
   const sb = getServiceClient(config);
   const { data } = await sb
     .from('workspace_ai_reservations')
-    .select('amount')
+    .select('amount, state')
     .eq('id', ctx.reservationId ?? '')
     .maybeSingle();
-  const reserved = D.fromString(String((data as { amount?: unknown } | null)?.amount ?? '0'));
+  const row = data as { amount?: unknown; state?: unknown } | null;
+  // Only an ACTIVE reservation is topped up. A resumed run whose reservation
+  // was already SETTLED / RELEASED / EXPIRED (e.g. "AI reply now" twice on the
+  // same message) must not lock more balance that nothing would ever release;
+  // such a run proceeds as it did before failover existed (no top-up).
+  if (!row || row.state !== 'ACTIVE') return;
+  const reserved = D.fromString(String(row.amount ?? '0'));
   const needed = D.add(applyMultiplier(ctx.totals.internalCostIrr, ctx), D.fromString(expectedIrr));
   if (needed <= reserved) return;
   const delta = D.sub(needed, reserved);

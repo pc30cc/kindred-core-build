@@ -22,6 +22,7 @@ import { join } from 'node:path';
 const rpcCalls: Array<{ fn: string; args: any }> = [];
 const updates: Array<{ table: string; patch: any; id: any }> = [];
 let reservationAmount = '0';
+let reservationState = 'ACTIVE';
 let usageEvents: Array<{ provider_cost_usd: string; internal_cost_irr: string }> = [];
 
 const fakeSb = {
@@ -48,7 +49,10 @@ const fakeSb = {
         if (table === 'ai_usage_events') return Promise.resolve({ data: usageEvents, error: null });
         return b;
       },
-      maybeSingle: async () => (table === 'workspace_ai_reservations' ? { data: { amount: reservationAmount }, error: null } : { data: null, error: null }),
+      maybeSingle: async () =>
+        table === 'workspace_ai_reservations'
+          ? { data: { amount: reservationAmount, state: reservationState }, error: null }
+          : { data: null, error: null },
       insert: () => ({ then: (r: any) => r({ error: null }) }),
       then: (resolve: any) => resolve({ data: null, error: null }),
     };
@@ -127,6 +131,7 @@ beforeEach(() => {
   rateLookups.length = 0;
   usageEvents = [];
   reservationAmount = '0';
+  reservationState = 'ACTIVE';
   mode = 'ENFORCED';
   ledger.topup.mockClear();
   ledger.settle.mockClear();
@@ -218,6 +223,15 @@ describe('ENFORCED budget before a pricier attempt', () => {
     ).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
   });
 
+  it('never tops up a reservation that is no longer ACTIVE (a resumed, settled run)', async () => {
+    for (const state of ['SETTLED', 'RELEASED', 'EXPIRED']) {
+      reservationState = state;
+      reservationAmount = '0';
+      await rc.ensureBudgetForAttempt({} as any, ctx(), { provider: 'anthropic', model: 'pricey', promptChars: 4000, maxTokens: 600 });
+    }
+    expect(ledger.topup).not.toHaveBeenCalled();
+  });
+
   it('does nothing when the reservation already covers it', async () => {
     reservationAmount = '999999999';
     await rc.ensureBudgetForAttempt({} as any, ctx(), { provider: 'openai', model: 'cheap', promptChars: 100, maxTokens: 100 });
@@ -248,6 +262,8 @@ describe('reservation sizing', () => {
     });
     expect(c.reservationId).toBe('res-1');
     expect(rateLookups).toEqual(['openai/unpriced-head', 'openai/cheap']);
+    // The loop tops up for any model other than this one.
+    expect(c.reservationBasis).toEqual({ provider: 'openai', model: 'cheap' });
   });
 
   it('no priced model at all still fails closed', async () => {

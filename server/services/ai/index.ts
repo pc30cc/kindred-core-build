@@ -143,15 +143,14 @@ export async function executeAICompletionWithConfig(
 }
 
 /**
- * The entries this call will try, head first. An explicit `request.model`
- * (the playground's model override) pins the call to that one model: an
- * operator testing a model must see that model's own answer or error.
+ * The entries this call will try, head first. ANY explicit `request.model`
+ * (the playground's model override) pins the call to that one model, even
+ * when it equals the head: an operator testing a model must see that model's
+ * own answer or error, and a pinned call is price-checked on that exact model.
  */
 function attemptEntries(aiConfig: AIConfig, request: AIRequest): AIConfig[] {
   const entries = routeEntriesOf(aiConfig);
-  if (request.model && request.model !== entries[0].model) {
-    return [{ ...entries[0], model: request.model }];
-  }
+  if (request.model) return [{ ...entries[0], model: request.model }];
   // A JSON-mode or tools call skips the platform chain's models that cannot
   // serve it (routing.ts entriesForNeeds; never empties the route).
   return entriesForNeeds(aiConfig, entries, { json: !!request.jsonMode, tools: !!request.tools?.length });
@@ -169,6 +168,10 @@ function applyRouteBudget(policy: FailoverPolicy, aiConfig: AIConfig): FailoverP
   return policy.kind === 'background'
     ? { ...policy, deadlineMs: budget.background_deadline_ms, maxAttempts: Math.max(policy.maxAttempts, budget.max_attempts) }
     : { ...policy, deadlineMs: budget.interactive_deadline_ms, maxAttempts: budget.max_attempts };
+}
+
+function sameModel(a: { provider: string; model: string }, b: { provider: string; model: string } | undefined): boolean {
+  return !!b && a.provider === b.provider && a.model === b.model;
 }
 
 function runtimeErrorDetail(err: unknown): string | undefined {
@@ -236,8 +239,8 @@ async function runOneCompletion(
   const policy = applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig);
   const startedAt = Date.now();
   const deadline = startedAt + policy.deadlineMs;
-  const { usable, skipped } = orderByHealth(entries, startedAt);
   const stepSeq = ctx ? allocateStepSeq(ctx) : 0;
+  let skipped: ReturnType<typeof orderByHealth<AIConfig>>['skipped'] = [];
 
   const attempts: AiAttemptRecord[] = [];
   const skippedProviders = new Set<string>();
@@ -249,21 +252,37 @@ async function runOneCompletion(
   let answered: AIConfig | null = null;
 
   try {
-    for (const entry of usable) {
+    // No price, no route: under ENFORCED a model without an open rate card is
+    // never called. Filtered BEFORE health ordering, so "keep the entry whose
+    // mark ends first" applies to entries that can actually be attempted. An
+    // unpriced entry does not burn the provider (no health mark).
+    const priced: AIConfig[] = [];
+    for (const entry of entries) {
+      if (await isModelPricedForRun(serverConfig, ctx, entry.provider, entry.model)) priced.push(entry);
+      else attempts.push({ provider: entry.provider, model: entry.model, class: 'unpriced', ms: 0 });
+    }
+    if (priced.length === 0) {
+      throw new AiBillingError(
+        'billing_rate_not_configured',
+        `No rate card for any model of the route (${entries.map((e) => `${e.provider}/${e.model}`).join(', ')})`,
+        503,
+      );
+    }
+    const ordered = orderByHealth(priced, startedAt);
+    skipped = ordered.skipped;
+
+    for (const entry of ordered.usable) {
       if (attemptNo >= policy.maxAttempts) break;
       if (skippedProviders.has(entry.provider)) continue;
       const remaining = deadline - Date.now();
       if (attemptNo > 0 && remaining < MIN_ATTEMPT_MS) break;
 
-      // No price, no route: under ENFORCED a model without an open rate card
-      // is never called. It does not burn the provider (no health mark).
-      if (!(await isModelPricedForRun(serverConfig, ctx, entry.provider, entry.model))) {
-        attempts.push({ provider: entry.provider, model: entry.model, class: 'unpriced', ms: 0 });
-        continue;
-      }
-      // A fallback may be pricier than the head the reservation was sized
-      // from: top it up first. A denial (ai_allowance_exhausted) propagates.
-      if (attemptNo > 0) {
+      // The reservation was sized from one model; any OTHER model (a
+      // fallback, or an entry health moved to the front) may be pricier: top
+      // it up first. Unknown basis (a resumed run): before fallbacks only.
+      // A denial (ai_allowance_exhausted) propagates, never a failover.
+      const basis = ctx?.reservationBasis;
+      if (basis ? !sameModel(entry, basis) : attemptNo > 0) {
         await ensureBudgetForAttempt(serverConfig, ctx, {
           provider: entry.provider,
           model: entry.model,
@@ -280,7 +299,9 @@ async function runOneCompletion(
         // The ONLY outbound AI path in Core: an authenticated, private call to
         // the AI Runtime. Never a provider socket. Only this entry's wire
         // fields travel (runtimeClient.toWireConfig).
-        response = await runtimeComplete(serverConfig, entry, request, {
+        // The entry's OWN model travels in the request too: the runtime
+        // prefers `request.model` over `config.model`.
+        response = await runtimeComplete(serverConfig, entry, { ...request, model: entry.model }, {
           timeoutMs: Math.max(MIN_ATTEMPT_MS, deadline - Date.now()),
         });
         answered = entry;
@@ -324,15 +345,10 @@ async function runOneCompletion(
     }
 
     if (!response) {
-      // Every entry was unpriced: nothing was called. Same denial as before
-      // the loop existed (no price, no route).
-      if (attemptNo === 0 && !lastError) {
-        throw new AiBillingError(
-          'billing_rate_not_configured',
-          `No rate card for any model of the route (${entries.map((e) => `${e.provider}/${e.model}`).join(', ')})`,
-          503,
-        );
-      }
+      // Priced entries existed but none could be attempted (health, provider
+      // skips): the models failed, not the billing — end as a failover so the
+      // engine hands the visitor to the team.
+      if (!lastError) throw new AiFailoverError(attempts, new AiRuntimeError('provider_error', 'No AI model could be attempted'));
       throw lastVerdict && lastVerdict.failover ? new AiFailoverError(attempts, lastError) : lastError;
     }
   } catch (err: unknown) {
@@ -360,7 +376,7 @@ async function runOneCompletion(
   // with the provider and model of the attempt that ANSWERED.
   const usage = normalizeUsage({
     provider: entry.provider,
-    requestedModel: request.model || entry.model,
+    requestedModel: entry.model,
     actualModel: response.model,
     promptTokens: response.promptTokens,
     completionTokens: response.completionTokens,

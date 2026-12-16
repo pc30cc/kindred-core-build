@@ -260,6 +260,19 @@ describe('runtime — attribution and model listing', () => {
     expect(g.data.models[0]).toMatchObject({ id: 'embedding-9', kind: 'embedding' });
   });
 
+  it('accepts a bare JSON array (Together) and refuses an unknown body instead of an empty list', async () => {
+    stubProvider(() => json(200, [{ id: 'meta-llama/Llama-4' }, { id: 'togethercomputer/m2-bert-80M-embed' }]));
+    const ok: any = await handleModels({ config: { provider: 'together', apiKey: 'k' } });
+    expect(ok.ok).toBe(true);
+    expect(ok.data.models.map((m: any) => m.id)).toEqual(['meta-llama/Llama-4', 'togethercomputer/m2-bert-80M-embed']);
+
+    vi.unstubAllGlobals();
+    stubProvider(() => json(200, { object: 'something-else' }));
+    const bad: any = await handleModels({ config: { provider: 'openai', apiKey: 'k' } });
+    expect(bad).toMatchObject({ ok: false, code: 'provider_error' });
+    expect(bad.message).toMatch(/unexpected model list/);
+  });
+
   it('a rejected key on listing is a typed provider_error', async () => {
     stubProvider(() => json(401, { error: { message: 'bad key', code: 'invalid_api_key' } }));
     const out: any = await handleModels({ config: { provider: 'openai', apiKey: 'k' } });

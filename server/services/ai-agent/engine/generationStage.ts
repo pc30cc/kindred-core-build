@@ -14,6 +14,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { executeAICompletion, executeAICompletionWithConfig, resolveAIConfig } from '../../ai/index.js';
+import { AiFailoverError } from '../../ai/failover.js';
 // `executeAICompletion` is still referenced by the GenerationStageResult type.
 import { buildSystemPrompt, buildUserPrompt } from '../prompt.js';
 import { toModelMessages, type ContextTurn } from '../conversationContext.js';
@@ -404,9 +405,17 @@ export async function runGenerationStage(
     }
   } catch (caught: unknown) {
     const err = caught as { message?: string } | null;
-    // Credit / plan-limit errors → human-friendly limit handoff (no LLM,
-    // 0 credits, route to Needs human).
-    const limitReason = detectLimitErrorReason(err?.message);
+    // Every model the route allowed was tried (failover) and failed: log the
+    // models actually attempted, not just the head.
+    const failover = caught instanceof AiFailoverError ? caught : null;
+    const attemptedModels = failover ? failover.attemptedModels() : [`${aiConfig.provider}/${aiConfig.model}`];
+    const failoverMeta = failover
+      ? { attempted_models: attemptedModels, attempts: failover.attempts }
+      : {};
+    // Workspace credit / plan-limit errors (Core's own AiBillingError, never
+    // a provider's "insufficient credits") → human-friendly limit handoff
+    // (no LLM, 0 credits, route to Needs human).
+    const limitReason = detectLimitErrorReason(caught);
     if (limitReason) {
       const result = await runLimitHandoff(config, {
         workspaceId,
@@ -446,11 +455,54 @@ export async function runGenerationStage(
       inputText: question,
       errorMessage: err?.message || 'ai_call_failed',
       provider: aiConfig.provider,
-      model: aiConfig.model,
+      model: attemptedModels.join(', '),
       kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
       confidence: strategy.confidence,
-      metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
+      metadata: {
+        ...baseRuntimeMeta(),
+        ...failoverMeta,
+        answer_strategy: strategyMeta,
+        locale,
+        language: languageMeta,
+        retrieval: queryMeta,
+      },
     });
+
+    // Owner decision (2026-12-16): when every model of the route failed, the
+    // visitor is handed to the team exactly like a missing provider — never
+    // left silently unanswered. Same durable machinery (commit needs_human
+    // first, then acknowledge, then route); idempotent per conversation.
+    if (failover) {
+      const fallback = await runLimitHandoff(config, {
+        workspaceId,
+        conversationId,
+        visitorMessageId,
+        question,
+        locale,
+        reason: 'no_ai_provider',
+        settings,
+        suppressVisitorMessage: settings.mode === 'suggest_only',
+        extraMetadata: {
+          language: languageMeta,
+          retrieval: queryMeta,
+          provider_unavailable: true,
+          all_models_failed: true,
+          attempted_models: attemptedModels,
+          original_error: redactSecrets(err?.message) || 'unknown_error',
+        },
+      }).catch(() => null);
+      if (fallback && fallback.committed === true) {
+        return {
+          terminal: {
+            ran: true,
+            action: 'handoff',
+            reason: 'all_ai_models_failed_handoff',
+            runId: fallback.runId || runId,
+            messageId: fallback.messageId,
+          },
+        };
+      }
+    }
     return { terminal: { ran: true, action: 'failed', reason: err?.message || 'ai_call_failed', runId } };
   }
 

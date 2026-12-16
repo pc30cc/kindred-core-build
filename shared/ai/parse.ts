@@ -31,6 +31,28 @@ export function readProviderErrorMessage(value: unknown): string | undefined {
   return asString(asRecord(asRecord(value)?.error)?.message);
 }
 
+/**
+ * The provider's own error code, as a string: OpenAI `error.code` (else
+ * `error.type`), Anthropic `error.type`, Gemini `error.status` (its numeric
+ * `error.code` is the HTTP status and is skipped).
+ */
+export function readProviderErrorCode(value: unknown): string | undefined {
+  const err = asRecord(asRecord(value)?.error);
+  if (!err) return undefined;
+  return asString(err.code) || asString(err.status) || asString(err.type) || undefined;
+}
+
+/** OpenAI's `error.param` (the request field a 400 is about), when present. */
+export function readProviderErrorParam(value: unknown): string | undefined {
+  return asString(asRecord(asRecord(value)?.error)?.param);
+}
+
+/** The model id a provider reports on a success body (`model`, Gemini `modelVersion`). */
+export function readProviderModel(value: unknown): string | undefined {
+  const data = asRecord(value);
+  return asString(data?.model) || asString(data?.modelVersion) || undefined;
+}
+
 /** Normalized tool call (mirrors AIToolCall in shared/ai/types.ts). */
 export interface ParsedToolCall {
   id?: string;

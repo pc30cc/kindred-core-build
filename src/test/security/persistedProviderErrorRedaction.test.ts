@@ -12,6 +12,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { AiBillingError } from '../../../server/services/ai-billing/errors.js';
+import { AiFailoverError } from '../../../server/services/ai/failover.js';
+import { AiRuntimeError } from '../../../server/services/ai/runtimeClient.js';
 
 const CREDENTIALS = [
   'sk-proj-ABC123456789',
@@ -91,7 +94,13 @@ function genArgs() {
 }
 
 describe('limit-handoff metadata persistence', () => {
-  beforeEach(() => { limitHandoffCalls.length = 0; aiError = new Error(DIRTY_ERROR); });
+  // The workspace-credit handoff follows Core's own AiBillingError only
+  // (2026-12-16): a provider's "no credits" text is the platform's vendor
+  // account, a failover class, never the workspace's credit.
+  beforeEach(() => {
+    limitHandoffCalls.length = 0;
+    aiError = new AiBillingError('ai_allowance_exhausted', DIRTY_ERROR);
+  });
 
   it('never persists raw provider credentials in extraMetadata.original_error', async () => {
     const r: any = await (runGenerationStage as any)(...genArgs());
@@ -101,10 +110,35 @@ describe('limit-handoff metadata persistence', () => {
   });
 
   it('keeps ordinary limit diagnostics readable', async () => {
-    aiError = new Error('workspace is out of credits: quota exhausted, model gpt-4o-mini');
+    aiError = new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted for this workspace');
     await (runGenerationStage as any)(...genArgs());
-    expect(limitHandoffCalls[0].extraMetadata.original_error)
-      .toBe('workspace is out of credits: quota exhausted, model gpt-4o-mini');
+    expect(limitHandoffCalls[0].reason).toBe('no_credits');
+    expect(limitHandoffCalls[0].extraMetadata.original_error).toBe('AI balance exhausted for this workspace');
+  });
+
+  it('a provider-side "out of credits" never reads as the workspace credit', async () => {
+    aiError = new AiRuntimeError('provider_error', 'OpenAI error: insufficient credits (no_credits)');
+    const r: any = await (runGenerationStage as any)(...genArgs());
+    expect(limitHandoffCalls).toHaveLength(0);
+    expect(r.terminal?.action).toBe('failed');
+  });
+
+  it('every model failing hands the visitor to the team, redacted', async () => {
+    aiError = new AiFailoverError(
+      [
+        { provider: 'openai', model: 'gpt-6-luna', class: 'model_unavailable', status: 404, ms: 5 },
+        { provider: 'openai', model: 'gpt-5.4-nano', class: 'provider_quota', status: 429, ms: 5 },
+      ],
+      new AiRuntimeError('provider_error', DIRTY_ERROR),
+    );
+    const r: any = await (runGenerationStage as any)(...genArgs());
+    // This double does not report a durable commit, so the stage reports the
+    // turn as failed rather than claiming a handoff that may not have happened.
+    expect(r.terminal?.action).toBe('failed');
+    expect(limitHandoffCalls).toHaveLength(1);
+    expect(limitHandoffCalls[0].reason).toBe('no_ai_provider');
+    expect(limitHandoffCalls[0].extraMetadata.attempted_models).toEqual(['openai/gpt-6-luna', 'openai/gpt-5.4-nano']);
+    assertRedacted(limitHandoffCalls[0].extraMetadata.original_error);
   });
 });
 

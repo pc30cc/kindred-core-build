@@ -25,7 +25,15 @@ import {
   AI_RUNTIME_CONTRACT_HEADER,
   type AiRuntimeErrorCode,
 } from '../shared/ai/internalRoutes.js';
-import { handleComplete, handleTest, handleEmbed, statusForCode, type RuntimeFailure } from '../runtime/ai/service.js';
+import {
+  handleComplete,
+  handleTest,
+  handleEmbed,
+  handleModels,
+  statusForCode,
+  type RuntimeFailure,
+  type ProviderFailureDetail,
+} from '../runtime/ai/service.js';
 
 const PORT = parseInt(process.env.AI_RUNTIME_PORT || process.env.PORT || '3021', 10);
 const SECRET = (process.env.AI_RUNTIME_INTERNAL_SECRET || '').trim();
@@ -67,8 +75,21 @@ function presentedSecret(req: express.Request): string | null {
   return null;
 }
 
-function sendError(res: express.Response, code: AiRuntimeErrorCode, message: string) {
-  res.status(statusForCode(code)).json({ error: code, message, contractVersion: AI_RUNTIME_CONTRACT_VERSION });
+function sendError(
+  res: express.Response,
+  code: AiRuntimeErrorCode,
+  message: string,
+  detail: ProviderFailureDetail = {},
+) {
+  res.status(statusForCode(code)).json({
+    error: code,
+    message,
+    contractVersion: AI_RUNTIME_CONTRACT_VERSION,
+    // Optional, additive: an older Core ignores them.
+    ...(detail.providerStatus ? { providerStatus: detail.providerStatus } : {}),
+    ...(detail.providerCode ? { providerCode: detail.providerCode } : {}),
+    ...(detail.errorClass ? { errorClass: detail.errorClass } : {}),
+  });
 }
 
 function requireInternal(req: express.Request, res: express.Response): boolean {
@@ -120,7 +141,7 @@ app.post(AI_RUNTIME_ROUTES.complete, async (req, res) => {
   // (strictNullChecks is off for the server tsconfig, so narrow explicitly.)
   if (!result.ok) {
     const failure = result as RuntimeFailure;
-    return sendError(res, failure.code, failure.message);
+    return sendError(res, failure.code, failure.message, failure);
   }
   res.json({ ok: true, response: result.data.response });
 });
@@ -142,9 +163,20 @@ app.post(AI_RUNTIME_ROUTES.embed, async (req, res) => {
   // (strictNullChecks is off for the server tsconfig, so narrow explicitly.)
   if (!result.ok) {
     const failure = result as RuntimeFailure;
-    return sendError(res, failure.code, failure.message);
+    return sendError(res, failure.code, failure.message, failure);
   }
   res.json({ ok: true, vectors: result.data.vectors });
+});
+
+app.post(AI_RUNTIME_ROUTES.models, async (req, res) => {
+  if (!requireInternal(req, res)) return;
+  const result = await handleModels(req.body);
+  // (strictNullChecks is off for the server tsconfig, so narrow explicitly.)
+  if (!result.ok) {
+    const failure = result as RuntimeFailure;
+    return sendError(res, failure.code, failure.message, failure);
+  }
+  res.json({ ok: true, models: result.data.models });
 });
 
 app.use((_req, res) => {

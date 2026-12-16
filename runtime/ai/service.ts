@@ -6,16 +6,38 @@
  * provider config, so the runtime holds NO database access, NO service-role
  * key and NO long-lived credentials.
  */
-import { executeProviderCompletion, testAIConnection, isSupportedProvider } from './providers/executor.js';
+import {
+  executeProviderCompletion,
+  testAIConnection,
+  isSupportedProvider,
+  listProviderModels,
+  ProviderHttpError,
+  ProviderTransportError,
+} from './providers/executor.js';
 import { withDefaultBaseUrl, isOpenAICompatible } from './providers/catalog.js';
 import { embedTexts, type EmbedProviderConfig } from './providers/embeddings.js';
 import { createSafeTestFetch, createSafeProviderFetch, providerHostPolicy } from './providers/safeTransport.js';
 import { redactSecrets } from '../../shared/security/redactSecrets.js';
 import { isOperatorAllowedPrivateHost } from '../../shared/ai/endpointPolicy.js';
-import type { AIConfig, AIRequest, AIResponse, AIConnectionTestResult, HttpFetch } from '../../shared/ai/types.js';
-import type { AiRuntimeErrorCode } from '../../shared/ai/internalRoutes.js';
+import { classifyProviderFailure, type AiFailureClass } from '../../shared/ai/failover.js';
+import type {
+  AIConfig,
+  AIRequest,
+  AIResponse,
+  AIConnectionTestResult,
+  AIModelInfo,
+  HttpFetch,
+} from '../../shared/ai/types.js';
+import { AI_RUNTIME_PROVIDER_ERROR_STATUS, type AiRuntimeErrorCode } from '../../shared/ai/internalRoutes.js';
 
-export interface RuntimeFailure {
+/** Typed detail of a provider failure (optional, additive fields of the error payload). */
+export interface ProviderFailureDetail {
+  providerStatus?: number;
+  providerCode?: string;
+  errorClass?: AiFailureClass;
+}
+
+export interface RuntimeFailure extends ProviderFailureDetail {
   ok: false;
   code: AiRuntimeErrorCode;
   message: string;
@@ -23,8 +45,34 @@ export interface RuntimeFailure {
 export interface RuntimeSuccess<T> { ok: true; data: T }
 export type RuntimeResult<T> = RuntimeSuccess<T> | RuntimeFailure;
 
-function fail(code: AiRuntimeErrorCode, message: string): RuntimeFailure {
-  return { ok: false, code, message: redactSecrets(message) || code };
+function fail(code: AiRuntimeErrorCode, message: string, detail: ProviderFailureDetail = {}): RuntimeFailure {
+  return {
+    ok: false,
+    code,
+    message: redactSecrets(message) || code,
+    ...(detail.providerStatus ? { providerStatus: detail.providerStatus } : {}),
+    ...(detail.providerCode ? { providerCode: redactSecrets(detail.providerCode).slice(0, 120) } : {}),
+    ...(detail.errorClass ? { errorClass: detail.errorClass } : {}),
+  };
+}
+
+/**
+ * What Core needs to decide on a failover: the provider's HTTP status, its
+ * own error code and the failure class. Network and budget failures are
+ * classed without a status.
+ */
+export function providerFailureDetail(err: unknown): ProviderFailureDetail {
+  if (err instanceof ProviderHttpError) {
+    return {
+      providerStatus: err.status,
+      ...(err.providerCode ? { providerCode: err.providerCode } : {}),
+      errorClass: classifyProviderFailure({ status: err.status, code: err.providerCode, message: err.message }),
+    };
+  }
+  if (err instanceof ProviderTransportError) {
+    return { errorClass: err.kind === 'network' ? 'network' : 'timeout' };
+  }
+  return {};
 }
 
 /** Untrusted JSON body posted to the runtime; every field is validated before use. */
@@ -86,7 +134,29 @@ export async function handleComplete(body: unknown): Promise<RuntimeResult<{ res
     // usage/accounting row even across transport replays.
     return { ok: true, data: { response: { ...response, requestId: request.requestId } } };
   } catch (err: unknown) {
-    return fail('provider_error', errorMessage(err) || 'provider call failed');
+    return fail('provider_error', errorMessage(err) || 'provider call failed', providerFailureDetail(err));
+  }
+}
+
+/**
+ * Lists the provider's models with the key in `config` (Super Admin's model
+ * sync and "add model by id" checks). Same transport rules as a completion.
+ * `config.model` is not needed here.
+ */
+export async function handleModels(body: unknown): Promise<RuntimeResult<{ models: AIModelInfo[] }>> {
+  const config = (body as RuntimeRequestBody)?.config as AIConfig | undefined;
+  if (!config || typeof config.provider !== 'string' || !config.provider) {
+    return fail('invalid_request', 'config.provider is required');
+  }
+  if (!isSupportedProvider(config.provider)) {
+    return fail('unsupported_provider', `Unsupported AI provider: ${config.provider}`);
+  }
+  try {
+    const normalized = { ...config, model: typeof config.model === 'string' ? config.model : '' };
+    const models = await listProviderModels(withDefaultBaseUrl(normalized), providerFetchFor(normalized));
+    return { ok: true, data: { models } };
+  } catch (err: unknown) {
+    return fail('provider_error', errorMessage(err) || 'model listing failed', providerFailureDetail(err));
   }
 }
 
@@ -127,11 +197,15 @@ export async function handleEmbed(body: unknown): Promise<RuntimeResult<{ vector
     const vectors = await embedTexts(config, texts, providerFetchFor(config));
     return { ok: true, data: { vectors } };
   } catch (err: unknown) {
-    return fail('provider_error', errorMessage(err) || 'embedding call failed');
+    return fail('provider_error', errorMessage(err) || 'embedding call failed', providerFailureDetail(err));
   }
 }
 
-/** HTTP status for each failure code. */
+/**
+ * HTTP status for each failure code. A provider failure is 424, not 502:
+ * Cloudflare (in front of the runtime) swaps an origin 5xx body for its own
+ * HTML page, so the provider's message never reached Core (2026-12-16).
+ */
 export function statusForCode(code: AiRuntimeErrorCode): number {
   switch (code) {
     case 'invalid_request':
@@ -142,7 +216,7 @@ export function statusForCode(code: AiRuntimeErrorCode): number {
     case 'contract_mismatch':
       return 409;
     case 'provider_error':
-      return 502;
+      return AI_RUNTIME_PROVIDER_ERROR_STATUS;
     default:
       return 500;
   }

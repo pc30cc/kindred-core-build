@@ -21,12 +21,16 @@ import {
   parseAnthropicMessage,
   parseGeminiGenerateContent,
   readProviderErrorMessage,
+  readProviderErrorCode,
+  readProviderErrorParam,
+  readProviderModel,
 } from '../../../shared/ai/parse.js';
 import type {
   AIConfig,
   AIRequest,
   AIResponse,
   AIConnectionTestResult,
+  AIModelInfo,
   HttpFetch,
   JsonResponse,
 } from '../../../shared/ai/types.js';
@@ -54,6 +58,39 @@ interface ErrorLike {
 }
 
 type JsonBody = Record<string, unknown>;
+
+/**
+ * A provider answered with an HTTP error. Carries the status and the
+ * provider's own error code so Core can tell "model retired" from "key
+ * rejected" from "overloaded" (shared/ai/failover.ts). The message keeps the
+ * historical `<Vendor> error: <provider message>` form.
+ */
+export class ProviderHttpError extends Error {
+  readonly status: number;
+  readonly providerCode?: string;
+  readonly providerParam?: string;
+  constructor(vendor: string, res: JsonResponse) {
+    super(`${vendor} error: ${readProviderErrorMessage(res.data) || res.statusText || `HTTP ${res.status}`}`);
+    this.name = 'ProviderHttpError';
+    this.status = res.status;
+    this.providerCode = readProviderErrorCode(res.data);
+    this.providerParam = readProviderErrorParam(res.data);
+  }
+}
+
+/**
+ * The provider could not be reached or did not answer in time: 'network'
+ * (connection failures), 'timeout' (a per-request abort), 'budget' (the
+ * runtime's total wall clock ran out). Messages are unchanged from before.
+ */
+export class ProviderTransportError extends Error {
+  readonly kind: 'network' | 'timeout' | 'budget';
+  constructor(kind: 'network' | 'timeout' | 'budget', message: string) {
+    super(message);
+    this.name = 'ProviderTransportError';
+    this.kind = kind;
+  }
+}
 
 /**
  * Reads the JSON body while the request deadline is still armed. An abort
@@ -88,7 +125,7 @@ export async function requestJsonWithRetry(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      throw new Error(`AI request exceeded the ${AI_TOTAL_BUDGET_MS}ms total budget`);
+      throw new ProviderTransportError('budget', `AI request exceeded the ${AI_TOTAL_BUDGET_MS}ms total budget`);
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), Math.min(timeoutMs, remaining));
@@ -124,7 +161,8 @@ export async function requestJsonWithRetry(
       const delay = 750 * Math.pow(2, attempt - 1); // 750ms, 1.5s
       const budgetLeft = deadline - Date.now() - delay;
       if (!transient || attempt === maxAttempts || budgetLeft <= 0) {
-        throw new Error(
+        throw new ProviderTransportError(
+          err?.name === 'AbortError' ? 'timeout' : 'network',
           `AI network error after ${attempt} attempt(s): ${redactSecrets(detail) || err?.name || 'unknown'}`,
         );
       }
@@ -157,7 +195,37 @@ function priorMessages(req: AIRequest): { role: 'user' | 'assistant'; content: s
  * request shape is derived from the selected model.
  */
 export function usesCompletionTokenParam(model: string): boolean {
-  return /^(gpt-5|o1|o3|o4)/i.test(String(model || '').trim());
+  // gpt-5 and every later generation (gpt-6-luna, gpt-6.1-terra, a future
+  // gpt-7 …) and the o-series, with or without a vendor prefix
+  // ("openai/gpt-6-luna" on OpenRouter). A model this misses is still served:
+  // callOpenAI re-shapes once when the provider names the parameter.
+  return /(^|\/)(gpt-([5-9]|[1-9]\d)|o\d)/i.test(String(model || '').trim());
+}
+
+/** The request fields a model may refuse with 400 `unsupported_parameter`. */
+const RESHAPE_PARAMS = ['max_tokens', 'temperature', 'reasoning_effort'] as const;
+type ReshapeParam = (typeof RESHAPE_PARAMS)[number];
+
+/**
+ * Which request field an OpenAI 400 refuses, when it is one we can fix in
+ * place (`unsupported_parameter` / `unsupported_value` naming max_tokens,
+ * temperature or reasoning_effort). Null for anything else.
+ */
+export function refusedOpenAIParam(err: ProviderHttpError): ReshapeParam | null {
+  if (err.status !== 400) return null;
+  const code = String(err.providerCode || '').toLowerCase();
+  const message = err.message || '';
+  const unsupported =
+    code === 'unsupported_parameter' || code === 'unsupported_value' || /unsupported (parameter|value)/i.test(message);
+  if (!unsupported) return null;
+  const param = String(err.providerParam || '').toLowerCase();
+  for (const p of RESHAPE_PARAMS) {
+    if (param === p) return p;
+  }
+  for (const p of RESHAPE_PARAMS) {
+    if (new RegExp(`['"\`]?${p}['"\`]?`, 'i').test(message)) return p;
+  }
+  return null;
 }
 
 /**
@@ -178,17 +246,18 @@ export function reasoningCompletionTokens(maxTokens: number): number {
 }
 
 
-async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch): Promise<AIResponse> {
-  const start = Date.now();
-  const baseUrl = config.baseUrl || PROVIDER_BASE_URLS.openai;
-  const model = req.model || config.model || 'gpt-4o-mini';
-
-  const headers: Record<string, string> = {
-    'Authorization': `Bearer ${config.apiKey}`,
-    'Content-Type': 'application/json',
-  };
-  if (config.orgId) headers['OpenAI-Organization'] = config.orgId;
-
+/**
+ * Chat body for an OpenAI-compatible model. 'classic' sends max_tokens and
+ * temperature; 'completion' sends max_completion_tokens (with reasoning
+ * headroom) and no temperature, as gpt-5+/o-series require.
+ */
+export function shapeOpenAIBody(
+  model: string,
+  req: AIRequest,
+  config: AIConfig,
+  shape: 'classic' | 'completion',
+  options: { reasoningEffort?: boolean } = {},
+): JsonBody {
   const maxTokens = req.maxTokens || config.maxTokens || 4096;
   const body: JsonBody = {
     model,
@@ -198,11 +267,13 @@ async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
       { role: 'user', content: req.prompt },
     ],
   };
-  if (usesCompletionTokenParam(model)) {
+  if (shape === 'completion') {
     body.max_completion_tokens = reasoningCompletionTokens(maxTokens);
     // Keep latency and reasoning-token spend low for support answers; the
     // caller can still override via req.reasoningEffort.
-    body.reasoning_effort = (req as AIRequest & { reasoningEffort?: string }).reasoningEffort || 'low';
+    if (options.reasoningEffort !== false) {
+      body.reasoning_effort = (req as AIRequest & { reasoningEffort?: string }).reasoningEffort || 'low';
+    }
   } else {
     body.max_tokens = maxTokens;
     body.temperature = req.temperature ?? config.temperature ?? 0.7;
@@ -214,24 +285,66 @@ async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
     body.tools = req.tools;
     body.tool_choice = req.toolChoice || 'auto';
   }
+  return body;
+}
 
-  const res = await requestJsonWithRetry(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+async function callOpenAI(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetch): Promise<AIResponse> {
+  const start = Date.now();
+  const baseUrl = config.baseUrl || PROVIDER_BASE_URLS.openai;
+  const model = req.model || config.model || 'gpt-4o-mini';
+
+  const headers: Record<string, string> = {
+    'Authorization': `Bearer ${config.apiKey}`,
+    'Content-Type': 'application/json',
+  };
+  if (config.orgId) headers['OpenAI-Organization'] = config.orgId;
+
+  const send = (body: JsonBody) =>
+    requestJsonWithRetry(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+
+  let shape: 'classic' | 'completion' = usesCompletionTokenParam(model) ? 'completion' : 'classic';
+  let res = await send(shapeOpenAIBody(model, req, config, shape));
 
   if (!res.ok) {
-    throw new Error(`OpenAI error: ${readProviderErrorMessage(res.data) || res.statusText}`);
+    // A model newer than our shaping rule (e.g. gpt-6-luna before the rule
+    // knew it) refuses max_tokens / temperature, or a completion-shaped model
+    // refuses reasoning_effort. The provider names the field: re-shape ONCE,
+    // inside this same runtime call, instead of failing the turn.
+    const refused = refusedOpenAIParam(new ProviderHttpError('OpenAI', res));
+    if (refused) {
+      const reshaped =
+        refused === 'reasoning_effort'
+          ? shapeOpenAIBody(model, req, config, 'completion', { reasoningEffort: false })
+          : shape === 'classic'
+            ? shapeOpenAIBody(model, req, config, 'completion', { reasoningEffort: false })
+            : null;
+      if (reshaped) {
+        console.warn('[ai-runtime] provider refused a request field, re-shaping once', { model, refused });
+        shape = 'completion';
+        res = await send(reshaped);
+      }
+    }
+  }
+
+  if (!res.ok) {
+    throw new ProviderHttpError('OpenAI', res);
   }
 
   const latencyMs = Date.now() - start;
   const parsed = parseOpenAIChatCompletion(res.data);
+  const providerModel = readProviderModel(res.data);
 
   return {
     text: parsed.text,
     model,
-    provider: 'openai',
+    // The configured vendor (groq, openrouter, …), not always 'openai': the
+    // rate card and the health memory are keyed by it.
+    provider: config.provider || 'openai',
+    ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
     promptTokens: parsed.usage.promptTokens,
@@ -275,16 +388,18 @@ async function callAnthropic(config: AIConfig, req: AIRequest, fetchImpl?: HttpF
   }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
 
   if (!res.ok) {
-    throw new Error(`Anthropic error: ${readProviderErrorMessage(res.data) || res.statusText}`);
+    throw new ProviderHttpError('Anthropic', res);
   }
 
   const latencyMs = Date.now() - start;
   const parsed = parseAnthropicMessage(res.data);
+  const providerModel = readProviderModel(res.data);
 
   return {
     text: parsed.text,
     model,
-    provider: 'anthropic',
+    provider: config.provider || 'anthropic',
+    ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
     promptTokens: parsed.usage.promptTokens,
@@ -332,16 +447,18 @@ async function callGemini(config: AIConfig, req: AIRequest, fetchImpl?: HttpFetc
   );
 
   if (!res.ok) {
-    throw new Error(`Gemini error: ${readProviderErrorMessage(res.data) || res.statusText}`);
+    throw new ProviderHttpError('Gemini', res);
   }
 
   const latencyMs = Date.now() - start;
   const parsed = parseGeminiGenerateContent(res.data);
+  const providerModel = readProviderModel(res.data);
 
   return {
     text: parsed.text,
     model,
-    provider: 'gemini',
+    provider: config.provider || 'gemini',
+    ...(providerModel ? { providerModel } : {}),
     ...(parsed.toolCalls ? { toolCalls: parsed.toolCalls } : {}),
     ...(parsed.finishReason ? { finishReason: parsed.finishReason } : {}),
     promptTokens: parsed.usage.promptTokens,
@@ -424,4 +541,134 @@ export async function testAIConnection(
     const err = caught as ErrorLike | null | undefined;
     return { success: false, latencyMs: 0, model: config.model, error: redactSecrets(err?.message) || 'unknown_error' };
   }
+}
+
+// ─── Model listing ───────────────────────────────────────────────
+
+function asObj(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function asPositiveInt(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : undefined;
+}
+
+/** OpenRouter publishes USD per token as strings; the catalog speaks USD per 1M tokens. */
+function perMillion(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.round(n * 1_000_000 * 1e6) / 1e6;
+}
+
+export function guessModelKind(id: string, methods?: unknown): AIModelInfo['kind'] {
+  const lowerId = id.toLowerCase();
+  if (Array.isArray(methods)) {
+    if (methods.includes('generateContent')) return 'chat';
+    if (methods.includes('embedContent')) return 'embedding';
+    return 'other';
+  }
+  if (/embed/.test(lowerId)) return 'embedding';
+  if (/(whisper|tts|dall-e|image|audio|moderation|transcribe|realtime|search|sora)/.test(lowerId)) return 'other';
+  return 'chat';
+}
+
+function sortModels(models: AIModelInfo[]): AIModelInfo[] {
+  const seen = new Set<string>();
+  return models
+    .filter((m) => m.id && !seen.has(m.id) && seen.add(m.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * Lists the models a provider offers to the given key. Networking only; the
+ * catalog, prices and routing stay in Core. OpenAI-compatible vendors answer
+ * `GET /models`, Anthropic `GET /v1/models`, Gemini `GET /models`.
+ */
+export async function listProviderModels(config: AIConfig, fetchImpl?: HttpFetch): Promise<AIModelInfo[]> {
+  const handler = providerHandlers[config.provider];
+  if (!handler) throw new Error(`Unsupported AI provider: ${config.provider}`);
+  assertProviderConfig(config);
+
+  if (handler === callAnthropic) {
+    const res = await requestJsonWithRetry(`${config.baseUrl || 'https://api.anthropic.com'}/v1/models?limit=1000`, {
+      method: 'GET',
+      headers: { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
+    }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+    if (!res.ok) throw new ProviderHttpError('Anthropic', res);
+    const rows = Array.isArray(asObj(res.data)?.data) ? (asObj(res.data)?.data as unknown[]) : [];
+    return sortModels(
+      rows.map((row) => {
+        const r = asObj(row) || {};
+        const id = typeof r.id === 'string' ? r.id : '';
+        return {
+          id,
+          ...(typeof r.display_name === 'string' ? { displayName: r.display_name } : {}),
+          kind: guessModelKind(id),
+        };
+      }),
+    );
+  }
+
+  if (handler === callGemini) {
+    const base = config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta';
+    const res = await requestJsonWithRetry(`${base}/models?pageSize=1000&key=${config.apiKey}`, {
+      method: 'GET',
+    }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+    if (!res.ok) throw new ProviderHttpError('Gemini', res);
+    const rows = Array.isArray(asObj(res.data)?.models) ? (asObj(res.data)?.models as unknown[]) : [];
+    return sortModels(
+      rows.map((row) => {
+        const r = asObj(row) || {};
+        const id = typeof r.name === 'string' ? r.name.replace(/^models\//, '') : '';
+        const contextWindow = asPositiveInt(r.inputTokenLimit);
+        const maxOutput = asPositiveInt(r.outputTokenLimit);
+        return {
+          id,
+          ...(typeof r.displayName === 'string' ? { displayName: r.displayName } : {}),
+          ...(contextWindow ? { contextWindow } : {}),
+          ...(maxOutput ? { maxOutput } : {}),
+          kind: guessModelKind(id, r.supportedGenerationMethods),
+        };
+      }),
+    );
+  }
+
+  // OpenAI and every OpenAI-compatible vendor.
+  const headers: Record<string, string> = { Authorization: `Bearer ${config.apiKey}` };
+  if (config.orgId) headers['OpenAI-Organization'] = config.orgId;
+  const res = await requestJsonWithRetry(`${config.baseUrl || PROVIDER_BASE_URLS.openai}/models`, {
+    method: 'GET',
+    headers,
+  }, AI_RETRY_ATTEMPTS, AI_HTTP_TIMEOUT_MS, fetchImpl);
+  if (!res.ok) throw new ProviderHttpError('OpenAI', res);
+  const rows = Array.isArray(asObj(res.data)?.data) ? (asObj(res.data)?.data as unknown[]) : [];
+  return sortModels(
+    rows.map((row) => {
+      const r = asObj(row) || {};
+      const id = typeof r.id === 'string' ? r.id : '';
+      const pricing = asObj(r.pricing);
+      const inputPerMTokUsd = perMillion(pricing?.prompt);
+      const outputPerMTokUsd = perMillion(pricing?.completion);
+      const contextWindow = asPositiveInt(r.context_length) ?? asPositiveInt(r.context_window);
+      const maxOutput = asPositiveInt(asObj(r.top_provider)?.max_completion_tokens);
+      return {
+        id,
+        ...(typeof r.name === 'string' && r.name !== id ? { displayName: r.name } : {}),
+        ...(contextWindow ? { contextWindow } : {}),
+        ...(maxOutput ? { maxOutput } : {}),
+        kind: guessModelKind(id),
+        ...(inputPerMTokUsd !== undefined || outputPerMTokUsd !== undefined
+          ? { pricing: { ...(inputPerMTokUsd !== undefined ? { inputPerMTokUsd } : {}), ...(outputPerMTokUsd !== undefined ? { outputPerMTokUsd } : {}) } }
+          : {}),
+      };
+    }),
+  );
+}
+
+/** Runtime handler keys, for the shared/ai/providerIds.ts parity test. */
+export function supportedProviderIds(): string[] {
+  return Object.keys(providerHandlers);
 }

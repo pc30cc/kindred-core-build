@@ -157,13 +157,64 @@ describe('the AI model card', () => {
     expect(screen.getByRole('status').textContent).toContain('GPT Old');
   });
 
-  it('every text it uses exists in en, fa and tr', async () => {
-    h.usedKeys.clear();
+  it('a stale choice is cleared from its notice: the stored row goes (save null)', async () => {
+    h.view = { ...h.view, choice: { provider: 'openai', model: 'gpt-old', displayName: 'GPT Old', inUse: false } };
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: en.aiAgent.persona.model.useDefault }));
+    await waitFor(() => expect(h.saved).toEqual([null]));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  });
+
+  it('a stale choice is cleared by clicking the (already shown) platform default too', async () => {
+    h.view = { ...h.view, choice: { provider: 'openai', model: 'gpt-old', displayName: 'GPT Old', inUse: false } };
+    renderCard();
+    const radios = await screen.findAllByRole('radio');
+    expect(radios[0]).toBeChecked();
+    fireEvent.click(radios[0]);
+    await waitFor(() => expect(h.saved).toEqual([null]));
+  });
+
+  it('with no stored choice, clicking the platform default sends nothing', async () => {
+    renderCard();
+    const radios = await screen.findAllByRole('radio');
+    fireEvent.click(radios[0]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.saved).toEqual([]);
+  });
+
+  it('a member does not get the clear button', async () => {
+    h.view = { ...h.view, access: 'view', choice: { provider: 'openai', model: 'gpt-old', displayName: 'GPT Old', inUse: false } };
     renderCard();
     await screen.findAllByRole('radio');
-    h.view = { ...h.view, access: 'locked', options: [] };
-    renderCard();
-    const keys = [...h.usedKeys, ...Object.keys(en.aiAgent.persona.model.error).map((k) => `aiAgent.persona.model.error.${k}`)];
+    expect(screen.queryByRole('button', { name: en.aiAgent.persona.model.useDefault })).toBeNull();
+  });
+
+  it('every text it uses exists in en, fa and tr', async () => {
+    h.usedKeys.clear();
+    // Every variant of the card, each rendered to the end.
+    const variants: ModelChoiceView[] = [
+      { ...VIEW, options: [{ ...VIEW.options[0], costPerConversation: null }], choice: { provider: 'openai', model: 'gpt-old', displayName: 'GPT Old', inUse: false } },
+      { ...VIEW, access: 'view', options: [] },
+      { ...VIEW, access: 'locked', options: [], choice: null },
+    ];
+    for (const v of variants) {
+      document.body.innerHTML = '';
+      h.view = structuredClone(v);
+      renderCard();
+      if (v.access === 'locked') await screen.findByText(en.billing.plans.feat.ai_model_choice);
+      else await screen.findAllByRole('radio');
+    }
+    for (const key of [
+      'aiAgent.persona.model.locked', 'aiAgent.persona.model.upgrade', 'billing.plans.feat.ai_model_choice',
+      'aiAgent.persona.model.viewOnly', 'aiAgent.persona.model.notInUse', 'aiAgent.persona.model.useDefault',
+      'aiAgent.persona.model.noOptions', 'aiAgent.persona.model.priceIncomplete', 'aiAgent.persona.model.instant',
+    ]) expect(h.usedKeys, key).toContain(key);
+    // Toasts are not rendered here: listed by hand.
+    const keys = [
+      ...h.usedKeys,
+      'aiAgent.persona.model.saved',
+      ...Object.keys(en.aiAgent.persona.model.error).map((k) => `aiAgent.persona.model.error.${k}`),
+    ];
     const read = (obj: unknown, key: string) => key.split('.').reduce<unknown>((a, p) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[p] : undefined), obj);
     for (const [code, locale] of [['en', en], ['fa', fa], ['tr', tr]] as const) {
       for (const key of keys) expect(typeof read(locale, key), `${code}: ${key}`).toBe('string');

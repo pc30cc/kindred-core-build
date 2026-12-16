@@ -8221,6 +8221,7 @@ const en = {
         instant: 'A new choice is saved right away and applies from the next message.',
         viewOnly: 'Only the workspace owner and admins can change the model.',
         notInUse: 'Your saved model is no longer offered, so the platform default answers now:',
+        useDefault: 'Use the platform default',
         noOptions: 'No other models are offered yet.',
         locked: 'Your plan does not include it: the platform picks the model for you.',
         upgrade: 'See plans',

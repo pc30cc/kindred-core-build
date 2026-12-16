@@ -8204,6 +8204,7 @@ const tr: TranslationKeys = {
         instant: 'Yeni seçim hemen kaydedilir ve bir sonraki mesajdan itibaren geçerli olur.',
         viewOnly: 'Modeli yalnızca çalışma alanının sahibi ve yöneticileri değiştirebilir.',
         notInUse: 'Kaydettiğiniz model artık sunulmuyor, bu yüzden şu an platform varsayılanı yanıt veriyor:',
+        useDefault: 'Platform varsayılanını kullan',
         noOptions: 'Henüz başka model sunulmuyor.',
         locked: 'Planınız bunu içermiyor: modeli sizin için platform seçer.',
         upgrade: 'Planları gör',

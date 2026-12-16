@@ -94,14 +94,25 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
 
   const canEdit = view.access === 'edit';
   const selected = view.choice && view.choice.inUse ? modelOptionValue(view.choice) : PLATFORM;
+  const staleChoice = !!view.choice && !view.choice.inUse;
   const busy = save.isPending;
 
   return section(
     <div className="space-y-4" data-model-choice={view.access}>
       {view.choice && !view.choice.inUse && (
-        <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-          {t('aiAgent.persona.model.notInUse')} <span data-latin-digits="" dir="ltr">{view.choice.displayName}</span>
-        </p>
+        <div role="status" className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            {t('aiAgent.persona.model.notInUse')} <span data-latin-digits="" dir="ltr">{view.choice.displayName}</span>
+          </p>
+          {/* The radio already shows the platform default, so clicking it sends
+              nothing: this clears the stored choice, which would otherwise come
+              back if the model is offered again. */}
+          {canEdit && (
+            <Button size="sm" variant="outline" className="shrink-0" disabled={busy} onClick={() => save.mutate(PLATFORM)}>
+              {t('aiAgent.persona.model.useDefault')}
+            </Button>
+          )}
+        </div>
       )}
       <RadioGroup
         dir={dir}
@@ -123,7 +134,16 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
                 'has-[[data-state=checked]]:border-primary/60 has-[[data-state=checked]]:bg-primary/5',
               )}
             >
-              <RadioGroupItem value={value} id={itemId} className="mt-0.5 shrink-0" aria-labelledby={`${itemId}-title`} />
+              <RadioGroupItem
+                value={value}
+                id={itemId}
+                className="mt-0.5 shrink-0"
+                aria-labelledby={`${itemId}-title`}
+                // A stale stored choice leaves the platform default checked,
+                // and a click on the checked radio changes no value: clear the
+                // stored row from here as well (the notice has a button too).
+                onClick={value === PLATFORM && staleChoice && canEdit && !busy ? () => save.mutate(PLATFORM) : undefined}
+              />
               <span className="min-w-0 flex-1">
                 {option ? (
                   <>

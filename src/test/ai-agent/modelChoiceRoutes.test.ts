@@ -117,7 +117,10 @@ vi.mock('../../../server/services/ai-agent/playground.js', () => ({
   runPlayground: async (_c: unknown, input: Row) => {
     state.playgroundInput = input;
     const cfg = input.modelConfig as { provider: string; model: string; apiKey: string } | undefined;
-    return { action: 'answer', provider: cfg?.provider ?? null, model: cfg?.model ?? null };
+    return {
+      action: 'blocked', provider: cfg?.provider ?? 'openai', model: cfg?.model ?? 'gpt-5.4-nano',
+      debug: { error: 'All AI models failed: openai/gpt-5.4-nano (model_unavailable)' },
+    };
   },
 }));
 
@@ -352,6 +355,26 @@ describe('the playground model override', () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('model_not_available');
     expect(state.playgroundInput).toBeNull();
+  });
+
+  it('without the plan key the answer names no model and carries no raw AI error', async () => {
+    state.planAllows = false;
+    const res = await play({});
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('provider');
+    expect(res.body).not.toHaveProperty('model');
+    expect(res.body.debug).toEqual({ error: 'ai_call_failed' });
+    expect(JSON.stringify(res.body)).not.toMatch(/gpt|openai/i);
+  });
+
+  it('with the plan key, or for the Super Admin, the model is named', async () => {
+    const withKey = await play({});
+    expect(withKey.body).toMatchObject({ provider: 'openai', model: 'gpt-5.4-nano' });
+    state.planAllows = false;
+    state.member = { userId: 'u-super', role: null, isAdmin: true };
+    const admin = await play({});
+    expect(admin.body).toMatchObject({ provider: 'openai', model: 'gpt-5.4-nano' });
+    expect(admin.body.debug.error).toContain('gpt-5.4-nano');
   });
 
   it.each([

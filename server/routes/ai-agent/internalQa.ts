@@ -14,6 +14,7 @@ import { readRows } from '../../lib/pagedRows.js';
 import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js';
 import { requireModule } from '../../middleware/featureGating.js';
 import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
+import { workspacePlanAllowsChoice } from '../../services/ai/workspaceModelChoice.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
@@ -156,6 +157,16 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
       guidanceOverride,
       modelConfig,
     });
+    // Without the plan key a workspace is never told which model answers
+    // (owner decision 5, shared/aiModelChoice.ts): no provider, no model, and
+    // no raw AI error (a failover error names the models it tried). The
+    // Super Admin always sees them.
+    if (!auth.isAdmin && !(await workspacePlanAllowsChoice(config, workspaceId))) {
+      const { provider: _provider, model: _model, ...rest } = result;
+      const debug = { ...(rest.debug ?? {}) };
+      if ('error' in debug) debug.error = 'ai_call_failed';
+      return res.json({ ...rest, debug });
+    }
     return res.json(result);
   } catch (err) {
     return res.status(500).json({ error: 'playground_failed', details: errorMessage(err) });

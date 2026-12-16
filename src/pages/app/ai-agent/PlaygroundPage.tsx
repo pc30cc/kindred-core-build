@@ -243,10 +243,13 @@ export default function PlaygroundPage() {
                         <p className="text-muted-foreground">{t('aiAgent.playground.result.confidence')}</p>
                         <p className="font-mono">{t('aiAgent.playground.format.percent', { value: percent(result.confidence) })}</p>
                       </div>
-                      <div className="rounded-md border p-2">
-                        <p className="text-muted-foreground">{t('aiAgent.playground.result.providerModel')}</p>
-                        <p className="font-mono truncate" data-latin-digits="">{result.provider || '—'} / {result.model || '—'}</p>
-                      </div>
+                      {/* The server names the model only when the plan lets the workspace choose it. */}
+                      {('provider' in result || 'model' in result) && (
+                        <div className="rounded-md border p-2" data-playground-model="">
+                          <p className="text-muted-foreground">{t('aiAgent.playground.result.providerModel')}</p>
+                          <p className="font-mono truncate" data-latin-digits="">{result.provider || '—'} / {result.model || '—'}</p>
+                        </div>
+                      )}
                     </div>
                     {result.retrievedArticles.length > 0 && (
                       <div>

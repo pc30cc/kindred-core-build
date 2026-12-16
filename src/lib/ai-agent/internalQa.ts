@@ -16,8 +16,9 @@ export interface PlaygroundResult {
   answer: string | null;
   retrievedArticles: Array<{ id: string; kind: 'qna' | 'kb_article'; title: string; slug: string | null; locale: string | null; score: number }>;
   confidence: number;
-  provider: string | null;
-  model: string | null;
+  /** Absent when the workspace's plan does not let it choose its AI model (no model is named then). */
+  provider?: string | null;
+  model?: string | null;
   creditsUsed: number;
   runId: string | null;
   fallbackMessage: string;

@@ -39,6 +39,27 @@ const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACKS_UNAV
 
 type Chosen = { pack: AiPack; key: string; online: boolean };
 
+/**
+ * The price of one conversation, from the server's UNROUNDED minor units:
+ * never floored (a price is not a balance). Rial is shown as the page's
+ * Toman; other currencies keep up to 4 decimals of the major unit, so
+ * $0.0173 reads "$0.0173", not "$0.01". Under half a minor unit (it would
+ * read as nothing) it is not shown: null.
+ */
+function unitPrice(
+  costMinor: number | null | undefined,
+  currency: string,
+  locale: string,
+  amount: (minor: number) => string,
+): string | null {
+  if (typeof costMinor !== 'number' || !Number.isFinite(costMinor) || costMinor < 0.5) return null;
+  if (currency.toUpperCase() === 'IRR') return amount(Math.round(costMinor));
+  const tag = locale === 'fa' ? 'fa-IR' : locale === 'tr' ? 'tr-TR' : 'en-US';
+  return new Intl.NumberFormat(tag, {
+    style: 'currency', currency: currency.toUpperCase(), minimumFractionDigits: 2, maximumFractionDigits: 4,
+  }).format(costMinor / 100);
+}
+
 /** A whole number in the page language's digits (Persian digits in fa, as the amounts beside it). */
 function localNumber(n: number, locale: string): string {
   const tag = locale === 'fa' ? 'fa-IR' : locale === 'tr' ? 'tr-TR' : 'en-US';
@@ -190,10 +211,10 @@ export default function AiCreditCard({
                     />
                   )
                   : t('billing.account.ai.conversationsAvailable', { count: count(conv.available) })}
-                {typeof conv.cost_minor === 'number' && conv.cost_minor > 0 && (
+                {unitPrice(conv.cost_minor, currency, locale, amount) && (
                   <span data-testid="ai-conversation-cost">
                     {' · '}
-                    {t('billing.account.ai.conversationCost', { amount: amount(conv.cost_minor) })}
+                    {t('billing.account.ai.conversationCost', { amount: unitPrice(conv.cost_minor, currency, locale, amount)! })}
                   </span>
                 )}
               </p>

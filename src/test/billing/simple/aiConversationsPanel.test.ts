@@ -284,11 +284,12 @@ describe('the AI card (aiSection)', () => {
     h.packs = { USD: [{ id: 's', price_minor: 500, credit_minor: 500, active: true }, { id: 'm', price_minor: 2000, credit_minor: 2400, active: true }] };
     h.allows = true;
     const s = await aiSection(cfg, 'ws-1');
-    // 14659 Rial ÷ 2,200,000 × 100 = 0.67 cents → 0; $5 = 11,000,000 Rial → 750; $24 = 52,800,000 → 3602 → 3600.
-    expect(s.conversations).toEqual({ cost_wallet: 14_659, cost_minor: 0, model: 'GPT-6 Luna', available: 68, packs: { s: 750, m: 3600 } });
+    // 14659 Rial ÷ 2,200,000 × 100 = 0.6663 cents, unrounded (a price is never floored);
+    // packs rounded DOWN like the wallet: $5 = 11,000,000 Rial → 750.4 → 750; $24 = 52,800,000 → 3601.9 → 3601.
+    expect(s.conversations).toEqual({ cost_wallet: 14_659, cost_minor: 0.6663, model: 'GPT-6 Luna', available: 68, packs: { s: 750, m: 3601 } });
     // Without the key: the same numbers, no model named (owner decision 5).
     h.allows = false;
-    expect((await aiSection(cfg, 'ws-1')).conversations).toEqual({ cost_wallet: 14_659, cost_minor: 0, model: null, available: 68, packs: { s: 750, m: 3600 } });
+    expect((await aiSection(cfg, 'ws-1')).conversations).toEqual({ cost_wallet: 14_659, cost_minor: 0.6663, model: null, available: 68, packs: { s: 750, m: 3601 } });
     expect(s.currency).toBe('USD');
   });
 
@@ -296,8 +297,8 @@ describe('the AI card (aiSection)', () => {
     h.account = { currency: 'TRY' };
     h.lots = lots(64_000);
     const s = await aiSection(cfg, 'ws-1');
-    // 14659 ÷ 64000 × 100 = 22.9 kuruş → 22.
-    expect(s.conversations).toMatchObject({ cost_wallet: 14_659, cost_minor: 22, available: 4 });
+    // 14659 ÷ 64000 × 100 = 22.9047 kuruş, unrounded.
+    expect(s.conversations).toMatchObject({ cost_wallet: 14_659, cost_minor: 22.9047, available: 4 });
     expect(s.currency).toBe('TRY');
   });
 
@@ -349,5 +350,16 @@ describe('per workspace (review round 2)', () => {
     h.plans = [{ id: 'p3', slug: 'business-ai', name: 'b', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: { ai_model_choice: true }, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } }];
     const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
     expect(o.ai_conversation_model).toBeNull();
+  });
+});
+
+describe('a pack never promises more than the wallet will show (review round 2)', () => {
+  it('a pack buying fewer than 10 conversations says so, rounded down', async () => {
+    h.account = { currency: 'USD' };
+    h.lots = [];
+    // $0.05 = 110,000 Rial ÷ 14,659 = 7.5 → 7 (the pricing pages' rounding would say 10).
+    h.packs = { USD: [{ id: 'tiny', price_minor: 5, credit_minor: 5, active: true }] };
+    const s = await aiSection(cfg, 'ws-1');
+    expect(s.conversations.packs).toEqual({ tiny: 7 });
   });
 });

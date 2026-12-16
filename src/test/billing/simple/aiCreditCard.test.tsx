@@ -360,6 +360,26 @@ describe('AiCreditCard', () => {
     expect(document.body.textContent ?? '').not.toMatch(/Rial|ریال/);
   });
 
+  it('the price of a conversation is never floored: sub-cent amounts keep their decimals; under half a cent is hidden', async () => {
+    // RESPOK USD: 30,000 Rial a conversation at 1,734,000 Rial a dollar = 1.7301 cents.
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 30_000, cost_minor: 1.7301, model: null, available: 64, packs: {} } });
+    const first = card();
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.0173"');
+    first.unmount();
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 5000, cost_minor: 0.42, model: null, available: 64, packs: {} } });
+    card();
+    await screen.findByTestId('ai-conversations');
+    expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+  });
+
+  it('TRY keeps its decimals too', async () => {
+    api.ai.mockResolvedValue({ ...SECTION, currency: 'TRY', conversations: { cost_wallet: 14_659, cost_minor: 22.9047, model: null, available: 4, packs: {} } });
+    card({ currency: 'TRY' });
+    const cost = await screen.findByTestId('ai-conversation-cost');
+    expect(cost.textContent).toMatch(/0[.,]229/);
+    expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|ریال/);
+  });
+
   it('a section from an older server (no conversations) shows no estimate', async () => {
     card();
     await screen.findByTestId('ai-available');

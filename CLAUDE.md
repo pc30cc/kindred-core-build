@@ -168,6 +168,24 @@ rollout: `docs/operations/AI_MODELS.md`; design and the later PRs (catalog,
 encrypted keys, prices on the panel, plan-level choice):
 `docs/design/2026-12-16-ai-models.md`.
 
+Since migration 307 (PR 2) Super Admin → Providers → AI is its own panel
+(`src/features/aiModels`, `/api/admin/ai`, `server/routes/adminAiModels.ts`):
+several vendors at once, each key encrypted under `PLUGIN_SECRETS_MASTER_KEY`
+in `ai_platform_providers` (a browser sees a fingerprint only); the catalog
+(`ai_models` + the append-only rate cards, prices published through
+`ai_publish_rate_card`), sorted by cost per conversation; the routing chain
+`app_runtime_config.ai_model_routing` (default, ordered fallbacks, embedding
+provider, budget), written only by its own audited route (the generic
+runtime-config route refuses it); health marks in `ai_model_health`. No
+price, no route: 422 `price_required`. The resolver is BYOK → (workspace
+choice, PR 3) → platform chain → legacy `default_ai_provider`, from a
+per-process snapshot dropped by cache scopes `ai` and `all`. Every routing
+save mirrors the chain's model on the legacy row's provider into
+`default_ai_provider.model` (owner decision 7: workers 17/22 and RESPOK's
+twins cannot decrypt yet); its plaintext key stays until every AI-calling app
+holds the master key. Super Admin runbook and rollout:
+`docs/operations/AI_MODELS.md`, "Super Admin runbook".
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and
@@ -732,6 +750,14 @@ over unchanged. A full disk stops Postgres too.
     no-op, EXECUTE for `service_role` only). The file applied is sha256
     `fedfe681…`. The function before it, a schema dump, the dry run and the
     run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
+    Then `307_ai_model_routing.sql` (AI providers with encrypted keys,
+    `ai_models`' catalog columns, `ai_model_health`; Super Admin's data reset
+    keeps `ai_platform_providers`; it writes no data), applied by hand before
+    the merge of PR 2 (AI model catalog): APPLIED AT <time, UTC, to be filled
+    by the coordinator>, after a dry run inside `BEGIN … ROLLBACK` (a second
+    run a no-op). The file applied is sha256 `<to be filled>`. A schema dump
+    of `ai_models` and the run's logs: `/root/webyar-migrate-307/`. RESPOK by
+    its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

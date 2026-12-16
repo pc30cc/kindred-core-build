@@ -70,8 +70,9 @@ export interface AIRoute {
   /**
    * Entries that came from another source than the route's own, keyed
    * `provider/model`: the legacy default appended behind a workspace choice
-   * while no platform chain is saved. Their health follows that source's
-   * rule (index.ts healthIsShared), not the route's.
+   * while no platform chain is usable (none saved, or none of its entries
+   * usable). Their health follows that source's rule (index.ts
+   * healthIsShared), not the route's.
    */
   entrySources?: Record<string, AIRouteSource>;
 }
@@ -279,6 +280,10 @@ export async function resolveLegacyRoute(serverConfig: ServerConfig): Promise<AI
  * The choice is skipped (null) when it cannot serve the call (a JSON or
  * tools call it cannot answer) or its health is dead or cooling: the
  * platform chain then answers as for every other workspace.
+ *
+ * Behind a choice, the legacy route (default_ai_provider and its fallbacks)
+ * is appended only when the platform chain itself, without the exclusion,
+ * has no usable entry (tagged in `entrySources`).
  */
 export async function resolveWorkspaceChoice(
   serverConfig: ServerConfig,

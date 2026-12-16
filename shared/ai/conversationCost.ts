@@ -14,9 +14,11 @@
  * The token profile is the measured average of a conversation
  * (`app_runtime_config.ai_conversation_profile`, measured from 30 days of
  * usage). Until one is measured, DEFAULT_CONVERSATION_PROFILE stands in for
- * ordering and comparison, and the screens say it is assumed. Anything
- * missing (price, FX, multiplier) answers null: the caller shows "price
- * incomplete" (or, for the website, keeps AI_CONVERSATION_COST_IRR).
+ * the ordering and comparison, the billing page's estimates and the model
+ * card, and the screens say it is assumed. Anything missing (price, FX,
+ * multiplier) answers null: the caller shows "price incomplete" (or keeps
+ * AI_CONVERSATION_COST_IRR: the website, and the billing page when no model
+ * can be priced).
  */
 
 export interface ConversationProfile {
@@ -27,7 +29,9 @@ export interface ConversationProfile {
 /**
  * Assumed until the profile is measured: a short support conversation with
  * its system prompt and knowledge context (about 4,000 input tokens, 500
- * output). Used only for sort order and the Super Admin's comparison.
+ * output). Until a profile is measured it sets the Super Admin's sort order
+ * and comparison, the billing page's estimates and the workspace model card
+ * (the website keeps the fixed 5000 Rial until its switch is on).
  */
 export const DEFAULT_CONVERSATION_PROFILE: ConversationProfile = Object.freeze({ input_tokens: 4000, output_tokens: 500 });
 
@@ -110,4 +114,48 @@ export function sellUsd(usd: string | null | undefined, multiplier: string | num
 export function conversationsFor(irr: number, costIrr: number | null): number | null {
   if (!costIrr || costIrr <= 0 || !Number.isFinite(irr) || irr <= 0) return costIrr ? 0 : null;
   return Math.floor(irr / costIrr);
+}
+
+// ─── The stored profile (`app_runtime_config.ai_conversation_profile`) ─────
+
+/** The runtime-config key; written only by POST/PUT /api/admin/ai/profile… (the generic route refuses it). */
+export const AI_CONVERSATION_PROFILE_KEY = 'ai_conversation_profile';
+
+/** The window the Super Admin's "Measure" averages over. */
+export const PROFILE_WINDOW_DAYS = 30;
+
+/**
+ * The measured profile as stored. `use_for_public_prices` is the Super
+ * Admin's switch (owner decision 11, default off), the WEBSITE's only: while
+ * it is off the pricing pages (GET /api/plans) keep AI_CONVERSATION_COST_IRR.
+ * The billing page and the model card use the stored profile whatever the
+ * switch.
+ */
+export interface StoredConversationProfile extends ConversationProfile {
+  window_days: number;
+  measured_at: string | null;
+  measured_by: string | null;
+  /** Conversations the average was taken over. */
+  sample_size: number;
+  use_for_public_prices: boolean;
+}
+
+/** The stored row, or null when nothing usable is stored (the switch then reads off). */
+export function readStoredProfile(value: unknown): StoredConversationProfile | null {
+  const profile = readProfile(value);
+  if (!profile) return null;
+  const r = value as Record<string, unknown>;
+  const int = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
+  };
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  return {
+    ...profile,
+    window_days: int(r.window_days, PROFILE_WINDOW_DAYS),
+    measured_at: str(r.measured_at),
+    measured_by: str(r.measured_by),
+    sample_size: int(r.sample_size, 0),
+    use_for_public_prices: r.use_for_public_prices === true,
+  };
 }

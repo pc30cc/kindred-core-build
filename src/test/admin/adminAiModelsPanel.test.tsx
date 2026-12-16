@@ -5,6 +5,13 @@
  * up and down buttons; a new default asks for confirmation with the old and
  * new price per conversation; the copy comes from the locale (Persian shows
  * no English of its own), and a saved key is never shown back.
+ *
+ * PR 4: the token profile card measures (POST /profile/measure), shows the
+ * sample size, saves only on "Save this profile" (confirm: true) and flips
+ * the public-prices switch; what customers count a conversation at reads
+ * Toman in Iran and USD elsewhere; the default-change confirmation counts
+ * each Human + AI plan with the pricing pages' own function and says
+ * whether the website follows.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -46,7 +53,11 @@ function overview(edition: 'iran' | 'international'): AiModelsOverview {
     aiBillingMode: 'ENFORCED',
     encryptionAvailable: true,
     runtimeConfigured: true,
-    profile: { input_tokens: 4000, output_tokens: 500, measured: false },
+    profile: { input_tokens: 4000, output_tokens: 500, measured: false, usedForPublicPrices: false },
+    publicBasis: {
+      costIrr: 5000, customer: iran ? 5000 : 0.0029, followsModel: false,
+      model: { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna' },
+    },
     providers: [{
       id: 'openai', label: 'OpenAI', requiresBaseUrl: false, embeddings: true, takesOrgId: true, keyOptional: false, json: true, tools: true,
       provider: 'openai', enabled: true, secretSet: true, fingerprint: 'abcd1234abcd1234', keyUnreadable: false, baseUrl: null, orgId: null,
@@ -71,13 +82,22 @@ function overview(edition: 'iran' | 'international'): AiModelsOverview {
 }
 
 let current: AiModelsOverview;
+const MEASUREMENT = {
+  input_tokens: 6500, output_tokens: 600, cached_input_tokens: 500, sample_size: 12, turns: 40,
+  window_days: 30, from: '2026-11-16T00:00:00.000Z', to: '2026-12-16T00:00:00.000Z', truncated: false,
+};
 const requests: Array<{ url: string; method: string; body: unknown }> = [];
 
 beforeEach(() => {
   requests.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     requests.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
-    const body = url.endsWith('/overview') ? current : { success: true, routing: current.routing, legacyMirror: 'updated' };
+    const sent = init?.body ? JSON.parse(String(init.body)) : {};
+    const body = url.endsWith('/overview')
+      ? current
+      : url.endsWith('/profile/measure')
+        ? { measurement: MEASUREMENT, saved: sent.confirm === true }
+        : { success: true, routing: current.routing, legacyMirror: 'updated' };
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   }));
 });
@@ -212,6 +232,87 @@ describe('the copy comes from the locale', () => {
     expect(keys(tr.adminAiModels).sort()).toEqual(keys(en.adminAiModels).sort());
   });
 });
+
+describe('the token profile (PR 4)', () => {
+  it('measures, shows the sample size, and saves only on an explicit confirm', async () => {
+    current = overview('iran');
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    fireEvent.click(await screen.findByTestId('ai-profile-measure'));
+    const result = await screen.findByTestId('ai-profile-result');
+    expect(result.textContent).toContain('12 conversations');
+    expect(result.textContent).toContain(en.adminAiModels.profile.smallSample);
+    const measures = requests.filter((r) => r.url === '/api/admin/ai/profile/measure');
+    expect(measures).toHaveLength(1);
+    expect(measures[0].body).toEqual({});
+    fireEvent.click(screen.getByTestId('ai-profile-save'));
+    await waitFor(() => expect(requests.filter((r) => r.url === '/api/admin/ai/profile/measure')).toHaveLength(2));
+    expect(requests.filter((r) => r.url === '/api/admin/ai/profile/measure')[1].body).toEqual({ confirm: true });
+  });
+
+  it('the public-prices switch needs a measured profile, then sends PUT', async () => {
+    current = overview('iran');
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    const off = await screen.findByTestId('ai-public-prices');
+    expect(off.hasAttribute('disabled')).toBe(true);
+    cleanupAndMeasured();
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    fireEvent.click(await screen.findByTestId('ai-public-prices'));
+    await waitFor(() => expect(requests.some((r) => r.url === '/api/admin/ai/profile/public-prices')).toBe(true));
+    expect(requests.find((r) => r.url === '/api/admin/ai/profile/public-prices')).toMatchObject({ method: 'PUT', body: { enabled: true } });
+  });
+
+  it('Iran: customers count a conversation in Toman, never Rial', async () => {
+    current = overview('iran');
+    renderPanel('fa');
+    await openTab(fa.adminAiModels.tabs.routing);
+    const line = await screen.findByTestId('ai-public-basis');
+    expect(line.textContent).toMatch(/تومان/);
+    expect(document.body.textContent ?? '').not.toMatch(/Rial|IRR|ریال/);
+  });
+
+  it('International: in USD, never Toman or Rial', async () => {
+    current = overview('international');
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    const line = await screen.findByTestId('ai-public-basis');
+    expect(line.textContent).toContain('$0.0029');
+    expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|IRR|ریال/);
+  });
+
+  it('the default-change confirmation counts each plan like the pricing pages and says the website keeps the fixed basis', async () => {
+    // Radix Select needs these in jsdom.
+    Element.prototype.scrollIntoView ??= vi.fn();
+    Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+    Element.prototype.releasePointerCapture ??= vi.fn();
+    current = overview('iran');
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    await screen.findByTestId('fallbacks');
+    // Move gpt-5.4-nano to the head: remove the current head's row by choosing a new default.
+    const trigger = screen.getByTestId('default-model');
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: /gpt-5\.4-nano/ }));
+    fireEvent.click(screen.getByRole('button', { name: en.adminAiModels.routing.save }));
+    const table = await screen.findByTestId('confirm-default');
+    const row = table.querySelector('tr[data-plan="business-ai"]')!;
+    // 50,000,000 / 4509 = 11089 → 11,100; / 9884 = 5059 → 5,100 (the pricing pages' rounding).
+    expect(row.textContent).toContain('≈ 11,100');
+    expect(row.textContent).toContain('≈ 5,100');
+    expect(screen.getByTestId('confirm-public-note').textContent).toBe(en.adminAiModels.routing.confirmPublicOff);
+  });
+});
+
+function cleanupAndMeasured() {
+  document.body.innerHTML = '';
+  current = overview('iran');
+  current.profile = {
+    input_tokens: 6500, output_tokens: 600, measured: true, windowDays: 30, measuredAt: '2026-12-16T00:00:00.000Z',
+    sampleSize: 420, usedForPublicPrices: false,
+  };
+}
 
 describe('the provider card follows the server', () => {
   it('after a change made elsewhere it shows the new state, and Save sends only what was changed here', async () => {
@@ -402,4 +503,53 @@ describe('a move refused because of the moved model itself', () => {
       });
     }
   }
+});
+
+describe('model ids stay Latin in Persian sentences (review, PR 4)', () => {
+  it('the public basis line keeps "gpt-6-luna" with Latin digits under the Persian-digit pass', async () => {
+    const { installPersianDigits } = await import('@/lib/persian-digits');
+    installPersianDigits();
+    current = overview('iran');
+    current.profile = { ...current.profile, measured: true, sampleSize: 420, windowDays: 30, usedForPublicPrices: true };
+    current.publicBasis = { costIrr: 4509, customer: 4509, followsModel: true, model: { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna' } };
+    renderPanel('fa');
+    await openTab(fa.adminAiModels.tabs.routing);
+    const line = await screen.findByTestId('ai-public-basis');
+    await waitFor(() => expect(line.textContent).toMatch(/[۰-۹]/)); // the amount is in Persian digits
+    expect(line.textContent).toContain('gpt-6-luna');
+    expect(line.textContent).not.toMatch(/gpt-[۰-۹]/);
+    const island = [...line.querySelectorAll('[data-latin-digits]')].find((el) => el.textContent === 'gpt-6-luna');
+    expect(island?.getAttribute('dir')).toBe('ltr');
+  });
+});
+
+describe('the public-prices line says what the server counts with (review round 2)', () => {
+  const measured = (followsModel: boolean, on: boolean) => {
+    current = overview('iran');
+    current.profile = { ...current.profile, measured: true, sampleSize: 420, windowDays: 30, usedForPublicPrices: on };
+    current.publicBasis = { costIrr: followsModel ? 4509 : 5000, customer: followsModel ? 4509 : 5000, followsModel, model: { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna' } };
+  };
+
+  it('on and following the model', async () => {
+    measured(true, true);
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    expect((await screen.findByTestId('ai-public-basis')).textContent).toContain(en.adminAiModels.profile.publicOn);
+  });
+
+  it('on but on the fixed amount (a price, the rate or the multiplier missing)', async () => {
+    measured(false, true);
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    const line = await screen.findByTestId('ai-public-basis');
+    expect(line.textContent).toContain(en.adminAiModels.profile.publicOnFallback);
+    expect(line.textContent).not.toContain(en.adminAiModels.profile.publicOn);
+  });
+
+  it('off', async () => {
+    measured(true, false);
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    expect((await screen.findByTestId('ai-public-basis')).textContent).toContain(en.adminAiModels.profile.publicOff);
+  });
 });

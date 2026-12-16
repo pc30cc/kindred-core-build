@@ -21,6 +21,9 @@
  *   POST /routing/test                   one short call per chain entry
  *   POST /health/clear                   a dead or cooling mark cleared
  *   POST /import-legacy                  "Move the current key here"
+ *   POST /profile/measure                the token profile of a conversation (30 days of agent_turn
+ *                                        usage); saved only with { confirm: true }, audited
+ *   PUT  /profile/public-prices          "Use the measured profile for public prices" (default off)
  *   POST /legacy/remove-key              blank the legacy plaintext key (default_ai_provider)
  *
  * Rules: every write is audited (the services write audit_logs) and
@@ -42,7 +45,7 @@ import { redactSecrets } from '../lib/redactSecrets.js';
 import { isPluginCryptoConfigured } from '../lib/pluginCrypto.js';
 import { EditionUnavailableError } from '../services/platformRegion.js';
 import { getBillingMode } from '../services/ai-billing/mode.js';
-import { inCurrency, priceContext, readConversationProfile } from '../services/ai/customerPrice.js';
+import { inCurrency, priceContext } from '../services/ai/customerPrice.js';
 import { AiRuntimeError, isAiRuntimeConfigured, runtimeTestConnection } from '../services/ai/runtimeClient.js';
 import {
   AiMigrationRequiredError,
@@ -76,14 +79,24 @@ import {
   type CatalogWriteResult,
 } from '../services/ai/catalog.js';
 import { syncProviderModels } from '../services/ai/catalogSync.js';
+import {
+  effectivePlatformDefault,
+  measureConversationProfile,
+  publicConversationBasis,
+  readConversationProfile,
+  saveMeasuredProfile,
+  setPublicPricesSwitch,
+} from '../services/ai/conversationPricing.js';
 import { parseFallbackModels } from '../services/ai/routing.js';
 import { activeAiAlerts } from '../services/ai/healthAlerts.js';
 import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, modelKindOf, suggestedModel } from '../../shared/ai/modelCatalog.js';
 import { ROUTING_LIMITS, parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
+  DEFAULT_CONVERSATION_PROFILE,
   conversationCostIrr,
   conversationCostUsd,
   perMillionIrr,
+  type StoredConversationProfile,
 } from '../../shared/ai/conversationCost.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
 
@@ -154,6 +167,13 @@ function runtimeFailure(err: unknown): { code: string; message: string } {
 
 // ─── Overview ────────────────────────────────────────────────────────────
 
+async function readProfileRow(config: ServerConfig): Promise<{ profile: typeof DEFAULT_CONVERSATION_PROFILE; measured: boolean; stored: StoredConversationProfile | null }> {
+  const stored = await readConversationProfile(config);
+  return stored
+    ? { profile: { input_tokens: stored.input_tokens, output_tokens: stored.output_tokens }, measured: true, stored }
+    : { profile: DEFAULT_CONVERSATION_PROFILE, measured: false, stored: null };
+}
+
 // The Super Admin dashboard's banner (owner decision 8). Read on every
 // dashboard load, so it never answers 409: before 307 there is nothing to show.
 adminAiModelsRouter.get('/alerts', route(async (req, res) => {
@@ -163,16 +183,18 @@ adminAiModelsRouter.get('/alerts', route(async (req, res) => {
 adminAiModelsRouter.get('/overview', route(async (req, res) => {
   const config = cfg(req);
   const providers = await listProvidersForAdmin(config); // 409 before 307
-  const [models, prices, routing, healthRows, pc, profile, legacy, plans, secrets] = await Promise.all([
+  const [models, prices, routing, healthRows, pc, profile, legacy, plans, secrets, publicBasis, publicDefault] = await Promise.all([
     readCatalogModels(config),
     readOpenPrices(config),
     readRouting(config),
     readHealthRows(config),
     priceContext(config),
-    readConversationProfile(config),
+    readProfileRow(config),
     readLegacyDefaultProvider(config),
     getServiceClient(config).from('billing_plans').select('id, slug, name, localized, pricing_group, limits, ai_allowance, is_active'),
     loadProviderSecrets(config),
+    publicConversationBasis(config),
+    effectivePlatformDefault(config).catch(() => null),
   ]);
   let aiBillingMode: string | null = null;
   try {
@@ -262,7 +284,24 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     aiBillingMode,
     encryptionAvailable: isPluginCryptoConfigured(config.pluginSecretsMasterKey),
     runtimeConfigured: isAiRuntimeConfigured(config),
-    profile: { ...profile.profile, measured: profile.measured },
+    profile: {
+      ...profile.profile,
+      measured: profile.measured,
+      windowDays: profile.stored?.window_days ?? null,
+      measuredAt: profile.stored?.measured_at ?? null,
+      sampleSize: profile.stored?.sample_size ?? null,
+      usedForPublicPrices: profile.stored?.use_for_public_prices === true,
+    },
+    // What the WEBSITE counts "≈ N conversations" with now
+    // (AI_CONVERSATION_COST_IRR while the switch is off or anything is
+    // missing), and the model it follows. The billing page does not read
+    // this: it always follows the model (conversationPricing.ts).
+    publicBasis: {
+      costIrr: publicBasis.costIrr,
+      customer: inCurrency(publicBasis.costIrr, pc),
+      followsModel: publicBasis.modelDisplayName !== null,
+      model: publicDefault ? { provider: publicDefault.provider, model: publicDefault.model, displayName: publicDefault.displayName } : null,
+    },
     providers: CATALOG_PROVIDERS.map((meta) => ({
       id: meta.id,
       label: meta.label,
@@ -594,4 +633,35 @@ adminAiModelsRouter.post('/legacy/remove-key', route(async (req, res) => {
   if ('error' in result) return res.status(result.status).json({ error: result.error });
   publishCacheInvalidation(['all']);
   return res.json({ success: true, provider: result.provider });
+}));
+
+// ─── Token profile (PR 4) ────────────────────────────────────────────────
+
+/**
+ * Measures the token profile of a conversation over 30 days of agent_turn
+ * usage. Without `confirm: true` it only reports (sample size included);
+ * with it, the server measures again and saves that (audited). The public
+ * prices switch keeps its state.
+ */
+adminAiModelsRouter.post('/profile/measure', route(async (req, res) => {
+  const config = cfg(req);
+  const confirm = (req.body ?? {}).confirm === true;
+  let measurement;
+  try {
+    measurement = await measureConversationProfile(config);
+  } catch (err) {
+    console.error('[admin-ai-models] profile measure:', redactSecrets(err instanceof Error ? err.message : String(err)));
+    return res.status(500).json({ error: 'measure_failed' });
+  }
+  if (!confirm) return res.json({ measurement, saved: false });
+  const saved = await saveMeasuredProfile(config, measurement, actorOf(req));
+  if ('error' in saved) return res.status(saved.status).json({ error: saved.error, measurement });
+  return res.json({ measurement, saved: true, profile: saved.profile });
+}));
+
+adminAiModelsRouter.put('/profile/public-prices', route(async (req, res) => {
+  const config = cfg(req);
+  const result = await setPublicPricesSwitch(config, (req.body ?? {}).enabled, actorOf(req));
+  if ('error' in result) return res.status(result.status).json({ error: result.error });
+  return res.json({ success: true, profile: result.profile });
 }));

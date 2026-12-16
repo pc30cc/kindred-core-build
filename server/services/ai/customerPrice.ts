@@ -37,7 +37,7 @@ export interface PriceContext {
  * resolveSellPolicy, the same lookup a Run freezes). Without one, the GLOBAL
  * policy (the Super Admin's edition-wide list).
  */
-async function fxAndMultiplier(
+export async function fxAndMultiplier(
   config: ServerConfig,
   workspaceId?: string | null,
 ): Promise<{ fxUsdToIrr: string | null; multiplier: string | null }> {

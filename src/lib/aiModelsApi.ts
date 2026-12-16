@@ -106,13 +106,46 @@ export interface AiModelsOverview {
   aiBillingMode: string | null;
   encryptionAvailable: boolean;
   runtimeConfigured: boolean;
-  profile: { input_tokens: number; output_tokens: number; measured: boolean };
+  profile: {
+    input_tokens: number;
+    output_tokens: number;
+    measured: boolean;
+    windowDays?: number | null;
+    measuredAt?: string | null;
+    sampleSize?: number | null;
+    /** The Super Admin's "Use the measured profile for public prices" switch. */
+    usedForPublicPrices?: boolean;
+  };
+  /** What customers' "≈ N conversations" are counted at now (the fixed basis while the switch is off). */
+  publicBasis?: {
+    /** One conversation, in the wallet's unit (IRR). */
+    costIrr: number;
+    /** The same in the edition's currency (IRR in Iran, shown as Toman). */
+    customer: number | null;
+    /** False while the fixed basis answers. */
+    followsModel: boolean;
+    /** The effective platform default the public number follows once the switch is on. */
+    model: { provider: string; model: string; displayName: string } | null;
+  };
   providers: AiProviderState[];
   models: AiModelRow[];
   routing: AiModelRouting | null;
   health: AiHealthRow[];
   legacy: { provider: string; model: string | null; imported: boolean } | null;
   humanAiPlans: AiHumanAiPlan[];
+}
+
+/** POST /profile/measure: 30 days of agent_turn usage, averaged per conversation. */
+export interface AiProfileMeasurement {
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  sample_size: number;
+  turns: number;
+  window_days: number;
+  from: string;
+  to: string;
+  truncated: boolean;
 }
 
 export interface AiTestResult {
@@ -192,6 +225,11 @@ export const aiModelsApi = {
     call<{ results: Array<RouteRef & { ok: boolean; latencyMs?: number; error: string | null; code?: string }> }>(
       '/routing/test', json('POST', chain ? { chain } : {})),
   clearHealth: (provider: string, model?: string | null) => call<{ success: true; cleared: number }>('/health/clear', json('POST', { provider, model: model ?? null })),
+  measureProfile: (confirm = false) => call<{
+    measurement: AiProfileMeasurement;
+    saved: boolean;
+  }>('/profile/measure', json('POST', confirm ? { confirm: true } : {})),
+  setPublicPrices: (enabled: boolean) => call<{ success: true }>('/profile/public-prices', json('PUT', { enabled })),
   importLegacy: () => call<{
     success: true; provider: string; model: string | null; chained: boolean; reason?: string;
     fallbacks?: string[]; skipped?: Array<{ model: string; reason: string }>; field?: string;

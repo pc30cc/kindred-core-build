@@ -13,7 +13,8 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const i18n = vi.hoisted(() => ({
   locale: 'en',
-  t: (k: string, vars?: Record<string, string | number>) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
+  // JSON.stringify escapes the \u0001 marks a Latin island (TLatin) splits on: put them back.
+  t: (k: string, vars?: Record<string, string | number>) => (vars ? `${k} ${JSON.stringify(vars).replace(/\\u0001/g, '\u0001')}` : k),
 }));
 const edition = vi.hoisted(() => ({ current: 'international' }));
 vi.mock('@/i18n', () => ({
@@ -296,6 +297,113 @@ describe('AiCreditCard', () => {
     fireEvent.click(screen.getByTestId('ai-pack-s'));
     expect(within(await screen.findByRole('dialog')).getByTestId('ai-pack-balance-after'))
       .toHaveTextContent(money(8_000_000, 'en', 'IRR'));
+  });
+  // PR 4: "≈ N conversations" at the workspace's model, from the server.
+  it('shows the conversations the wallet holds and each pack buys, with the model and the cost in the account currency', async () => {
+    api.ai.mockResolvedValue({
+      ...SECTION,
+      conversations: { cost_wallet: 4400, cost_minor: 1, model: 'GPT-6 Luna', available: 437, packs: { s: 250, m: 1200 } },
+    });
+    card();
+    const line = await screen.findByTestId('ai-conversations');
+    expect(line).toHaveTextContent('billing.account.ai.conversationsAvailableModel');
+    expect(line).toHaveTextContent('"count":"437"');
+    expect(line).toHaveTextContent('"model":"GPT-6 Luna"');
+    expect(screen.getByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.01"');
+    expect(screen.getByTestId('ai-pack-conversations-s')).toHaveTextContent('"count":"250"');
+    expect(screen.getByTestId('ai-pack-conversations-m')).toHaveTextContent('"count":"1,200"');
+    // International: never Toman or Rial.
+    expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|ریال|IRR/);
+  });
+
+  it('the model name is a Latin island (no Persian digits in fa)', async () => {
+    i18n.locale = 'fa';
+    try {
+      api.ai.mockResolvedValue({
+        ...SECTION,
+        conversations: { cost_wallet: 4400, cost_minor: 1, model: 'GPT-6 Luna', available: 437, packs: {} },
+      });
+      card();
+      const line = await screen.findByTestId('ai-conversations');
+      const island = [...line.querySelectorAll('[data-latin-digits]')].find((el) => el.textContent === 'GPT-6 Luna');
+      expect(island?.getAttribute('dir')).toBe('ltr');
+    } finally {
+      i18n.locale = 'en';
+    }
+  });
+
+  it('on the fixed basis: no model named, and a cost under a cent is not shown', async () => {
+    api.ai.mockResolvedValue({
+      ...SECTION,
+      conversations: { cost_wallet: 5000, cost_minor: 0, model: null, available: 385, packs: {} },
+    });
+    card();
+    const line = await screen.findByTestId('ai-conversations');
+    expect(line).toHaveTextContent('billing.account.ai.conversationsAvailable {"count":"385"}');
+    expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+    expect(screen.queryByTestId('ai-pack-conversations-s')).toBeNull();
+  });
+
+  it('in Iran the cost of a conversation reads in Toman', async () => {
+    edition.current = 'iran';
+    api.ai.mockResolvedValue({
+      ...SECTION,
+      currency: 'IRR',
+      display: { available_minor: 25_000_000, plan_remaining_minor: 5_000_000, purchased_remaining_minor: 20_000_000 },
+      packs: [],
+      conversations: { cost_wallet: 5000, cost_minor: 5000, model: null, available: 5000, packs: {} },
+    });
+    card({ balance: 10_000_000, currency: 'IRR' });
+    const { money } = await import('@/pages/app/billing/shared');
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent(money(5000, 'en', 'IRR'));
+    expect(money(5000, 'en', 'IRR')).toMatch(/500/);
+    expect(document.body.textContent ?? '').not.toMatch(/Rial|ریال/);
+  });
+
+  it('the price of a conversation is never floored: sub-cent amounts keep their decimals; only what reads as zero is hidden', async () => {
+    // RESPOK USD: 30,000 Rial a conversation at 1,734,000 Rial a dollar = 1.7301 cents.
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 30_000, cost_minor: 1.7301, model: null, available: 64, packs: {} } });
+    const first = card();
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.0173"');
+    first.unmount();
+    // RESPOK luna at live prices: 0.26 cents reads "$0.0026", as the model card shows it.
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 5775, cost_minor: 0.26, model: null, available: 64, packs: {} } });
+    const second = card();
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.0026"');
+    second.unmount();
+    // Under 0.005 of a cent it would read $0.0000: hidden.
+    api.ai.mockResolvedValue({ ...SECTION, conversations: { cost_wallet: 5, cost_minor: 0.004, model: null, available: 64, packs: {} } });
+    card();
+    await screen.findByTestId('ai-conversations');
+    expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+  });
+
+  it('IRR: hidden only when it would read 0 Toman (under 5 Rial)', async () => {
+    edition.current = 'iran';
+    const base = { ...SECTION, currency: 'IRR', display: { available_minor: 25_000_000, plan_remaining_minor: 0, purchased_remaining_minor: 25_000_000 }, packs: [] };
+    api.ai.mockResolvedValue({ ...base, conversations: { cost_wallet: 4, cost_minor: 4, model: null, available: 64, packs: {} } });
+    const first = card({ currency: 'IRR' });
+    await screen.findByTestId('ai-conversations');
+    expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+    first.unmount();
+    api.ai.mockResolvedValue({ ...base, conversations: { cost_wallet: 5775, cost_minor: 5775, model: null, available: 64, packs: {} } });
+    card({ currency: 'IRR' });
+    const { money } = await import('@/pages/app/billing/shared');
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent(money(5775, 'en', 'IRR'));
+  });
+
+  it('TRY keeps its decimals too', async () => {
+    api.ai.mockResolvedValue({ ...SECTION, currency: 'TRY', conversations: { cost_wallet: 14_659, cost_minor: 22.9047, model: null, available: 4, packs: {} } });
+    card({ currency: 'TRY' });
+    const cost = await screen.findByTestId('ai-conversation-cost');
+    expect(cost.textContent).toMatch(/0[.,]229/);
+    expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|ریال/);
+  });
+
+  it('a section from an older server (no conversations) shows no estimate', async () => {
+    card();
+    await screen.findByTestId('ai-available');
+    expect(screen.queryByTestId('ai-conversations')).toBeNull();
   });
 });
 

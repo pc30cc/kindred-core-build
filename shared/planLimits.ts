@@ -82,12 +82,21 @@ export function planAiAllowance(plan: {
 }
 
 /**
- * What one AI conversation costs the AI wallet, in its unit (Rial), for the
- * pricing pages' "about N conversations" next to a plan's monthly AI credit.
- * Measured 2026-12-02 on WebYar's production data: about 700 Rial per AI
- * reply over the last 60 days, about 7 AI replies per conversation (rounded
- * up to 5000). An estimate only, never a limit: revisit it once real usage
- * of the Human + AI plans is known.
+ * What one AI conversation costs the AI wallet, in its unit (Rial): the
+ * FALLBACK basis of every "about N conversations" (pricing pages, the
+ * billing page, the Super Admin's confirmation). Measured 2026-12-02 on
+ * WebYar's production data: about 700 Rial per AI reply over the last 60
+ * days, about 7 AI replies per conversation (rounded up to 5000).
+ *
+ * Since 2026-12-16 (docs/design/2026-12-16-ai-models.md §2.10, owner
+ * decision 11) the basis follows a model: its rate card × FX × sell
+ * multiplier × the token profile (server/services/ai/conversationPricing.ts),
+ * by two rules. The website (GET /api/plans) keeps this constant while the
+ * Super Admin's "Use the measured profile for public prices" switch is off,
+ * and whenever a price, the FX rate, the multiplier or the profile is
+ * missing. The billing page always follows the model, whatever the switch,
+ * and falls back to this constant only when an input is missing. An
+ * estimate only, never a limit.
  */
 export const AI_CONVERSATION_COST_IRR = 5000;
 
@@ -99,17 +108,36 @@ export interface PublicAiCredit {
   usd: number | null;
   /** About how many AI conversations it pays for (a friendly round number, at least 10). */
   conversations: number;
+  /** What one conversation was counted at, in Rial (AI_CONVERSATION_COST_IRR when the fallback answered). */
+  cost_per_conversation_irr: number;
+  /** The model the estimate follows (its display name only: no provider, host or key); null on the fallback. */
+  model: { display_name: string } | null;
+}
+
+/** The basis of an estimate: a cost per conversation (Rial) and the model it came from, if any. */
+export interface ConversationBasis {
+  costIrr: number;
+  /** Display name of the model the cost follows; null when it is the fixed fallback. */
+  modelDisplayName: string | null;
+}
+
+/** The fixed fallback basis (AI_CONVERSATION_COST_IRR, no model). */
+export const FALLBACK_CONVERSATION_BASIS: ConversationBasis = Object.freeze({ costIrr: AI_CONVERSATION_COST_IRR, modelDisplayName: null });
+
+function usableCost(costIrr: number | null | undefined): number {
+  return typeof costIrr === 'number' && Number.isFinite(costIrr) && costIrr > 0 ? costIrr : AI_CONVERSATION_COST_IRR;
 }
 
 /**
- * About how many conversations `irr` pays for (AI_CONVERSATION_COST_IRR
- * each), rounded to a number a pricing page can show: below 100 to the
- * nearest 10, below 1000 to the nearest 50, otherwise to the nearest 100;
- * at least 10 for any credit. 0 for no credit (or an unreadable value).
+ * About how many conversations `irr` pays for at `costIrr` each
+ * (AI_CONVERSATION_COST_IRR when omitted or unusable), rounded to a number a
+ * pricing page can show: below 100 to the nearest 10, below 1000 to the
+ * nearest 50, otherwise to the nearest 100; at least 10 for any credit. 0
+ * for no credit (or an unreadable value).
  */
-export function aiConversationsEstimate(irr: number): number {
+export function aiConversationsEstimate(irr: number, costIrr: number | null = AI_CONVERSATION_COST_IRR): number {
   if (!Number.isFinite(irr) || irr <= 0) return 0;
-  const raw = irr / AI_CONVERSATION_COST_IRR;
+  const raw = irr / usableCost(costIrr);
   const step = raw < 100 ? 10 : raw < 1000 ? 50 : 100;
   return Math.max(Math.round(raw / step) * step, 10);
 }
@@ -118,15 +146,22 @@ export function aiConversationsEstimate(irr: number): number {
  * A plan's monthly AI credit for the pricing pages: null when the plan has
  * none, else the Rial amount, the dollars at `usdRate` (AI wallet units per
  * one US dollar, billing_ai_wallet_rate('USD'); null when the rate is
- * missing or unusable, or the amount would show as $0) and the estimated
- * conversations.
+ * missing or unusable, or the amount would show as $0), the estimated
+ * conversations at `basis` (the fixed fallback when omitted) and the basis
+ * itself.
  */
-export function aiCreditOf(irr: number, usdRate: number | null | undefined): PublicAiCredit | null {
+export function aiCreditOf(
+  irr: number,
+  usdRate: number | null | undefined,
+  basis: ConversationBasis = FALLBACK_CONVERSATION_BASIS,
+): PublicAiCredit | null {
   if (!Number.isFinite(irr) || irr <= 0) return null;
   let usd: number | null = null;
   if (typeof usdRate === 'number' && Number.isFinite(usdRate) && usdRate > 0) {
     const rounded = Math.round((irr / usdRate) * 100) / 100;
     usd = rounded > 0 ? rounded : null;
   }
-  return { irr, usd, conversations: aiConversationsEstimate(irr) };
+  const cost = usableCost(basis.costIrr);
+  const model = cost === basis.costIrr && basis.modelDisplayName ? { display_name: basis.modelDisplayName } : null;
+  return { irr, usd, conversations: aiConversationsEstimate(irr, cost), cost_per_conversation_irr: cost, model };
 }

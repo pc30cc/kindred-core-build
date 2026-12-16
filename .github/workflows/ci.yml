@@ -25,7 +25,8 @@ jobs:
   validate:
     name: Validate (typecheck, lint, tests, build)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Headroom for slower runners (2026-12-16: 2 CPUs, the suite took 22-27 min).
+    timeout-minutes: 45
 
     steps:
       - name: Checkout

@@ -460,7 +460,9 @@ describe('the legacy domain survives only where it is meant to', () => {
       if (text.toLowerCase().includes(LEGACY)) hits.push(file.replace(/^\.\//, ''));
     }
     expect(hits.sort()).toEqual(Object.keys(ALLOWED).sort());
-  });
+    // It reads the whole repository: about 3 s on CI's runners, close to the
+    // default 5 s, and it grows with the repository.
+  }, 30_000);
 
   it('every allowlist entry states why, and still exists', () => {
     for (const [file, reason] of Object.entries(ALLOWED)) {

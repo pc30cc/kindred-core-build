@@ -600,15 +600,25 @@ ignored, nothing is deleted), or turn off **Workspaces may choose** on a model.
 
 ### Prices follow the model (PR 4, no migration)
 
-What customers read as "≈ N conversations" (the pricing pages through
-`GET /api/plans` `ai_credit`, the billing page's plan picker and AI card)
-follows the model that answers, not a fixed amount
-(`server/services/ai/conversationPricing.ts`; pricing-page fields:
-`docs/billing/SIMPLE_BILLING.md`, "`ai_credit`").
+What customers read as "≈ N conversations" follows a model, not a fixed
+amount (`server/services/ai/conversationPricing.ts`; pricing-page fields:
+`docs/billing/SIMPLE_BILLING.md`, "`ai_credit`"), by two rules (design
+§2.10, owner decision 11):
+
+- **The website** (`GET /api/plans` `ai_credit`): the effective platform
+  default at the GLOBAL multiplier and the measured profile, only once the
+  switch below is on; until then, and whenever anything is missing, 5000
+  Rial.
+- **The panel** (the billing page's plan picker, AI card and packs): always
+  the model, whatever the switch, at the workspace's own multiplier and with
+  PR 3's profile reader (`customerPrice.ts` `readConversationProfile`: the
+  measured profile, else the 4,000 / 500 assumption), the same inputs as the
+  model card (`GET /api/ai-agent/model-choice`), so the two never disagree.
+  5000 Rial only when an input is missing (no priced model, no FX rate or
+  multiplier).
 
 - **One conversation** = the model's open rate card (USD per 1M) × the
-  measured token profile × the open USD→IRR rate × the GLOBAL sell
-  multiplier, in Rial (`conversationCostIrr`, the same function as the
+  token profile × the open USD→IRR rate × the sell multiplier, in Rial (`conversationCostIrr`, the same function as the
   catalog's per-conversation price and the confirmation). A display
   estimate: the charge stays each turn's usage at its rate card.
 - **Which model.** Public: the effective platform default, the first chain
@@ -619,18 +629,19 @@ follows the model that answers, not a fixed amount
   choice and the catalog (enabled, offered to workspaces, priced, not
   retired, not dead; a cooldown does not move it), never from the live call
   route, and only on a plan with `ai_model_choice`: the plan picker counts
-  each other plan at the public number (that plan would use the platform
-  default), and the AI card uses the saved model only while the current
-  plan allows choosing (`server/services/ai/pricingChoice.ts`, over PR 3's
-  `getStoredChoice`, `workspacePlanAllowsChoice` and `isOfferedIn`, plus the
-  dead check). Everything else reads the public number.
+  each other plan at the platform default (that plan would use it), and the
+  AI card uses the saved model only while the current plan allows choosing
+  (`server/services/ai/pricingChoice.ts`, over PR 3's uncached
+  `readStoredChoice` (a read failure is "unknown", never "none"),
+  `workspacePlanAllowsChoice` and `isOfferedIn`, plus the dead check).
+  Everything else reads the platform default.
 - **Model names.** The public pricing pages show the effective default's
   display name only (`ai_credit.model.display_name`, design §2.10: a public
   page, not a workspace). In the panel (owner decision 5) a workspace whose
   current plan lacks `ai_model_choice` sees the same counts with no model
   named: `ai_conversation_model` and the AI card's `model` are `null`. Nor
   is one named while the saved choice cannot be judged (an unreadable
-  catalog): the count is then the public one.
+  catalog or a failed read): the count is then the platform default's.
 - **Multiplier.** A workspace's figures use the multiplier its billing
   charges (its WORKSPACE sell policy, else GLOBAL: `resolveSellPolicy`); the
   website and the Super Admin's list use GLOBAL.
@@ -649,23 +660,27 @@ follows the model that answers, not a fixed amount
 - **The switch** "Use the measured profile for public prices" (`PUT
   /api/admin/ai/profile/public-prices`, audited
   `admin.ai_profile.public_prices`; it needs a saved profile, 422
-  `profile_required`) is **off by default** (owner decision 11): while it is
-  off every customer number keeps `AI_CONVERSATION_COST_IRR` (5000 Rial), as
-  before PR 4. A later measurement keeps the switch as it is, so with it on a
-  saved re-measurement moves public numbers at once. Both writes are
+  `profile_required`) is **off by default** (owner decision 11) and governs
+  the website only: while it is off the pricing pages keep
+  `AI_CONVERSATION_COST_IRR` (5000 Rial), as before PR 4. The panel and the
+  model card use the saved profile whatever the switch, so saving a profile
+  moves them at once and leaves the website alone. A later measurement keeps
+  the switch as it is, so with it on a saved re-measurement moves the
+  website too. Both writes are
   compare-and-set on the row's `updated_at` (a changed row is read again):
   a save writes only the token fields and the switch only the switch, so
   neither undoes the other, and a failed read is refused (500
-  `storage_error`), never read as "no profile". The card says "on" only when
-  the server really counts with the model; on but on the fixed amount (the
-  default's price, the rate or the multiplier missing) it says so.
-- **Fallback.** Anything missing (no profile, no priced chain model, no FX
-  rate or multiplier, a failed read) keeps 5000 Rial; the plans list never
-  fails for it. Public numbers are memoized 60 s per process and dropped by
-  cache scope `ai` (a profile save, the switch, a price publish).
-- **The switch off** (or the FX rate, multiplier or profile missing) keeps
-  the fixed basis for a workspace's own model too; a saved model that cannot
-  be priced falls back to the public number.
+  `storage_error`), never read as "no profile". The card's sentence is
+  about the website: "on" only when the server really counts the website
+  with the model; on but on the fixed amount (the default's price, the rate
+  or the multiplier missing) it says so.
+- **Fallback.** On the website anything missing (no profile, no priced
+  chain model, no FX rate or multiplier, a failed read) keeps 5000 Rial; the
+  plans list never fails for it. The website's numbers are memoized 60 s per
+  process and dropped by cache scope `ai` (a profile save, the switch, a
+  price publish). In the panel a saved model that cannot be priced falls
+  back to the platform default, and 5000 Rial answers only when no model can
+  be priced.
 - **Currency.** Iran: Rial stored, Toman shown. International: the
   customer's USD or TRY through `billing_ai_wallet_rate`, never Rial or
   Toman. The AI card's cost of a conversation is sent unrounded (minor
@@ -676,20 +691,22 @@ follows the model that answers, not a fixed amount
 
 #### Rollout of PR 4 (each brand, its own Super Admin)
 
-1. After the merge both backends serve the same numbers as before (the
+1. After the merge the website serves the same numbers as before (the
    switch is off): check `GET /api/plans` on `api.webyar.ai` and
    `api.respok.app` — every `ai_credit` has `cost_per_conversation_irr`
-   5000 and `model` `null`, and the conversations are unchanged.
+   5000 and `model` `null`, and the conversations are unchanged. The billing
+   page's plan picker and AI card already follow the model (with the 4,000 /
+   500 assumption until a profile is saved) and agree with the model card.
 2. Providers → AI → Routing → **Measure (last 30 days)** on WebYar, then on
    RESPOK. Check the sample size (a few dozen conversations at least) and
    that the tokens are plausible against the 4,000 / 500 assumption; the
    "After" column of the default's confirmation shows what the plans would
    read.
-3. **Save this profile** on each brand.
+3. **Save this profile** on each brand: the billing page and the model card
+   move to it at once; the website does not.
 4. With the owner's go, turn on **Use the measured profile for public
    prices** on each brand; check `GET /api/plans` (`model.display_name` is
    the chain head, the conversations moved as expected) and the landing
-   pages (webyar.ai, the RESPOK site), the billing page's plan picker and
-   AI card.
-5. The way back: turn the switch off (the next request reads 5000 Rial
-   again).
+   pages (webyar.ai, the RESPOK site).
+5. The way back for the website: turn the switch off (the next request
+   reads 5000 Rial again). The panel has no switch: it follows the model.

@@ -205,14 +205,19 @@ model. Settings → Providers has no AI card, and its GET answers `secretSet`,
 never `secrets`. Runbook: `docs/operations/AI_MODELS.md`, "Workspace model
 choice".
 
-Since PR 4 (no migration) every customer "≈ N conversations" (`GET /api/plans`
-`ai_credit`, the billing page's plan picker and AI card) is the effective
-model's rate card × FX × multiplier × the measured token profile
-(`server/services/ai/conversationPricing.ts`), but only once the Super Admin
-turns on "Use the measured profile for public prices" (off by default, owner
-decision 11); until then, and whenever anything is missing,
-`AI_CONVERSATION_COST_IRR` (5000 Rial) answers. Rollout (measure on both
-brands, check, then switch on): `docs/operations/AI_MODELS.md`, "Prices
+Since PR 4 (no migration) every customer "≈ N conversations" is a model's
+rate card × FX × multiplier × the token profile
+(`server/services/ai/conversationPricing.ts`), by two rules. The website
+(`GET /api/plans` `ai_credit`) follows the effective platform default only
+once the Super Admin turns on "Use the measured profile for public prices"
+(off by default, owner decision 11); until then, and whenever anything is
+missing, `AI_CONVERSATION_COST_IRR` (5000 Rial). The panel (the billing
+page's plan picker, AI card and packs) always follows the model, whatever the
+switch: the workspace's saved model on a plan with `ai_model_choice`, else
+the platform default, at the workspace's own multiplier and with PR 3's
+profile reader (measured, else 4,000 / 500), so it agrees with the model
+card; 5000 only when an input is missing. Rollout (measure on both brands,
+check, then switch the website on): `docs/operations/AI_MODELS.md`, "Prices
 follow the model".
 
 ## Chat routing

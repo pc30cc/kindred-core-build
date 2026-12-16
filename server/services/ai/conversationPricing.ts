@@ -10,27 +10,33 @@
  *   saveMeasuredProfile / setPublicPricesSwitch   Super Admin's audited writes
  *
  * A basis is a cost per conversation in the AI wallet's unit (IRR) and the
- * display name of the model it follows. It is the model's open rate card ×
- * FX (USD→IRR) × the sell multiplier × the measured token profile
+ * display name of the model it follows: the model's open rate card × FX
+ * (USD→IRR) × the sell multiplier × the token profile
  * (shared/ai/conversationCost.ts conversationCostIrr, the same function the
- * Super Admin's catalog and confirmation use). It falls back to
- * AI_CONVERSATION_COST_IRR (5000) while the Super Admin's "Use the measured
- * profile for public prices" switch is off (owner decision 11, the default)
- * and whenever anything is missing: no profile, no priced model, no FX rate
- * or multiplier, or a read that fails. Never a charge: the charge is each
- * turn's usage priced by its rate card (server/services/ai-billing).
+ * Super Admin's catalog, the confirmation and the model card use). Never a
+ * charge: the charge is each turn's usage priced by its rate card
+ * (server/services/ai-billing).
  *
- * A workspace's basis follows the model it SAVED (PR 3) on a plan that lets
- * it choose, from the saved choice and the catalog, never from the live call
- * route (a cooldown must not move numbers); every other plan and workspace
- * reads the public basis, the website's number.
+ * Two rules (design §2.10, owner decision 11):
+ *   - THE WEBSITE (GET /api/plans): the effective platform default at the
+ *     GLOBAL multiplier and the measured profile, only once the Super
+ *     Admin's "Use the measured profile for public prices" switch is on;
+ *     until then, and whenever anything is missing, AI_CONVERSATION_COST_IRR
+ *     (5000).
+ *   - THE PANEL (the billing page's plan picker, AI card and packs): always
+ *     the model, whatever the switch: the workspace's saved model on a plan
+ *     that lets it choose (from the saved choice and the catalog, never the
+ *     live call route: a cooldown must not move numbers), else the platform
+ *     default; at the workspace's own multiplier; with PR 3's profile reader
+ *     (measured, else the 4,000 / 500 assumption), so it agrees with the
+ *     model card. 5000 only when an input is missing.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { insertAuditLogRows } from '../auditLog.js';
-import { fxAndMultiplier } from './customerPrice.js';
+import { fxAndMultiplier, readConversationProfile as readPanelProfile } from './customerPrice.js';
 import { readLegacyDefaultProvider } from './providerStore.js';
 import {
   entryProblem,
@@ -144,7 +150,21 @@ export function basisFor(
   sell: SellInputs,
   profile: (ConversationProfile & { use_for_public_prices?: boolean }) | null,
 ): ConversationBasis {
-  if (!profile || profile.use_for_public_prices !== true || !model) return FALLBACK_CONVERSATION_BASIS;
+  if (!profile || profile.use_for_public_prices !== true) return FALLBACK_CONVERSATION_BASIS;
+  return modelBasis(model, sell, profile);
+}
+
+/**
+ * The basis of one model, whatever the switch: its conversation cost at the
+ * given FX, multiplier and token profile, or the fixed fallback when any of
+ * them (or the model's price) is missing. The panel's rule (pure).
+ */
+export function modelBasis(
+  model: Pick<EffectiveModel, 'displayName' | 'price'> | null,
+  sell: SellInputs,
+  profile: ConversationProfile,
+): ConversationBasis {
+  if (!model) return FALLBACK_CONVERSATION_BASIS;
   const cost = conversationCostIrr({
     price: { input: model.price.input, output: model.price.output },
     fxUsdToIrr: sell.fxUsdToIrr,
@@ -223,8 +243,9 @@ export interface WorkspaceChoiceEstimate {
  * The basis of the model the workspace SAVED (PR 3), from the saved choice
  * and the catalog, never from the live route, at the workspace's own sell
  * multiplier. `basis` is null when it saved none, the model cannot be priced
- * now (choiceProblem), or the basis is the fixed fallback (the switch off,
- * or FX, the multiplier or the profile missing). A saved choice the catalog
+ * now (choiceProblem), or the basis is the fixed fallback (FX, the
+ * multiplier or the price missing; the public-prices switch does not matter
+ * here: the panel always follows the model). A saved choice the catalog
  * cannot judge now (an unreadable snapshot, a failed read) is `unknown`:
  * the caller then counts at the public basis and names no model. It does
  * not check the plan: the caller decides which plans it applies to. Never
@@ -245,8 +266,8 @@ export async function workspaceChoiceEstimate(config: ServerConfig, workspaceId:
     if (choiceProblem(snap, ref)) return { basis: null, unknown: false };
     const price = snap.prices.get(modelKey(ref.provider, ref.model));
     if (!price || !isPriced(price)) return { basis: null, unknown: false };
-    const [sell, profile] = await Promise.all([readSellInputs(config, workspaceId), readConversationProfile(config)]);
-    const basis = basisFor({ displayName: displayNameOf(snap, ref.provider, ref.model), price }, sell, profile);
+    const [sell, panel] = await Promise.all([readSellInputs(config, workspaceId), readPanelProfile(config)]);
+    const basis = modelBasis({ displayName: displayNameOf(snap, ref.provider, ref.model), price }, sell, panel.profile);
     return { basis: basis === FALLBACK_CONVERSATION_BASIS ? null : basis, unknown: false };
   } catch (err) {
     console.warn('[ai-pricing] workspace choice basis unavailable:', err instanceof Error ? err.message : err);
@@ -255,20 +276,25 @@ export async function workspaceChoiceEstimate(config: ServerConfig, workspaceId:
 }
 
 /**
- * The public basis for one workspace: the effective platform default at the
- * multiplier its billing charges (its WORKSPACE policy, else GLOBAL). Without
- * a workspace, the website's memoized basis. The fixed fallback while the
- * switch is off or anything is missing. Never throws.
+ * The platform default's basis on a workspace's billing page: the effective
+ * platform default at the multiplier the workspace's billing charges (its
+ * WORKSPACE policy, else GLOBAL) and PR 3's profile reader (the measured
+ * profile, else the 4,000 / 500 assumption), WHATEVER the public-prices
+ * switch: design §2.10, the panel always follows the model, so it agrees
+ * with the model card (GET /api/ai-agent/model-choice). The switch governs
+ * the website only (publicConversationBasis). The fixed fallback only when
+ * an input is missing. Never throws.
  */
 export async function workspacePublicBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
-  if (!workspaceId) return publicConversationBasis(config);
   try {
-    const profile = await readConversationProfile(config);
-    if (!profile?.use_for_public_prices) return FALLBACK_CONVERSATION_BASIS;
-    const [model, sell] = await Promise.all([effectivePlatformDefault(config).catch(() => null), readSellInputs(config, workspaceId)]);
-    return basisFor(model, sell, profile);
+    const [model, sell, panel] = await Promise.all([
+      effectivePlatformDefault(config).catch(() => null),
+      readSellInputs(config, workspaceId),
+      readPanelProfile(config),
+    ]);
+    return modelBasis(model, sell, panel.profile);
   } catch (err) {
-    console.warn('[ai-pricing] workspace public basis unavailable:', err instanceof Error ? err.message : err);
+    console.warn('[ai-pricing] panel basis unavailable:', err instanceof Error ? err.message : err);
     return FALLBACK_CONVERSATION_BASIS;
   }
 }

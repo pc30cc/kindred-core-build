@@ -36,6 +36,11 @@ const h = vi.hoisted(() => ({
   account: null as Row | null,
   packs: {} as Row,
   health: [] as Row[],
+  /** The plan's monthly AI credit the model card reads (billing_plan_ai_allowance). */
+  credit: 10_000_000 as number | null,
+  /** The saved-choice read fails (a lost connection), or 308 is missing. */
+  savedError: false,
+  savedMissing: false,
   /** The workspace's own sell multiplier (WORKSPACE policy); null: none. */
   wsMultiplier: null as string | null,
 }));
@@ -69,6 +74,8 @@ function client() {
     },
     rpc: async (fn: string, args: Row) => {
       if (fn === 'billing_ai_wallet_rate') return { data: h.rates[String(args.p_currency)] ?? null, error: null };
+      // Only the model card's plan (the picker's plans fall back to their own rows).
+      if (fn === 'billing_plan_ai_allowance') return { data: args.p_plan_id === 'p-card' ? h.credit : null, error: null };
       return { data: null, error: null };
     },
   };
@@ -86,7 +93,10 @@ vi.mock('../../../../server/services/ai-billing/rates.js', async (importOriginal
   resolveFx: async () => ({ id: 'fx', from_currency: 'USD', to_currency: 'IRR', rate: '2221000' }),
 }));
 vi.mock('../../../../server/services/ai/pricingChoice.js', () => ({
-  savedChoiceRef: async () => h.saved,
+  savedChoiceRef: async () => {
+    if (h.savedError) throw new Error('workspace_ai_model_choice_read_failed: connection reset');
+    return h.saved;
+  },
   planAllowsChoice: async () => h.allows,
 }));
 vi.mock('../../../../server/services/ai/routing.js', async (importOriginal) => ({
@@ -101,11 +111,25 @@ vi.mock('../../../../server/services/ai/catalog.js', async (importOriginal) => (
 vi.mock('../../../../server/services/platformRegion.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/services/platformRegion.js')>()),
   getPlatformEditionOrNull: async () => 'international',
+  getPlatformEdition: async () => 'international',
 }));
 vi.mock('../../../../server/services/billing/account/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/services/billing/account/index.js')>()),
   readAccount: async () => h.account,
   getBillingSettings: async () => ({ ai_packs: h.packs }),
+  // For PR 3's model card (buildModelChoiceView).
+  accountCurrency: async () => String(h.account?.currency ?? 'USD'),
+  currentPlanView: async () => ({ plan_id: 'p-card' }),
+}));
+vi.mock('../../../../server/services/ai/workspaceModelChoice.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../server/services/ai/workspaceModelChoice.js')>()),
+  // PR 3's model card reads these directly (the billing page reads them through pricingChoice).
+  workspacePlanAllowsChoice: async () => h.allows,
+  readStoredChoice: async () => {
+    if (h.savedError) throw new Error('workspace_ai_model_choice_read_failed: connection reset');
+    if (h.savedMissing) return { status: 'missing' };
+    return { status: 'ok', row: h.saved ? { ...h.saved, chosenBy: null, chosenAt: null } : null };
+  },
 }));
 
 const { workspaceConversationBasis, resetConversationPricing } = await import('../../../../server/services/ai/conversationPricing.js');
@@ -113,6 +137,8 @@ const { resetRateCache } = await import('../../../../server/services/ai-billing/
 const { modelKey } = await import('../../../../server/services/ai/catalog.js');
 const { listPlanOptions } = await import('../../../../server/services/billing/account/plans.js');
 const { aiSection } = await import('../../../../server/services/billing/account/aiPacks.js');
+const { buildModelChoiceView } = await import('../../../../server/routes/ai-agent/modelChoice.js');
+const { publicConversationBasis } = await import('../../../../server/services/ai/conversationPricing.js');
 
 const cfg = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as never;
 const MEASURED = { input_tokens: 12_000, output_tokens: 900, window_days: 30, measured_at: '2026-12-16T00:00:00Z', sample_size: 400, use_for_public_prices: true };
@@ -145,6 +171,9 @@ const FIXED = { costIrr: 5000, modelDisplayName: null };
 
 beforeEach(() => {
   resetConversationPricing();
+  h.savedError = false;
+  h.savedMissing = false;
+  h.credit = 10_000_000;
   resetRateCache();
   h.wsMultiplier = null;
   h.profile = { ...MEASURED };
@@ -209,11 +238,12 @@ describe('workspaceConversationBasis (the AI card)', () => {
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
   });
 
-  it('the switch off keeps the fixed basis, whatever was saved', async () => {
+  it('the panel follows the model whatever the public-prices switch (design §2.10; the switch is the website\'s)', async () => {
     h.profile = { ...MEASURED, use_for_public_prices: false };
     h.saved = MINI_REF;
     h.allows = true;
-    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(FIXED);
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(MINI);
+    void FIXED;
   });
 });
 
@@ -266,12 +296,13 @@ describe('the plan picker (listPlanOptions)', () => {
     ]);
   });
 
-  it('the switch off: the fixed basis on every plan', async () => {
+  it('no profile measured and the switch off: still the model, at the 4,000 / 500 assumption', async () => {
     h.profile = null;
     h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
     h.plans = [plan('p3', 'business-ai', 11_000_000, { ai_model_choice: true })];
     const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
-    expect(o).toMatchObject({ ai_conversations: 2200, ai_conversation_model: null });
+    // gpt-5.4-mini, 4000/500: (0.003 + 0.00225) × 2221000 × 4 = 46641 Rial; 11,000,000 / 46,641 = 235.8 → 250.
+    expect(o).toMatchObject({ ai_conversations: 250, ai_conversation_model: null });
   });
 });
 
@@ -307,7 +338,8 @@ describe('the AI card (aiSection)', () => {
     h.lots = lots(25_000_000);
     h.profile = null;
     const s = await aiSection(cfg, 'ws-1');
-    expect(s.conversations).toEqual({ cost_wallet: 5000, cost_minor: 5000, model: null, available: 5000, packs: {} });
+    // No profile, switch off: gpt-6-luna at 4000/500: 0.00065 × 2221000 × 4 = 5774.6 → 5775 Rial; 25,000,000 / 5775 = 4329.
+    expect(s.conversations).toEqual({ cost_wallet: 5775, cost_minor: 5775, model: null, available: 4329, packs: {} });
   });
 
   it('without a rate no amount, the counts still there', async () => {
@@ -361,5 +393,76 @@ describe('a pack never promises more than the wallet will show (review round 2)'
     h.packs = { USD: [{ id: 'tiny', price_minor: 5, credit_minor: 5, active: true }] };
     const s = await aiSection(cfg, 'ws-1');
     expect(s.conversations.packs).toEqual({ tiny: 7 });
+  });
+});
+
+describe('the panel and PR 3\'s model card agree; the website follows the switch (verification round)', () => {
+  const ws = 'ws-1';
+  const cardOf = async (model: string) => {
+    const view = await buildModelChoiceView(cfg, ws, { role: 'owner', isPlatformAdmin: false });
+    return view.options.find((o) => o.model === model)!;
+  };
+
+  it('switch off, no profile: the AI card counts the same conversations as the model card, for the same credit and model', async () => {
+    h.profile = null;
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.account = { currency: 'USD' };
+    h.credit = 10_000_000;
+    h.lots = [{ source_type: 'PLAN_ALLOWANCE', remaining_amount: 10_000_000, reserved_amount: 0, expires_at: null }];
+    const card = await cardOf('gpt-5.4-mini');
+    const section = await aiSection(cfg, ws);
+    expect(card.conversationsWithCredit).toBe(214); // 10,000,000 / 46,641
+    expect(section.conversations.available).toBe(card.conversationsWithCredit);
+    expect(section.conversations.cost_wallet).toBe(46_641);
+    // And the website keeps the fixed basis.
+    expect(await publicConversationBasis(cfg)).toEqual(FIXED);
+  });
+
+  it('saving a profile with the switch off moves the panel and the model card together; the website stays at 5000', async () => {
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.account = { currency: 'USD' };
+    h.credit = 10_000_000;
+    h.lots = [{ source_type: 'PLAN_ALLOWANCE', remaining_amount: 10_000_000, reserved_amount: 0, expires_at: null }];
+    h.profile = null;
+    const before = { card: (await cardOf('gpt-5.4-mini')).conversationsWithCredit, panel: (await aiSection(cfg, ws)).conversations.available };
+    h.profile = { ...MEASURED, use_for_public_prices: false };
+    resetConversationPricing();
+    const after = { card: (await cardOf('gpt-5.4-mini')).conversationsWithCredit, panel: (await aiSection(cfg, ws)).conversations.available };
+    expect(before).toEqual({ card: 214, panel: 214 });
+    // gpt-5.4-mini, 12000/900: 115,936 Rial; 10,000,000 / 115,936 = 86.
+    expect(after).toEqual({ card: 86, panel: 86 });
+    expect(await publicConversationBasis(cfg)).toEqual(FIXED);
+  });
+
+  it('switch on: the website follows the model', async () => {
+    h.profile = { ...MEASURED };
+    resetConversationPricing();
+    expect(await publicConversationBasis(cfg)).toEqual(LUNA);
+  });
+});
+
+describe('a failed read of the saved choice is unknown, never "none" (verification round)', () => {
+  it('savedChoiceRef throws on a real read failure (PR 3\'s uncached readStoredChoice), and answers null before 308', async () => {
+    const real = await vi.importActual<typeof import('../../../../server/services/ai/pricingChoice.js')>('../../../../server/services/ai/pricingChoice.js');
+    h.savedError = true;
+    await expect(real.savedChoiceRef(cfg, 'ws-1')).rejects.toThrow(/read_failed/);
+    h.savedError = false;
+    h.savedMissing = true;
+    expect(await real.savedChoiceRef(cfg, 'ws-1')).toBeNull();
+    h.savedMissing = false;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    expect(await real.savedChoiceRef(cfg, 'ws-1')).toEqual({ provider: 'openai', model: 'gpt-5.4-mini' });
+  });
+
+  it('so the billing page shows the platform default\'s count and names no model', async () => {
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.savedError = true;
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual({ costIrr: LUNA.costIrr, modelDisplayName: null });
+    h.plans = [{ id: 'p3', slug: 'business-ai', name: 'b', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: { ai_model_choice: true }, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } }];
+    const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
+    expect(o).toMatchObject({ ai_conversations: 750, ai_conversation_model: null });
   });
 });

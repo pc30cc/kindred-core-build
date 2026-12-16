@@ -1413,14 +1413,18 @@ plan guessed from its position.
     `model` (`{ display_name }` only: never a provider, host or key). The
     landing sites (webyarlanding, the RESPOK site) read `conversations` as
     before and need no change.
-  - The billing page counts the same way: at the model the workspace saved
+  - The billing page follows the model WHATEVER the switch (design §2.10;
+    the switch is the website's only): at the model the workspace saved
     (PR 3) on a plan with `ai_model_choice` (from the saved choice and the
     catalog, never the live route, so a cooldown does not move it), else at
-    the public number: the plan picker's `ai_conversations` /
-    `ai_conversation_model` per plan, and the AI card's `conversations`
-    (the cost of one conversation in the account currency: Rial shown as
-    Toman in Iran, USD or TRY cents abroad at `billing_ai_wallet_rate`; the
-    wallet's conversations rounded down; each pack's).
+    the platform default, with the workspace's own multiplier and the
+    profile PR 3's model card reads (measured, else 4,000 / 500), so the
+    two agree; 5000 Rial only when an input is missing: the plan picker's
+    `ai_conversations` / `ai_conversation_model` per plan, and the AI card's
+    `conversations` (the cost of one conversation in the account currency,
+    unrounded: Rial shown as Toman in Iran, USD or TRY abroad at
+    `billing_ai_wallet_rate`; the wallet's conversations and each pack's
+    rounded down).
 - **Super Admin → Plans.** Each plan card shows its tab as a chip and a star
   that turns the badge on or off at once (a `PUT` of `is_popular` alone);
   the plan editor's General section has «تب صفحهٔ قیمت» (the tab) and the

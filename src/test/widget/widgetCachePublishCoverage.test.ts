@@ -125,6 +125,7 @@ const WRITERS: Record<string, string[]> = {
     "adminAiModelsRouter.put('/providers/:provider'",
     "adminAiModelsRouter.delete('/providers/:provider/key'",
     "adminAiModelsRouter.post('/import-legacy'",
+    "adminAiModelsRouter.post('/legacy/remove-key'",
   ],
   'server/services/ai/catalog.ts': [
     'export async function saveModel(',

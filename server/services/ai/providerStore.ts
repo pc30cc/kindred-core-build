@@ -336,6 +336,16 @@ export async function saveProvider(
     patch.enabled = input.enabled;
   }
 
+  // A stored key goes only where it went: a save that moves the endpoint
+  // (another base URL, or back to the vendor's default) must carry the key
+  // again, or the stored one would reach whatever host was typed (at the
+  // Test button, the sync, and every customer conversation after). The
+  // email provider store has the same rule.
+  if (before?.api_key_enc && patch.api_key_enc === undefined && patch.base_url !== undefined
+    && (before.base_url ?? null) !== (patch.base_url ?? null)) {
+    return { ok: false, error: 'missing_field', field: 'apiKey', status: 400 };
+  }
+
   const nextEnabled = patch.enabled !== undefined ? !!patch.enabled : !!before?.enabled;
   if (nextEnabled) {
     const hasKey = patch.api_key_enc !== undefined || !!before?.api_key_enc;
@@ -392,8 +402,8 @@ export async function recordProviderTest(
     .eq('provider', provider);
 }
 
-export async function markProviderSynced(config: ServerConfig, provider: string): Promise<void> {
-  await getServiceClient(config).from(AI_PROVIDERS_TABLE).update({ models_synced_at: new Date().toISOString() }).eq('provider', provider);
+export async function markProviderSynced(config: ServerConfig, provider: string, at: string = new Date().toISOString()): Promise<void> {
+  await getServiceClient(config).from(AI_PROVIDERS_TABLE).update({ models_synced_at: at }).eq('provider', provider);
 }
 
 // ─── Legacy default_ai_provider ──────────────────────────────────────────
@@ -406,6 +416,8 @@ export interface LegacyProvider {
   orgId: string | null;
   /** The row's nested shape: { provider_name, config: {…} } (else flat). */
   nested: boolean;
+  /** Its same-provider fallback_models as stored (routing.ts parseFallbackModels reads it). */
+  fallbackModels: unknown;
 }
 
 /** The legacy plaintext row, read as resolveAIConfig reads it (both shapes); null when it has no key. */
@@ -422,7 +434,10 @@ export async function readLegacyDefaultProvider(config: ServerConfig): Promise<L
   if (!apiKey) return null;
   const provider = String(raw.provider || raw.provider_name || 'openai').trim().toLowerCase();
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-  return { provider, apiKey, model: str(c.model), baseUrl: str(c.base_url) ?? str(c.endpoint), orgId: str(c.org_id), nested };
+  return {
+    provider, apiKey, model: str(c.model), baseUrl: str(c.base_url) ?? str(c.endpoint), orgId: str(c.org_id), nested,
+    fallbackModels: c.fallback_models ?? raw.fallback_models ?? null,
+  };
 }
 
 /**
@@ -438,13 +453,47 @@ export async function importLegacyKey(
   const legacy = await readLegacyDefaultProvider(config);
   if (!legacy) return { ok: false, error: 'legacy_missing', status: 404 };
   if (!isCatalogProvider(legacy.provider)) return { ok: false, error: 'unknown_provider', status: 400 };
+  // An endpoint the store would not take (not https, credentials in it) is
+  // refused, never dropped: dropped, the key would go to the vendor's
+  // default endpoint instead (a gateway's key sent to the vendor itself).
+  if (legacy.baseUrl && !validBaseUrl(legacy.baseUrl)) return { ok: false, error: 'legacy_base_url_invalid', status: 422 };
   const saved = await saveProvider(config, legacy.provider, {
     apiKey: legacy.apiKey,
-    ...(legacy.baseUrl && validBaseUrl(legacy.baseUrl) ? { baseUrl: legacy.baseUrl } : {}),
+    ...(legacy.baseUrl ? { baseUrl: legacy.baseUrl } : {}),
     ...(legacy.orgId && catalogProvider(legacy.provider)?.orgId ? { orgId: legacy.orgId } : {}),
     enabled: true,
   }, actor);
   if ('error' in saved) return { ok: false, error: saved.error, status: saved.status };
   await audit(config, 'admin.ai_provider.imported', legacy.provider, actor.userId, { from: 'default_ai_provider', model: legacy.model });
   return { ok: true, legacy };
+}
+
+/**
+ * Blanks the legacy plaintext key in `default_ai_provider` (design §2.4: the
+ * explicit, separate step after "Move the current key here"). Only the key
+ * goes: the provider, the model the routing save mirrors, the row's shape
+ * and every other field stay. After it, an app that cannot decrypt the
+ * platform's keys (workers 17/22 and RESPOK's twins without
+ * PLUGIN_SECRETS_MASTER_KEY) has no AI, and the legacy fallback behind the
+ * routing chain is gone. Audited; the caller publishes 'all'.
+ */
+export async function removeLegacyPlaintextKey(
+  config: ServerConfig,
+  actor: { userId: string },
+): Promise<{ ok: true; provider: string } | { ok: false; error: string; status: number }> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb.from('app_runtime_config').select('value').eq('key', 'default_ai_provider').maybeSingle();
+  if (error) return { ok: false, error: 'storage_error', status: 500 };
+  const raw = asObject((data as { value?: unknown } | null)?.value);
+  const nested = !!raw.config && typeof raw.config === 'object';
+  const c = nested ? asObject(raw.config) : raw;
+  if (typeof c.api_key !== 'string' || !c.api_key.trim()) return { ok: false, error: 'legacy_missing', status: 404 };
+  const { api_key: _dropped, ...rest } = c;
+  const value = nested ? { ...raw, config: rest } : rest;
+  const provider = String(raw.provider || raw.provider_name || 'openai').trim().toLowerCase();
+  const { error: writeError } = await sb.from('app_runtime_config')
+    .upsert({ key: 'default_ai_provider', value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+  if (writeError) return { ok: false, error: 'storage_error', status: 500 };
+  await audit(config, 'admin.ai_legacy_key.removed', provider, actor.userId, { from: 'default_ai_provider', changed_fields: ['api_key'] });
+  return { ok: true, provider };
 }

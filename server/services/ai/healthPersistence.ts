@@ -19,7 +19,7 @@
 import type { ServerConfig } from '../../config.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
 import { clearAiHealth, onAiHealthTransition } from './health.js';
-import { persistHealthTransition } from './catalog.js';
+import { forgetHealthWrites, persistHealthTransition } from './catalog.js';
 import { aiAlertKind, sendAiHealthAlert } from './healthAlerts.js';
 
 export const AI_HEALTH_CLEAR_SCOPE = 'ai_health_clear';
@@ -34,6 +34,11 @@ let stop: (() => void) | null = null;
 export function startAiHealthPersistence(config: ServerConfig): void {
   if (stop) return;
   const offTransition = onAiHealthTransition((t) => {
+    // A mark earned with a credential the shared health does not describe
+    // (the legacy plaintext key in a process that cannot decrypt the
+    // platform's keys; never a workspace's own key, which is not recorded at
+    // all) stays in this process's memory: not persisted, not alerted.
+    if (!t.persist) return;
     const write = persistHealthTransition(config, {
       provider: t.provider,
       model: t.model,
@@ -61,6 +66,8 @@ export function startAiHealthPersistence(config: ServerConfig): void {
     if (bar <= 0) return;
     const model = k.slice(bar + 1);
     clearAiHealth(k.slice(0, bar), model ? model : null);
+    // And what this process last wrote, so a new mark after the Clear is written.
+    forgetHealthWrites(k.slice(0, bar), model ? model : null);
   });
   stop = () => {
     offTransition();

@@ -31,6 +31,7 @@ import { decideStrategy as e7_decideStrategy } from '../../services/ai-agent/ans
 import { buildSystemPrompt as e7_buildSystemPrompt, buildUserPrompt as e7_buildUserPrompt } from '../../services/ai-agent/prompt.js';
 import { detectInputLanguage, languageDisplayName } from '../../services/ai-agent/language.js';
 import { resolveAIConfig as e7_resolveAIConfig, executeAICompletion as e7_executeAICompletion } from '../../services/ai/index.js';
+import { routeEntriesOf } from '../../services/ai/routing.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
@@ -341,7 +342,14 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
       channel: 'operator',
       conversationId,
       estimate: assistAiCfg
-        ? { promptChars: inputMessage.length + tailContext.length, provider: assistAiCfg.provider, model: assistAiCfg.model }
+        ? {
+            promptChars: inputMessage.length + tailContext.length,
+            provider: assistAiCfg.provider,
+            model: assistAiCfg.model,
+            // The route's fallbacks: an unpriced head with a priced fallback
+            // is still reservable under ENFORCED.
+            candidates: routeEntriesOf(assistAiCfg).slice(1).map((e) => ({ provider: e.provider, model: e.model })),
+          }
         : { promptChars: inputMessage.length + tailContext.length },
     });
   } catch (err) {

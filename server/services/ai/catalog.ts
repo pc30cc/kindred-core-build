@@ -31,7 +31,10 @@ import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { insertAuditLogRows } from '../auditLog.js';
 import { getBillingMode } from '../ai-billing/mode.js';
-import { resetRateCache } from '../ai-billing/rates.js';
+import { resetRateCache, resolveFx } from '../ai-billing/rates.js';
+import { getPlatformEdition, getPlatformRegionMode } from '../platformRegion.js';
+import { aiWalletRate } from '../billing/account/aiPacks.js';
+import { currencyForEditionRegion } from '../../../shared/edition.js';
 import {
   AiMigrationRequiredError,
   isAiCatalogSchemaMissing,
@@ -46,6 +49,7 @@ import {
   effectiveLifecycle,
   isCatalogProvider,
   isValidModelId,
+  modelKindOf,
   suggestedModel,
   SUGGESTED_MODELS,
   type ModelCapabilities,
@@ -467,6 +471,32 @@ async function openPriceOf(config: ServerConfig, provider: string, model: string
   return (await readOpenPrices(config)).get(modelKey(provider, model)) ?? null;
 }
 
+/**
+ * Whether a customer price can be worked out at all: the open USD→IRR rate,
+ * the global sell multiplier and, outside Iran, the wallet rate of the
+ * region's currency. Without them the screens read "price incomplete", and
+ * no model may be turned on or routed (422 price_incomplete): it would be
+ * charged at a price nobody saw. Throws EditionUnavailableError (503) when
+ * the edition cannot be read.
+ */
+export async function customerPriceComplete(config: ServerConfig): Promise<boolean> {
+  const edition = await getPlatformEdition(config);
+  let regionMode: unknown = null;
+  try {
+    regionMode = await getPlatformRegionMode(config);
+  } catch {
+    regionMode = null;
+  }
+  const [fx, policy] = await Promise.all([
+    resolveFx(config, 'USD', 'IRR'),
+    getServiceClient(config).from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle(),
+  ]);
+  const multiplier = Number((policy.data as { multiplier?: unknown } | null)?.multiplier);
+  if (!fx?.rate || !(Number(fx.rate) > 0) || !(multiplier > 0)) return false;
+  const currency = currencyForEditionRegion(edition, regionMode);
+  return currency === 'IRR' || (await aiWalletRate(config, currency)) !== null;
+}
+
 export interface ModelInput {
   displayName?: unknown;
   selectable?: unknown;
@@ -549,11 +579,12 @@ export async function saveModel(
   if (next.workspace_selectable && !next.selectable) return { ok: false, status: 422, error: 'model_not_enabled', field: 'workspaceSelectable' };
   const turningOn = (next.selectable && !before?.selectable) || (next.workspace_selectable && !before?.workspace_selectable);
   if (turningOn) {
+    if (!(await customerPriceComplete(config))) return { ok: false, status: 422, error: 'price_incomplete' };
     const suggestion = suggestedModel(provider, model);
     if (next.lifecycle === 'retired' || effectiveLifecycle(next.lifecycle, suggestion?.retiresAt, today()) === 'retired') {
       return { ok: false, status: 422, error: 'model_retired' };
     }
-    const kind = suggestion?.kind ?? 'chat';
+    const kind = modelKindOf(provider, model);
     if (!isPriced(await openPriceOf(config, provider, model), kind)) return { ok: false, status: 422, error: 'price_required' };
   }
   const leavingRoute = (before?.selectable && !next.selectable) || (next.lifecycle === 'retired' && before?.lifecycle !== 'retired');
@@ -693,9 +724,10 @@ export async function recordSyncedModels(
   config: ServerConfig,
   provider: string,
   models: Array<{ id: string; displayName?: string; contextWindow?: number; maxOutput?: number; kind?: string }>,
+  /** The sync's one moment: provider_seen_at and the provider's models_synced_at must be equal (catalogSync.ts). */
+  now: string = new Date().toISOString(),
 ): Promise<{ added: number; seen: number }> {
   const existing = new Set((await readCatalogModels(config)).filter((m) => m.provider === provider).map((m) => m.model_key));
-  const now = new Date().toISOString();
   const valid = models.filter((m) => isValidModelId(m.id)).slice(0, 2000);
   const fresh = valid.filter((m) => !existing.has(m.id)).map((m) => {
     const caps: ModelCapabilities = {};
@@ -798,6 +830,7 @@ export async function saveRouting(
     const p = parsed.problem;
     return { ok: false, status: 400, error: p.code, ...('field' in p && p.field ? { field: p.field } : {}) };
   }
+  if (!(await customerPriceComplete(config))) return { ok: false, status: 422, error: 'price_incomplete' };
   const problem = await routingProblems(config, parsed.value);
   if (problem) return problem as CatalogWriteResult<{ routing: AiModelRouting; legacyMirror: LegacyMirror }>;
   const before = await readRouting(config);
@@ -820,11 +853,32 @@ export async function saveRouting(
 
 // ─── Health persistence (§2.7) ───────────────────────────────────────────
 
-const HEALTH_WRITE_MIN_MS = 30_000;
-const lastHealthWrite = new Map<string, { at: number; state: HealthState }>();
+/**
+ * What this process last WROTE (successfully) per entity: its state and the
+ * end of its mark. A transition is written unless the row already says the
+ * same thing (same state, a mark that does not end later). So:
+ *   - a mark renewed after it ran out (dead → expired → dead) is written:
+ *     its cooldown_until moves, or every node would treat a still-dead model
+ *     as healthy;
+ *   - a recovery ('ok') is always written when the last write was a mark:
+ *     health.ts announces a recovery once, so a dropped one would leave a
+ *     stale '*' row trimming every node's chain;
+ *   - a failed write is not remembered, so the next transition retries it.
+ * health.ts announces only real changes (a new mark, a renewed one, a
+ * recovery), and its shortest mark lasts 60 s, so this needs no time
+ * throttle of its own.
+ */
+const lastHealthWrite = new Map<string, { state: HealthState; until: number }>();
 
 export function resetHealthWriteThrottle(): void {
   lastHealthWrite.clear();
+}
+
+/** Forgets what was written for a provider (model null) or one model: a Clear, here or from the bus. */
+export function forgetHealthWrites(provider: string, model: string | null): void {
+  for (const k of [...lastHealthWrite.keys()]) {
+    if (k.startsWith(`${provider}\u0000`) && (model === null || k === modelKey(provider, model))) lastHealthWrite.delete(k);
+  }
 }
 
 export interface HealthTransition {
@@ -840,21 +894,17 @@ export interface HealthTransition {
 }
 
 /**
- * Writes a model's (or provider's) health on a STATE CHANGE, at most once per
- * entity per 30 s, and publishes 'ai' so the other nodes skip a dead model at
- * once. Fire-and-forget: a failure is logged, never thrown (the in-process
- * memory still holds). A no-op before 307.
+ * Writes a model's (or provider's) health on a change (see lastHealthWrite)
+ * and publishes 'ai' so the other nodes skip a dead model at once.
+ * Fire-and-forget: a failure is logged, never thrown (the in-process memory
+ * still holds). A no-op before 307.
  */
 export async function persistHealthTransition(config: ServerConfig, t: HealthTransition): Promise<boolean> {
   const key = modelKey(t.provider, t.model);
   const now = (t.at ?? new Date()).getTime();
+  const until = t.state === 'ok' ? 0 : (t.cooldownUntil?.getTime() ?? 0);
   const last = lastHealthWrite.get(key);
-  // State changes only; and at most one write per entity per 30 s, except
-  // that a model turning dead is always written (the other nodes must skip
-  // it at once).
-  if (last && last.state === t.state) return false;
-  if (last && now - last.at < HEALTH_WRITE_MIN_MS && t.state !== 'dead') return false;
-  lastHealthWrite.set(key, { at: now, state: t.state });
+  if (last && last.state === t.state && until <= last.until) return false;
   const iso = new Date(now).toISOString();
   const row: Record<string, unknown> = {
     provider: t.provider,
@@ -877,6 +927,7 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
       if (!isAiCatalogSchemaMissing(error)) console.warn('[ai] health write failed:', error.message);
       return false;
     }
+    lastHealthWrite.set(key, { state: t.state, until });
     publishCacheInvalidation(['ai']);
     return true;
   } catch (err) {
@@ -903,9 +954,7 @@ export async function clearHealth(
     if (isAiCatalogSchemaMissing(error)) throw new AiMigrationRequiredError();
     return { ok: false, status: 500, error: 'storage_error' };
   }
-  for (const k of [...lastHealthWrite.keys()]) {
-    if (k.startsWith(`${input.provider}\u0000`) && (model === null || k === modelKey(input.provider, model))) lastHealthWrite.delete(k);
-  }
+  forgetHealthWrites(input.provider, model);
   await audit(config, 'admin.ai_health.cleared', actor.userId, { provider: input.provider, model });
   // Every node: its snapshot reloads ('ai') and its in-process memory forgets
   // the mark (healthPersistence.ts; '*' alone clears the provider-wide mark).

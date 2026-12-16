@@ -35,7 +35,8 @@ import { runAnswerStage } from './engine/answerStage.js';
 import { runGenerationStage } from './engine/generationStage.js';
 import { runDeliveryStage } from './engine/deliveryStage.js';
 import { logRun } from './logs.js';
-import { resolveAIConfig, routeEntriesOf } from '../ai/index.js';
+import { resolveAIConfig } from '../ai/index.js';
+import { routeEntriesOf } from '../ai/routing.js';
 import {
   beginAiRunGuarded,
   settleAiRun,

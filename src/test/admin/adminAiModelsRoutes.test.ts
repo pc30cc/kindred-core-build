@@ -180,7 +180,11 @@ vi.mock('../../../server/services/ai/runtimeClient.js', () => {
       state.tests.push(aiConfig);
       return { success: true, latencyMs: 120, model: aiConfig.model };
     },
-    runtimeListModels: async () => [{ id: 'gpt-6-luna' }, { id: 'gpt-brand-new' }],
+    runtimeListModels: async () => {
+      // A provider's list takes a while: the sync's own clock moves on meanwhile.
+      await new Promise((r) => setTimeout(r, 25));
+      return [{ id: 'gpt-6-luna' }, { id: 'gpt-5.4-nano' }, { id: 'gpt-brand-new' }];
+    },
   };
 });
 
@@ -488,6 +492,77 @@ describe('overview prices per edition', () => {
     expect(res.body).toMatchObject({ edition: 'international', currency: 'USD', priceComplete: true });
     const nano = res.body.models.find((m: Json) => m.model === 'gpt-5.4-nano');
     expect(nano.perConversation.customer).toBeCloseTo(0.0057, 4); // 0.001425 × 4
+  });
+});
+
+describe('review fixes', () => {
+  it('after a sync, listed models are not flagged and an omitted one is (one timestamp for both writes)', async () => {
+    await enableOpenAi();
+    const sync = await call('POST', '/api/admin/ai/providers/openai/sync');
+    expect(sync.status).toBe(200);
+    const overview = await call('GET', '/api/admin/ai/overview');
+    const flag = (id: string) => overview.body.models.find((m: Json) => m.model === id)?.notListedByProvider;
+    expect(flag('gpt-6-luna')).toBe(false);
+    expect(flag('gpt-5.4-nano')).toBe(false);
+    expect(flag('gpt-brand-new')).toBe(false);
+    expect(flag('gpt-5.5')).toBe(true);
+  });
+
+  it('moving the endpoint needs the key again (the stored key never follows a new host)', async () => {
+    await enableOpenAi();
+    const envelope = structuredClone(state.tables.ai_platform_providers[0].api_key_enc);
+    expect((await call('PUT', '/api/admin/ai/providers/openai', { baseUrl: 'https://evil.example.test/v1' })).body)
+      .toEqual({ error: 'missing_field', field: 'apiKey' });
+    expect(state.tables.ai_platform_providers[0].base_url ?? null).toBeNull();
+    // With the key typed again, the new endpoint is taken.
+    expect((await call('PUT', '/api/admin/ai/providers/openai', { baseUrl: 'https://gateway.example.test/v1', apiKey: 'sk-gateway-1234567890' })).status).toBe(200);
+    expect(state.tables.ai_platform_providers[0].api_key_enc).not.toEqual(envelope);
+    // Back to the vendor's default endpoint: the same rule.
+    expect((await call('PUT', '/api/admin/ai/providers/openai', { baseUrl: '' })).body).toEqual({ error: 'missing_field', field: 'apiKey' });
+    // The same endpoint again keeps the key.
+    expect((await call('PUT', '/api/admin/ai/providers/openai', { baseUrl: 'https://gateway.example.test/v1', enabled: true })).status).toBe(200);
+  });
+
+  it('a legacy endpoint the store would refuse is refused, never dropped for the vendor default', async () => {
+    state.tables.app_runtime_config[0].value = { provider_name: 'openai', config: { api_key: LEGACY_KEY, model: 'gpt-5.4-nano', base_url: 'http://gateway.internal/v1' } };
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res).toMatchObject({ status: 422, body: { error: 'legacy_base_url_invalid' } });
+    expect(state.tables.ai_platform_providers).toEqual([]);
+    expect(state.tables.app_runtime_config.some((r) => r.key === 'ai_model_routing')).toBe(false);
+  });
+
+  it('"Move the current key here" also brings the priced same-provider fallbacks, and names the unpriced ones', async () => {
+    (state.tables.app_runtime_config[0].value as Json).config.fallback_models = 'gpt-5.5, gpt-6-luna';
+    const res = await call('POST', '/api/admin/ai/import-legacy');
+    expect(res.body).toMatchObject({ chained: true, fallbacks: ['gpt-5.5'], skipped: [{ model: 'gpt-6-luna', reason: 'price_required' }] });
+    const routing = state.tables.app_runtime_config.find((r) => r.key === 'ai_model_routing')!.value as Json;
+    expect(routing.chain).toEqual([{ provider: 'openai', model: 'gpt-5.4-nano' }, { provider: 'openai', model: 'gpt-5.5' }]);
+  });
+
+  it('an incomplete customer price (no FX or no multiplier) blocks enabling and routing: 422 price_incomplete', async () => {
+    await enableOpenAi();
+    state.tables.ai_sell_policies = [];
+    expect((await call('PUT', '/api/admin/ai/models/openai/gpt-5.4-nano', { selectable: true })).body).toEqual({ error: 'price_incomplete' });
+    expect((await call('PUT', '/api/admin/ai/routing', { chain: [{ provider: 'openai', model: 'gpt-5.4-nano' }] })).body).toEqual({ error: 'price_incomplete' });
+    const overview = await call('GET', '/api/admin/ai/overview');
+    expect(overview.body.priceComplete).toBe(false);
+  });
+
+  it('the embedding model is an embedding model on any vendor that serves it', async () => {
+    state.tables.ai_models.push({ provider: 'openrouter', model_key: 'text-embedding-3-small', is_active: true, lifecycle: 'active', selectable: false, workspace_selectable: false, capabilities: {}, source: 'sync', provider_seen_at: null });
+    const overview = await call('GET', '/api/admin/ai/overview');
+    expect(overview.body.models.find((m: Json) => m.provider === 'openrouter' && m.model === 'text-embedding-3-small').kind).toBe('embedding');
+  });
+
+  it('the legacy plaintext key can be removed, alone, audited', async () => {
+    const res = await call('POST', '/api/admin/ai/legacy/remove-key');
+    expect(res.body).toEqual({ success: true, provider: 'openai' });
+    expect(state.tables.app_runtime_config.find((r) => r.key === 'default_ai_provider')!.value)
+      .toEqual({ provider_name: 'openai', config: { model: 'gpt-5.4-nano', temperature: '0.3' } });
+    expect(audits('admin.ai_legacy_key.removed')).toHaveLength(1);
+    expect(JSON.stringify(audits())).not.toContain(LEGACY_KEY);
+    expect(state.published).toContainEqual(['all']);
+    expect((await call('POST', '/api/admin/ai/legacy/remove-key')).status).toBe(404);
   });
 });
 

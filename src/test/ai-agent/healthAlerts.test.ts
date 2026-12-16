@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   mails: [] as Array<{ to: string; subject: string; text: string; html: string; locale?: string; templateSlug?: string; templateData?: Record<string, string>; localizedData?: Record<string, Record<string, string>> }>,
   locales: {} as Record<string, string>,
   allowed: ['fa', 'en', 'tr'] as string[],
+  sendFails: false,
 }));
 
 /** Enough PostgREST for the module: eq, in, the claim's `or(…is.null,…lt."iso")`, update … select. */
@@ -53,7 +54,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClie
 vi.mock('../../../server/services/email/index.js', () => ({
   sendPlatformEmail: async (_c: unknown, m: { to: string; subject: string; text: string; html: string; locale?: string; templateSlug?: string }) => {
     state.mails.push(m);
-    return { success: true, provider: 'stub' };
+    return state.sendFails ? { success: false, provider: 'stub', errorCode: 'unconfigured' } : { success: true, provider: 'stub' };
   },
   resolveEmailScope: async (_c: unknown, locale: string) => {
     const primary = state.allowed.includes(locale) ? locale : state.allowed[0];
@@ -76,6 +77,7 @@ beforeEach(() => {
   state.mails = [];
   state.locales = { a1: 'fa', a2: 'en', a3: 'tr' };
   state.allowed = ['fa', 'en', 'tr'];
+  state.sendFails = false;
   state.tables = {
     ai_model_health: [
       { provider: 'openai', model_key: 'gpt-5-nano', state: 'dead', failure_class: 'model_unavailable', cooldown_until: new Date(T0 + 6 * 3600_000).toISOString(), last_failure_at: new Date(T0).toISOString(), last_alerted_at: null },
@@ -137,6 +139,17 @@ describe('at most once per 6 hours per (provider, model), across processes', () 
     state.allowed = ['fa'];
     await sendAiHealthAlert(config, { kind: 'model_dead', provider: 'openai', model: 'gpt-5-nano' }, T0);
     expect(state.mails.every((m) => m.locale === 'fa')).toBe(true);
+  });
+});
+
+describe('a slot nobody was told about is given back', () => {
+  it('every send refused: the next mark tries again instead of staying silent for 6 h', async () => {
+    state.sendFails = true;
+    const input = { kind: 'model_dead' as const, provider: 'openai', model: 'gpt-5-nano' };
+    expect(await sendAiHealthAlert(config, input, T0)).toBe(0);
+    expect(state.tables.ai_model_health[0].last_alerted_at).toBeNull();
+    state.sendFails = false;
+    expect(await sendAiHealthAlert(config, input, T0 + 60_000)).toBe(3);
   });
 });
 

@@ -82,10 +82,13 @@ tools call those without tools (`entriesForNeeds`; it never empties a route).
 `resolveAIConfig()` keeps its signature: it returns `entries[0]` with the route
 on a non-enumerable, Core-only `route` field. Only the entry being executed is
 sent to the runtime (`toWireConfig` in `runtimeClient.ts`), so the chain and
-other providers' keys never travel. A bare `{provider, model}` config (engine
-test doubles, hand-built configs) is a single-attempt route. An explicit
-`request.model` pins the call to that one model on the head's provider; the
-playground no longer uses it and passes a pinned config instead (below).
+other providers' keys never travel, and each attempt sends its own model in
+the request too (the runtime prefers `request.model`). A bare
+`{provider, model}` config (engine test doubles, hand-built configs) is a
+single-attempt route. Any explicit `request.model`, even one equal to the
+head, pins the call to that one model and is price-checked on it. The
+playground no longer sends one: it passes a config pinned to the model it
+checked ("Workspace model choice", Playground, below).
 
 ## Deadlines and attempts
 
@@ -117,8 +120,8 @@ code sends only a message, so message heuristics are the last resort.
 |---|---|---|---|
 | `model_unavailable` | 404, 410; 400/403 "model … not found / does not exist / decommissioned / deprecated / no access" | yes, next entry | model **dead 6 h** |
 | `model_incompatible` | 400 `unsupported_parameter` / `unsupported_value` (after the runtime's one re-shape) | yes | model dead 6 h |
-| `auth` | 401; a 403 not about a model | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
-| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits" | yes, skipping the provider | provider cooling 15 min |
+| `auth` | 401; a 403 not about a model; a 400 "API key not valid" (Gemini `INVALID_ARGUMENT` / `API_KEY_INVALID`) | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
+| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits"; a 400/403 "credit balance is too low" (Anthropic) | yes, skipping the provider | provider cooling 15 min |
 | `rate_limited` | 429 after the runtime's own retries | yes | model cooling 60 s |
 | `overloaded` | 500-504, 529, `overloaded_error`, Gemini `UNAVAILABLE` | yes | 3 failures in 2 min → cooling 60 s |
 | `timeout` / `network` | runtime budget, connection errors, Core per-attempt abort | yes | 2 failures in 2 min → cooling 60 s |
@@ -137,9 +140,14 @@ code sends only a message, so message heuristics are the last resort.
   with code `provider_error` (existing catch blocks keep working) carrying
   `.attempts` and `.lastError`. A non-failover class rethrows the original
   error unchanged. In the visitor engine (`generationStage.ts`), an
-  `AiFailoverError` **hands the conversation to the team** exactly like a
-  missing provider (`no_ai_provider`; owner decision 1), and the run log
-  records the attempted models (`attempted_models`, `attempts`).
+  `AiFailoverError` on an **auto-reply** turn **hands the conversation to the
+  team** exactly like a missing provider (`no_ai_provider`; owner decision
+  1); a suggestion (operator-facing) turn only logs the failed run. Before
+  either handoff (this one and the workspace-credit one) the turn passes the
+  same post-generation freshness check as an answer: if an operator took
+  over or replied, or the visitor wrote again, during the attempts, the turn
+  is skipped. The run log records the attempted models
+  (`attempted_models`, `attempts`).
 - **Workspace credit.** `detectLimitErrorReason` reads Core's `AiBillingError`
   first (`ai_allowance_exhausted` → `no_credits`). A provider's own
   "insufficient credits" text is the platform's vendor account running dry
@@ -150,18 +158,30 @@ code sends only a message, so message heuristics are the last resort.
 `server/services/ai/health.ts`, in process; keys are `(provider, model)` and
 `(provider, '*')`. Since 307 each **state change** is also written to
 `ai_model_health` (`server/services/ai/healthPersistence.ts` →
-`catalog.ts persistHealthTransition`: at most once per entity per 30 s, a
-model turning dead always; the error redacted) and published as cache scope
+`catalog.ts persistHealthTransition`: unless the row already says the same
+(same state, a mark that does not end later), so a mark renewed after it ran
+out moves its `cooldown_until` and a recovery is always written; only a
+successful write is remembered; the error redacted) and published as cache scope
 `ai`, so every other node's snapshot reloads and skips a dead model at once.
 Super Admin → Providers → AI → Health → **Clear** sets the row back to `ok`
 and publishes `ai_health_clear:<provider>|<model>`, which drops the mark from
-every process's memory. The API and the AI-calling workers start this; before
-307 the writes are no-ops.
+every process's memory (and what each process last wrote). The API and the
+AI-calling workers start this; before 307 the writes are no-ops.
+
+Only marks earned with the platform's own credential are shared: the
+platform chain's always, the legacy row's only in a process that can decrypt
+the platform's keys (a worker without `PLUGIN_SECRETS_MASTER_KEY` may hold an
+old plaintext key the Super Admin has since rotated; its marks stay in its
+memory). A workspace's own key (BYOK, `endpointScope: 'workspace'`) is never
+recorded at all: it says nothing about the platform's health.
 
 - After a cooldown an entry is **half-open**: one request probes (others skip
   it for up to 45 s); a success clears it, a failure cools it again at once.
 - Health never leaves zero attempts: when every entry is marked, the one whose
-  mark ends first is still tried.
+  mark ends first is still tried. Under ENFORCED, unpriced entries are dropped
+  first, so this applies to entries that can be attempted; if priced entries
+  exist but none could be attempted, the call ends as an `AiFailoverError`
+  (handoff), never as a billing error.
 - A restart clears the in-process memory; a persisted dead mark still keeps
   the platform chain off that model until it ends (6 h) or is cleared.
 
@@ -181,9 +201,15 @@ every process's memory. The API and the AI-calling workers start this; before
   "never more than the chosen model" cap is removed (owner decision 3).
 - **ENFORCED** (both brands): a model without an open rate card is never
   called (no price, no route); the reservation is sized from the route's first
-  priced model; before each fallback attempt the reservation is topped up to
-  that model's worst case (`ensureBudgetForAttempt`), and a denial ends the
-  loop with `ai_allowance_exhausted` (the limit handoff), never a failover.
+  priced model (`ctx.reservationBasis`; the engine turn, Say-now and operator
+  assist pass the route's fallbacks as `estimate.candidates`); before an
+  attempt on any other model (a fallback, or an entry health moved to the
+  front) the reservation is topped up to that model's worst case
+  (`ensureBudgetForAttempt`), and a denial ends the loop with
+  `ai_allowance_exhausted` (the limit handoff), never a failover. Only an
+  ACTIVE reservation is topped up: a resumed run whose reservation is already
+  settled or released proceeds without a top-up, so no balance is locked
+  that nothing would release.
   When no model of the route is priced the call fails with
   `billing_rate_not_configured` before any provider call.
 
@@ -203,7 +229,9 @@ every process's memory. The API and the AI-calling workers start this; before
   requested id: it is the rate-card key.
 - `POST /internal/ai/models {config}` → `{ok, models: [{id, displayName?,
   contextWindow?, maxOutput?, kind?, pricing?}]}` for OpenAI-compatible
-  vendors (`/models`; OpenRouter's prices converted to USD per 1M tokens),
+  vendors (`/models`, as `{data: [...]}` or a bare array; OpenRouter's prices
+  converted to USD per 1M tokens; any other body is an error, never an empty
+  list),
   Anthropic (`/v1/models`) and Gemini (`/models`). Core: `runtimeListModels`.
   An older runtime answers 404 → "AI runtime not updated yet".
 - **OpenAI request shaping**: gpt-5 and every later generation (`gpt-6-luna`,
@@ -216,17 +244,18 @@ every process's memory. The API and the AI-calling workers start this; before
 
 - No migration. Deploy order does not matter (backend, runtime and workers
   auto-deploy at different minutes; every new field is optional).
-- After the runtime (21, RESPOK 30) is live, `gpt-6-luna` works. Then, on
-  each brand: publish its rate card in Finance → AI (ENFORCED: USD per 1M,
-  in 0.10, out 0.50 as of 2026-12-16), set Super Admin → Providers → AI →
-  Default Model to `gpt-6-luna`, and **Fallback Models** to `gpt-5.4-nano`
-  (priced: in 0.20, out 1.25). Each fallback needs its own open rate card
-  under ENFORCED, or it is skipped.
+- After the runtime (21, RESPOK 30) is live, `gpt-6-luna` works. PR 1 alone
+  (before PR 2's panel) set it through the generic Providers → AI form's
+  Default Model and Fallback Models fields; **since PR 2 those fields are
+  gone** and the chain is set in Super Admin → Providers → AI → Routing (see
+  "Super Admin runbook" below). Each model needs its own open rate card under
+  ENFORCED, or it is skipped (USD per 1M on 2026-12-16: `gpt-6-luna` in 0.10,
+  out 0.50; `gpt-5.4-nano` in 0.20, out 1.25).
 - Check: a playground run with `gpt-6-luna`; `ai_usage_logs` rows with
   `metadata->'attempts'` show failovers.
-- The way back: clear Fallback Models (single-model route, as before); the
-  failover loop then behaves like the old single call except that a failed
-  turn hands the visitor to the team.
+- The way back for the failover alone: a chain of one model (Routing), which
+  behaves like the old single call except that a failed turn hands the
+  visitor to the team.
 
 ## Super Admin runbook (PR 2, migration 307)
 
@@ -307,7 +336,18 @@ The server refuses with **422 `price_required`** to enable a model, offer it
 to workspaces, or put it (or the embedding provider) in the chain without an
 open rate card (INPUT and OUTPUT; EMBEDDING_TOKENS for the embedding model).
 A retired model cannot be enabled (`model_retired`); a model in the chain
-cannot be disabled or retired (409 `in_routing`: take it out first).
+cannot be disabled or retired (409 `in_routing`: take it out first). Without
+a customer price (no open USD→IRR rate, no global sell multiplier or, outside
+Iran, no wallet rate) nothing can be enabled or routed: 422
+`price_incomplete`, and the screen locks the switches. `text-embedding-3-small`
+is an embedding model on every vendor that serves it (its price is
+EMBEDDING_TOKENS), and the Routing tab lists an embedding provider only once
+that model has a price there.
+
+A stored key goes only where it went: a save that moves a provider's
+endpoint (another base URL, or back to the vendor's default) must carry the
+key again (400 `missing_field`, `apiKey`), or the stored key would reach
+whatever host was typed.
 
 ### Prices on the screen
 
@@ -340,11 +380,24 @@ hand-built config, and the AI-calling workers (`intelligence`,
 change reaches them at once.
 
 "Move the current key here" (`POST /api/admin/ai/import-legacy`) encrypts the
-legacy key into its provider's row (enabled), adds its model to the catalog
-and, when that model has an open price, enables it and puts it first in the
-chain. The plaintext copy stays. **Blank it only once every app that calls AI
-holds the master key** (the backend, Intelligence, Regression, on both
-brands).
+legacy key into its provider's row (enabled) with its endpoint (an endpoint
+the store would refuse, not https, is refused: 422
+`legacy_base_url_invalid`, never dropped for the vendor's default), adds its
+model to the catalog and, when that model has an open price, enables it and
+puts it first in the chain, followed by the row's same-provider
+`fallback_models` that have a price (the others are named in the answer).
+The plaintext copy stays.
+
+**The legacy row's editor** is now the "Earlier single-provider setting" card
+under Providers: it says what the row still does and offers one action,
+**Remove the plaintext key** (`POST /api/admin/ai/legacy/remove-key`,
+audited as `admin.ai_legacy_key.removed`): only `api_key` goes; the provider,
+the model the routing save mirrors and the row's shape stay. Do it **only
+once every app that calls AI holds the master key** (the backend,
+Intelligence, Regression, on both brands): after it, an app that cannot
+decrypt has no AI. Until then, removing a vendor's key or turning it off in
+Providers stops it in the chain, but calls can still fall back to the legacy
+row while it holds that vendor's key (the Remove-key dialog says so).
 
 ### Embeddings
 
@@ -390,9 +443,11 @@ provider's key is rejected (`auth`, model `*`) or its quota runs out
   `ai_model_health.last_alerted_at` (`claimAiAlertSlot`); the row's lock
   makes a simultaneous second claim match nothing.
 - **Best-effort**: started from the health persistence after the mark is
-  written, never awaited by the AI call; every failure is only logged.
+  written, never awaited by the AI call; every failure is only logged. When
+  no mail went out (no admin, every send refused) the slot is given back, so
+  the next mark tries again. Marks that are not shared (above) never alert.
 
-
+### Rollout after the deploy (each brand, its own Super Admin)
 
 0. WebYar: migrations 307 and 307b applied by hand before the merge
    (CLAUDE.md ledger); RESPOK: its migrator on push.
@@ -411,7 +466,8 @@ provider's key is rejected (`auth`, model `*`) or its quota runs out
 
 The way back: delete the `ai_model_routing` row by hand (the generic route
 refuses it) or empty the chain's usable models; the legacy row then answers,
-exactly as before 307.
+as before 307, with the model the last routing save mirrored into it (not
+necessarily the one it held before PR 2) and while it still holds its key.
 
 ## Workspace model choice (PR 3, migration 308, plan key `ai_model_choice`)
 

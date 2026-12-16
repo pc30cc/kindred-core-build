@@ -339,6 +339,11 @@ export function entriesForNeeds(aiConfig: AIConfig, entries: AIConfig[], needs: 
   return fit.length ? fit : entries;
 }
 
+/** Where the route came from, or null for a bare config (a hand-built one, a test double). */
+export function routeSourceOf(aiConfig: AIConfig): AIRouteSource | null {
+  return (aiConfig as RoutedAIConfig).route?.source ?? null;
+}
+
 /** The route's failover budget, when the Super Admin saved one. */
 export function routeFailoverOf(aiConfig: AIConfig): FailoverBudget | null {
   return (aiConfig as RoutedAIConfig).route?.failover ?? null;

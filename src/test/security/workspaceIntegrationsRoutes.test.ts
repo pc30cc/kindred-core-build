@@ -421,6 +421,50 @@ describe('workspace provider settings — manage:true (owner/admin only)', () =>
     expect(res.status).toBe(200);
   });
 
+  // ── The stored secrets never go back to the browser (2026-12-16) ──────
+  it('GET and PUT answer secretSet (names only), never the secrets', async () => {
+    const put = await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', {
+      provider_type: 'webhook', provider_name: 'webhook', enabled: true,
+      config: { webhook_url: 'https://example.com/hook' }, secrets: { signing_key: 'whsec_TOPSECRET' },
+    });
+    expect(put.status).toBe(200);
+    expect(JSON.stringify(put.json)).not.toContain('whsec_TOPSECRET');
+    expect((put.json.setting as Row).secrets).toBeUndefined();
+    expect((put.json.setting as Row).secretSet).toEqual({ signing_key: true });
+
+    const get = await call('GET', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token');
+    expect(JSON.stringify(get.json)).not.toContain('whsec_TOPSECRET');
+    const row = (get.json.settings as Row[])[0];
+    expect(row.secrets).toBeUndefined();
+    expect(row.secretSet).toEqual({ signing_key: true });
+    expect(row.config).toEqual({ webhook_url: 'https://example.com/hook' });
+    // Still stored on the server.
+    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_TOPSECRET');
+  });
+
+  it('GET hides a legacy AI row\'s plaintext key too', async () => {
+    db.workspace_provider_settings = [{
+      id: 'legacy-ai', workspace_id: WS_A, provider_type: 'ai', provider_name: 'openai', enabled: true,
+      config: { model: 'x' }, secrets: { api_key: 'sk-LEGACYKEY', empty: '' },
+    }];
+    const get = await call('GET', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token');
+    expect(JSON.stringify(get.json)).not.toContain('sk-LEGACYKEY');
+    expect((get.json.settings as Row[])[0].secretSet).toEqual({ api_key: true });
+  });
+
+  it('a PUT keeps a stored secret sent blank or left out, and null removes it', async () => {
+    const body = (secrets: Row) => ({ provider_type: 'webhook', provider_name: 'webhook', enabled: true, config: {}, secrets });
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: 'whsec_ONE' }));
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({}));
+    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_ONE');
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: '' }));
+    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_ONE');
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: 'whsec_TWO' }));
+    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_TWO');
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: null }));
+    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBeUndefined();
+  });
+
   it('rejects an invalid provider_type', async () => {
     const res = await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', {
       provider_type: 'not-a-real-type', provider_name: 'x', enabled: true, config: {}, secrets: {},

@@ -179,9 +179,11 @@ function applyRouteBudget(policy: FailoverPolicy, aiConfig: AIConfig): FailoverP
  * PLUGIN_SECRETS_MASTER_KEY may hold an old plaintext key the Super Admin
  * has since rotated in Providers → AI); never a workspace's own key.
  */
-export function healthIsShared(serverConfig: ServerConfig, aiConfig: AIConfig): boolean {
-  const source = routeSourceOf(aiConfig);
-  if (source === 'workspace_byok' || aiConfig.endpointScope === 'workspace') return false;
+export function healthIsShared(serverConfig: ServerConfig, aiConfig: AIConfig, entry?: AIConfig): boolean {
+  // An entry may carry its own source (the legacy default behind a workspace
+  // choice): its rule, not the route's.
+  const source = routeSourceOf(aiConfig, entry);
+  if (source === 'workspace_byok' || aiConfig.endpointScope === 'workspace' || entry?.endpointScope === 'workspace') return false;
   if (source === 'platform_chain' || source === 'workspace_choice') return true;
   return isPluginCryptoConfigured(serverConfig.pluginSecretsMasterKey);
 }
@@ -252,7 +254,7 @@ async function runOneCompletion(
     ownsRun = !!ctx;
   }
 
-  const healthOpts = { persist: healthIsShared(serverConfig, aiConfig) };
+  const healthOptsFor = (entry: AIConfig) => ({ persist: healthIsShared(serverConfig, aiConfig, entry) });
   const policy = applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig);
   const startedAt = Date.now();
   const deadline = startedAt + policy.deadlineMs;
@@ -328,7 +330,7 @@ async function runOneCompletion(
           timeoutMs: Math.max(MIN_ATTEMPT_MS, deadline - Date.now()),
         });
         answered = entry;
-        if (entry.endpointScope !== 'workspace') recordAiSuccess(entry.provider, entry.model, Date.now(), healthOpts);
+        if (entry.endpointScope !== 'workspace') recordAiSuccess(entry.provider, entry.model, Date.now(), healthOptsFor(entry));
         if (attemptNo > 1 || attempts.length > 0) {
           attempts.push({ provider: entry.provider, model: entry.model, class: 'ok', ms: Date.now() - t0 });
         }
@@ -346,7 +348,7 @@ async function runOneCompletion(
         });
         // A workspace's own key (BYOK) says nothing about the platform's
         // health: never recorded (it would trim every other workspace's chain).
-        if (entry.endpointScope !== 'workspace') recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err), Date.now(), healthOpts);
+        if (entry.endpointScope !== 'workspace') recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err), Date.now(), healthOptsFor(entry));
         if (ctx) {
           await recordFailedAttempt(serverConfig, ctx, {
             stepKind: 'COMPLETION',

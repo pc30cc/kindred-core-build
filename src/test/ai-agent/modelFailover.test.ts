@@ -153,6 +153,23 @@ describe('legacy route: default model + same-provider fallback_models', () => {
     expect(JSON.stringify(cfg)).not.toContain('gpt-5.4-nano');
   });
 
+  it('a workspace choice that fails is followed by the legacy default (no platform chain saved): the legacy head answers', async () => {
+    const full = [
+      { provider: 'gemini', model: 'chosen', apiKey: 'key-gemini' },
+      { provider: 'openai', model: 'legacy-head', apiKey: 'sk-platform' },
+    ];
+    const cfg: any = { ...full[0] };
+    Object.defineProperty(cfg, 'route', {
+      value: { entries: full, source: 'workspace_choice', entrySources: { 'openai/legacy-head': 'legacy_default' } },
+      enumerable: false,
+    });
+    script['gemini/chosen'] = fail(429, 'rate_limited', 'Too many requests');
+    const res = await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' });
+    expect(res.text).toBe('answer from legacy-head');
+    expect(hits.map((h) => `${h.provider}/${h.model}`)).toEqual(['gemini/chosen', 'openai/legacy-head']);
+    expect(hits[1].apiKey).toBe('sk-platform');
+  });
+
   it('404 on the head → the next model answers; one usage row records both attempts', async () => {
     legacyDefault('gpt-5-nano', ['gpt-5.4-nano']);
     script['openai/gpt-5-nano'] = fail(404, 'model_unavailable', 'OpenAI error: The model `gpt-5-nano` does not exist');

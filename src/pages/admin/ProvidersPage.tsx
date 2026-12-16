@@ -20,6 +20,7 @@ import { AdminProviderWorkspace, ProviderPanelHeader } from '@/features/provider
 import { AdminSmsProviderPanel } from '@/features/providers/AdminSmsProviderCard';
 import { AdminEmailProvidersPanel } from '@/features/providers/AdminEmailProvidersPanel';
 import { AdminStorageProvidersPanel } from '@/features/providers/AdminStorageProvidersPanel';
+import AdminAiModelsPanel from '@/features/aiModels/AdminAiModelsPanel';
 import { AdminRealtimeCard } from '@/features/providers/AdminRealtimeCard';
 import { AdminAuthStatusCard } from '@/features/providers/AdminAuthStatusCard';
 import { PrivacyExportStorageCard } from '@/features/providers/PrivacyExportStorageCard';
@@ -52,6 +53,10 @@ const CUSTOM_PANELS: Partial<Record<ProviderTypeKey, React.ComponentType>> = {
   // Storage runs several vendors at once (primary + mirrors), so it has its
   // own pool panel instead of the single-default vendor workspace.
   storage: AdminStorageProvidersPanel,
+  // AI runs several vendors at once, each key encrypted on the server, a
+  // catalog of models with prices and an ordered failover chain
+  // (docs/operations/AI_MODELS.md).
+  ai: AdminAiModelsPanel,
 };
 
 /** Type-specific sections appended to the workspace Overview tab. */

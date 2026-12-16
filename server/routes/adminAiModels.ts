@@ -295,7 +295,8 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
   res.json({
     edition: pc.edition,
     currency: pc.currency,
-    fxUsdToIrr: pc.currency === 'IRR' ? pc.fxUsdToIrr : null,
+    // The wallet's internal scale; the International screen never shows it.
+    fxUsdToIrr: pc.fxUsdToIrr,
     walletRate: pc.currency === 'IRR' ? null : pc.walletRate,
     multiplier: pc.multiplier,
     priceComplete: !!pc.fxUsdToIrr && !!pc.multiplier && (pc.currency === 'IRR' || !!pc.walletRate),
@@ -304,7 +305,14 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     runtimeConfigured: isAiRuntimeConfigured(config),
     profile: { ...profile.profile, measured: profile.measured },
     providers: CATALOG_PROVIDERS.map((meta) => ({
-      ...meta,
+      id: meta.id,
+      label: meta.label,
+      requiresBaseUrl: meta.requiresBaseUrl,
+      embeddings: meta.embeddings,
+      takesOrgId: meta.orgId,
+      keyOptional: meta.keyOptional,
+      json: meta.json,
+      tools: meta.tools,
       ...(providerView.get(meta.id) ?? {
         provider: meta.id, enabled: false, secretSet: false, fingerprint: null, keyUnreadable: false,
         baseUrl: null, orgId: null, options: {}, lastTest: null, modelsSyncedAt: null, updatedAt: null, updatedBy: null,

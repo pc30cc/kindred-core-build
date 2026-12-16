@@ -1,8 +1,10 @@
 import { widgetBridgeEn } from '../widgetBridge';
 import { widgetCatalogEn } from '../widgetCatalog';
+import { adminAiModelsEn } from '../adminAiModels';
 const en = {
   widgetBridge: widgetBridgeEn,
   widgetCatalog: widgetCatalogEn,
+  adminAiModels: adminAiModelsEn,
     billing: {
     locks: {
       report: {

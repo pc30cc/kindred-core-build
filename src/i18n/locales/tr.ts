@@ -1,10 +1,12 @@
 import type { TranslationKeys } from './en';
 import { widgetBridgeTr } from '../widgetBridge';
 import { widgetCatalogTr } from '../widgetCatalog';
+import { adminAiModelsTr } from '../adminAiModels';
 
 const tr: TranslationKeys = {
   widgetBridge: widgetBridgeTr,
   widgetCatalog: widgetCatalogTr,
+  adminAiModels: adminAiModelsTr,
     billing: {
     locks: {
       report: {

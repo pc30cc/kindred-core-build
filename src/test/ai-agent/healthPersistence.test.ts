@@ -26,49 +26,59 @@ const state = vi.hoisted(() => ({
   handlers: new Map<string, (k: string | null) => void>(),
   failNext: 0,
   writes: 0,
+  gate: null as Promise<void> | null,
+  log: [] as string[],
 }));
 
 vi.mock('../../../server/supabase.js', () => {
   const same = (a: Row, b: Row) => a.provider === b.provider && a.model_key === b.model_key;
-  const done = (v: { data?: unknown; error: unknown }) => ({
-    ...v,
-    select: async () => v,
-    then: (r: (x: unknown) => unknown) => Promise.resolve(v).then(r),
-  });
+  /** A write that lands once state.gate (when set) opens: a write held in flight. */
+  const later = (apply: () => { data?: unknown; error: unknown }) => {
+    const gate = state.gate;
+    const p = (async () => {
+      if (gate) await gate;
+      return apply();
+    })();
+    return { select: () => p, then: (r: (x: unknown) => unknown, j?: (e: unknown) => unknown) => p.then(r, j) };
+  };
   return {
     getServiceClient: () => ({
       from: () => ({
-        upsert: (row: Row, opts: { ignoreDuplicates?: boolean } = {}) => {
+        upsert: (row: Row, opts: { ignoreDuplicates?: boolean } = {}) => later(() => {
           state.writes += 1;
+          state.log.push(`${opts.ignoreDuplicates ? 'insert' : 'upsert'} ${row.model_key} ${row.state}`);
           if (state.failNext > 0) {
             state.failNext -= 1;
-            return done({ error: { message: 'connection reset' } });
+            return { error: { message: 'connection reset' } };
           }
           const i = state.rows.findIndex((r) => same(r, row));
-          if (i >= 0 && opts.ignoreDuplicates) return done({ data: [], error: null });
+          if (i >= 0 && opts.ignoreDuplicates) return { data: [], error: null };
           if (i >= 0) state.rows[i] = { ...state.rows[i], ...row };
           else state.rows.push(row);
-          return done({ data: [row], error: null });
-        },
+          return { data: [row], error: null };
+        }),
         // A deferred health write (filtered by updated_at), or the alert's
         // slot claim (healthAlerts.ts), which matches no row here: no mail.
         update: (patch: Row) => {
           const eq: Row = {};
           let lte: [string, string] | null = null;
-          const run = async () => {
-            if (!('state' in patch)) return { data: [], error: null };
-            state.writes += 1;
-            const hit = state.rows.filter((r) => Object.entries(eq).every(([k, v]) => r[k] === v)
-              && (!lte || String(r[lte[0]]) <= lte[1]));
-            for (const r of hit) Object.assign(r, patch);
-            return { data: hit.map((r) => ({ model_key: r.model_key })), error: null };
-          };
+          let started: ReturnType<typeof later> | null = null;
+          const run = () => (started ??= 'state' in patch
+            ? later(() => {
+              state.writes += 1;
+              state.log.push(`update ${patch.model_key} ${patch.state}`);
+              const hit = state.rows.filter((r) => Object.entries(eq).every(([k, v]) => r[k] === v)
+                && (!lte || String(r[lte[0]]) <= lte[1]));
+              for (const r of hit) Object.assign(r, patch);
+              return { data: hit.map((r) => ({ model_key: r.model_key })), error: null };
+            })
+            : later(() => ({ data: [], error: null })));
           const b: Record<string, unknown> = {
             eq: (k: string, v: unknown) => { eq[k] = v; return b; },
             lte: (k: string, v: string) => { lte = [k, v]; return b; },
             or: () => b,
-            select: run,
-            then: (r: (v: unknown) => unknown) => run().then(r),
+            select: () => run().select(),
+            then: (r: (v: unknown) => unknown, j?: (e: unknown) => unknown) => run().then(r, j),
           };
           return b;
         },
@@ -84,7 +94,7 @@ vi.mock('../../../server/lib/cacheBus.js', () => ({
 
 const health = await import('../../../server/services/ai/health');
 const { startAiHealthPersistence, stopAiHealthPersistence, aiHealthClearScope } = await import('../../../server/services/ai/healthPersistence');
-const { resetHealthWriteThrottle, flushPendingHealthWrites } = await import('../../../server/services/ai/catalog');
+const { resetHealthWriteThrottle, flushPendingHealthWrites, persistHealthTransition } = await import('../../../server/services/ai/catalog');
 const { healthIsShared } = await import('../../../server/services/ai/index');
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -97,6 +107,8 @@ beforeEach(() => {
   state.published = [];
   state.failNext = 0;
   state.writes = 0;
+  state.gate = null;
+  state.log = [];
   health.resetAiHealth();
   resetHealthWriteThrottle();
   startAiHealthPersistence({ supabaseUrl: 'x', supabaseServiceRoleKey: 'k' } as never);
@@ -235,6 +247,74 @@ describe('health persistence', () => {
     await flush();
     expect(state.writes).toBe(2);
     expect(row('gpt-6-luna')).toMatchObject({ state: 'dead' });
+  });
+
+  const cfg = { supabaseUrl: 'x', supabaseServiceRoleKey: 'k' } as never;
+  const hold = () => { let open!: () => void; state.gate = new Promise<void>((r) => { open = r; }); return () => { state.gate = null; open(); }; };
+
+  for (const mark of [
+    { state: 'cooling' as const, failureClass: 'provider_quota', ms: 15 * 60_000 },
+    { state: 'dead' as const, failureClass: 'model_unavailable', ms: 6 * HOUR },
+  ]) {
+    it(`a recovery arriving while the ${mark.state} mark is still being written issues its own write: the row ends ok`, async () => {
+      await persistHealthTransition(cfg, { provider: 'openai', model: '*', state: 'ok', at: new Date(T0) });
+      const release = hold();
+      const at = T0 + 40_000;
+      const a = persistHealthTransition(cfg, { provider: 'openai', model: '*', state: mark.state, failureClass: mark.failureClass, cooldownUntil: new Date(at + mark.ms), at: new Date(at) });
+      const b = persistHealthTransition(cfg, { provider: 'openai', model: '*', state: 'ok', at: new Date(at + 5) });
+      release();
+      expect(await a).toBe(true);
+      expect(await b).toBe(true);
+      expect(row('*')).toMatchObject({ state: 'ok', cooldown_until: null });
+    });
+  }
+
+  it('a deferred write refused (another process wrote since) leaves the record of a newer write alone, and the next deferred write stays conditional', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const m = (state_: 'ok' | 'cooling', at: number) => persistHealthTransition(cfg, {
+      provider: 'openai', model: 'gpt-6-luna', state: state_, at: new Date(at),
+      ...(state_ === 'cooling' ? { failureClass: 'rate_limited', cooldownUntil: new Date(at + 60_000) } : {}),
+    });
+    await m('cooling', T0);
+    await m('cooling', T0 + 1000); // deferred: trailing #1 at T0+30 s
+    // Another process writes at T0+10 s, so #1 will be refused.
+    Object.assign(row('gpt-6-luna')!, { state: 'dead', updated_at: new Date(T0 + 10_000).toISOString() });
+    const release = hold();
+    await vi.advanceTimersByTimeAsync(30_000); // #1's conditional update is now in flight
+    const x = m('ok', T0 + 31_000); // X: written at once, held behind #1
+    await m('cooling', T0 + 32_000); // Y: within X's gap, deferred as trailing #2
+    release();
+    await x;
+    await flush();
+    // #1 was refused; X's record survives, so #2 stays conditional on X.
+    state.log = [];
+    Object.assign(row('gpt-6-luna')!, { state: 'dead', updated_at: new Date(T0 + 50_000).toISOString() });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(state.log[0]).toBe('update gpt-6-luna cooling');
+    expect(row('gpt-6-luna')!.state).toBe('dead');
+
+  });
+
+  it('a deferred write that finds no record of ours (the one before it was refused) only inserts, never overwrites', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const m = (at: number) => persistHealthTransition(cfg, {
+      provider: 'openai', model: 'gpt-6-luna', state: 'cooling', failureClass: 'rate_limited', cooldownUntil: new Date(at + 60_000), at: new Date(at),
+    });
+    await m(T0);
+    await m(T0 + 1000); // trailing #1 at T0+30 s
+    Object.assign(row('gpt-6-luna')!, { state: 'dead', updated_at: new Date(T0 + 10_000).toISOString() });
+    const release = hold();
+    await vi.advanceTimersByTimeAsync(30_000); // #1 in flight
+    await m(T0 + 31_000); // within #1's gap: trailing #2
+    release();
+    await flush();
+    await flush();
+    // #1 was refused and dropped its own record; #2 has none to compare with.
+    Object.assign(row('gpt-6-luna')!, { updated_at: new Date(T0 + 50_000).toISOString() });
+    state.log = [];
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(state.log).toEqual(['insert gpt-6-luna cooling']);
+    expect(row('gpt-6-luna')!.state).toBe('dead');
   });
 
   it('a failed write is retried by the next transition', async () => {

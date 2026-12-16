@@ -54,8 +54,15 @@ export default function AdminAiModelsPanel() {
     mutationFn: aiModelsApi.importLegacy,
     onSuccess: async (r) => {
       await refresh();
-      // Save-time reasons in the routing section's words (never a raw code).
-      const reason = r.reason ? errorText(t, new AiModelsApiError(r.reason, 422, r.field), 'routing') : '';
+      // A field-less price_required / model_retired is about the moved model
+      // itself (it never reached the chain); anything else is a save-time
+      // reason, in the routing section's words (never a raw code).
+      const aboutHead = !!r.reason && !r.field && (r.reason === 'price_required' || r.reason === 'model_retired');
+      const reason = !r.reason ? ''
+        : aboutHead ? t(r.reason === 'price_required'
+          ? 'adminAiModels.legacy.headReasons.price_required'
+          : 'adminAiModels.legacy.headReasons.model_retired')
+          : errorText(t, new AiModelsApiError(r.reason, 422, r.field), 'routing');
       toast({
         title: t('adminAiModels.banners.legacyImported', {
           detail: r.chained ? t('adminAiModels.banners.legacyChained') : t('adminAiModels.banners.legacyNotChained', { reason }),

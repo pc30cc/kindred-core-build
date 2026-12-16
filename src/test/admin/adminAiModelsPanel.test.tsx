@@ -355,6 +355,7 @@ describe('toast sentences', () => {
     const strings = [
       ...Object.values(fa.adminAiModels.providers.errors),
       ...Object.values(fa.adminAiModels.legacy.reasons),
+      ...Object.values(fa.adminAiModels.legacy.headReasons),
       ...Object.values(fa.adminAiModels.routing.errors),
       fa.adminAiModels.errors.model_missing,
     ] as string[];
@@ -377,4 +378,28 @@ describe('toast sentences', () => {
     expect(title).toContain(en.adminAiModels.routing.errors.provider_not_enabled);
     expect(title).not.toContain('provider_not_enabled');
   });
+});
+
+describe('a move refused because of the moved model itself', () => {
+  for (const reason of ['price_required', 'model_retired'] as const) {
+    for (const locale of ['en', 'fa'] as const) {
+      it(`${locale}: ${reason} with no field speaks of this model, not of "a model in the chain"`, async () => {
+        const { toast } = await import('@/hooks/use-toast');
+        vi.mocked(toast).mockClear();
+        current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: false } };
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+          JSON.stringify(url.endsWith('/overview') ? current
+            : { success: true, provider: 'openai', model: 'gpt-5.4-nano', chained: false, reason, fallbacks: [], skipped: [] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )));
+        const words = { en, fa }[locale].adminAiModels;
+        renderPanel(locale);
+        fireEvent.click(await screen.findByRole('button', { name: words.banners.legacyImport }));
+        await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalled());
+        const { title } = vi.mocked(toast).mock.calls[0][0] as { title: string };
+        expect(title).toContain(words.legacy.headReasons[reason]);
+        expect(title).not.toContain(words.routing.errors[reason]);
+      });
+    }
+  }
 });

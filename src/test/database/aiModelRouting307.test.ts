@@ -87,6 +87,12 @@ describe('migration 307 — AI providers, catalog, health', () => {
       .rejects.toThrow(/ai_model_health_state_check/);
   });
 
+  it('the health memory carries the alert slot (decision 8)', async () => {
+    const { rows } = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'ai_model_health' AND column_name = 'last_alerted_at'`);
+    expect(rows[0].n).toBe(1);
+  });
+
   it('both new tables are server-only', async () => {
     for (const table of ['ai_platform_providers', 'ai_model_health']) {
       const { rows } = await db.query<{ on: boolean }>(

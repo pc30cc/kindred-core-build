@@ -358,7 +358,33 @@ once its last sync is 20 h old. A chain model the provider no longer lists is
 logged and shown as "not listed by the provider" with a banner, before the
 vendor retires it. An older runtime without `/models` makes it a no-op.
 
-### Rollout after the deploy (each brand, its own Super Admin)
+### Alerts (owner decision 8)
+
+`server/services/ai/healthAlerts.ts`. When a model is marked dead because its
+provider retired or refused it (`model_unavailable`, `model_incompatible`), a
+provider's key is rejected (`auth`, model `*`) or its quota runs out
+(`provider_quota`, model `*`):
+
+- **Dashboard banner**: Super Admin's dashboard (`/admin`) shows
+  `AiHealthBanner` (`GET /api/admin/ai/alerts`: those marks while they last,
+  chain models first) with the provider and model and a link to Providers →
+  AI. It answers an empty list before 307, never 409.
+- **Email** to every platform admin (`user_roles.role = 'admin'`), through
+  `sendPlatformEmail` (the email provider registry, the suppression list, the
+  brand's layout). It says what happened and what to do; it names the
+  provider and the model, never a key (the provider's error is redacted again
+  and cut to 300 characters). Language: each admin's dashboard language when
+  the platform's email languages include it, else the region's first one
+  (Persian only in Iran). The words are `AI_ALERT_WORDS` (en, fa, tr), no
+  brand name.
+- **At most once per 6 h per (provider, model | `*`), across every process**:
+  the slot is claimed with one conditional UPDATE of
+  `ai_model_health.last_alerted_at` (`claimAiAlertSlot`); the row's lock
+  makes a simultaneous second claim match nothing.
+- **Best-effort**: started from the health persistence after the mark is
+  written, never awaited by the AI call; every failure is only logged.
+
+
 
 0. WebYar: migration 307 applied by hand before the merge (CLAUDE.md
    ledger); RESPOK: its migrator on push.

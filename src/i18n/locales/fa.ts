@@ -477,6 +477,7 @@ const fa: TranslationKeys = {
         ai_kb_builder: 'ساخت خودکار پایگاه دانش',
         ai_operator_assist: 'کمک هوشمند به اپراتور',
         ai_advanced_tools: 'ابزارهای پیشرفتهٔ هوش مصنوعی',
+        ai_model_choice: 'انتخاب مدل هوش مصنوعی',
         knowledge_base: 'پایگاه دانش', help_center: 'مرکز راهنما',
         call_center: 'مرکز تماس', call_recording: 'ضبط تماس', call_queue: 'صف تماس', voice_video: 'تماس صوتی و تصویری',
         team_calls: 'تماس با همکاران در پنل و اپ‌های موبایل',

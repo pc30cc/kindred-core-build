@@ -62,6 +62,7 @@ const EN_LABELS: Record<string, string> = {
   ai_operator_assist: 'AI Operator Assist',
   ai_kb_builder: 'AI KB Builder',
   ai_advanced_tools: 'AI Advanced Tools',
+  ai_model_choice: 'Choose the AI model',
   priority_support: 'Priority Support',
   sso: 'SSO / SAML',
   audit_logs: 'Audit Logs',
@@ -233,6 +234,10 @@ const FA: Record<string, CapabilityText> = {
   ai_advanced_tools: {
     label: 'ابزارهای پیشرفتهٔ هوش مصنوعی',
     description: 'ابزارهای پیشرفتهٔ بخش هوش مصنوعی برای مالک و مدیران فضای کاری: سناریوهای آزمون و نتیجهٔ اجرای آن‌ها، آزمون‌های پیشنهادی، اجرای آزمون‌ها، سلامت منابع و عیب‌یابی جست‌وجوی دانش دستیار هوش مصنوعی. در چارچوب ماژول «دستیار هوش مصنوعی».',
+  },
+  ai_model_choice: {
+    label: 'انتخاب مدل هوش مصنوعی',
+    description: 'مالک و مدیران فضای کاری مدلی را که پاسخ می‌دهد از میان مدل‌هایی که پلتفرم برای فضاهای کاری فعال کرده انتخاب می‌کنند؛ اگر آن مدل پاسخ ندهد، پلتفرم خودکار به مدل بعدی می‌رود. در چارچوب ماژول «دستیار هوش مصنوعی».',
   },
   priority_support: { label: 'پشتیبانی با اولویت' },
   sso: { label: 'ورود یکپارچه (SSO / SAML)', description: 'رزرو شده: ورود یکپارچه هنوز وجود ندارد، پس این گزینه چیزی اضافه نمی‌کند. به این دلیل نگه داشته شده که ممکن است در پلن‌های موجود تنظیم شده باشد.' },
@@ -690,6 +695,10 @@ const TR: Record<string, CapabilityText> = {
   ai_advanced_tools: {
     label: 'Yapay Zekâ Gelişmiş Araçları',
     description: 'Yapay zekâ bölümünün gelişmiş araçları, çalışma alanının sahibi ve yöneticileri için: test senaryoları ve test çalıştırmaları, önerilen testler, regresyon çalıştırmaları, kaynak sağlığı ve yapay zekâ asistanının bilgi aramasında hata ayıklama. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
+  },
+  ai_model_choice: {
+    label: 'Yapay Zekâ Modelini Seçme',
+    description: 'Çalışma alanının sahibi ve yöneticileri, platformun çalışma alanlarına sunduğu modeller arasından yanıt veren yapay zekâ modelini seçer; model yanıt vermezse platform otomatik olarak bir sonrakine geçer. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
   },
   priority_support: { label: 'Öncelikli Destek' },
   sso: { label: 'Tek Oturum Açma (SSO / SAML)', description: 'Ayrılmış: henüz tek oturum açma yok, bu yüzden bu ayar hiçbir şey sağlamaz. Mevcut planlarda tanımlı olabileceği için korunuyor.' },

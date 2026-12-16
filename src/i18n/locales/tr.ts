@@ -477,6 +477,7 @@ const tr: TranslationKeys = {
         ai_kb_builder: 'YZ bilgi bankası oluşturucu',
         ai_operator_assist: 'YZ operatör desteği',
         ai_advanced_tools: 'YZ gelişmiş araçları',
+        ai_model_choice: 'YZ modelini seçme',
         knowledge_base: 'Bilgi bankası', help_center: 'Yardım merkezi',
         call_center: 'Çağrı merkezi', call_recording: 'Çağrı kaydı', call_queue: 'Çağrı kuyruğu', voice_video: 'Sesli ve görüntülü arama',
         team_calls: 'Panelde ve mobil uygulamalarda iş arkadaşlarıyla arama',

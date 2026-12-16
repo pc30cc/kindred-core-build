@@ -475,6 +475,7 @@ const en = {
         ai_kb_builder: 'AI knowledge base builder',
         ai_operator_assist: 'AI operator assist',
         ai_advanced_tools: 'AI advanced tools',
+        ai_model_choice: 'Choose the AI model',
         knowledge_base: 'Knowledge base', help_center: 'Help center',
         call_center: 'Call center', call_recording: 'Call recording', call_queue: 'Call queue', voice_video: 'Voice & video calls',
         team_calls: 'Calls with colleagues in the panel and the phone apps',

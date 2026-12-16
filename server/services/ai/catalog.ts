@@ -957,11 +957,20 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
 }
 
 /**
- * One row write. A deferred (trailing) write is conditional: it replaces the
- * row only while its updated_at is not later than this process's last write
- * of the entity, so a mark another process wrote since (a model it found
- * dead) is never overwritten by an older, deferred state; with no row at
- * all it inserts, and loses to a concurrent insert.
+ * One row write. What it writes is recorded in lastHealthWrite BEFORE the
+ * write is awaited, so a transition arriving meanwhile (a recovery right
+ * after a mark) compares against what is being written, not the older
+ * state, and is not dropped as a repeat. Should the write fail, the record
+ * goes back to what it was; should a deferred write be refused, it is
+ * dropped: in both cases only while it is still this write's own entry
+ * (compared by identity), so a newer write's record is never touched.
+ *
+ * A deferred (trailing) write is conditional: it replaces the row only while
+ * its updated_at is not later than this process's last write of the entity
+ * (read when the write starts), so a mark another process wrote since (a
+ * model it found dead) is never overwritten by an older, deferred state.
+ * With no row, or with no record of a write of ours to compare against, it
+ * only inserts, never over an existing row.
  */
 async function writeHealthRow(config: ServerConfig, t: HealthTransition, now: number, deferred: boolean): Promise<boolean> {
   const key = modelKey(t.provider, t.model);
@@ -982,42 +991,52 @@ async function writeHealthRow(config: ServerConfig, t: HealthTransition, now: nu
     row.last_failure_at = iso;
     row.last_error = t.lastError ? redactSecrets(t.lastError).slice(0, 1000) : null;
   }
-  const last = lastHealthWrite.get(key);
+  const prev = lastHealthWrite.get(key);
+  const entry = { state: t.state, until, at: now, iso };
+  lastHealthWrite.set(key, entry);
+  const stillMine = () => lastHealthWrite.get(key) === entry;
+  const undo = () => {
+    if (!stillMine()) return;
+    if (prev) lastHealthWrite.set(key, prev);
+    else lastHealthWrite.delete(key);
+  };
   try {
     const table = () => getServiceClient(config).from('ai_model_health');
+    const insertOnly = async () => {
+      const inserted = await table().upsert(row, { onConflict: 'provider,model_key', ignoreDuplicates: true }).select('model_key');
+      return { error: inserted.error, written: !inserted.error && !!(inserted.data as unknown[] | null)?.length };
+    };
     let error: { message: string; code?: string } | null = null;
     let written = true;
-    if (deferred && last) {
+    if (deferred && prev) {
       const updated = await table().update(row)
         .eq('provider', t.provider).eq('model_key', t.model)
-        .lte('updated_at', last.iso)
+        .lte('updated_at', prev.iso)
         .select('model_key');
       error = updated.error;
-      if (!error && !(updated.data as unknown[] | null)?.length) {
-        // Either another process wrote since (keep its row), or there is no
-        // row: insert, never over an existing one.
-        const inserted = await table().upsert(row, { onConflict: 'provider,model_key', ignoreDuplicates: true }).select('model_key');
-        error = inserted.error;
-        written = !error && !!(inserted.data as unknown[] | null)?.length;
-      }
+      // Either another process wrote since (keep its row), or there is no row.
+      if (!error && !(updated.data as unknown[] | null)?.length) ({ error, written } = await insertOnly());
+    } else if (deferred) {
+      ({ error, written } = await insertOnly());
     } else {
       ({ error } = await table().upsert(row, { onConflict: 'provider,model_key' }));
     }
     if (error) {
       if (!isAiCatalogSchemaMissing(error)) console.warn('[ai] health write failed:', error.message);
+      undo();
       return false;
     }
     if (!written) {
       // Another process's newer row stands; what we last wrote is no longer
       // what the row says, so the next transition is written afresh.
-      lastHealthWrite.delete(key);
+      if (stillMine()) lastHealthWrite.delete(key);
       return false;
     }
-    lastHealthWrite.set(key, { state: t.state, until, at: now, iso });
     publishCacheInvalidation(['ai']);
     return true;
   } catch (err) {
     console.warn('[ai] health write failed:', err instanceof Error ? err.message : err);
+    undo();
     return false;
   }
 }

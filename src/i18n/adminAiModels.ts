@@ -198,6 +198,10 @@ export const adminAiModelsEn = {
     removed: 'The earlier plaintext key was removed',
     skipped: 'Not added to the chain:',
     skippedItem: '{{model}}: {{reason}}',
+    headReasons: {
+      price_required: 'it has no price yet. Publish a price for this model in Models and prices, then add it to the chain.',
+      model_retired: 'it is retired. Choose another model for the chain.',
+    },
     reasons: {
       price_required: 'no price',
       price_incomplete: 'the customer price cannot be computed',
@@ -426,6 +430,10 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     removed: 'کلید رمزنگاری‌نشدهٔ قبلی حذف شد',
     skipped: 'به زنجیره اضافه نشد:',
     skippedItem: '{{model}}: {{reason}}',
+    headReasons: {
+      price_required: 'هنوز قیمت ندارد. برای این مدل در مدل‌ها و قیمت‌ها قیمت منتشر کنید و سپس آن را به زنجیره اضافه کنید.',
+      model_retired: 'بازنشسته است. مدل دیگری برای زنجیره انتخاب کنید.',
+    },
     reasons: {
       price_required: 'بدون قیمت',
       price_incomplete: 'قیمت مشتری محاسبه‌پذیر نیست',
@@ -654,6 +662,10 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     removed: 'Önceki şifrelenmemiş anahtar kaldırıldı',
     skipped: 'Zincire eklenmedi:',
     skippedItem: '{{model}}: {{reason}}',
+    headReasons: {
+      price_required: 'henüz fiyatı yok. Modeller ve fiyatlar bölümünde bu model için bir fiyat yayımlayın, sonra zincire ekleyin.',
+      model_retired: 'kullanımdan kalktı. Zincir için başka bir model seçin.',
+    },
     reasons: {
       price_required: 'fiyat yok',
       price_incomplete: 'müşteri fiyatı hesaplanamıyor',

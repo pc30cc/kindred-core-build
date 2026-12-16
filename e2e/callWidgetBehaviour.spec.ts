@@ -649,8 +649,24 @@ test.describe('6 reduced motion', () => {
 });
 
 // ─── 7 · digits, dates, no emoji ─────────────────────────────────────────
-/** The visible text of the widget (launcher and panel), without the LTR isolates (codes, e-mails, hosts) and fields. */
+/**
+ * Waits until the widget has finished arriving: every finite animation and
+ * transition in it done. A screen fades in from opacity 0 (.1 s delay, .35 s)
+ * and its rows rise in after it, so text read earlier can still be at
+ * opacity 0 and be skipped as invisible (a scan right after `waitScreen`
+ * read nothing at all on a slow runner). Endless ones (a ring, a pulse)
+ * never finish and are not waited for.
+ */
+async function settled(s: CallSession): Promise<void> {
+  await s.page.waitForFunction(() => {
+    const sr = document.getElementById('call-center-widget-host')!.shadowRoot!;
+    return sr.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity);
+  }, undefined, { timeout: 5_000 });
+}
+
+/** The visible text of the widget (launcher and panel) once it has settled, without the LTR isolates (codes, e-mails, hosts) and fields. */
 async function visibleText(s: CallSession): Promise<string> {
+  await settled(s);
   return s.page.evaluate(() => {
     const sr = document.getElementById('call-center-widget-host')!.shadowRoot!;
     const root = sr.querySelector('.ccw-root')!;

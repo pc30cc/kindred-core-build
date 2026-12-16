@@ -849,31 +849,43 @@ export async function saveRouting(
 // ─── Health persistence (§2.7) ───────────────────────────────────────────
 
 /**
- * What this process last WROTE (successfully) per entity: its state and the
- * end of its mark. A transition is written unless the row already says the
- * same thing (same state, a mark that does not end later). So:
- *   - a mark renewed after it ran out (dead → expired → dead) is written:
- *     its cooldown_until moves, or every node would treat a still-dead model
- *     as healthy;
- *   - a recovery ('ok') is always written when the last write was a mark:
- *     health.ts announces a recovery once, so a dropped one would leave a
- *     stale '*' row trimming every node's chain;
+ * What this process last WROTE (successfully) per entity: its state, the end
+ * of its mark and when. A transition is written unless the row already says
+ * the same thing (same state, a mark that does not end later), and at most
+ * once per entity per HEALTH_WRITE_GAP_MS, because every write publishes
+ * 'ai' and makes every node reload its catalog snapshot: a model that flips
+ * cooling ⇄ ok on alternate requests must not become a write and a
+ * cluster-wide reload per request. Within the gap:
+ *   - a model turning dead is always written at once (the other nodes must
+ *     skip it now);
+ *   - a mark renewed after it ran out (dead → expired → dead) is written at
+ *     once: its cooldown_until moves, or every node would treat a still-dead
+ *     model as healthy;
+ *   - anything else waits: the LATEST state is written once, at the end of
+ *     the gap (a trailing write), so the final recovery ('ok') is never lost
+ *     (health.ts announces a recovery only once);
  *   - a failed write is not remembered, so the next transition retries it.
- * health.ts announces only real changes (a new mark, a renewed one, a
- * recovery), and its shortest mark lasts 60 s, so this needs no time
- * throttle of its own.
  */
-const lastHealthWrite = new Map<string, { state: HealthState; until: number }>();
+const HEALTH_WRITE_GAP_MS = 30_000;
+const lastHealthWrite = new Map<string, { state: HealthState; until: number; at: number }>();
+const trailingHealthWrites = new Map<string, { timer: ReturnType<typeof setTimeout>; t: HealthTransition }>();
+
+function cancelTrailingWrite(key: string): void {
+  const pending = trailingHealthWrites.get(key);
+  if (pending) clearTimeout(pending.timer);
+  trailingHealthWrites.delete(key);
+}
 
 export function resetHealthWriteThrottle(): void {
+  for (const key of [...trailingHealthWrites.keys()]) cancelTrailingWrite(key);
   lastHealthWrite.clear();
 }
 
 /** Forgets what was written for a provider (model null) or one model: a Clear, here or from the bus. */
 export function forgetHealthWrites(provider: string, model: string | null): void {
-  for (const k of [...lastHealthWrite.keys()]) {
-    if (k.startsWith(`${provider}\u0000`) && (model === null || k === modelKey(provider, model))) lastHealthWrite.delete(k);
-  }
+  const mine = (k: string) => k.startsWith(`${provider}\u0000`) && (model === null || k === modelKey(provider, model));
+  for (const k of [...lastHealthWrite.keys()]) if (mine(k)) lastHealthWrite.delete(k);
+  for (const k of [...trailingHealthWrites.keys()]) if (mine(k)) cancelTrailingWrite(k);
 }
 
 export interface HealthTransition {
@@ -899,7 +911,30 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
   const now = (t.at ?? new Date()).getTime();
   const until = t.state === 'ok' ? 0 : (t.cooldownUntil?.getTime() ?? 0);
   const last = lastHealthWrite.get(key);
-  if (last && last.state === t.state && until <= last.until) return false;
+  if (last && last.state === t.state && until <= last.until) {
+    // Back to what the row already says: a pending trailing write is moot.
+    cancelTrailingWrite(key);
+    return false;
+  }
+  const renewal = !!last && last.state !== 'ok' && t.state !== 'ok' && last.until <= now && until > last.until;
+  if (last && t.state !== 'dead' && !renewal && now - last.at < HEALTH_WRITE_GAP_MS) {
+    // Within the gap: keep only the latest state, written at the gap's end.
+    const due = last.at + HEALTH_WRITE_GAP_MS;
+    const pending = trailingHealthWrites.get(key);
+    if (pending) {
+      pending.t = t;
+    } else {
+      const timer = setTimeout(() => {
+        const latest = trailingHealthWrites.get(key)?.t ?? t;
+        trailingHealthWrites.delete(key);
+        void persistHealthTransition(config, { ...latest, at: new Date(Math.max(due, (latest.at ?? new Date()).getTime())) });
+      }, Math.max(0, due - now));
+      if (typeof (timer as { unref?: () => void }).unref === 'function') (timer as { unref: () => void }).unref();
+      trailingHealthWrites.set(key, { timer, t });
+    }
+    return false;
+  }
+  cancelTrailingWrite(key);
   const iso = new Date(now).toISOString();
   const row: Record<string, unknown> = {
     provider: t.provider,
@@ -922,7 +957,7 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
       if (!isAiCatalogSchemaMissing(error)) console.warn('[ai] health write failed:', error.message);
       return false;
     }
-    lastHealthWrite.set(key, { state: t.state, until });
+    lastHealthWrite.set(key, { state: t.state, until, at: now });
     publishCacheInvalidation(['ai']);
     return true;
   } catch (err) {

@@ -17,7 +17,7 @@
  *   - healthIsShared: BYOK never, the platform chain always, the legacy row
  *     only where the platform's keys can be decrypted (items 7, 18).
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
@@ -64,7 +64,7 @@ const { startAiHealthPersistence, stopAiHealthPersistence, aiHealthClearScope } 
 const { resetHealthWriteThrottle } = await import('../../../server/services/ai/catalog');
 const { healthIsShared } = await import('../../../server/services/ai/index');
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
+const flush = () => new Promise((r) => setImmediate(r));
 const row = (model: string, provider = 'openai') => state.rows.find((r) => r.provider === provider && r.model_key === model);
 const T0 = Date.UTC(2026, 11, 16, 12, 0, 0);
 const HOUR = 3600_000;
@@ -78,6 +78,7 @@ beforeEach(() => {
   resetHealthWriteThrottle();
   startAiHealthPersistence({ supabaseUrl: 'x', supabaseServiceRoleKey: 'k' } as never);
 });
+afterEach(() => { vi.useRealTimers(); });
 afterAll(() => stopAiHealthPersistence());
 
 describe('health persistence', () => {
@@ -106,14 +107,52 @@ describe('health persistence', () => {
     expect(row('gpt-5-nano')!.state).toBe('dead');
   });
 
-  it('a rejected key marks the whole provider; the recovery right after it is written at once', async () => {
+  it('a rejected key marks the whole provider; the recovery 2 s later is not lost: written at the end of the gap', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     health.recordAiFailure('openai', 'gpt-6-luna', 'auth', '401', T0);
     await flush();
     expect(row('*')).toMatchObject({ state: 'cooling', failure_class: 'auth' });
-    // No throttle reset: a recovery 2 s later must still reach the database.
+    // No throttle reset: the recovery must still reach the database.
     health.recordAiSuccess('openai', 'gpt-6-luna', T0 + 2000);
     await flush();
+    expect(row('*')!.state).toBe('cooling');
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(row('*')).toMatchObject({ state: 'ok', cooldown_until: null });
+  });
+
+  it('a model flipping cooling ⇄ ok on every request (429/200 every 100 ms for 10 s): bounded writes, the last state ok', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    for (let i = 0; i < 100; i++) {
+      const at = T0 + i * 100;
+      if (i % 2 === 0) {
+        // The model's own mark is over by now in this probe: every 429 is a new mark.
+        health.resetAiHealth();
+        health.recordAiFailure('openai', 'gpt-6-luna', 'rate_limited', '429', at);
+      } else {
+        health.recordAiSuccess('openai', 'gpt-6-luna', at);
+      }
+      await flush();
+    }
+    // One write (the first mark), the rest waiting for the gap's end.
+    expect(state.writes).toBe(1);
+    expect(state.published).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(state.writes).toBe(2);
+    expect(state.published).toHaveLength(2);
+    expect(row('gpt-6-luna')).toMatchObject({ state: 'ok', cooldown_until: null });
+    // Nothing else pending.
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(state.writes).toBe(2);
+  });
+
+  it('a model turning dead inside the gap is written at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    health.recordAiFailure('openai', 'gpt-6-luna', 'rate_limited', '429', T0);
+    await flush();
+    health.recordAiFailure('openai', 'gpt-6-luna', 'model_unavailable', '404 gone', T0 + 1000);
+    await flush();
+    expect(state.writes).toBe(2);
+    expect(row('gpt-6-luna')).toMatchObject({ state: 'dead' });
   });
 
   it('a failed write is retried by the next transition', async () => {

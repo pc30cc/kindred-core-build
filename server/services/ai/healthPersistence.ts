@@ -3,8 +3,10 @@
  *
  * The failover loop's in-process memory (./health.ts) announces each state
  * change; this writes it to `ai_model_health` (catalog.ts
- * persistHealthTransition: state changes only, at most once per entity per
- * 30 s, a dead mark always) and publishes cache scope 'ai', so every other
+ * persistHealthTransition: changes only, at most once per entity per 30 s
+ * with the latest state written at the end of that gap, so the final
+ * recovery is never lost; a dead mark and a renewal after expiry at once)
+ * and publishes cache scope 'ai', so every other
  * node's catalog snapshot reloads and skips a dead model at once
  * (catalog.ts resolvePlatformChain). The Super Admin's Clear goes the other
  * way: scope `ai_health_clear:<provider>|<model or empty for the provider>`

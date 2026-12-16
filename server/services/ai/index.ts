@@ -310,7 +310,13 @@ async function runOneCompletion(
 
       attemptNo += 1;
       lastEntry = entry;
-      if (aiHealthOf(entry.provider, entry.model).state === 'half_open') claimAiProbe(entry.provider, entry.model);
+      // The platform's half-open probe is taken only by a call that will
+      // report its outcome (the same rule as recording): a workspace's own
+      // key (BYOK) never takes it, or it would hold the platform's probe for
+      // probeHoldMs without ever resolving it.
+      if (entry.endpointScope !== 'workspace' && aiHealthOf(entry.provider, entry.model).state === 'half_open') {
+        claimAiProbe(entry.provider, entry.model);
+      }
       const t0 = Date.now();
       try {
         // The ONLY outbound AI path in Core: an authenticated, private call to

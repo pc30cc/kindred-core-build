@@ -69,6 +69,10 @@ export const adminAiModelsEn = {
     notConfigured: 'Not configured',
     ready: 'Ready',
     off: 'Off',
+    errors: {
+      missing_field_apiKey: 'Enter the API key again: a provider is turned on, or moved to another address, only with its key typed in.',
+      missing_field_baseUrl: 'Enter the endpoint address: this provider needs one.',
+    },
   },
   models: {
     filterAll: 'All providers',
@@ -191,7 +195,14 @@ export const adminAiModelsEn = {
     removeTitle: 'Remove the earlier plaintext key?',
     removeBody: 'The key is deleted from the earlier setting; the provider and model stay. The workers that cannot read encrypted keys then have no AI until they get the encryption key, and nothing falls back to it any more.',
     removed: 'The earlier plaintext key was removed',
-    skipped: 'Not added to the chain (no price): {{models}}',
+    skipped: 'Not added to the chain:',
+    skippedItem: '{{model}}: {{reason}}',
+    reasons: {
+      price_required: 'no price',
+      price_incomplete: 'the customer price cannot be computed',
+      model_retired: 'retired',
+      chain_too_long: 'the chain is full',
+    },
   },
   health: {
     empty: 'Every model and provider is healthy.',
@@ -284,6 +295,10 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     notConfigured: 'تنظیم نشده',
     ready: 'آماده',
     off: 'خاموش',
+    errors: {
+      missing_field_apiKey: 'کلید API را دوباره وارد کنید: ارائه‌دهنده فقط با کلید تایپ‌شده روشن می‌شود یا به نشانی دیگری می‌رود.',
+      missing_field_baseUrl: 'نشانی endpoint را وارد کنید: این ارائه‌دهنده به آن نیاز دارد.',
+    },
   },
   models: {
     filterAll: 'همهٔ ارائه‌دهندگان',
@@ -406,7 +421,14 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     removeTitle: 'کلید رمزنگاری‌نشدهٔ قبلی حذف شود؟',
     removeBody: 'کلید از تنظیم قبلی حذف می‌شود؛ ارائه‌دهنده و مدل می‌مانند. سرویس‌هایی که کلیدهای رمزنگاری‌شده را نمی‌خوانند تا دریافت کلید رمزنگاری هوش مصنوعی ندارند، و دیگر هیچ فراخوانی به آن برنمی‌گردد.',
     removed: 'کلید رمزنگاری‌نشدهٔ قبلی حذف شد',
-    skipped: 'به زنجیره اضافه نشد (بدون قیمت): {{models}}',
+    skipped: 'به زنجیره اضافه نشد:',
+    skippedItem: '{{model}}: {{reason}}',
+    reasons: {
+      price_required: 'بدون قیمت',
+      price_incomplete: 'قیمت مشتری محاسبه‌پذیر نیست',
+      model_retired: 'بازنشسته',
+      chain_too_long: 'زنجیره پر است',
+    },
   },
   health: {
     empty: 'همهٔ مدل‌ها و ارائه‌دهندگان سالم‌اند.',
@@ -499,6 +521,10 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     notConfigured: 'Yapılandırılmadı',
     ready: 'Hazır',
     off: 'Kapalı',
+    errors: {
+      missing_field_apiKey: 'API anahtarını yeniden girin: bir sağlayıcı yalnızca anahtarı yazılarak açılır veya başka bir adrese taşınır.',
+      missing_field_baseUrl: 'Uç nokta adresini girin: bu sağlayıcı bir adres gerektirir.',
+    },
   },
   models: {
     filterAll: 'Tüm sağlayıcılar',
@@ -621,7 +647,14 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     removeTitle: 'Önceki şifrelenmemiş anahtar kaldırılsın mı?',
     removeBody: 'Anahtar önceki ayardan silinir; sağlayıcı ve model kalır. Şifreli anahtarları okuyamayan hizmetler şifreleme anahtarını alana kadar yapay zekâsız kalır ve artık hiçbir çağrı ona dönmez.',
     removed: 'Önceki şifrelenmemiş anahtar kaldırıldı',
-    skipped: 'Zincire eklenmedi (fiyat yok): {{models}}',
+    skipped: 'Zincire eklenmedi:',
+    skippedItem: '{{model}}: {{reason}}',
+    reasons: {
+      price_required: 'fiyat yok',
+      price_incomplete: 'müşteri fiyatı hesaplanamıyor',
+      model_retired: 'kullanımdan kalktı',
+      chain_too_long: 'zincir dolu',
+    },
   },
   health: {
     empty: 'Tüm modeller ve sağlayıcılar sağlıklı.',

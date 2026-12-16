@@ -156,9 +156,12 @@ code sends only a message, so message heuristics are the last resort.
 `(provider, '*')`. Since 307 each **state change** is also written to
 `ai_model_health` (`server/services/ai/healthPersistence.ts` →
 `catalog.ts persistHealthTransition`: unless the row already says the same
-(same state, a mark that does not end later), so a mark renewed after it ran
-out moves its `cooldown_until` and a recovery is always written; only a
-successful write is remembered; the error redacted) and published as cache scope
+(same state, a mark that does not end later), and at most once per entity per
+30 s: a model turning dead and a mark renewed after it ran out are written at
+once, anything else within the gap is written once at its end with the
+latest state (so a model flipping cooling ⇄ ok costs one write and one 'ai'
+reload per 30 s, and the final recovery is never lost); only a successful
+write is remembered; the error redacted) and published as cache scope
 `ai`, so every other node's snapshot reloads and skips a dead model at once.
 Super Admin → Providers → AI → Health → **Clear** sets the row back to `ok`
 and publishes `ai_health_clear:<provider>|<model>`, which drops the mark from

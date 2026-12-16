@@ -304,3 +304,47 @@ describe('refusals and an incomplete price', () => {
     expect(requests.find((r) => r.method === 'PUT')!.body).toEqual({ selectable: false, workspaceSelectable: false });
   });
 });
+
+describe('moving the earlier key: each skipped fallback says why', () => {
+  for (const locale of ['en', 'fa', 'tr'] as const) {
+    it(`${locale}: the toast names the real reason of every skip, with the model ids Latin`, async () => {
+      const { toast } = await import('@/hooks/use-toast');
+      vi.mocked(toast).mockClear();
+      current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: false } };
+      const skipped = [
+        { model: 'gpt-5-nano', reason: 'model_retired' },
+        { model: 'gpt-5.5', reason: 'price_required' },
+        { model: 'gpt-5.4', reason: 'chain_too_long' },
+      ];
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+        JSON.stringify(url.endsWith('/overview') ? current : { success: true, provider: 'openai', model: 'gpt-5.4-nano', chained: true, fallbacks: [], skipped }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )));
+      const words = { en, fa, tr }[locale].adminAiModels;
+      renderPanel(locale);
+      fireEvent.click(await screen.findByRole('button', { name: words.banners.legacyImport }));
+      await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalled());
+      const { description } = vi.mocked(toast).mock.calls[0][0] as { description: React.ReactElement };
+      const { container } = render(<I18nProvider initialLocale={locale} initialTranslations={{ en, fa, tr }[locale]}>{description}</I18nProvider>);
+      const text = container.textContent ?? '';
+      expect(text).toContain(words.legacy.skipped);
+      for (const s of skipped) {
+        expect(text).toContain(`${s.model}: ${(words.legacy.reasons as Record<string, string>)[s.reason]}`);
+      }
+      // One blanket "(no price)" is gone: a retired model is not called unpriced.
+      expect(text.match(new RegExp(words.legacy.reasons.price_required, 'g'))?.length).toBe(1);
+    });
+  }
+
+  it('a save that moves the endpoint without the key asks for the key, not "a required field is empty"', () => {
+    const t = ((key: string) => {
+      let v: unknown = en;
+      for (const p of key.split('.')) v = (v as Record<string, unknown>)?.[p];
+      return typeof v === 'string' ? v : key;
+    }) as never;
+    expect(errorText(t, new AiModelsApiError('missing_field', 400, 'apiKey'), 'providers')).toBe(en.adminAiModels.providers.errors.missing_field_apiKey);
+    expect(errorText(t, new AiModelsApiError('missing_field', 400, 'baseUrl'), 'providers')).toBe(en.adminAiModels.providers.errors.missing_field_baseUrl);
+    expect(fa.adminAiModels.providers.errors.missing_field_apiKey).toBeTruthy();
+    expect(tr.adminAiModels.providers.errors.missing_field_apiKey).toBeTruthy();
+  });
+});

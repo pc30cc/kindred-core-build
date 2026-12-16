@@ -80,7 +80,7 @@ import { syncProviderModels } from '../services/ai/catalogSync.js';
 import { parseFallbackModels } from '../services/ai/routing.js';
 import { activeAiAlerts } from '../services/ai/healthAlerts.js';
 import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, modelKindOf, suggestedModel } from '../../shared/ai/modelCatalog.js';
-import { parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
+import { ROUTING_LIMITS, parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
   DEFAULT_CONVERSATION_PROFILE,
   conversationCostIrr,
@@ -555,23 +555,47 @@ adminAiModelsRouter.post('/import-legacy', route(async (req, res) => {
 
   const headProblem = await enable(model);
   if (headProblem) return res.json({ success: true, provider, model, chained: false, reason: headProblem });
-  // The legacy row's same-provider fallback_models (PR 1) follow the head,
-  // each only once it has an open price (no price, no route).
-  const fallbacks: string[] = [];
+
+  // The legacy row's same-provider fallback_models (PR 1) follow the head.
+  // A fallback never stops the head from chaining: each is checked BEFORE
+  // anything is turned on (retired, by its row or its announced shutdown
+  // day, even when already enabled; no open price), the chain stays within
+  // its limit (the overflow is skipped as chain_too_long), and only the
+  // fallbacks that end up in the saved chain are turned on.
+  const [catalogRows, prices, routing] = await Promise.all([readCatalogModels(config), readOpenPrices(config), readRouting(config)]);
+  const rest = (routing?.chain ?? []).filter((r) => !(r.provider === provider && r.model === model));
   const skipped: Array<{ model: string; reason: string }> = [];
+  const chosen: string[] = [];
+  const lengthWith = (ids: string[]) => 1 + ids.length + rest.filter((r) => !(r.provider === provider && ids.includes(r.model))).length;
   for (const id of parseFallbackModels(imported.legacy.fallbackModels, model)) {
+    const stored = catalogRows.find((m) => m.provider === provider && m.model_key === id);
+    const lifecycle = lifecycleOf(stored ?? {
+      provider, model_key: id, display_name: null, is_active: true, lifecycle: 'active', selectable: false,
+      workspace_selectable: false, capabilities: {}, source: 'manual', provider_seen_at: null,
+    });
+    if (lifecycle === 'retired') skipped.push({ model: id, reason: 'model_retired' });
+    else if (!isPriced(prices.get(modelKey(provider, id)))) skipped.push({ model: id, reason: 'price_required' });
+    else if (lengthWith([...chosen, id]) > ROUTING_LIMITS.maxChain) skipped.push({ model: id, reason: 'chain_too_long' });
+    else chosen.push(id);
+  }
+  const fallbacks: string[] = [];
+  for (const id of chosen) {
     const problem = await enable(id);
     if (problem) skipped.push({ model: id, reason: problem });
     else fallbacks.push(id);
   }
-  const imports = [model, ...fallbacks];
-  const routing = await readRouting(config);
-  const rest = (routing?.chain ?? []).filter((r) => !(r.provider === provider && imports.includes(r.model)));
-  const saved = await saveRouting(config, {
-    chain: [...imports.map((id) => ({ provider, model: id })), ...rest],
-    embedding: routing?.embedding ?? null,
-    failover: routing?.failover,
-  }, actor);
+  const chainOf = (ids: string[]) => [
+    { provider, model }, ...ids.map((id) => ({ provider, model: id })),
+    ...rest.filter((r) => !(r.provider === provider && ids.includes(r.model))),
+  ];
+  const save = (ids: string[]) => saveRouting(config, { chain: chainOf(ids), embedding: routing?.embedding ?? null, failover: routing?.failover }, actor);
+  let saved = await save(fallbacks);
+  if ('error' in saved && fallbacks.length) {
+    // Should a fallback still be refused, the head chains without them.
+    for (const id of fallbacks) skipped.push({ model: id, reason: saved.error });
+    fallbacks.length = 0;
+    saved = await save([]);
+  }
   if ('error' in saved) return res.json({ success: true, provider, model, chained: false, reason: saved.error, fallbacks: [], skipped });
   return res.json({ success: true, provider, model, chained: true, fallbacks, skipped });
 }));

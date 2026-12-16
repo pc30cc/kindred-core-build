@@ -186,6 +186,16 @@ twins cannot decrypt yet); its plaintext key stays until every AI-calling app
 holds the master key. Super Admin runbook and rollout:
 `docs/operations/AI_MODELS.md`, "Super Admin runbook".
 
+Since PR 4 (no migration) every customer "≈ N conversations" (`GET /api/plans`
+`ai_credit`, the billing page's plan picker and AI card) is the effective
+model's rate card × FX × multiplier × the measured token profile
+(`server/services/ai/conversationPricing.ts`), but only once the Super Admin
+turns on "Use the measured profile for public prices" (off by default, owner
+decision 11); until then, and whenever anything is missing,
+`AI_CONVERSATION_COST_IRR` (5000 Rial) answers. Rollout (measure on both
+brands, check, then switch on): `docs/operations/AI_MODELS.md`, "Prices
+follow the model".
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and

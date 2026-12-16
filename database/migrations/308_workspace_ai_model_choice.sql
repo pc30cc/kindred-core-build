@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS public.workspace_ai_model_choice (
   CONSTRAINT workspace_ai_model_choice_workspace_fkey FOREIGN KEY (workspace_id)
     REFERENCES public.workspaces (id) ON DELETE CASCADE,
   CONSTRAINT workspace_ai_model_choice_provider_check CHECK (provider ~ '^[a-z][a-z0-9_]{1,39}$'),
-  CONSTRAINT workspace_ai_model_choice_model_check CHECK (length(model_key) BETWEEN 1 AND 128)
+  CONSTRAINT workspace_ai_model_choice_model_check CHECK (length(model_key) BETWEEN 1 AND 160)
 );
 
 COMMENT ON TABLE public.workspace_ai_model_choice IS

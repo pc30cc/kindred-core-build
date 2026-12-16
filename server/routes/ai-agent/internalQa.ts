@@ -14,6 +14,7 @@ import { readRows } from '../../lib/pagedRows.js';
 import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js';
 import { requireModule } from '../../middleware/featureGating.js';
 import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
+import { isValidModelId } from '../../../shared/ai/modelCatalog.js';
 import { workspacePlanAllowsChoice } from '../../services/ai/workspaceModelChoice.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
@@ -114,7 +115,7 @@ const playgroundSchema = z.object({
   // A model to test the reply with: the workspace's effective head model, or
   // (plan key ai_model_choice) a model on offer to workspaces. Checked
   // against the catalog below (services/ai/playgroundModel.ts).
-  modelOverride: z.string().max(128).optional(),
+  modelOverride: z.string().refine(isValidModelId, 'invalid model id').optional(),
   modelProvider: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/).optional(),
 });
 

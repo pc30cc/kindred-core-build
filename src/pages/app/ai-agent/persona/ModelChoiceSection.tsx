@@ -25,6 +25,7 @@ const ERRORS: Record<string, TranslationKey> = {
   model_not_available: 'aiAgent.persona.model.error.model_not_available',
   owner_or_admin_required: 'aiAgent.persona.model.error.owner_or_admin_required',
   migration_required: 'aiAgent.persona.model.error.migration_required',
+  catalog_unavailable: 'aiAgent.persona.model.error.catalog_unavailable',
 };
 
 /**
@@ -94,12 +95,19 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
 
   const canEdit = view.access === 'edit';
   const selected = view.choice && view.choice.inUse ? modelOptionValue(view.choice) : PLATFORM;
-  const staleChoice = !!view.choice && !view.choice.inUse;
+  // Only a definite "no longer offered" is stale. While the catalog cannot be
+  // read (inUse null, catalogOk false) nothing is shown as stale and nothing
+  // can be saved: a blip must never offer to delete a valid choice.
+  const staleChoice = !!view.choice && view.choice.inUse === false;
+  const catalogDown = view.catalogOk === false || (!!view.choice && view.choice.inUse === null);
   const busy = save.isPending;
 
   return section(
     <div className="space-y-4" data-model-choice={view.access}>
-      {view.choice && !view.choice.inUse && (
+      {catalogDown && (
+        <p role="status" data-model-catalog="unavailable" className="text-xs text-muted-foreground">{t('aiAgent.persona.model.catalogUnavailable')}</p>
+      )}
+      {staleChoice && view.choice && (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
           <p>
             {t('aiAgent.persona.model.notInUse')} <span data-latin-digits="" dir="ltr">{view.choice.displayName}</span>
@@ -119,7 +127,7 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
         aria-label={t('aiAgent.persona.model.title')}
         value={selected}
         onValueChange={(v) => { if (v !== selected) save.mutate(v); }}
-        disabled={!canEdit || busy}
+        disabled={!canEdit || busy || catalogDown}
         className="grid gap-2"
       >
         {[{ value: PLATFORM, option: null }, ...view.options.map((o) => ({ value: modelOptionValue(o), option: o }))].map(({ value, option }) => {
@@ -142,7 +150,7 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
                 // A stale stored choice leaves the platform default checked,
                 // and a click on the checked radio changes no value: clear the
                 // stored row from here as well (the notice has a button too).
-                onClick={value === PLATFORM && staleChoice && canEdit && !busy ? () => save.mutate(PLATFORM) : undefined}
+                onClick={value === PLATFORM && staleChoice && !catalogDown && canEdit && !busy ? () => save.mutate(PLATFORM) : undefined}
               />
               <span className="min-w-0 flex-1">
                 {option ? (
@@ -170,7 +178,7 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
           );
         })}
       </RadioGroup>
-      {view.options.length === 0 && <p className="text-xs text-muted-foreground">{t('aiAgent.persona.model.noOptions')}</p>}
+      {view.options.length === 0 && !catalogDown && <p className="text-xs text-muted-foreground">{t('aiAgent.persona.model.noOptions')}</p>}
       <p className="text-xs text-muted-foreground">{t('aiAgent.persona.model.fallbackNote')}</p>
       <p className="text-xs text-muted-foreground">{t('aiAgent.persona.model.estimateNote')}</p>
       {canEdit ? <InstantNote>{t('aiAgent.persona.model.instant')}</InstantNote> : (

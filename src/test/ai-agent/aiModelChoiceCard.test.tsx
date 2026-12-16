@@ -182,6 +182,20 @@ describe('the AI model card', () => {
     expect(h.saved).toEqual([]);
   });
 
+  it('while the catalog cannot be read: a neutral line, no stale notice, no clear button, nothing clickable', async () => {
+    h.view = { ...h.view, options: [], catalogOk: false, choice: { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna', inUse: null } };
+    renderCard();
+    const radios = await screen.findAllByRole('radio');
+    expect(screen.getByRole('status').textContent).toBe(en.aiAgent.persona.model.catalogUnavailable);
+    expect(screen.queryByRole('button', { name: en.aiAgent.persona.model.useDefault })).toBeNull();
+    expect(document.body.textContent).not.toContain(en.aiAgent.persona.model.notInUse);
+    expect(document.body.textContent).not.toContain(en.aiAgent.persona.model.noOptions);
+    for (const r of radios) expect(r).toBeDisabled();
+    fireEvent.click(radios[0]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.saved).toEqual([]);
+  });
+
   it('a member does not get the clear button', async () => {
     h.view = { ...h.view, access: 'view', choice: { provider: 'openai', model: 'gpt-old', displayName: 'GPT Old', inUse: false } };
     renderCard();
@@ -196,6 +210,7 @@ describe('the AI model card', () => {
       { ...VIEW, options: [{ ...VIEW.options[0], costPerConversation: null }], choice: { provider: 'openai', model: 'gpt-old', displayName: 'GPT Old', inUse: false } },
       { ...VIEW, access: 'view', options: [] },
       { ...VIEW, access: 'locked', options: [], choice: null },
+      { ...VIEW, options: [], catalogOk: false, choice: null },
     ];
     for (const v of variants) {
       document.body.innerHTML = '';
@@ -208,6 +223,7 @@ describe('the AI model card', () => {
       'aiAgent.persona.model.locked', 'aiAgent.persona.model.upgrade', 'billing.plans.feat.ai_model_choice',
       'aiAgent.persona.model.viewOnly', 'aiAgent.persona.model.notInUse', 'aiAgent.persona.model.useDefault',
       'aiAgent.persona.model.noOptions', 'aiAgent.persona.model.priceIncomplete', 'aiAgent.persona.model.instant',
+      'aiAgent.persona.model.catalogUnavailable',
     ]) expect(h.usedKeys, key).toContain(key);
     // Toasts are not rendered here: listed by hand.
     const keys = [

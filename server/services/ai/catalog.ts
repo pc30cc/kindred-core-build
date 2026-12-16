@@ -854,31 +854,59 @@ export async function saveRouting(
 // ─── Health persistence (§2.7) ───────────────────────────────────────────
 
 /**
- * What this process last WROTE (successfully) per entity: its state and the
- * end of its mark. A transition is written unless the row already says the
- * same thing (same state, a mark that does not end later). So:
- *   - a mark renewed after it ran out (dead → expired → dead) is written:
- *     its cooldown_until moves, or every node would treat a still-dead model
- *     as healthy;
- *   - a recovery ('ok') is always written when the last write was a mark:
- *     health.ts announces a recovery once, so a dropped one would leave a
- *     stale '*' row trimming every node's chain;
+ * What this process last WROTE (successfully) per entity: its state, the end
+ * of its mark and when. Every write publishes 'ai' and makes every node
+ * reload its catalog snapshot, so a model that flips cooling ⇄ ok on
+ * alternate requests must not become a write and a cluster-wide reload per
+ * request. The rule:
+ *   - a repeat (the same state and the same end as last written) is not
+ *     written;
+ *   - a RECOVERY ('ok') and a DEAD mark are always written at once, never
+ *     deferred: the other nodes must skip a dead model now, and a recovery
+ *     left pending could be lost to a restart (every merge restarts the
+ *     backend and the workers), leaving a healthy model marked for hours;
+ *   - a mark renewed after it ran out (dead → expired → dead) is written at
+ *     once: its cooldown_until moves;
+ *   - any other mark (cooling, quota, auth) within HEALTH_WRITE_GAP_MS of
+ *     this process's last write of the entity waits: the LATEST one is
+ *     written once, at the gap's end (a trailing write). Losing it fails
+ *     open (the model is tried), which is harmless. A trailing write never
+ *     replaces a row another process wrote after ours (it is conditional on
+ *     updated_at), and the backend flushes pending ones on shutdown;
  *   - a failed write is not remembered, so the next transition retries it.
- * health.ts announces only real changes (a new mark, a renewed one, a
- * recovery), and its shortest mark lasts 60 s, so this needs no time
- * throttle of its own.
  */
-const lastHealthWrite = new Map<string, { state: HealthState; until: number }>();
+const HEALTH_WRITE_GAP_MS = 30_000;
+const lastHealthWrite = new Map<string, { state: HealthState; until: number; at: number; iso: string }>();
+const trailingHealthWrites = new Map<string, {
+  timer: ReturnType<typeof setTimeout>;
+  t: HealthTransition;
+  due: number;
+  config: ServerConfig;
+}>();
+
+function cancelTrailingWrite(key: string): void {
+  const pending = trailingHealthWrites.get(key);
+  if (pending) clearTimeout(pending.timer);
+  trailingHealthWrites.delete(key);
+}
 
 export function resetHealthWriteThrottle(): void {
+  for (const key of [...trailingHealthWrites.keys()]) cancelTrailingWrite(key);
   lastHealthWrite.clear();
 }
 
 /** Forgets what was written for a provider (model null) or one model: a Clear, here or from the bus. */
 export function forgetHealthWrites(provider: string, model: string | null): void {
-  for (const k of [...lastHealthWrite.keys()]) {
-    if (k.startsWith(`${provider}\u0000`) && (model === null || k === modelKey(provider, model))) lastHealthWrite.delete(k);
-  }
+  const mine = (k: string) => k.startsWith(`${provider}\u0000`) && (model === null || k === modelKey(provider, model));
+  for (const k of [...lastHealthWrite.keys()]) if (mine(k)) lastHealthWrite.delete(k);
+  for (const k of [...trailingHealthWrites.keys()]) if (mine(k)) cancelTrailingWrite(k);
+}
+
+/** Writes every pending trailing write now (the backend's shutdown drain). */
+export async function flushPendingHealthWrites(): Promise<void> {
+  const pending = [...trailingHealthWrites.entries()];
+  for (const [key] of pending) cancelTrailingWrite(key);
+  await Promise.all(pending.map(([, p]) => writeHealthRow(p.config, p.t, (p.t.at ?? new Date()).getTime(), true)));
 }
 
 export interface HealthTransition {
@@ -904,7 +932,45 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
   const now = (t.at ?? new Date()).getTime();
   const until = t.state === 'ok' ? 0 : (t.cooldownUntil?.getTime() ?? 0);
   const last = lastHealthWrite.get(key);
-  if (last && last.state === t.state && until <= last.until) return false;
+  if (last && last.state === t.state && until === last.until) {
+    // Back to exactly what the row already says: a pending trailing write is moot.
+    cancelTrailingWrite(key);
+    return false;
+  }
+  const renewal = !!last && last.state !== 'ok' && t.state !== 'ok' && last.until <= now && until > last.until;
+  const atOnce = !last || t.state === 'ok' || t.state === 'dead' || renewal || now - last.at >= HEALTH_WRITE_GAP_MS;
+  if (!atOnce) {
+    // Within the gap: keep only the latest mark, written at the gap's end.
+    const due = last.at + HEALTH_WRITE_GAP_MS;
+    const pending = trailingHealthWrites.get(key);
+    if (pending) {
+      pending.t = t;
+    } else {
+      const timer = setTimeout(() => {
+        const latest = trailingHealthWrites.get(key);
+        trailingHealthWrites.delete(key);
+        if (!latest) return;
+        void writeHealthRow(latest.config, latest.t, Math.max(latest.due, (latest.t.at ?? new Date()).getTime()), true);
+      }, Math.max(0, due - now));
+      if (typeof (timer as { unref?: () => void }).unref === 'function') (timer as { unref: () => void }).unref();
+      trailingHealthWrites.set(key, { timer, t, due, config });
+    }
+    return false;
+  }
+  cancelTrailingWrite(key);
+  return writeHealthRow(config, t, now, false);
+}
+
+/**
+ * One row write. A deferred (trailing) write is conditional: it replaces the
+ * row only while its updated_at is not later than this process's last write
+ * of the entity, so a mark another process wrote since (a model it found
+ * dead) is never overwritten by an older, deferred state; with no row at
+ * all it inserts, and loses to a concurrent insert.
+ */
+async function writeHealthRow(config: ServerConfig, t: HealthTransition, now: number, deferred: boolean): Promise<boolean> {
+  const key = modelKey(t.provider, t.model);
+  const until = t.state === 'ok' ? 0 : (t.cooldownUntil?.getTime() ?? 0);
   const iso = new Date(now).toISOString();
   const row: Record<string, unknown> = {
     provider: t.provider,
@@ -921,13 +987,38 @@ export async function persistHealthTransition(config: ServerConfig, t: HealthTra
     row.last_failure_at = iso;
     row.last_error = t.lastError ? redactSecrets(t.lastError).slice(0, 1000) : null;
   }
+  const last = lastHealthWrite.get(key);
   try {
-    const { error } = await getServiceClient(config).from('ai_model_health').upsert(row, { onConflict: 'provider,model_key' });
+    const table = () => getServiceClient(config).from('ai_model_health');
+    let error: { message: string; code?: string } | null = null;
+    let written = true;
+    if (deferred && last) {
+      const updated = await table().update(row)
+        .eq('provider', t.provider).eq('model_key', t.model)
+        .lte('updated_at', last.iso)
+        .select('model_key');
+      error = updated.error;
+      if (!error && !(updated.data as unknown[] | null)?.length) {
+        // Either another process wrote since (keep its row), or there is no
+        // row: insert, never over an existing one.
+        const inserted = await table().upsert(row, { onConflict: 'provider,model_key', ignoreDuplicates: true }).select('model_key');
+        error = inserted.error;
+        written = !error && !!(inserted.data as unknown[] | null)?.length;
+      }
+    } else {
+      ({ error } = await table().upsert(row, { onConflict: 'provider,model_key' }));
+    }
     if (error) {
       if (!isAiCatalogSchemaMissing(error)) console.warn('[ai] health write failed:', error.message);
       return false;
     }
-    lastHealthWrite.set(key, { state: t.state, until });
+    if (!written) {
+      // Another process's newer row stands; what we last wrote is no longer
+      // what the row says, so the next transition is written afresh.
+      lastHealthWrite.delete(key);
+      return false;
+    }
+    lastHealthWrite.set(key, { state: t.state, until, at: now, iso });
     publishCacheInvalidation(['ai']);
     return true;
   } catch (err) {

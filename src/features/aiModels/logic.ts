@@ -18,7 +18,7 @@ export function tOr(t: Translate, key: string, fallback: string, vars?: Record<s
  * has one (`adminAiModels.<section>.errors.<code>`), else the common one,
  * else "Could not save (code)".
  */
-export function errorText(t: Translate, err: unknown, section?: 'models' | 'routing'): string {
+export function errorText(t: Translate, err: unknown, section?: 'models' | 'routing' | 'providers'): string {
   if (err instanceof AiModelsApiError) {
     const generic = t('adminAiModels.errors.generic', { code: err.code });
     const common = tOr(t, `adminAiModels.errors.${err.code}`, generic);

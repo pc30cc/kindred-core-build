@@ -69,6 +69,10 @@ export const adminAiModelsEn = {
     notConfigured: 'Not configured',
     ready: 'Ready',
     off: 'Off',
+    errors: {
+      missing_field_apiKey: 'Enter the API key again: a provider is turned on, or moved to another address, only with its key typed in.',
+      missing_field_baseUrl: 'Enter the endpoint address: this provider needs one.',
+    },
   },
   models: {
     filterAll: 'All providers',
@@ -178,6 +182,7 @@ export const adminAiModelsEn = {
       model_not_enabled: 'A model in the chain is not enabled.',
       provider_not_enabled: 'A model in the chain is on a provider that is off or has no key.',
       model_retired: 'A model in the chain is retired.',
+      chain_too_long: 'The chain is full: it holds at most eight models.',
       chain_empty: 'Choose a default model.',
       duplicate_entry: 'A model is in the chain twice.',
       invalid_failover: 'A time limit or the number of attempts is out of range.',
@@ -191,7 +196,14 @@ export const adminAiModelsEn = {
     removeTitle: 'Remove the earlier plaintext key?',
     removeBody: 'The key is deleted from the earlier setting; the provider and model stay. The workers that cannot read encrypted keys then have no AI until they get the encryption key, and nothing falls back to it any more.',
     removed: 'The earlier plaintext key was removed',
-    skipped: 'Not added to the chain (no price): {{models}}',
+    skipped: 'Not added to the chain:',
+    skippedItem: '{{model}}: {{reason}}',
+    reasons: {
+      price_required: 'no price',
+      price_incomplete: 'the customer price cannot be computed',
+      model_retired: 'retired',
+      chain_too_long: 'the chain is full',
+    },
   },
   health: {
     empty: 'Every model and provider is healthy.',
@@ -220,6 +232,7 @@ export const adminAiModelsEn = {
     model_required: 'Add or choose a model of this provider to test it.',
     legacy_missing: 'There is no earlier key to move.',
     unknown_provider: 'This provider is not supported.',
+    model_missing: 'The earlier setting names no model, so nothing was added to the chain.',
   },
 };
 
@@ -284,6 +297,10 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     notConfigured: 'تنظیم نشده',
     ready: 'آماده',
     off: 'خاموش',
+    errors: {
+      missing_field_apiKey: 'کلید API را دوباره وارد کنید: ارائه‌دهنده فقط با کلید تایپ‌شده روشن می‌شود یا به نشانی دیگری می‌رود.',
+      missing_field_baseUrl: 'نشانی سرویس را وارد کنید: این ارائه‌دهنده به آن نیاز دارد.',
+    },
   },
   models: {
     filterAll: 'همهٔ ارائه‌دهندگان',
@@ -393,6 +410,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
       model_not_enabled: 'یکی از مدل‌های زنجیره فعال نیست.',
       provider_not_enabled: 'یکی از مدل‌های زنجیره روی ارائه‌دهنده‌ای است که خاموش است یا کلید ندارد.',
       model_retired: 'یکی از مدل‌های زنجیره بازنشسته است.',
+      chain_too_long: 'زنجیره پر است: حداکثر هشت مدل در آن جا می‌گیرد.',
       chain_empty: 'یک مدل پیش‌فرض انتخاب کنید.',
       duplicate_entry: 'یک مدل دو بار در زنجیره آمده است.',
       invalid_failover: 'مهلت یا تعداد تلاش خارج از بازهٔ مجاز است.',
@@ -406,7 +424,14 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     removeTitle: 'کلید رمزنگاری‌نشدهٔ قبلی حذف شود؟',
     removeBody: 'کلید از تنظیم قبلی حذف می‌شود؛ ارائه‌دهنده و مدل می‌مانند. سرویس‌هایی که کلیدهای رمزنگاری‌شده را نمی‌خوانند تا دریافت کلید رمزنگاری هوش مصنوعی ندارند، و دیگر هیچ فراخوانی به آن برنمی‌گردد.',
     removed: 'کلید رمزنگاری‌نشدهٔ قبلی حذف شد',
-    skipped: 'به زنجیره اضافه نشد (بدون قیمت): {{models}}',
+    skipped: 'به زنجیره اضافه نشد:',
+    skippedItem: '{{model}}: {{reason}}',
+    reasons: {
+      price_required: 'بدون قیمت',
+      price_incomplete: 'قیمت مشتری محاسبه‌پذیر نیست',
+      model_retired: 'بازنشسته',
+      chain_too_long: 'زنجیره پر است',
+    },
   },
   health: {
     empty: 'همهٔ مدل‌ها و ارائه‌دهندگان سالم‌اند.',
@@ -435,6 +460,7 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
     model_required: 'برای آزمایش، یک مدل از این ارائه‌دهنده اضافه یا انتخاب کنید.',
     legacy_missing: 'کلید قبلی برای انتقال وجود ندارد.',
     unknown_provider: 'این ارائه‌دهنده پشتیبانی نمی‌شود.',
+    model_missing: 'تنظیم قبلی مدلی ندارد، پس چیزی به زنجیره اضافه نشد.',
   },
 };
 
@@ -499,6 +525,10 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     notConfigured: 'Yapılandırılmadı',
     ready: 'Hazır',
     off: 'Kapalı',
+    errors: {
+      missing_field_apiKey: 'API anahtarını yeniden girin: bir sağlayıcı yalnızca anahtarı yazılarak açılır veya başka bir adrese taşınır.',
+      missing_field_baseUrl: 'Uç nokta adresini girin: bu sağlayıcı bir adres gerektirir.',
+    },
   },
   models: {
     filterAll: 'Tüm sağlayıcılar',
@@ -608,6 +638,7 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
       model_not_enabled: 'Zincirdeki bir model etkin değil.',
       provider_not_enabled: 'Zincirdeki bir model, kapalı veya anahtarı olmayan bir sağlayıcıda.',
       model_retired: 'Zincirdeki bir model kullanımdan kalktı.',
+      chain_too_long: 'Zincir dolu: en fazla sekiz model alır.',
       chain_empty: 'Bir varsayılan model seçin.',
       duplicate_entry: 'Bir model zincirde iki kez var.',
       invalid_failover: 'Bir süre sınırı veya deneme sayısı izin verilen aralığın dışında.',
@@ -621,7 +652,14 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     removeTitle: 'Önceki şifrelenmemiş anahtar kaldırılsın mı?',
     removeBody: 'Anahtar önceki ayardan silinir; sağlayıcı ve model kalır. Şifreli anahtarları okuyamayan hizmetler şifreleme anahtarını alana kadar yapay zekâsız kalır ve artık hiçbir çağrı ona dönmez.',
     removed: 'Önceki şifrelenmemiş anahtar kaldırıldı',
-    skipped: 'Zincire eklenmedi (fiyat yok): {{models}}',
+    skipped: 'Zincire eklenmedi:',
+    skippedItem: '{{model}}: {{reason}}',
+    reasons: {
+      price_required: 'fiyat yok',
+      price_incomplete: 'müşteri fiyatı hesaplanamıyor',
+      model_retired: 'kullanımdan kalktı',
+      chain_too_long: 'zincir dolu',
+    },
   },
   health: {
     empty: 'Tüm modeller ve sağlayıcılar sağlıklı.',
@@ -650,5 +688,6 @@ export const adminAiModelsTr: typeof adminAiModelsEn = {
     model_required: 'Test etmek için bu sağlayıcının bir modelini ekleyin veya seçin.',
     legacy_missing: 'Taşınacak önceki bir anahtar yok.',
     unknown_provider: 'Bu sağlayıcı desteklenmiyor.',
+    model_missing: 'Önceki ayarda model yok, bu yüzden zincire bir şey eklenmedi.',
   },
 };

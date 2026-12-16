@@ -79,7 +79,7 @@ import { syncProviderModels } from '../services/ai/catalogSync.js';
 import { parseFallbackModels } from '../services/ai/routing.js';
 import { activeAiAlerts } from '../services/ai/healthAlerts.js';
 import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, modelKindOf, suggestedModel } from '../../shared/ai/modelCatalog.js';
-import { parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
+import { ROUTING_LIMITS, parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
   conversationCostIrr,
   conversationCostUsd,
@@ -489,38 +489,97 @@ adminAiModelsRouter.post('/import-legacy', route(async (req, res) => {
   const { provider, model } = imported.legacy;
   if (!model || !isValidModelId(model)) return res.json({ success: true, provider, model: null, chained: false, reason: 'model_missing' });
 
-  /** In the catalog and enabled; the refusal (price_required, …) when it cannot be. */
+  // Nothing is turned on before the whole move is known to stand: the head
+  // first (retired, by its row or its announced shutdown day, even when
+  // already enabled; no open price; no room in the chain), then each of the
+  // legacy row's same-provider fallback_models (PR 1), which never stop the
+  // head from chaining. Only the models that end up in the saved chain stay
+  // turned on: on a final refusal, every model this request turned on is
+  // turned off again (one that was on before keeps its state).
+  const [catalogRows, prices, routing] = await Promise.all([readCatalogModels(config), readOpenPrices(config), readRouting(config)]);
+  const rowOf = (id: string) => catalogRows.find((m) => m.provider === provider && m.model_key === id);
+  const problemOf = (id: string): string | null => {
+    const lifecycle = lifecycleOf(rowOf(id) ?? {
+      provider, model_key: id, display_name: null, is_active: true, lifecycle: 'active', selectable: false,
+      workspace_selectable: false, capabilities: {}, source: 'manual', provider_seen_at: null,
+    });
+    if (lifecycle === 'retired') return 'model_retired';
+    if (!isPriced(prices.get(modelKey(provider, id)))) return 'price_required';
+    return null;
+  };
+  const rest = (routing?.chain ?? []).filter((r) => !(r.provider === provider && r.model === model));
+  const lengthWith = (ids: string[]) => 1 + ids.length + rest.filter((r) => !(r.provider === provider && ids.includes(r.model))).length;
+  const notChained = (reason: string, field?: string, skipped: Array<{ model: string; reason: string }> = []) =>
+    res.json({ success: true, provider, model, chained: false, reason, ...(field ? { field } : {}), fallbacks: [], skipped });
+
+  const headProblem = problemOf(model) ?? (lengthWith([]) > ROUTING_LIMITS.maxChain ? 'chain_too_long' : null);
+  if (headProblem) return notChained(headProblem);
+
+  const skipped: Array<{ model: string; reason: string }> = [];
+  const chosen: string[] = [];
+  for (const id of parseFallbackModels(imported.legacy.fallbackModels, model)) {
+    const problem = problemOf(id);
+    if (problem) skipped.push({ model: id, reason: problem });
+    else if (lengthWith([...chosen, id]) > ROUTING_LIMITS.maxChain) skipped.push({ model: id, reason: 'chain_too_long' });
+    else chosen.push(id);
+  }
+
+  /** Models this request turned on (they were off or not in the catalog). */
+  const turnedOn = new Set<string>();
+  /** In the catalog and enabled; the refusal (price_incomplete, …) when it cannot be. */
   const enable = async (id: string): Promise<string | null> => {
-    const exists = (await readCatalogModels(config)).some((m) => m.provider === provider && m.model_key === id);
-    if (!exists) {
+    const before = rowOf(id);
+    if (!before) {
       const created = await saveModel(config, provider, id, { create: true }, actor);
       if ('error' in created) return created.error;
     }
+    if (before?.selectable) return null;
     const enabled = await saveModel(config, provider, id, { selectable: true }, actor);
-    return 'error' in enabled ? enabled.error : null;
+    if ('error' in enabled) return enabled.error;
+    turnedOn.add(id);
+    return null;
+  };
+  /** Turned off again (saveModel publishes, like every catalog write). */
+  const turnedOff = new Set<string>();
+  const turnOff = async (ids: Iterable<string>) => {
+    for (const id of [...ids]) {
+      if (!turnedOn.has(id) || turnedOff.has(id)) continue;
+      await saveModel(config, provider, id, { selectable: false }, actor);
+      turnedOff.add(id);
+    }
   };
 
-  const headProblem = await enable(model);
-  if (headProblem) return res.json({ success: true, provider, model, chained: false, reason: headProblem });
-  // The legacy row's same-provider fallback_models (PR 1) follow the head,
-  // each only once it has an open price (no price, no route).
+  const headRefused = await enable(model);
+  if (headRefused) return notChained(headRefused);
   const fallbacks: string[] = [];
-  const skipped: Array<{ model: string; reason: string }> = [];
-  for (const id of parseFallbackModels(imported.legacy.fallbackModels, model)) {
+  for (const id of chosen) {
     const problem = await enable(id);
     if (problem) skipped.push({ model: id, reason: problem });
     else fallbacks.push(id);
   }
-  const imports = [model, ...fallbacks];
-  const routing = await readRouting(config);
-  const rest = (routing?.chain ?? []).filter((r) => !(r.provider === provider && imports.includes(r.model)));
-  const saved = await saveRouting(config, {
-    chain: [...imports.map((id) => ({ provider, model: id })), ...rest],
-    embedding: routing?.embedding ?? null,
-    failover: routing?.failover,
-  }, actor);
-  if ('error' in saved) return res.json({ success: true, provider, model, chained: false, reason: saved.error, fallbacks: [], skipped });
-  return res.json({ success: true, provider, model, chained: true, fallbacks, skipped });
+  const chainOf = (ids: string[]) => [
+    { provider, model }, ...ids.map((id) => ({ provider, model: id })),
+    ...rest.filter((r) => !(r.provider === provider && ids.includes(r.model))),
+  ];
+  const save = (ids: string[]) => saveRouting(config, { chain: chainOf(ids), embedding: routing?.embedding ?? null, failover: routing?.failover }, actor);
+  for (;;) {
+    const saved = await save(fallbacks);
+    if (!('error' in saved)) return res.json({ success: true, provider, model, chained: true, fallbacks, skipped });
+    // A refusal is a fallback's only when it names that fallback's place in
+    // the chain (chain.1 … chain.<n>): that one is skipped and the rest try
+    // again. Anything else (the existing chain, the embedding, the head) is
+    // reported as it is, blaming no fallback, and nothing stays turned on.
+    const at = /^chain\.(\d+)$/.exec(saved.field ?? '');
+    const i = at ? Number(at[1]) : 0;
+    if (i >= 1 && i <= fallbacks.length) {
+      const [id] = fallbacks.splice(i - 1, 1);
+      skipped.push({ model: id, reason: saved.error });
+      await turnOff([id]);
+      continue;
+    }
+    await turnOff(turnedOn);
+    return notChained(saved.error, saved.field, skipped);
+  }
 }));
 
 /**

@@ -158,10 +158,17 @@ code sends only a message, so message heuristics are the last resort.
 `server/services/ai/health.ts`, in process; keys are `(provider, model)` and
 `(provider, '*')`. Since 307 each **state change** is also written to
 `ai_model_health` (`server/services/ai/healthPersistence.ts` →
-`catalog.ts persistHealthTransition`: unless the row already says the same
-(same state, a mark that does not end later), so a mark renewed after it ran
-out moves its `cooldown_until` and a recovery is always written; only a
-successful write is remembered; the error redacted) and published as cache scope
+`catalog.ts persistHealthTransition`: unless it repeats exactly what this
+process last wrote (same state, same end). A recovery (`ok`), a model turning
+dead and a mark renewed after it ran out are written at once, never
+deferred, so the final recovery is never lost, not even to the restart every
+merge brings. Any other mark (cooling, quota, a rejected key) within 30 s of
+the entity's last write is written once at the gap's end with the latest
+mark, conditionally: never over a row another process wrote since (it
+compares `updated_at`). The backend writes pending ones on shutdown; a lost
+one fails open. A model flipping cooling ⇄ ok on every request therefore
+costs a couple of writes and 'ai' reloads, not one per request. Only a successful
+write is remembered; the error redacted) and published as cache scope
 `ai`, so every other node's snapshot reloads and skips a dead model at once.
 Super Admin → Providers → AI → Health → **Clear** sets the row back to `ok`
 and publishes `ai_health_clear:<provider>|<model>`, which drops the mark from

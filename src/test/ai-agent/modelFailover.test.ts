@@ -56,7 +56,7 @@ const {
 } = await import('../../../server/services/ai/index.js');
 const { AiRuntimeError } = await import('../../../server/services/ai/runtimeClient.js');
 const { AiBillingError } = await import('../../../server/services/ai-billing/errors.js');
-const { aiHealthOf } = await import('../../../server/services/ai/health.js');
+const { aiHealthOf, recordAiFailure } = await import('../../../server/services/ai/health.js');
 
 const CONFIG = {
   supabaseUrl: 'https://example.supabase.co',
@@ -392,6 +392,26 @@ describe('health and price together', () => {
     const ctx: any = { runId: 'r1', mode: 'ENFORCED', stepSeq: 0, entryPoint: 'agent_turn', reservationBasis: { provider: 'openai', model: 'head' } };
     await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' }, ctx);
     expect(billing.budget).not.toHaveBeenCalled();
+  });
+});
+
+describe('a workspace\'s own key and the platform\'s health', () => {
+  it('a BYOK call never takes the platform\'s half-open probe: the next platform call still probes the head', async () => {
+    // The platform head was rate limited and its cooldown is over: half-open.
+    recordAiFailure('openai', 'gpt-6-luna', 'rate_limited', '429', Date.now() - 61_000);
+    expect(aiHealthOf('openai', 'gpt-6-luna').state).toBe('half_open');
+
+    const byok: any = { provider: 'openai', apiKey: 'sk-workspace', model: 'gpt-6-luna', endpointScope: 'workspace' };
+    await executeAICompletionWithConfig(CONFIG, byok, { workspaceId: WS, prompt: 'hi', requestId: newAiRequestId() });
+    expect(hits.at(-1)).toMatchObject({ apiKey: 'sk-workspace', model: 'gpt-6-luna' });
+    // Not claimed, not resolved by the BYOK call: still the platform's to probe.
+    expect(aiHealthOf('openai', 'gpt-6-luna')).toMatchObject({ usable: true, state: 'half_open' });
+
+    const platform = routed([{ provider: 'openai', model: 'gpt-6-luna' }, { provider: 'openai', model: 'gpt-5.4-nano' }]);
+    await executeAICompletionWithConfig(CONFIG, platform, { workspaceId: WS, prompt: 'hi', requestId: newAiRequestId() });
+    expect(hits.at(-1)).toMatchObject({ apiKey: 'key-openai', model: 'gpt-6-luna' });
+    // The platform's probe answered: the mark is gone.
+    expect(aiHealthOf('openai', 'gpt-6-luna').state).toBe('ok');
   });
 });
 

@@ -206,15 +206,15 @@ function snapshot(opts: { chain?: string[]; models?: Row[]; prices?: Record<stri
     providers: new Map([['openai', {
       provider: 'openai', enabled: opts.providerEnabled ?? true, apiKey: 'sk-fixture', keyState: 'ok', baseUrl: null, orgId: null, options: {},
     }]]),
-    models: new Map(models.map((m) => [modelKey('openai', String(m.model_key)), m])),
-    prices: new Map(Object.entries(prices).map(([k, v]) => [modelKey('openai', k), v])),
+    models: new Map(models.map((m): [string, Row] => [modelKey('openai', String(m.model_key)), m])),
+    prices: new Map(Object.entries(prices).map(([k, v]): [string, ReturnType<typeof price>] => [modelKey('openai', k), v])),
     routing: {
       version: 1,
       chain: (opts.chain ?? ['gpt-6-luna', 'gpt-5.4-nano']).map((m) => ({ provider: 'openai', model: m })),
       embedding: null,
       failover: { max_attempts: 3, interactive_deadline_ms: 40_000, background_deadline_ms: 90_000 },
     },
-    health: new Map((opts.health ?? []).map((r) => [modelKey('openai', String(r.model_key)), r])),
+    health: new Map((opts.health ?? []).map((r): [string, Row] => [modelKey('openai', String(r.model_key)), r])),
     loadedAt: Date.now(),
   };
 }

@@ -53,6 +53,7 @@ import { billingIntervalLabel, formatBillingDate, formatBillingMoney, formatBill
 import { REMOVED_REASONS, cardLabel, failureText } from '../billing/account/card.js';
 import { lockedSummary } from '../billing/locks/retention.js';
 import { FAKE_PREVIEW_CODE } from '../verification/templatePreview.js';
+import { aiAlertValues } from '../ai/healthAlertWords.js';
 
 /** The tab's groups (admin.brandingPage.emailTemplates.categories). */
 export type EmailTemplateCategory = 'auth' | 'transactional' | 'notification' | 'billing';
@@ -146,6 +147,9 @@ export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   sent('invite_otp', 'transactional', ['code', 'expiry_minutes']),
   sent('email_test', 'transactional', ['provider', 'slot', 'sent_at']),
   sent('visitor_conversation_transcript', 'transactional', ['workspace', 'workspace_name', 'date', 'transcript', 'transcript_text']),
+  // ai/healthAlerts.ts: a dead AI model, a rejected key or an empty quota,
+  // to the platform admins (owner decision 8; rows from migration 307b).
+  sent('ai_model_alert', 'transactional', ['alert_title', 'what', 'todo', 'last_error', 'action_url']),
   // The operator notification emails, from their registry, then the
   // owners' offline-message notices (widget/offlineNotice.ts).
   ...NOTIFICATION_EMAIL_TYPES.map((type) => sent(NOTIFICATION_EMAILS[type].slug, 'notification', OPERATOR_KEYS[type], {
@@ -487,6 +491,13 @@ const SAMPLES: Record<string, Builder> = {
         editionDefaultTimeZone(ctx.edition),
         EDITION_PROFILE[ctx.edition].calendar,
       ),
+    },
+  }),
+  // A model the provider retired, as the 2026-12-16 incident (healthAlerts.ts).
+  ai_model_alert: (_words, ctx, locale) => ({
+    data: {
+      action_url: `${ctx.appUrl}/admin/providers?type=ai`,
+      ...aiAlertValues({ kind: 'model_dead', provider: 'openai', model: 'gpt-5-nano', lastError: 'The model gpt-5-nano does not exist or you do not have access to it.' }, locale),
     },
   }),
   email_test: (_words, ctx, locale) => ({

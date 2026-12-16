@@ -864,6 +864,7 @@ describe('no mail without a template', () => {
     'server/services/invitations/worker.ts': { calls: 2, slugs: ['invite_otp', 'invite_member'] },
     'server/routes/adminEmailProviders.ts': { calls: 1, slugs: ['email_test'] },
     'server/services/visitorTranscript.ts': { calls: 1, slugs: ['visitor_conversation_transcript'] },
+    'server/services/ai/healthAlerts.ts': { calls: 1, slugs: ['ai_model_alert'] },
     'server/services/widget/offlineNotice.ts': { calls: 3, slugs: ['offline_message_received', 'offline_messages_summary'] },
     'server/services/notificationEmail/dispatcher.ts': {
       calls: 1,
@@ -1035,6 +1036,12 @@ describe('no mail without a template', () => {
     const sql = read('database/migrations/291_email_templates_redesign.sql');
     expect(sql).toMatch(/CROSS JOIN \(VALUES \('iran'\), \('international'\)\) AS e\(edition\)/);
     const rows = new Set([...sql.matchAll(/\('([a-z_]+)', '(fa|en|tr)', '[0-9a-f]{32}',/g)].map((m) => `${m[1]}/${m[2]}`));
+    // A template added after 291 brings its rows in its own migration, the same way (for both editions).
+    for (const file of ['307b_ai_model_alert_email_template.sql']) {
+      const later = read(`database/migrations/${file}`);
+      expect(later, file).toMatch(/CROSS JOIN \(VALUES \('iran'\), \('international'\)\) AS e\(edition\)/);
+      for (const m of later.matchAll(/^\s*\('([a-z_]+)', '(fa|en|tr)',$/gm)) rows.add(`${m[1]}/${m[2]}`);
+    }
     for (const slug of new Set(Object.values(SEND_PATHS).flatMap((p) => p.slugs))) {
       for (const locale of ['fa', 'en', 'tr']) expect(rows.has(`${slug}/${locale}`), `${slug} (${locale})`).toBe(true);
     }

@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
-  mails: [] as Array<{ to: string; subject: string; text: string; html: string; locale?: string }>,
+  mails: [] as Array<{ to: string; subject: string; text: string; html: string; locale?: string; templateSlug?: string; templateData?: Record<string, string>; localizedData?: Record<string, Record<string, string>> }>,
   locales: {} as Record<string, string>,
   allowed: ['fa', 'en', 'tr'] as string[],
 }));
@@ -51,7 +51,7 @@ function fakeClient() {
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 vi.mock('../../../server/services/email/index.js', () => ({
-  sendPlatformEmail: async (_c: unknown, m: { to: string; subject: string; text: string; html: string; locale?: string }) => {
+  sendPlatformEmail: async (_c: unknown, m: { to: string; subject: string; text: string; html: string; locale?: string; templateSlug?: string }) => {
     state.mails.push(m);
     return { success: true, provider: 'stub' };
   },
@@ -141,6 +141,18 @@ describe('at most once per 6 hours per (provider, model), across processes', () 
 });
 
 describe('no key in the mail', () => {
+  it('goes out as the stored template ai_model_alert, every language\'s values redacted', async () => {
+    await sendAiHealthAlert(config, { kind: 'auth', provider: 'anthropic', model: '*', lastError: `401 Incorrect API key provided: ${KEY}` }, T0);
+    expect(state.mails.length).toBe(3);
+    for (const m of state.mails) {
+      expect(m.templateSlug).toBe('ai_model_alert');
+      expect(Object.keys(m.templateData ?? {}).sort()).toEqual(['action_url', 'alert_title', 'last_error', 'todo', 'what']);
+      expect(Object.keys(m.localizedData ?? {}).sort()).toEqual(['en', 'fa', 'tr']);
+      expect(JSON.stringify(m)).not.toContain(KEY);
+      expect(JSON.stringify(m)).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789');
+    }
+  });
+
   it('the provider error is redacted and nothing else carries a secret', () => {
     for (const locale of ['en', 'fa', 'tr']) {
       for (const kind of ['model_dead', 'auth', 'quota'] as const) {

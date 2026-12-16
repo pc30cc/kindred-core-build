@@ -404,6 +404,8 @@ export default function PlanPickerDialog({
               ? amount(p.ai_credit_monthly_minor)
               : money(p.ai_credit_monthly ?? 0, locale, AI_WALLET_UNIT)
             : null}
+          aiConversations={p.ai_conversations ?? null}
+          aiConversationModel={p.ai_conversation_model ?? null}
         />
         <Button
           type="button"

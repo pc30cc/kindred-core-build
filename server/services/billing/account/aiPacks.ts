@@ -22,7 +22,9 @@ import { getBillingRegion } from '../edition.js';
 import { AccountBillingError, getBillingSettings, readAccount } from './index.js';
 import { billingMailKey, sendBillingEmail } from './notify.js';
 import { rpc } from './plans.js';
-import { activePacks, packLabel, walletToMinor, type AiPack } from '../../../../shared/aiPacks.js';
+import { activePacks, creditToWallet, packLabel, walletToMinor, type AiPack } from '../../../../shared/aiPacks.js';
+import { aiConversationsEstimate } from '../../../../shared/planLimits.js';
+import { workspaceConversationBasis } from '../../ai/conversationPricing.js';
 
 export type AiSectionReason = null | 'mode' | 'no_packs' | 'no_rate';
 
@@ -41,6 +43,25 @@ export interface AiSection {
   packs: AiPack[];
   sellable: boolean;
   reason: AiSectionReason;
+  /**
+   * "≈ N conversations" at the workspace's effective head model
+   * (server/services/ai/conversationPricing.ts; the fixed 5000 Rial basis
+   * while the public-prices switch is off or anything is missing).
+   */
+  conversations: AiConversationEstimate;
+}
+
+export interface AiConversationEstimate {
+  /** What one conversation is counted at, in the wallet's unit (IRR). */
+  cost_wallet: number;
+  /** The same in minor units of the account currency; null without a rate. */
+  cost_minor: number | null;
+  /** The model the estimate follows (display name only); null on the fixed basis. */
+  model: string | null;
+  /** About how many conversations the wallet holds now (rounded down, never padded). */
+  available: number;
+  /** About how many each offered pack buys, by pack id (the pricing pages' rounding). */
+  packs: Record<string, number>;
 }
 
 const num = (v: unknown): number => {
@@ -110,9 +131,10 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
     getBillingSettings(config),
   ]);
   const currency = account?.currency ?? (await getBillingRegion(config)).currency;
-  const [rate, { wallet, plan_expires_at }] = await Promise.all([
+  const [rate, { wallet, plan_expires_at }, basis] = await Promise.all([
     aiWalletRate(config, currency),
     walletOf(config, workspaceId),
+    workspaceConversationBasis(config, workspaceId),
   ]);
   const offered = activePacks(settings.ai_packs, currency);
   const reason: AiSectionReason = mode !== 'ENFORCED' ? 'mode' : offered.length === 0 ? 'no_packs' : rate === null ? 'no_rate' : null;
@@ -123,6 +145,12 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
         plan_remaining_minor: walletToMinor(wallet.plan_remaining, rate, currency) ?? 0,
         purchased_remaining_minor: walletToMinor(wallet.purchased_remaining, rate, currency) ?? 0,
       };
+  const packs = reason === null ? offered : [];
+  const packConversations: Record<string, number> = {};
+  for (const p of packs) {
+    const added = creditToWallet(p.credit_minor, rate, currency);
+    if (added !== null) packConversations[p.id] = aiConversationsEstimate(added, basis.costIrr);
+  }
   return {
     mode,
     currency,
@@ -130,9 +158,16 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
     wallet,
     display,
     plan_expires_at,
-    packs: reason === null ? offered : [],
+    packs,
     sellable: reason === null,
     reason,
+    conversations: {
+      cost_wallet: basis.costIrr,
+      cost_minor: rate === null ? null : walletToMinor(basis.costIrr, rate, currency),
+      model: basis.modelDisplayName,
+      available: wallet.available > 0 ? Math.floor(wallet.available / basis.costIrr) : 0,
+      packs: packConversations,
+    },
   };
 }
 

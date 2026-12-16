@@ -20,7 +20,8 @@ import { locksEnabled } from '../locks/state.js';
 import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEvents.js';
 import { aiWalletRate } from './aiPacks.js';
 import { walletToMinor } from '../../../../shared/aiPacks.js';
-import { planAiAllowance } from '../../../../shared/planLimits.js';
+import { aiConversationsEstimate, planAiAllowance } from '../../../../shared/planLimits.js';
+import { workspaceConversationBasis } from '../../ai/conversationPricing.js';
 import { readWithColumnFallback } from '../../../lib/missingColumn.js';
 import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
 import { entitlementsForEdition } from '../../../../shared/edition.js';
@@ -48,6 +49,14 @@ export interface PlanOption {
   ai_credit_monthly: number;
   /** The same in minor units of the account currency (the billing page's rate); null without a rate. */
   ai_credit_monthly_minor: number | null;
+  /**
+   * About how many AI conversations that credit pays for, at the workspace's
+   * effective head model (server/services/ai/conversationPricing.ts; the
+   * fixed 5000 Rial basis while the public-prices switch is off). 0 without credit.
+   */
+  ai_conversations: number;
+  /** The model the estimate follows (display name only); null on the fixed basis. */
+  ai_conversation_model: string | null;
   /** The pricing-page tab (migration 305): 'human' (Human support) or 'human_ai' (Human + AI). */
   pricing_group: PricingGroup;
   /** The «پیشنهادی» / Most popular badge (migration 305). */
@@ -117,7 +126,11 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
   ]);
   if (error) throw new Error((error as { message?: string }).message || 'plans read failed');
   const rows = ((data ?? []) as Array<Record<string, unknown>>).filter((row) => !RESERVED_SLUGS.has(String(row.slug ?? '')));
-  const [aiCredits, rate] = await Promise.all([planAiCredits(config, workspaceId, rows), aiWalletRate(config, currency)]);
+  const [aiCredits, rate, basis] = await Promise.all([
+    planAiCredits(config, workspaceId, rows),
+    aiWalletRate(config, currency),
+    workspaceConversationBasis(config, workspaceId),
+  ]);
   const out: PlanOption[] = [];
   for (const row of rows) {
     const slug = String(row.slug ?? '');
@@ -140,6 +153,8 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
       price_yearly_minor: yearly,
       ai_credit_monthly: aiCredits.get(String(row.id)) ?? 0,
       ai_credit_monthly_minor: walletToMinor(aiCredits.get(String(row.id)) ?? 0, rate, currency),
+      ai_conversations: aiConversationsEstimate(aiCredits.get(String(row.id)) ?? 0, basis.costIrr),
+      ai_conversation_model: basis.modelDisplayName,
       pricing_group: pricingGroupOf(row.pricing_group),
       is_popular: row.is_popular === true,
     });

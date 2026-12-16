@@ -87,11 +87,17 @@ export default function PlanFeatures({
   limits,
   entitlements,
   aiCredit = null,
+  aiConversations = null,
+  aiConversationModel = null,
 }: {
   limits: Record<string, unknown>;
   entitlements: Record<string, unknown>;
   /** The plan's monthly AI credit, formatted; null or omitted when it grants none. */
   aiCredit?: string | null;
+  /** About how many AI conversations that credit pays for (the server's estimate); null to leave it out. */
+  aiConversations?: number | null;
+  /** The model that estimate follows (display name); null on the fixed basis. */
+  aiConversationModel?: string | null;
 }) {
   const { t, locale } = useTranslation();
   // Bale (an Iranian messenger) is a feature of the Iranian edition only.
@@ -102,6 +108,12 @@ export default function PlanFeatures({
   // The monthly AI credit first: it is what plans differ by most, and the
   // list is cut after SHOWN items.
   const items: string[] = aiCredit ? [t('billing.plans.aiCreditMonthly', { value: aiCredit })] : [];
+  // "≈ N conversations" right after the credit, at the workspace's model.
+  if (aiCredit && typeof aiConversations === 'number' && aiConversations > 0) {
+    items.push(aiConversationModel
+      ? t('billing.plans.aiConversationsModel', { count: nf.format(aiConversations), model: aiConversationModel })
+      : t('billing.plans.aiConversations', { count: nf.format(aiConversations) }));
+  }
   for (const key of CAP_KEYS) {
     // Storage in MB (storage_mb).
     const raw = key === 'storage_mb' ? storageLimitMb(limits) ?? NaN : Number(limits[key]);

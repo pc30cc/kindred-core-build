@@ -188,6 +188,14 @@ export interface PlanOption {
   ai_credit_monthly?: number;
   /** The same in minor units of the account currency; null without a rate. */
   ai_credit_monthly_minor?: number | null;
+  /**
+   * About how many AI conversations that credit pays for, at this
+   * workspace's model (the fixed basis while Super Admin's public-prices
+   * switch is off); missing from an older server.
+   */
+  ai_conversations?: number;
+  /** The model the estimate follows (display name only); null on the fixed basis. */
+  ai_conversation_model?: string | null;
   /** The pricing-page tab (migration 305); missing from an older server: 'human'. */
   pricing_group?: 'human' | 'human_ai';
   /** The «پیشنهادی» / Most popular badge (migration 305). */
@@ -412,6 +420,19 @@ export interface AiSection {
   sellable: boolean;
   reason: null | 'mode' | 'no_packs' | 'no_rate';
   can_manage?: boolean;
+  /** "≈ N conversations" at this workspace's model; missing from an older server. */
+  conversations?: {
+    /** One conversation in the wallet's unit (IRR). */
+    cost_wallet: number;
+    /** The same in minor units of the account currency; null without a rate. */
+    cost_minor: number | null;
+    /** The model it follows (display name only); null on the fixed basis. */
+    model: string | null;
+    /** What the wallet holds now, rounded down. */
+    available: number;
+    /** What each offered pack buys, by pack id. */
+    packs: Record<string, number>;
+  };
 }
 
 /** A pack bought from the balance (billing_account_buy_ai_pack). */

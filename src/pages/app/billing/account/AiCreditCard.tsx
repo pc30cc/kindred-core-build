@@ -12,6 +12,12 @@
  * (PayOnlineDialog, purpose 'ai_pack'). The server decides every amount: the
  * page sends the price it showed, and a pack changed meanwhile is refused
  * (QUOTE_CHANGED) with the card as it is now.
+ *
+ * "≈ N conversations" (the wallet now and each pack) and the cost of one
+ * conversation follow the workspace's model, as the server estimates them
+ * (server/services/ai/conversationPricing.ts; the fixed basis while Super
+ * Admin's public-prices switch is off). Counts only: the money stays in the
+ * account currency (Toman in Iran; USD or TRY elsewhere).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
@@ -89,6 +95,8 @@ export default function AiCreditCard({
   const amount = (minor: number) => money(minor, locale, currency);
   const display = section.display;
   const packs = view.can_manage && section.sellable && display ? section.packs : [];
+  const conv = section.conversations ?? null;
+  const count = (n: number) => localNumber(n, locale);
   const nameOf = (pack: AiPack) => packLabel(pack, locale, t('billing.account.ai.packCredit', { credit: amount(pack.credit_minor) }));
 
   const open = (pack: AiPack) => {
@@ -170,6 +178,19 @@ export default function AiCreditCard({
               {amount(display.available_minor)}
             </CardTitle>
             <p className="text-xs text-muted-foreground">{t('billing.account.ai.available')}</p>
+            {conv && (
+              <p className="text-xs text-muted-foreground" data-testid="ai-conversations">
+                {conv.model
+                  ? t('billing.account.ai.conversationsAvailableModel', { count: count(conv.available), model: conv.model })
+                  : t('billing.account.ai.conversationsAvailable', { count: count(conv.available) })}
+                {typeof conv.cost_minor === 'number' && conv.cost_minor > 0 && (
+                  <span data-testid="ai-conversation-cost">
+                    {' · '}
+                    {t('billing.account.ai.conversationCost', { amount: amount(conv.cost_minor) })}
+                  </span>
+                )}
+              </p>
+            )}
           </>
         )}
       </CardHeader>
@@ -221,6 +242,11 @@ export default function AiCreditCard({
                     {labelled && (
                       <span className="text-xs text-muted-foreground">
                         {t('billing.account.ai.packCredit', { credit: amount(p.credit_minor) })}
+                      </span>
+                    )}
+                    {typeof conv?.packs[p.id] === 'number' && conv.packs[p.id] > 0 && (
+                      <span className="text-xs text-muted-foreground" data-testid={`ai-pack-conversations-${p.id}`}>
+                        {t('billing.account.ai.packConversations', { count: count(conv.packs[p.id]) })}
                       </span>
                     )}
                     <span className="text-sm font-semibold tabular-nums text-foreground">{amount(p.price_minor)}</span>

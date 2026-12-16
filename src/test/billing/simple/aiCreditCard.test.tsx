@@ -297,6 +297,57 @@ describe('AiCreditCard', () => {
     expect(within(await screen.findByRole('dialog')).getByTestId('ai-pack-balance-after'))
       .toHaveTextContent(money(8_000_000, 'en', 'IRR'));
   });
+  // PR 4: "≈ N conversations" at the workspace's model, from the server.
+  it('shows the conversations the wallet holds and each pack buys, with the model and the cost in the account currency', async () => {
+    api.ai.mockResolvedValue({
+      ...SECTION,
+      conversations: { cost_wallet: 4400, cost_minor: 1, model: 'GPT-6 Luna', available: 437, packs: { s: 250, m: 1200 } },
+    });
+    card();
+    const line = await screen.findByTestId('ai-conversations');
+    expect(line).toHaveTextContent('billing.account.ai.conversationsAvailableModel');
+    expect(line).toHaveTextContent('"count":"437"');
+    expect(line).toHaveTextContent('"model":"GPT-6 Luna"');
+    expect(screen.getByTestId('ai-conversation-cost')).toHaveTextContent('"amount":"$0.01"');
+    expect(screen.getByTestId('ai-pack-conversations-s')).toHaveTextContent('"count":"250"');
+    expect(screen.getByTestId('ai-pack-conversations-m')).toHaveTextContent('"count":"1,200"');
+    // International: never Toman or Rial.
+    expect(document.body.textContent ?? '').not.toMatch(/Toman|تومان|Rial|ریال|IRR/);
+  });
+
+  it('on the fixed basis: no model named, and a cost under a cent is not shown', async () => {
+    api.ai.mockResolvedValue({
+      ...SECTION,
+      conversations: { cost_wallet: 5000, cost_minor: 0, model: null, available: 385, packs: {} },
+    });
+    card();
+    const line = await screen.findByTestId('ai-conversations');
+    expect(line).toHaveTextContent('billing.account.ai.conversationsAvailable {"count":"385"}');
+    expect(screen.queryByTestId('ai-conversation-cost')).toBeNull();
+    expect(screen.queryByTestId('ai-pack-conversations-s')).toBeNull();
+  });
+
+  it('in Iran the cost of a conversation reads in Toman', async () => {
+    edition.current = 'iran';
+    api.ai.mockResolvedValue({
+      ...SECTION,
+      currency: 'IRR',
+      display: { available_minor: 25_000_000, plan_remaining_minor: 5_000_000, purchased_remaining_minor: 20_000_000 },
+      packs: [],
+      conversations: { cost_wallet: 5000, cost_minor: 5000, model: null, available: 5000, packs: {} },
+    });
+    card({ balance: 10_000_000, currency: 'IRR' });
+    const { money } = await import('@/pages/app/billing/shared');
+    expect(await screen.findByTestId('ai-conversation-cost')).toHaveTextContent(money(5000, 'en', 'IRR'));
+    expect(money(5000, 'en', 'IRR')).toMatch(/500/);
+    expect(document.body.textContent ?? '').not.toMatch(/Rial|ریال/);
+  });
+
+  it('a section from an older server (no conversations) shows no estimate', async () => {
+    card();
+    await screen.findByTestId('ai-available');
+    expect(screen.queryByTestId('ai-conversations')).toBeNull();
+  });
 });
 
 // ─── On the billing page ──────────────────────────────────────────────────

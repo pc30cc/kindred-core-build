@@ -115,3 +115,39 @@ describe('the plan editor never offers a reserved key', () => {
     expect(editable).toEqual(expect.arrayContaining(['widget_powered_by', 'widget_powered_by_toggle']));
   });
 });
+
+describe('the monthly AI credit and its conversations (PR 4)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const items = (props: { aiCredit?: string | null; aiConversations?: number | null; aiConversationModel?: string | null }) => {
+    render(<PlanFeatures limits={{}} entitlements={{}} {...props} />);
+    return screen.queryAllByRole('listitem').map((li) => li.textContent);
+  };
+
+  it('"≈ N conversations" follows the credit, naming the model when there is one', () => {
+    expect(items({ aiCredit: '$5.00', aiConversations: 750, aiConversationModel: 'GPT-6 Luna' }))
+      .toEqual(['billing.plans.aiCreditMonthly', 'billing.plans.aiConversationsModel']);
+    document.body.innerHTML = '';
+    expect(items({ aiCredit: '$5.00', aiConversations: 2200 })).toEqual(['billing.plans.aiCreditMonthly', 'billing.plans.aiConversations']);
+  });
+
+  it('no credit, or no estimate, no conversations line', () => {
+    expect(items({ aiCredit: null, aiConversations: 750 })).toEqual([]);
+    document.body.innerHTML = '';
+    expect(items({ aiCredit: '$5.00', aiConversations: 0 })).toEqual(['billing.plans.aiCreditMonthly']);
+    document.body.innerHTML = '';
+    expect(items({ aiCredit: '$5.00' })).toEqual(['billing.plans.aiCreditMonthly']);
+  });
+
+  it('both lines are translated in every language', () => {
+    for (const l of [en, fa, tr]) {
+      expect(l.billing.plans.aiConversations).toContain('{{count}}');
+      expect(l.billing.plans.aiConversationsModel).toContain('{{model}}');
+      expect(l.billing.account.ai.conversationCost).toContain('{{amount}}');
+    }
+    expect(fa.billing.plans.aiConversations).not.toBe(en.billing.plans.aiConversations);
+    expect(tr.billing.plans.aiConversations).not.toBe(en.billing.plans.aiConversations);
+  });
+});

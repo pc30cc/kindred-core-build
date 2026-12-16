@@ -4,8 +4,12 @@
  * the embedding provider. Only enabled models with a price, on a usable
  * provider, can be picked ("no price, no route"). Changing the default
  * opens a confirmation with the old and new price per 1M tokens, per
- * conversation and the resulting conversations of each Human + AI plan.
- * Saved, it applies from the next message.
+ * conversation and the resulting conversations of each Human + AI plan,
+ * counted with the website's own function (shared/planLimits.ts
+ * aiConversationsEstimate), so the "After" column is what the pricing pages
+ * will show once the public-prices switch is on (a note says whether it
+ * is). Saved, it applies from the next message. The token profile card
+ * (ProfileCard) sits above the routing.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
@@ -26,12 +30,18 @@ import { useI18n } from '@/i18n';
 import { aiModelsApi, type AiModelRow, type AiModelsOverview, type FailoverBudget, type RouteRef } from '@/lib/aiModelsApi';
 import { DEFAULT_FAILOVER } from '../../../shared/ai/modelRouting';
 import { EMBEDDING_MODEL } from '../../../shared/ai/modelCatalog';
-import { conversationsFor } from '../../../shared/ai/conversationCost';
+import { aiConversationsEstimate } from '../../../shared/planLimits';
 import { formatCount, formatCustomer, formatUsd } from './format';
 import { Latin } from './shared';
+import { ProfileCard } from './ProfileCard';
 import { customerAmount, errorText, moveItem, refKey, routableModels, useRefreshOverview } from './logic';
 
 const NONE = '__none__';
+
+/** A plan's "≈ N conversations" at a model's cost, as the pricing pages count it; null without a price. */
+function plansCount(creditIrr: number, costIrr: number | null): number | null {
+  return costIrr && costIrr > 0 ? aiConversationsEstimate(creditIrr, costIrr) : null;
+}
 
 function ModelOption({ row, overview }: { row: AiModelRow; overview: AiModelsOverview }) {
   const { locale } = useI18n();
@@ -93,12 +103,17 @@ function ConfirmDefault({
             {overview.humanAiPlans.map((p) => (
               <tr key={p.slug} data-plan={p.slug}>
                 <td className="p-1">{planName(p)}</td>
-                <td className="p-1">≈ {formatCount(conversationsFor(p.aiCreditIrr, from?.perConversation.irr ?? null), locale)}</td>
-                <td className="p-1">≈ {formatCount(conversationsFor(p.aiCreditIrr, to.perConversation.irr), locale)}</td>
+                <td className="p-1">≈ {formatCount(plansCount(p.aiCreditIrr, from?.perConversation.irr ?? null), locale)}</td>
+                <td className="p-1">≈ {formatCount(plansCount(p.aiCreditIrr, to.perConversation.irr), locale)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        {overview.humanAiPlans.length > 0 && (
+          <p className="text-[11px] text-muted-foreground" data-testid="confirm-public-note">
+            {t(overview.profile.usedForPublicPrices ? 'adminAiModels.routing.confirmPublicOn' : 'adminAiModels.routing.confirmPublicOff')}
+          </p>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel>{t('adminAiModels.routing.cancel')}</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} disabled={saving}>{t('adminAiModels.routing.confirm')}</AlertDialogAction>
@@ -174,6 +189,7 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
 
   return (
     <div className="space-y-4">
+      <ProfileCard overview={overview} />
       <Card className="border-border/60">
         <CardContent className="space-y-4 p-4">
           <div className="space-y-1">

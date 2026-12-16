@@ -19,6 +19,9 @@
  *   POST /routing/test                   one short call per chain entry
  *   POST /health/clear                   a dead or cooling mark cleared
  *   POST /import-legacy                  "Move the current key here"
+ *   POST /profile/measure                the token profile of a conversation (30 days of agent_turn
+ *                                        usage); saved only with { confirm: true }, audited
+ *   PUT  /profile/public-prices          "Use the measured profile for public prices" (default off)
  *
  * Rules: every write is audited (the services write audit_logs) and
  * publishes its cache scope; before migration 307 every route answers 409
@@ -39,7 +42,6 @@ import { redactSecrets } from '../lib/redactSecrets.js';
 import { isPluginCryptoConfigured } from '../lib/pluginCrypto.js';
 import { EditionUnavailableError, getPlatformEdition, getPlatformRegionMode } from '../services/platformRegion.js';
 import { getBillingMode } from '../services/ai-billing/mode.js';
-import { resolveFx } from '../services/ai-billing/rates.js';
 import { aiWalletRate } from '../services/billing/account/aiPacks.js';
 import { AiRuntimeError, isAiRuntimeConfigured, runtimeTestConnection } from '../services/ai/runtimeClient.js';
 import {
@@ -73,6 +75,15 @@ import {
   type CatalogWriteResult,
 } from '../services/ai/catalog.js';
 import { syncProviderModels } from '../services/ai/catalogSync.js';
+import {
+  effectivePlatformDefault,
+  measureConversationProfile,
+  publicConversationBasis,
+  readConversationProfile,
+  readSellInputs,
+  saveMeasuredProfile,
+  setPublicPricesSwitch,
+} from '../services/ai/conversationPricing.js';
 import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, suggestedModel } from '../../shared/ai/modelCatalog.js';
 import { parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
@@ -80,7 +91,7 @@ import {
   conversationCostIrr,
   conversationCostUsd,
   perMillionIrr,
-  readProfile,
+  type StoredConversationProfile,
 } from '../../shared/ai/conversationCost.js';
 import { currencyForEditionRegion } from '../../shared/edition.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
@@ -172,18 +183,11 @@ async function priceContext(config: ServerConfig): Promise<PriceContext> {
     regionMode = null;
   }
   const currency = currencyForEditionRegion(edition, regionMode);
-  const fx = await resolveFx(config, 'USD', 'IRR');
-  const { data: policy } = await getServiceClient(config)
-    .from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle();
-  const multiplier = (policy as { multiplier?: unknown } | null)?.multiplier;
-  const walletRate = currency === 'IRR' ? 1 : await aiWalletRate(config, currency);
-  return {
-    edition,
-    currency,
-    fxUsdToIrr: fx?.rate ?? null,
-    multiplier: multiplier === null || multiplier === undefined ? null : String(multiplier),
-    walletRate,
-  };
+  const [sell, walletRate] = await Promise.all([
+    readSellInputs(config),
+    currency === 'IRR' ? Promise.resolve(1) : aiWalletRate(config, currency),
+  ]);
+  return { edition, currency, fxUsdToIrr: sell.fxUsdToIrr, multiplier: sell.multiplier, walletRate };
 }
 
 /** An IRR amount in the edition's currency: IRR as is in Iran (the panel shows Toman), else ÷ wallet rate. */
@@ -194,17 +198,17 @@ function inCurrency(irr: number | null, pc: PriceContext): number | null {
   return Math.round((irr / pc.walletRate) * 1e6) / 1e6;
 }
 
-async function readProfileRow(config: ServerConfig): Promise<{ profile: typeof DEFAULT_CONVERSATION_PROFILE; measured: boolean }> {
-  const { data } = await getServiceClient(config)
-    .from('app_runtime_config').select('value').eq('key', 'ai_conversation_profile').maybeSingle();
-  const measured = readProfile((data as { value?: unknown } | null)?.value);
-  return measured ? { profile: measured, measured: true } : { profile: DEFAULT_CONVERSATION_PROFILE, measured: false };
+async function readProfileRow(config: ServerConfig): Promise<{ profile: typeof DEFAULT_CONVERSATION_PROFILE; measured: boolean; stored: StoredConversationProfile | null }> {
+  const stored = await readConversationProfile(config);
+  return stored
+    ? { profile: { input_tokens: stored.input_tokens, output_tokens: stored.output_tokens }, measured: true, stored }
+    : { profile: DEFAULT_CONVERSATION_PROFILE, measured: false, stored: null };
 }
 
 adminAiModelsRouter.get('/overview', route(async (req, res) => {
   const config = cfg(req);
   const providers = await listProvidersForAdmin(config); // 409 before 307
-  const [models, prices, routing, healthRows, pc, profile, legacy, plans, secrets] = await Promise.all([
+  const [models, prices, routing, healthRows, pc, profile, legacy, plans, secrets, publicBasis, publicDefault] = await Promise.all([
     readCatalogModels(config),
     readOpenPrices(config),
     readRouting(config),
@@ -214,6 +218,8 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     readLegacyDefaultProvider(config),
     getServiceClient(config).from('billing_plans').select('id, slug, name, localized, pricing_group, limits, ai_allowance, is_active'),
     loadProviderSecrets(config),
+    publicConversationBasis(config),
+    effectivePlatformDefault(config).catch(() => null),
   ]);
   let aiBillingMode: string | null = null;
   try {
@@ -303,7 +309,23 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     aiBillingMode,
     encryptionAvailable: isPluginCryptoConfigured(config.pluginSecretsMasterKey),
     runtimeConfigured: isAiRuntimeConfigured(config),
-    profile: { ...profile.profile, measured: profile.measured },
+    profile: {
+      ...profile.profile,
+      measured: profile.measured,
+      windowDays: profile.stored?.window_days ?? null,
+      measuredAt: profile.stored?.measured_at ?? null,
+      sampleSize: profile.stored?.sample_size ?? null,
+      usedForPublicPrices: profile.stored?.use_for_public_prices === true,
+    },
+    // What the website and the billing page count "≈ N conversations" with
+    // now (AI_CONVERSATION_COST_IRR while the switch is off or anything is
+    // missing), and the model the public number follows.
+    publicBasis: {
+      costIrr: publicBasis.costIrr,
+      customer: inCurrency(publicBasis.costIrr, pc),
+      followsModel: publicBasis.modelDisplayName !== null,
+      model: publicDefault ? { provider: publicDefault.provider, model: publicDefault.model, displayName: publicDefault.displayName } : null,
+    },
     providers: CATALOG_PROVIDERS.map((meta) => ({
       id: meta.id,
       label: meta.label,
@@ -545,4 +567,35 @@ adminAiModelsRouter.post('/import-legacy', route(async (req, res) => {
   }, actor);
   if ('error' in saved) return res.json({ success: true, provider, model, chained: false, reason: saved.error });
   return res.json({ success: true, provider, model, chained: true });
+}));
+
+// ─── Token profile (PR 4) ────────────────────────────────────────────────
+
+/**
+ * Measures the token profile of a conversation over 30 days of agent_turn
+ * usage. Without `confirm: true` it only reports (sample size included);
+ * with it, the server measures again and saves that (audited). The public
+ * prices switch keeps its state.
+ */
+adminAiModelsRouter.post('/profile/measure', route(async (req, res) => {
+  const config = cfg(req);
+  const confirm = (req.body ?? {}).confirm === true;
+  let measurement;
+  try {
+    measurement = await measureConversationProfile(config);
+  } catch (err) {
+    console.error('[admin-ai-models] profile measure:', redactSecrets(err instanceof Error ? err.message : String(err)));
+    return res.status(500).json({ error: 'measure_failed' });
+  }
+  if (!confirm) return res.json({ measurement, saved: false });
+  const saved = await saveMeasuredProfile(config, measurement, actorOf(req));
+  if ('error' in saved) return res.status(saved.status).json({ error: saved.error, measurement });
+  return res.json({ measurement, saved: true, profile: saved.profile });
+}));
+
+adminAiModelsRouter.put('/profile/public-prices', route(async (req, res) => {
+  const config = cfg(req);
+  const result = await setPublicPricesSwitch(config, (req.body ?? {}).enabled, actorOf(req));
+  if ('error' in result) return res.status(result.status).json({ error: result.error });
+  return res.json({ success: true, profile: result.profile });
 }));

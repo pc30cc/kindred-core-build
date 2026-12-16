@@ -1,0 +1,417 @@
+/**
+ * AI PRICES FOLLOW THE MODEL — "≈ N conversations" everywhere a customer
+ * reads it (docs/design/2026-12-16-ai-models.md §2.10, PR 4).
+ *
+ *   publicConversationBasis(cfg)              the website's basis (GET /api/plans)
+ *   workspaceConversationBasis(cfg, ws)       the billing page's (plan picker, AI card, packs)
+ *   effectivePlatformDefault(cfg)             the first chain model that is enabled, priced and
+ *                                             not retired or dead (a cooldown does not move it)
+ *   measureConversationProfile(cfg)           30 days of agent_turn usage, averaged per conversation
+ *   saveMeasuredProfile / setPublicPricesSwitch   Super Admin's audited writes
+ *
+ * A basis is a cost per conversation in the AI wallet's unit (IRR) and the
+ * display name of the model it follows. It is the model's open rate card ×
+ * FX (USD→IRR) × the sell multiplier × the measured token profile
+ * (shared/ai/conversationCost.ts conversationCostIrr, the same function the
+ * Super Admin's catalog and confirmation use). It falls back to
+ * AI_CONVERSATION_COST_IRR (5000) while the Super Admin's "Use the measured
+ * profile for public prices" switch is off (owner decision 11, the default)
+ * and whenever anything is missing: no profile, no priced model, no FX rate
+ * or multiplier, or a read that fails. Never a charge: the charge is each
+ * turn's usage priced by its rate card (server/services/ai-billing).
+ *
+ * A workspace's basis follows its effective head model through routing's
+ * resolver (resolveAIRoute), so a workspace's own choice (PR 3) is honoured
+ * once it exists; the platform's chain and the legacy row answer with the
+ * public basis, so the billing page and the website show the same number.
+ */
+import type { ServerConfig } from '../../config.js';
+import { getServiceClient } from '../../supabase.js';
+import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
+import { readRows } from '../../lib/pagedRows.js';
+import { insertAuditLogRows } from '../auditLog.js';
+import { resolveFx } from '../ai-billing/rates.js';
+import { readLegacyDefaultProvider } from './providerStore.js';
+import {
+  entryProblem,
+  getCatalogSnapshot,
+  healthVerdict,
+  isPriced,
+  modelKey,
+  readOpenPrices,
+  type CatalogSnapshot,
+  type OpenPrice,
+} from './catalog.js';
+import { resolveAIRoute } from './routing.js';
+import { suggestedModel } from '../../../shared/ai/modelCatalog.js';
+import {
+  AI_CONVERSATION_PROFILE_KEY,
+  PROFILE_WINDOW_DAYS,
+  conversationCostIrr,
+  readStoredProfile,
+  type ConversationProfile,
+  type StoredConversationProfile,
+} from '../../../shared/ai/conversationCost.js';
+import { FALLBACK_CONVERSATION_BASIS, type ConversationBasis } from '../../../shared/planLimits.js';
+
+// ─── Inputs ──────────────────────────────────────────────────────────────
+
+export interface SellInputs {
+  /** The open USD→IRR row (the AI wallet's scale in both editions). */
+  fxUsdToIrr: string | null;
+  /** The GLOBAL sell multiplier. */
+  multiplier: string | null;
+}
+
+/** FX and the sell multiplier, as the meter prices with; null parts when missing or unreadable. */
+export async function readSellInputs(config: ServerConfig): Promise<SellInputs> {
+  const [fx, policy] = await Promise.all([
+    resolveFx(config, 'USD', 'IRR').catch(() => null),
+    Promise.resolve(getServiceClient(config)
+      .from('ai_sell_policies').select('multiplier').eq('scope', 'GLOBAL').is('effective_to', null).maybeSingle())
+      .then(({ data }) => (data as { multiplier?: unknown } | null)?.multiplier, () => null),
+  ]);
+  return {
+    fxUsdToIrr: fx?.rate ?? null,
+    multiplier: policy === null || policy === undefined ? null : String(policy),
+  };
+}
+
+/** The stored profile (measured or not), or null when none is stored or it cannot be read. */
+export async function readConversationProfile(config: ServerConfig): Promise<StoredConversationProfile | null> {
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('app_runtime_config').select('value').eq('key', AI_CONVERSATION_PROFILE_KEY).maybeSingle();
+    if (error) return null;
+    return readStoredProfile((data as { value?: unknown } | null)?.value);
+  } catch {
+    return null;
+  }
+}
+
+// ─── The effective model ─────────────────────────────────────────────────
+
+export interface EffectiveModel {
+  provider: string;
+  model: string;
+  /** What a customer may read: the catalog's name, else the suggestion's, else the model id. */
+  displayName: string;
+  price: OpenPrice;
+}
+
+function displayNameOf(snap: CatalogSnapshot | null, provider: string, model: string): string {
+  const row = snap?.models.get(modelKey(provider, model));
+  return row?.display_name?.trim() || suggestedModel(provider, model)?.displayName || model;
+}
+
+/**
+ * The platform's effective default (owner decision 2): the first chain entry
+ * that is enabled, on a usable provider, priced and neither retired nor dead.
+ * A short cooldown does not move it (the public number must not flicker with
+ * an outage). Without a saved chain (or before 307), or when nothing in it
+ * qualifies, the legacy `default_ai_provider` model when it is priced, as
+ * the resolver itself falls back to it. Null when none is priced.
+ */
+export async function effectivePlatformDefault(config: ServerConfig): Promise<EffectiveModel | null> {
+  const snap = await getCatalogSnapshot(config).catch(() => null);
+  if (snap?.status === 'ok' && snap.routing) {
+    for (const ref of snap.routing.chain) {
+      if (entryProblem(snap, ref, {}, true) !== null) continue;
+      if (healthVerdict(snap, ref).state === 'dead') continue;
+      const price = snap.prices.get(modelKey(ref.provider, ref.model));
+      if (!price || !isPriced(price)) continue;
+      return { provider: ref.provider, model: ref.model, displayName: displayNameOf(snap, ref.provider, ref.model), price };
+    }
+  }
+  const legacy = await readLegacyDefaultProvider(config).catch(() => null);
+  if (!legacy?.model) return null;
+  const prices = snap?.status === 'ok' ? snap.prices : await readOpenPrices(config).catch(() => null);
+  const price = prices?.get(modelKey(legacy.provider, legacy.model));
+  if (!price || !isPriced(price)) return null;
+  return { provider: legacy.provider, model: legacy.model, displayName: displayNameOf(snap, legacy.provider, legacy.model), price };
+}
+
+/**
+ * The basis for one model (pure): its conversation cost, or the fixed
+ * fallback when the profile, the model's price, FX or the multiplier is
+ * missing, or the switch is off.
+ */
+export function basisFor(
+  model: Pick<EffectiveModel, 'displayName' | 'price'> | null,
+  sell: SellInputs,
+  profile: (ConversationProfile & { use_for_public_prices?: boolean }) | null,
+): ConversationBasis {
+  if (!profile || profile.use_for_public_prices !== true || !model) return FALLBACK_CONVERSATION_BASIS;
+  const cost = conversationCostIrr({
+    price: { input: model.price.input, output: model.price.output },
+    fxUsdToIrr: sell.fxUsdToIrr,
+    multiplier: sell.multiplier,
+    profile,
+  });
+  if (cost === null || !(cost > 0)) return FALLBACK_CONVERSATION_BASIS;
+  return { costIrr: cost, modelDisplayName: model.displayName };
+}
+
+// ─── Public basis (memoized per process) ─────────────────────────────────
+
+const PUBLIC_TTL_MS = 60_000;
+let publicMemo: { at: number; basis: ConversationBasis } | null = null;
+let publicLoading: Promise<ConversationBasis> | null = null;
+let generation = 0;
+
+/** Drops the memo (cache scopes 'ai' and 'all'; tests). */
+export function resetConversationPricing(): void {
+  publicMemo = null;
+  publicLoading = null;
+  generation += 1;
+}
+onInvalidate('ai', () => resetConversationPricing());
+
+async function computePublicBasis(config: ServerConfig): Promise<ConversationBasis> {
+  const profile = await readConversationProfile(config);
+  // Switch off (the default): nothing else is read.
+  if (!profile?.use_for_public_prices) return FALLBACK_CONVERSATION_BASIS;
+  const [model, sell] = await Promise.all([effectivePlatformDefault(config).catch(() => null), readSellInputs(config)]);
+  return basisFor(model, sell, profile);
+}
+
+/**
+ * The website's basis: the effective platform default's cost per
+ * conversation, or the fixed fallback. Never throws (a pricing page must
+ * load); 60 s per process, dropped by cache scope 'ai' (and 'all').
+ */
+export async function publicConversationBasis(config: ServerConfig): Promise<ConversationBasis> {
+  if (publicMemo && Date.now() - publicMemo.at < PUBLIC_TTL_MS) return publicMemo.basis;
+  if (!publicLoading) {
+    const gen = generation;
+    publicLoading = computePublicBasis(config)
+      .catch((err: unknown) => {
+        console.warn('[ai-pricing] public basis unavailable, using the fixed one:', err instanceof Error ? err.message : err);
+        return FALLBACK_CONVERSATION_BASIS;
+      })
+      .then((basis) => {
+        if (gen === generation) publicMemo = { at: Date.now(), basis };
+        return basis;
+      })
+      .finally(() => { if (gen === generation) publicLoading = null; });
+  }
+  return publicLoading;
+}
+
+/**
+ * A workspace's basis: its effective head model (resolveAIRoute). The
+ * platform chain and the legacy row answer with the public basis (the same
+ * number as the website, a cooldown included); a workspace's own choice or
+ * key answers with that model's price when it has one, else the public
+ * basis. Never throws.
+ */
+export async function workspaceConversationBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
+  const pub = await publicConversationBasis(config);
+  if (!workspaceId || pub === FALLBACK_CONVERSATION_BASIS) return pub;
+  try {
+    const route = await resolveAIRoute(config, workspaceId);
+    if (!route || route.source === 'platform_chain' || route.source === 'legacy_default') return pub;
+    const head = route.entries[0];
+    if (!head) return pub;
+    const snap = await getCatalogSnapshot(config).catch(() => null);
+    const prices = snap?.status === 'ok' ? snap.prices : await readOpenPrices(config);
+    const price = prices.get(modelKey(head.provider, head.model));
+    if (!price || !isPriced(price)) return pub;
+    const [sell, profile] = await Promise.all([readSellInputs(config), readConversationProfile(config)]);
+    const basis = basisFor({ displayName: displayNameOf(snap, head.provider, head.model), price }, sell, profile);
+    return basis === FALLBACK_CONVERSATION_BASIS ? pub : basis;
+  } catch (err) {
+    console.warn('[ai-pricing] workspace basis unavailable, using the public one:', err instanceof Error ? err.message : err);
+    return pub;
+  }
+}
+
+// ─── Measuring the profile ───────────────────────────────────────────────
+
+export interface ProfileMeasurement {
+  input_tokens: number;
+  output_tokens: number;
+  /** Of input_tokens, the cached part (counted as input: the estimate errs on the side of fewer conversations). */
+  cached_input_tokens: number;
+  /** Conversations averaged over. */
+  sample_size: number;
+  /** AI turns read. */
+  turns: number;
+  window_days: number;
+  from: string;
+  to: string;
+  /** More turns than MAX_RUNS in the window: the newest MAX_RUNS were read. */
+  truncated: boolean;
+}
+
+/** The most turns one measurement reads (newest first). */
+export const MAX_RUNS = 50_000;
+const RUN_CHUNK = 50;
+const CHUNK_CONCURRENCY = 4;
+
+interface RunRow { id: string; conversation_id: string | null }
+interface EventRow { id: string; run_id: string; component_type: string; quantity: unknown }
+
+const TOKEN_COMPONENTS = ['INPUT_TOKENS', 'CACHED_INPUT_TOKENS', 'OUTPUT_TOKENS'];
+
+/**
+ * Averages the tokens of one AI conversation over the last `windowDays`:
+ * every visitor-engine turn (ai_runs.entry_point 'agent_turn') of a
+ * conversation, its usage events summed (input with its cached part, and
+ * output), divided by the number of conversations. Read-only.
+ */
+export async function measureConversationProfile(
+  config: ServerConfig,
+  opts: { windowDays?: number; now?: Date } = {},
+): Promise<ProfileMeasurement> {
+  const windowDays = opts.windowDays ?? PROFILE_WINDOW_DAYS;
+  const to = opts.now ?? new Date();
+  const from = new Date(to.getTime() - windowDays * 86_400_000);
+  const sb = getServiceClient(config);
+  const runs = await readRows<RunRow>(
+    (a, b) => sb.from('ai_runs')
+      .select('id, conversation_id')
+      .eq('entry_point', 'agent_turn')
+      .gte('created_at', from.toISOString())
+      .lt('created_at', to.toISOString())
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(a, b) as unknown as PromiseLike<{ data: RunRow[] | null; error: { message?: string } | null }>,
+    MAX_RUNS + 1,
+  );
+  if (runs.error) throw new Error(`ai_runs_read_failed: ${runs.error.message ?? 'unknown'}`);
+  const truncated = runs.data.length > MAX_RUNS;
+  const conversationOf = new Map<string, string>();
+  for (const r of runs.data.slice(0, MAX_RUNS)) if (r.conversation_id) conversationOf.set(r.id, r.conversation_id);
+
+  const ids = [...conversationOf.keys()];
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += RUN_CHUNK) chunks.push(ids.slice(i, i + RUN_CHUNK));
+  let input = 0;
+  let cached = 0;
+  let output = 0;
+  const conversations = new Set<string>();
+  const turns = new Set<string>();
+  for (let i = 0; i < chunks.length; i += CHUNK_CONCURRENCY) {
+    const batch = await Promise.all(chunks.slice(i, i + CHUNK_CONCURRENCY).map((chunk) => readRows<EventRow>(
+      (a, b) => sb.from('ai_usage_events')
+        .select('id, run_id, component_type, quantity')
+        .in('run_id', chunk)
+        .in('component_type', TOKEN_COMPONENTS)
+        .order('id', { ascending: true })
+        .range(a, b) as unknown as PromiseLike<{ data: EventRow[] | null; error: { message?: string } | null }>,
+    )));
+    for (const res of batch) {
+      if (res.error) throw new Error(`ai_usage_events_read_failed: ${res.error.message ?? 'unknown'}`);
+      for (const e of res.data) {
+        const q = Number(e.quantity);
+        if (!Number.isFinite(q) || q <= 0) continue;
+        const conversation = conversationOf.get(e.run_id);
+        if (!conversation) continue;
+        conversations.add(conversation);
+        turns.add(e.run_id);
+        if (e.component_type === 'OUTPUT_TOKENS') output += q;
+        else {
+          input += q;
+          if (e.component_type === 'CACHED_INPUT_TOKENS') cached += q;
+        }
+      }
+    }
+  }
+  const n = conversations.size;
+  return {
+    input_tokens: n ? Math.round(input / n) : 0,
+    output_tokens: n ? Math.round(output / n) : 0,
+    cached_input_tokens: n ? Math.round(cached / n) : 0,
+    sample_size: n,
+    turns: turns.size,
+    window_days: windowDays,
+    from: from.toISOString(),
+    to: to.toISOString(),
+    truncated,
+  };
+}
+
+// ─── Writes (Super Admin only; audited) ──────────────────────────────────
+
+export type ProfileWriteResult =
+  | { ok: true; profile: StoredConversationProfile }
+  | { ok: false; status: number; error: string };
+
+async function audit(config: ServerConfig, action: string, actorId: string, newValue: Record<string, unknown>, oldValue: Record<string, unknown> | null): Promise<void> {
+  const { error } = await insertAuditLogRows(config, getServiceClient(config), {
+    workspace_id: null,
+    user_id: actorId,
+    action,
+    entity_type: 'app_runtime_config',
+    entity_id: null,
+    old_value: oldValue,
+    new_value: newValue,
+  });
+  if (error) console.warn(`[ai-pricing] ${action} was saved but not audited:`, error.message);
+}
+
+async function writeProfile(config: ServerConfig, value: StoredConversationProfile): Promise<boolean> {
+  const { error } = await getServiceClient(config).from('app_runtime_config')
+    .upsert({ key: AI_CONVERSATION_PROFILE_KEY, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+  if (error) console.warn('[ai-pricing] profile not saved:', error.message);
+  return !error;
+}
+
+const auditView = (p: StoredConversationProfile | null) => (p ? { ...p } : null);
+
+/**
+ * Saves a measurement as the profile (the Super Admin confirmed it). The
+ * public-prices switch keeps its state: with it on, the new profile moves
+ * the public numbers at once (the confirmation says so). Nothing measured,
+ * nothing saved: 422 no_sample.
+ */
+export async function saveMeasuredProfile(
+  config: ServerConfig,
+  m: ProfileMeasurement,
+  actor: { userId: string },
+): Promise<ProfileWriteResult> {
+  if (m.sample_size <= 0 || m.input_tokens + m.output_tokens <= 0) return { ok: false, status: 422, error: 'no_sample' };
+  const before = await readConversationProfile(config);
+  const value: StoredConversationProfile = {
+    input_tokens: m.input_tokens,
+    output_tokens: m.output_tokens,
+    window_days: m.window_days,
+    measured_at: m.to,
+    measured_by: actor.userId,
+    sample_size: m.sample_size,
+    use_for_public_prices: before?.use_for_public_prices === true,
+  };
+  if (!(await writeProfile(config, value))) return { ok: false, status: 500, error: 'storage_error' };
+  await audit(config, 'admin.ai_profile.measured', actor.userId,
+    { ...value, cached_input_tokens: m.cached_input_tokens, turns: m.turns, truncated: m.truncated }, auditView(before));
+  // Every node's public basis (and the website's numbers) follow at once.
+  resetConversationPricing();
+  publishCacheInvalidation(['ai']);
+  return { ok: true, profile: value };
+}
+
+/**
+ * The "Use the measured profile for public prices" switch. Turning it on
+ * needs a measured profile (422 profile_required).
+ */
+export async function setPublicPricesSwitch(
+  config: ServerConfig,
+  on: unknown,
+  actor: { userId: string },
+): Promise<ProfileWriteResult> {
+  if (typeof on !== 'boolean') return { ok: false, status: 400, error: 'invalid_switch' };
+  const before = await readConversationProfile(config);
+  if (!before?.measured_at || before.sample_size <= 0) {
+    if (on) return { ok: false, status: 422, error: 'profile_required' };
+    return before ? { ok: true, profile: before } : { ok: false, status: 422, error: 'profile_required' };
+  }
+  if (before.use_for_public_prices === on) return { ok: true, profile: before };
+  const value: StoredConversationProfile = { ...before, use_for_public_prices: on };
+  if (!(await writeProfile(config, value))) return { ok: false, status: 500, error: 'storage_error' };
+  await audit(config, 'admin.ai_profile.public_prices', actor.userId, { use_for_public_prices: on }, { use_for_public_prices: before.use_for_public_prices });
+  // Every node's public basis (and the website's numbers) follow at once.
+  resetConversationPricing();
+  publishCacheInvalidation(['ai']);
+  return { ok: true, profile: value };
+}

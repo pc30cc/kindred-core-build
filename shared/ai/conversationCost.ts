@@ -111,3 +111,45 @@ export function conversationsFor(irr: number, costIrr: number | null): number | 
   if (!costIrr || costIrr <= 0 || !Number.isFinite(irr) || irr <= 0) return costIrr ? 0 : null;
   return Math.floor(irr / costIrr);
 }
+
+// ─── The stored profile (`app_runtime_config.ai_conversation_profile`) ─────
+
+/** The runtime-config key; written only by POST/PUT /api/admin/ai/profile… (the generic route refuses it). */
+export const AI_CONVERSATION_PROFILE_KEY = 'ai_conversation_profile';
+
+/** The window the Super Admin's "Measure" averages over. */
+export const PROFILE_WINDOW_DAYS = 30;
+
+/**
+ * The measured profile as stored. `use_for_public_prices` is the Super
+ * Admin's switch (owner decision 11, default off): while it is off every
+ * customer-facing "≈ N conversations" keeps AI_CONVERSATION_COST_IRR.
+ */
+export interface StoredConversationProfile extends ConversationProfile {
+  window_days: number;
+  measured_at: string | null;
+  measured_by: string | null;
+  /** Conversations the average was taken over. */
+  sample_size: number;
+  use_for_public_prices: boolean;
+}
+
+/** The stored row, or null when nothing usable is stored (the switch then reads off). */
+export function readStoredProfile(value: unknown): StoredConversationProfile | null {
+  const profile = readProfile(value);
+  if (!profile) return null;
+  const r = value as Record<string, unknown>;
+  const int = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
+  };
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  return {
+    ...profile,
+    window_days: int(r.window_days, PROFILE_WINDOW_DAYS),
+    measured_at: str(r.measured_at),
+    measured_by: str(r.measured_by),
+    sample_size: int(r.sample_size, 0),
+    use_for_public_prices: r.use_for_public_prices === true,
+  };
+}

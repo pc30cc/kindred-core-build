@@ -59,7 +59,7 @@ export interface ModelChoiceOption {
 
 export interface ModelChoiceView {
   access: AiModelChoiceAccess;
-  /** The account's currency (`IRR` in Iran: the panel shows Toman). */
+  /** The account's currency (`IRR` in Iran: the panel shows Toman); empty when locked. */
   currency: string;
   /** Empty when locked. */
   options: ModelChoiceOption[];
@@ -100,15 +100,19 @@ export async function buildModelChoiceView(
 ): Promise<ModelChoiceView> {
   const planAllows = await workspacePlanAllowsChoice(config, workspaceId);
   const access = aiModelChoiceAccess({ planValue: planAllows, role: member.role, isPlatformAdmin: member.isPlatformAdmin });
-  const currency = (await accountCurrency(config, workspaceId).catch(() => 'IRR')).toUpperCase();
   const stored = await readStoredChoice(config, workspaceId).catch((err: unknown) => {
     console.warn('[ai] model choice read failed:', redactSecrets(err instanceof Error ? err.message : String(err)));
     return { status: 'ok' as const, row: null };
   });
   const available = stored.status === 'ok';
+  // Locked: no model, no price, so no currency either.
   if (access === 'locked') {
-    return { access, currency, options: [], choice: null, monthlyCreditIrr: null, estimateAssumed: false, available };
+    return { access, currency: '', options: [], choice: null, monthlyCreditIrr: null, estimateAssumed: false, available };
   }
+
+  // The account's currency, else the region's (never a guess: IRR on an
+  // international site would read as Toman/Rial).
+  const currency = (await accountCurrency(config, workspaceId)).toUpperCase();
 
   const [snap, pc, profile, credit] = await Promise.all([
     getCatalogSnapshot(config),

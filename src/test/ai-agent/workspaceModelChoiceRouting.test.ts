@@ -257,6 +257,31 @@ describe('the workspace choice in the route', () => {
     expect(route?.entrySources).toBeUndefined();
   });
 
+  it('a chain of exactly the chosen model gives the choice alone: no legacy tail', async () => {
+    choose('openai', 'gpt-6-luna');
+    state.tables.app_runtime_config = [
+      { key: 'default_ai_provider', value: { provider_name: 'openai', config: { api_key: 'sk-legacy', model: 'gpt-5.4-nano', fallback_models: 'gpt-5.4' } } },
+      { ...ROUTING, value: { ...ROUTING.value, chain: [{ provider: 'openai', model: 'gpt-6-luna' }] } },
+    ];
+    const route = await resolveAIRoute(config, WS);
+    expect(models(route)).toEqual(['openai/gpt-6-luna']);
+    expect(route?.entrySources).toBeUndefined();
+  });
+
+  it('a chain whose other entries are all unusable gives the choice alone: no legacy tail', async () => {
+    choose('openai', 'gpt-6-luna');
+    state.tables.app_runtime_config = [
+      { key: 'default_ai_provider', value: { provider_name: 'openai', config: { api_key: 'sk-legacy', model: 'gpt-5.4-nano', fallback_models: 'gpt-5.4' } } },
+      ROUTING,
+    ];
+    // claude-x disabled, gpt-5.4-nano unpriced: only the chosen model is usable in the chain.
+    state.tables.ai_models.find((m) => m.model_key === 'claude-x')!.selectable = false;
+    state.tables.ai_rate_cards = state.tables.ai_rate_cards.filter((c) => c.model_key !== 'gpt-5.4-nano');
+    const route = await resolveAIRoute(config, WS);
+    expect(models(route)).toEqual(['openai/gpt-6-luna']);
+    expect(route?.entrySources).toBeUndefined();
+  });
+
   it('with a usable platform chain no legacy entry is added', async () => {
     choose('gemini', 'gemini-y');
     expect((await resolveAIRoute(config, WS))?.entrySources).toBeUndefined();

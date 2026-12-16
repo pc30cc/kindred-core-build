@@ -312,10 +312,14 @@ export async function resolveWorkspaceChoice(
   const failover = chain?.failover ?? snap.routing?.failover;
   let tail = chain?.entries ?? [];
   const entrySources: Record<string, AIRouteSource> = {};
-  if (tail.length === 0) {
-    // No usable platform chain (none saved yet, or nothing in it usable):
-    // the legacy default and its fallbacks answer behind the choice, as they
-    // answer every other workspace, instead of the choice alone.
+  // Only when the platform chain itself (the choice included) is not usable,
+  // the same test resolveAIRoute applies to every other workspace: then the
+  // legacy default and its fallbacks answer behind the choice, as they answer
+  // everyone. A chain whose only usable entry is the chosen model gives the
+  // choice alone, as everyone else gets that model alone.
+  const platformUsable = tail.length > 0
+    || !!(await resolvePlatformChain(serverConfig, needs).catch(() => null))?.entries.length;
+  if (!platformUsable) {
     const legacy = await resolveLegacyRoute(serverConfig).catch(() => null);
     tail = (legacy?.entries ?? []).filter((e) => !(e.provider === head.provider && e.model === head.model));
     for (const e of tail) entrySources[`${e.provider}/${e.model}`] = 'legacy_default';

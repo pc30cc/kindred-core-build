@@ -756,17 +756,23 @@ over unchanged. A full disk stops Postgres too.
     run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
     Then `307_ai_model_routing.sql` (AI providers with encrypted keys,
     `ai_models`' catalog columns, `ai_model_health` with the alert slot
-    `last_alerted_at`; Super Admin's data reset
-    keeps `ai_platform_providers`; it writes no data), applied by hand before
-    the merge of PR 2 (AI model catalog): APPLIED AT <time, UTC, to be filled
-    by the coordinator>, after a dry run inside `BEGIN … ROLLBACK` (a second
-    run a no-op). The file applied is sha256 `<to be filled>`. A schema dump
-    of `ai_models` and the run's logs: `/root/webyar-migrate-307/`. RESPOK by
-    its migrator on push.
-    With it, `307b_ai_model_alert_email_template.sql` (the AI health alert's
-    email template `ai_model_alert`, fa/en/tr for both editions, added only
-    where no row exists): APPLIED AT <time, UTC, to be filled by the
-    coordinator>, sha256 `<to be filled>`. RESPOK by its migrator on push.
+    `last_alerted_at`; Super Admin's data reset keeps `ai_platform_providers`;
+    it writes no data) and `307b_ai_model_alert_email_template.sql` (the AI
+    health alert's email template `ai_model_alert`, fa/en/tr for both
+    editions, added only where no row exists), applied by hand in one run
+    before the merge of PR 2 (AI model catalog), 2026-12-16 18:07:07 UTC
+    (ledger 18:07:07.377 and 18:07:07.426), after a dry run of both inside one
+    `BEGIN … ROLLBACK` at 17:42 on WebYar and on RESPOK's database (both new
+    tables RLS on, `service_role` only; the 3 `ai_models` rows at the new
+    defaults; `admin_reset_settings_tables` 55 → 56 entries, the new one
+    `ai_platform_providers`, the rest as live; a second run a no-op; nothing
+    left after the rollback). 307b inserted the 6 `ai_model_alert` rows
+    (fa/en/tr × iran/international). The files applied are sha256
+    `aa8f9901…` (307) and `62925c24…` (307b). A schema dump of `ai_models`
+    and `email_templates`, a data dump of both, the function before, the dry
+    run and the run's logs: `/root/webyar-migrate-307/`. The ledger holds 316
+    files. RESPOK by its migrator on push (its overlay touches neither
+    table's new rows; the templates carry no brand name).
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

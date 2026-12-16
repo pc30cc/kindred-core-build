@@ -26,6 +26,7 @@ import { WorkspaceCallSettingsCard } from '@/features/providers/WorkspaceCallSet
 import { WorkspaceRolePermissionsCard } from '@/features/providers/WorkspaceRolePermissionsCard';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { SkeletonCard } from '@/components/common/Skeletons';
+import { CURRENT_OPENAI_MODEL_IDS } from '@/features/providers/schemas';
 
 // ─── Status Badge ────────────────────────────────────────────────
 
@@ -142,12 +143,12 @@ function AIProviderCard({ workspaceId, settings }: { workspaceId: string; settin
                 <Input
                   value={config.model}
                   onChange={e => setConfig(c => ({ ...c, model: e.target.value }))}
-                  placeholder={providerName === 'openai' ? 'gpt-5-nano' : 'meta-llama/llama-3-8b'}
+                  placeholder={providerName === 'openai' ? CURRENT_OPENAI_MODEL_IDS[0] : 'meta-llama/llama-3-8b'}
                   list={providerName === 'openai' ? 'openai-model-suggestions' : undefined}
                 />
                 {providerName === 'openai' && (
                   <datalist id="openai-model-suggestions">
-                    {['gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-mini'].map(m => (
+                    {CURRENT_OPENAI_MODEL_IDS.map(m => (
                       <option key={m} value={m} />
                     ))}
                   </datalist>

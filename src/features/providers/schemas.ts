@@ -269,24 +269,40 @@ for (const vendor of emailVendors) {
 // =============================================
 // AI VENDORS
 // =============================================
+
+/**
+ * OpenAI chat model ids offered in the panel's pickers (stopgap until the
+ * Super Admin model catalog): the ones OpenAI serves as of 2026-12-16, most
+ * recommended first. Retired ids (gpt-5-nano, gpt-5, gpt-5-mini,
+ * gpt-4-turbo, gpt-3.5-turbo, o1, o1-mini) are gone.
+ */
+export const CURRENT_OPENAI_MODEL_IDS = [
+  'gpt-6-luna',
+  'gpt-5.4-nano',
+  'gpt-5.4-mini',
+  'gpt-5.4',
+  'gpt-5.5',
+  'gpt-6-sol',
+  'gpt-6.1-terra',
+  'gpt-4o-mini',
+  'gpt-4.1-mini',
+] as const;
+
 const aiVendors: ProviderVendor[] = [
   {
     name: 'openai', label: 'OpenAI',
-    description: 'GPT-5, GPT-4o, o1, embeddings, DALL·E',
+    description: 'GPT-6, GPT-5.x, GPT-4o mini, embeddings',
     docsUrl: 'https://platform.openai.com/docs',
     fields: [
       { key: 'api_key', label: 'API Key', type: 'password', required: true },
-      { key: 'model', label: 'Default Model', type: 'select', options: [
-        { value: 'gpt-5', label: 'GPT-5' },
-        { value: 'gpt-5-mini', label: 'GPT-5 Mini' },
-        { value: 'gpt-5-nano', label: 'GPT-5 Nano' },
-        { value: 'gpt-4o', label: 'GPT-4o' },
-        { value: 'gpt-4o-mini', label: 'GPT-4o Mini' },
-        { value: 'gpt-4-turbo', label: 'GPT-4 Turbo' },
-        { value: 'gpt-3.5-turbo', label: 'GPT-3.5 Turbo' },
-        { value: 'o1', label: 'o1' },
-        { value: 'o1-mini', label: 'o1 Mini' },
-      ]},
+      // Model ids OpenAI serves as of 2026-12-16 (retired ones removed: the
+      // platform default gpt-5-nano was retired that day). Model ids stay
+      // Latin. Every model needs an open rate card (Finance → AI) before it
+      // can answer under ENFORCED billing.
+      { key: 'model', label: 'Default Model', type: 'select',
+        options: CURRENT_OPENAI_MODEL_IDS.map((id) => ({ value: id, label: id })) },
+      { key: 'fallback_models', label: 'Fallback Models', type: 'text', placeholder: 'gpt-5.4-nano, gpt-4.1-mini',
+        hint: 'Optional. Model ids of this same provider, comma separated, tried in order with the same key when the default model does not answer. Each needs a published price.' },
       { key: 'max_tokens', label: 'Max Tokens', type: 'number', placeholder: '4096' },
       { key: 'temperature', label: 'Temperature', type: 'number', placeholder: '0.7' },
       { key: 'org_id', label: 'Organization ID', type: 'text', hint: 'Optional' },

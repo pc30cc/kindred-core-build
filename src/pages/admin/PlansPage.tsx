@@ -23,6 +23,7 @@ import {
   useRevokePlan,
 } from '@/hooks/usePlans';
 import type { PlanRow, SubscriptionRow } from '@/hooks/usePlans';
+import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../shared/pricingGroup';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
 import {
@@ -62,13 +63,14 @@ import {
   RefreshCw,
   Info,
   RotateCcw,
+  Star,
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useQuery } from '@tanstack/react-query';
 import { useAdminAccount, useSimpleBillingSettings } from '@/lib/adminSimpleBillingApi';
 import { AI_PACK_CURRENCIES } from '../../../shared/aiPacks';
 import { PLAN_RETENTION_DAYS } from '../../../shared/simpleBillingAdmin';
-import type { Edition } from '../../../shared/edition';
+import { isChannelAllowedInEdition, type Edition } from '../../../shared/edition';
 import BillingSettingsPanel from '@/components/admin/BillingSettingsPanel';
 import AiPacksPanel from '@/components/admin/AiPacksPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -86,6 +88,8 @@ import {
   planPriceInputValue,
   planPriceUnitLabel,
 } from '@/lib/planPrice';
+import { tomanLabel } from '@/lib/money';
+import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
 import { useEdition } from '@/hooks/useEdition';
 
 // ─── Constants ───
@@ -152,8 +156,13 @@ function planName(plan: { name?: string | null; localized?: Record<string, { nam
 const capName = (cap: CapabilityDefinition, locale: string) => capabilityLabel(cap.key, locale, cap.label);
 const capText = (cap: CapabilityDefinition, locale: string) => capabilityDescription(cap.key, locale, cap.description);
 
-/** A currency's name in the admin's language with its code, e.g. «دلار آمریکا (USD)». */
-function currencyName(code: string, locale: string): string {
+/**
+ * A currency's name in the admin's language with its code, e.g. «دلار آمریکا (USD)».
+ * IRR prices are typed and read in Toman, so IRR is named `iranName` (the
+ * caller's «ایران (تومان)», admin.simpleBilling.vatFor.IRR), never Rial.
+ */
+function currencyName(code: string, locale: string, iranName: string): string {
+  if (code.toUpperCase() === 'IRR') return iranName;
   try {
     const name = new Intl.DisplayNames([locale], { type: 'currency' }).of(code);
     return name && name !== code ? `${name} (${code})` : code;
@@ -178,6 +187,10 @@ interface PlanFormData {
   is_free: boolean;
   is_active: boolean;
   is_hidden: boolean;
+  /** The pricing-page tab (migration 305). */
+  pricing_group: PricingGroup;
+  /** The «پیشنهادی» / Most popular badge (migration 305). */
+  is_popular: boolean;
   sort_order: number;
   trial_days: number;
   default_currency: string;
@@ -213,14 +226,14 @@ interface PlanFormData {
  */
 const LOCK_LIMIT_KEYS = ['max_agents', 'max_contacts', 'max_kb_articles', 'data_retention_days'] as const;
 
-/**
- * The limit older readers still take the monthly AI credit from. Where the
+/*
+ * AI_ALLOWANCE_LIMIT_KEY (src/lib/aiCreditLimit.ts) is the limit older
+ * readers still take the monthly AI credit from. Where the
  * form edits `ai_allowance.IRR` under Pricing (Iran), the limits editor hides
  * it (one value is never edited in two places) and the payload mirrors it;
  * elsewhere the limit stays in the limits editor and `ai_allowance.IRR`
  * follows it.
  */
-const AI_ALLOWANCE_LIMIT_KEY = 'included_ai_allowance_irr';
 
 /**
  * The `ai_allowance` currencies the monthly grant reads
@@ -340,6 +353,8 @@ function buildFormFromRegistry(
     is_free: plan?.is_free || false,
     is_active: plan ? plan.is_active !== false : true,
     is_hidden: plan?.is_hidden || false,
+    pricing_group: pricingGroupOf(plan?.pricing_group),
+    is_popular: plan?.is_popular === true,
     sort_order: plan?.sort_order || 0,
     trial_days: plan?.trial_days || 0,
     default_currency: plan?.default_currency || 'USD',
@@ -400,6 +415,8 @@ function formToPayload(form: PlanFormData) {
     is_free: form.is_free,
     is_active: form.is_active,
     is_hidden: form.is_hidden,
+    pricing_group: form.pricing_group,
+    is_popular: form.is_popular,
     sort_order: form.sort_order,
     trial_days: form.trial_days,
     default_currency: form.default_currency,
@@ -556,7 +573,11 @@ function PlanFormDialog({
     setForm((f) => ({ ...f, localized: { ...f.localized, [locale]: { ...f.localized[locale], [field]: value } } }));
   }
 
-  const hasLegacy = Object.keys(form.legacyEntitlements).length + Object.keys(form.legacyLimits).length > 0;
+  // A stored channel this edition does not offer (Bale outside Iran) stays
+  // in the saved payload (formToPayload) but is never named in the editor.
+  const shownLegacyEntitlements = Object.entries(form.legacyEntitlements)
+    .filter(([k]) => isChannelAllowedInEdition(k, edition.edition));
+  const hasLegacy = shownLegacyEntitlements.length + Object.keys(form.legacyLimits).length > 0;
   const retentionInvalid = Number.isNaN(retentionDaysValue(form.locked_data_retention_days) as number);
   const aiAllowanceText = (cur: string) => form.ai_allowance[cur] ?? planPriceInputValue(form.storedAiAllowance[cur], cur);
   const vatCurrencies = shownCurrencies.filter((cur) => billingSettings?.vat_currencies?.includes(cur));
@@ -687,6 +708,39 @@ function PlanFormDialog({
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="plan-pricing-group">{t('admin.plans.pricingGroup.label')}</Label>
+                  <Select
+                    value={form.pricing_group}
+                    onValueChange={(v) => setForm((f) => ({ ...f, pricing_group: pricingGroupOf(v) }))}
+                  >
+                    <SelectTrigger id="plan-pricing-group" data-testid="plan-pricing-group">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRICING_GROUPS.map((group) => (
+                        <SelectItem key={group} value={group}>
+                          {t(`admin.plans.pricingGroup.${group}` as TranslationKey)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[10px] text-muted-foreground">{t('admin.plans.pricingGroup.hint')}</p>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 pt-6">
+                    <Switch
+                      id="plan-is-popular"
+                      checked={form.is_popular}
+                      onCheckedChange={(v) => setForm((f) => ({ ...f, is_popular: v }))}
+                      data-testid="plan-is-popular"
+                    />
+                    <Label htmlFor="plan-is-popular">{t('admin.plans.popular.label')}</Label>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">{t('admin.plans.popular.hint')}</p>
+                </div>
+              </div>
               <div className="space-y-1 sm:max-w-[50%]">
                 <Label htmlFor="plan-retention-days">{t('admin.billingLocks.planRetention.label')}</Label>
                 <Input
@@ -763,17 +817,30 @@ function PlanFormDialog({
                       <div key={cap.key} className="space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Label className="text-xs">{capName(cap, locale)}</Label>
-                          {cap.unit && (
+                          {isTomanLimit(cap.key, edition.isIran) ? (
+                            <Badge variant="outline" className="text-[9px] font-normal">
+                              {tomanLabel(locale)}
+                            </Badge>
+                          ) : cap.unit && (
                             <Badge variant="outline" className="text-[9px] font-normal">
                               {capabilityUnitLabel(cap.unit, locale)}
                             </Badge>
                           )}
                         </div>
-                        <Input
-                          type="number"
-                          value={form.limits[cap.key] ?? 0}
-                          onChange={(e) => setLimit(cap.key, parseInt(e.target.value) || 0)}
-                        />
+                        {isTomanLimit(cap.key, edition.isIran) ? (
+                          <TomanLimitInput
+                            limitKey={cap.key}
+                            label={`${capName(cap, locale)} (${tomanLabel(locale)})`}
+                            value={form.limits[cap.key] ?? 0}
+                            onChange={(rial) => setLimit(cap.key, rial)}
+                          />
+                        ) : (
+                          <Input
+                            type="number"
+                            value={form.limits[cap.key] ?? 0}
+                            onChange={(e) => setLimit(cap.key, parseInt(e.target.value) || 0)}
+                          />
+                        )}
                         {capText(cap, locale) && <p className="text-[10px] text-muted-foreground">{capText(cap, locale)}</p>}
                       </div>
                     ))}
@@ -798,7 +865,7 @@ function PlanFormDialog({
                   return (
                     <Card key={cur} className="bg-muted/20 border-border">
                       <CardContent className="pt-3 pb-3 space-y-2">
-                        <p className="text-xs font-bold text-foreground">{currencyName(cur, locale)}</p>
+                        <p className="text-xs font-bold text-foreground">{currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR'))}</p>
                         <div className="grid grid-cols-2 gap-2">
                           {PRICE_INTERVALS.map((iv) => {
                             const id = `plan-price-${cur}-${iv}`;
@@ -849,7 +916,7 @@ function PlanFormDialog({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs" data-testid="plan-vat-line">
                   {vatCurrencies.map((cur) => (
                     <span key={cur} className="text-muted-foreground">
-                      <span className="font-medium text-foreground">{currencyName(cur, locale)}:</span>{' '}
+                      <span className="font-medium text-foreground">{currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR'))}:</span>{' '}
                       {vatPercent(cur) === null
                         ? t('admin.simpleBilling.plans.vatNone')
                         : t('admin.simpleBilling.plans.vatFromSettings', { percent: vatPercent(cur)!.toLocaleString(locale) })}
@@ -876,7 +943,8 @@ function PlanFormDialog({
                     return (
                       <div key={cur} className="space-y-1">
                         <Label htmlFor={id} className="text-[11px]">
-                          {currencyName(cur, locale)} ({unit})
+                          {/* «ایران (تومان)» already names its unit. */}
+                          {cur === 'IRR' ? currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR')) : `${currencyName(cur, locale, '')} (${unit})`}
                         </Label>
                         <Input
                           id={id}
@@ -932,13 +1000,13 @@ function PlanFormDialog({
                 <AlertTriangle className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
                 <div className="text-xs text-muted-foreground">{t('admin.plans.form.legacyHint')}</div>
               </div>
-              {Object.keys(form.legacyEntitlements).length > 0 && (
+              {shownLegacyEntitlements.length > 0 && (
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">
                     {t('admin.plans.form.legacyEntitlements')}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(form.legacyEntitlements).map(([k, v]) => (
+                    {shownLegacyEntitlements.map(([k, v]) => (
                       <Badge key={k} variant="outline" className="text-[11px] font-mono">
                         {k} = {String(v)}
                       </Badge>
@@ -1001,9 +1069,54 @@ function PlanFormDialog({
   );
 }
 
+/**
+ * The monthly AI credit limit in the plan form (Iranian edition): stored Rial,
+ * typed Toman (÷10 shown, ×10 saved, so 15 Rial reads 1.5), -1 unlimited. The
+ * text typed stays as typed (no re-derivation on each keystroke); what is not
+ * an amount, a negative other than -1, or finer than a whole Rial is marked
+ * invalid and leaves the stored value as it was. An empty field is 0.
+ */
+function TomanLimitInput({
+  limitKey,
+  label,
+  value,
+  onChange,
+}: {
+  limitKey: string;
+  label: string;
+  value: number;
+  onChange: (rial: number) => void;
+}) {
+  const parse = (text: string) => (text.trim() === '' ? 0 : limitOverrideValue(limitKey, text, true));
+  const [draft, setDraft] = useState(() => limitFieldText(limitKey, value, true));
+  // A value set from outside (another plan opened, a reset) replaces the draft.
+  useEffect(() => {
+    setDraft((d) => (parse(d) === value ? d : limitFieldText(limitKey, value, true)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, limitKey]);
+  const invalid = parse(draft) === null;
+  return (
+    <Input
+      type="text"
+      inputMode="decimal"
+      dir="ltr"
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      value={draft}
+      onChange={(e) => {
+        const text = e.target.value;
+        setDraft(text);
+        const rial = parse(text);
+        if (rial !== null) onChange(rial);
+      }}
+    />
+  );
+}
+
 // ─── Effective Console & Overrides ───
 function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition[] }) {
   const { t, locale } = useTranslation();
+  const { isIran } = useEdition();
   const { data: workspaces } = useAdminWorkspaces();
   const [workspaceId, setWorkspaceId] = useState<string>('');
   const { data, loading, error, reload } = useWorkspaceEffectiveEntitlements(workspaceId || null);
@@ -1101,8 +1214,8 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
       toast.error(t('admin.plans.console.enterLimit'));
       return;
     }
-    const n = Number(trimmed);
-    if (!Number.isFinite(n) || !Number.isInteger(n) || n < -1) {
+    const n = limitOverrideValue(key, trimmed, isIran);
+    if (n === null) {
       toast.error(t('admin.plans.console.invalidLimit'));
       return;
     }
@@ -1346,12 +1459,15 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                 {limitCaps.map((cap) => {
                   const eff = data.limits?.[cap.key];
                   const val = eff?.value;
+                  const tomanLimit = isTomanLimit(cap.key, isIran);
                   const display =
                     val === -1
                       ? t('admin.plans.unlimited')
                       : val == null
                         ? '—'
-                        : Number(val).toLocaleString(locale);
+                        : limitValueText(cap.key, Number(val), locale, isIran);
+                  /** The override field shows (and takes) the AI credit in Toman. */
+                  const fieldText = (v: number) => limitFieldText(cap.key, v, isIran);
                   const isOverride = eff?.source === 'override';
                   const ov = limitOvIds[cap.key];
                   const draft = limitDrafts[cap.key] ?? '';
@@ -1384,8 +1500,8 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                         </div>
                         <div className="text-[10px] text-muted-foreground mt-0.5">
                           {t('admin.plans.console.effective')}:{' '}
-                          <span className="font-mono text-foreground">{display}</span>
-                          {cap.unit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
+                          <span className="font-mono text-foreground" data-testid={`console-limit-${cap.key}`}>{display}</span>
+                          {cap.unit && !tomanLimit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
                         </div>
                         {eff?.note && (
                           <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -1396,11 +1512,14 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                       {canOverride && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <Input
-                            type="number"
-                            step={1}
-                            min={-1}
+                            type={tomanLimit ? 'text' : 'number'}
+                            inputMode={tomanLimit ? 'decimal' : undefined}
+                            dir={tomanLimit ? 'ltr' : undefined}
+                            step={tomanLimit ? undefined : 1}
+                            min={tomanLimit ? undefined : -1}
+                            aria-label={tomanLimit ? `${capName(cap, locale)} (${tomanLabel(locale)})` : undefined}
                             className="h-7 w-24 text-xs font-mono"
-                            placeholder={ov ? String(ov.value) : typeof val === 'number' ? String(val) : ''}
+                            placeholder={ov ? fieldText(ov.value) : typeof val === 'number' ? fieldText(val) : ''}
                             value={draft}
                             onChange={(e) => setLimitDrafts((d) => ({ ...d, [cap.key]: e.target.value }))}
                             onKeyDown={(e) => {
@@ -1594,12 +1713,20 @@ export default function AdminPlansPage() {
   const { data: workspaces } = useAdminWorkspaces();
   const { data: platformConfig } = usePlatformLocales();
   const deletePlan = useDeletePlan();
+  const updatePlan = useUpdatePlan();
   const assignPlan = useAssignPlan();
   const revokePlan = useRevokePlan();
 
   // Registry-driven capability catalog
   const { capabilities, loading: catLoading, error: catError } = useCapabilityCatalog();
-  const caps = capabilities || [];
+  // A channel this edition does not offer (Bale outside Iran) is neither
+  // shown nor offered in the plan editor, the plan cards or the workspace
+  // console, even when the server could not tell its edition and listed
+  // everything. A plan that still has it keeps it as a legacy key.
+  const caps = useMemo(
+    () => (capabilities || []).filter((c) => c.type !== 'channel' || isChannelAllowedInEdition(c.key, edition.edition)),
+    [capabilities, edition.edition],
+  );
 
   const locales = platformConfig?.locales || ['en'];
 
@@ -1658,6 +1785,17 @@ export default function AdminPlansPage() {
         </CardContent>
       </Card>
     );
+  }
+
+  /** The card's star: the plan's «پیشنهادی» / Most popular badge, saved at once. */
+  async function handleTogglePopular(plan: AdminPlan) {
+    const next = plan.is_popular !== true;
+    try {
+      await updatePlan.mutateAsync({ planId: plan.id, is_popular: next });
+      toast.success(t(next ? 'admin.plans.popular.marked' : 'admin.plans.popular.unmarked'));
+    } catch (e) {
+      toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
+    }
   }
 
   async function handleDelete(planId: string) {
@@ -1811,6 +1949,20 @@ export default function AdminPlansPage() {
                                   {t('admin.plans.hidden')}
                                 </Badge>
                               )}
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] font-normal"
+                                title={t('admin.plans.pricingGroup.label')}
+                                data-testid={`plan-group-${plan.slug}`}
+                              >
+                                {t(`admin.plans.pricingGroup.${pricingGroupOf(plan.pricing_group)}` as TranslationKey)}
+                              </Badge>
+                              {plan.is_popular === true && (
+                                <Badge variant="secondary" className="text-[10px] gap-1">
+                                  <Star className="w-3 h-3 fill-current" aria-hidden />
+                                  {t('admin.plans.popular.on')}
+                                </Badge>
+                              )}
                               {legacyCount > 0 && (
                                 <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-600">
                                   {t('admin.plans.legacyCount', { count: legacyCount })}
@@ -1826,6 +1978,22 @@ export default function AdminPlansPage() {
                           <Badge variant={plan.is_active ? 'default' : 'destructive'} className="text-[10px]">
                             {plan.is_active ? t('admin.plans.active') : t('admin.plans.inactive')}
                           </Badge>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            aria-pressed={plan.is_popular === true}
+                            aria-label={`${t('admin.plans.popular.label')}: ${planName(plan, locale)}`}
+                            title={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
+                            onClick={() => handleTogglePopular(plan)}
+                            disabled={updatePlan.isPending}
+                            data-testid={`plan-popular-toggle-${plan.slug}`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${plan.is_popular === true ? 'fill-amber-400 text-amber-500' : 'text-muted-foreground'}`}
+                              aria-hidden
+                            />
+                          </Button>
                           <Dialog open={editPlan?.id === plan.id} onOpenChange={(v) => !v && setEditPlan(null)}>
                             <DialogTrigger asChild>
                               <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditPlan(plan)}>
@@ -1880,8 +2048,9 @@ export default function AdminPlansPage() {
                             if (!p?.monthly && !p?.yearly) return null;
                             return (
                               <div key={cur} className="bg-muted/40 rounded-lg px-3 py-1.5 text-sm">
-                                <span className="font-bold text-foreground">{cur}</span>
-                                <span className="text-muted-foreground ms-1.5">
+                                {/* An IRR price already reads «… تومان»: no Rial code before it. */}
+                                {cur !== 'IRR' && <span className="font-bold text-foreground me-1.5">{cur}</span>}
+                                <span className="text-muted-foreground">
                                   {formatPlanPrice(p.monthly, cur, locale)}/{t('admin.plans.monthShort')}
                                 </span>
                                 {p.yearly > 0 && (
@@ -1930,8 +2099,8 @@ export default function AdminPlansPage() {
                           if (val === undefined) return null;
                           return (
                             <Badge key={cap.key} variant="secondary" className="text-[11px] font-normal">
-                              {capName(cap, locale)}: {val === -1 ? '∞' : val?.toLocaleString(locale)}
-                              {cap.unit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
+                              {capName(cap, locale)}: {val == null ? '—' : limitValueText(cap.key, Number(val), locale, edition.isIran)}
+                              {cap.unit && !isTomanLimit(cap.key, edition.isIran) ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
                             </Badge>
                           );
                         })}

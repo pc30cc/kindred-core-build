@@ -172,6 +172,7 @@ import { smartRuleOpening } from '../services/widget/smartOpening.js';
 import { trackedPage, trackedReferrer, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
 import { readPrechatRow, recordPrivacyConsent } from '../services/widget/prechatEffective.js';
 import { prechatPrivacyOf } from '../../shared/prechatPolicy.js';
+import { stripSensitiveUrlParts } from '../../shared/pageUrlPrivacy.js';
 import {
   answeredBy,
   csatEnabledFor,
@@ -183,8 +184,8 @@ import { emailVisitorTranscript, transcriptAvailability } from '../services/visi
 import {
   REACTIONS_MIGRATION_REQUIRED,
   publishMessageReactions,
-  readConversationReactions,
   readMessageReactions,
+  readWidgetThreadReactions,
   setMessageReaction,
 } from '../services/messageReactions.js';
 import { readQueueStatus, routeHumanBoundConversation, routeOfflineCapture } from '../services/chatRouting.js';
@@ -762,14 +763,11 @@ const nudgeEvaluateSchema = z.object({
   online: z.boolean().default(true),
 });
 
-/** Strips sensitive query params and truncates — same deny-list as page_context elsewhere in this file. */
+/** Strips sensitive query params and truncates — the same rule as page_context (shared/pageUrlPrivacy.ts). */
 function sanitizeNudgePath(raw: string | null | undefined): string {
   if (!raw) return '/';
   try {
-    const u = new URL(raw, 'https://placeholder.invalid');
-    for (const k of ['token', 'access_token', 'refresh_token', 'code', 'password', 'session', 'auth', 'key', 'secret', 'api_key', 'sig', 'signature']) {
-      u.searchParams.delete(k);
-    }
+    const u = stripSensitiveUrlParts(new URL(raw, 'https://placeholder.invalid'));
     return (u.pathname + (u.search || '')).slice(0, 500) || '/';
   } catch {
     return String(raw).split('?')[0].slice(0, 500) || '/';
@@ -1644,7 +1642,9 @@ widgetRouter.get('/conversations/:id/reactions', widgetRateLimit('poll'), async 
     res.set('Cache-Control', 'no-store');
     // Taken before the read: a later `at` always saw every earlier write.
     const at = Date.now();
-    const { byMessage } = await readConversationReactions(getServiceClient(config), thread.conversationId, { type: 'visitor' });
+    // The thread's newest messages (all the widget can hold), every one of
+    // their reactions.
+    const { byMessage } = await readWidgetThreadReactions(getServiceClient(config), thread.conversationId, { type: 'visitor' });
     const reactions: Record<string, ReturnType<typeof visitorReactionList>> = {};
     for (const [messageId, list] of byMessage) reactions[messageId] = visitorReactionList(list);
     return res.json({ reactions, at });
@@ -1743,9 +1743,15 @@ widgetRouter.get('/help-articles', widgetRateLimit('default'), async (req: Reque
   if (!workspaceId) return res.json({ articles: [] });
 
   const supabase = getServiceClient(config);
-  const search = (req.query.search as string) || '';
+  // The search goes into a PostgREST `or=(…)` filter: `,`, `(`, `)` and `"`
+  // are its syntax, so they are dropped; `%`, `_` and `\` typed by the
+  // visitor are literal characters, not wildcards (as in adminPlatformSupport).
+  const search = typeof req.query.search === 'string'
+    ? req.query.search.replace(/[,()"]/g, ' ').trim().slice(0, 120).replace(/[\\%_]/g, (c) => `\\${c}`)
+    : '';
   const locale = (req.query.locale as string) || '';
-  const limit = Math.min(parseInt(req.query.limit as string || '20'), 50);
+  const requestedLimit = Number.parseInt(typeof req.query.limit === 'string' ? req.query.limit : '', 10);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 50) : 20;
 
   try {
     // Articles over the plan's max_kb_articles are hidden (phase 4). The
@@ -2130,11 +2136,9 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           // A page is an http(s) one: a javascript:, data: or file: "page"
           // would reach the Inbox as a link (audit frontend-3).
           if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-          u.hash = '';
-          // Credentials, and the contact details a link may carry (P-01).
-          for (const k of ['token','access_token','refresh_token','id_token','code','otp','password','session','auth','key','secret','api_key','sig','signature','email','phone','mobile']) {
-            u.searchParams.delete(k);
-          }
+          // Credentials, and the contact details a link may carry (P-01),
+          // whatever their case (shared/pageUrlPrivacy.ts); no fragment.
+          stripSensitiveUrlParts(u);
           const s = u.toString();
           return s.slice(0, 1000);
         } catch { return null; }

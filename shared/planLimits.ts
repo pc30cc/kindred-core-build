@@ -43,6 +43,24 @@ export function bytesToMb(bytes: number): number {
   return bytes / BYTES_PER_MB;
 }
 
+/** The suffix of a Human + AI plan's slug (startup-ai, pro-ai, business-ai; owner, 2026-12-02). */
+export const AI_PLAN_SLUG_SUFFIX = '-ai';
+
+/**
+ * The slug a per-slug fallback table is read under: lower-cased, and a Human
+ * + AI plan's slug (`<base>-ai`) as its base plan's, so startup-ai, pro-ai
+ * and business-ai get exactly what startup, pro and business get when they
+ * do not set a key. Only the fallback lookup uses it; a plan's own values
+ * always win. '' for a missing slug.
+ */
+export function planFallbackSlug(slug: string | null | undefined): string {
+  const s = typeof slug === 'string' ? slug.trim().toLowerCase() : '';
+  if (s.length > AI_PLAN_SLUG_SUFFIX.length && s.endsWith(AI_PLAN_SLUG_SUFFIX)) {
+    return s.slice(0, -AI_PLAN_SLUG_SUFFIX.length);
+  }
+  return s;
+}
+
 /** The AI wallet's unit: monthly AI credit and every lot count in it. */
 export const AI_WALLET_UNIT = 'IRR';
 
@@ -61,4 +79,54 @@ export function planAiAllowance(plan: {
     ?? finite(plan?.limits?.ai_credits_per_month)
     ?? 0;
   return Math.max(value, 0);
+}
+
+/**
+ * What one AI conversation costs the AI wallet, in its unit (Rial), for the
+ * pricing pages' "about N conversations" next to a plan's monthly AI credit.
+ * Measured 2026-12-02 on WebYar's production data: about 700 Rial per AI
+ * reply over the last 60 days, about 7 AI replies per conversation (rounded
+ * up to 5000). An estimate only, never a limit: revisit it once real usage
+ * of the Human + AI plans is known.
+ */
+export const AI_CONVERSATION_COST_IRR = 5000;
+
+/** A plan's monthly AI credit as the public plan list sends it (`ai_credit`). */
+export interface PublicAiCredit {
+  /** The credit in the AI wallet's unit (Rial), as planAiAllowance reads it. */
+  irr: number;
+  /** The same in US dollars at the AI wallet's USD rate, 2 decimals; null without a rate (or when it rounds to $0). */
+  usd: number | null;
+  /** About how many AI conversations it pays for (a friendly round number, at least 10). */
+  conversations: number;
+}
+
+/**
+ * About how many conversations `irr` pays for (AI_CONVERSATION_COST_IRR
+ * each), rounded to a number a pricing page can show: below 100 to the
+ * nearest 10, below 1000 to the nearest 50, otherwise to the nearest 100;
+ * at least 10 for any credit. 0 for no credit (or an unreadable value).
+ */
+export function aiConversationsEstimate(irr: number): number {
+  if (!Number.isFinite(irr) || irr <= 0) return 0;
+  const raw = irr / AI_CONVERSATION_COST_IRR;
+  const step = raw < 100 ? 10 : raw < 1000 ? 50 : 100;
+  return Math.max(Math.round(raw / step) * step, 10);
+}
+
+/**
+ * A plan's monthly AI credit for the pricing pages: null when the plan has
+ * none, else the Rial amount, the dollars at `usdRate` (AI wallet units per
+ * one US dollar, billing_ai_wallet_rate('USD'); null when the rate is
+ * missing or unusable, or the amount would show as $0) and the estimated
+ * conversations.
+ */
+export function aiCreditOf(irr: number, usdRate: number | null | undefined): PublicAiCredit | null {
+  if (!Number.isFinite(irr) || irr <= 0) return null;
+  let usd: number | null = null;
+  if (typeof usdRate === 'number' && Number.isFinite(usdRate) && usdRate > 0) {
+    const rounded = Math.round((irr / usdRate) * 100) / 100;
+    usd = rounded > 0 ? rounded : null;
+  }
+  return { irr, usd, conversations: aiConversationsEstimate(irr) };
 }

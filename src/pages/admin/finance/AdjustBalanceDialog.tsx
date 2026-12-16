@@ -35,6 +35,7 @@ import { money } from '@/pages/app/billing/shared';
 import { newPurchaseKey } from '@/pages/app/billing/account/accountUi';
 import { TOPUP_LIMITS } from '../../../../shared/simpleBilling';
 import { adjustProblem, amountToMinor, sbLabel, type AdjustDirection } from './financeUi';
+import { currencyCodeLabel } from '@/lib/money';
 
 
 export interface AdjustBalanceDialogProps {
@@ -134,7 +135,7 @@ export default function AdjustBalanceDialog({ open, onOpenChange, account, direc
           } else if (code === 'CURRENCY_CHANGED') {
             setCommandKey(newPurchaseKey());
             setAmountText('');
-            backToForm(t('admin.simpleBilling.adjust.errors.CURRENCY_CHANGED', { currency: fresh?.currency ?? currency }));
+            backToForm(t('admin.simpleBilling.adjust.errors.CURRENCY_CHANGED', { currency: currencyCodeLabel(fresh?.currency ?? currency, locale) }));
           } else if (code === 'KEY_REUSED') {
             setCommandKey(newPurchaseKey());
             backToForm(sbLabel(t, 'adjust.errors.KEY_REUSED'));
@@ -159,7 +160,7 @@ export default function AdjustBalanceDialog({ open, onOpenChange, account, direc
         <DialogHeader>
           <DialogTitle>{step === 'form' ? sbLabel(t, 'adjust.title') : sbLabel(t, 'adjust.confirmTitle')}</DialogTitle>
           <DialogDescription>
-            {account.workspace.name} · {currency}
+            {account.workspace.name} · {currencyCodeLabel(currency, locale)}
           </DialogDescription>
         </DialogHeader>
 
@@ -287,7 +288,7 @@ export default function AdjustBalanceDialog({ open, onOpenChange, account, direc
               {t('admin.simpleBilling.adjust.confirmText', {
                 workspace: account.workspace.name,
                 amount: `${direction === 'debit' ? '−' : '+'}${fmt(minor ?? 0, seen?.currency)}`,
-                currency: seen?.currency ?? currency,
+                currency: currencyCodeLabel(seen?.currency ?? currency, locale),
                 after: fmt(confirmAfter, seen?.currency),
               })}
             </p>

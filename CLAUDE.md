@@ -21,13 +21,13 @@ Why each of those holds, with measurements: `docs/ANDROID_LOCAL_DEV.md`.
 
 ## Before building an Android release
 
-WebYar 1.9.1 (`versionCode` 31) is on the site since 2026-11-05 (Cafe Bazaar
-still has 1.8, `versionCode` 29, until the owner uploads 1.9.1; the owner
-uploads each new file there); RESPOK 1.0.6 (`versionCode` 7) is on the site
+WebYar 1.9.2 (`versionCode` 32) is on the site since 2026-11-26 (Cafe Bazaar
+still has 1.8, `versionCode` 29, until the owner uploads 1.9.2; the owner
+uploads each new file there); RESPOK 1.0.7 (`versionCode` 8) is on the site
 only. Read `docs/ANDROID_RELEASE.md` → "Before the next release" first: every
 WebYar build must keep `com.webyar.ai`, be signed with
 `~/dev/webyar-release.jks` and use a `versionCode` above the last one
-published (31).
+published (32).
 
 ## Widget templates (chat widget and call center widget)
 
@@ -57,11 +57,19 @@ lazy modules, and a renderer only draws `view.csat`.
 The call center widget (`public/call-widget`) wears the 2026-10 handoff
 designs: template `default` is WebYar's (skin `presentation-default.css`),
 `intl` is RESPOK's (`presentation-intl.css`, over the same renderer). A page
-load is the loader, the registry, the engine, the core
+load is the loader, the registry, the engine (built: `runtime-core.js` and
+the widget's one language, `runtime-i18n-<id>.js`; rules doc §5), the core
 (`presentation-default.js`, which draws the launcher), `runtime.css`, the skin
 and the fonts stylesheet; the panel (`presentation-default-panel.js` and
 `.css`) loads on the visitor's first intent (rules doc, "Call widget panel").
-Its budgets are `BUDGETS.call` in the same test. The
+Its budgets are `BUDGETS.call` in the same test. Since 2026-11-28 (owner)
+it runs only on the workspace's registered website (its verified
+`workspace_domains`) and the call center's own list (Install → Allowed
+domains), never by the chat widget's rule; the plan's
+`max_call_widget_domains` (registry default 1 = the registered website, -1 =
+unlimited) bounds them, checked only when a save adds a site
+(`server/services/callCenter/callWidgetDomains.ts`). Its on/off switch is in
+the call center's masthead, for the workspace owner only. The
 pixel gate is `e2e/callWidgetScreens.spec.ts` (Tier A, both brands, against
 the handoff's boards). Decisions, deviations and rollout:
 `docs/call-widget-handoff/IMPLEMENTATION_NOTES.md`. Members join a call room
@@ -172,14 +180,22 @@ adapter may special-case a provider. The setting
 (`app_runtime_config.default_email_provider`) wins over `RESEND_API_KEY`,
 `SENDGRID_API_KEY` and `SMTP_*`, which only fill blanks; its secrets are
 encrypted under `PLUGIN_SECRETS_MASTER_KEY` on save and never reach a browser.
-Since 2026-10-29 15:11 UTC both brands send through our own Postfix relay,
+WebYar sends through Resend again since 2026-12-16 08:31 UTC (owner: Gmail
+put the relay's new IP in Spam; domain `webyar.ai` verified there, DKIM
+`resend._domainkey`, envelope `send.webyar.ai`; bounces through Resend's
+webhook to `/api/email-events/resend`; the relay row it replaced and its way
+back: `/root/resend-switch-20261216/` on the host). RESPOK sends through our
+own Postfix relay, as both brands did from 2026-10-29 15:11 UTC,
 `mail-relay` on host.respok.app (`deploy/mail-relay/`: SASL per brand on
 `mail-relay:587` over the coolify network, DKIM selector `mx2026`, PTR
-`mail.respok.app`); receiving stays on iCloud. That hop gets STARTTLS with
-the relay's own certificate (self-signed for `mail-relay`, made on the host
-into `deploy/mail-relay/tls/`, never committed; the providers check it as
-`tls_ca`) and no AUTH before it; until its rollout (`deploy/mail-relay/README.md`,
-"TLS", step 0 first: `encryption` `none`, or every mail fails) it is plain.
+`mail.respok.app`); receiving stays on iCloud. Since 2026-11-26 that hop has
+STARTTLS with the relay's own certificate (self-signed for `mail-relay`, made
+on the host into `/opt/mail-relay/tls/`, never committed; a brand's smtp
+provider checks it as `tls_ca`, `encryption` `starttls`) and no AUTH before
+it, and the relay's bounce watcher runs beside it. A brand saved back to
+`encryption` `none` can no longer send; going back to the 2026-10-29 relay
+first clears what the new compose wrote into the carried-over `main.cf`
+(`deploy/mail-relay/README.md`, "TLS" and "Going back").
 Failed transactional mail is retried by the email outbox (289b); a
 suppressed address (289; hard bounces of the address and complaints, fed by
 `/api/email-events/{resend,sendgrid,relay}` and the relay's bounce watcher;
@@ -353,8 +369,9 @@ The same server also runs:
   answer 503 and 523 (seen 2026-10-22), so WebYar's WooCommerce connection
   to `p.webyar.ai` reads offline (`commerce_invalid_response`). That is the
   shop, not the sync; bringing them back is the owner's call.
-- `mail-relay` (Postfix) and its bounce watcher, both brands' outgoing mail:
-  a compose project outside Coolify (`deploy/mail-relay/README.md`).
+- `mail-relay` (Postfix) and its bounce watcher, RESPOK's outgoing mail
+  (WebYar's too until 2026-12-16, now Resend's): a compose project outside
+  Coolify (`deploy/mail-relay/README.md`).
 - The landing pages: app 1 `webyar.ai` (repo `pc30cc/webyarlanding`), app 27
   LimerLanding `limer.tr` (repo `pc30cc/lart`), app 28 RESPOK Landing.
 - The desktop downloads of both brands (since 2026-10-09): container
@@ -579,9 +596,16 @@ over unchanged. A full disk stops Postgres too.
     six seeded `offline_message_received` templates (both editions, all still
     as seeded) their plain subject and added `offline_messages_summary`; the
     rest writes no data. RESPOK by its migrator on push.
-    Then `290_platform_brand_assets.sql` (2026-10-30 19:23 UTC),
-    `291_email_templates_redesign.sql` (20:19) and
-    `292_billing_crypto_usd_accounts.sql` (2026-11-01 07:40), each by hand
+    Then `290_platform_brand_assets.sql` (2026-10-30 19:23 UTC, before the
+    merge of PR #375; RESPOK by its migrator at 20:19) and
+    `291_email_templates_redesign.sql`, which needs the backend that wraps
+    content rows, so it ran after that merge, once backends 25 and 32 were
+    live: WebYar's by the script at 20:19:42 UTC, RESPOK's by `psql -f` at
+    20:20:06 (its name had been entered in RESPOK's ledger at 19:23 so the
+    migrator skipped it, so that ledger row reads 19:23:29), each replacing
+    168 rows (0 added, none kept; dumps and logs in
+    `/root/webyar-migrate-291/` and `/root/respok-migrate-291/`). Then
+    `292_billing_crypto_usd_accounts.sql` (2026-11-01 07:40), by hand
     before its merge. Then `293_team_calls.sql` (colleague calls: the App
     Review plan and its seed get `team_calls`, and `team_call_place()`, which
     every colleague call is placed through), applied by hand before the
@@ -631,6 +655,57 @@ over unchanged. A full disk stops Postgres too.
     file applied is the merged one (sha256 `b9a54814…`). It only adds a
     function and writes no data. A schema dump, the dry run and the run's log:
     `/root/webyar-migrate-302/`. RESPOK by its migrator on push.
+    Then `303_conversation_list_summaries.sql` (the Inbox list's per-row
+    summaries, `conversation_list_summaries()`, read only past the 2000-message
+    window; PR #420), applied by hand before its merge, 2026-11-06 22:19:07
+    UTC, after dry runs inside `BEGIN … ROLLBACK` on both databases (results
+    equal to the window's for every conversation, 46/46 and 2/2; nothing left
+    after the rollback; a second run a no-op; EXECUTE for `service_role` only).
+    The file applied is the merged one (sha256 `4060bb0f…`). It adds a
+    function and the row type `_cls_turn_at` and writes no data. A schema
+    dump, the run's log and the checks: `/root/webyar-migrate-303/`. RESPOK by
+    its migrator on push.
+    Then `304_conversation_messages_thread_order_idx.sql` (the thread-order
+    index `(conversation_id, created_at DESC, id DESC)` that every thread
+    page reads; PR #421), applied by hand before its merge, 2026-11-09
+    14:34:53 UTC, its index built CONCURRENTLY first (14:34:45, valid),
+    after a dry run inside `BEGIN … ROLLBACK` on both databases (the index
+    valid, a second run a no-op, nothing left after the rollback). The file
+    applied is the merged one (sha256 `a5e641d1…`). It writes no data and
+    drops no index (none became redundant). A schema dump of
+    `conversation_messages`, the plans before and after, the dry run and the
+    run's logs: `/root/webyar-migrate-304/`. RESPOK by its migrator on push
+    (27 rows).
+    Then `305_billing_plans_pricing_group.sql` (a plan's pricing-page tab,
+    `pricing_group` human | human_ai, and its «پیشنهادی» badge,
+    `is_popular`; the Human / Human + AI pricing tabs), applied by hand
+    before its merge, 2026-11-30 16:44:54 UTC, after a dry run inside
+    `BEGIN … ROLLBACK` (both columns at their defaults on the 6 plans, a
+    second run a no-op, nothing left after the rollback). The file applied
+    is sha256 `abbf0d9a…`. It writes no data beyond the two columns'
+    defaults. A schema dump and a dump of `billing_plans` taken just before,
+    the dry run and the run's logs: `/root/webyar-migrate-305/`. RESPOK by
+    its migrator on push. The same day, by hand on both databases (owner,
+    2026-11-30; dumps and logs in `/root/plans-rename-20261130/`), the
+    public plans were renamed Free «رایگان», Startup «استارتاپ» (slug
+    `pro`) and Business «تجاری» (slug `enterprise`, sort_order 3), the plan
+    Pro «حرفه‌ای» (slug `professional`, sort_order 2) was added, Bale was
+    turned off in every RESPOK plan, and WebYar's `professional` got the
+    badge. Later that day (owner, 2026-11-30), by hand on both databases,
+    the slugs were renamed: `pro` → `startup` (Startup), `professional` →
+    `pro` (Pro), `enterprise` → `business` (Business); `free`, `trial` and
+    `app-review` unchanged. The public lineup is now free, startup, pro,
+    business; a self-host chain (seed 239) still has free, pro, enterprise.
+    The code's per-slug fallbacks name both sets. On the sites' pricing
+    pages a card is "Contact sales" only for a plan with no price, never by
+    its slug (owner).
+    Then `306_app_review_seed_plan_business.sql` (the App Review seed reads
+    the `business` plan, else `enterprise`; it only replaces that function
+    and writes no data), applied by hand before its merge, 2026-11-30
+    20:51:49 UTC, after a dry run inside `BEGIN … ROLLBACK` (a second run a
+    no-op, EXECUTE for `service_role` only). The file applied is sha256
+    `fedfe681…`. The function before it, a schema dump, the dry run and the
+    run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

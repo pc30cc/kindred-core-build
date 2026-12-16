@@ -131,6 +131,7 @@ const EN_LABELS: Record<string, string> = {
   recording_retention_days: 'Call Recording Retention',
   max_call_recordings: 'Max Call Recordings',
   max_call_recording_storage_mb: 'Recording Storage',
+  max_call_widget_domains: 'Max Call Widget Domains',
   included_ai_allowance_irr: 'AI Allowance / Month',
   seo_max_pages_per_crawl: 'SEO — Max pages per audit',
   seo_max_depth: 'SEO — Max crawl depth',
@@ -476,9 +477,13 @@ const FA: Record<string, CapabilityText> = {
     label: 'فضای ذخیره‌ی ضبط تماس',
     description: `سقف مجموع حجم فایل‌های ضبط تماس فضای کاری (مگابایت). پیش از شروع هر ضبط بررسی می‌شود و حذف یک ضبط ظرفیت را آزاد می‌کند. مقدار ${U} یعنی نامحدود.`,
   },
+  max_call_widget_domains: {
+    label: 'حداکثر دامنه‌ی ویجت تماس',
+    description: `تعداد سایت‌هایی که ویجت تماس روی آن‌ها کار می‌کند؛ سایتی که با آن ثبت‌نام شده یکی از آن‌هاست. ویجت تماس فقط روی سایت ثبت‌نام و فهرست خود مرکز تماس (مرکز تماس ← نصب ← دامنه‌های مجاز) کار می‌کند. افزودن دامنه بیش از این عدد پذیرفته نمی‌شود و فهرست ذخیره‌شده کم نمی‌شود. مقدار ${U} یعنی نامحدود.`,
+  },
   included_ai_allowance_irr: {
     label: 'سهمیه‌ی ماهانه‌ی هوش مصنوعی',
-    description: 'سهمیه‌ی ریالی هوش مصنوعی که در ابتدای هر دوره‌ی صورتحساب یک بار به فضای کاری داده می‌شود و در پایان همان دوره منقضی می‌شود؛ باقی‌مانده به دوره‌ی بعد منتقل نمی‌شود و به اعتبار خریداری‌شده تبدیل نمی‌شود. مصرف آن هزینه‌ای است که از استفاده‌ی واقعی از سرویس‌دهنده‌ها محاسبه می‌شود. محدودیت فقط در حالت «اعمال» صورتحساب هوش مصنوعی اجرا می‌شود؛ در حالت «فقط اندازه‌گیری» مصرف ثبت می‌شود اما مانع نمی‌شود. مقدار ۰ یعنی بدون سهمیه.',
+    description: 'سهمیه‌ی پولی هوش مصنوعی که در ابتدای هر دوره‌ی صورتحساب یک بار به فضای کاری داده می‌شود و در پایان همان دوره منقضی می‌شود؛ باقی‌مانده به دوره‌ی بعد منتقل نمی‌شود و به اعتبار خریداری‌شده تبدیل نمی‌شود. مصرف آن هزینه‌ای است که از استفاده‌ی واقعی از سرویس‌دهنده‌ها محاسبه می‌شود. محدودیت فقط در حالت «اعمال» صورتحساب هوش مصنوعی اجرا می‌شود؛ در حالت «فقط اندازه‌گیری» مصرف ثبت می‌شود اما مانع نمی‌شود. مقدار ۰ یعنی بدون سهمیه.',
   },
   seo_max_pages_per_crawl: {
     label: 'سئو — حداکثر صفحه در هر ممیزی',
@@ -929,9 +934,13 @@ const TR: Record<string, CapabilityText> = {
     label: 'Kayıt Depolama',
     description: 'Çalışma alanının çağrı kayıtlarının toplam boyut sınırı (MiB). Her kayıt başlamadan önce uygulanır; bir kaydı silmek kapasiteyi boşaltır. -1 = sınırsız.',
   },
+  max_call_widget_domains: {
+    label: 'Maks. Arama Widget Alan Adı',
+    description: 'Arama widget\'ının çalıştığı site sayısı; kayıtta verilen web sitesi de buna dahildir. Arama widget\'ı yalnızca kayıtlı web sitesinde ve çağrı merkezinin kendi listesinde (Çağrı Merkezi → Kurulum → İzinli alan adları) çalışır. Bu sayıyı aşan bir alan adı eklenemez; kayıtlı liste kısaltılmaz. -1 = sınırsız.',
+  },
   included_ai_allowance_irr: {
     label: 'Aylık Yapay Zekâ Payı',
-    description: 'Her fatura döneminin başında çalışma alanına bir kez verilen ve dönem sonunda sona eren parasal (IRR) yapay zekâ payı; kullanılmayan kısım devretmez ve satın alınmış krediye dönüşmez. Tüketim, sağlayıcıların gerçek kullanımından hesaplanan müşteri ücretidir. Sınır yalnızca yapay zekâ faturalandırması "uygulama" modundayken işler; "yalnızca ölçüm" modunda kullanım ölçülür ama engellenmez. 0 = pay yok.',
+    description: 'Her fatura döneminin başında çalışma alanına bir kez verilen ve dönem sonunda sona eren parasal yapay zekâ payı; kullanılmayan kısım devretmez ve satın alınmış krediye dönüşmez. Tüketim, sağlayıcıların gerçek kullanımından hesaplanan müşteri ücretidir. Sınır yalnızca yapay zekâ faturalandırması "uygulama" modundayken işler; "yalnızca ölçüm" modunda kullanım ölçülür ama engellenmez. 0 = pay yok.',
   },
   seo_max_pages_per_crawl: {
     label: 'SEO — Denetim Başına Maks. Sayfa',

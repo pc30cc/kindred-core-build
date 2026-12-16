@@ -20,6 +20,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '@/lib/apiBase';
 import { formatToman, tomanLabel } from '@/lib/money';
+import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
 import { useEdition } from '@/hooks/useEdition';
 import { useTranslation } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
@@ -63,10 +64,13 @@ export default function AiBillingPage() {
 
   /** Plain counts (runs, tokens). */
   const nf = (n: unknown) => new Intl.NumberFormat(locale).format(Math.round(Number(n) || 0));
-  /** Money — stored IRR, displayed Toman (Iranian edition); a plain number elsewhere. */
+  /**
+   * Money — stored IRR, displayed Toman (Iranian edition) with one decimal, so
+   * an AI charge of a few Rial does not read as 0 Toman; a plain number elsewhere.
+   */
   const money = (irr: unknown) =>
     edition.isIran
-      ? formatToman(Number(irr ?? 0), locale)
+      ? formatToman(Number(irr ?? 0), locale, { maximumFractionDigits: 1 })
       : new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(Number(irr ?? 0) || 0);
   const usd = (n: unknown, digits = 4) => `$${(Number(n) || 0).toFixed(digits)}`;
   const when = (v?: string | null) => (v ? formatDateTime(v) : '—');
@@ -168,9 +172,13 @@ export default function AiBillingPage() {
     }
   };
 
-  const publishFx = async (value?: string) => {
-    const rate = String(value ?? fxRate).trim();
-    if (!rate) return;
+  /** The manual field is typed in Toman per dollar; the rate is stored in Rial. */
+  const fxRateRial = fxRate.trim() ? rialFromTomanText(fxRate) : null;
+  /** Publishes a USD→IRR rate: `rialRate` (a fetched quote) as is, else the manual Toman field × 10. */
+  const publishFx = async (rialRate?: number) => {
+    const value = rialRate ?? fxRateRial;
+    if (value == null || !(value > 0)) return;
+    const rate = String(value);
     try {
       await api('/admin/pricing/exchange-rates', { method: 'POST', body: JSON.stringify({ from: 'USD', to: 'IRR', rate }) });
       toast.success(t('aiBilling.published'));
@@ -381,7 +389,7 @@ export default function AiBillingPage() {
                             </div>
                             {q.ok ? (
                               <div className="text-xs tabular-nums text-muted-foreground">
-                                {nf(q.rateToman)} {tomanLabel(locale)} · {when(q.fetchedAt)}
+                                {money(q.rateIrr)} · {when(q.fetchedAt)}
                               </div>
                             ) : (
                               <div className="text-xs text-destructive">{t('aiBilling.fxSourceFailed')}</div>
@@ -389,10 +397,10 @@ export default function AiBillingPage() {
                           </div>
                           {q.ok && (
                             <div className="flex gap-2">
-                              <Button size="sm" variant="ghost" onClick={() => setFxRate(String(q.rateIrr))}>
+                              <Button size="sm" variant="ghost" onClick={() => setFxRate(tomanTextFromRial(q.rateIrr))}>
                                 {t('aiBilling.fxUseValue')}
                               </Button>
-                              <Button size="sm" onClick={() => void publishFx(String(q.rateIrr))}>
+                              <Button size="sm" onClick={() => void publishFx(Number(q.rateIrr))}>
                                 {t('aiBilling.publish')}
                               </Button>
                             </div>
@@ -404,19 +412,22 @@ export default function AiBillingPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-sm">{t('aiBilling.fxManual')}</Label>
+                  <Label htmlFor="ai-billing-fx-manual" className="text-sm">{t('aiBilling.fxManual', { unit: tomanLabel(locale) })}</Label>
                   <div className="flex gap-2">
                     <Input
-                      inputMode="numeric"
+                      id="ai-billing-fx-manual"
+                      inputMode="decimal"
+                      dir="ltr"
                       value={fxRate}
+                      aria-invalid={(!!fxRate.trim() && !(fxRateRial != null && fxRateRial > 0)) || undefined}
                       onChange={(e) => setFxRate(e.target.value)}
                       placeholder={t('aiBilling.fxPlaceholder')}
                     />
-                    <Button onClick={() => void publishFx()} disabled={!fxRate}>{t('aiBilling.publish')}</Button>
+                    <Button onClick={() => void publishFx()} disabled={!(fxRateRial != null && fxRateRial > 0)}>{t('aiBilling.publish')}</Button>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {t('aiBilling.fxManualHint')}
-                    {fxRate && ` — ${money(fxRate)}`}
+                  <p className="text-xs text-muted-foreground" data-testid="ai-billing-fx-manual-hint">
+                    {t('aiBilling.fxManualHint', { unit: tomanLabel(locale) })}
+                    {fxRateRial != null && fxRateRial > 0 && ` — ${money(fxRateRial)} / $1`}
                   </p>
                 </div>
               </CardContent>

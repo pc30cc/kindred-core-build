@@ -1,3 +1,5 @@
+import { stripSensitiveUrlParts } from '../pageUrlPrivacy.js';
+
 /**
  * The page a call-widget visitor was on (`page_url` of a call or a callback),
  * as an address the Call Center may link to.
@@ -10,12 +12,13 @@
  * (server/routes/callWidget.ts). The panel checks a call's page again against
  * the call's stored `origin`, for rows written before that check.
  *
- * The Origin binds the page only as far as the workspace's allow-list does:
- * with an empty list (the default) or a plan without one, any site may run
- * the widget (server/services/widget/public.ts, getWorkspaceOriginRules), and
- * a request can name any site as its Origin. So the panel never lets the
- * visitor's `page_title` stand for the link: the link reads the page's real
- * host (pageLinkLabel), and the title is shown beside it as plain text.
+ * The Origin binds the page only as far as the workspace's sites do: the
+ * call widget runs on the registered website and the call center's own list
+ * (server/services/callCenter/callWidgetDomains.ts, since 2026-11-28), and a
+ * request that is not a browser can still name one of them as its Origin. So
+ * the panel never lets the visitor's `page_title` stand for the link: the
+ * link reads the page's real host (pageLinkLabel), and the title is shown
+ * beside it as plain text.
  */
 
 /**
@@ -36,12 +39,16 @@ export function httpPageUrl(raw: unknown): URL | null {
   }
 }
 
-/** `raw` as an http(s) URL on the site `origin` (same scheme and host), or null. */
+/**
+ * `raw` as an http(s) URL on the site `origin` (same scheme and host), or
+ * null. What is stored: no fragment and no credential or contact detail in
+ * its query (shared/pageUrlPrivacy.ts), as a chat's page context keeps it.
+ */
 export function visitorPageUrl(raw: unknown, origin: unknown): URL | null {
   const url = httpPageUrl(raw);
   const site = httpPageUrl(origin);
   if (!url || !site) return null;
-  return url.protocol === site.protocol && url.host === site.host ? url : null;
+  return url.protocol === site.protocol && url.host === site.host ? stripSensitiveUrlParts(url) : null;
 }
 
 /** What a page link reads: where it really goes (its host), never the visitor's title. */

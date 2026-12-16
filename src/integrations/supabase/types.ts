@@ -5051,11 +5051,13 @@ export type Database = {
           is_active: boolean | null
           is_free: boolean | null
           is_hidden: boolean
+          is_popular: boolean
           limits: Json
           localized: Json
           locked_data_retention_days: number | null
           name: string
           prices: Json
+          pricing_group: string
           provider_price_ids: Json
           slug: string
           sort_order: number | null
@@ -5072,11 +5074,13 @@ export type Database = {
           is_active?: boolean | null
           is_free?: boolean | null
           is_hidden?: boolean
+          is_popular?: boolean
           limits?: Json
           localized?: Json
           locked_data_retention_days?: number | null
           name: string
           prices?: Json
+          pricing_group?: string
           provider_price_ids?: Json
           slug: string
           sort_order?: number | null
@@ -5093,11 +5097,13 @@ export type Database = {
           is_active?: boolean | null
           is_free?: boolean | null
           is_hidden?: boolean
+          is_popular?: boolean
           limits?: Json
           localized?: Json
           locked_data_retention_days?: number | null
           name?: string
           prices?: Json
+          pricing_group?: string
           provider_price_ids?: Json
           slug?: string
           sort_order?: number | null

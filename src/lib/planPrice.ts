@@ -77,6 +77,42 @@ export function parsePlanPriceInput(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * A stored Rial amount as the Toman text a field starts with: no grouping and
+ * no rounding to whole Toman, so an amount that is not a multiple of 10 Rial
+ * (15 Rial → "1.5") comes back unchanged from rialFromTomanText. At most two
+ * decimals of Toman (a tenth of a Rial), the most rialFromTomanText reads: a
+ * finer fraction of a Rial (an FX quote such as 42094.776) is rounded to a
+ * tenth of a Rial, never written as a third decimal that would read as a
+ * thousands separator.
+ */
+export function tomanTextFromRial(irr: number | string | null | undefined): string {
+  const n = Number(irr ?? 0);
+  if (!Number.isFinite(n)) return '';
+  // Tenths of a Rial are hundredths of a Toman: integer steps, so no binary noise.
+  return String(Math.round(n * 10) / (RIAL_PER_TOMAN * 10));
+}
+
+/**
+ * What an admin typed in a Toman field (as parsePlanPriceInput reads it: up to
+ * two decimals, Persian digits, separators) as Rial, exact to a tenth of a
+ * Rial. `wholeRial` rounds to whole Rial for fields stored as integers. null
+ * when the text is not an amount, and when it has a single `.` or `٫` with
+ * three or more digits after it ("4211.255"): parsePlanPriceInput would read
+ * that as a thousands separator (×1000), but in a Toman field it is far more
+ * likely a decimal point, so it is refused rather than guessed. Several dots
+ * ("1.500.000") stay thousands separators.
+ */
+export function rialFromTomanText(text: string, opts: { wholeRial?: boolean } = {}): number | null {
+  const ascii = toAsciiDigits(String(text ?? '')).replace(/[\s\u00a0\u202f_'\u066c]/g, '').replace(/\u066b/g, '.');
+  if ((ascii.match(/\./g) ?? []).length === 1 && /\.\d{3,}$/.test(ascii)) return null;
+  const toman = parsePlanPriceInput(text);
+  if (toman === null) return null;
+  // Toman in hundredths, then ÷10: integer steps, so no binary noise (4211.25 → 42112.5).
+  const rial = Math.round(toman * 100) / RIAL_PER_TOMAN;
+  return opts.wholeRial ? Math.round(rial) : rial;
+}
+
 /** The text a price field starts with for a stored amount (no grouping, so it stays editable). */
 export function planPriceInputValue(stored: number | string | null | undefined, currency: string): string {
   const value = planPriceToDisplay(stored, currency);

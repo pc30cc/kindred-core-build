@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   accountBillingApi,
@@ -45,7 +46,19 @@ import { AI_WALLET_UNIT } from '../../../../../shared/planLimits';
 import PlanFeatures from './PlanFeatures';
 import LockReport, { LockedExportButton } from './LockReport';
 import type { PayOnlineRequest } from './PayOnlineDialog';
-import { accountErrorText, billingMoment, cardFailureKind, cardLabel, isFuture, planLabel } from './accountUi';
+import {
+  PLAN_GROUPS,
+  accountErrorText,
+  billingMoment,
+  cardFailureKind,
+  cardLabel,
+  defaultPlanGroup,
+  isFuture,
+  planGroupOf,
+  planGroupsShown,
+  planLabel,
+  type PlanGroup,
+} from './accountUi';
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
@@ -97,6 +110,8 @@ export default function PlanPickerDialog({
   const paid = view.paid_period;
   const [interval, setBillingInterval] = useState<BillingInterval>(preselect?.interval ?? paid?.billing_interval ?? 'monthly');
   const [plans, setPlans] = useState<PlanOption[] | null>(null);
+  // The tab shown while the plans come in two (Human support, Human + AI; 305).
+  const [group, setGroup] = useState<PlanGroup>('human');
   const [selected, setSelected] = useState<string | null>(null);
   const [quote, setQuote] = useState<PlanQuote | null>(null);
   // Bumped to ask for a fresh quote of the same plan (after a failed action,
@@ -116,10 +131,18 @@ export default function PlanPickerDialog({
   // identity: a new `t` must never restart them.
   const tRef = useRef(t);
   tRef.current = t;
-  const atOpen = useRef<{ interval: BillingInterval; planId: string | null }>({ interval: 'monthly', planId: null });
+  const atOpen = useRef<{ interval: BillingInterval; planId: string | null; currentPlanId: string | null; onFree: boolean }>({
+    interval: 'monthly',
+    planId: null,
+    currentPlanId: null,
+    onFree: false,
+  });
   atOpen.current = {
     interval: preselect?.interval ?? paid?.billing_interval ?? 'monthly',
     planId: preselect?.planId ?? null,
+    // The paid plan, else the plan the workspace is on now (a trial's plan, an assigned one).
+    currentPlanId: paid?.plan_id ?? view.plan.plan_id ?? null,
+    onFree: !paid && view.plan.status !== 'trialing',
   };
 
   useEffect(() => {
@@ -137,7 +160,15 @@ export default function PlanPickerDialog({
     setBillingInterval(atOpen.current.interval);
     accountBillingApi
       .plans(workspaceId)
-      .then((r) => alive && setPlans(r.plans))
+      .then((r) => {
+        if (!alive) return;
+        setPlans(r.plans);
+        // Opens on the tab of the plan it was opened on, else of the
+        // workspace's plan, else Human support.
+        const { planId, currentPlanId, onFree } = atOpen.current;
+        const freeId = onFree ? r.plans.find((p) => p.is_free)?.id ?? null : null;
+        setGroup(defaultPlanGroup(r.plans, [planId, currentPlanId, freeId]));
+      })
       .catch((e) => alive && setLoadError(accountErrorText(e, tRef.current)));
     return () => {
       alive = false;
@@ -329,6 +360,70 @@ export default function PlanPickerDialog({
 
   const amount = (minor: number) => money(minor, locale, view.currency);
 
+  // Two tabs only while both have a plan sold here; else one list, as before.
+  const showGroups = Boolean(plans && planGroupsShown(plans));
+
+  const planCard = (p: PlanOption) => {
+    const price = priceOf(p);
+    const current = p.id === currentPlanId || (!paid && !trialing && p.is_free);
+    const scheduled = view.scheduled_plan?.id === p.id;
+    const sold = p.is_free || price !== null;
+    const name = p.is_free ? t('billing.account.plan.free') : planLabel(p.name, p.localized, locale);
+    return (
+      // The card is not a control itself (it holds the features'
+      // own toggle): its "select" button is, and a click anywhere on
+      // the card does the same for a pointer.
+      <div
+        key={p.id}
+        data-testid={`plan-option-${p.slug}`}
+        onClick={() => sold && choose(p.id)}
+        className={`flex flex-col gap-2 rounded-lg border p-4 text-start transition-colors ${sold ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'} ${selected === p.id ? 'border-primary ring-1 ring-primary' : 'hover:border-primary/50'}`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">{name}</span>
+          {p.is_popular === true && (
+            <Badge data-testid={`plan-popular-${p.slug}`}>{t('billing.account.picker.popular')}</Badge>
+          )}
+          {current && <Badge variant="secondary">{t('billing.account.picker.current')}</Badge>}
+          {scheduled && <Badge variant="outline">{t('billing.account.picker.scheduled')}</Badge>}
+        </div>
+        <div className="text-lg font-bold tabular-nums">
+          {p.is_free ? t('billing.account.plan.free') : price === null ? '—' : amount(price)}
+          {!p.is_free && price !== null && (
+            <span className="ms-1 text-xs font-normal text-muted-foreground">
+              {t(interval === 'yearly' ? 'billing.account.picker.perYear' : 'billing.account.picker.perMonth')}
+            </span>
+          )}
+        </div>
+        <PlanFeatures
+          limits={p.limits}
+          entitlements={p.entitlements}
+          // What the plan grants each month, as the AI credit card shows the wallet.
+          aiCredit={(p.ai_credit_monthly ?? 0) > 0
+            ? typeof p.ai_credit_monthly_minor === 'number'
+              ? amount(p.ai_credit_monthly_minor)
+              : money(p.ai_credit_monthly ?? 0, locale, AI_WALLET_UNIT)
+            : null}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant={selected === p.id ? 'default' : 'outline'}
+          className="mt-auto"
+          disabled={!sold}
+          aria-pressed={selected === p.id}
+          aria-label={t('billing.account.picker.select', { plan: name })}
+          onClick={(e) => {
+            e.stopPropagation();
+            choose(p.id);
+          }}
+        >
+          {t(selected === p.id ? 'billing.account.picker.selected' : 'billing.account.picker.selectShort')}
+        </Button>
+      </div>
+    );
+  };
+
   return (
     <Dialog
       open={open}
@@ -366,65 +461,26 @@ export default function PlanPickerDialog({
         {!plans ? (
           loadError ? null : <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden /></div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {plans.map((p) => {
-              const price = priceOf(p);
-              const current = p.id === currentPlanId || (!paid && !trialing && p.is_free);
-              const scheduled = view.scheduled_plan?.id === p.id;
-              const sold = p.is_free || price !== null;
-              const name = p.is_free ? t('billing.account.plan.free') : planLabel(p.name, p.localized, locale);
-              return (
-                // The card is not a control itself (it holds the features'
-                // own toggle): its "select" button is, and a click anywhere on
-                // the card does the same for a pointer.
-                <div
-                  key={p.id}
-                  data-testid={`plan-option-${p.slug}`}
-                  onClick={() => sold && choose(p.id)}
-                  className={`flex flex-col gap-2 rounded-lg border p-4 text-start transition-colors ${sold ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'} ${selected === p.id ? 'border-primary ring-1 ring-primary' : 'hover:border-primary/50'}`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">{name}</span>
-                    {current && <Badge variant="secondary">{t('billing.account.picker.current')}</Badge>}
-                    {scheduled && <Badge variant="outline">{t('billing.account.picker.scheduled')}</Badge>}
+          showGroups ? (
+            <Tabs value={group} onValueChange={(v) => setGroup(v === 'human_ai' ? 'human_ai' : 'human')} dir={dir}>
+              <TabsList aria-label={t('billing.account.picker.groups.label')} className="h-auto max-w-full flex-wrap">
+                {PLAN_GROUPS.map((g) => (
+                  <TabsTrigger key={g} value={g} data-testid={`plan-group-tab-${g}`}>
+                    {t(`billing.account.picker.groups.${g}` as TranslationKey)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              {PLAN_GROUPS.map((g) => (
+                <TabsContent key={g} value={g} className="mt-3">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {plans.filter((p) => planGroupOf(p) === g).map(planCard)}
                   </div>
-                  <div className="text-lg font-bold tabular-nums">
-                    {p.is_free ? t('billing.account.plan.free') : price === null ? '—' : amount(price)}
-                    {!p.is_free && price !== null && (
-                      <span className="ms-1 text-xs font-normal text-muted-foreground">
-                        {t(interval === 'yearly' ? 'billing.account.picker.perYear' : 'billing.account.picker.perMonth')}
-                      </span>
-                    )}
-                  </div>
-                  <PlanFeatures
-                    limits={p.limits}
-                    entitlements={p.entitlements}
-                    // What the plan grants each month, as the AI credit card shows the wallet.
-                    aiCredit={(p.ai_credit_monthly ?? 0) > 0
-                      ? typeof p.ai_credit_monthly_minor === 'number'
-                        ? amount(p.ai_credit_monthly_minor)
-                        : money(p.ai_credit_monthly ?? 0, locale, AI_WALLET_UNIT)
-                      : null}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={selected === p.id ? 'default' : 'outline'}
-                    className="mt-auto"
-                    disabled={!sold}
-                    aria-pressed={selected === p.id}
-                    aria-label={t('billing.account.picker.select', { plan: name })}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      choose(p.id);
-                    }}
-                  >
-                    {t(selected === p.id ? 'billing.account.picker.selected' : 'billing.account.picker.selectShort')}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
+                </TabsContent>
+              ))}
+            </Tabs>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{plans.map(planCard)}</div>
+          )
         )}
 
         {selected && (

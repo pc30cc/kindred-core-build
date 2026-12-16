@@ -17,15 +17,35 @@ import { isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings
 import { getOrCreateSettings } from '../settings.js';
 import { isKbArticleLocked, resolveKbLock } from '../../knowledge-base/locks.js';
 import { readRows, readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
+import { planFallbackSlug } from '../../../../shared/planLimits.js';
 
+/**
+ * Embedding budget per plan slug, for a plan that does not set
+ * `ai_knowledge_chunks_embedded`. The public plans' slugs were renamed on
+ * 2026-11-30 (owner): 'pro' (Startup) → 'startup', 'professional' (Pro) →
+ * 'pro', 'enterprise' (Business) → 'business'. 'startup' and 'business' keep
+ * what those plans had before the rename; 'pro' keeps its number, so Pro is
+ * never below Startup and a self-host chain (seed 239: free, pro, enterprise,
+ * where 'pro' is the Startup tier) is unchanged.
+ */
 const PLAN_BUDGETS: Record<string, number> = {
   free: 50,
   starter: 200,
+  startup: 500,
   pro: 500,
-  business: 2000,
+  business: 10000,
   enterprise: 10000,
 };
 const DEFAULT_BUDGET = 200;
+
+/**
+ * The embedding budget for a plan slug whose plan does not set the key. A
+ * Human + AI plan (startup-ai, pro-ai, business-ai) reads its base plan's row
+ * (planFallbackSlug).
+ */
+export function planEmbeddingBudgetFallback(slug: string): number {
+  return PLAN_BUDGETS[planFallbackSlug(slug)] ?? DEFAULT_BUDGET;
+}
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -42,9 +62,7 @@ async function resolveEmbeddingBudget(config: ServerConfig, workspaceId: string)
     const info = await getWorkspacePlanInfo(config.supabaseUrl, config.supabaseServiceRoleKey, workspaceId);
     const limit = info.limits.ai_knowledge_chunks_embedded;
     if (typeof limit === 'number' && limit > 0) return limit;
-    const slug = info.plan.slug.toLowerCase();
-    if (PLAN_BUDGETS[slug]) return PLAN_BUDGETS[slug];
-    return DEFAULT_BUDGET;
+    return planEmbeddingBudgetFallback(info.plan.slug);
   } catch (error) {
     console.error('[KnowledgeSync] plan budget resolution failed', error);
     return DEFAULT_BUDGET;

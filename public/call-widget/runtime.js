@@ -26,12 +26,24 @@
   };
 
   var SUPPORTED_LOCALES = ['en', 'fa', 'tr'];
+  /** The visitor's pick of language (localStorage); l.js reads it too, to start that language early. */
+  var LOCALE_KEY = 'ccw_locale';
   var LOCALE_META = {
     en: { label: 'English', short: 'EN', dir: 'ltr' },
     fa: { label: 'فارسی', short: 'فا', dir: 'rtl' },
     tr: { label: 'Türkçe', short: 'TR', dir: 'ltr' },
   };
-  var I18N = {
+  // Every language's strings, each a block opened by a `// @locale <id>`
+  // line, the last closed by `// @locale-end`. The build
+  // (scripts/call-widget-hash.js, scripts/build/runtimeLocales.mjs) also
+  // ships runtime-core.js, this file without the blocks, and each block as
+  // runtime-i18n-<id>.js, which adds its language to window.__ccw_i18n: a
+  // built l.js runs the core with the visitor's language only (missingLocale,
+  // and loadLocale when the visitor switches). This file (the operator
+  // preview, the unhashed fallback, the raw l.js) keeps them all.
+  var I18N = window.__ccw_i18n || (window.__ccw_i18n = {});
+  var BUILT_IN_I18N = {
+    // @locale en
     en: {
       talk_now: 'Talk now', callback: 'Callback', live_support: 'Live support', leave_details: 'Leave details', support: 'Support', required: 'Required',
       operators_available: 'Operators available', callback_desk: 'Callback desk', loading: 'Loading…', offline: 'Offline',
@@ -39,13 +51,13 @@
       live_now: 'Live now', channels: 'Voice · Video · Callback', talk_to_team: 'Talk to our team', online_copy: 'Start a secure voice or video call with the next available operator.',
       voice_call: 'Voice call', video_call: 'Video call', request_callback_instead: 'Request a callback',
       you_are_next: 'You are next', holding_place: 'Holding your place', queue_copy_many: 'Your request is in the live call queue. Keep this window open while we connect the operator.', queue_copy_next: 'We are ringing the next available operator now.',
-      ringing_enabled: 'Ringing enabled', ringing_operator: 'Ringing an operator', waiting_time: 'Waiting time', enable_ringing_sound: 'Enable ringing sound', mute_sound: 'Mute sound', unmute_sound: 'Unmute sound', you_next_line: 'You are next in line', you_queue_number: 'You are #{n} in the queue',
-      queue_position: 'Queue position', eta: 'ETA', eta_under_min: 'Estimated wait: under 1 minute', eta_minutes: 'Estimated wait: ~{n} minutes', tired_waiting: 'Tired of waiting? We can call you back instead.', cancel_call: 'Cancel call',
+      ringing_operator: 'Ringing an operator', waiting_time: 'Waiting time', mute_sound: 'Mute sound', unmute_sound: 'Unmute sound', 
+      queue_position: 'Queue position', eta: 'ETA', tired_waiting: 'Tired of waiting? We can call you back instead.', cancel_call: 'Cancel call',
       call_accepted_connecting: 'Call accepted, connecting…', connected: 'Connected', operator_joining: 'Operator joining…', operator_connected: 'Operator connected', operator_left: 'Operator left the call.', reconnecting_media: 'Reconnecting media…', media_disconnected: 'Media disconnected.', connecting_av: 'Connecting audio/video…',
-      fallback: 'Call accepted. Please continue on the operator side.', accepted_no_sdk: 'Call accepted. Audio/video client unavailable on this page.', media_not_configured: 'Call accepted, media connection is not configured yet.', provider_not_configured: 'Call accepted, but the media server URL is not configured. Please request a callback.', provider_not_supported: 'Call accepted, but this provider has no in-browser client.', media_client_missing: 'Media client is not loaded. Call room is ready but the browser client is missing.', media_client_invalid: 'Media client loaded but is incompatible with this widget.', loading_media_client: 'Loading media client…', mic_denied: 'Microphone permission denied. Please allow access and try again.', camera_denied: 'Camera permission denied. Audio call continues without video.', room_failed: 'Failed to connect to the call room: {error}', token_expired: 'Your session expired. Please end and start a new call.',
+      fallback: 'Call accepted. Please continue on the operator side.', media_not_configured: 'Call accepted, media connection is not configured yet.', provider_not_configured: 'Call accepted, but the media server URL is not configured. Please request a callback.', provider_not_supported: 'Call accepted, but this provider has no in-browser client.', media_client_missing: 'Media client is not loaded. Call room is ready but the browser client is missing.', media_client_invalid: 'Media client loaded but is incompatible with this widget.', loading_media_client: 'Loading media client…', mic_denied: 'Microphone permission denied. Please allow access and try again.', camera_denied: 'Camera permission denied. Audio call continues without video.', room_failed: 'Failed to connect to the call room: {error}', token_expired: 'Your session expired. Please end and start a new call.',
       in_call: 'In call', connected_waiting: 'Connected, waiting', connecting: 'Connecting', recording_progress: 'Recording in progress', recording_may_start: 'Recording may start after the operator begins the call.', mute: 'Mute', unmute: 'Unmute', camera_off: 'Camera off', camera_on: 'Camera on', end: 'End',
-      callback_scheduled: 'Callback scheduled', reach_out: 'Our team will reach out {when}.', asap: 'as soon as possible', video_callback: 'Video callback', phone_callback: 'Phone callback', reference: 'Reference', type: 'Type', done: 'Done', call_ended: 'Call ended.', error_prefix: 'Error: {error}', unknown: 'unknown', back: 'Back',
-      request_callback_title: 'Request a callback', callback_intro: 'Tell us how to reach you and our team calls back fast.', callback_type: 'Callback type', phone: 'Phone', video: 'Video', department: 'Department', choose_department: 'Choose a department', known_contact: 'Known contact', contact_saved: 'Contact details already saved', subject: 'Subject', full_name: 'Full name', email: 'Email', email_required: 'Email *', phone_field: 'Phone', phone_required: 'Phone *', contact_required_note: 'Email or phone is required so we can reach you.', message_min: 'Message (min {n} chars)', message_optional: 'Message (optional)', message_placeholder: 'Briefly describe what you need help with…', when_call: 'When should we call?', schedule: 'Schedule', priority: 'Priority', normal: 'Normal', urgent: 'Urgent', consent_required: 'I consent to this call being recorded for quality and security.', call_may_record: 'This call may be recorded for quality and security.', start_call: 'Start call', send_request: 'Send request',
+      callback_scheduled: 'Callback scheduled', reach_out: 'Our team will reach out {when}.', asap: 'as soon as possible', video_callback: 'Video callback', phone_callback: 'Phone callback', reference: 'Reference', type: 'Type', done: 'Done', call_ended: 'Call ended.', unknown: 'unknown', back: 'Back',
+      request_callback_title: 'Request a callback', callback_intro: 'Tell us how to reach you and our team calls back fast.', callback_type: 'Callback type', phone: 'Phone', video: 'Video', department: 'Department', known_contact: 'Known contact', contact_saved: 'Contact details already saved', subject: 'Subject', full_name: 'Full name', email: 'Email', phone_field: 'Phone', contact_required_note: 'Email or phone is required so we can reach you.', message_min: 'Message (min {n} chars)', message_optional: 'Message (optional)', message_placeholder: 'Briefly describe what you need help with…', when_call: 'When should we call?', schedule: 'Schedule', priority: 'Priority', normal: 'Normal', urgent: 'Urgent', consent_required: 'I consent to this call being recorded for quality and security.', call_may_record: 'This call may be recorded for quality and security.', start_call: 'Start call', send_request: 'Send request',
       err_recording_required: 'Recording consent is required to continue.', err_recording_accept: 'Please accept the recording consent to start the call.', err_department: 'This department is not available for this call type. Please choose another department.', err_failed_start: 'Failed to start call.', err_wait_seconds: 'Please wait {n}s before sending another request.', err_contact_required: 'Please provide your email or phone so we can reach you.', err_message_short: 'Please describe your request in at least {n} characters.', err_future_time: 'Please pick a valid future time.', err_too_fast: 'That was too fast. Please take a moment to fill in the form.', err_cooldown: 'You already requested a callback. Please wait {n}s before sending another.', err_rate_limited: 'Too many callback requests from your network. Please try again later.', err_callback_unavailable: 'Callback requests are currently unavailable.', err_failed: 'Failed.', err_try_again: 'Please try again.', err_media_unreachable: 'Could not reach the call media server. Please try again or contact support.', err_media_rtc_v1: 'The call media server does not support this client. Please ask the site owner to update it.',
       queue_wait_announce: 'You are in the waiting queue. Please wait, we will connect you shortly.',
       tap_to_hear: 'Tap to enable sound',
@@ -68,6 +80,7 @@
       summary_phone: 'Phone', summary_video: 'Video', no_operator_now: 'No operator available right now', copied: 'Copied',
       powered_by: 'Powered by {brand}'
     },
+    // @locale fa
     fa: {
       talk_now: 'همین حالا تماس بگیرید', callback: 'درخواست تماس', live_support: 'پشتیبانی آنلاین', leave_details: 'ثبت اطلاعات', support: 'پشتیبانی', required: 'الزامی',
       operators_available: 'اپراتورها آماده‌اند', callback_desk: 'میز درخواست تماس', loading: 'در حال بارگذاری…', offline: 'آفلاین',
@@ -75,13 +88,13 @@
       live_now: 'آنلاین', channels: 'صوتی · تصویری · درخواست تماس', talk_to_team: 'با تیم ما صحبت کنید', online_copy: 'یک تماس صوتی یا تصویری امن را با اولین اپراتور آزاد شروع کنید.',
       voice_call: 'تماس صوتی', video_call: 'تماس تصویری', request_callback_instead: 'درخواست تماس',
       you_are_next: 'نفر بعدی شما هستید', holding_place: 'جای شما محفوظ است', queue_copy_many: 'درخواست شما در صف تماس زنده است. این پنجره را باز نگه دارید تا اپراتور متصل شود.', queue_copy_next: 'در حال زنگ زدن به اولین اپراتور آزاد هستیم.',
-      ringing_enabled: 'صدای زنگ فعال است', ringing_operator: 'در حال زنگ زدن به اپراتور', waiting_time: 'زمان انتظار', enable_ringing_sound: 'فعال کردن صدا', mute_sound: 'بی‌صدا کردن زنگ', unmute_sound: 'فعال کردن صدا', you_next_line: 'شما نفر بعدی صف هستید', you_queue_number: 'شما نفر {n} صف هستید',
-      queue_position: 'جایگاه در صف', eta: 'زمان تقریبی', eta_under_min: 'زمان انتظار: کمتر از ۱ دقیقه', eta_minutes: 'زمان انتظار: حدود {n} دقیقه', tired_waiting: 'از انتظار خسته شدید؟ می‌توانیم با شما تماس بگیریم.', cancel_call: 'لغو تماس',
+      ringing_operator: 'در حال زنگ زدن به اپراتور', waiting_time: 'زمان انتظار', mute_sound: 'بی‌صدا کردن زنگ', unmute_sound: 'فعال کردن صدا', 
+      queue_position: 'جایگاه در صف', eta: 'زمان تقریبی', tired_waiting: 'از انتظار خسته شدید؟ می‌توانیم با شما تماس بگیریم.', cancel_call: 'لغو تماس',
       call_accepted_connecting: 'تماس پذیرفته شد، در حال اتصال…', connected: 'متصل شد', operator_joining: 'اپراتور در حال ورود است…', operator_connected: 'اپراتور متصل شد', operator_left: 'اپراتور تماس را ترک کرد.', reconnecting_media: 'در حال اتصال مجدد رسانه…', media_disconnected: 'ارتباط رسانه قطع شد.', connecting_av: 'در حال اتصال صدا/تصویر…',
-      fallback: 'تماس پذیرفته شد. لطفاً از سمت اپراتور ادامه دهید.', accepted_no_sdk: 'تماس پذیرفته شد. کلاینت صدا/تصویر در این صفحه در دسترس نیست.', media_not_configured: 'تماس پذیرفته شد، اما اتصال رسانه هنوز تنظیم نشده است.', provider_not_configured: 'تماس پذیرفته شد، اما آدرس سرور رسانه تنظیم نشده است. لطفاً درخواست تماس ثبت کنید.', provider_not_supported: 'تماس پذیرفته شد، اما این ارائه‌دهنده کلاینت مرورگری ندارد.', media_client_missing: 'کلاینت رسانه بارگذاری نشده است. اتاق تماس آماده است اما کلاینت مرورگر موجود نیست.', media_client_invalid: 'کلاینت رسانه بارگذاری شده با این ویجت سازگار نیست.', loading_media_client: 'در حال بارگذاری کلاینت رسانه…', mic_denied: 'دسترسی میکروفون رد شد. لطفاً اجازه دسترسی بدهید و دوباره تلاش کنید.', camera_denied: 'دسترسی دوربین رد شد. تماس صوتی بدون تصویر ادامه دارد.', room_failed: 'اتصال به اتاق تماس ناموفق بود: {error}', token_expired: 'جلسه شما منقضی شد. لطفاً تماس را پایان دهید و دوباره شروع کنید.',
+      fallback: 'تماس پذیرفته شد. لطفاً از سمت اپراتور ادامه دهید.', media_not_configured: 'تماس پذیرفته شد، اما اتصال رسانه هنوز تنظیم نشده است.', provider_not_configured: 'تماس پذیرفته شد، اما آدرس سرور رسانه تنظیم نشده است. لطفاً درخواست تماس ثبت کنید.', provider_not_supported: 'تماس پذیرفته شد، اما این ارائه‌دهنده کلاینت مرورگری ندارد.', media_client_missing: 'کلاینت رسانه بارگذاری نشده است. اتاق تماس آماده است اما کلاینت مرورگر موجود نیست.', media_client_invalid: 'کلاینت رسانه بارگذاری شده با این ویجت سازگار نیست.', loading_media_client: 'در حال بارگذاری کلاینت رسانه…', mic_denied: 'دسترسی میکروفون رد شد. لطفاً اجازه دسترسی بدهید و دوباره تلاش کنید.', camera_denied: 'دسترسی دوربین رد شد. تماس صوتی بدون تصویر ادامه دارد.', room_failed: 'اتصال به اتاق تماس ناموفق بود: {error}', token_expired: 'جلسه شما منقضی شد. لطفاً تماس را پایان دهید و دوباره شروع کنید.',
       in_call: 'در تماس', connected_waiting: 'متصل، در انتظار اپراتور', connecting: 'در حال اتصال', recording_progress: 'ضبط در حال انجام است', recording_may_start: 'ممکن است ضبط پس از شروع تماس توسط اپراتور آغاز شود.', mute: 'بی‌صدا', unmute: 'صدا', camera_off: 'خاموش کردن دوربین', camera_on: 'روشن کردن دوربین', end: 'پایان',
-      callback_scheduled: 'درخواست تماس ثبت شد', reach_out: 'تیم ما {when} با شما تماس می‌گیرد.', asap: 'در اولین فرصت', video_callback: 'تماس تصویری', phone_callback: 'تماس تلفنی', reference: 'کد پیگیری', type: 'نوع', done: 'تمام', call_ended: 'تماس پایان یافت.', error_prefix: 'خطا: {error}', unknown: 'نامشخص', back: 'بازگشت',
-      request_callback_title: 'درخواست تماس', callback_intro: 'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.', callback_type: 'نوع تماس', phone: 'تلفنی', video: 'تصویری', department: 'دپارتمان', choose_department: 'یک دپارتمان انتخاب کنید', known_contact: 'مخاطب شناخته‌شده', contact_saved: 'اطلاعات تماس قبلاً ذخیره شده است', subject: 'موضوع', full_name: 'نام کامل', email: 'ایمیل', email_required: 'ایمیل *', phone_field: 'تلفن', phone_required: 'تلفن *', contact_required_note: 'ایمیل یا تلفن برای تماس با شما الزامی است.', message_min: 'پیام (حداقل {n} کاراکتر)', message_optional: 'پیام (اختیاری)', message_placeholder: 'کوتاه توضیح دهید چه کمکی نیاز دارید…', when_call: 'چه زمانی تماس بگیریم؟', schedule: 'زمان‌بندی', priority: 'اولویت', normal: 'عادی', urgent: 'فوری', consent_required: 'رضایت می‌دهم این تماس برای کیفیت و امنیت ضبط شود.', call_may_record: 'ممکن است این تماس برای کیفیت و امنیت ضبط شود.', start_call: 'شروع تماس', send_request: 'ارسال درخواست',
+      callback_scheduled: 'درخواست تماس ثبت شد', reach_out: 'تیم ما {when} با شما تماس می‌گیرد.', asap: 'در اولین فرصت', video_callback: 'تماس تصویری', phone_callback: 'تماس تلفنی', reference: 'کد پیگیری', type: 'نوع', done: 'تمام', call_ended: 'تماس پایان یافت.', unknown: 'نامشخص', back: 'بازگشت',
+      request_callback_title: 'درخواست تماس', callback_intro: 'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.', callback_type: 'نوع تماس', phone: 'تلفنی', video: 'تصویری', department: 'دپارتمان', known_contact: 'مخاطب شناخته‌شده', contact_saved: 'اطلاعات تماس قبلاً ذخیره شده است', subject: 'موضوع', full_name: 'نام کامل', email: 'ایمیل', phone_field: 'تلفن', contact_required_note: 'ایمیل یا تلفن برای تماس با شما الزامی است.', message_min: 'پیام (حداقل {n} کاراکتر)', message_optional: 'پیام (اختیاری)', message_placeholder: 'کوتاه توضیح دهید چه کمکی نیاز دارید…', when_call: 'چه زمانی تماس بگیریم؟', schedule: 'زمان‌بندی', priority: 'اولویت', normal: 'عادی', urgent: 'فوری', consent_required: 'رضایت می‌دهم این تماس برای کیفیت و امنیت ضبط شود.', call_may_record: 'ممکن است این تماس برای کیفیت و امنیت ضبط شود.', start_call: 'شروع تماس', send_request: 'ارسال درخواست',
       err_recording_required: 'برای ادامه، رضایت ضبط تماس الزامی است.', err_recording_accept: 'برای شروع تماس لطفاً رضایت ضبط را تأیید کنید.', err_department: 'این دپارتمان برای این نوع تماس در دسترس نیست. لطفاً دپارتمان دیگری انتخاب کنید.', err_failed_start: 'شروع تماس ناموفق بود.', err_wait_seconds: 'لطفاً {n} ثانیه قبل از ارسال درخواست بعدی صبر کنید.', err_contact_required: 'لطفاً ایمیل یا تلفن خود را وارد کنید تا بتوانیم با شما تماس بگیریم.', err_message_short: 'لطفاً درخواست خود را حداقل در {n} کاراکتر توضیح دهید.', err_future_time: 'لطفاً یک زمان معتبر در آینده انتخاب کنید.', err_too_fast: 'خیلی سریع بود. لطفاً کمی برای تکمیل فرم زمان بگذارید.', err_cooldown: 'قبلاً درخواست تماس ثبت کرده‌اید. لطفاً {n} ثانیه صبر کنید.', err_rate_limited: 'درخواست‌های زیادی از شبکه شما ارسال شده است. بعداً دوباره تلاش کنید.', err_callback_unavailable: 'درخواست تماس در حال حاضر در دسترس نیست.', err_failed: 'ناموفق بود.', err_try_again: 'لطفاً دوباره تلاش کنید.', err_media_unreachable: 'دسترسی به سرور رسانه تماس ممکن نشد. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.', err_media_rtc_v1: 'سرور رسانه تماس از این کلاینت پشتیبانی نمی‌کند. لطفاً از مدیر سایت بخواهید آن را به‌روز کند.',
       queue_wait_announce: 'شما در صف انتظار هستید. لطفاً صبر کنید، به‌زودی شما را به اپراتور متصل می‌کنیم.',
       tap_to_hear: 'برای شنیدن صدا کلیک کنید',
@@ -104,6 +117,7 @@
       summary_phone: 'تماس تلفنی', summary_video: 'تماس تصویری', no_operator_now: 'فعلاً اپراتوری در دسترس نیست', copied: 'کپی شد',
       powered_by: 'قدرت گرفته از {brand}'
     },
+    // @locale tr
     tr: {
       talk_now: 'Şimdi konuş', callback: 'Geri arama', live_support: 'Canlı destek', leave_details: 'Bilgilerini bırak', support: 'Destek', required: 'Zorunlu',
       operators_available: 'Operatörler müsait', callback_desk: 'Geri arama masası', loading: 'Yükleniyor…', offline: 'Çevrimdışı',
@@ -111,13 +125,13 @@
       live_now: 'Canlı', channels: 'Ses · Video · Geri arama', talk_to_team: 'Ekibimizle konuşun', online_copy: 'İlk uygun operatörle güvenli sesli veya görüntülü arama başlatın.',
       voice_call: 'Sesli arama', video_call: 'Görüntülü arama', request_callback_instead: 'Geri arama iste',
       you_are_next: 'Sıradaki sizsiniz', holding_place: 'Yeriniz korunuyor', queue_copy_many: 'İsteğiniz canlı arama kuyruğunda. Operatöre bağlanırken bu pencereyi açık tutun.', queue_copy_next: 'Şimdi ilk uygun operatörü arıyoruz.',
-      ringing_enabled: 'Zil sesi açık', ringing_operator: 'Operatör aranıyor', waiting_time: 'Bekleme süresi', enable_ringing_sound: 'Zil sesini aç', mute_sound: 'Sesi kapat', unmute_sound: 'Sesi aç', you_next_line: 'Sıradaki sizsiniz', you_queue_number: 'Kuyrukta #{n} sıradasınız',
-      queue_position: 'Kuyruk sırası', eta: 'Tahmini', eta_under_min: 'Tahmini bekleme: 1 dakikadan az', eta_minutes: 'Tahmini bekleme: ~{n} dakika', tired_waiting: 'Beklemekten sıkıldınız mı? Sizi geri arayabiliriz.', cancel_call: 'Aramayı iptal et',
+      ringing_operator: 'Operatör aranıyor', waiting_time: 'Bekleme süresi', mute_sound: 'Sesi kapat', unmute_sound: 'Sesi aç', 
+      queue_position: 'Kuyruk sırası', eta: 'Tahmini', tired_waiting: 'Beklemekten sıkıldınız mı? Sizi geri arayabiliriz.', cancel_call: 'Aramayı iptal et',
       call_accepted_connecting: 'Arama kabul edildi, bağlanıyor…', connected: 'Bağlandı', operator_joining: 'Operatör katılıyor…', operator_connected: 'Operatör bağlandı', operator_left: 'Operatör aramadan ayrıldı.', reconnecting_media: 'Medya yeniden bağlanıyor…', media_disconnected: 'Medya bağlantısı koptu.', connecting_av: 'Ses/video bağlanıyor…',
-      fallback: 'Arama kabul edildi. Lütfen operatör tarafında devam edin.', accepted_no_sdk: 'Arama kabul edildi. Bu sayfada ses/video istemcisi yok.', media_not_configured: 'Arama kabul edildi, medya bağlantısı henüz yapılandırılmamış.', provider_not_configured: 'Arama kabul edildi, ancak medya sunucusu URL’si yapılandırılmamış. Lütfen geri arama isteyin.', provider_not_supported: 'Arama kabul edildi, ancak bu sağlayıcının tarayıcı istemcisi yok.', media_client_missing: 'Medya istemcisi yüklenmedi. Arama odası hazır ancak tarayıcı istemcisi eksik.', media_client_invalid: 'Yüklenen medya istemcisi bu widget ile uyumlu değil.', loading_media_client: 'Medya istemcisi yükleniyor…', mic_denied: 'Mikrofon izni reddedildi. Lütfen izin verip tekrar deneyin.', camera_denied: 'Kamera izni reddedildi. Sesli arama video olmadan devam eder.', room_failed: 'Arama odasına bağlanılamadı: {error}', token_expired: 'Oturumunuz sona erdi. Lütfen aramayı bitirip yeniden başlatın.',
+      fallback: 'Arama kabul edildi. Lütfen operatör tarafında devam edin.', media_not_configured: 'Arama kabul edildi, medya bağlantısı henüz yapılandırılmamış.', provider_not_configured: 'Arama kabul edildi, ancak medya sunucusu URL’si yapılandırılmamış. Lütfen geri arama isteyin.', provider_not_supported: 'Arama kabul edildi, ancak bu sağlayıcının tarayıcı istemcisi yok.', media_client_missing: 'Medya istemcisi yüklenmedi. Arama odası hazır ancak tarayıcı istemcisi eksik.', media_client_invalid: 'Yüklenen medya istemcisi bu widget ile uyumlu değil.', loading_media_client: 'Medya istemcisi yükleniyor…', mic_denied: 'Mikrofon izni reddedildi. Lütfen izin verip tekrar deneyin.', camera_denied: 'Kamera izni reddedildi. Sesli arama video olmadan devam eder.', room_failed: 'Arama odasına bağlanılamadı: {error}', token_expired: 'Oturumunuz sona erdi. Lütfen aramayı bitirip yeniden başlatın.',
       in_call: 'Aramada', connected_waiting: 'Bağlandı, bekleniyor', connecting: 'Bağlanıyor', recording_progress: 'Kayıt devam ediyor', recording_may_start: 'Kayıt, operatör aramayı başlattıktan sonra başlayabilir.', mute: 'Sessize al', unmute: 'Sesi aç', camera_off: 'Kamerayı kapat', camera_on: 'Kamerayı aç', end: 'Bitir',
-      callback_scheduled: 'Geri arama planlandı', reach_out: 'Ekibimiz {when} size ulaşacak.', asap: 'en kısa sürede', video_callback: 'Görüntülü geri arama', phone_callback: 'Telefonla geri arama', reference: 'Referans', type: 'Tür', done: 'Tamam', call_ended: 'Arama sona erdi.', error_prefix: 'Hata: {error}', unknown: 'bilinmiyor', back: 'Geri',
-      request_callback_title: 'Geri arama iste', callback_intro: 'Size nasıl ulaşacağımızı yazın; ekibimiz hızlıca geri arar.', callback_type: 'Geri arama türü', phone: 'Telefon', video: 'Video', department: 'Departman', choose_department: 'Departman seçin', known_contact: 'Bilinen kişi', contact_saved: 'İletişim bilgileri kayıtlı', subject: 'Konu', full_name: 'Ad soyad', email: 'E-posta', email_required: 'E-posta *', phone_field: 'Telefon', phone_required: 'Telefon *', contact_required_note: 'Size ulaşabilmemiz için e-posta veya telefon gerekir.', message_min: 'Mesaj (en az {n} karakter)', message_optional: 'Mesaj (isteğe bağlı)', message_placeholder: 'Neye ihtiyacınız olduğunu kısaca yazın…', when_call: 'Ne zaman arayalım?', schedule: 'Planla', priority: 'Öncelik', normal: 'Normal', urgent: 'Acil', consent_required: 'Bu aramanın kalite ve güvenlik için kaydedilmesine izin veriyorum.', call_may_record: 'Bu arama kalite ve güvenlik için kaydedilebilir.', start_call: 'Aramayı başlat', send_request: 'İstek gönder',
+      callback_scheduled: 'Geri arama planlandı', reach_out: 'Ekibimiz {when} size ulaşacak.', asap: 'en kısa sürede', video_callback: 'Görüntülü geri arama', phone_callback: 'Telefonla geri arama', reference: 'Referans', type: 'Tür', done: 'Tamam', call_ended: 'Arama sona erdi.', unknown: 'bilinmiyor', back: 'Geri',
+      request_callback_title: 'Geri arama iste', callback_intro: 'Size nasıl ulaşacağımızı yazın; ekibimiz hızlıca geri arar.', callback_type: 'Geri arama türü', phone: 'Telefon', video: 'Video', department: 'Departman', known_contact: 'Bilinen kişi', contact_saved: 'İletişim bilgileri kayıtlı', subject: 'Konu', full_name: 'Ad soyad', email: 'E-posta', phone_field: 'Telefon', contact_required_note: 'Size ulaşabilmemiz için e-posta veya telefon gerekir.', message_min: 'Mesaj (en az {n} karakter)', message_optional: 'Mesaj (isteğe bağlı)', message_placeholder: 'Neye ihtiyacınız olduğunu kısaca yazın…', when_call: 'Ne zaman arayalım?', schedule: 'Planla', priority: 'Öncelik', normal: 'Normal', urgent: 'Acil', consent_required: 'Bu aramanın kalite ve güvenlik için kaydedilmesine izin veriyorum.', call_may_record: 'Bu arama kalite ve güvenlik için kaydedilebilir.', start_call: 'Aramayı başlat', send_request: 'İstek gönder',
       err_recording_required: 'Devam etmek için kayıt onayı gereklidir.', err_recording_accept: 'Aramayı başlatmak için lütfen kayıt onayını kabul edin.', err_department: 'Bu departman bu arama türü için uygun değil. Lütfen başka bir departman seçin.', err_failed_start: 'Arama başlatılamadı.', err_wait_seconds: 'Yeni istek göndermeden önce lütfen {n} sn bekleyin.', err_contact_required: 'Size ulaşabilmemiz için lütfen e-posta veya telefon girin.', err_message_short: 'Lütfen isteğinizi en az {n} karakterle açıklayın.', err_future_time: 'Lütfen gelecekte geçerli bir zaman seçin.', err_too_fast: 'Çok hızlı oldu. Lütfen formu doldurmak için biraz zaman ayırın.', err_cooldown: 'Zaten bir geri arama istediniz. Lütfen {n} sn bekleyin.', err_rate_limited: 'Ağınızdan çok fazla geri arama isteği geldi. Lütfen daha sonra deneyin.', err_callback_unavailable: 'Geri arama istekleri şu anda kullanılamıyor.', err_failed: 'Başarısız.', err_try_again: 'Lütfen tekrar deneyin.', err_media_unreachable: 'Arama medya sunucusuna ulaşılamadı. Lütfen tekrar deneyin veya destekle iletişime geçin.', err_media_rtc_v1: 'Arama medya sunucusu bu istemciyi desteklemiyor. Lütfen site sahibinden güncellemesini isteyin.',
       queue_wait_announce: 'Bekleme kuyruğundasınız. Lütfen bekleyin, kısa süre içinde sizi bir operatöre bağlayacağız.',
       tap_to_hear: 'Sesi açmak için dokunun',
@@ -140,7 +154,14 @@
       summary_phone: 'Telefon', summary_video: 'Görüntülü', no_operator_now: 'Şu anda müsait operatör yok', copied: 'Kopyalandı',
       powered_by: '{brand} tarafından desteklenmektedir'
     },
+    // @locale-end
   };
+  for (var builtIn in BUILT_IN_I18N) I18N[builtIn] = BUILT_IN_I18N[builtIn];
+  /** A string in `locale`, else in English, else its key (a core whose language did not load). */
+  function i18nText(locale, key) {
+    var pack = I18N[locale];
+    return (pack && pack[key]) || (I18N.en && I18N.en[key]) || key;
+  }
 
 
   /**
@@ -176,9 +197,31 @@
     Object.keys(vars).forEach(function (k) {
       var v = String(vars[k]);
       if (fa && typeof vars[k] === 'number') v = v.replace(/\d/g, function (d) { return String.fromCharCode(1776 + +d); });
-      text = text.replace(new RegExp('\\{' + k + '\\}', 'g'), v);
+      // A function, so a `$&` or `$1` in the value (a name, a workspace's
+      // text) is written as it is, never read as a replacement pattern.
+      text = text.replace(new RegExp('\\{' + k + '\\}', 'g'), function () { return v; });
     });
     return text;
+  }
+
+  // The page sent with a call or a callback: no fragment and no credential
+  // or contact detail in its query, the same rule as the server's
+  // (shared/pageUrlPrivacy.ts; src/test/widget/pageUrlPrivacy.test.ts keeps
+  // the lists equal). The server strips them again before storing.
+  var SENSITIVE_QS = ['token','access_token','refresh_token','id_token','code','otp','password','session','auth','key','secret','api_key','apikey','sig','signature','jwt','email','phone','mobile'];
+  var SENSITIVE_QS_TAIL = /(^|[_-])(token|secret|password|passwd|pwd|apikey|jwt)$/;
+  function cleanPageUrl() {
+    try {
+      var u = new URL(String(location.href));
+      u.hash = '';
+      var drop = [];
+      u.searchParams.forEach(function (_v, k) {
+        var n = String(k).toLowerCase();
+        if ((SENSITIVE_QS.indexOf(n) !== -1 || SENSITIVE_QS_TAIL.test(n)) && drop.indexOf(k) === -1) drop.push(k);
+      });
+      for (var i = 0; i < drop.length; i++) u.searchParams.delete(drop[i]);
+      return u.toString();
+    } catch (_) { return null; }
   }
 
   function noop() {}
@@ -590,6 +633,7 @@
     this.endedCallId = null;
     this.endedDuration = 0;
     this.ratingSubmitted = false;
+    this.ratingSending = false;
     this.ratingValue = 0;
     this.ratingComment = '';
     this.formData = {
@@ -613,7 +657,7 @@
     this.callbackBooking = null;
     this.locale = 'en';
     this.availableLocales = ['en'];
-    this.localeStorageKey = 'ccw_locale';
+    this.localeStorageKey = LOCALE_KEY;
   }
 
   CallCenterWidgetCtor.prototype.t = function (key, vars) {
@@ -625,13 +669,12 @@
       var ov = ct && ct[this.locale] && ct[this.locale][key];
       if (ov && typeof ov === 'string' && ov.trim()) return formatText(ov, vars, fa);
     } catch (_) {}
-    var pack = I18N[this.locale] || I18N.en;
     if (key === 'powered_by') {
       var brand = this.poweredByBrand();
       if (!brand) return '';
       vars = Object.assign({}, vars || {}, { brand: brand });
     }
-    return formatText(pack[key] || I18N.en[key] || key, vars, fa);
+    return formatText(i18nText(this.locale, key), vars, fa);
   };
 
   /**
@@ -678,8 +721,7 @@
     } catch (_) { return null; }
     var brand = this.poweredByBrand();
     if (!brand) return null;
-    var pack = I18N[this.locale] || I18N.en;
-    var full = formatText(pack.powered_by || I18N.en.powered_by, { brand: '\u0001' });
+    var full = formatText(i18nText(this.locale, 'powered_by'), { brand: '\u0001' });
     var at = full.indexOf('\u0001');
     if (at < 0) return null;
     var custom = iranKit ? b.powered_by_logo_custom === true : b.powered_by.custom === true;
@@ -697,24 +739,52 @@
   CallCenterWidgetCtor.prototype.setLocale = function (locale) {
     locale = normalizeLocale(locale) || this.locale || 'en';
     if (this.availableLocales.indexOf(locale) < 0) return;
+    var self = this;
+    this.wantedLocale = locale;
+    // The core (runtime-core.js) has the languages the loader ran with it:
+    // another one is fetched first (l.js loadLocale); the last pick wins,
+    // and one that does not load leaves the widget as it was.
+    if (!I18N[locale] && this.loadLocale) {
+      this.loadLocale(locale, function () {
+        if (I18N[locale] && self.wantedLocale === locale) self.setLocale(locale);
+      });
+      return;
+    }
     this.locale = locale;
     if (!this.preview) try { window.localStorage.setItem(this.localeStorageKey, locale); } catch (_) {}
     if (this.root) this.render();
   };
 
-  CallCenterWidgetCtor.prototype.initLocale = function () {
-    var i18n = (this.bootstrap && this.bootstrap.i18n) || {};
+  /** The widget's languages and the one it starts in, for this bootstrap (`preview`: never a stored pick). */
+  function pickLocale(bootstrap, preview) {
+    var i18n = (bootstrap && bootstrap.i18n) || {};
     var available = (i18n.available_locales || []).map(normalizeLocale).filter(Boolean);
-    this.availableLocales = available.length ? available : ['en'];
+    if (!available.length) available = ['en'];
     var stored = null;
     // The dashboard's preview shows the language it is given, never a stored one.
-    if (!this.preview) try { stored = normalizeLocale(window.localStorage.getItem(this.localeStorageKey)); } catch (_) {}
+    if (!preview) try { stored = normalizeLocale(window.localStorage.getItem(LOCALE_KEY)); } catch (_) {}
     var nav = normalizeLocale((navigator.languages && navigator.languages[0]) || navigator.language);
     var def = normalizeLocale(i18n.default_locale) || 'en';
-    this.locale = this.availableLocales.indexOf(stored) >= 0 ? stored
-      : this.availableLocales.indexOf(def) >= 0 ? def
-      : this.availableLocales.indexOf(nav) >= 0 ? nav
-      : this.availableLocales[0];
+    var locale = available.indexOf(stored) >= 0 ? stored
+      : available.indexOf(def) >= 0 ? def
+      : available.indexOf(nav) >= 0 ? nav
+      : available[0];
+    return { available: available, locale: locale };
+  }
+
+  CallCenterWidgetCtor.prototype.initLocale = function () {
+    var pick = pickLocale(this.bootstrap, this.preview);
+    this.availableLocales = pick.available;
+    this.locale = pick.locale;
+  };
+
+  /**
+   * For l.js before it mounts: the language this bootstrap starts the widget
+   * in when its strings are not here yet (the core ships none), else null.
+   */
+  CallCenterWidgetCtor.prototype.missingLocale = function (bootstrap) {
+    var locale = pickLocale(bootstrap, false).locale;
+    return I18N[locale] ? null : locale;
   };
 
   CallCenterWidgetCtor.prototype.mount = function (opts) {
@@ -735,6 +805,8 @@
     // The loader's hook for the panel module (l.js ensurePanel): the
     // presentation asks for it on the visitor's first intent.
     this.loadPanel = typeof opts.loadPanel === 'function' ? opts.loadPanel : null;
+    // And for a language the core was not run with (l.js ensureLocale).
+    this.loadLocale = typeof opts.loadLocale === 'function' ? opts.loadLocale : null;
     this.preview = opts.preview === true;
     this.pageTitle = opts.pageTitle || '';
     this.session = opts.bootstrap && opts.bootstrap.session;
@@ -979,7 +1051,7 @@
         visitor_email: this.formData.email || null,
         visitor_phone: this.formData.phone || null,
         subject: this.formData.subject || null,
-        page_url: location.href,
+        page_url: cleanPageUrl(),
         page_title: this.pageTitle,
         consent_recording: !!this.formData.consent,
         recording_consent: !!this.formData.consent,
@@ -1114,16 +1186,20 @@
 
   CallCenterWidgetCtor.prototype.submitRating = function () {
     var self = this;
-    if (!self.endedCallId || !self.ratingValue) return;
+    // Once per call: a second tap while it is on its way sends nothing.
+    if (!self.endedCallId || !self.ratingValue || self.ratingSending || self.ratingSubmitted) return;
     var id = self.endedCallId;
+    self.ratingSending = true;
     self.api('/api/call-widget/calls/' + id + '/rate', {
       method: 'POST',
       body: { rating: self.ratingValue, comment: self.ratingComment || null },
     }).then(function () {
+      self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();
     }).catch(function () {
       // Even on failure, treat as submitted so the visitor isn't stuck.
+      self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();
     });
@@ -1602,6 +1678,9 @@
     var self = this;
     this.lkRoom.localParticipant.setMicrophoneEnabled(next).then(function () {
       self.micOn = next; self.render();
+    }, function () {
+      // Refused (permission, device gone): the button keeps its state.
+      self.render();
     });
   };
   CallCenterWidgetCtor.prototype.toggleCam = function () {
@@ -1623,6 +1702,10 @@
         } catch (_) {}
         self._localVideoEl = null; self._localVideoTrack = null;
       }
+      self.render();
+    }, function () {
+      // E7: turning the camera on was refused; the call goes on without it.
+      if (next) { self.cameraDenied = true; self.error = self.t('camera_denied'); }
       self.render();
     });
   };
@@ -1832,6 +1915,7 @@
     this.callbackId = null;
     this.checkBooking();
     this.ratingSubmitted = false;
+    this.ratingSending = false;
     this.ratingValue = 0;
     this.ratingComment = '';
     this._lastAgentId = null;
@@ -1893,7 +1977,7 @@
       channel: this.formData.callback_channel || 'audio',
       urgency: this.formData.callback_urgency || 'normal',
       scheduled_for: scheduledIso,
-      page_url: location.href,
+      page_url: cleanPageUrl(),
       department_id: this.formData.department_id || null,
       hp_company: this.formData.hp_company || '',
       form_opened_at: this.callbackOpenedAt || null,
@@ -1929,6 +2013,10 @@
       }
       self.state = STATES.ENDED;
       self.render();
+    }, function () {
+      // A network error or an answer that is not JSON (a 503 page): the
+      // widget's own sentence, and the form stays for another try.
+      fail('err_try_again');
     });
   };
 

@@ -51,6 +51,9 @@ billing data (2-4 invoices per database), so it can be replaced outright.
 
 Per plan: monthly and yearly price per currency, limits, monthly AI credit,
 VAT per edition, and **locked-data retention days** (empty = never deleted).
+Since migration 305, also the plan's **pricing-page tab** and its
+**«پیشنهادی» / Most popular badge** (see "Pricing-page tabs and the badge"
+below).
 
 ## Renewal
 
@@ -1349,3 +1352,84 @@ from the balance as usual.
   a gateway payment. Approving again replays. Reject needs a reason, shown to
   the workspace. Both write an audit row (`billing.card_transfer_approved` /
   `billing.card_transfer_rejected`).
+
+### Pricing-page tabs and the badge (migration 305)
+
+Owner, 2026-11-30: the pricing pages of WebYar (webyarlanding, fa/en/tr) and
+RESPOK (spok) show the plans in two tabs, «پشتیبانی انسانی» / Human support /
+İnsan desteği and «انسان + هوش مصنوعی» / Human + AI / İnsan + Yapay Zekâ,
+and the badge is the Super Admin's choice per plan, no longer the middle
+plan guessed from its position.
+
+- **Data.** `billing_plans.pricing_group` (`text NOT NULL DEFAULT 'human'`,
+  `CHECK (pricing_group IN ('human','human_ai'))`) and
+  `billing_plans.is_popular` (`boolean NOT NULL DEFAULT false`; any number of
+  plans may wear it). Every existing plan lands in `human` with no badge. One
+  rule for reading them, `shared/pricingGroup.ts`: anything but `human_ai`
+  is `human`.
+- **API.** `GET /api/plans` (public) returns both on every plan, next to
+  `slug`, `prices`, `entitlements`, `limits`, `is_free`, `sort_order`,
+  `localized`, `default_currency` … Until 305 is applied the read falls back
+  to the columns it had (`server/lib/missingColumn.ts`) and answers `human`
+  and `false`, so the sites keep one list. `POST`/`PUT /api/plans/admin`
+  whitelist both (`pricing_group` one of the two, `is_popular` a boolean;
+  anything else is 400 `INVALID_REQUEST`); a new plan defaults to `human`
+  and `false`. Before 305 a save that keeps those defaults still goes
+  through; another tab or the badge needs 305.
+- **`signup_trial_days`** (owner, 2026-12-02; top level, next to `plans`):
+  the days a new signup gets on the trial, read as
+  `applySignupPlanToWorkspace` gives it (`signupTrialDays()` in
+  `server/services/billing/signupPlan.ts`: the signup policy is `trial` and
+  the active, non-free plan `trial` has `trial_days` > 0), else `null`, also
+  on any read error (the plans are still returned); the sites show their
+  free-trial banner only for a number above 0, never a hard-coded length.
+- **`ai_credit`** (owner, 2026-12-02; on every plan): `null` when the plan's
+  monthly AI credit (`planAiAllowance`) is 0, else `{ irr, usd,
+  conversations }` (`aiCreditOf` in `shared/planLimits.ts`): `usd` at the AI
+  wallet's rate (`aiWalletRate(config, 'USD')`, read once per request; 2
+  decimals; `null` when the rate cannot be read or the amount rounds to $0,
+  never failing the list), `conversations` = `irr / AI_CONVERSATION_COST_IRR`
+  (5000 Rial, measured 2026-12-02) rounded to 10 / 50 / 100, at least 10. The
+  sites show it as the Human + AI cards' «اعتبار هوش مصنوعی ماهانه» /
+  "Monthly AI credit" row; the legacy `limits.ai_credits_per_month` stays.
+- **Super Admin → Plans.** Each plan card shows its tab as a chip and a star
+  that turns the badge on or off at once (a `PUT` of `is_popular` alone);
+  the plan editor's General section has «تب صفحهٔ قیمت» (the tab) and the
+  badge switch.
+- **The billing page's plan picker** (`GET /api/billing/account/:ws/plans`,
+  `listPlanOptions`) carries both too: the dialog shows the two tabs only
+  while both have a plan sold in the account's currency (else one list, as
+  before), opens on the tab of the plan it was opened on or of the
+  workspace's plan (else Human support), and shows the badge.
+- **The sites** (their `src/lib/plans.ts`, `plans.server.ts`): a plan's
+  `group` is its `pricing_group` (missing or unknown: `human`); `popular` is
+  `is_popular` when the API sends it as a boolean on any plan, else the old
+  middle-plan rule per tab. The tab bar shows only while both tabs have a
+  visible plan after the site's own filters (RESPOK hides the Human + AI tab
+  and its plans while its AI switch is off); otherwise the page is one list
+  as before, and so is the built-in fallback with no API. The default tab is
+  each site's own admin setting `plans.defaultTab` (`human` | `human_ai`,
+  default `human_ai`); `?plans=human` or `?plans=ai` opens a tab and wins
+  over it. The monthly/yearly toggle stays one control above the tabs; the
+  comparison table follows the open tab.
+
+Rollout:
+
+1. WebYar: apply `305_billing_plans_pricing_group.sql` by hand on the
+   production database **before the merge** (CLAUDE.md "Migrations": a dry
+   run inside `BEGIN … ROLLBACK` first; it only adds two columns with
+   constant defaults and a check, rewrites no row and writes no other data;
+   a second run changes nothing), and record it in the ledger. RESPOK: its
+   DB Migrator applies it on push; the backend reads the old columns until
+   then.
+2. Merge and deploy the backend, then the sites.
+3. Super Admin → Plans on each brand: put each plan in its tab and star the
+   plans that wear the badge. Until both tabs hold a plan the sites show one
+   list, as before.
+4. On each site's admin, choose the default tab (Plans settings).
+
+Way back: the sites ignore the two fields when they are missing, so the
+code can be reverted alone; the columns can stay (or
+`ALTER TABLE public.billing_plans DROP COLUMN is_popular, DROP COLUMN
+pricing_group;` once no deployed code reads them).
+

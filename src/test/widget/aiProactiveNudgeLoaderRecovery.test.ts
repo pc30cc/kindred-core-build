@@ -1,6 +1,11 @@
 /**
  * AI Proactive Nudge — widget loader.js session-recovery contract (blocker 3).
  *
+ * The nudge's code is Smart Engagement's visitor side,
+ * src/lib/widget/smartClient.js (smart-engine.js carries it after the
+ * engine); the session manager and recoverPost stay in loader.js, which
+ * hands recoverPost to it (startSmart's `host`).
+ *
  * public/widget/loader.js is a single monolithic IIFE (bound to window/
  * document) with no existing vm-execution test harness in this repo — every
  * loader.js test here (openCloseLifecycle.test.ts, designContract.test.ts,
@@ -19,6 +24,8 @@
  *   2. reportAiEvent always reads the CURRENT shared token before sending.
  *   3. reportAiEvent retries via window.__gs_token.recover() on 401/403,
  *      gated so it can fire at most once (no infinite retry loop).
+ *   (2 and 3 live in recoverPost, the POST reportAiEvent sends with, which
+ *   the store identity calls share.)
  *   4. reportAiEvent never throws — every fetch has a .catch, and the whole
  *      function body is wrapped defensively.
  *   5. dismissed/cta_clicked events flow through the SAME reportAiEvent
@@ -29,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const loader = fs.readFileSync(path.resolve(process.cwd(), 'public/widget/loader.js'), 'utf8');
+const client = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/widget/smartClient.js'), 'utf8');
 
 function extractFunctionBody(src: string, signature: string): string {
   const start = src.indexOf(signature);
@@ -70,25 +78,30 @@ describe('loader.js — AI nudge lifecycle reporting is session-recovery aware (
     expect(trackingBody).not.toContain('function bootstrapSession()');
   });
 
-  it('reportAiEvent always reads the CURRENT shared widget token before sending', () => {
-    const body = extractFunctionBody(loader, 'function reportAiEvent(nudgeId, type) {');
-    expect(body).toContain('window.__gs_token && window.__gs_token.get()');
+  it('reportAiEvent sends through recoverPost, which reads the CURRENT shared widget token before sending', () => {
+    const body = extractFunctionBody(client, 'function reportAiEvent(nudgeId, type) {');
+    expect(body).toContain('recoverPost(apiBase + "/api/widget/smart/event"');
+    // The loader's own recoverPost, handed over by startSmart.
+    expect(client).toContain('recoverPost = host.recoverPost');
+    expect(extractFunctionBody(loader, 'function startSmart(config) {')).toContain('recoverPost: recoverPost');
+    const post = extractFunctionBody(loader, 'function recoverPost(url, payload, token, signal) {');
+    expect(post).toContain('var bus = window.__gs_token;');
+    expect(post).toContain('send(bus.get() || token)');
   });
 
   it('reportAiEvent retries the SAME event exactly once via window.__gs_token.recover() on 401/403, never more', () => {
-    const body = extractFunctionBody(loader, 'function reportAiEvent(nudgeId, type) {');
-    expect(body).toContain('window.__gs_token.recover()');
-    expect(body).toContain('r.status !== 401 && r.status !== 403');
-    // The recursive retry call passes isRetry:true, so a second 401/403
-    // short-circuits via "if (r.ok || isRetry) return;" instead of looping.
-    expect(body).toContain('send(freshTok, true)');
-    expect(body).toContain('if (r.ok || isRetry) return;');
-    // No unbounded retry construct (setInterval/while) inside this function.
-    expect(body).not.toMatch(/setInterval|while\s*\(/);
+    const post = extractFunctionBody(loader, 'function recoverPost(url, payload, token, signal) {');
+    expect(post).toContain('r.status == 401 || r.status == 403');
+    // The retry's answer is returned as it is: a second 401/403 is not
+    // looked at again, so there is no loop.
+    expect(post).toContain('bus.recover().then(function (t) { return t ? send(t) : r; })');
+    // No unbounded retry construct (setInterval/while) inside either function.
+    expect(post).not.toMatch(/setInterval|while\s*\(/);
+    expect(extractFunctionBody(client, 'function reportAiEvent(nudgeId, type) {')).not.toMatch(/setInterval|while\s*\(/);
   });
 
   it('reportAiEvent never throws — every fetch has a .catch and the send is wrapped in try/catch', () => {
-    const body = extractFunctionBody(loader, 'function reportAiEvent(nudgeId, type) {');
+    const body = extractFunctionBody(client, 'function reportAiEvent(nudgeId, type) {');
     expect(body).toContain('.catch(function () {});');
     expect(body).toContain('try {');
     expect(body).toContain('} catch (_) {}');
@@ -106,17 +119,22 @@ describe('loader.js — AI nudge lifecycle reporting is session-recovery aware (
     const bootstrapFetchSites = loader.split("fetch(cfg.apiBase + bootstrapPath(").length - 1;
     expect(bootstrapFetchSites).toBe(1);
     expect(loader).toContain("function bootstrapPath(json) { return json ? '/api/widget/bootstrap' : '/api/widget/boot'; }");
-    // reportAiEvent itself never calls fetch against these two endpoints.
-    const reportAiEventBody = extractFunctionBody(loader, 'function reportAiEvent(nudgeId, type) {');
+    // Smart Engagement's visitor side never calls these two endpoints itself.
+    expect(client).not.toContain('/api/widget/session/refresh');
+    expect(client).not.toContain('/api/widget/boot');
+    const reportAiEventBody = extractFunctionBody(client, 'function reportAiEvent(nudgeId, type) {');
     expect(reportAiEventBody).not.toContain('/api/widget/session/refresh');
     expect(reportAiEventBody).not.toContain('/api/widget/boot');
     expect(reportAiEventBody).not.toContain('bootstrapPath(');
+    const recoverPostBody = extractFunctionBody(loader, 'function recoverPost(url, payload, token, signal) {');
+    expect(recoverPostBody).not.toContain('/api/widget/session/refresh');
+    expect(recoverPostBody).not.toContain('/api/widget/boot');
   });
 
   it('dismissed and cta_clicked nudge events are reported through the SAME session-recovery-aware reportAiEvent', () => {
-    const shownSite = loader.indexOf('reportAiEvent(data.nudgeId, "shown")');
-    const dismissedSite = loader.indexOf('reportAiEvent(data.nudgeId, "dismissed")');
-    const ctaSite = loader.indexOf('reportAiEvent(data.nudgeId, "cta_clicked")');
+    const shownSite = client.indexOf('reportAiEvent(data.nudgeId, "shown")');
+    const dismissedSite = client.indexOf('reportAiEvent(data.nudgeId, "dismissed")');
+    const ctaSite = client.indexOf('reportAiEvent(data.nudgeId, "cta_clicked")');
     expect(shownSite).toBeGreaterThan(-1);
     expect(dismissedSite).toBeGreaterThan(-1);
     expect(ctaSite).toBeGreaterThan(-1);

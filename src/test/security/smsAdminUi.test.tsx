@@ -23,6 +23,9 @@ const toast = vi.fn();
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 const { AdminSmsProviderCard } = await import('@/features/providers/AdminSmsProviderCard');
+const { I18nProvider } = await import('@/i18n');
+const { default: en } = await import('@/i18n/locales/en');
+const { default: fa } = await import('@/i18n/locales/fa');
 
 /** Click helper that flushes the resulting async state updates. */
 async function click(el: HTMLElement) {
@@ -102,7 +105,35 @@ describe('AdminSmsProviderCard', () => {
     await waitFor(() => expect(screen.getByText('Test Connection')).toBeInTheDocument());
     await click(screen.getByText('Test Connection'));
     await waitFor(() => expect(screen.getByTestId('sms-test-result')).toBeInTheDocument());
-    expect(screen.getByTestId('sms-test-result').textContent).toContain('5000');
+    expect(screen.getByTestId('sms-test-balance')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', en, 'Balance: 500 Toman'],
+    ['fa', fa, 'موجودی: ۵۰۰ تومان'],
+  ] as const)('shows a Rial vendor balance in Toman, never Rial (%s)', async (locale, translations, text) => {
+    // Kavenegar reports 5,000 Rial: Super Admin reads 500 Toman (owner, 2026-12-03).
+    render(
+      <I18nProvider initialLocale={locale} initialTranslations={translations}>
+        <AdminSmsProviderCard />
+      </I18nProvider>,
+    );
+    await click(await screen.findByText('Test Connection'));
+    await waitFor(() => expect(screen.getByTestId('sms-test-balance')).toBeInTheDocument());
+    expect(screen.getByTestId('sms-test-balance').textContent).toBe(text);
+    expect(screen.getByTestId('sms-test-result').textContent).not.toMatch(/IRR|ریال|Rial/);
+  });
+
+  it('shows SMS.ir credit as a plain number: its unit is undocumented, so neither ÷10 nor a money label', async () => {
+    api.test.mockResolvedValue({ success: true, provider: 'smsir', latencyMs: 20, balance: 5000, currency: 'IRR', accountType: null });
+    render(
+      <I18nProvider initialLocale="en" initialTranslations={en}>
+        <AdminSmsProviderCard />
+      </I18nProvider>,
+    );
+    await click(await screen.findByText('Test Connection'));
+    await waitFor(() => expect(screen.getByTestId('sms-test-balance')).toBeInTheDocument());
+    expect(screen.getByTestId('sms-test-balance').textContent).toBe('Balance: 5,000');
   });
 
   it('renders a normalized failure message', async () => {

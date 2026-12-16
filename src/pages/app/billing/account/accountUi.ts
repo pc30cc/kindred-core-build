@@ -6,6 +6,7 @@ import type { TranslationKey } from '@/i18n';
 import type { AccountView, CardView } from '@/lib/accountBillingApi';
 import { formatDateTime } from '@/lib/date';
 import { planPriceDecimals, planPriceFactor, planPriceToDisplay } from '@/lib/planPrice';
+import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../../../shared/pricingGroup';
 
 /** Server error → translated message, with the gateway's own reason when it refused a checkout or a card. */
 export function accountErrorText(e: unknown, t: (k: TranslationKey) => string): string {
@@ -265,4 +266,35 @@ export function aiSectionOf<T extends object>(e: unknown): T | null {
   const details = (e as { details?: unknown } | null | undefined)?.details;
   const section = details && typeof details === 'object' ? (details as { section?: unknown }).section : null;
   return section && typeof section === 'object' && 'mode' in section ? (section as T) : null;
+}
+
+/** The plan picker's tabs (migration 305): Human support, Human + AI. */
+export const PLAN_GROUPS = PRICING_GROUPS;
+export type PlanGroup = PricingGroup;
+
+/** A plan's tab: anything but 'human_ai' (an older server sends none) is 'human'. */
+export function planGroupOf(plan: { pricing_group?: unknown }): PlanGroup {
+  return pricingGroupOf(plan.pricing_group);
+}
+
+/** The picker shows its tabs only while both have a plan; else one list, as before 305. */
+export function planGroupsShown(plans: ReadonlyArray<{ pricing_group?: unknown }>): boolean {
+  const groups = new Set(plans.map(planGroupOf));
+  return PLAN_GROUPS.every((g) => groups.has(g));
+}
+
+/**
+ * The tab the picker opens on: the one of the plan it was opened on
+ * (`preferredPlanIds`, first found wins: the preselected plan, then the
+ * workspace's current plan), else Human support.
+ */
+export function defaultPlanGroup(
+  plans: ReadonlyArray<{ id: string; pricing_group?: unknown }>,
+  preferredPlanIds: ReadonlyArray<string | null | undefined>,
+): PlanGroup {
+  for (const id of preferredPlanIds) {
+    const plan = id ? plans.find((p) => p.id === id) : undefined;
+    if (plan) return planGroupOf(plan);
+  }
+  return 'human';
 }

@@ -33,6 +33,7 @@ import { ErrorState, Pager, billingDate, money } from '@/pages/app/billing/share
 import { planLabel } from '@/pages/app/billing/account/accountUi';
 import { LiabilityTiles } from './RevenueTab';
 import { accountsCsvRows, downloadCsv, fileDate, intervalLabel, periodEndSoon, planStatusLabel, sbLabel } from './financeUi';
+import { currencyCodeLabel } from '@/lib/money';
 
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -140,7 +141,7 @@ function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
 }
 
 export default function AccountsTab() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -185,7 +186,7 @@ export default function AccountsTab() {
           {liability.data.currencies.map((c) => (
               <Card key={c} className="border-border/70">
                 <CardHeader className="pb-2">
-                  <CardDescription>{t('admin.simpleBilling.accounts.liability.title', { currency: c })}</CardDescription>
+                  <CardDescription>{t('admin.simpleBilling.accounts.liability.title', { currency: currencyCodeLabel(c, locale) })}</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <LiabilityTiles row={liability.data.liability.find((l) => l.currency === c)} currency={c} />
@@ -226,7 +227,7 @@ export default function AccountsTab() {
                 <SelectTrigger className="w-40" aria-label={sbLabel(t, 'accounts.currencyLabel')}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={ALL}>{sbLabel(t, 'accounts.currencyAll')}</SelectItem>
-                  {currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  {currencies.map((c) => <SelectItem key={c} value={c}>{currencyCodeLabel(c, locale)}</SelectItem>)}
                 </SelectContent>
               </Select>
             )}

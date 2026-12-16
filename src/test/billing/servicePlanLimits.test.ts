@@ -118,7 +118,7 @@ describe.each(SERVICES)('$name limits', (service) => {
     Object.fromEntries(service.keys.map((k) => [k, resolveEffectiveEntitlements(i, [], []).limits[k].value]));
 
   it('a paid plan without the keys gets the registry defaults, as /effective shows', async () => {
-    for (const slug of ['free', 'pro', 'business', 'enterprise']) {
+    for (const slug of ['free', 'startup', 'pro', 'business', 'enterprise']) {
       planInfo = info(slug, {});
       const out = await service.resolve();
       expect(pick(out.limits)).toEqual(Object.fromEntries(service.keys.map((k) => [k, getCapability(k)!.defaultValue])));
@@ -158,5 +158,102 @@ describe('SEO crawl tuning knobs (not registry capabilities)', () => {
     expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(300);
     planInfo = info('pro', { seo_max_duration_seconds: 42 });
     expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(42);
+  });
+});
+
+/**
+ * The public plans' slugs were renamed on 2026-11-30 (owner): 'pro' (Startup)
+ * → 'startup', 'professional' (Pro) → 'pro', 'enterprise' (Business) →
+ * 'business'. A plan that leaves the unregistered keys out keeps the fallback
+ * it had before the rename; Pro gets Startup's (never below it), which is also
+ * what 'pro' means on a self-host chain (seed 239: free, pro, enterprise).
+ */
+describe('per-plan fallbacks after the plan slugs rename', () => {
+  it('SEO crawl tuning: startup and pro as the old pro, business as Business', async () => {
+    const duration = async (slug: string) => {
+      planInfo = info(slug, {});
+      return (await seo.resolveSeoLimits(CONFIG, 'ws')).limits;
+    };
+    const oldPro = await duration('pro');
+    expect(oldPro.seo_max_duration_seconds).toBe(1800);
+    expect(await duration('startup')).toEqual(oldPro);
+    expect((await duration('business')).seo_max_duration_seconds).toBe(3600);
+    expect(await duration('business')).toEqual(await duration('enterprise'));
+    expect((await duration('professional')).seo_max_duration_seconds).toBe(300);
+  });
+
+  it('AI KB Builder legacy keys: startup and pro as the old pro, business as the old enterprise', async () => {
+    const legacy = async (slug: string) => {
+      planInfo = info(slug, {});
+      const { maxArticles, maxChars, monthlyCredits } = (await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits;
+      return { maxArticles, maxChars, monthlyCredits };
+    };
+    expect(await legacy('pro')).toEqual({ maxArticles: 30, maxChars: 100_000, monthlyCredits: 200 });
+    expect(await legacy('startup')).toEqual(await legacy('pro'));
+    expect(await legacy('business')).toEqual({ maxArticles: 300, maxChars: 1_000_000, monthlyCredits: 5000 });
+    expect(await legacy('business')).toEqual(await legacy('enterprise'));
+  });
+
+  it('knowledge embedding budget: startup and pro 500, business 10000', async () => {
+    const { planEmbeddingBudgetFallback } = await import('../../../server/services/ai-agent/knowledgeIndex/sync.js');
+    expect(planEmbeddingBudgetFallback('free')).toBe(50);
+    expect(planEmbeddingBudgetFallback('startup')).toBe(500);
+    expect(planEmbeddingBudgetFallback('pro')).toBe(500);
+    expect(planEmbeddingBudgetFallback('business')).toBe(10000);
+    expect(planEmbeddingBudgetFallback('Business')).toBe(10000);
+    expect(planEmbeddingBudgetFallback('enterprise')).toBe(10000);
+    expect(planEmbeddingBudgetFallback('unknown')).toBe(200);
+  });
+});
+
+/**
+ * The Human + AI plans (owner, 2026-12-02: startup-ai, pro-ai, business-ai)
+ * read every per-slug fallback table under their base plan's slug
+ * (planFallbackSlug), so they get exactly what startup, pro and business get.
+ */
+describe('per-plan fallbacks of the Human + AI plans', () => {
+  const PAIRS = [['startup-ai', 'startup'], ['pro-ai', 'pro'], ['business-ai', 'business']] as const;
+
+  it.each(PAIRS)('SEO crawl tuning: %s as %s', async (aiSlug, base) => {
+    planInfo = info(base, {});
+    const expected = (await seo.resolveSeoLimits(CONFIG, 'ws')).limits;
+    planInfo = info(aiSlug, {});
+    const out = await seo.resolveSeoLimits(CONFIG, 'ws');
+    expect(out.limits).toEqual(expected);
+    expect(out.planSlug).toBe(aiSlug);
+  });
+
+  it.each(PAIRS)('AI KB Builder legacy keys: %s as %s', async (aiSlug, base) => {
+    planInfo = info(base, {});
+    const expected = (await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits;
+    planInfo = info(aiSlug, {});
+    const out = await aiKb.resolveAiKbLimits(CONFIG, 'ws');
+    expect(out.limits).toEqual(expected);
+    expect(out.planSlug).toBe(aiSlug);
+  });
+
+  it.each(PAIRS)('knowledge embedding budget: %s as %s', async (aiSlug, base) => {
+    const { planEmbeddingBudgetFallback } = await import('../../../server/services/ai-agent/knowledgeIndex/sync.js');
+    expect(planEmbeddingBudgetFallback(aiSlug)).toBe(planEmbeddingBudgetFallback(base));
+    expect(planEmbeddingBudgetFallback(aiSlug.toUpperCase())).toBe(planEmbeddingBudgetFallback(base));
+  });
+
+  it('pins the values the -ai plans now get (not the defaults)', async () => {
+    const { planEmbeddingBudgetFallback } = await import('../../../server/services/ai-agent/knowledgeIndex/sync.js');
+    expect(planEmbeddingBudgetFallback('startup-ai')).toBe(500);
+    expect(planEmbeddingBudgetFallback('pro-ai')).toBe(500);
+    expect(planEmbeddingBudgetFallback('business-ai')).toBe(10000);
+    planInfo = info('business-ai', {});
+    expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(3600);
+    expect((await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits.maxArticles).toBe(300);
+    planInfo = info('pro-ai', {});
+    expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(1800);
+    expect((await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits.maxArticles).toBe(30);
+  });
+
+  it('a value the -ai plan sets still wins over its base plan\'s fallback', async () => {
+    planInfo = info('business-ai', { seo_max_duration_seconds: 42, ai_kb_max_articles: 5 });
+    expect((await seo.resolveSeoLimits(CONFIG, 'ws')).limits.seo_max_duration_seconds).toBe(42);
+    expect((await aiKb.resolveAiKbLimits(CONFIG, 'ws')).limits.maxArticles).toBe(5);
   });
 });

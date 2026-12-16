@@ -20,13 +20,24 @@ provider), `server/services/email/providerConfigStore.ts` (the setting),
 migrations 289 (suppressions), 289b (the outbox) and 289g (the offline
 notice's switch, the outbox's supersede rank, a quota's use given back).
 
-## Production today (2026-10-29)
+## Production today (2026-12-16)
 
-- Both brands send through our own Postfix relay, `mail-relay` on
+- WebYar sends through Resend since 2026-12-16 08:31 UTC (owner, after Gmail
+  put the relay's mail in Spam although SPF, DKIM and DMARC passed: the
+  relay's IP was new): `default_email_provider` is `resend`, From
+  `Webyar <noreply@webyar.ai>`, Reply-To `support@webyar.ai`, the key and the
+  webhook secret sealed. Domain `webyar.ai` is verified in Resend
+  (`ap-northeast-1`; DKIM `resend._domainkey.webyar.ai`, SPF and MX on
+  `send.webyar.ai`); bounces and complaints come through Resend's webhook to
+  `https://api.webyar.ai/api/email-events/resend`. Done as "Back to Resend"
+  below, through the store; the relay row it replaced (secrets still sealed)
+  and a script that puts it back: `/root/resend-switch-20261216/` on the
+  host.
+- RESPOK sends through our own Postfix relay, `mail-relay` on
   `host.respok.app` (`deploy/mail-relay/README.md`), since 2026-10-29
   15:11 UTC: `default_email_provider` is `smtp`, host `mail-relay`, port 587,
-  user and From `noreply@webyar.ai` (WebYar) or `noreply@respok.app`
-  (RESPOK). Before that it was Resend.
+  user and From `noreply@respok.app`. WebYar did too (`noreply@webyar.ai`)
+  until 2026-12-16. Before 2026-10-29 both brands used Resend.
 - No `notification_email_provider` row: operator notifications use the
   default provider too.
 - About 30 mails a month. The relay's IP (`5.39.70.213`) sent its first mail
@@ -265,6 +276,17 @@ brand (291's header says the same):
 4. **Rolling a backend back past 291** sends every mail bare: restore the
    old rows from the dump of step 1 first, then roll back.
 
+Done 2026-10-30, with PR #375:
+- 290 by hand on WebYar at 19:23 UTC, before the merge, and by RESPOK's
+  migrator at 20:19.
+- 291 entered in RESPOK's ledger at 19:23, then merged at 20:18.
+- Backends 25 and 32 were live by 20:19.
+- 291 by hand, after fresh dumps: WebYar at 20:19:42, RESPOK at 20:20:06.
+  Each run replaced 168 rows and added none.
+- Every sent template was rendered in the live backends (WebYar 50 renders,
+  RESPOK 168; light and dark) and none was flagged.
+- No mail went out between the merge and the run.
+
 ## The outbox: retries
 
 `server/services/email/outbox.ts`, table `public.email_outbox` (289b).
@@ -440,13 +462,14 @@ container there that can watch it. The relay offers STARTTLS with a
 certificate of its own, self-signed for `mail-relay` (CN and SAN), made once
 on the host into `deploy/mail-relay/tls/`, mounted read-only and never
 committed; the backends check it against that same certificate, saved as
-the smtp provider's `tls_ca`. Production's hop stays plain until this is
-rolled out, without a mail outage, in this order (the commands are in
-`deploy/mail-relay/README.md`, "TLS"):
+the smtp provider's `tls_ca`. It was rolled out on 2026-11-26 (05:40 to
+05:43 UTC), without a mail outage, in this order (the commands, the record
+and the way back are in `deploy/mail-relay/README.md`, "TLS"):
 
-0. Save each brand's smtp provider with `encryption` `none`. Today's rows have
-   none set, which is `auto`: it would take the STARTTLS the relay starts to
-   offer and refuse the self-signed certificate, and every mail would fail.
+0. Save each brand's smtp provider with `encryption` `none`. A row with none
+   set is `auto`: it would take the STARTTLS the relay starts to offer and
+   refuse the self-signed certificate, and every mail would fail.
+   (Production's rows were saved `none` on 2026-10-30.)
 1. Deploy the relay with TLS offered but not yet required
    (`RELAY_TLS_AUTH_ONLY=no` in its `.env`).
 2. Save each brand's smtp provider with `encryption` `starttls`,
@@ -454,7 +477,9 @@ rolled out, without a mail outage, in this order (the commands are in
 3. Test: the form's Test, then one real mail, and the relay's log shows TLS
    before the sign-in.
 4. Turn on `smtpd_tls_auth_only` (remove `RELAY_TLS_AUTH_ONLY` from `.env`;
-   the compose's default is `yes`) and test again.
+   the compose's default is `yes`) and test again with one real mail per
+   brand: the form's Test passes even for a brand left on `none` (it is not
+   offered AUTH, so nodemailer skips the sign-in), while its mail is refused.
 
 Until step 4 a client may still sign in without TLS; after it, a provider
 saved with `encryption` `none` can no longer send through the relay.
@@ -504,7 +529,8 @@ order of code and SQL is safe either way; still:
 ## Back to Resend
 
 The suppression list, the outbox and every rule above stay as they are; only
-the setting changes.
+the setting changes. WebYar came back this way on 2026-12-16 (above,
+"Production today").
 
 1. In Resend, check that both domains still read Verified (RESPOK's receipts
    of 2026-10-09 to 10-15 were refused with 403), and that the API key exists.

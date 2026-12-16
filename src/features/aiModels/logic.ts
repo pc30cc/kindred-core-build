@@ -1,7 +1,7 @@
 /** Logic shared by the tabs of Super Admin → Providers → AI (no components here). */
 import { useQueryClient } from '@tanstack/react-query';
 import type { useI18n } from '@/i18n';
-import { AI_MODELS_QUERY_KEY, AiModelsApiError, type AiModelRow, type AiModelsOverview } from '@/lib/aiModelsApi';
+import { AI_MODELS_QUERY_KEY, AiModelsApiError, type AiHealthRow, type AiModelRow, type AiModelsOverview } from '@/lib/aiModelsApi';
 
 export const refKey = (r: { provider: string; model: string }) => `${r.provider}/${r.model}`;
 
@@ -22,7 +22,12 @@ export function errorText(t: Translate, err: unknown, section?: 'models' | 'rout
   if (err instanceof AiModelsApiError) {
     const generic = t('adminAiModels.errors.generic', { code: err.code });
     const common = tOr(t, `adminAiModels.errors.${err.code}`, generic);
-    return section ? tOr(t, `adminAiModels.${section}.errors.${err.code}`, common) : common;
+    if (!section) return common;
+    const own = tOr(t, `adminAiModels.${section}.errors.${err.code}`, common);
+    // The field the refusal names, when the section has a sentence for it
+    // (an unpriced embedding provider is not "a chain model without a price").
+    const field = err.field?.split('.')[0];
+    return field ? tOr(t, `adminAiModels.${section}.errors.${err.code}_${field}`, own) : own;
   }
   return err instanceof Error ? err.message : String(err);
 }
@@ -42,6 +47,8 @@ export function customerAmount(irr: number | null, overview: AiModelsOverview): 
 
 /** Models that may be in the chain: enabled, priced, not retired, on a usable provider, chat. */
 export function routableModels(overview: AiModelsOverview): AiModelRow[] {
+  // No customer price can be worked out: nothing may be routed (422 price_incomplete).
+  if (!overview.priceComplete) return [];
   const usable = new Set(overview.providers.filter((p) => p.usable).map((p) => p.id));
   return overview.models.filter((m) => m.kind === 'chat' && m.selectable && m.priced && m.lifecycle !== 'retired' && usable.has(m.provider));
 }
@@ -70,5 +77,17 @@ export function overviewBanners(o: AiModelsOverview): Array<{ key: string; tone:
   else if (!o.routing.embedding) out.push({ key: 'noEmbedding', tone: 'info' });
   if (o.legacy && !o.legacy.imported) out.push({ key: 'legacy', tone: 'info' });
   return out;
+}
+
+
+/**
+ * The state a row reads now: a dead or cooling mark whose end has passed is
+ * over (the routing already treats it as healthy, catalog.ts healthVerdict),
+ * so it reads "Expired", is sorted with the healthy ones and needs no Clear.
+ */
+export function effectiveHealthState(row: AiHealthRow, now = Date.now()): 'ok' | 'cooling' | 'dead' | 'expired' {
+  if (row.state === 'ok') return 'ok';
+  const until = row.cooldownUntil ? Date.parse(row.cooldownUntil) : NaN;
+  return Number.isFinite(until) && until > now ? row.state : 'expired';
 }
 

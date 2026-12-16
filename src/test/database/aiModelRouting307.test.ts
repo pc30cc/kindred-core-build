@@ -93,16 +93,30 @@ describe('migration 307 — AI providers, catalog, health', () => {
     expect(rows[0].n).toBe(1);
   });
 
-  it('both new tables are server-only', async () => {
+  it('both new tables are server-only: no privilege at all for PUBLIC, anon or authenticated; everything for service_role', async () => {
+    const NONE = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
     for (const table of ['ai_platform_providers', 'ai_model_health']) {
       const { rows } = await db.query<{ on: boolean }>(
         `SELECT relrowsecurity AS on FROM pg_class WHERE oid = $1::regclass`, [`public.${table}`]);
       expect(rows[0].on, table).toBe(true);
-      const grants = await db.query<{ anon: boolean; auth: boolean; svc: boolean }>(
-        `SELECT has_table_privilege('anon', $1, 'select') AS anon,
-                has_table_privilege('authenticated', $1, 'select') AS auth,
-                has_table_privilege('service_role', $1, 'select, insert, update, delete') AS svc`, [`public.${table}`]);
-      expect(grants.rows[0], table).toEqual({ anon: false, auth: false, svc: true });
+      // One privilege at a time: has_table_privilege with a list is true when ANY is held.
+      for (const role of ['anon', 'authenticated']) {
+        for (const priv of NONE) {
+          const r = await db.query<{ has: boolean }>('SELECT has_table_privilege($1, $2, $3) AS has', [role, `public.${table}`, priv]);
+          expect(r.rows[0].has, `${role} ${priv} ${table}`).toBe(false);
+        }
+      }
+      // PUBLIC holds nothing in the table's ACL.
+      const acl = await db.query<{ grantee: string; privilege_type: string }>(
+        `SELECT grantee, privilege_type FROM information_schema.role_table_grants WHERE table_schema = 'public' AND table_name = $1`, [table]);
+      expect(acl.rows.filter((g) => ['PUBLIC', 'anon', 'authenticated'].includes(g.grantee)), table).toEqual([]);
+      for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+        const r = await db.query<{ has: boolean }>('SELECT has_table_privilege($1, $2, $3) AS has', ['service_role', `public.${table}`, priv]);
+        expect(r.rows[0].has, `service_role ${priv} ${table}`).toBe(true);
+      }
+      const policy = await db.query<{ roles: string[]; cmd: string; qual: string; with_check: string }>(
+        `SELECT roles::text[] AS roles, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = $1`, [table]);
+      expect(policy.rows, table).toEqual([{ roles: ['service_role'], cmd: 'ALL', qual: 'true', with_check: 'true' }]);
     }
   });
 

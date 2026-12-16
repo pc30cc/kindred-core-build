@@ -28,7 +28,7 @@ import { aiModelsApi, type AiModelRow, type AiModelsOverview } from '@/lib/aiMod
 import { conversationCostIrr } from '../../../shared/ai/conversationCost';
 import { MODEL_CATALOG_AS_OF } from '../../../shared/ai/modelCatalog';
 import { formatCount, formatCustomer, formatUsd } from './format';
-import { Latin } from './shared';
+import { Latin, TLatin } from './shared';
 import { customerAmount, errorText, useRefreshOverview } from './logic';
 
 function StatusBadges({ row }: { row: AiModelRow }) {
@@ -95,7 +95,7 @@ function PriceDialog({ row, overview, onClose }: { row: AiModelRow; overview: Ai
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t('adminAiModels.price.title', { model: row.model })}</DialogTitle>
+          <DialogTitle><TLatin text={(v) => t('adminAiModels.price.title', v)} values={{ model: row.model }} /></DialogTitle>
           <DialogDescription>{t('adminAiModels.price.hint')}</DialogDescription>
         </DialogHeader>
         {s && (
@@ -205,9 +205,11 @@ function ModelRow({ row, overview, onEditPrice }: { row: AiModelRow; overview: A
   });
   const test = useMutation({
     mutationFn: () => aiModelsApi.testModel(row.provider, row.model),
-    onSuccess: (r) => toast(r.ok
-      ? { title: t('adminAiModels.providers.testOk', { ms: r.latencyMs ?? 0, model: r.model }) }
-      : { title: t('adminAiModels.providers.testFailed', { error: r.error ?? '' }), variant: 'destructive' }),
+    onSuccess: (r) => {
+      // A node in the description: the model id and the error stay Latin.
+      if (r.ok) toast({ description: <TLatin text={(v) => t('adminAiModels.providers.testOk', { ...v, ms: r.latencyMs ?? 0 })} values={{ model: r.model }} /> });
+      else toast({ description: <TLatin text={(v) => t('adminAiModels.providers.testFailed', v)} values={{ error: r.error ?? '' }} />, variant: 'destructive' });
+    },
     onError: (err) => toast({ title: errorText(t, err), variant: 'destructive' }),
   });
   const caps = (['json', 'tools', 'reasoning'] as const).filter((c) => row.capabilities?.[c]);
@@ -244,15 +246,15 @@ function ModelRow({ row, overview, onEditPrice }: { row: AiModelRow; overview: A
       <td className="p-2">
         <Switch
           checked={row.selectable}
-          disabled={toggle.isPending || (!row.selectable && (!row.priced || row.lifecycle === 'retired'))}
-          onCheckedChange={(v) => toggle.mutate({ selectable: v })}
+          disabled={toggle.isPending || (!row.selectable && (!row.priced || row.lifecycle === 'retired' || !overview.priceComplete))}
+          onCheckedChange={(v) => toggle.mutate(v ? { selectable: true } : { selectable: false, workspaceSelectable: false })}
           aria-label={t('adminAiModels.models.columns.enabled')}
         />
       </td>
       <td className="p-2">
         <Switch
           checked={row.workspaceSelectable}
-          disabled={toggle.isPending || row.kind === 'embedding' || (!row.workspaceSelectable && !row.selectable)}
+          disabled={toggle.isPending || row.kind === 'embedding' || (!row.workspaceSelectable && (!row.selectable || !overview.priceComplete))}
           onCheckedChange={(v) => toggle.mutate({ workspaceSelectable: v })}
           aria-label={t('adminAiModels.models.columns.workspaces')}
         />

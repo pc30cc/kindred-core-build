@@ -192,5 +192,9 @@ export const aiModelsApi = {
     call<{ results: Array<RouteRef & { ok: boolean; latencyMs?: number; error: string | null; code?: string }> }>(
       '/routing/test', json('POST', chain ? { chain } : {})),
   clearHealth: (provider: string, model?: string | null) => call<{ success: true; cleared: number }>('/health/clear', json('POST', { provider, model: model ?? null })),
-  importLegacy: () => call<{ success: true; provider: string; model: string | null; chained: boolean; reason?: string }>('/import-legacy', json('POST', {})),
+  importLegacy: () => call<{
+    success: true; provider: string; model: string | null; chained: boolean; reason?: string;
+    fallbacks?: string[]; skipped?: Array<{ model: string; reason: string }>;
+  }>('/import-legacy', json('POST', {})),
+  removeLegacyKey: () => call<{ success: true; provider: string }>('/legacy/remove-key', json('POST', {})),
 };

@@ -111,8 +111,10 @@ describe('changing the default model', () => {
     expect(within(dialog).getByTestId('confirm-new-conversation').textContent).toBe('451 Toman'); // 4509 IRR
     const plan = table.querySelector('[data-plan="business-ai"]')!;
     expect(plan.textContent).toContain('Business + AI');
-    expect(plan.textContent).toContain('≈ 5,058'); // 50,000,000 ÷ 9,884
-    expect(plan.textContent).toContain('≈ 11,088'); // 50,000,000 ÷ 4,509
+    // Counted like the pricing pages (aiConversationsEstimate, PR 4): 50,000,000 ÷ 9,884 = 5,058.7 → 5,100;
+    // ÷ 4,509 = 11,088.9 → 11,100.
+    expect(plan.textContent).toContain('≈ 5,100');
+    expect(plan.textContent).toContain('≈ 11,100');
     expect(table.textContent).not.toMatch(/Rial|IRR/);
 
     fireEvent.click(within(dialog).getByRole('button', { name: R.cancel }));

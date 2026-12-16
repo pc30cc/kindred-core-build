@@ -125,6 +125,7 @@ describe('Super Admin locale strings name Toman, never Rial', () => {
     l.adminAiModels.profile.description,
     l.adminAiModels.profile.publicSwitchHint,
     l.adminAiModels.profile.publicNow,
+    l.adminAiModels.profile.publicOnFallback,
     l.adminAiModels.routing.confirmPublicOff,
     l.adminAiModels.routing.confirmPublicOn,
   ];

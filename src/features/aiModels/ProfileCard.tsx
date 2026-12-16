@@ -112,7 +112,12 @@ export function ProfileCard({ overview }: { overview: AiModelsOverview }) {
             <Label htmlFor="ai-public-prices" className="text-sm">{t('adminAiModels.profile.publicSwitch')}</Label>
             <p className="text-[11px] text-muted-foreground">{t('adminAiModels.profile.publicSwitchHint')}</p>
             <p className="text-xs" data-testid="ai-public-basis">
-              {t(profile.usedForPublicPrices ? 'adminAiModels.profile.publicOn' : 'adminAiModels.profile.publicOff')}
+              {/* From what the server counts with, not the switch alone: on but on the fixed amount says so. */}
+              {t(!profile.usedForPublicPrices
+                ? 'adminAiModels.profile.publicOff'
+                : basis?.followsModel
+                  ? 'adminAiModels.profile.publicOn'
+                  : 'adminAiModels.profile.publicOnFallback')}
               {basis && (
                 <>
                   {' '}

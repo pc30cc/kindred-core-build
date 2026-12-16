@@ -423,3 +423,34 @@ describe('model ids stay Latin in Persian sentences (review, PR 4)', () => {
     expect(island?.getAttribute('dir')).toBe('ltr');
   });
 });
+
+describe('the public-prices line says what the server counts with (review round 2)', () => {
+  const measured = (followsModel: boolean, on: boolean) => {
+    current = overview('iran');
+    current.profile = { ...current.profile, measured: true, sampleSize: 420, windowDays: 30, usedForPublicPrices: on };
+    current.publicBasis = { costIrr: followsModel ? 4509 : 5000, customer: followsModel ? 4509 : 5000, followsModel, model: { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna' } };
+  };
+
+  it('on and following the model', async () => {
+    measured(true, true);
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    expect((await screen.findByTestId('ai-public-basis')).textContent).toContain(en.adminAiModels.profile.publicOn);
+  });
+
+  it('on but on the fixed amount (a price, the rate or the multiplier missing)', async () => {
+    measured(false, true);
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    const line = await screen.findByTestId('ai-public-basis');
+    expect(line.textContent).toContain(en.adminAiModels.profile.publicOnFallback);
+    expect(line.textContent).not.toContain(en.adminAiModels.profile.publicOn);
+  });
+
+  it('off', async () => {
+    measured(true, false);
+    renderPanel('en');
+    await openTab(en.adminAiModels.tabs.routing);
+    expect((await screen.findByTestId('ai-public-basis')).textContent).toContain(en.adminAiModels.profile.publicOff);
+  });
+});

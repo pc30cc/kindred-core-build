@@ -180,13 +180,18 @@ adapter may special-case a provider. The setting
 (`app_runtime_config.default_email_provider`) wins over `RESEND_API_KEY`,
 `SENDGRID_API_KEY` and `SMTP_*`, which only fill blanks; its secrets are
 encrypted under `PLUGIN_SECRETS_MASTER_KEY` on save and never reach a browser.
-Since 2026-10-29 15:11 UTC both brands send through our own Postfix relay,
+WebYar sends through Resend again since 2026-12-16 08:31 UTC (owner: Gmail
+put the relay's new IP in Spam; domain `webyar.ai` verified there, DKIM
+`resend._domainkey`, envelope `send.webyar.ai`; bounces through Resend's
+webhook to `/api/email-events/resend`; the relay row it replaced and its way
+back: `/root/resend-switch-20261216/` on the host). RESPOK sends through our
+own Postfix relay, as both brands did from 2026-10-29 15:11 UTC,
 `mail-relay` on host.respok.app (`deploy/mail-relay/`: SASL per brand on
 `mail-relay:587` over the coolify network, DKIM selector `mx2026`, PTR
 `mail.respok.app`); receiving stays on iCloud. Since 2026-11-26 that hop has
 STARTTLS with the relay's own certificate (self-signed for `mail-relay`, made
-on the host into `/opt/mail-relay/tls/`, never committed; both brands' smtp
-providers check it as `tls_ca`, `encryption` `starttls`) and no AUTH before
+on the host into `/opt/mail-relay/tls/`, never committed; a brand's smtp
+provider checks it as `tls_ca`, `encryption` `starttls`) and no AUTH before
 it, and the relay's bounce watcher runs beside it. A brand saved back to
 `encryption` `none` can no longer send; going back to the 2026-10-29 relay
 first clears what the new compose wrote into the carried-over `main.cf`
@@ -364,8 +369,9 @@ The same server also runs:
   answer 503 and 523 (seen 2026-10-22), so WebYar's WooCommerce connection
   to `p.webyar.ai` reads offline (`commerce_invalid_response`). That is the
   shop, not the sync; bringing them back is the owner's call.
-- `mail-relay` (Postfix) and its bounce watcher, both brands' outgoing mail:
-  a compose project outside Coolify (`deploy/mail-relay/README.md`).
+- `mail-relay` (Postfix) and its bounce watcher, RESPOK's outgoing mail
+  (WebYar's too until 2026-12-16, now Resend's): a compose project outside
+  Coolify (`deploy/mail-relay/README.md`).
 - The landing pages: app 1 `webyar.ai` (repo `pc30cc/webyarlanding`), app 27
   LimerLanding `limer.tr` (repo `pc30cc/lart`), app 28 RESPOK Landing.
 - The desktop downloads of both brands (since 2026-10-09): container

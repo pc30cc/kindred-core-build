@@ -20,13 +20,24 @@ provider), `server/services/email/providerConfigStore.ts` (the setting),
 migrations 289 (suppressions), 289b (the outbox) and 289g (the offline
 notice's switch, the outbox's supersede rank, a quota's use given back).
 
-## Production today (2026-10-29)
+## Production today (2026-12-16)
 
-- Both brands send through our own Postfix relay, `mail-relay` on
+- WebYar sends through Resend since 2026-12-16 08:31 UTC (owner, after Gmail
+  put the relay's mail in Spam although SPF, DKIM and DMARC passed: the
+  relay's IP was new): `default_email_provider` is `resend`, From
+  `Webyar <noreply@webyar.ai>`, Reply-To `support@webyar.ai`, the key and the
+  webhook secret sealed. Domain `webyar.ai` is verified in Resend
+  (`ap-northeast-1`; DKIM `resend._domainkey.webyar.ai`, SPF and MX on
+  `send.webyar.ai`); bounces and complaints come through Resend's webhook to
+  `https://api.webyar.ai/api/email-events/resend`. Done as "Back to Resend"
+  below, through the store; the relay row it replaced (secrets still sealed)
+  and a script that puts it back: `/root/resend-switch-20261216/` on the
+  host.
+- RESPOK sends through our own Postfix relay, `mail-relay` on
   `host.respok.app` (`deploy/mail-relay/README.md`), since 2026-10-29
   15:11 UTC: `default_email_provider` is `smtp`, host `mail-relay`, port 587,
-  user and From `noreply@webyar.ai` (WebYar) or `noreply@respok.app`
-  (RESPOK). Before that it was Resend.
+  user and From `noreply@respok.app`. WebYar did too (`noreply@webyar.ai`)
+  until 2026-12-16. Before 2026-10-29 both brands used Resend.
 - No `notification_email_provider` row: operator notifications use the
   default provider too.
 - About 30 mails a month. The relay's IP (`5.39.70.213`) sent its first mail
@@ -518,7 +529,8 @@ order of code and SQL is safe either way; still:
 ## Back to Resend
 
 The suppression list, the outbox and every rule above stay as they are; only
-the setting changes.
+the setting changes. WebYar came back this way on 2026-12-16 (above,
+"Production today").
 
 1. In Resend, check that both domains still read Verified (RESPOK's receipts
    of 2026-10-09 to 10-15 were refused with 403), and that the API key exists.

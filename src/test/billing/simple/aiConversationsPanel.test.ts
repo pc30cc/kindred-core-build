@@ -4,14 +4,16 @@
  * conversationPricing.ts workspaceConversationBasis, used by
  * listPlanOptions and aiSection):
  *
- *   - the platform chain and the legacy row answer with the public basis
- *     (the website's number, a cooldown included);
- *   - a workspace's own choice (PR 3's source 'workspace_choice', through
- *     resolveAIRoute) answers at that model's price when it has one, else
- *     the public basis;
- *   - the switch off keeps the fixed 5000 Rial basis whatever the route;
- *   - the plan picker carries ai_conversations / ai_conversation_model per
- *     plan; the AI section carries the cost of one conversation in the
+ *   - without a saved choice every number is the public basis (the website's);
+ *   - a SAVED choice (PR 3; server/services/ai/pricingChoice.ts) is priced
+ *     from the catalog, never from the live route: a cooling chosen model
+ *     keeps its numbers (owner decision 2); a dead, retired, unoffered or
+ *     unpriced one falls back to the public basis;
+ *   - the plan picker applies the saved model only to plans with
+ *     ai_model_choice; every other plan reads the public basis (review, PR 4);
+ *   - the AI card applies it only while the current plan allows choosing;
+ *   - the switch off keeps the fixed 5000 Rial basis whatever was saved;
+ *   - the AI section carries the cost of one conversation in the
  *     account currency (Rial stored for Toman in Iran; USD or TRY cents
  *     abroad, at billing_ai_wallet_rate), the wallet's conversations
  *     (rounded down) and each pack's.
@@ -22,13 +24,16 @@ type Row = Record<string, unknown>;
 
 const h = vi.hoisted(() => ({
   profile: null as Row | null,
-  route: null as null | { source: string; entries: Array<{ provider: string; model: string }> },
+  /** The workspace's saved model (PR 3), and whether its plan lets it choose. */
+  saved: null as null | { provider: string; model: string },
+  allows: false,
   snapshot: null as unknown,
   rates: {} as Record<string, number | null>,
   plans: [] as Row[],
   lots: [] as Row[],
   account: null as Row | null,
   packs: {} as Row,
+  health: [] as Row[],
 }));
 
 function client() {
@@ -72,9 +77,14 @@ vi.mock('../../../../server/services/ai-billing/rates.js', async (importOriginal
   ...(await importOriginal<typeof import('../../../../server/services/ai-billing/rates.js')>()),
   resolveFx: async () => ({ id: 'fx', from_currency: 'USD', to_currency: 'IRR', rate: '2221000' }),
 }));
+vi.mock('../../../../server/services/ai/pricingChoice.js', () => ({
+  savedChoiceRef: async () => h.saved,
+  planAllowsChoice: async () => h.allows,
+}));
 vi.mock('../../../../server/services/ai/routing.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/services/ai/routing.js')>()),
-  resolveAIRoute: async () => h.route,
+  // The prices never read the live route.
+  resolveAIRoute: async () => { throw new Error('the prices must not read the call route'); },
 }));
 vi.mock('../../../../server/services/ai/catalog.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/services/ai/catalog.js')>()),
@@ -113,7 +123,7 @@ function snapshot() {
       [modelKey('openai', 'gpt-5.4-mini'), price('0.75', '4.50')],
     ]),
     routing: { version: 1, chain: [{ provider: 'openai', model: 'gpt-6-luna' }], embedding: null, failover: { max_attempts: 3, interactive_deadline_ms: 40000, background_deadline_ms: 90000 } },
-    health: new Map(),
+    health: new Map(h.health.map((r) => [modelKey('openai', String(r.model_key)), r])),
     loadedAt: Date.now(),
   };
 }
@@ -127,7 +137,9 @@ const FIXED = { costIrr: 5000, modelDisplayName: null };
 beforeEach(() => {
   resetConversationPricing();
   h.profile = { ...MEASURED };
-  h.route = { source: 'platform_chain', entries: [{ provider: 'openai', model: 'gpt-6-luna' }] };
+  h.saved = null;
+  h.allows = false;
+  h.health = [];
   h.snapshot = snapshot();
   h.rates = { IRR: 1, USD: 2_200_000, TRY: 64_000 };
   h.plans = [];
@@ -137,47 +149,96 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
-describe('workspaceConversationBasis', () => {
-  it('the platform chain and the legacy row answer with the public basis', async () => {
-    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
-    h.route = { source: 'legacy_default', entries: [{ provider: 'openai', model: 'gpt-5.4-mini' }] };
+describe('workspaceConversationBasis (the AI card)', () => {
+  const MINI_REF = { provider: 'openai', model: 'gpt-5.4-mini' };
+
+  it('no saved choice: the public basis', async () => {
+    h.allows = true;
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
   });
 
-  it('a workspace\'s own choice answers at its model\'s price', async () => {
-    h.route = { source: 'workspace_choice', entries: [{ provider: 'openai', model: 'gpt-5.4-mini' }, { provider: 'openai', model: 'gpt-6-luna' }] };
+  it('a saved choice on a plan that allows it answers at its own price', async () => {
+    h.saved = MINI_REF;
+    h.allows = true;
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(MINI);
   });
 
-  it('a chosen model without a price, or no route, answers with the public basis', async () => {
-    h.route = { source: 'workspace_choice', entries: [{ provider: 'openai', model: 'gpt-free' }] };
-    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
-    h.route = null;
+  it('a saved choice on a plan without ai_model_choice: the public basis', async () => {
+    h.saved = MINI_REF;
+    h.allows = false;
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
   });
 
-  it('the switch off keeps the fixed basis, whatever the route', async () => {
+  it('a cooling chosen model keeps its numbers; a dead one falls back', async () => {
+    h.saved = MINI_REF;
+    h.allows = true;
+    const until = new Date(Date.now() + 600_000).toISOString();
+    h.health = [{ provider: 'openai', model_key: 'gpt-5.4-mini', state: 'cooling', cooldown_until: until }];
+    h.snapshot = snapshot();
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(MINI);
+    h.health = [{ provider: 'openai', model_key: 'gpt-5.4-mini', state: 'dead', cooldown_until: until }];
+    h.snapshot = snapshot();
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
+  });
+
+  it('a saved model unpriced, not offered to workspaces or retired: the public basis', async () => {
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-free' };
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
+    h.saved = MINI_REF;
+    const snap = snapshot();
+    snap.models.set(modelKey('openai', 'gpt-5.4-mini'), model('gpt-5.4-mini', { workspace_selectable: false }));
+    h.snapshot = snap;
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
+    const retired = snapshot();
+    retired.models.set(modelKey('openai', 'gpt-5.4-mini'), model('gpt-5.4-mini', { lifecycle: 'retired' }));
+    h.snapshot = retired;
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
+  });
+
+  it('the switch off keeps the fixed basis, whatever was saved', async () => {
     h.profile = { ...MEASURED, use_for_public_prices: false };
-    h.route = { source: 'workspace_choice', entries: [{ provider: 'openai', model: 'gpt-5.4-mini' }] };
+    h.saved = MINI_REF;
+    h.allows = true;
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(FIXED);
   });
 });
 
 describe('the plan picker (listPlanOptions)', () => {
-  it('carries ai_conversations and the model per plan', async () => {
-    h.plans = [
-      { id: 'p1', slug: 'free', name: 'Free', is_free: true, is_active: true, sort_order: 0, limits: {}, entitlements: {}, prices: {}, ai_allowance: {} },
-      { id: 'p2', slug: 'pro-ai', name: 'Pro + AI', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: {}, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } },
-    ];
+  const plan = (id: string, slug: string, credit: number, entitlements: Row = {}) => ({
+    id, slug, name: slug, is_free: credit === 0, is_active: true, sort_order: 1, limits: {}, entitlements,
+    prices: credit === 0 ? {} : { USD: { monthly: 2900 } }, ai_allowance: credit ? { IRR: credit } : {},
+  });
+
+  it('the public basis on every plan without a saved choice', async () => {
+    h.plans = [plan('p1', 'free', 0), plan('p2', 'pro-ai', 11_000_000), plan('p3', 'business-ai', 33_000_000, { ai_model_choice: true })];
     const options = await listPlanOptions(cfg, 'USD', 'ws-1');
     expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
       ['free', 0, 'GPT-6 Luna'],
       ['pro-ai', 750, 'GPT-6 Luna'],
+      ['business-ai', 2300, 'GPT-6 Luna'],
     ]);
+  });
+
+  it('a saved model counts only on plans with ai_model_choice; the others read the platform default', async () => {
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.allows = true;
+    h.plans = [plan('p2', 'pro-ai', 11_000_000), plan('p3', 'business-ai', 33_000_000, { ai_model_choice: true }), plan('p4', 'odd', 33_000_000, { ai_model_choice: 'yes' })];
+    const options = await listPlanOptions(cfg, 'USD', 'ws-1');
+    // 33,000,000 / 115,936 = 284.6 → 300 (nearest 50); pro-ai and 'odd' (not exactly true) at luna.
+    expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model])).toEqual([
+      ['pro-ai', 750, 'GPT-6 Luna'],
+      ['business-ai', 300, 'Mini (fast)'],
+      ['odd', 2300, 'GPT-6 Luna'],
+    ]);
+  });
+
+  it('the switch off: the fixed basis on every plan', async () => {
     h.profile = null;
-    resetConversationPricing();
-    const fixed = await listPlanOptions(cfg, 'USD', 'ws-1');
-    expect(fixed.find((o) => o.slug === 'pro-ai')).toMatchObject({ ai_conversations: 2200, ai_conversation_model: null });
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.plans = [plan('p3', 'business-ai', 11_000_000, { ai_model_choice: true })];
+    const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
+    expect(o).toMatchObject({ ai_conversations: 2200, ai_conversation_model: null });
   });
 });
 

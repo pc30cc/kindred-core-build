@@ -489,9 +489,15 @@ follows the model that answers, not a fixed amount
   entry that is enabled, on a usable provider, priced and neither retired
   nor dead (owner decision 2: a cooldown does not move public numbers; a
   dead or retired head does); without a chain, the legacy row's model if it
-  is priced. A workspace: its effective head model through `resolveAIRoute`
-  (its own choice once PR 3 is merged; the platform chain answers with the
-  public number). The website shows the model's display name only.
+  is priced. A workspace: the model it SAVED (PR 3), read from the saved
+  choice and the catalog (enabled, offered to workspaces, priced, not
+  retired, not dead; a cooldown does not move it), never from the live call
+  route, and only on a plan with `ai_model_choice`: the plan picker counts
+  each other plan at the public number (that plan would use the platform
+  default), and the AI card uses the saved model only while the current
+  plan allows choosing (`server/services/ai/pricingChoice.ts`). Everything
+  else reads the public number. The website shows the model's display name
+  only.
 - **The token profile** (`app_runtime_config.ai_conversation_profile`:
   `input_tokens`, `output_tokens`, `window_days`, `measured_at`,
   `measured_by`, `sample_size`, `use_for_public_prices`). Routing tab →
@@ -515,10 +521,9 @@ follows the model that answers, not a fixed amount
   rate or multiplier, a failed read) keeps 5000 Rial; the plans list never
   fails for it. Public numbers are memoized 60 s per process and dropped by
   cache scope `ai` (a profile save, the switch, a price publish).
-- **Accepted for v1 (coordinator, 2026-12-16):** while the public basis is
-  the fallback (the switch off, or the FX rate, multiplier, profile or a
-  priced chain model missing), a workspace's own priced model choice (PR 3)
-  shows the fallback too, not its own price.
+- **The switch off** (or the FX rate, multiplier or profile missing) keeps
+  the fixed basis for a workspace's own model too; a saved model that cannot
+  be priced falls back to the public number.
 - **Currency.** Iran: Rial stored, Toman shown. International: the
   customer's USD or TRY through `billing_ai_wallet_rate` (the card's cost
   of a conversation in cents or kuruş, hidden under one minor unit), never

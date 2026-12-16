@@ -21,7 +21,7 @@ import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEve
 import { aiWalletRate } from './aiPacks.js';
 import { walletToMinor } from '../../../../shared/aiPacks.js';
 import { aiConversationsEstimate, planAiAllowance } from '../../../../shared/planLimits.js';
-import { workspaceConversationBasis } from '../../ai/conversationPricing.js';
+import { planBasis, publicConversationBasis, workspaceChoiceBasis } from '../../ai/conversationPricing.js';
 import { readWithColumnFallback } from '../../../lib/missingColumn.js';
 import { PLAN_COLUMNS_305, pricingGroupOf, type PricingGroup } from '../../../../shared/pricingGroup.js';
 import { entitlementsForEdition } from '../../../../shared/edition.js';
@@ -50,9 +50,10 @@ export interface PlanOption {
   /** The same in minor units of the account currency (the billing page's rate); null without a rate. */
   ai_credit_monthly_minor: number | null;
   /**
-   * About how many AI conversations that credit pays for, at the workspace's
-   * effective head model (server/services/ai/conversationPricing.ts; the
-   * fixed 5000 Rial basis while the public-prices switch is off). 0 without credit.
+   * About how many AI conversations that credit pays for: at the model the
+   * workspace saved on a plan with ai_model_choice, else at the platform
+   * default (server/services/ai/conversationPricing.ts; the fixed 5000 Rial
+   * basis while the public-prices switch is off). 0 without credit.
    */
   ai_conversations: number;
   /** The model the estimate follows (display name only); null on the fixed basis. */
@@ -126,11 +127,16 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
   ]);
   if (error) throw new Error((error as { message?: string }).message || 'plans read failed');
   const rows = ((data ?? []) as Array<Record<string, unknown>>).filter((row) => !RESERVED_SLUGS.has(String(row.slug ?? '')));
-  const [aiCredits, rate, basis] = await Promise.all([
+  const [aiCredits, rate, bases] = await Promise.all([
     planAiCredits(config, workspaceId, rows),
     aiWalletRate(config, currency),
-    workspaceConversationBasis(config, workspaceId),
+    // The public basis, and the workspace's saved model's (applied only to
+    // plans with ai_model_choice: another plan would use the platform default).
+    Promise.all([publicConversationBasis(config), workspaceChoiceBasis(config, workspaceId)]),
   ]);
+  const [publicBasis, choiceBasis] = bases;
+  const basisOf = (row: Record<string, unknown>) =>
+    planBasis({ entitlements: row.entitlements as Record<string, unknown> | null }, publicBasis, choiceBasis);
   const out: PlanOption[] = [];
   for (const row of rows) {
     const slug = String(row.slug ?? '');
@@ -153,8 +159,8 @@ export async function listPlanOptions(config: ServerConfig, currency: string, wo
       price_yearly_minor: yearly,
       ai_credit_monthly: aiCredits.get(String(row.id)) ?? 0,
       ai_credit_monthly_minor: walletToMinor(aiCredits.get(String(row.id)) ?? 0, rate, currency),
-      ai_conversations: aiConversationsEstimate(aiCredits.get(String(row.id)) ?? 0, basis.costIrr),
-      ai_conversation_model: basis.modelDisplayName,
+      ai_conversations: aiConversationsEstimate(aiCredits.get(String(row.id)) ?? 0, basisOf(row).costIrr),
+      ai_conversation_model: basisOf(row).modelDisplayName,
       pricing_group: pricingGroupOf(row.pricing_group),
       is_popular: row.is_popular === true,
     });

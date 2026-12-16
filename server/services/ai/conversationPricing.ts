@@ -20,10 +20,10 @@
  * or multiplier, or a read that fails. Never a charge: the charge is each
  * turn's usage priced by its rate card (server/services/ai-billing).
  *
- * A workspace's basis follows its effective head model through routing's
- * resolver (resolveAIRoute), so a workspace's own choice (PR 3) is honoured
- * once it exists; the platform's chain and the legacy row answer with the
- * public basis, so the billing page and the website show the same number.
+ * A workspace's basis follows the model it SAVED (PR 3) on a plan that lets
+ * it choose, from the saved choice and the catalog, never from the live call
+ * route (a cooldown must not move numbers); every other plan and workspace
+ * reads the public basis, the website's number.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -42,8 +42,9 @@ import {
   type CatalogSnapshot,
   type OpenPrice,
 } from './catalog.js';
-import { resolveAIRoute } from './routing.js';
+import { planAllowsChoice, savedChoiceRef } from './pricingChoice.js';
 import { suggestedModel } from '../../../shared/ai/modelCatalog.js';
+import type { RouteRef } from '../../../shared/ai/modelRouting.js';
 import {
   AI_CONVERSATION_PROFILE_KEY,
   PROFILE_WINDOW_DAYS,
@@ -199,31 +200,69 @@ export async function publicConversationBasis(config: ServerConfig): Promise<Con
 }
 
 /**
- * A workspace's basis: its effective head model (resolveAIRoute). The
- * platform chain and the legacy row answer with the public basis (the same
- * number as the website, a cooldown included); a workspace's own choice or
- * key answers with that model's price when it has one, else the public
- * basis. Never throws.
+ * Whether a saved workspace choice can be priced now: on a usable provider,
+ * enabled, offered to workspaces, not retired, priced and not dead. A
+ * cooldown does not count against it (owner decision 2: numbers must not
+ * flicker with an outage), unlike the call route, which skips a cooling
+ * choice for that one call.
+ */
+function choiceProblem(snap: CatalogSnapshot, ref: RouteRef): boolean {
+  if (entryProblem(snap, ref, {}, true) !== null) return true;
+  const row = snap.models.get(modelKey(ref.provider, ref.model));
+  if (!row?.workspace_selectable) return true;
+  return healthVerdict(snap, ref).state === 'dead';
+}
+
+/**
+ * The basis of the model the workspace SAVED (PR 3), from the saved choice
+ * and the catalog, never from the live route: null when it saved none, the
+ * model cannot be priced now (choiceProblem), or the basis is the fixed
+ * fallback (the switch off, or FX, the multiplier or the profile missing).
+ * It does not check the plan: the caller decides which plans it applies to.
+ * Never throws.
+ */
+export async function workspaceChoiceBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis | null> {
+  if (!workspaceId) return null;
+  try {
+    const ref = await savedChoiceRef(config, workspaceId);
+    if (!ref) return null;
+    const snap = await getCatalogSnapshot(config);
+    if (snap.status !== 'ok' || choiceProblem(snap, ref)) return null;
+    const price = snap.prices.get(modelKey(ref.provider, ref.model));
+    if (!price || !isPriced(price)) return null;
+    const [sell, profile] = await Promise.all([readSellInputs(config), readConversationProfile(config)]);
+    const basis = basisFor({ displayName: displayNameOf(snap, ref.provider, ref.model), price }, sell, profile);
+    return basis === FALLBACK_CONVERSATION_BASIS ? null : basis;
+  } catch (err) {
+    console.warn('[ai-pricing] workspace choice basis unavailable:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/**
+ * The basis for one plan in a workspace's plan picker: the workspace's saved
+ * model only on a plan that lets it choose (`ai_model_choice` exactly true
+ * in the plan's entitlements), else the public basis (that plan would answer
+ * with the platform default).
+ */
+export function planBasis(
+  plan: { entitlements?: Record<string, unknown> | null },
+  pub: ConversationBasis,
+  choice: ConversationBasis | null,
+): ConversationBasis {
+  return choice && plan.entitlements?.ai_model_choice === true ? choice : pub;
+}
+
+/**
+ * A workspace's basis now (the billing page's AI card): its saved model's
+ * when its current plan allows choosing and the model can be priced, else
+ * the public basis (the website's number). Never throws.
  */
 export async function workspaceConversationBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
-  const pub = await publicConversationBasis(config);
-  if (!workspaceId || pub === FALLBACK_CONVERSATION_BASIS) return pub;
-  try {
-    const route = await resolveAIRoute(config, workspaceId);
-    if (!route || route.source === 'platform_chain' || route.source === 'legacy_default') return pub;
-    const head = route.entries[0];
-    if (!head) return pub;
-    const snap = await getCatalogSnapshot(config).catch(() => null);
-    const prices = snap?.status === 'ok' ? snap.prices : await readOpenPrices(config);
-    const price = prices.get(modelKey(head.provider, head.model));
-    if (!price || !isPriced(price)) return pub;
-    const [sell, profile] = await Promise.all([readSellInputs(config), readConversationProfile(config)]);
-    const basis = basisFor({ displayName: displayNameOf(snap, head.provider, head.model), price }, sell, profile);
-    return basis === FALLBACK_CONVERSATION_BASIS ? pub : basis;
-  } catch (err) {
-    console.warn('[ai-pricing] workspace basis unavailable, using the public one:', err instanceof Error ? err.message : err);
-    return pub;
-  }
+  const [pub, choice] = await Promise.all([publicConversationBasis(config), workspaceChoiceBasis(config, workspaceId)]);
+  if (!choice || !workspaceId) return pub;
+  const allowed = await planAllowsChoice(config, workspaceId).catch(() => false);
+  return allowed ? choice : pub;
 }
 
 // ─── Measuring the profile ───────────────────────────────────────────────

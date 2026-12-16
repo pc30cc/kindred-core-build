@@ -1413,9 +1413,10 @@ plan guessed from its position.
     `model` (`{ display_name }` only: never a provider, host or key). The
     landing sites (webyarlanding, the RESPOK site) read `conversations` as
     before and need no change.
-  - The billing page counts the same way at the **workspace's** effective
-    head model (`resolveAIRoute`: a workspace's own model choice when it has
-    one, else the public number): the plan picker's `ai_conversations` /
+  - The billing page counts the same way: at the model the workspace saved
+    (PR 3) on a plan with `ai_model_choice` (from the saved choice and the
+    catalog, never the live route, so a cooldown does not move it), else at
+    the public number: the plan picker's `ai_conversations` /
     `ai_conversation_model` per plan, and the AI card's `conversations`
     (the cost of one conversation in the account currency: Rial shown as
     Toman in Iran, USD or TRY cents abroad at `billing_ai_wallet_rate`; the

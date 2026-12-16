@@ -1,9 +1,11 @@
 # mail-relay: the platform's outgoing mail
 
-Since 2026-10-29 15:11 UTC both brands send every platform mail (resets,
+Since 2026-10-29 15:11 UTC RESPOK sends every platform mail (resets,
 codes, invitations, receipts, notifications) through our own Postfix relay on
 `host.respok.app`, instead of Resend: `app_runtime_config.default_email_provider`
-is `smtp` on both databases, host `mail-relay`, port 587. How the platform
+is `smtp` on its database, host `mail-relay`, port 587. WebYar did too until
+2026-12-16 08:31 UTC, when it went back to Resend (owner); its relay user and
+DKIM stay, so saving its `smtp` row again brings it back. How the platform
 sends, the suppression list, the bounce feed, DNS and the way back to Resend:
 [`docs/operations/EMAIL.md`](../../docs/operations/EMAIL.md).
 

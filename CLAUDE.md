@@ -790,11 +790,18 @@ over unchanged. A full disk stops Postgres too.
     table's new rows; the templates carry no brand name).
     Then `308_workspace_ai_model_choice.sql` (a workspace's own AI model,
     `workspace_ai_model_choice`: one row per workspace, server-only; Super
-    Admin's data-only purge keeps it; it writes no data), applied by hand
-    before the merge of PR 3 (workspace model choice): APPLIED AT <time, UTC,
-    to be filled by the coordinator>, after a dry run inside `BEGIN …
-    ROLLBACK` (a second run a no-op). The file applied is sha256 `<to be
-    filled>`. A schema dump and the run's logs: `/root/webyar-migrate-308/`.
+    Admin's data-only purge keeps it: `admin_reset_settings_tables` gets that
+    table; it writes no data), applied by hand before the merge of #450 (PR 3,
+    workspace model choice), 2026-12-16 21:21:43 UTC (ledger
+    21:21:43.542735; WebYar's ledger 316 → 317 files). A first dry run of an
+    earlier version of the file (CHECK length 1-128) ran at about 18:09
+    (`first-dry-run-a0949b02/`); the file applied, sha256 `85651f37…`, was
+    dry-run inside `BEGIN … ROLLBACK` on both databases at 20:07:23 (RLS on,
+    `service_role` only through the policy `service_role_only`; the reset
+    list 56 → 57; a 160-character model id accepted, 161 and empty refused; a
+    second run a no-op; nothing left after the rollback). A schema dump of
+    `workspaces`, the function before, the dry runs and the run's log:
+    `/root/webyar-migrate-308/` (RESPOK's dry run: `/root/respok-migrate-308/`).
     RESPOK by its migrator on push. After the deploy, the plan key
     `ai_model_choice` (no migration) is turned on for `business-ai` on both
     databases through Super Admin → Plans: ON AT <date, UTC, and actor, to be

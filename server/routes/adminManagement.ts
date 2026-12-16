@@ -22,6 +22,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
+import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
@@ -1409,6 +1410,15 @@ const CALL_RTC_ENDPOINTS_KEY = 'call_rtc_endpoints';
 const CALL_RTC_ENDPOINTS_REFUSAL = 'call_rtc_endpoints is saved from Super Admin: use the Voice & Video settings.';
 
 /**
+ * The AI routing (`ai_model_routing`) and the measured conversation profile
+ * (`ai_conversation_profile`) are written only by their validated, audited
+ * routes (server/routes/adminAiModels.ts: Super Admin → Providers → AI).
+ * Written raw from here, a chain could name an unpriced or disabled model
+ * and skip the audit and the legacy mirror.
+ */
+const AI_ROUTING_REFUSAL = 'This setting is saved from Super Admin → Providers → AI.';
+
+/**
  * Keys the cached widget config is derived from (storage URLs, the AI
  * provider check, the legacy pre-chat policy, call channels): a write
  * flushes every cache on every node.
@@ -1475,6 +1485,7 @@ adminManagementRouter.put('/runtime-config/:key', async (req, res) => {
     return res.status(400).json({ error: 'The auth provider cannot be changed at runtime.' });
   }
   if (req.params.key === CALL_RTC_ENDPOINTS_KEY) return res.status(400).json({ error: CALL_RTC_ENDPOINTS_REFUSAL });
+  if (isAiRoutingProtectedKey(req.params.key)) return res.status(400).json({ error: AI_ROUTING_REFUSAL });
   const config = serverConfigOf(req);
   if (isEmailProviderKey(req.params.key)) {
     const value = body.value as { provider_name?: unknown; config?: unknown };
@@ -1516,6 +1527,7 @@ adminManagementRouter.delete('/runtime-config/:key', async (req, res) => {
   if (!actorId) return;
   if (!RUNTIME_CONFIG_KEY_RE.test(req.params.key)) return res.status(400).json({ error: 'Invalid key' });
   if (req.params.key === CALL_RTC_ENDPOINTS_KEY) return res.status(400).json({ error: CALL_RTC_ENDPOINTS_REFUSAL });
+  if (isAiRoutingProtectedKey(req.params.key)) return res.status(400).json({ error: AI_ROUTING_REFUSAL });
   const config = serverConfigOf(req);
   if (isEmailProviderKey(req.params.key)) {
     // Through the store, so removing the platform's mail transport is

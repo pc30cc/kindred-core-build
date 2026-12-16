@@ -17,7 +17,8 @@
  * another model.
  */
 import type { ServerConfig } from '../../../config.js';
-import { resolveAIRoute } from '../../ai/index.js';
+import { resolveAIConfig } from '../../ai/index.js';
+import type { RoutedAIConfig } from '../../ai/routing.js';
 import { resolvePlatformEmbedding } from '../../ai/catalog.js';
 import { readLegacyDefaultProvider } from '../../ai/providerStore.js';
 import type { EmbeddingProvider } from './provider.js';
@@ -35,44 +36,35 @@ export async function resolveEmbeddingProvider(
   workspaceId: string,
 ): Promise<EmbeddingProvider> {
   try {
-    const route = await resolveAIRoute(config, workspaceId);
-    const byok = route?.source === 'workspace_byok' ? route.entries[0] : null;
-    if (byok) {
-      if (!byok.apiKey || !isOpenAICompatible(byok.provider)) return noopEmbeddingProvider;
-      return buildOpenAIEmbeddingProvider(config, {
-        provider: byok.provider,
-        apiKey: byok.apiKey,
-        baseUrl: byok.baseUrl,
+    const ai = await resolveAIConfig(config, workspaceId);
+    const source = (ai as RoutedAIConfig | null)?.route?.source;
+    const fromConfig = (c: { provider: string; apiKey: string; baseUrl?: string; orgId?: string; endpointScope?: 'workspace' | 'platform' }) =>
+      buildOpenAIEmbeddingProvider(config, {
+        provider: c.provider,
+        apiKey: c.apiKey,
+        baseUrl: c.baseUrl,
         model: DEFAULT_EMBEDDING_MODEL,
-        orgId: byok.orgId,
-        endpointScope: byok.endpointScope,
+        orgId: c.orgId,
+        endpointScope: c.endpointScope,
         dimensions: DEFAULT_DIMENSIONS,
       });
+    // 1. The workspace's own key: its embeddings stay on its own account.
+    if (source === 'workspace_byok') {
+      return ai?.apiKey && isOpenAICompatible(ai.provider) ? fromConfig(ai) : noopEmbeddingProvider;
     }
+    // 2. The platform's embedding provider (Super Admin → Providers → AI).
     const platform = await resolvePlatformEmbedding(config).catch(() => null);
-    if (platform && isOpenAICompatible(platform.provider)) {
-      return buildOpenAIEmbeddingProvider(config, {
-        provider: platform.provider,
-        apiKey: platform.apiKey,
-        baseUrl: platform.baseUrl,
-        model: DEFAULT_EMBEDDING_MODEL,
-        orgId: platform.orgId,
-        endpointScope: 'platform',
-        dimensions: DEFAULT_DIMENSIONS,
-      });
+    if (platform && isOpenAICompatible(platform.provider)) return fromConfig(platform);
+    // 3. The legacy default: the chat route itself while it is the legacy
+    //    row, else the row read directly (the chat chain may start with a
+    //    vendor that makes no embeddings).
+    if (source !== 'platform_chain' && source !== 'workspace_choice') {
+      return ai?.apiKey && isOpenAICompatible(ai.provider) ? fromConfig(ai) : noopEmbeddingProvider;
     }
     const legacy = await readLegacyDefaultProvider(config);
     if (!legacy || !isOpenAICompatible(legacy.provider)) return noopEmbeddingProvider;
     // No endpoint default here: the AI Runtime owns the provider catalog.
-    return buildOpenAIEmbeddingProvider(config, {
-      provider: legacy.provider,
-      apiKey: legacy.apiKey,
-      baseUrl: legacy.baseUrl ?? undefined,
-      model: DEFAULT_EMBEDDING_MODEL,
-      orgId: legacy.orgId ?? undefined,
-      endpointScope: 'platform',
-      dimensions: DEFAULT_DIMENSIONS,
-    });
+    return fromConfig({ provider: legacy.provider, apiKey: legacy.apiKey, baseUrl: legacy.baseUrl ?? undefined, orgId: legacy.orgId ?? undefined, endpointScope: 'platform' });
   } catch (err) {
     console.warn('[ai-agent.embeddings] resolve failed, using noop:', (err as { message?: unknown } | null | undefined)?.message);
     return noopEmbeddingProvider;

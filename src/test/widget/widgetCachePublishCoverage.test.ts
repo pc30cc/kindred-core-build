@@ -118,6 +118,20 @@ const WRITERS: Record<string, string[]> = {
     'export async function saveWorkspaceCallOverrides(',
   ],
   'server/services/storage/pool.ts': ['export async function writeStoragePool('],
+  // Super Admin → Providers → AI: whether the AI is ready is a widget input
+  // (providerReady), so providers, enabling a model and the routing flush
+  // everything (docs/operations/AI_MODELS.md).
+  'server/routes/adminAiModels.ts': [
+    "adminAiModelsRouter.put('/providers/:provider'",
+    "adminAiModelsRouter.delete('/providers/:provider/key'",
+    "adminAiModelsRouter.post('/import-legacy'",
+  ],
+  'server/services/ai/catalog.ts': [
+    'export async function saveModel(',
+    'export async function saveRouting(',
+    'export async function publishModelPrice(',
+    'export async function clearHealth(',
+  ],
 };
 
 describe('every writer of a widget-config input publishes an invalidation', () => {
@@ -158,6 +172,10 @@ describe('every per-process cache the bus keeps consistent registers its handler
     ['server/services/platformPublicConfig.ts', "onInvalidate('platform',"],
     ['server/services/platformRegion.ts', "onInvalidate('platform',"],
     ['server/services/calls/controlPlane.ts', "onInvalidate('platform',"],
+    ['server/services/ai/catalog.ts', "onInvalidate('ai',"],
+    ['server/services/ai-billing/rates.ts', "onInvalidate('ai',"],
+    ['server/services/ai-billing/mode.ts', "onInvalidate('ai',"],
+    ['server/services/ai/healthPersistence.ts', 'onInvalidate(AI_HEALTH_CLEAR_SCOPE,'],
   ];
   it.each(HANDLERS)('%s registers %s', (file, call) => {
     expect(read(file)).toContain(call);
@@ -174,8 +192,15 @@ describe('every per-process cache the bus keeps consistent registers its handler
     }
   });
 
-  it('only the API process listens', () => {
+  it('the API process and only the AI-calling workers listen', () => {
     expect(read('server/index.ts')).toContain('startCacheBusListener();');
+    // worker/index.ts starts it for the KB builder and the regression runner
+    // only (their AI routing snapshot), never for the other kinds.
+    const worker = read('worker/index.ts');
+    const gate = worker.indexOf("if (runs('intelligence') || runs('regression-runner')) {");
+    expect(gate).toBeGreaterThan(-1);
+    expect(worker.indexOf('bus.startCacheBusListener()')).toBeGreaterThan(gate);
+    expect(worker.match(/startCacheBusListener\(\)/g)).toHaveLength(1);
     for (const f of ['worker/intelligence/index.ts', 'channels/worker.ts']) {
       try {
         expect(read(f)).not.toContain('startCacheBusListener');

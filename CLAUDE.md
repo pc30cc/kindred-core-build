@@ -183,7 +183,11 @@ per-process snapshot dropped by cache scopes `ai` and `all`. Every routing
 save mirrors the chain's model on the legacy row's provider into
 `default_ai_provider.model` (owner decision 7: workers 17/22 and RESPOK's
 twins cannot decrypt yet); its plaintext key stays until every AI-calling app
-holds the master key. Super Admin runbook and rollout:
+holds the master key. A dead model, a rejected key or an empty
+quota shows a banner on `/admin` and mails every platform admin, at most
+once per 6 h per (provider, model) across processes
+(`ai_model_health.last_alerted_at`; `server/services/ai/healthAlerts.ts`;
+never a key in the mail). Super Admin runbook and rollout:
 `docs/operations/AI_MODELS.md`, "Super Admin runbook".
 
 Since PR 4 (no migration) every customer "≈ N conversations" (`GET /api/plans`
@@ -761,7 +765,8 @@ over unchanged. A full disk stops Postgres too.
     `fedfe681…`. The function before it, a schema dump, the dry run and the
     run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
     Then `307_ai_model_routing.sql` (AI providers with encrypted keys,
-    `ai_models`' catalog columns, `ai_model_health`; Super Admin's data reset
+    `ai_models`' catalog columns, `ai_model_health` with the alert slot
+    `last_alerted_at`; Super Admin's data reset
     keeps `ai_platform_providers`; it writes no data), applied by hand before
     the merge of PR 2 (AI model catalog): APPLIED AT <time, UTC, to be filled
     by the coordinator>, after a dry run inside `BEGIN … ROLLBACK` (a second

@@ -9,6 +9,14 @@
  * never Rial; these texts never name a currency themselves.
  */
 export const adminAiModelsEn = {
+  alerts: {
+    title: 'AI needs attention',
+    model_dead: 'A model is not answering (retired or refused by its provider):',
+    auth: 'A provider rejected the API key:',
+    quota: 'A provider account is out of quota:',
+    inChain: 'in the routing chain',
+    open: 'Open Providers → AI',
+  },
   financeLink: 'Models, their prices and the routing chain: Providers → AI',
   title: 'AI models and providers',
   description: 'Connect AI vendors, choose which models answer and in which order, and set what each model costs. A change applies from the next message.',
@@ -225,6 +233,14 @@ export const adminAiModelsEn = {
 };
 
 export const adminAiModelsFa: typeof adminAiModelsEn = {
+  alerts: {
+    title: 'هوش مصنوعی نیاز به توجه دارد',
+    model_dead: 'یک مدل پاسخ نمی‌دهد (بازنشسته یا ردشده توسط ارائه‌دهنده):',
+    auth: 'یک ارائه‌دهنده کلید API را رد کرد:',
+    quota: 'سهمیهٔ حساب یک ارائه‌دهنده تمام شده است:',
+    inChain: 'در زنجیرهٔ مسیریابی',
+    open: 'باز کردن ارائه‌دهندگان ← هوش مصنوعی',
+  },
   financeLink: 'مدل‌ها، قیمت‌ها و زنجیرهٔ مسیریابی: ارائه‌دهندگان ← هوش مصنوعی',
   title: 'مدل‌ها و ارائه‌دهندگان هوش مصنوعی',
   description: 'ارائه‌دهندگان هوش مصنوعی را وصل کنید، انتخاب کنید کدام مدل‌ها و به چه ترتیبی پاسخ دهند و هزینهٔ هر مدل را تعیین کنید. هر تغییر از پیام بعدی اعمال می‌شود.',
@@ -441,6 +457,14 @@ export const adminAiModelsFa: typeof adminAiModelsEn = {
 };
 
 export const adminAiModelsTr: typeof adminAiModelsEn = {
+  alerts: {
+    title: 'Yapay zekâ dikkat gerektiriyor',
+    model_dead: 'Bir model yanıt vermiyor (kullanımdan kalktı veya sağlayıcısı reddetti):',
+    auth: 'Bir sağlayıcı API anahtarını reddetti:',
+    quota: 'Bir sağlayıcı hesabının kotası bitti:',
+    inChain: 'yönlendirme zincirinde',
+    open: 'Sağlayıcılar → Yapay zekâ\'yı aç',
+  },
   financeLink: 'Modeller, fiyatları ve yönlendirme zinciri: Sağlayıcılar → Yapay zekâ',
   title: 'Yapay zekâ modelleri ve sağlayıcılar',
   description: 'Yapay zekâ sağlayıcılarını bağlayın, hangi modellerin hangi sırayla yanıt vereceğini seçin ve her modelin maliyetini belirleyin. Değişiklik bir sonraki mesajdan itibaren geçerlidir.',

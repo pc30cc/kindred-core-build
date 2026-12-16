@@ -193,7 +193,17 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 const seg = (s: string) => encodeURIComponent(s);
 const modelPath = (provider: string, model: string) => `/models/${seg(provider)}/${seg(model)}`;
 
+export interface AiHealthAlert {
+  kind: 'model_dead' | 'auth' | 'quota';
+  provider: string;
+  model: string;
+  until: string | null;
+  since: string | null;
+  inChain: boolean;
+}
+
 export const aiModelsApi = {
+  alerts: () => call<{ alerts: AiHealthAlert[] }>('/alerts'),
   overview: () => call<AiModelsOverview>('/overview'),
   saveProvider: (provider: string, input: { enabled?: boolean; apiKey?: string; baseUrl?: string | null; orgId?: string | null }) =>
     call<{ success: true; changed: string[] }>(`/providers/${seg(provider)}`, json('PUT', input)),

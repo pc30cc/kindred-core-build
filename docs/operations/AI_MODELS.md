@@ -364,6 +364,53 @@ once its last sync is 20 h old. A chain model the provider no longer lists is
 logged and shown as "not listed by the provider" with a banner, before the
 vendor retires it. An older runtime without `/models` makes it a no-op.
 
+### Alerts (owner decision 8)
+
+`server/services/ai/healthAlerts.ts`. When a model is marked dead because its
+provider retired or refused it (`model_unavailable`, `model_incompatible`), a
+provider's key is rejected (`auth`, model `*`) or its quota runs out
+(`provider_quota`, model `*`):
+
+- **Dashboard banner**: Super Admin's dashboard (`/admin`) shows
+  `AiHealthBanner` (`GET /api/admin/ai/alerts`: those marks while they last,
+  chain models first) with the provider and model and a link to Providers →
+  AI. It answers an empty list before 307, never 409.
+- **Email** to every platform admin (`user_roles.role = 'admin'`), through
+  `sendPlatformEmail` (the email provider registry, the suppression list, the
+  brand's layout). It says what happened and what to do; it names the
+  provider and the model, never a key (the provider's error is redacted again
+  and cut to 300 characters). Language: each admin's dashboard language when
+  the platform's email languages include it, else the region's first one
+  (Persian only in Iran). The words are `AI_ALERT_WORDS` (en, fa, tr), no
+  brand name.
+- **At most once per 6 h per (provider, model | `*`), across every process**:
+  the slot is claimed with one conditional UPDATE of
+  `ai_model_health.last_alerted_at` (`claimAiAlertSlot`); the row's lock
+  makes a simultaneous second claim match nothing.
+- **Best-effort**: started from the health persistence after the mark is
+  written, never awaited by the AI call; every failure is only logged.
+
+### Rollout after the deploy (each brand, its own Super Admin)
+
+0. WebYar: migration 307 applied by hand before the merge (CLAUDE.md
+   ledger); RESPOK: its migrator on push.
+1. Providers → AI → **Move the current key here** (or type the OpenAI key).
+2. Add the other vendors' keys when the owner provides them; **Test** each.
+3. **Sync models**, **Import suggestions**.
+4. Publish prices (Edit price → Use it, or the owner's prices), including
+   `text-embedding-3-small` (EMBEDDING 0.02).
+5. Routing: default `gpt-6-luna`, fallback `gpt-5.4-nano` (and a second
+   vendor's model when there is one), embedding provider OpenAI; **Test
+   chain**; Save.
+6. Check `/admin/pricing/coverage` (Finance → AI) shows no missing rate for a
+   chain model.
+7. Later: copy `PLUGIN_SECRETS_MASTER_KEY` to Intelligence (17, RESPOK 34) and
+   Regression (22 and RESPOK's), then blank the legacy plaintext key.
+
+The way back: delete the `ai_model_routing` row by hand (the generic route
+refuses it) or empty the chain's usable models; the legacy row then answers,
+exactly as before 307.
+
 ### Prices follow the model (PR 4, no migration)
 
 What customers read as "≈ N conversations" (the pricing pages through
@@ -431,24 +478,3 @@ follows the model that answers, not a fixed amount
    AI card.
 5. The way back: turn the switch off (the next request reads 5000 Rial
    again).
-
-### Rollout after the deploy (each brand, its own Super Admin)
-
-0. WebYar: migration 307 applied by hand before the merge (CLAUDE.md
-   ledger); RESPOK: its migrator on push.
-1. Providers → AI → **Move the current key here** (or type the OpenAI key).
-2. Add the other vendors' keys when the owner provides them; **Test** each.
-3. **Sync models**, **Import suggestions**.
-4. Publish prices (Edit price → Use it, or the owner's prices), including
-   `text-embedding-3-small` (EMBEDDING 0.02).
-5. Routing: default `gpt-6-luna`, fallback `gpt-5.4-nano` (and a second
-   vendor's model when there is one), embedding provider OpenAI; **Test
-   chain**; Save.
-6. Check `/admin/pricing/coverage` (Finance → AI) shows no missing rate for a
-   chain model.
-7. Later: copy `PLUGIN_SECRETS_MASTER_KEY` to Intelligence (17, RESPOK 34) and
-   Regression (22 and RESPOK's), then blank the legacy plaintext key.
-
-The way back: delete the `ai_model_routing` row by hand (the generic route
-refuses it) or empty the chain's usable models; the legacy row then answers,
-exactly as before 307.

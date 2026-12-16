@@ -9,17 +9,25 @@
  *   planAllowsChoice(cfg, ws)   whether its current plan has `ai_model_choice`
  *
  * Both are PR 3's own reads (server/services/ai/workspaceModelChoice.ts: the
- * stored choice through its 15 s cache, the plan through the entitlement
- * cache); whether the saved model is on offer is PR 3's `isOfferedIn`, used
+ * stored choice uncached, so a failure is not mistaken for "none"; the plan
+ * through the entitlement cache); whether the saved model is on offer is PR 3's `isOfferedIn`, used
  * by conversationPricing.ts. One rule, one place.
  */
 import type { ServerConfig } from '../../config.js';
 import type { RouteRef } from '../../../shared/ai/modelRouting.js';
-import { getStoredChoice, workspacePlanAllowsChoice } from './workspaceModelChoice.js';
+import { readStoredChoice, workspacePlanAllowsChoice } from './workspaceModelChoice.js';
 
+/**
+ * The saved model, read through PR 3's uncached readStoredChoice so a real
+ * read failure THROWS (the caller then reports the choice as unknown: the
+ * platform default's count, no model named), unlike the resolver's cached
+ * getStoredChoice, which answers null on any error. Before 308 ('missing')
+ * nobody chose: null.
+ */
 export async function savedChoiceRef(config: ServerConfig, workspaceId: string): Promise<RouteRef | null> {
-  const stored = await getStoredChoice(config, workspaceId);
-  return stored ? { provider: stored.provider, model: stored.model } : null;
+  const stored = await readStoredChoice(config, workspaceId);
+  if (stored.status !== 'ok' || !stored.row) return null;
+  return { provider: stored.row.provider, model: stored.row.model };
 }
 
 export async function planAllowsChoice(config: ServerConfig, workspaceId: string): Promise<boolean> {

@@ -459,6 +459,10 @@ follows the model that answers, not a fixed amount
   rate or multiplier, a failed read) keeps 5000 Rial; the plans list never
   fails for it. Public numbers are memoized 60 s per process and dropped by
   cache scope `ai` (a profile save, the switch, a price publish).
+- **Accepted for v1 (coordinator, 2026-12-16):** while the public basis is
+  the fallback (the switch off, or the FX rate, multiplier, profile or a
+  priced chain model missing), a workspace's own priced model choice (PR 3)
+  shows the fallback too, not its own price.
 - **Currency.** Iran: Rial stored, Toman shown. International: the
   customer's USD or TRY through `billing_ai_wallet_rate` (the card's cost
   of a conversation in cents or kuruş, hidden under one minor unit), never

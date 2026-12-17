@@ -16,7 +16,7 @@ import { LiveView, type BridgeLiveStep } from './live.js';
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
-  'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long']);
+  'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline']);
 const safeError = (err: unknown, contactId?: string) => {
   if (err instanceof Error && SAFE_ERRORS.has(err.message)) return err.message;
   // The stored code stays generic; the log keeps the first line of the real

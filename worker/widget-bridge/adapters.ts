@@ -240,6 +240,18 @@ export class RaychatAdapter implements BridgeAdapter {
   acknowledge(count: number) { this.messages.splice(0, count); }
 }
 
+/**
+ * Which identity value a Goftino pre-chat field asks for, from its placeholder,
+ * name or type (Persian or English). null: a field we do not know.
+ */
+export function goftinoFieldValue(hint: string, identity: BridgeIdentity): string | null {
+  // Not a bare «شماره»: «شماره سفارش» is an order number, not a phone.
+  if (/موبایل|همراه|تلفن|تماس|phone|mobile|\btel\b/.test(hint)) return identity.phone || '';
+  if (/ایمیل|پست الکترونیک|e-?mail/.test(hint)) return identity.email || '';
+  if (/نام|name/.test(hint)) return identity.name || '';
+  return null;
+}
+
 /** Goftino.sendMessage is display-only. Submit through its visitor form. */
 export class GoftinoAdapter implements BridgeAdapter {
   private messages: RemoteMessage[] = [];
@@ -291,21 +303,63 @@ export class GoftinoAdapter implements BridgeAdapter {
     // and setUser() throw ("openbigwin is not a function") for a few seconds.
     // Retry each on its own; if open() never works, the launcher click in the
     // DOM adapter below opens the widget instead.
-    const calls = await this.page.evaluate(async identity => {
-      const sdk = (globalThis as unknown as { Goftino: { setUser(value: unknown): void; open(): void } }).Goftino;
-      const attempt = async (call: () => void, tries: number) => {
-        for (let i = 0; i < tries; i++) {
-          try { call(); return true; } catch { await new Promise(resolve => setTimeout(resolve, 500)); }
-        }
-        return false;
-      };
-      const user = await attempt(() => sdk.setUser({ ...identity, forceUpdate: true }), 20);
-      const open = await attempt(() => sdk.open(), 16);
-      return { user, open };
-    }, identity);
+    // The loop runs here, not in the page: the worker runs through tsx, which
+    // wraps a named function in a `__name` helper the page does not have.
+    let user = false;
+    for (let i = 0; i < 20 && !user; i++) {
+      user = await this.page.evaluate(identity => {
+        try { (globalThis as unknown as { Goftino: { setUser(value: unknown): void } }).Goftino.setUser({ ...identity, forceUpdate: true }); return true; }
+        catch { return false; }
+      }, identity);
+      if (!user) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    for (let i = 0; i < 16; i++) {
+      const opened = await this.page.evaluate(() => {
+        try { (globalThis as unknown as { Goftino: { open(): void } }).Goftino.open(); return true; }
+        catch { return false; }
+      });
+      if (opened) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
     // The identity is what the site's team sees; never send anonymously.
-    if (!calls.user) throw new Error('identity_required');
+    if (!user) throw new Error('identity_required');
+    await this.startForm(identity);
     await new DomAdapter(this.page, this.selectors).prepare(identity);
+  }
+  /**
+   * Some Goftino widgets ask for contact details before the chat starts
+   * (#startformbox, button #send_form_start), usually a mobile number. Fill it
+   * from the bridge identity, like a visitor would. With every operator away,
+   * Goftino shows only a call-back form (#send_form_offline) and no message
+   * box: that is `widget_offline`, never a send.
+   */
+  private async startForm(identity: BridgeIdentity) {
+    const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
+    const composer = root.locator(this.selectors.composer!);
+    for (let i = 0; i < 12; i++) {
+      if (await composer.isVisible().catch(() => false)) return;
+      if (await root.locator('#send_form_start').isVisible().catch(() => false)) break;
+      if (await root.locator('#send_form_offline').isVisible().catch(() => false)) throw new Error('widget_offline');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    const form = root.locator('#startformbox');
+    if (!await root.locator('#send_form_start').isVisible().catch(() => false)) return;
+    const fields = form.locator('input.goftino_field, textarea.goftino_field, select.goftino_field');
+    const count = await fields.count();
+    for (let i = 0; i < count; i++) {
+      const field = fields.nth(i);
+      if (!await field.isVisible().catch(() => false)) continue;
+      const hint = [await field.getAttribute('placeholder'), await field.getAttribute('name'), await field.getAttribute('type'), await field.getAttribute('aria-label')]
+        .filter(Boolean).join(' ').toLowerCase();
+      const value = goftinoFieldValue(hint, identity);
+      if (value === null) {
+        if (await field.getAttribute('required') !== null || await field.getAttribute('aria-required') === 'true') throw new Error('identity_required');
+        continue;
+      }
+      if (!value) throw new Error('identity_required');
+      await field.fill(value, { timeout: 5000 });
+    }
+    await root.locator('#send_form_start').click({ timeout: 5000 });
   }
   async send(body: string) {
     const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);

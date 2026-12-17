@@ -130,7 +130,7 @@ frame.contentDocument.querySelector('.btn-send').onclick=async()=>{const input=f
 async function openGoftinoFixture(page: import('@playwright/test').Page, accepted = true, body = goftinoFixture) {
   await page.route('https://goftino-fixture.test/**', route => route.fulfill(route.request().method() === 'POST'
     ? { status: accepted ? 200 : 503, body: '{}' }
-    : { contentType: 'text/html', body }));
+    : { contentType: 'text/html; charset=utf-8', body }));
   await page.goto('https://goftino-fixture.test/');
 }
 
@@ -175,6 +175,33 @@ window.addEventListener('scroll',()=>{if(window.Goftino)return;const frame=docum
   expect(await page.evaluate(() => 'Goftino' in globalThis)).toBe(false);
   const adapter = await makeAdapter(page, 'auto', {}); expect(adapter).toBeInstanceOf(GoftinoAdapter);
   expect(await page.evaluate(() => (globalThis as unknown as { scrollY: number }).scrollY)).toBe(0);
+});
+
+// Seen on live sites: a pre-chat form asks for a mobile number first, or,
+// with every operator away, only a call-back number and no message box.
+const goftinoForm = (form: string) => goftinoFixture
+  .replace('<form id="box-send">', `${form}<form id="box-send" hidden>`)
+  .replace("window.Goftino={", "frame.contentDocument.querySelector('#send_form_start')?.addEventListener('click',()=>{const d=frame.contentDocument;window.startFields=[...d.querySelectorAll('.goftino_field')].map(f=>f.value);d.querySelector('#startformbox').hidden=true;d.querySelector('#box-send').hidden=false;});window.Goftino={");
+
+test('Goftino pre-chat form is filled from the bridge identity before the message is sent', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoForm('<div id="startformbox"><input class="goftino_field" id="field1" placeholder="تلفن همراه" required><input class="goftino_field" id="field2" placeholder="نام شما"><a id="send_form_start">شروع</a></div>'));
+  const adapter = await makeAdapter(page, 'goftino', {}); await adapter.prepare(identity);
+  expect(await page.evaluate(() => (globalThis as unknown as { startFields: string[] }).startFields)).toEqual([identity.phone, identity.name]);
+  expect(await adapter.send('Hello after the form')).toBe(true);
+});
+
+test('Goftino pre-chat form with a required field we cannot fill is refused, not guessed', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoForm('<div id="startformbox"><input class="goftino_field" id="field1" placeholder="کد ملی" required><a id="send_form_start">شروع</a></div>'));
+  const adapter = await makeAdapter(page, 'goftino', {});
+  await expect(adapter.prepare(identity)).rejects.toThrow('identity_required');
+  expect(await page.evaluate(() => 'startFields' in globalThis)).toBe(false);
+});
+
+test('Goftino offline call-back form is reported as widget_offline and nothing is submitted', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoForm('<div><input class="goftino_field" id="field0" placeholder="شماره موبایل"><a id="send_form_offline">ارسال</a></div>'));
+  const adapter = await makeAdapter(page, 'goftino', {});
+  await expect(adapter.prepare(identity)).rejects.toThrow('widget_offline');
+  await expect(page.frameLocator('#goftino_w').locator('#field0')).toHaveValue('');
 });
 
 test('Goftino optimistic bubble and incoming event do not confirm rejected visitor send', async ({ page }) => {

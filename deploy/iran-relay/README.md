@@ -82,7 +82,7 @@ values (2026-11-04; the TCP URL since 2026-11-05):
   out: on 2026-11-05 19:02 UTC a phone in Iran on mobile data found no path
   at all (not even its public address) with only the UDP URL listed, though
   the same phone had used the relay on Wi-Fi that morning (knowledge base,
-  `05-reports/2026-11-05-mojtaba-mahmod-call.md`). The relay already listens
+  `05-reports/`, the call report of 2026-11-05). The relay already listens
   on TCP 3478 and the probe checks both. Never LiveKit's
   own TURN (`turn.webyar.ai`): LiveKit gives each participant credentials for
   it over signalling, and a URL here would have none.

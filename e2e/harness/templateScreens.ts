@@ -1568,7 +1568,7 @@ export const SCREEN_STATES: Record<string, StateSpec> = {
     setup: (f) => {
       chatOperator(f);
       f.config.workspaceName = EN_FIXTURE ? 'Nilufar Handmade Leather Shoes and Accessories' : 'فروشگاه کفش و اکسسوری چرم دست‌دوز نیلوفر';
-      f.assignedOperator = { name: EN_FIXTURE ? 'Mojtaba Davoudi-Kermanshahi Abolfazli' : 'مجتبی داوودی کرمانشاهی ابوالفضلی نژاد', avatar: HARNESS_AVATAR, online: true };
+      f.assignedOperator = { name: EN_FIXTURE ? 'Kourosh Rahimzadeh-Esfahani Nourbakhshian' : 'کوروش رحیم‌زاده اصفهانی نوربخشیان نژاد', avatar: HARNESS_AVATAR, online: true };
     },
     drive: async ({ page }) => { await openRows(page, 'c-op'); },
   },

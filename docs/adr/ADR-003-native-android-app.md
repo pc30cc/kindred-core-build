@@ -2,7 +2,7 @@
 
 - Status: Accepted; implemented
 - Date: 2026-09-21
-- Owner: m@davoudi.net
+- Owner: the project owner
 
 ## Context
 

@@ -54,8 +54,8 @@ const { unreadBadgeCount } = await import('../../../server/services/push/recipie
 
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as ServerConfig;
 const ME = 'u-me';
-const HIDDEN = 'u-golpari';
-const SEEN = 'u-maryam';
+const HIDDEN = 'u-hidden';
+const SEEN = 'u-seen';
 
 const unread = (workspace_id: string, sender_id: string): Row => ({ workspace_id, sender_id, recipient_id: ME, read_at: null });
 

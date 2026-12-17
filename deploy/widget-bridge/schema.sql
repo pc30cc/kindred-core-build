@@ -145,3 +145,17 @@ CREATE TABLE IF NOT EXISTS widget_bridge_directory_sites (
 ALTER TABLE widget_bridge_directory_sites ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_directory_sites FROM PUBLIC;
 COMMIT;
+
+-- A default message per imported list: preparing the list fills the batch
+-- draft's message with it. Editable in the panel; sending still needs Start.
+BEGIN;
+CREATE TABLE IF NOT EXISTS widget_bridge_directory_messages (
+  app_id text NOT NULL,
+  list_key text NOT NULL CHECK (list_key ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+  body text NOT NULL CHECK (length(body) BETWEEN 1 AND 2000),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (app_id, list_key)
+);
+ALTER TABLE widget_bridge_directory_messages ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON widget_bridge_directory_messages FROM PUBLIC;
+COMMIT;

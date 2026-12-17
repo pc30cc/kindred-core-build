@@ -17,7 +17,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   const [body, setBody] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const requestId = useRef<string | null>(null);
-  useEffect(() => { if (followup) { setSites(followup.urls.join('\n')); setProvider(followup.provider || 'auto'); requestId.current = null; } }, [followup]);
+  useEffect(() => { if (followup) { setSites(followup.urls.join('\n')); setProvider(followup.provider || 'auto'); if (followup.body) setBody(followup.body); requestId.current = null; } }, [followup]);
   const urls = [...new Set(sites.split(/\r?\n/).map(url => url.trim()).filter(Boolean).map(url => {
     const value = /^https?:\/\//i.test(url) ? url : `https://${url}`;
     try { const parsed = new URL(value); parsed.hash = ''; return parsed.toString(); } catch { return value; }

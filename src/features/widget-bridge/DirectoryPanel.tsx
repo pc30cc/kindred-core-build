@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,17 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
       `/directory/${list!.key}?status=${status}&offset=${pageParam}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
     getNextPageParam: (page, pages) => page.hasMore ? pages.length * 100 : undefined,
   });
+  const qc = useQueryClient();
+  const [bodies, setBodies] = useState<Record<string, string>>({});
+  const body = list ? bodies[list.key] ?? list.body ?? '' : '';
+  const saveBody = useMutation({
+    mutationFn: (input: { key: string; body: string }) => bridgeRequest<{ body: string | null }>(workspaceId, `/directory/${input.key}/message`, 'PUT', { body: input.body }),
+    onSuccess: (_result, input) => {
+      setBodies(old => { const next = { ...old }; delete next[input.key]; return next; });
+      void qc.invalidateQueries({ queryKey: ['widget-bridge-directory', user?.id, workspaceId] });
+    },
+  });
+  const bodyDirty = !!list && bodies[list.key] !== undefined && bodies[list.key] !== (list.body ?? '');
   const prepare = useMutation({
     mutationFn: () => bridgeRequest<{ draft: BridgeBatchDraft }>(workspaceId, `/directory/${list!.key}/next?limit=${count}`),
     onSuccess: result => onPrepare(result.draft),
@@ -75,11 +86,20 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
       </div>
       {sites.data && <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.shown')}: {number(rows.length)} / {number(sites.data.pages[0]?.total ?? 0)}</p>}
       {sites.hasNextPage && <Button variant="outline" disabled={sites.isFetchingNextPage} onClick={() => void sites.fetchNextPage()}>{t('widgetBridge.moreSites')}</Button>}
+      <div className="space-y-2"><Label htmlFor="bridge-directory-body">{t('widgetBridge.directory.body')}</Label>
+        <textarea id="bridge-directory-body" rows={8} maxLength={2000} className="w-full rounded-md border bg-background p-3 text-sm"
+          value={body} disabled={saveBody.isPending}
+          onChange={event => { saveBody.reset(); setBodies(old => ({ ...old, [list.key]: event.target.value })); }} />
+        <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.bodyHelp')} · {body.length} / 2000</p>
+        <Button variant="outline" disabled={saveBody.isPending || !bodyDirty} onClick={() => saveBody.mutate({ key: list.key, body })}>{t('widgetBridge.directory.saveBody')}</Button>
+        {saveBody.isSuccess && <p role="status" className="text-sm">{t('widgetBridge.directory.bodySaved')}</p>}
+        {saveBody.error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.error')}</p>}
+      </div>
       {list.provider ? <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-2"><Label htmlFor="bridge-directory-count">{t('widgetBridge.directory.count')}</Label>
           <Input id="bridge-directory-count" type="number" min={1} max={500} className="w-32" value={count}
             onChange={event => setCount(Number(event.target.value))} /></div>
-        <Button variant="outline" disabled={prepare.isPending || !Number.isInteger(count) || count < 1 || count > 500 || list.total === list.messaged}
+        <Button variant="outline" disabled={prepare.isPending || bodyDirty || !Number.isInteger(count) || count < 1 || count > 500 || list.total === list.messaged}
           onClick={() => prepare.mutate()}>{t('widgetBridge.directory.prepare')}</Button>
       </div> : <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.noAdapter')}</p>}
       <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.review')}</p>

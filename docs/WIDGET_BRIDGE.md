@@ -394,7 +394,10 @@ the batch draft with the list's next sites, in domain order, that this inbox has
 never messaged (skipping disabled or deleting contacts and the widget providers'
 own sites), bound to the list's adapter. Only lists whose key is an adapter
 (`goftino`, `raychat`, `crisp`) can be prepared; the others are kept for later.
-The Super Admin still writes the message and starts the paced batch.
+Each list may have a default message (`widget_bridge_directory_messages`,
+one per `app_id` and list, up to 2,000 characters, edited in the same section;
+empty clears it). Preparing the list puts it in the batch draft's message, where
+it can still be changed; the Super Admin still starts the paced batch.
 
 Import (by hand, as the bridge's table owner `bridge_app`):
 

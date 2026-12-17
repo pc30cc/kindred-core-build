@@ -9,7 +9,7 @@ export type BridgeProvider = 'auto' | BridgeAllowedProvider;
 export type BridgeListKey = 'shared' | BridgeAllowedProvider;
 export interface BridgeSiteList { urls: string[]; includeShared: boolean }
 export type BridgeSiteLists = Partial<Record<BridgeListKey, BridgeSiteList>>;
-export interface BridgeBatchDraft { urls: string[]; provider?: BridgeAllowedProvider }
+export interface BridgeBatchDraft { urls: string[]; provider?: BridgeAllowedProvider; body?: string }
 export function normalizeBridgeUrls(values: string[]): string[] {
   return [...new Set(values.map(value => {
     const raw = value.trim();
@@ -54,6 +54,8 @@ export interface BridgeDirectoryList {
   key: string; label: string; total: number; messaged: number;
   /** The adapter a batch from this list sends through; null: no automatic adapter yet. */
   provider: BridgeAllowedProvider | null;
+  /** The list's default message, filled into the batch draft when it is prepared. */
+  body: string | null;
 }
 export const bridgeDirectoryFilters = ['all', 'new', 'messaged'] as const;
 export type BridgeDirectoryFilter = typeof bridgeDirectoryFilters[number];

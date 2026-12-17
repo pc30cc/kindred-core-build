@@ -1,4 +1,4 @@
-import { bridgeDirectoryFilters, type BridgeBatchItem, type BridgeDirectorySite } from '../../shared/widgetBridge.js';
+import { bridgeDirectoryFilters, type BridgeBatchItem, type BridgeDirectorySite, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createHash } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
@@ -182,6 +182,25 @@ adminWidgetBridgeRouter.put('/directory/:key/message', handle(async (req, res) =
   await bridgePool().query(`INSERT INTO widget_bridge_directory_messages(app_id,list_key,body) VALUES($1,$2,$3)
     ON CONFLICT(app_id,list_key) DO UPDATE SET body=EXCLUDED.body,updated_at=now()`, [appId, key.data, body.data.body]);
   res.json({ body: body.data.body });
+}));
+
+// Live view: each read renews "someone is watching" for 20 s, which is the only
+// time the worker captures; it answers the inbox's one latest frame. A frame
+// older than 10 s is no longer live (the session ended or the worker stopped).
+adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
+  const { rows } = await bridgePool().query<{ contact_id: string | null; url: string | null; step: BridgeLiveStep | null;
+    captured_at: string | null; frame: Buffer | null; fresh: boolean }>(`INSERT INTO widget_bridge_live(app_id,owner_id,workspace_id,watch_until)
+    SELECT app_id,owner_id,workspace_id,now()+interval '20 seconds' FROM widget_bridge_settings WHERE ${scoped} AND NOT deleting
+    ON CONFLICT(app_id,owner_id,workspace_id) DO UPDATE SET watch_until=EXCLUDED.watch_until
+    RETURNING contact_id,url,step,captured_at,frame,COALESCE(captured_at>now()-interval '10 seconds',false) AS fresh`, params(res));
+  const row = rows[0];
+  const frame: BridgeLiveFrame = {
+    live: !!row?.fresh && !!row.contact_id, contactId: row?.contact_id ?? null, url: row?.url ?? null,
+    step: row?.step ?? null, capturedAt: row?.captured_at ?? null,
+    image: row?.frame ? `data:image/jpeg;base64,${Buffer.from(row.frame).toString('base64')}` : null,
+  };
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ frame });
 }));
 
 adminWidgetBridgeRouter.get('/contacts', handle(async (req, res) => {

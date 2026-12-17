@@ -159,3 +159,26 @@ CREATE TABLE IF NOT EXISTS widget_bridge_directory_messages (
 ALTER TABLE widget_bridge_directory_messages ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_directory_messages FROM PUBLIC;
 COMMIT;
+
+-- Live view: while a Super Admin watches (the panel renews watch_until), the
+-- worker overwrites ONE latest frame of its browser page per inbox, with the
+-- step it is on. No history: a new frame replaces the last; the worker clears
+-- it when its session ends, and the reaper once nobody has watched for a minute.
+BEGIN;
+CREATE TABLE IF NOT EXISTS widget_bridge_live (
+  app_id text NOT NULL,
+  owner_id uuid NOT NULL,
+  workspace_id uuid NOT NULL,
+  watch_until timestamptz NOT NULL DEFAULT now(),
+  contact_id uuid,
+  url text CHECK (length(url) <= 2048),
+  step text CHECK (step ~ '^[a-z_]{1,40}$'),
+  frame bytea CHECK (octet_length(frame) <= 1500000),
+  captured_at timestamptz,
+  PRIMARY KEY (app_id, owner_id, workspace_id),
+  FOREIGN KEY (app_id, owner_id, workspace_id)
+    REFERENCES widget_bridge_settings (app_id, owner_id, workspace_id) ON DELETE CASCADE
+);
+ALTER TABLE widget_bridge_live ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON widget_bridge_live FROM PUBLIC;
+COMMIT;

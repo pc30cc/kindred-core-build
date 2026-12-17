@@ -200,7 +200,8 @@ report `unsupported_widget`. Some sites block browser automation.
 
 Each contact has its own browser context and encrypted cookies/localStorage /
 IndexedDB snapshot; session data is never returned to the browser. No browser
-trace, screenshot or plaintext cookie file is persisted. Storage state is saved
+trace or plaintext cookie file is persisted, and no screenshot beyond the live
+view's single latest frame ("Live view of the sending browser" below). Storage state is saved
 before outbound dispatch and periodically only when changed. A context does
 not share identity/cookies with another site contact. Browser subresources,
 redirects, iframe requests and WebSockets use an HTTPS-only CONNECT proxy that
@@ -415,3 +416,27 @@ Import (by hand, as the bridge's table owner `bridge_app`):
    `\copy` and `INSERT … ON CONFLICT (app_id,list_key,domain) DO UPDATE SET
    list_label, widgets` inside one transaction, dry-run first with `ROLLBACK`.
    The same rows go under `app_id` `webyar` and, if wanted, `respok`.
+
+## Live view of the sending browser
+
+The page's **Send and live view** tab shows what the worker's browser shows
+right now, with the step it is on (opening the site, finding the widget,
+filling in the default details, sending, posted, waiting for replies, or
+stopped). Each read of `GET /api/admin/widget-bridge/live` (every 1.5 s while
+that tab is on screen) renews `widget_bridge_live.watch_until` for 20 s; only
+then does the worker capture: a JPEG of the page (quality 55, at most 1.5 MB)
+about every 1.5 s and at once on each step, written over the inbox's single
+row (no history). Nobody watching, nothing is captured. The frame is cleared
+when the session ends; a failed session keeps its last frame (step `failed`)
+so the watcher sees why, until the reaper drops it a minute after nobody
+watches. Deleting the inbox's bridge data removes the row (foreign key to
+`widget_bridge_settings`). The frame can show the default name, e-mail and
+phone typed into the destination widget, and the destination's public page.
+
+The page itself is in four tabs (website lists, send and live view, site
+contacts, settings); every tab stays mounted, so a draft survives switching,
+and preparing a list opens the send tab.
+
+Rollout: apply the schema's last block, then deploy the backend and the
+bridge workers (42 and RESPOK's 43, whose auto-deploy is off: queue them by
+hand). An old worker never captures; an old backend never renews watching.

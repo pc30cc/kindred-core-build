@@ -17,19 +17,21 @@
  * charge: the charge is each turn's usage priced by its rate card
  * (server/services/ai-billing).
  *
- * Two rules (design §2.10, owner decision 11):
+ * One rule (design §2.10; owner, 2026-12-17, amending decision 11): every
+ * customer figure follows a model at the profile in use
+ * (shared/ai/conversationCost.ts profileInUse: the assumed 5,500 / 900 until
+ * a measured profile that meets PROFILE_MIN_SAMPLE is saved and the Super
+ * Admin's "Use the measured profile for prices" switch is on).
  *   - THE WEBSITE (GET /api/plans): the effective platform default at the
- *     GLOBAL multiplier and the measured profile, only once the Super
- *     Admin's "Use the measured profile for public prices" switch is on;
- *     until then, and whenever anything is missing, AI_CONVERSATION_COST_IRR
- *     (5000).
- *   - THE PANEL (the billing page's plan picker, AI card and packs): always
- *     the model, whatever the switch: the workspace's saved model on a plan
- *     that lets it choose (from the saved choice and the catalog, never the
- *     live call route: a cooldown must not move numbers), else the platform
- *     default; at the workspace's own multiplier; with PR 3's profile reader
- *     (measured, else the 4,000 / 500 assumption), so it agrees with the
- *     model card. 5000 only when an input is missing.
+ *     GLOBAL multiplier.
+ *   - THE PANEL (the billing page's plan picker, AI card and packs): the
+ *     workspace's saved model on a plan that lets it choose (from the saved
+ *     choice and the catalog, never the live call route: a cooldown must not
+ *     move numbers), else the platform default; at the workspace's own
+ *     multiplier. At the platform default and the GLOBAL multiplier it is
+ *     the website's number.
+ * AI_CONVERSATION_COST_IRR only when an input (a price, FX, the multiplier)
+ * is missing.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -56,7 +58,10 @@ import {
   AI_CONVERSATION_PROFILE_KEY,
   PROFILE_WINDOW_DAYS,
   conversationCostIrr,
+  profileInUse,
+  profileSampleProblem,
   readStoredProfile,
+  storedProfileQualifies,
   type ConversationProfile,
   type StoredConversationProfile,
 } from '../../../shared/ai/conversationCost.js';
@@ -141,23 +146,24 @@ export async function effectivePlatformDefault(config: ServerConfig): Promise<Ef
 }
 
 /**
- * The basis for one model (pure): its conversation cost, or the fixed
- * fallback when the profile, the model's price, FX or the multiplier is
- * missing, or the switch is off.
+ * The website's basis for one model (pure): its conversation cost at the
+ * profile in use (profileInUse: the stored measured profile only when the
+ * switch is on and its sample meets the minimum, else the assumed one), or
+ * the fixed fallback when the model's price, FX or the multiplier is
+ * missing.
  */
 export function basisFor(
   model: Pick<EffectiveModel, 'displayName' | 'price'> | null,
   sell: SellInputs,
-  profile: (ConversationProfile & { use_for_public_prices?: boolean }) | null,
+  stored: StoredConversationProfile | null,
 ): ConversationBasis {
-  if (!profile || profile.use_for_public_prices !== true) return FALLBACK_CONVERSATION_BASIS;
-  return modelBasis(model, sell, profile);
+  return modelBasis(model, sell, profileInUse(stored).profile);
 }
 
 /**
- * The basis of one model, whatever the switch: its conversation cost at the
- * given FX, multiplier and token profile, or the fixed fallback when any of
- * them (or the model's price) is missing. The panel's rule (pure).
+ * The basis of one model: its conversation cost at the given FX, multiplier
+ * and token profile, or the fixed fallback when any of them (or the model's
+ * price) is missing (pure).
  */
 export function modelBasis(
   model: Pick<EffectiveModel, 'displayName' | 'price'> | null,
@@ -191,11 +197,12 @@ export function resetConversationPricing(): void {
 onInvalidate('ai', () => resetConversationPricing());
 
 async function computePublicBasis(config: ServerConfig): Promise<ConversationBasis> {
-  const profile = await readConversationProfile(config);
-  // Switch off (the default): nothing else is read.
-  if (!profile?.use_for_public_prices) return FALLBACK_CONVERSATION_BASIS;
-  const [model, sell] = await Promise.all([effectivePlatformDefault(config).catch(() => null), readSellInputs(config)]);
-  return basisFor(model, sell, profile);
+  const [stored, model, sell] = await Promise.all([
+    readConversationProfile(config),
+    effectivePlatformDefault(config).catch(() => null),
+    readSellInputs(config),
+  ]);
+  return basisFor(model, sell, stored);
 }
 
 /**
@@ -244,8 +251,7 @@ export interface WorkspaceChoiceEstimate {
  * and the catalog, never from the live route, at the workspace's own sell
  * multiplier. `basis` is null when it saved none, the model cannot be priced
  * now (choiceProblem), or the basis is the fixed fallback (FX, the
- * multiplier or the price missing; the public-prices switch does not matter
- * here: the panel always follows the model). A saved choice the catalog
+ * multiplier or the price missing). A saved choice the catalog
  * cannot judge now (an unreadable snapshot, a failed read) is `unknown`:
  * the caller then counts at the public basis and names no model. It does
  * not check the plan: the caller decides which plans it applies to. Never
@@ -278,12 +284,10 @@ export async function workspaceChoiceEstimate(config: ServerConfig, workspaceId:
 /**
  * The platform default's basis on a workspace's billing page: the effective
  * platform default at the multiplier the workspace's billing charges (its
- * WORKSPACE policy, else GLOBAL) and PR 3's profile reader (the measured
- * profile, else the 4,000 / 500 assumption), WHATEVER the public-prices
- * switch: design §2.10, the panel always follows the model, so it agrees
- * with the model card (GET /api/ai-agent/model-choice). The switch governs
- * the website only (publicConversationBasis). The fixed fallback only when
- * an input is missing. Never throws.
+ * WORKSPACE policy, else GLOBAL) and the profile in use (customerPrice.ts
+ * readConversationProfile, the model card's reader too, so the two agree).
+ * At the GLOBAL multiplier it is the website's basis. The fixed fallback
+ * only when an input is missing. Never throws.
  */
 export async function workspacePublicBasis(config: ServerConfig, workspaceId: string | null): Promise<ConversationBasis> {
   try {
@@ -364,6 +368,10 @@ export interface ProfileMeasurement {
   sample_size: number;
   /** AI turns read. */
   turns: number;
+  /** Workspaces the conversations belong to. */
+  workspaces: number;
+  /** The conversations of the workspace with the most. */
+  largest_workspace_conversations: number;
   window_days: number;
   from: string;
   to: string;
@@ -376,7 +384,7 @@ export const MAX_RUNS = 50_000;
 const RUN_CHUNK = 50;
 const CHUNK_CONCURRENCY = 4;
 
-interface RunRow { id: string; conversation_id: string | null }
+interface RunRow { id: string; conversation_id: string | null; workspace_id: string | null }
 interface EventRow { id: string; run_id: string; component_type: string; quantity: unknown }
 
 const TOKEN_COMPONENTS = ['INPUT_TOKENS', 'CACHED_INPUT_TOKENS', 'OUTPUT_TOKENS'];
@@ -397,7 +405,7 @@ export async function measureConversationProfile(
   const sb = getServiceClient(config);
   const runs = await readRows<RunRow>(
     (a, b) => sb.from('ai_runs')
-      .select('id, conversation_id')
+      .select('id, conversation_id, workspace_id')
       .eq('entry_point', 'agent_turn')
       .gte('created_at', from.toISOString())
       .lt('created_at', to.toISOString())
@@ -409,7 +417,12 @@ export async function measureConversationProfile(
   if (runs.error) throw new Error(`ai_runs_read_failed: ${runs.error.message ?? 'unknown'}`);
   const truncated = runs.data.length > MAX_RUNS;
   const conversationOf = new Map<string, string>();
-  for (const r of runs.data.slice(0, MAX_RUNS)) if (r.conversation_id) conversationOf.set(r.id, r.conversation_id);
+  const workspaceOf = new Map<string, string>();
+  for (const r of runs.data.slice(0, MAX_RUNS)) {
+    if (!r.conversation_id) continue;
+    conversationOf.set(r.id, r.conversation_id);
+    if (r.workspace_id) workspaceOf.set(r.conversation_id, r.workspace_id);
+  }
 
   const ids = [...conversationOf.keys()];
   const chunks: string[][] = [];
@@ -446,12 +459,22 @@ export async function measureConversationProfile(
     }
   }
   const n = conversations.size;
+  // Conversations per workspace (a conversation belongs to one workspace).
+  const perWorkspace = new Map<string, number>();
+  for (const c of conversations) {
+    const ws = workspaceOf.get(c) ?? `unknown:${c}`;
+    perWorkspace.set(ws, (perWorkspace.get(ws) ?? 0) + 1);
+  }
+  let largest = 0;
+  for (const count of perWorkspace.values()) largest = Math.max(largest, count);
   return {
     input_tokens: n ? Math.round(input / n) : 0,
     output_tokens: n ? Math.round(output / n) : 0,
     cached_input_tokens: n ? Math.round(cached / n) : 0,
     sample_size: n,
     turns: turns.size,
+    workspaces: perWorkspace.size,
+    largest_workspace_conversations: largest,
     window_days: windowDays,
     from: from.toISOString(),
     to: to.toISOString(),
@@ -463,6 +486,11 @@ export async function measureConversationProfile(
 
 export type ProfileWriteResult =
   | { ok: true; profile: StoredConversationProfile }
+  | { ok: false; status: number; error: string };
+
+/** The switch's answer: `profile` is null when there is no usable row and the switch was turned off (nothing to do). */
+export type SwitchWriteResult =
+  | { ok: true; profile: StoredConversationProfile | null }
   | { ok: false; status: number; error: string };
 
 async function audit(config: ServerConfig, action: string, actorId: string, newValue: Record<string, unknown>, oldValue: Record<string, unknown> | null): Promise<void> {
@@ -510,8 +538,8 @@ const CAS_ATTEMPTS = 3;
  */
 async function casWriteProfile(
   config: ServerConfig,
-  next: (current: StoredConversationProfile | null) => ProfileWriteResult | { write: StoredConversationProfile; before: StoredConversationProfile | null },
-): Promise<ProfileWriteResult & { before?: StoredConversationProfile | null; written?: boolean }> {
+  next: (current: StoredConversationProfile | null) => SwitchWriteResult | { write: StoredConversationProfile; before: StoredConversationProfile | null },
+): Promise<SwitchWriteResult & { before?: StoredConversationProfile | null; written?: boolean }> {
   const sb = getServiceClient(config);
   for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt += 1) {
     const read = await readProfileForWrite(config);
@@ -547,18 +575,20 @@ const auditView = (p: StoredConversationProfile | null) => (p ? { ...p } : null)
 
 /**
  * Saves a measurement as the profile (the Super Admin confirmed it): only
- * the token fields change; the public-prices switch keeps the state it has
- * in the row at the moment of the write (compare-and-set), so a concurrent
- * switch change is never undone and a failed read never turns it off. With
- * it on, the new profile moves the public numbers at once (the confirmation
- * says so). Nothing measured, nothing saved: 422 no_sample.
+ * the measured fields change; the switch keeps the state it has in the row
+ * at the moment of the write (compare-and-set), so a concurrent switch
+ * change is never undone and a failed read never turns it off. With it on,
+ * the new profile moves every customer number at once. A sample below
+ * PROFILE_MIN_SAMPLE is refused (422 no_sample, sample_too_small,
+ * too_few_workspaces or workspace_dominates) and nothing is written.
  */
 export async function saveMeasuredProfile(
   config: ServerConfig,
   m: ProfileMeasurement,
   actor: { userId: string },
 ): Promise<ProfileWriteResult> {
-  if (m.sample_size <= 0 || m.input_tokens + m.output_tokens <= 0) return { ok: false, status: 422, error: 'no_sample' };
+  const problem = profileSampleProblem(m);
+  if (problem) return { ok: false, status: 422, error: problem };
   const result = await casWriteProfile(config, (before) => ({
     before,
     write: {
@@ -568,34 +598,45 @@ export async function saveMeasuredProfile(
       measured_at: m.to,
       measured_by: actor.userId,
       sample_size: m.sample_size,
+      workspaces: m.workspaces,
+      largest_workspace_conversations: m.largest_workspace_conversations,
       use_for_public_prices: before?.use_for_public_prices === true,
     },
   }));
   if ('error' in result) return result;
   await audit(config, 'admin.ai_profile.measured', actor.userId,
     { ...result.profile, cached_input_tokens: m.cached_input_tokens, turns: m.turns, truncated: m.truncated }, auditView(result.before ?? null));
-  // Every node's public basis (and the website's numbers) follow at once.
+  // Every node's bases (the website's and the panel's numbers) follow at once.
   resetConversationPricing();
   publishCacheInvalidation(['ai']);
   return { ok: true, profile: result.profile };
 }
 
 /**
- * The "Use the measured profile for public prices" switch: only the switch
+ * The "Use the measured profile for prices" switch: only the switch
  * changes, compare-and-set against the row as read (the token fields stay
- * whatever a concurrent save wrote). Turning it on needs a measured profile
- * (422 profile_required); a failed read is 500 storage_error.
+ * whatever a concurrent save wrote). Turning it on needs a saved measured
+ * profile (422 profile_required) whose sample meets PROFILE_MIN_SAMPLE (422
+ * with the sample's problem, e.g. sample_too_small); turning it off is
+ * always allowed: with no row (or one that cannot be read as a profile) it
+ * is a no-op answered with `profile: null`, since the assumed profile is
+ * already in use. A failed read is 500 storage_error.
  */
 export async function setPublicPricesSwitch(
   config: ServerConfig,
   on: unknown,
   actor: { userId: string },
-): Promise<ProfileWriteResult> {
+): Promise<SwitchWriteResult> {
   if (typeof on !== 'boolean') return { ok: false, status: 400, error: 'invalid_switch' };
   const result = await casWriteProfile(config, (before) => {
-    if (!before?.measured_at || before.sample_size <= 0) {
-      if (on || !before) return { ok: false, status: 422, error: 'profile_required' };
-      return { ok: true, profile: before };
+    if (!before) return on ? { ok: false, status: 422, error: 'profile_required' } : { ok: true, profile: null };
+    if (!before.measured_at || before.sample_size <= 0) {
+      if (on) return { ok: false, status: 422, error: 'profile_required' };
+      if (before.use_for_public_prices !== true) return { ok: true, profile: before };
+      return { before, write: { ...before, use_for_public_prices: false } };
+    }
+    if (on && !storedProfileQualifies(before)) {
+      return { ok: false, status: 422, error: profileSampleProblem(before) ?? 'profile_required' };
     }
     if (before.use_for_public_prices === on) return { ok: true, profile: before };
     return { before, write: { ...before, use_for_public_prices: on } };
@@ -603,7 +644,7 @@ export async function setPublicPricesSwitch(
   if ('error' in result) return result;
   if (!result.written) return { ok: true, profile: result.profile };
   await audit(config, 'admin.ai_profile.public_prices', actor.userId, { use_for_public_prices: on }, { use_for_public_prices: result.before?.use_for_public_prices === true });
-  // Every node's public basis (and the website's numbers) follow at once.
+  // Every node's bases (the website's and the panel's numbers) follow at once.
   resetConversationPricing();
   publishCacheInvalidation(['ai']);
   return { ok: true, profile: result.profile };

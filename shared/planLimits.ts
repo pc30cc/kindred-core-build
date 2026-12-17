@@ -82,23 +82,23 @@ export function planAiAllowance(plan: {
 }
 
 /**
- * What one AI conversation costs the AI wallet, in its unit (Rial): the
- * FALLBACK basis of every "about N conversations" (pricing pages, the
- * billing page, the Super Admin's confirmation). Measured 2026-12-02 on
- * WebYar's production data: about 700 Rial per AI reply over the last 60
- * days, about 7 AI replies per conversation (rounded up to 5000).
+ * What one AI conversation costs the AI wallet, in its unit (Rial), when it
+ * cannot be worked out from a model: the FALLBACK basis of every "about N
+ * conversations" (pricing pages, the billing page, the Super Admin's
+ * confirmation). 5000 from 2026-12-02 (measured on WebYar: about 700 Rial
+ * per AI reply, about 7 replies per conversation); 7000 since 2026-12-17
+ * (owner: an interim basis of about 7,000 Rial, from that day's
+ * measurement).
  *
- * Since 2026-12-16 (docs/design/2026-12-16-ai-models.md §2.10, owner
- * decision 11) the basis follows a model: its rate card × FX × sell
- * multiplier × the token profile (server/services/ai/conversationPricing.ts),
- * by two rules. The website (GET /api/plans) keeps this constant while the
- * Super Admin's "Use the measured profile for public prices" switch is off,
- * and whenever a price, the FX rate, the multiplier or the profile is
- * missing. The billing page always follows the model, whatever the switch,
- * and falls back to this constant only when an input is missing. An
- * estimate only, never a limit.
+ * The basis follows a model: its rate card × FX × sell multiplier × the
+ * token profile in use (server/services/ai/conversationPricing.ts; the
+ * assumed 5,500 / 900 tokens until a measured profile is in use, which with
+ * gpt-6-luna is about 6,936 Rial on WebYar and 8,884 on RESPOK). The website
+ * and the billing page count the same way; this constant answers only when
+ * a price, the FX rate or the multiplier is missing. An estimate only, never
+ * a limit.
  */
-export const AI_CONVERSATION_COST_IRR = 5000;
+export const AI_CONVERSATION_COST_IRR = 7000;
 
 /** A plan's monthly AI credit as the public plan list sends it (`ai_credit`). */
 export interface PublicAiCredit {

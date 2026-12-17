@@ -22,8 +22,11 @@
  *   POST /health/clear                   a dead or cooling mark cleared
  *   POST /import-legacy                  "Move the current key here"
  *   POST /profile/measure                the token profile of a conversation (30 days of agent_turn
- *                                        usage); saved only with { confirm: true }, audited
- *   PUT  /profile/public-prices          "Use the measured profile for public prices" (default off)
+ *                                        usage); saved only with { confirm: true, to, expect } (the
+ *                                        window and the figures the Super Admin saw), audited, and
+ *                                        only when the sample meets PROFILE_MIN_SAMPLE
+ *   PUT  /profile/public-prices          "Use the measured profile for prices" (default off; needs a
+ *                                        saved profile that meets the minimum)
  *   POST /legacy/remove-key              blank the legacy plaintext key (default_ai_provider)
  *
  * Rules: every write is audited (the services write audit_logs) and
@@ -93,9 +96,14 @@ import { CATALOG_PROVIDERS, catalogProvider, isCatalogProvider, isValidModelId, 
 import { ROUTING_LIMITS, parseRoutingInput, type RouteRef } from '../../shared/ai/modelRouting.js';
 import {
   DEFAULT_CONVERSATION_PROFILE,
+  PROFILE_MIN_SAMPLE,
   conversationCostIrr,
   conversationCostUsd,
   perMillionIrr,
+  profileInUse,
+  profileSampleProblem,
+  storedProfileQualifies,
+  type ConversationProfile,
   type StoredConversationProfile,
 } from '../../shared/ai/conversationCost.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
@@ -167,11 +175,10 @@ function runtimeFailure(err: unknown): { code: string; message: string } {
 
 // ─── Overview ────────────────────────────────────────────────────────────
 
-async function readProfileRow(config: ServerConfig): Promise<{ profile: typeof DEFAULT_CONVERSATION_PROFILE; measured: boolean; stored: StoredConversationProfile | null }> {
+/** The profile in use (shared/ai/conversationCost.ts profileInUse) and the stored measurement, if any. */
+async function readProfileRow(config: ServerConfig): Promise<{ profile: ConversationProfile; measured: boolean; stored: StoredConversationProfile | null; switchOn: boolean }> {
   const stored = await readConversationProfile(config);
-  return stored
-    ? { profile: { input_tokens: stored.input_tokens, output_tokens: stored.output_tokens }, measured: true, stored }
-    : { profile: DEFAULT_CONVERSATION_PROFILE, measured: false, stored: null };
+  return { ...profileInUse(stored), stored: stored?.measured_at ? stored : null, switchOn: stored?.use_for_public_prices === true };
 }
 
 // The Super Admin dashboard's banner (owner decision 8). Read on every
@@ -284,18 +291,36 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     aiBillingMode,
     encryptionAvailable: isPluginCryptoConfigured(config.pluginSecretsMasterKey),
     runtimeConfigured: isAiRuntimeConfigured(config),
+    // The profile every customer figure uses now (input_tokens,
+    // output_tokens; `measured` says whether it is the saved measurement),
+    // the saved measurement if any, the switch and the minimum a
+    // measurement needs.
     profile: {
       ...profile.profile,
       measured: profile.measured,
+      assumed: { ...DEFAULT_CONVERSATION_PROFILE },
+      saved: profile.stored
+        ? {
+          input_tokens: profile.stored.input_tokens,
+          output_tokens: profile.stored.output_tokens,
+          sampleSize: profile.stored.sample_size,
+          workspaces: profile.stored.workspaces,
+          windowDays: profile.stored.window_days,
+          measuredAt: profile.stored.measured_at,
+          qualifies: storedProfileQualifies(profile.stored),
+        }
+        : null,
       windowDays: profile.stored?.window_days ?? null,
       measuredAt: profile.stored?.measured_at ?? null,
       sampleSize: profile.stored?.sample_size ?? null,
-      usedForPublicPrices: profile.stored?.use_for_public_prices === true,
+      usedForPublicPrices: profile.switchOn,
+      minimum: { ...PROFILE_MIN_SAMPLE },
     },
-    // What the WEBSITE counts "≈ N conversations" with now
-    // (AI_CONVERSATION_COST_IRR while the switch is off or anything is
-    // missing), and the model it follows. The billing page does not read
-    // this: it always follows the model (conversationPricing.ts).
+    // What the WEBSITE counts "≈ N conversations" with now: the effective
+    // platform default at the profile in use and the GLOBAL multiplier
+    // (AI_CONVERSATION_COST_IRR when an input is missing), and the model it
+    // follows. The billing page counts the same way at the workspace's own
+    // multiplier and model (conversationPricing.ts).
     publicBasis: {
       costIrr: publicBasis.costIrr,
       customer: inCurrency(publicBasis.costIrr, pc),
@@ -637,26 +662,73 @@ adminAiModelsRouter.post('/legacy/remove-key', route(async (req, res) => {
 
 // ─── Token profile (PR 4) ────────────────────────────────────────────────
 
+/** How old the window a "Save" names may be (the preview the Super Admin read). */
+const SAVE_WINDOW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Clock skew allowed between the preview's end and this server. */
+const SAVE_WINDOW_SKEW_MS = 5 * 60 * 1000;
+
+/** The window end a save names: an ISO time (as the preview's `to`) in the last 24 h (not in the future), else null. */
+function saveWindowEnd(value: unknown, now = Date.now()): Date | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value)) return null;
+  const at = Date.parse(value);
+  if (!Number.isFinite(at)) return null;
+  if (at > now + SAVE_WINDOW_SKEW_MS || at < now - SAVE_WINDOW_MAX_AGE_MS) return null;
+  return new Date(at);
+}
+
+/** The figures the Super Admin saw, as the save sends them back; null when malformed. */
+function expectedFigures(value: unknown): { input_tokens: number; output_tokens: number; sample_size: number } | null {
+  const r = value as Record<string, unknown> | null;
+  if (!r || typeof r !== 'object') return null;
+  const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+  const input = int(r.input_tokens);
+  const output = int(r.output_tokens);
+  const sample = int(r.sample_size);
+  if (input === null || output === null || sample === null) return null;
+  return { input_tokens: input, output_tokens: output, sample_size: sample };
+}
+
 /**
  * Measures the token profile of a conversation over 30 days of agent_turn
- * usage. Without `confirm: true` it only reports (sample size included);
- * with it, the server measures again and saves that (audited). The public
- * prices switch keeps its state.
+ * usage. Without `confirm: true` it only reports, with the sample size, the
+ * workspaces and `problem` (why it could not be saved: no_sample,
+ * sample_too_small, too_few_workspaces, workspace_dominates; null when it
+ * can). With it, the save names what the Super Admin saw: `to`, the end of
+ * that window (in the last 24 h), and `expect` ({ input_tokens,
+ * output_tokens, sample_size } as shown); the server measures that same
+ * window again and saves only when the figures are the same (else 409
+ * measurement_changed with the new figures) and the sample meets
+ * PROFILE_MIN_SAMPLE (else 422 with its problem). Audited. The switch keeps
+ * its state.
  */
 adminAiModelsRouter.post('/profile/measure', route(async (req, res) => {
   const config = cfg(req);
-  const confirm = (req.body ?? {}).confirm === true;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const confirm = body.confirm === true;
+  let windowEnd: Date | undefined;
+  let expect: ReturnType<typeof expectedFigures> = null;
+  if (confirm) {
+    windowEnd = saveWindowEnd(body.to) ?? undefined;
+    expect = expectedFigures(body.expect);
+    if (!windowEnd || !expect) return res.status(400).json({ error: 'measurement_required' });
+  }
   let measurement;
   try {
-    measurement = await measureConversationProfile(config);
+    measurement = await measureConversationProfile(config, windowEnd ? { now: windowEnd } : {});
   } catch (err) {
     console.error('[admin-ai-models] profile measure:', redactSecrets(err instanceof Error ? err.message : String(err)));
     return res.status(500).json({ error: 'measure_failed' });
   }
-  if (!confirm) return res.json({ measurement, saved: false });
+  const problem = profileSampleProblem(measurement);
+  if (!confirm) return res.json({ measurement, problem, saved: false });
+  if (expect && (expect.input_tokens !== measurement.input_tokens
+    || expect.output_tokens !== measurement.output_tokens
+    || expect.sample_size !== measurement.sample_size)) {
+    return res.status(409).json({ error: 'measurement_changed', measurement, problem });
+  }
   const saved = await saveMeasuredProfile(config, measurement, actorOf(req));
-  if ('error' in saved) return res.status(saved.status).json({ error: saved.error, measurement });
-  return res.json({ measurement, saved: true, profile: saved.profile });
+  if ('error' in saved) return res.status(saved.status).json({ error: saved.error, measurement, problem });
+  return res.json({ measurement, problem: null, saved: true, profile: saved.profile });
 }));
 
 adminAiModelsRouter.put('/profile/public-prices', route(async (req, res) => {

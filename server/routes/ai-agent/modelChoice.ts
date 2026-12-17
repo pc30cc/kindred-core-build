@@ -72,7 +72,7 @@ export interface ModelChoiceView {
   catalogOk: boolean;
   /** The plan's monthly AI credit in the wallet's unit (IRR); null when unknown or locked. */
   monthlyCreditIrr: number | null;
-  /** The token profile is assumed (not measured yet): the figures are rougher. */
+  /** The assumed token profile is in use (no qualifying measured profile switched on): the figures are rougher. */
   estimateAssumed: boolean;
   /** 308 is applied (false: the card reads, saving answers 409). */
   available: boolean;

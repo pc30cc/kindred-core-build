@@ -16,6 +16,11 @@
  * shown as not in use when the model stops being offered; before 308 the
  * PUT is 409. The playground override is the head model or (with the key) an
  * offered model, run on its own provider's key; anything else is 400.
+ *
+ * The prices use the profile in use (shared/ai/conversationCost.ts
+ * profileInUse; owner, 2026-12-17): the assumed 5,500 / 900 tokens, and the
+ * stored measurement only once the Super Admin's switch is on and its sample
+ * meets PROFILE_MIN_SAMPLE; `estimateAssumed` is false only then.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -221,10 +226,11 @@ describe('GET /model-choice', () => {
     expect(res.status).toBe(200);
     expect(res.body.access).toBe('edit');
     expect(res.body.currency).toBe('IRR');
-    // 4000 in × 0.1 + 500 out × 0.5 per 1M = 0.00065 USD × 1,000,000 × 4 = 2600 IRR.
+    // The assumed profile: 5500 in × 0.1 + 900 out × 0.5 per 1M = 0.001 USD × 1,000,000 × 4 = 4000 IRR;
+    // 1,300,000 / 4000 = 325. Gemini: 5500 × 1.0 + 900 × 5.0 per 1M = 0.01 USD → 40000 IRR; 32.5 → 32.
     expect(res.body.options).toEqual([
-      { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna', costPerConversation: 2600, conversationsWithCredit: 500 },
-      { provider: 'gemini', model: 'gemini-pro', displayName: 'Gemini Pro', costPerConversation: 26000, conversationsWithCredit: 50 },
+      { provider: 'openai', model: 'gpt-6-luna', displayName: 'GPT-6 Luna', costPerConversation: 4000, conversationsWithCredit: 325 },
+      { provider: 'gemini', model: 'gemini-pro', displayName: 'Gemini Pro', costPerConversation: 40000, conversationsWithCredit: 32 },
     ]);
     expect(res.body.choice).toBeNull();
     expect(res.body.monthlyCreditIrr).toBe(1_300_000);
@@ -236,7 +242,8 @@ describe('GET /model-choice', () => {
     state.walletRate = 1_000_000;
     const res = await get();
     expect(res.body.currency).toBe('USD');
-    expect(res.body.options[0].costPerConversation).toBeCloseTo(0.0026, 6);
+    // 4000 IRR at 1,000,000 IRR a dollar.
+    expect(res.body.options[0].costPerConversation).toBeCloseTo(0.004, 6);
   });
 
   it('a member sees the card read-only', async () => {
@@ -356,8 +363,8 @@ describe('review round 2', () => {
   it('prices with the workspace\'s own sell multiplier, as its billing charges (GLOBAL otherwise)', async () => {
     state.tables.ai_sell_policies.push({ id: 'ws-policy', scope: 'WORKSPACE', workspace_id: WS, effective_to: null, multiplier: '2', overage_policy: 'BLOCK' });
     const res = await get();
-    // 0.00065 USD × 1,000,000 × 2 = 1300 IRR; 1,300,000 / 1300 = 1000.
-    expect(res.body.options[0]).toMatchObject({ model: 'gpt-6-luna', costPerConversation: 1300, conversationsWithCredit: 1000 });
+    // 0.001 USD × 1,000,000 × 2 = 2000 IRR; 1,300,000 / 2000 = 650.
+    expect(res.body.options[0]).toMatchObject({ model: 'gpt-6-luna', costPerConversation: 2000, conversationsWithCredit: 650 });
   });
 
   it('while the catalog cannot be read: the choice is unknown (not stale), and nothing is saved or cleared', async () => {
@@ -384,6 +391,75 @@ describe('review round 2', () => {
     const res = await put(null);
     expect(res.status).toBe(200);
     expect(res.body.catalogOk).toBe(false);
+  });
+});
+
+/**
+ * A measured profile stored by the Super Admin (6000 / 1000 tokens, 400
+ * conversations from 12 workspaces, the largest 80), meeting the minimum
+ * unless `over` says otherwise; a key set to undefined is left out (a row
+ * saved before the minimum existed). Returns the stored value.
+ */
+function storeProfile(over: Row = {}): Row {
+  const value: Row = {
+    input_tokens: 6000, output_tokens: 1000, window_days: 30,
+    measured_at: '2026-12-17T08:00:00.000Z', measured_by: 'u-super',
+    sample_size: 400, workspaces: 12, largest_workspace_conversations: 80,
+    use_for_public_prices: false,
+    ...over,
+  };
+  for (const k of Object.keys(value)) if (value[k] === undefined) delete value[k];
+  state.tables.app_runtime_config.push({ key: 'ai_conversation_profile', value });
+  return value;
+}
+
+/** The card's luna and gemini prices (IRR) and conversations. */
+const pricesOf = (body: { options: Row[] }) => body.options.map((o) => [o.model, o.costPerConversation, o.conversationsWithCredit]);
+
+describe('the profile the card prices with (the profile in use)', () => {
+  // Assumed 5500 / 900: luna 4000 IRR (325 of the credit), gemini 40000 (32).
+  const ASSUMED = [['gpt-6-luna', 4000, 325], ['gemini-pro', 40000, 32]];
+  // Measured 6000 / 1000: luna 0.0006 + 0.0005 = 0.0011 USD × 1,000,000 × 4 = 4400 IRR, 1,300,000 / 4400 = 295.5 → 295;
+  // gemini 0.006 + 0.005 = 0.011 USD → 44000 IRR, 29.5 → 29.
+  const MEASURED = [['gpt-6-luna', 4400, 295], ['gemini-pro', 44000, 29]];
+
+  it('the switch off: the assumed profile and estimateAssumed, even with a qualifying measurement stored', async () => {
+    storeProfile({ use_for_public_prices: false });
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.estimateAssumed).toBe(true);
+    expect(pricesOf(res.body)).toEqual(ASSUMED);
+  });
+
+  it('the switch on and a qualifying measurement: the measured profile, estimateAssumed false', async () => {
+    storeProfile({ use_for_public_prices: true });
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.estimateAssumed).toBe(false);
+    expect(pricesOf(res.body)).toEqual(MEASURED);
+  });
+
+  it.each([
+    ['299 conversations', { sample_size: 299, largest_workspace_conversations: 29 }],
+    ['9 workspaces', { workspaces: 9 }],
+    ['one workspace over a quarter of the sample', { largest_workspace_conversations: 101 }],
+    ['an old row without the workspace counts', { workspaces: undefined, largest_workspace_conversations: undefined }],
+    ['never measured', { measured_at: null }],
+  ])('the switch on but %s: the assumed profile, estimateAssumed true', async (_label, over) => {
+    storeProfile({ use_for_public_prices: true, ...over });
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.estimateAssumed).toBe(true);
+    expect(pricesOf(res.body)).toEqual(ASSUMED);
+  });
+
+  it('the switch is read on every view: turning it off moves the card back at once', async () => {
+    const value = storeProfile({ use_for_public_prices: true });
+    expect(pricesOf((await get()).body)).toEqual(MEASURED);
+    value.use_for_public_prices = false;
+    const off = await get();
+    expect(off.body.estimateAssumed).toBe(true);
+    expect(pricesOf(off.body)).toEqual(ASSUMED);
   });
 });
 

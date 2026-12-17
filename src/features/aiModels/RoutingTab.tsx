@@ -6,10 +6,10 @@
  * opens a confirmation with the old and new price per 1M tokens, per
  * conversation and the resulting conversations of each Human + AI plan,
  * counted with the website's own function (shared/planLimits.ts
- * aiConversationsEstimate), so the "After" column is what the pricing pages
- * will show once the public-prices switch is on (a note says whether it
- * is). Saved, it applies from the next message. The token profile card
- * (ProfileCard) sits above the routing.
+ * aiConversationsEstimate) at the profile in use, so the "After" column is
+ * what the pricing pages show once it is saved (the billing page counts the
+ * same way). Saved, it applies from the next message. The token profile
+ * card (ProfileCard) sits above the routing.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
@@ -111,7 +111,7 @@ function ConfirmDefault({
         </table>
         {overview.humanAiPlans.length > 0 && (
           <p className="text-[11px] text-muted-foreground" data-testid="confirm-public-note">
-            {t(overview.profile.usedForPublicPrices ? 'adminAiModels.routing.confirmPublicOn' : 'adminAiModels.routing.confirmPublicOff')}
+            {t('adminAiModels.routing.confirmPublic')}
           </p>
         )}
         <AlertDialogFooter>

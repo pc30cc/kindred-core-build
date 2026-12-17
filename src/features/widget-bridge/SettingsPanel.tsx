@@ -111,7 +111,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
           <h2 className="font-semibold">{t('widgetBridge.addSite')}</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2"><Label htmlFor="bridge-url">{t('widgetBridge.siteUrl')}</Label>
-              <Input id="bridge-url" dir="ltr" type="url" placeholder="https://example.com" required value={url} maxLength={2048} onChange={event => setUrl(event.target.value)} /></div>
+              <Input id="bridge-url" dir="ltr" data-latin-digits type="url" placeholder="https://example.com" required value={url} maxLength={2048} onChange={event => setUrl(event.target.value)} /></div>
             <div className="space-y-2"><Label htmlFor="bridge-site-name">{t('widgetBridge.siteName')}</Label>
               <Input id="bridge-site-name" value={name} maxLength={200} onChange={event => setName(event.target.value)} placeholder={t('widgetBridge.domainDefault')} /></div>
           </div>
@@ -128,7 +128,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
             <p className="text-xs text-muted-foreground sm:col-span-2">{t('widgetBridge.selectorsHelp')}</p>
             {selectorFields.map(field => <div key={field} className="space-y-1">
               <Label htmlFor={`bridge-selector-${field}`}>{t(`widgetBridge.selectors.${field}`)}</Label>
-              <Input id={`bridge-selector-${field}`} dir="ltr" value={selectors[field] || ''} maxLength={300}
+              <Input id={`bridge-selector-${field}`} dir="ltr" data-latin-digits value={selectors[field] || ''} maxLength={300}
                 onChange={event => setSelectors(current => { const next = { ...current }; if (event.target.value) next[field] = event.target.value; else delete next[field]; return next; })} />
             </div>)}
           </div>}
@@ -142,7 +142,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
           {contacts.error && <BridgeErrorNotice error={contacts.error} />}
           {!contacts.data?.contacts.length && <p className="text-sm text-muted-foreground">{t('widgetBridge.empty')}</p>}
           {contacts.data?.contacts.map(contact => <div key={contact.id} className="flex flex-wrap items-center gap-3 border-t py-3">
-            <div className="min-w-0 flex-1"><p className="truncate font-medium">{contact.name}</p><p dir="ltr" className="truncate text-xs text-muted-foreground">{contact.url}</p>
+            <div className="min-w-0 flex-1"><p className="truncate font-medium">{contact.name}</p><p dir="ltr" data-latin-digits className="truncate text-xs text-muted-foreground">{contact.url}</p>
               <p className="mt-1 text-xs text-muted-foreground">{t(`widgetBridge.status.${contact.status}` as TranslationKey)}</p></div>
             <Switch aria-label={t('widgetBridge.toggleSite')} disabled={change.isPending || contact.deleting} checked={contact.enabled}
               onCheckedChange={enabled => change.mutate({ id: contact.id, enabled })} />

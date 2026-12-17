@@ -75,12 +75,12 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
       </div>
       <p className="text-sm">{t('widgetBridge.directory.total')}: {number(list.total)} · {t('widgetBridge.directory.messaged')}: {number(list.messaged)} · {t('widgetBridge.directory.filters.new')}: {number(list.total - list.messaged)}</p>
       <div className="space-y-2"><Label htmlFor="bridge-directory-search">{t('widgetBridge.directory.search')}</Label>
-        <Input id="bridge-directory-search" dir="ltr" value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></div>
+        <Input id="bridge-directory-search" dir="ltr" data-latin-digits value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></div>
       <div className="max-h-96 overflow-auto rounded-lg border">
         {rows.map(site => <div key={site.domain} className="flex flex-wrap items-center justify-between gap-2 border-b p-3 text-sm">
-          <span dir="ltr" className="truncate">{site.domain}</span>
+          <span dir="ltr" data-latin-digits className="truncate">{site.domain}</span>
           <span className="text-xs text-muted-foreground">{t(stateOf(site))}
-            {site.last_message_at && <> · <span dir="ltr">{new Date(site.last_message_at).toLocaleString(locale)}</span></>}</span>
+            {site.last_message_at && <> · <span dir="ltr" data-latin-digits>{new Date(site.last_message_at).toLocaleString(locale)}</span></>}</span>
         </div>)}
         {sites.data && !rows.length && <p className="p-3 text-sm text-muted-foreground">{t('widgetBridge.directory.none')}</p>}
       </div>

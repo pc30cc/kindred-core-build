@@ -17,7 +17,14 @@ import { LiveView, type BridgeLiveStep } from './live.js';
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
   'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long']);
-const safeError = (err: unknown) => err instanceof Error && SAFE_ERRORS.has(err.message) ? err.message : 'widget_connection_failed';
+const safeError = (err: unknown, contactId?: string) => {
+  if (err instanceof Error && SAFE_ERRORS.has(err.message)) return err.message;
+  // The stored code stays generic; the log keeps the first line of the real
+  // cause (a Playwright step or a page error) so a failure can be diagnosed.
+  const cause = (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).split('\n')[0].slice(0, 300);
+  console.warn(`[widget-bridge] contact ${contactId ?? '-'} widget_connection_failed: ${cause}`);
+  return 'widget_connection_failed';
+};
 
 /** The irreversible step is fenced and marked before touching the widget. */
 export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}) {
@@ -40,7 +47,7 @@ export async function sendNext(store: BridgeStore, contact: LeasedContact, adapt
     await store.finish(contact, message, posted ? 'sent' : 'uncertain', posted ? null : 'send_not_confirmed');
     onStep(posted ? 'sent' : 'failed');
   } catch (err) {
-    await store.finish(contact, message, dispatching ? 'uncertain' : 'failed', safeError(err));
+    await store.finish(contact, message, dispatching ? 'uncertain' : 'failed', safeError(err, contact.id));
     onStep('failed');
   }
 }
@@ -143,7 +150,7 @@ export async function startWidgetBridgeWorker() {
           await pause(1500);
         }
         if (!stopped && !stopping && await store.alive(contact)) await persist();
-      } catch (err) { error = safeError(err); live?.mark('failed'); await live?.capture(true); }
+      } catch (err) { error = safeError(err, contact.id); live?.mark('failed'); await live?.capture(true); }
       finally {
         if (heartbeat) clearInterval(heartbeat);
         await live?.stop(error === null);

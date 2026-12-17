@@ -127,10 +127,10 @@ window.Goftino={setUser:(value)=>{window.identity=value},open:()=>{frame.content
 frame.contentDocument.querySelector('.btn-send').onclick=async()=>{const input=frame.contentDocument.querySelector('#m');const body=input.value;const bubble=frame.contentDocument.createElement('div');bubble.textContent=body;frame.contentDocument.querySelector('#chatbox').append(bubble);const response=await fetch('/visitor-message',{method:'POST',body});if(response.ok){window.visitorPosts.push(body);input.value='';window.dispatchEvent(new CustomEvent('goftino_sendMessage',{detail:{type:'text',content:body}}));}};
 </script>`;
 
-async function openGoftinoFixture(page: import('@playwright/test').Page, accepted = true) {
+async function openGoftinoFixture(page: import('@playwright/test').Page, accepted = true, body = goftinoFixture) {
   await page.route('https://goftino-fixture.test/**', route => route.fulfill(route.request().method() === 'POST'
     ? { status: accepted ? 200 : 503, body: '{}' }
-    : { contentType: 'text/html', body: goftinoFixture }));
+    : { contentType: 'text/html', body }));
   await page.goto('https://goftino-fixture.test/');
 }
 
@@ -152,6 +152,29 @@ test('Goftino auto detection sends through iframe visitor form and receives oper
   const replies = await adapter.receive(); expect(replies.map(m => m.body)).toEqual(['Reply', 'Reply']);
   expect(replies[0].key).not.toBe(replies[1].key);
   adapter.acknowledge?.(2); expect(await adapter.receive()).toEqual([]);
+});
+
+// Seen on a live site: the SDK exists before its iframe is ready, so open()
+// throws ("openbigwin is not a function") and setUser() may fail at first.
+test('Goftino whose open() throws is opened by its launcher after setUser succeeds on retry', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoFixture.replace(
+    "window.Goftino={setUser:(value)=>{window.identity=value},open:()=>{frame.contentDocument.querySelector('#box-chat').hidden=false}",
+    "window.userTries=0;frame.contentDocument.querySelector('#box-widget-icon').onclick=()=>{frame.contentDocument.querySelector('#box-chat').hidden=false};window.Goftino={setUser:(value)=>{if(++window.userTries<3)throw new TypeError('not ready');window.identity=value},open:()=>{throw new TypeError('a.contentWindow.openbigwin is not a function')}"));
+  const adapter = await makeAdapter(page, 'goftino', {}); await adapter.prepare(identity);
+  expect(await page.evaluate(() => (globalThis as unknown as { identity: unknown }).identity)).toEqual({ ...identity, forceUpdate: true });
+  expect(await adapter.send('Hello after retry')).toBe(true);
+  expect(await page.evaluate(() => (globalThis as unknown as { visitorPosts: string[] }).visitorPosts)).toEqual(['Hello after retry']);
+});
+
+test('a widget that loads only after the visitor scrolls is still detected', async ({ page }) => {
+  const lazy = `<!doctype html><body style="height:4000px"><script>
+window.addEventListener('scroll',()=>{if(window.Goftino)return;const frame=document.createElement('iframe');frame.id='goftino_w';document.body.append(frame);window.Goftino={setUser(){},open(){}};},{passive:true});
+</script></body>`;
+  await openGoftinoFixture(page, true, lazy);
+  await page.mouse.move(5, 5);
+  expect(await page.evaluate(() => 'Goftino' in globalThis)).toBe(false);
+  const adapter = await makeAdapter(page, 'auto', {}); expect(adapter).toBeInstanceOf(GoftinoAdapter);
+  expect(await page.evaluate(() => (globalThis as unknown as { scrollY: number }).scrollY)).toBe(0);
 });
 
 test('Goftino optimistic bubble and incoming event do not confirm rejected visitor send', async ({ page }) => {

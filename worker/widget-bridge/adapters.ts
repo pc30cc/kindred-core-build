@@ -287,10 +287,24 @@ export class GoftinoAdapter implements BridgeAdapter {
       });
       this.installed = true;
     }
-    await this.page.evaluate(identity => {
+    // Goftino's SDK appears before its iframe is ready: on some sites open()
+    // and setUser() throw ("openbigwin is not a function") for a few seconds.
+    // Retry each on its own; if open() never works, the launcher click in the
+    // DOM adapter below opens the widget instead.
+    const calls = await this.page.evaluate(async identity => {
       const sdk = (globalThis as unknown as { Goftino: { setUser(value: unknown): void; open(): void } }).Goftino;
-      sdk.setUser({ ...identity, forceUpdate: true }); sdk.open();
+      const attempt = async (call: () => void, tries: number) => {
+        for (let i = 0; i < tries; i++) {
+          try { call(); return true; } catch { await new Promise(resolve => setTimeout(resolve, 500)); }
+        }
+        return false;
+      };
+      const user = await attempt(() => sdk.setUser({ ...identity, forceUpdate: true }), 20);
+      const open = await attempt(() => sdk.open(), 16);
+      return { user, open };
     }, identity);
+    // The identity is what the site's team sees; never send anonymously.
+    if (!calls.user) throw new Error('identity_required');
     await new DomAdapter(this.page, this.selectors).prepare(identity);
   }
   async send(body: string) {
@@ -323,11 +337,23 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
   if (!allowed.length || (provider !== 'auto' && !allowed.includes(provider))) throw new Error('provider_not_allowed');
   let blocked = false;
   if (provider === 'custom') return identified(new DomAdapter(page, selectors), 'custom');
+  // Many sites load their chat widget only on a visitor's first interaction
+  // (mouse move or scroll), like a person who moves and scrolls the page.
+  // Scroll with the wheel, never by clicking, then return to the top.
+  const nudge = async (step: number) => {
+    await page.mouse.move(10 + step * 37, 10 + step * 23, { steps: 4 }).catch(() => {});
+    await page.mouse.wheel(0, 700).catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await page.mouse.wheel(0, 1400).catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await page.evaluate(() => (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0)).catch(() => {});
+  };
   await page.mouse.move(0, 0);
   await page.mouse.move(1, 1);
   // Wait for lazy-loaded widgets instead of reporting unsupported while the
   // site's initial HTML is still being rendered.
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 40; i++) {
+    if (i === 2 || i === 10 || i === 22) await nudge(i);
     if ((provider === 'auto' || provider === 'goftino') && await page.evaluate(() => {
       const sdk = (globalThis as unknown as { Goftino?: { open?: unknown } }).Goftino;
       return typeof sdk?.open === 'function';

@@ -41,7 +41,7 @@ export function SiteListsPanel({ workspaceId, onPrepare }: { workspaceId: string
       {bridgeProviders.map(provider => <option key={provider} value={provider}>{bridgeProviderLabel(provider, t)}</option>)}
     </select>
     <Label htmlFor="bridge-saved-sites">{t('widgetBridge.lists.sites')}</Label>
-    <textarea id="bridge-saved-sites" dir="ltr" rows={6} maxLength={1024000} className="w-full rounded-md border bg-background p-3 text-sm"
+    <textarea id="bridge-saved-sites" dir="ltr" data-latin-digits rows={6} maxLength={1024000} className="w-full rounded-md border bg-background p-3 text-sm"
       disabled={query.isPending || !!query.error || save.isPending} value={value.text}
       onChange={event => { save.reset(); setDrafts(old => ({ ...old, [key]: { ...value, text: event.target.value } })); }} />
     {key !== 'shared' && <label className="flex items-center gap-2 text-sm">

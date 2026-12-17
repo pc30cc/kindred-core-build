@@ -46,7 +46,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
       </select>
     </div>
     <div className="space-y-2"><Label htmlFor="bridge-batch-sites">{t('widgetBridge.batch.sites')}</Label>
-      <textarea id="bridge-batch-sites" dir="ltr" rows={7} maxLength={1024000} className="w-full rounded-md border bg-background p-3 text-sm"
+      <textarea id="bridge-batch-sites" dir="ltr" data-latin-digits rows={7} maxLength={1024000} className="w-full rounded-md border bg-background p-3 text-sm"
         value={sites} disabled={start.isPending} onChange={event => { setSites(event.target.value); requestId.current = null; }} />
       <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.count')}: {urls.length} / 500</p>
     </div>
@@ -73,7 +73,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
     </div>
     {selected && <div className="max-h-80 overflow-auto rounded-lg border">
       {items.data?.items.map(item => <div key={item.position} className="flex flex-wrap justify-between gap-2 border-b p-3 text-xs">
-        <span dir="ltr">{item.position}. {item.url}</span>
+        <span dir="ltr" data-latin-digits>{item.position}. {item.url}</span>
         <span>{t((item.delivery==='skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}</span>
         {item.error && <span>{t('widgetBridge.batch.review')}</span>}
       </div>)}

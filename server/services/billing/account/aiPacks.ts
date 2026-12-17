@@ -44,10 +44,11 @@ export interface AiSection {
   reason: AiSectionReason;
   /**
    * "≈ N conversations" at the workspace's effective model (its saved choice
-   * while the plan allows it, else the platform default), always, whatever
-   * the public-prices switch (that switch is the website's only); the same
-   * inputs as the model card (server/services/ai/conversationPricing.ts).
-   * The fixed 5000 Rial basis only when an input is missing.
+   * while the plan allows it, else the platform default) and the profile in
+   * use (profileInUse: the assumed one unless the switch is on and the saved
+   * sample meets PROFILE_MIN_SAMPLE); the same inputs as the model card
+   * (server/services/ai/conversationPricing.ts). The fixed
+   * AI_CONVERSATION_COST_IRR (7000 Rial) only when an input is missing.
    */
   conversations: AiConversationEstimate;
 }

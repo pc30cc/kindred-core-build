@@ -53,10 +53,10 @@ export interface PlanOption {
   /**
    * About how many AI conversations that credit pays for, rounded down (as
    * the AI card and the model card count): at the model the workspace saved
-   * on a plan with ai_model_choice, else at the platform default, whatever
-   * the public-prices switch (the website's only;
-   * server/services/ai/conversationPricing.ts). The fixed 5000 Rial basis
-   * only when an input is missing. 0 without credit.
+   * on a plan with ai_model_choice, else at the platform default, and at the
+   * profile in use (server/services/ai/conversationPricing.ts, one rule with
+   * the website). The fixed AI_CONVERSATION_COST_IRR (7000 Rial) only when an
+   * input is missing. 0 without credit.
    */
   ai_conversations: number;
   /**

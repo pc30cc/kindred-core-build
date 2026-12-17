@@ -15,9 +15,9 @@
  *
  * "≈ N conversations" (the wallet now and each pack) and the cost of one
  * conversation always follow the workspace's model, as the server estimates
- * them (server/services/ai/conversationPricing.ts; the public-prices switch
- * is the website's only, and the fixed basis answers only when an input is
- * missing), so they agree with the model card. The money stays in the
+ * them (server/services/ai/conversationPricing.ts: the model at the profile
+ * in use, one rule with the website; the fixed basis answers only when an
+ * input is missing), so they agree with the model card. The money stays in the
  * account currency (Toman in Iran; USD or TRY elsewhere).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';

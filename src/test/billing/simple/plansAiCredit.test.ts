@@ -14,12 +14,16 @@
  * Since PR 4 (2026-12-16; docs/design/2026-12-16-ai-models.md §2.10) the
  * conversations follow the effective platform default (the first chain
  * model that is enabled, priced and neither retired nor dead; a cooldown
- * does not move it): its rate card × FX × sell multiplier × the measured
- * token profile, once the Super Admin's "Use the measured profile for
- * public prices" switch is on. Two additive fields say what was used:
- * cost_per_conversation_irr and model ({ display_name } only, never a
- * provider, host or key). The switch off (the default) or anything missing
- * keeps the fixed 5000 Rial basis, and the plan list never fails for it.
+ * does not move it): its rate card × FX × the GLOBAL sell multiplier × the
+ * token profile in use. Since 2026-12-17 (owner: one basis for the website
+ * and the billing page) that is so whatever the Super Admin's switch: the
+ * profile in use is the assumed 5,500 / 900 tokens, or the saved measured
+ * profile only while the switch is on AND its sample meets the minimum
+ * (shared/ai/conversationCost.ts profileInUse, PROFILE_MIN_SAMPLE). Two
+ * additive fields say what was used: cost_per_conversation_irr and model
+ * ({ display_name } only, never a provider, host or key). Only a missing
+ * input (no priced default model, no FX, no multiplier) gives the fixed
+ * 7000 Rial basis with model null, and the plan list never fails for it.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -43,6 +47,8 @@ const h = vi.hoisted(() => ({
   profile: null as Record<string, unknown> | null,
   /** The GLOBAL sell multiplier (null: none). */
   multiplier: '4' as string | null,
+  /** The scopes the sell-policy reads asked for (the website reads GLOBAL only). */
+  sellScopes: [] as unknown[],
   /** The open USD→IRR rate (null: none). */
   fx: '2221000' as string | null,
   /** The catalog snapshot the resolver reads. */
@@ -74,7 +80,12 @@ function client() {
           if (table === 'app_runtime_config' && eqs.key === 'default_ai_provider') {
             return { data: h.legacy ? { value: h.legacy } : null, error: null };
           }
-          if (table === 'ai_sell_policies') return { data: h.multiplier === null ? null : { multiplier: h.multiplier }, error: null };
+          if (table === 'ai_sell_policies') {
+            h.sellScopes.push(eqs.scope);
+            // Only the GLOBAL policy exists here; any other scope would read nothing.
+            if (eqs.scope !== 'GLOBAL') return { data: null, error: null };
+            return { data: h.multiplier === null ? null : { multiplier: h.multiplier }, error: null };
+          }
           return { data: null, error: null };
         },
         then: (resolve: (v: unknown) => void) => {
@@ -180,16 +191,23 @@ const LIST = [
   plan('p6', 'legacy', 'human_ai', {}, { ai_credits_per_month: 1_500_000 }),
 ];
 
-/** The fixed basis's additive fields. */
-const FIXED = { cost_per_conversation_irr: 5000, model: null };
+
+// gpt-6-luna (0.10 / 0.50 USD per 1M) at FX 2221000 × the GLOBAL multiplier 4
+// with the ASSUMED profile 5500 in / 900 out:
+// (5500 × 0.10 + 900 × 0.50) / 1M = 0.001 USD × 2221000 × 4 = 8884 Rial.
+/** The basis with no measured profile in use (the default): the model at the assumed profile. */
+const ASSUMED = { cost_per_conversation_irr: 8884, model: { display_name: 'GPT-6 Luna' } };
+/** The fixed fallback's additive fields (an input missing): 7000 Rial, no model. */
+const FIXED = { cost_per_conversation_irr: 7000, model: null };
 
 const creditsOf = (json: Body) => Object.fromEntries((json.plans as Row[]).map((p) => [p.slug, p.ai_credit]));
 
 // ─── A fixture catalog: OpenAI on, two priced chat models in the chain ─────
 
+/** A saved measurement that meets PROFILE_MIN_SAMPLE (300 conversations, 10 workspaces, none over 25%), switch on. */
 const MEASURED = {
   input_tokens: 12_000, output_tokens: 900, window_days: 30, measured_at: '2026-12-16T10:00:00.000Z',
-  measured_by: 'admin', sample_size: 420, use_for_public_prices: true,
+  measured_by: 'admin', sample_size: 420, workspaces: 12, largest_workspace_conversations: 60, use_for_public_prices: true,
 };
 const price = (input: string, output: string) => ({
   rateCardId: `card-${input}`, version: 1, currency: 'USD', effectiveFrom: null, input, output, cachedInput: null, embedding: null,
@@ -221,9 +239,10 @@ function snapshot(opts: { chain?: string[]; models?: Row[]; prices?: Record<stri
 
 beforeEach(() => {
   resetConversationPricing();
-  // Switch off and nothing measured: the fixed basis, as before PR 4.
+  // Switch off and nothing measured: the effective platform default at the assumed profile.
   h.profile = null;
   h.multiplier = '4';
+  h.sellScopes.length = 0;
   h.fx = '2221000';
   h.snapshot = snapshot();
   h.legacy = null;
@@ -241,13 +260,15 @@ describe('GET /api/plans: ai_credit', () => {
   it('each plan carries its monthly AI credit, in Rial, dollars and conversations; null without one', async () => {
     const res = await getPlans();
     expect(res.status).toBe(200);
+    // At 8884 Rial: 4500000 / 8884 = 506.5 → 500; 11000000 / 8884 = 1238.2 → 1200;
+    // 33000000 / 8884 = 3714.5 → 3700; 1500000 / 8884 = 168.8 → 150.
     expect(creditsOf(res.json)).toEqual({
       startup: null,
-      'startup-ai': { irr: 4_500_000, usd: 2.05, conversations: 900, ...FIXED },
-      'pro-ai': { irr: 11_000_000, usd: 5, conversations: 2200, ...FIXED },
-      business: { irr: 33_000_000, usd: 15, conversations: 6600, ...FIXED },
+      'startup-ai': { irr: 4_500_000, usd: 2.05, conversations: 500, ...ASSUMED },
+      'pro-ai': { irr: 11_000_000, usd: 5, conversations: 1200, ...ASSUMED },
+      business: { irr: 33_000_000, usd: 15, conversations: 3700, ...ASSUMED },
       zero: null,
-      legacy: { irr: 1_500_000, usd: 0.68, conversations: 300, ...FIXED },
+      legacy: { irr: 1_500_000, usd: 0.68, conversations: 150, ...ASSUMED },
     });
     for (const p of res.json.plans as Row[]) expect(p, String(p.slug)).toHaveProperty('ai_credit');
   });
@@ -283,11 +304,11 @@ describe('GET /api/plans: ai_credit', () => {
       expect(res.json.plans, label).toHaveLength(LIST.length);
       expect(creditsOf(res.json), label).toEqual({
         startup: null,
-        'startup-ai': { irr: 4_500_000, usd: null, conversations: 900, ...FIXED },
-        'pro-ai': { irr: 11_000_000, usd: null, conversations: 2200, ...FIXED },
-        business: { irr: 33_000_000, usd: null, conversations: 6600, ...FIXED },
+        'startup-ai': { irr: 4_500_000, usd: null, conversations: 500, ...ASSUMED },
+        'pro-ai': { irr: 11_000_000, usd: null, conversations: 1200, ...ASSUMED },
+        business: { irr: 33_000_000, usd: null, conversations: 3700, ...ASSUMED },
         zero: null,
-        legacy: { irr: 1_500_000, usd: null, conversations: 300, ...FIXED },
+        legacy: { irr: 1_500_000, usd: null, conversations: 150, ...ASSUMED },
       });
     }
   });
@@ -303,7 +324,27 @@ describe('GET /api/plans: ai_credit follows the effective platform default', () 
   // profile 12000 in / 900 out: (0.0012 + 0.00045) × 2221000 × 4 = 14658.6 → 14659 Rial.
   const LUNA = { cost_per_conversation_irr: 14_659, model: { display_name: 'GPT-6 Luna' } };
 
-  it('switch on, everything there: counted at the chain head\'s cost, with its display name only', async () => {
+  it('switch off and no profile: the chain head at the assumed 5,500 / 900 and the GLOBAL multiplier, with its display name (not the fixed basis)', async () => {
+    let res = await getPlans();
+    expect(res.status).toBe(200);
+    expect(creditsOf(res.json)['pro-ai']).toEqual({ irr: 11_000_000, usd: 5, conversations: 1200, ...ASSUMED });
+    expect(creditsOf(res.json)['pro-ai']).not.toMatchObject(FIXED);
+    // Only the GLOBAL sell policy is read (the website has no workspace).
+    expect(h.sellScopes.length).toBeGreaterThan(0);
+    expect(new Set(h.sellScopes)).toEqual(new Set(['GLOBAL']));
+    // The multiplier moves it: × 2 is 0.001 × 2221000 × 2 = 4442 Rial; 11000000 / 4442 = 2476.4 → 2500.
+    resetConversationPricing();
+    h.multiplier = '2';
+    res = await getPlans();
+    expect(creditsOf(res.json)['pro-ai']).toEqual({
+      irr: 11_000_000, usd: 5, conversations: 2500, cost_per_conversation_irr: 4442, model: { display_name: 'GPT-6 Luna' },
+    });
+    // No provider, host or key anywhere in the public answer.
+    const text = JSON.stringify(res.json);
+    for (const secret of ['openai', 'sk-fixture', 'gpt-6-luna']) expect(text).not.toContain(secret);
+  });
+
+  it('switch on with a measured profile that meets the minimum: counted at the chain head\'s cost at that profile, with its display name only', async () => {
     h.profile = { ...MEASURED };
     const res = await getPlans();
     expect(res.status).toBe(200);
@@ -321,16 +362,39 @@ describe('GET /api/plans: ai_credit follows the effective platform default', () 
     for (const secret of ['openai', 'sk-fixture', 'gpt-6-luna']) expect(text).not.toContain(secret);
   });
 
-  it('the switch off (the default) keeps the fixed basis, even with a measured profile', async () => {
+  it('the switch off: a measured profile that meets the minimum is ignored, the model is counted at the assumed profile', async () => {
     h.profile = { ...MEASURED, use_for_public_prices: false };
     const res = await getPlans();
-    expect(creditsOf(res.json)['pro-ai']).toEqual({ irr: 11_000_000, usd: 5, conversations: 2200, ...FIXED });
+    expect(creditsOf(res.json)['pro-ai']).toEqual({ irr: 11_000_000, usd: 5, conversations: 1200, ...ASSUMED });
   });
 
-  it('anything missing keeps the fixed basis and the list still answers 200', async () => {
+  it('the switch on with a stored profile that cannot be used: the assumed profile, still the model', async () => {
+    const cases: Array<[string, Row]> = [
+      // The 2026-12-17 measurement: 29 conversations, all of one workspace.
+      ['sample_too_small (29)', { ...MEASURED, sample_size: 29, workspaces: 1, largest_workspace_conversations: 29 }],
+      ['sample_too_small (299)', { ...MEASURED, sample_size: 299, workspaces: 12, largest_workspace_conversations: 60 }],
+      ['too_few_workspaces (3)', { ...MEASURED, workspaces: 3, largest_workspace_conversations: 100 }],
+      ['workspace_dominates (106 of 420)', { ...MEASURED, largest_workspace_conversations: 106 }],
+      ['an old row without workspace counts', (() => {
+        const old: Row = { ...MEASURED };
+        delete old.workspaces;
+        delete old.largest_workspace_conversations;
+        return old;
+      })()],
+      ['never measured (no measured_at)', { ...MEASURED, measured_at: null }],
+      ['an unreadable profile', { input_tokens: 'many', use_for_public_prices: true }],
+    ];
+    for (const [label, stored] of cases) {
+      resetConversationPricing();
+      h.profile = stored;
+      const res = await getPlans();
+      expect(res.status, label).toBe(200);
+      expect(creditsOf(res.json)['pro-ai'], label).toEqual({ irr: 11_000_000, usd: 5, conversations: 1200, ...ASSUMED });
+    }
+  });
+
+  it('an input missing (FX, the multiplier, a priced default model): the fixed fallback, 7000 Rial and no model, and the list still answers 200', async () => {
     const cases: Array<[string, () => void]> = [
-      ['no profile stored', () => { h.profile = null; }],
-      ['an unreadable profile', () => { h.profile = { input_tokens: 'many', use_for_public_prices: true }; }],
       ['no FX rate', () => { h.fx = null; }],
       ['no multiplier', () => { h.multiplier = null; }],
       ['no chain model priced', () => { h.snapshot = snapshot({ prices: {} }); }],
@@ -342,6 +406,7 @@ describe('GET /api/plans: ai_credit follows the effective platform default', () 
     ];
     for (const [label, arrange] of cases) {
       resetConversationPricing();
+      // Even a measured profile in use does not stand in for a missing input.
       h.profile = { ...MEASURED };
       h.fx = '2221000';
       h.multiplier = '4';
@@ -349,7 +414,9 @@ describe('GET /api/plans: ai_credit follows the effective platform default', () 
       arrange();
       const res = await getPlans();
       expect(res.status, label).toBe(200);
-      expect(creditsOf(res.json)['pro-ai'], label).toEqual({ irr: 11_000_000, usd: 5, conversations: 2200, ...FIXED });
+      // 11000000 / 7000 = 1571.4 → 1600; 4500000 / 7000 = 642.9 → 650.
+      expect(creditsOf(res.json)['pro-ai'], label).toEqual({ irr: 11_000_000, usd: 5, conversations: 1600, ...FIXED });
+      expect(creditsOf(res.json)['startup-ai'], label).toEqual({ irr: 4_500_000, usd: 2.05, conversations: 650, ...FIXED });
     }
   });
 
@@ -366,6 +433,16 @@ describe('GET /api/plans: ai_credit follows the effective platform default', () 
     h.snapshot = snapshot({ health: [{ provider: 'openai', model_key: 'gpt-6-luna', state: 'cooling', cooldown_until: future }] });
     res = await getPlans();
     expect(creditsOf(res.json)['pro-ai']).toEqual({ irr: 11_000_000, usd: 5, conversations: 750, ...LUNA });
+  });
+
+  it('a dead head with the switch off: the next model at the assumed profile', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    // gpt-5.4-nano, 5500/900: (0.0011 + 0.001125) × 2221000 × 4 = 19766.9 → 19767; 11000000 / 19767 = 556.5 → 550.
+    h.snapshot = snapshot({ health: [{ provider: 'openai', model_key: 'gpt-6-luna', state: 'dead', cooldown_until: future }] });
+    const res = await getPlans();
+    expect(creditsOf(res.json)['pro-ai']).toEqual({
+      irr: 11_000_000, usd: 5, conversations: 550, cost_per_conversation_irr: 19_767, model: { display_name: 'GPT-5.4 nano' },
+    });
   });
 
   it('no chain saved: the legacy default model, when it is priced', async () => {

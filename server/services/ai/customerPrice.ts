@@ -18,7 +18,7 @@ import { getPlatformEdition, getPlatformRegionMode } from '../platformRegion.js'
 import { resolveFx, resolveSellPolicy } from '../ai-billing/rates.js';
 import { aiWalletRate } from '../billing/account/aiPacks.js';
 import { currencyForEditionRegion, isRialCurrency } from '../../../shared/edition.js';
-import { DEFAULT_CONVERSATION_PROFILE, readProfile, type ConversationProfile } from '../../../shared/ai/conversationCost.js';
+import { profileInUse, readStoredProfile, type ConversationProfile } from '../../../shared/ai/conversationCost.js';
 
 /** What the customer pays, in the edition's or the account's terms. */
 export interface PriceContext {
@@ -97,10 +97,14 @@ export function inCurrency(irr: number | null, pc: PriceContext): number | null 
   return Math.round((irr / pc.walletRate) * 1e6) / 1e6;
 }
 
-/** The measured conversation profile, or the assumed default until one is measured. */
+/**
+ * The conversation profile every customer figure uses (shared/ai/conversationCost.ts
+ * profileInUse): the saved measured profile once the Super Admin's switch is
+ * on and its sample meets the minimum, else the assumed one. `measured` says
+ * which. A failed read is the assumed profile (an estimate must load).
+ */
 export async function readConversationProfile(config: ServerConfig): Promise<{ profile: ConversationProfile; measured: boolean }> {
-  const { data } = await getServiceClient(config)
+  const { data, error } = await getServiceClient(config)
     .from('app_runtime_config').select('value').eq('key', 'ai_conversation_profile').maybeSingle();
-  const measured = readProfile((data as { value?: unknown } | null)?.value);
-  return measured ? { profile: measured, measured: true } : { profile: DEFAULT_CONVERSATION_PROFILE, measured: false };
+  return profileInUse(error ? null : readStoredProfile((data as { value?: unknown } | null)?.value));
 }

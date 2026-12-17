@@ -106,25 +106,33 @@ export interface AiModelsOverview {
   aiBillingMode: string | null;
   encryptionAvailable: boolean;
   runtimeConfigured: boolean;
+  /** The profile every customer figure uses now (input_tokens, output_tokens). */
   profile: {
     input_tokens: number;
     output_tokens: number;
+    /** The profile in use is the saved measurement (switch on, its sample meets the minimum); else the assumed one. */
     measured: boolean;
+    /** The assumed profile (5,500 / 900). */
+    assumed?: { input_tokens: number; output_tokens: number };
+    /** The saved measurement, whether in use or not; null when none is saved. */
+    saved?: AiSavedProfile | null;
     windowDays?: number | null;
     measuredAt?: string | null;
     sampleSize?: number | null;
-    /** The Super Admin's "Use the measured profile for public prices" switch. */
+    /** The Super Admin's "Use the measured profile for prices" switch. */
     usedForPublicPrices?: boolean;
+    /** What a measurement needs before it can be saved or used. */
+    minimum?: AiProfileMinimum;
   };
-  /** What customers' "≈ N conversations" are counted at now (the fixed basis while the switch is off). */
+  /** What the website counts "≈ N conversations" at now (the billing page: the same at the workspace's multiplier and model). */
   publicBasis?: {
     /** One conversation, in the wallet's unit (IRR). */
     costIrr: number;
     /** The same in the edition's currency (IRR in Iran, shown as Toman). */
     customer: number | null;
-    /** False while the fixed basis answers. */
+    /** False while the fixed basis answers (a price, FX or the multiplier missing). */
     followsModel: boolean;
-    /** The effective platform default the public number follows once the switch is on. */
+    /** The effective platform default the number follows. */
     model: { provider: string; model: string; displayName: string } | null;
   };
   providers: AiProviderState[];
@@ -135,6 +143,27 @@ export interface AiModelsOverview {
   humanAiPlans: AiHumanAiPlan[];
 }
 
+export interface AiProfileMinimum {
+  conversations: number;
+  workspaces: number;
+  /** The largest share of the conversations one workspace may hold (0.25). */
+  maxWorkspaceShare: number;
+}
+
+export interface AiSavedProfile {
+  input_tokens: number;
+  output_tokens: number;
+  sampleSize: number;
+  workspaces: number;
+  windowDays: number;
+  measuredAt: string | null;
+  /** Its sample meets the minimum, so the switch may use it. */
+  qualifies: boolean;
+}
+
+/** Why a measurement cannot be saved, or null when it can. */
+export type AiProfileProblem = 'no_sample' | 'sample_too_small' | 'too_few_workspaces' | 'workspace_dominates';
+
 /** POST /profile/measure: 30 days of agent_turn usage, averaged per conversation. */
 export interface AiProfileMeasurement {
   input_tokens: number;
@@ -142,6 +171,8 @@ export interface AiProfileMeasurement {
   cached_input_tokens: number;
   sample_size: number;
   turns: number;
+  workspaces?: number;
+  largest_workspace_conversations?: number;
   window_days: number;
   from: string;
   to: string;
@@ -160,11 +191,14 @@ export class AiModelsApiError extends Error {
   readonly code: string;
   readonly field?: string;
   readonly status: number;
-  constructor(code: string, status: number, field?: string) {
+  /** The refusal's own body (e.g. the new measurement of a 409 measurement_changed). */
+  readonly body?: Record<string, unknown>;
+  constructor(code: string, status: number, field?: string, body?: Record<string, unknown>) {
     super(code);
     this.code = code;
     this.status = status;
     this.field = field;
+    this.body = body;
   }
 }
 
@@ -184,6 +218,7 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
       typeof body.error === 'string' ? body.error : `http_${res.status}`,
       res.status,
       typeof body.field === 'string' ? body.field : undefined,
+      body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined,
     );
   }
   return body as T;
@@ -225,10 +260,16 @@ export const aiModelsApi = {
     call<{ results: Array<RouteRef & { ok: boolean; latencyMs?: number; error: string | null; code?: string }> }>(
       '/routing/test', json('POST', chain ? { chain } : {})),
   clearHealth: (provider: string, model?: string | null) => call<{ success: true; cleared: number }>('/health/clear', json('POST', { provider, model: model ?? null })),
-  measureProfile: (confirm = false) => call<{
+  /**
+   * Without `save`: measures and reports. With it: saves the measurement the
+   * Super Admin saw (`to`, the end of its window, and `expect`, its figures);
+   * the server measures that window again and saves only the same figures.
+   */
+  measureProfile: (save?: { to: string; expect: { input_tokens: number; output_tokens: number; sample_size: number } }) => call<{
     measurement: AiProfileMeasurement;
+    problem: AiProfileProblem | null;
     saved: boolean;
-  }>('/profile/measure', json('POST', confirm ? { confirm: true } : {})),
+  }>('/profile/measure', json('POST', save ? { confirm: true, to: save.to, expect: save.expect } : {})),
   setPublicPrices: (enabled: boolean) => call<{ success: true }>('/profile/public-prices', json('PUT', { enabled })),
   importLegacy: () => call<{
     success: true; provider: string; model: string | null; chained: boolean; reason?: string;

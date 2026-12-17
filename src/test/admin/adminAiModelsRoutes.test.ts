@@ -476,10 +476,11 @@ describe('overview prices per edition', () => {
     expect(models.indexOf('gpt-5.4-nano')).toBeLessThan(models.indexOf('gpt-5.5'));
     expect(models.at(-1)).toBe('gpt-6-luna'); // unpriced last
     const nano = res.body.models.find((m: Json) => m.model === 'gpt-5.4-nano');
-    // 4000 × 0.20/1M + 500 × 1.25/1M = 0.001425 USD × 1734042.87 × 4 ≈ 9884 IRR
-    expect(nano.perConversation.usd).toBe('0.001425');
-    expect(nano.perConversation.irr).toBe(9884);
-    expect(nano.perConversation.customer).toBe(9884);
+    // The assumed profile (2026-12-17): 5500 × 0.20/1M + 900 × 1.25/1M =
+    // 0.002225 USD × 1734042.87 × 4 ≈ 15433 IRR
+    expect(nano.perConversation.usd).toBe('0.002225');
+    expect(nano.perConversation.irr).toBe(15433);
+    expect(nano.perConversation.customer).toBe(15433);
     expect(res.body.humanAiPlans).toEqual([expect.objectContaining({ slug: 'business-ai', aiCreditIrr: 50_000_000 })]);
     expect(res.body.legacy).toEqual({ provider: 'openai', model: 'gpt-5.4-nano', imported: false });
   });
@@ -491,7 +492,7 @@ describe('overview prices per edition', () => {
     const res = await call('GET', '/api/admin/ai/overview');
     expect(res.body).toMatchObject({ edition: 'international', currency: 'USD', priceComplete: true });
     const nano = res.body.models.find((m: Json) => m.model === 'gpt-5.4-nano');
-    expect(nano.perConversation.customer).toBeCloseTo(0.0057, 4); // 0.001425 × 4
+    expect(nano.perConversation.customer).toBeCloseTo(0.0089, 4); // 0.002225 × 4
   });
 });
 

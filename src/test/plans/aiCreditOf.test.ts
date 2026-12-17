@@ -6,9 +6,12 @@
  * Since PR 4 (2026-12-16, docs/design/2026-12-16-ai-models.md §2.10) the
  * estimate follows a basis, the cost of one conversation with the effective
  * model (shared/ai/conversationCost.ts conversationCostIrr: rate card × FX ×
- * sell multiplier × token profile); AI_CONVERSATION_COST_IRR (5000) is the
- * fallback basis, and the answer says which one it used
- * (cost_per_conversation_irr, model).
+ * sell multiplier × token profile); AI_CONVERSATION_COST_IRR is the fallback
+ * basis, and the answer says which one it used (cost_per_conversation_irr,
+ * model). Since 2026-12-17 (owner: an interim basis of about 7,000 Rial a
+ * conversation) the fallback is 7000 and the assumed profile 5,500 input /
+ * 900 output tokens: gpt-6-luna at ×4 is 6,936 Rial on WebYar and 8,884 on
+ * RESPOK.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -17,53 +20,98 @@ import {
   aiConversationsEstimate,
   aiCreditOf,
 } from '../../../shared/planLimits';
-import { conversationCostIrr } from '../../../shared/ai/conversationCost';
+import { DEFAULT_CONVERSATION_PROFILE, conversationCostIrr } from '../../../shared/ai/conversationCost';
 
 /** The fixed fallback's extra fields. */
-const FIXED = { cost_per_conversation_irr: 5000, model: null };
+const FIXED = { cost_per_conversation_irr: 7000, model: null };
+
+/** Each edition's USD→IRR rate and the multiplier of the 2026-12-17 rollout. */
+const WEBYAR_FX = '1734042.872597';
+const RESPOK_FX = '2221000';
+const LUNA = { input: '0.10', output: '0.50' };
 
 describe('AI_CONVERSATION_COST_IRR', () => {
-  it('is the fallback cost of one conversation (about 700 Rial a reply, about 7 replies)', () => {
-    expect(AI_CONVERSATION_COST_IRR).toBe(5000);
-    expect(FALLBACK_CONVERSATION_BASIS).toEqual({ costIrr: 5000, modelDisplayName: null });
+  it('is the interim fallback cost of one conversation: 7000 Rial (owner, 2026-12-17)', () => {
+    expect(AI_CONVERSATION_COST_IRR).toBe(7000);
+    expect(FALLBACK_CONVERSATION_BASIS).toEqual({ costIrr: 7000, modelDisplayName: null });
+  });
+});
+
+describe('the interim basis (owner, 2026-12-17)', () => {
+  it('the assumed profile is 5,500 input / 900 output tokens', () => {
+    expect(DEFAULT_CONVERSATION_PROFILE).toEqual({ input_tokens: 5500, output_tokens: 900 });
+  });
+
+  it('gpt-6-luna at the assumed profile and ×4 is 6,936 Rial on WebYar and 8,884 on RESPOK', () => {
+    // 5500 × 0.10 / 1M + 900 × 0.50 / 1M = 0.00055 + 0.00045 = 0.001 USD.
+    // × 1734042.872597 × 4 = 6936.17 → 6936; × 2221000 × 4 = 8884.
+    expect(conversationCostIrr({ price: LUNA, fxUsdToIrr: WEBYAR_FX, multiplier: '4' })).toBe(6936);
+    expect(conversationCostIrr({ price: LUNA, fxUsdToIrr: RESPOK_FX, multiplier: '4' })).toBe(8884);
+    // The profile omitted or null is the assumed one.
+    expect(conversationCostIrr({ price: LUNA, fxUsdToIrr: WEBYAR_FX, multiplier: '4', profile: null })).toBe(6936);
+    expect(conversationCostIrr({ price: LUNA, fxUsdToIrr: WEBYAR_FX, multiplier: '4', profile: DEFAULT_CONVERSATION_PROFILE })).toBe(6936);
+  });
+
+  it('the plans\' credits at those bases', () => {
+    const webyar = { costIrr: 6936, modelDisplayName: 'GPT-6 Luna' };
+    const respok = { costIrr: 8884, modelDisplayName: 'GPT-6 Luna' };
+    // [credit IRR, basis, conversations]: 1.5M / 6936 = 216.3 → 200; 5M / 6936 = 720.9 → 700;
+    // 20M / 6936 = 2883.5 → 2900; 4.5M / 8884 = 506.5 → 500; 11M / 8884 = 1238.2 → 1200;
+    // 33M / 8884 = 3714.5 → 3700.
+    const table: Array<[number, typeof webyar, number]> = [
+      [1_500_000, webyar, 200],
+      [5_000_000, webyar, 700],
+      [20_000_000, webyar, 2900],
+      [4_500_000, respok, 500],
+      [11_000_000, respok, 1200],
+      [33_000_000, respok, 3700],
+    ];
+    for (const [irr, basis, n] of table) {
+      expect(aiCreditOf(irr, null, basis), `${irr}@${basis.costIrr}`).toEqual({
+        irr, usd: null, conversations: n, cost_per_conversation_irr: basis.costIrr, model: { display_name: 'GPT-6 Luna' },
+      });
+    }
   });
 });
 
 describe('aiConversationsEstimate', () => {
-  it('rounds to a friendly number: nearest 10 below 100, 50 below 1000, else 100', () => {
+  it('rounds to a friendly number at the 7000 fallback: nearest 10 below 100, 50 below 1000, else 100', () => {
     const table: Array<[number, number]> = [
-      // WebYar's Human + AI plans.
-      [1_500_000, 300],
-      [5_000_000, 1000],
-      [20_000_000, 4000],
-      // RESPOK's.
-      [4_500_000, 900],
-      [11_000_000, 2200],
-      [33_000_000, 6600],
-      // Below 100: the nearest 10.
-      [100_000, 20],
-      [120_000, 20],
-      [130_000, 30],
-      [470_000, 90],
-      [497_000, 100],
-      // 100 to 999: the nearest 50.
-      [500_000, 100],
-      [620_000, 100],
-      [630_000, 150],
-      [1_620_000, 300],
-      [1_630_000, 350],
-      [4_990_000, 1000],
-      // 1000 and up: the nearest 100.
-      [5_240_000, 1000],
-      [5_260_000, 1100],
-      [123_456_789, 24700],
+      // [credit IRR, conversations]; raw = credit / 7000.
+      // WebYar's Human + AI plans: 214.3, 714.3, 2857.1.
+      [1_500_000, 200],
+      [5_000_000, 700],
+      [20_000_000, 2900],
+      // RESPOK's: 642.9, 1571.4, 4714.3.
+      [4_500_000, 650],
+      [11_000_000, 1600],
+      [33_000_000, 4700],
+      // Below 100: the nearest 10 (24 → 20, 25 → 30 half up, 26 → 30, 94 → 90, 99.4 → 100).
+      [168_000, 20],
+      [174_999, 20],
+      [175_000, 30],
+      [182_000, 30],
+      [658_000, 90],
+      [695_800, 100],
+      // 100 to 999: the nearest 50 (100, 124, 126, 324, 326, 998).
+      [700_000, 100],
+      [868_000, 100],
+      [882_000, 150],
+      [2_268_000, 300],
+      [2_282_000, 350],
+      [6_986_000, 1000],
+      // 1000 and up: the nearest 100 (1048, 1052, 17636.7).
+      [7_336_000, 1000],
+      [7_364_000, 1100],
+      [123_456_789, 17600],
     ];
     for (const [irr, n] of table) expect(aiConversationsEstimate(irr), String(irr)).toBe(n);
   });
 
   it('any credit is at least 10 conversations', () => {
-    for (const irr of [1, 1000, 5000, 24_999, 25_000, 50_000]) expect(aiConversationsEstimate(irr), String(irr)).toBe(10);
-    expect(aiConversationsEstimate(75_000)).toBe(20);
+    // Up to 14.99 conversations' worth at 7000 rounds to 10 (or 0, lifted to 10); 15 is 20.
+    for (const irr of [1, 1000, 7000, 34_999, 35_000, 70_000, 104_999]) expect(aiConversationsEstimate(irr), String(irr)).toBe(10);
+    expect(aiConversationsEstimate(105_000)).toBe(20);
   });
 
   it('no credit, or an unreadable one, is 0', () => {
@@ -80,11 +128,11 @@ describe('aiCreditOf', () => {
   });
 
   it('the amount in Rial, in dollars at the wallet rate (2 decimals) and the conversations', () => {
-    expect(aiCreditOf(1_500_000, 1_000_000)).toEqual({ irr: 1_500_000, usd: 1.5, conversations: 300, ...FIXED });
+    expect(aiCreditOf(1_500_000, 1_000_000)).toEqual({ irr: 1_500_000, usd: 1.5, conversations: 200, ...FIXED });
     // RESPOK at about 2.2 million Rial a dollar: about $2 / $5 / $15.
-    expect(aiCreditOf(4_500_000, 2_200_000)).toEqual({ irr: 4_500_000, usd: 2.05, conversations: 900, ...FIXED });
-    expect(aiCreditOf(11_000_000, 2_200_000)).toEqual({ irr: 11_000_000, usd: 5, conversations: 2200, ...FIXED });
-    expect(aiCreditOf(33_000_000, 2_200_000)).toEqual({ irr: 33_000_000, usd: 15, conversations: 6600, ...FIXED });
+    expect(aiCreditOf(4_500_000, 2_200_000)).toEqual({ irr: 4_500_000, usd: 2.05, conversations: 650, ...FIXED });
+    expect(aiCreditOf(11_000_000, 2_200_000)).toEqual({ irr: 11_000_000, usd: 5, conversations: 1600, ...FIXED });
+    expect(aiCreditOf(33_000_000, 2_200_000)).toEqual({ irr: 33_000_000, usd: 15, conversations: 4700, ...FIXED });
     // Rounded half up to the cent, not down.
     expect(aiCreditOf(1_000_000, 3_000_000)?.usd).toBe(0.33);
     expect(aiCreditOf(2_000_000, 3_000_000)?.usd).toBe(0.67);
@@ -92,7 +140,7 @@ describe('aiCreditOf', () => {
 
   it('no usable rate: usd is null, the rest is still there', () => {
     for (const rate of [null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(aiCreditOf(5_000_000, rate), String(rate)).toEqual({ irr: 5_000_000, usd: null, conversations: 1000, ...FIXED });
+      expect(aiCreditOf(5_000_000, rate), String(rate)).toEqual({ irr: 5_000_000, usd: null, conversations: 700, ...FIXED });
     }
   });
 
@@ -103,8 +151,9 @@ describe('aiCreditOf', () => {
 });
 
 describe('aiCreditOf: the basis', () => {
-  it('without a basis, and with the fallback, answers at 5000 Rial with no model', () => {
-    expect(aiCreditOf(5_000_000, null)).toEqual({ irr: 5_000_000, usd: null, conversations: 1000, ...FIXED });
+  it('without a basis, and with the fallback, answers at 7000 Rial with no model', () => {
+    // 5,000,000 / 7000 = 714.3 → 700.
+    expect(aiCreditOf(5_000_000, null)).toEqual({ irr: 5_000_000, usd: null, conversations: 700, ...FIXED });
     expect(aiCreditOf(5_000_000, null, FALLBACK_CONVERSATION_BASIS)).toEqual(aiCreditOf(5_000_000, null));
   });
 
@@ -114,10 +163,10 @@ describe('aiCreditOf: the basis', () => {
     });
   });
 
-  it('an unusable cost falls back to 5000 and drops the model', () => {
+  it('an unusable cost falls back to 7000 and drops the model', () => {
     for (const cost of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(aiCreditOf(5_000_000, null, { costIrr: cost, modelDisplayName: 'X' }), String(cost)).toEqual({
-        irr: 5_000_000, usd: null, conversations: 1000, ...FIXED,
+        irr: 5_000_000, usd: null, conversations: 700, ...FIXED,
       });
     }
   });
@@ -133,24 +182,27 @@ describe('aiCreditOf: the basis', () => {
       [33_000_000, 3469, 9500],
     ];
     for (const [irr, cost, n] of table) expect(aiConversationsEstimate(irr, cost), `${irr}@${cost}`).toBe(n);
-    expect(aiConversationsEstimate(5_000_000, null)).toBe(1000);
+    // No cost: the 7000 fallback (5,000,000 / 7000 = 714.3 → 700).
+    expect(aiConversationsEstimate(5_000_000, null)).toBe(700);
   });
 });
 
 describe('the cost formula (conversationCostIrr)', () => {
   // USD = in_tokens × in/1M + out_tokens × out/1M; IRR = USD × FX × multiplier, rounded to a whole Rial.
   const table: Array<{ label: string; input: string; output: string; fx: string; mult: string; profile: [number, number]; irr: number }> = [
-    // gpt-5.4-nano (0.20 / 1.25) at WebYar's FX and ×4, default profile 4000/500:
-    // 0.0008 + 0.000625 = 0.001425 USD × 1734042.872597 × 4 = 9884.04 → 9884.
-    { label: 'nano, WebYar', input: '0.20', output: '1.25', fx: '1734042.872597', mult: '4', profile: [4000, 500], irr: 9884 },
-    // gpt-6-luna (0.10 / 0.50): 0.0004 + 0.00025 = 0.00065 × 1734042.872597 × 4 = 4508.51 → 4509.
-    { label: 'luna, WebYar', input: '0.10', output: '0.50', fx: '1734042.872597', mult: '4', profile: [4000, 500], irr: 4509 },
-    // RESPOK's FX 2221000: 0.00065 × 2221000 × 4 = 5774.6 → 5775.
-    { label: 'luna, RESPOK', input: '0.10', output: '0.50', fx: '2221000', mult: '4', profile: [4000, 500], irr: 5775 },
+    // gpt-5.4-nano (0.20 / 1.25) at WebYar's FX and ×4, the assumed profile 5500/900:
+    // 0.0011 + 0.001125 = 0.002225 USD × 1734042.872597 × 4 = 15432.98 → 15433.
+    { label: 'nano, WebYar', input: '0.20', output: '1.25', fx: '1734042.872597', mult: '4', profile: [5500, 900], irr: 15433 },
+    // gpt-6-luna (0.10 / 0.50): 0.00055 + 0.00045 = 0.001 × 1734042.872597 × 4 = 6936.17 → 6936.
+    { label: 'luna, WebYar', input: '0.10', output: '0.50', fx: '1734042.872597', mult: '4', profile: [5500, 900], irr: 6936 },
+    // RESPOK's FX 2221000: 0.001 × 2221000 × 4 = 8884.
+    { label: 'luna, RESPOK', input: '0.10', output: '0.50', fx: '2221000', mult: '4', profile: [5500, 900], irr: 8884 },
     // A measured profile 12000/900: 0.0012 + 0.00045 = 0.00165 × 2221000 × 4 = 14658.6 → 14659.
     { label: 'luna, measured', input: '0.10', output: '0.50', fx: '2221000', mult: '4', profile: [12000, 900], irr: 14659 },
-    // Multiplier 1, a whole FX: 0.001425 × 1000000 = 1425.
-    { label: 'nano, ×1', input: '0.20', output: '1.25', fx: '1000000', mult: '1', profile: [4000, 500], irr: 1425 },
+    // The former assumption 4000/500: 0.0004 + 0.00025 = 0.00065 × 1734042.872597 × 4 = 4508.51 → 4509 (half up).
+    { label: 'luna, 4000/500', input: '0.10', output: '0.50', fx: '1734042.872597', mult: '4', profile: [4000, 500], irr: 4509 },
+    // Multiplier 1, a whole FX: 0.002225 × 1000000 = 2225.
+    { label: 'nano, ×1', input: '0.20', output: '1.25', fx: '1000000', mult: '1', profile: [5500, 900], irr: 2225 },
   ];
   for (const row of table) {
     it(row.label, () => {

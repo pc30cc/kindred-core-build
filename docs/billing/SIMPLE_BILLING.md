@@ -1393,33 +1393,34 @@ plan guessed from its position.
   50 / 100, at least 10. The sites show it as the Human + AI cards'
   «اعتبار هوش مصنوعی ماهانه» / "Monthly AI credit" row; the legacy
   `limits.ai_credits_per_month` stays.
-  - **Prices follow the model** (PR 4, 2026-12-16;
-    `docs/design/2026-12-16-ai-models.md` §2.10,
-    `server/services/ai/conversationPricing.ts`): the cost of one
-    conversation is the effective platform default's open rate card × the
-    USD→IRR rate × the sell multiplier × the measured token profile
-    (`app_runtime_config.ai_conversation_profile`), once Super Admin →
-    Providers → AI → Routing → "Use the measured profile for public prices"
-    is on. The effective default is the first chain model that is enabled,
-    priced and neither retired nor dead (a cooldown does not move it; the
-    legacy `default_ai_provider` model without a chain). 60 s per process,
-    dropped by cache scope `ai`.
-  - **The fallback** `AI_CONVERSATION_COST_IRR` (5000 Rial, measured
-    2026-12-02) answers while the switch is off (the default, owner decision
-    11) and whenever anything is missing (no profile, no priced model, no FX
-    rate or multiplier, a failed read): then `cost_per_conversation_irr` is
-    5000 and `model` is `null`.
+  - **Prices follow the model** (PR 4, 2026-12-16; one rule since
+    2026-12-17; `docs/design/2026-12-16-ai-models.md` §2.10,
+    `server/services/ai/conversationPricing.ts`,
+    `docs/operations/AI_MODELS.md` "Prices follow the model"): the cost of
+    one conversation is the effective platform default's open rate card ×
+    the USD→IRR rate × the GLOBAL sell multiplier × the token profile in
+    use: the assumed 5,500 input / 900 output tokens until Super Admin →
+    Providers → AI → Routing → "Use the measured profile for prices" is on
+    with a saved measurement of at least 300 conversations from 10
+    workspaces (none over a quarter). With `gpt-6-luna` that is 6,936 Rial
+    on WebYar and 8,884 on RESPOK (2026-12-17). The effective default is the
+    first chain model that is enabled, priced and neither retired nor dead
+    (a cooldown does not move it; the legacy `default_ai_provider` model
+    without a chain). 60 s per process, dropped by cache scope `ai`.
+  - **The fallback** `AI_CONVERSATION_COST_IRR` (7000 Rial since
+    2026-12-17; 5000 before) answers only when an input is missing (no
+    priced model, no FX rate or multiplier, a failed read): then
+    `cost_per_conversation_irr` is 7000 and `model` is `null`.
   - The two fields are additive: `cost_per_conversation_irr` (Rial) and
     `model` (`{ display_name }` only: never a provider, host or key). The
-    landing sites (webyarlanding, the RESPOK site) read `conversations` as
-    before and need no change.
-  - The billing page follows the model WHATEVER the switch (design §2.10;
-    the switch is the website's only): at the model the workspace saved
-    (PR 3) on a plan with `ai_model_choice` (from the saved choice and the
-    catalog, never the live route, so a cooldown does not move it), else at
-    the platform default, with the workspace's own multiplier and the
-    profile PR 3's model card reads (measured, else 4,000 / 500), so the
-    two agree; 5000 Rial only when an input is missing: the plan picker's
+    landing sites (webyarlanding, the RESPOK site) read `irr`, `usd` and
+    `conversations` only and need no change.
+  - The billing page counts the same way (one rule): at the model the
+    workspace saved (PR 3) on a plan with `ai_model_choice` (from the saved
+    choice and the catalog, never the live route, so a cooldown does not
+    move it), else at the platform default, with the workspace's own
+    multiplier and the same profile in use as the website and PR 3's model
+    card; 7000 Rial only when an input is missing: the plan picker's
     `ai_conversations` / `ai_conversation_model` per plan, and the AI card's
     `conversations` (the cost of one conversation in the account currency,
     unrounded: Rial shown as Toman in Iran, USD or TRY abroad at

@@ -4,10 +4,14 @@
  * conversationPricing.ts workspaceConversationBasis, used by
  * listPlanOptions and aiSection):
  *
- *   - the panel always follows the model, whatever the public-prices switch
- *     (that switch is the website's only): without a saved choice every
- *     number is the platform default's, at the workspace's multiplier and
- *     PR 3's profile reader (measured, else 4,000 / 500);
+ *   - one rule for the website and the panel (owner, 2026-12-17): every
+ *     figure follows a model at the profile in use (shared/ai/
+ *     conversationCost.ts profileInUse): the assumed 5,500 / 900 tokens, or
+ *     the saved measured profile only while the Super Admin's switch is on
+ *     AND its sample meets PROFILE_MIN_SAMPLE (300 conversations, 10
+ *     workspaces, none over 25%); without a saved choice every number is
+ *     the platform default's, at the workspace's multiplier (at the GLOBAL
+ *     one it is the website's number);
  *   - a SAVED choice (PR 3; server/services/ai/pricingChoice.ts) is priced
  *     from the catalog, never from the live route: a cooling chosen model
  *     keeps its numbers (owner decision 2); a dead, retired, unoffered or
@@ -18,8 +22,10 @@
  *   - the AI card applies it only while the current plan allows choosing;
  *   - owner decision 5: a workspace whose current plan lacks ai_model_choice
  *     is never told a model name (the counts are unchanged);
- *   - the panel agrees with PR 3's model card; the website (GET /api/plans)
- *     keeps 5000 Rial until its switch is on;
+ *   - the panel agrees with PR 3's model card and the website (GET
+ *     /api/plans): the switch moves all three together;
+ *   - only a missing input (FX, the multiplier, a priced model) gives the
+ *     fixed fallback, 7000 Rial with no model;
  *   - the AI section carries the cost of one conversation in the
  *     account currency (Rial stored for Toman in Iran; USD or TRY cents
  *     abroad, at billing_ai_wallet_rate), the wallet's conversations
@@ -48,6 +54,10 @@ const h = vi.hoisted(() => ({
   savedMissing: false,
   /** The workspace's own sell multiplier (WORKSPACE policy); null: none. */
   wsMultiplier: null as string | null,
+  /** The GLOBAL sell multiplier; null: none. */
+  globalMultiplier: '4' as string | null,
+  /** The open USD→IRR rate; null: none. */
+  fx: '2221000' as string | null,
 }));
 
 function client() {
@@ -63,9 +73,9 @@ function client() {
         maybeSingle: async () => {
           if (table === 'app_runtime_config' && eqs.key === 'ai_conversation_profile') return { data: h.profile ? { value: h.profile } : null, error: null };
           if (table === 'ai_sell_policies') {
-            // A workspace's own policy (resolveSellPolicy reads it first), else GLOBAL ×4.
+            // A workspace's own policy (resolveSellPolicy reads it first), else GLOBAL (×4 by default).
             if (eqs.scope === 'WORKSPACE') return { data: h.wsMultiplier ? { id: 'sp-ws', multiplier: h.wsMultiplier, overage_policy: 'CAP_AND_ABSORB' } : null, error: null };
-            return { data: { id: 'sp-g', multiplier: '4', overage_policy: 'CAP_AND_ABSORB' }, error: null };
+            return { data: h.globalMultiplier ? { id: 'sp-g', multiplier: h.globalMultiplier, overage_policy: 'CAP_AND_ABSORB' } : null, error: null };
           }
           return { data: null, error: null };
         },
@@ -95,7 +105,7 @@ vi.mock('../../../../server/lib/cacheBus.js', () => ({
 vi.mock('../../../../server/services/ai-billing/mode.js', () => ({ getBillingMode: async () => 'ENFORCED', resetBillingModeCache: () => undefined }));
 vi.mock('../../../../server/services/ai-billing/rates.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/services/ai-billing/rates.js')>()),
-  resolveFx: async () => ({ id: 'fx', from_currency: 'USD', to_currency: 'IRR', rate: '2221000' }),
+  resolveFx: async () => (h.fx === null ? null : { id: 'fx', from_currency: 'USD', to_currency: 'IRR', rate: h.fx }),
 }));
 vi.mock('../../../../server/services/ai/pricingChoice.js', () => ({
   savedChoiceRef: async () => {
@@ -143,10 +153,15 @@ const { modelKey } = await import('../../../../server/services/ai/catalog.js');
 const { listPlanOptions } = await import('../../../../server/services/billing/account/plans.js');
 const { aiSection } = await import('../../../../server/services/billing/account/aiPacks.js');
 const { buildModelChoiceView } = await import('../../../../server/routes/ai-agent/modelChoice.js');
-const { publicConversationBasis } = await import('../../../../server/services/ai/conversationPricing.js');
+const { publicConversationBasis, workspacePublicBasis } = await import('../../../../server/services/ai/conversationPricing.js');
+const { AI_CONVERSATION_COST_IRR } = await import('../../../../shared/planLimits.js');
 
 const cfg = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as never;
-const MEASURED = { input_tokens: 12_000, output_tokens: 900, window_days: 30, measured_at: '2026-12-16T00:00:00Z', sample_size: 400, use_for_public_prices: true };
+/** A saved measurement that meets PROFILE_MIN_SAMPLE (300 conversations, 10 workspaces, none over 25%), switch on. */
+const MEASURED = {
+  input_tokens: 12_000, output_tokens: 900, window_days: 30, measured_at: '2026-12-16T00:00:00Z',
+  sample_size: 400, workspaces: 12, largest_workspace_conversations: 80, use_for_public_prices: true,
+};
 const price = (input: string, output: string) => ({ rateCardId: 'c', version: 1, currency: 'USD', effectiveFrom: null, input, output, cachedInput: null, embedding: null });
 const model = (key: string, extra: Row = {}) => ({
   provider: 'openai', model_key: key, display_name: null, is_active: true, lifecycle: 'active', selectable: true,
@@ -172,7 +187,15 @@ function snapshot() {
 // gpt-5.4-mini: (0.009 + 0.00405) × 2221000 × 4 = 115936.2 → 115936 Rial.
 const LUNA = { costIrr: 14_659, modelDisplayName: 'GPT-6 Luna' };
 const MINI = { costIrr: 115_936, modelDisplayName: 'Mini (fast)' };
-const FIXED = { costIrr: 5000, modelDisplayName: null };
+// The assumed profile 5500 / 900: gpt-6-luna (5500 × 0.10 + 900 × 0.50) / 1M = 0.001 USD × 2221000 × 4 = 8884 Rial;
+// gpt-5.4-mini (5500 × 0.75 + 900 × 4.50) / 1M = 0.008175 USD × 2221000 × 4 = 72626.7 → 72627 Rial.
+const LUNA_ASSUMED = { costIrr: 8884, modelDisplayName: 'GPT-6 Luna' };
+const MINI_ASSUMED = { costIrr: 72_627, modelDisplayName: 'Mini (fast)' };
+/** The fixed fallback (an input missing): 7000 Rial, no model. */
+const FIXED = { costIrr: 7000, modelDisplayName: null };
+
+/** PR 3's model card as the workspace owner sees it. */
+const cardView = () => buildModelChoiceView(cfg, 'ws-1', { role: 'owner', isPlatformAdmin: false });
 
 beforeEach(() => {
   resetConversationPricing();
@@ -181,6 +204,9 @@ beforeEach(() => {
   h.credit = 10_000_000;
   resetRateCache();
   h.wsMultiplier = null;
+  h.globalMultiplier = '4';
+  h.fx = '2221000';
+  // The switch on with a measured profile that meets the minimum: the measured profile is in use.
   h.profile = { ...MEASURED };
   h.saved = null;
   h.allows = false;
@@ -243,12 +269,13 @@ describe('workspaceConversationBasis (the AI card)', () => {
     expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA);
   });
 
-  it('the panel follows the model whatever the public-prices switch (design §2.10; the switch is the website\'s)', async () => {
+  it('the switch off: the panel still follows the model, at the assumed 5,500 / 900 (the measured profile is not used)', async () => {
     h.profile = { ...MEASURED, use_for_public_prices: false };
     h.saved = MINI_REF;
     h.allows = true;
-    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(MINI);
-    void FIXED;
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(MINI_ASSUMED);
+    h.saved = null;
+    expect(await workspaceConversationBasis(cfg, 'ws-1')).toEqual(LUNA_ASSUMED);
   });
 });
 
@@ -301,13 +328,13 @@ describe('the plan picker (listPlanOptions)', () => {
     ]);
   });
 
-  it('no profile measured and the switch off: still the model, at the 4,000 / 500 assumption', async () => {
+  it('no profile measured and the switch off: still the model, at the 5,500 / 900 assumption', async () => {
     h.profile = null;
     h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
     h.plans = [plan('p3', 'business-ai', 11_000_000, { ai_model_choice: true })];
     const [o] = await listPlanOptions(cfg, 'USD', 'ws-1');
-    // gpt-5.4-mini, 4000/500: (0.003 + 0.00225) × 2221000 × 4 = 46641 Rial; 11,000,000 / 46,641 = 235.8 → 235.
-    expect(o).toMatchObject({ ai_conversations: 235, ai_conversation_model: null });
+    // gpt-5.4-mini, 5500/900: 72,627 Rial; 11,000,000 / 72,627 = 151.5 → 151.
+    expect(o).toMatchObject({ ai_conversations: 151, ai_conversation_model: null });
   });
 });
 
@@ -343,8 +370,8 @@ describe('the AI card (aiSection)', () => {
     h.lots = lots(25_000_000);
     h.profile = null;
     const s = await aiSection(cfg, 'ws-1');
-    // No profile, switch off: gpt-6-luna at 4000/500: 0.00065 × 2221000 × 4 = 5774.6 → 5775 Rial; 25,000,000 / 5775 = 4329.
-    expect(s.conversations).toEqual({ cost_wallet: 5775, cost_minor: 5775, model: null, available: 4329, packs: {} });
+    // No profile, switch off: gpt-6-luna at 5500/900: 0.001 × 2221000 × 4 = 8884 Rial; 25,000,000 / 8884 = 2814.04 → 2814.
+    expect(s.conversations).toEqual({ cost_wallet: 8884, cost_minor: 8884, model: null, available: 2814, packs: {} });
   });
 
   it('without a rate no amount, the counts still there', async () => {
@@ -401,50 +428,192 @@ describe('a pack never promises more than the wallet will show (review round 2)'
   });
 });
 
-describe('the panel and PR 3\'s model card agree; the website follows the switch (verification round)', () => {
+describe('one profile for the website, the panel and PR 3\'s model card; the switch moves all three (verification round)', () => {
   const ws = 'ws-1';
-  const cardOf = async (model: string) => {
-    const view = await buildModelChoiceView(cfg, ws, { role: 'owner', isPlatformAdmin: false });
-    return view.options.find((o) => o.model === model)!;
+  const planRow = (id: string, slug: string, credit: number, entitlements: Row = {}) => ({
+    id, slug, name: slug, is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements,
+    prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: credit },
+  });
+
+  beforeEach(() => {
+    h.allows = true;
+    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+    h.account = { currency: 'USD' };
+    h.credit = 10_000_000;
+    h.lots = [{ source_type: 'PLAN_ALLOWANCE', remaining_amount: 10_000_000, reserved_amount: 0, expires_at: null }];
+    h.plans = [planRow('p2', 'pro-ai', 11_000_000), planRow('p3', 'business-ai', 11_000_000, { ai_model_choice: true })];
+  });
+
+  /** Every customer figure at once, after the memos are dropped (as a save or a switch change does). */
+  async function everywhere() {
+    resetConversationPricing();
+    resetRateCache();
+    const view = await cardView();
+    const section = await aiSection(cfg, ws);
+    const options = await listPlanOptions(cfg, 'USD', ws);
+    return {
+      website: await publicConversationBasis(cfg),
+      panelDefault: await workspacePublicBasis(cfg, ws),
+      aiCard: await workspaceConversationBasis(cfg, ws),
+      section: { cost_wallet: section.conversations.cost_wallet, available: section.conversations.available },
+      modelCard: {
+        mini: view.options.find((o) => o.model === 'gpt-5.4-mini')?.conversationsWithCredit,
+        luna: view.options.find((o) => o.model === 'gpt-6-luna')?.conversationsWithCredit,
+        assumed: view.estimateAssumed,
+      },
+      picker: options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model]),
+    };
+  }
+
+  // The assumed 5500 / 900: luna 8884, mini 72627 Rial. 10,000,000 / 72,627 = 137.7 → 137;
+  // 10,000,000 / 8,884 = 1125.6 → 1125; 11,000,000 / 8,884 = 1238.2 → 1238; 11,000,000 / 72,627 = 151.5 → 151.
+  const ASSUMED_EVERYWHERE = {
+    website: LUNA_ASSUMED,
+    panelDefault: LUNA_ASSUMED,
+    aiCard: MINI_ASSUMED,
+    section: { cost_wallet: 72_627, available: 137 },
+    modelCard: { mini: 137, luna: 1125, assumed: true },
+    picker: [['pro-ai', 1238, 'GPT-6 Luna'], ['business-ai', 151, 'Mini (fast)']],
+  };
+  // The measured 12000 / 900: luna 14659, mini 115936 Rial. 10,000,000 / 115,936 = 86.3 → 86;
+  // 10,000,000 / 14,659 = 682.2 → 682; 11,000,000 / 14,659 = 750.4 → 750; 11,000,000 / 115,936 = 94.9 → 94.
+  const MEASURED_EVERYWHERE = {
+    website: LUNA,
+    panelDefault: LUNA,
+    aiCard: MINI,
+    section: { cost_wallet: 115_936, available: 86 },
+    modelCard: { mini: 86, luna: 682, assumed: false },
+    picker: [['pro-ai', 750, 'GPT-6 Luna'], ['business-ai', 94, 'Mini (fast)']],
   };
 
-  it('switch off, no profile: the AI card counts the same conversations as the model card, for the same credit and model', async () => {
+  it('switch off, no profile: the AI card counts the same conversations as the model card; the website counts its model at the same assumed profile', async () => {
     h.profile = null;
-    h.allows = true;
-    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
-    h.account = { currency: 'USD' };
-    h.credit = 10_000_000;
-    h.lots = [{ source_type: 'PLAN_ALLOWANCE', remaining_amount: 10_000_000, reserved_amount: 0, expires_at: null }];
-    const card = await cardOf('gpt-5.4-mini');
-    const section = await aiSection(cfg, ws);
-    expect(card.conversationsWithCredit).toBe(214); // 10,000,000 / 46,641
-    expect(section.conversations.available).toBe(card.conversationsWithCredit);
-    expect(section.conversations.cost_wallet).toBe(46_641);
-    // And the website keeps the fixed basis.
-    expect(await publicConversationBasis(cfg)).toEqual(FIXED);
+    const all = await everywhere();
+    expect(all).toEqual(ASSUMED_EVERYWHERE);
+    expect(all.section.available).toBe(all.modelCard.mini);
+    // Not the fixed basis: the website follows the platform default too.
+    expect(all.website).not.toEqual(FIXED);
   });
 
-  it('saving a profile with the switch off moves the panel and the model card together; the website stays at 5000', async () => {
-    h.allows = true;
-    h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
-    h.account = { currency: 'USD' };
-    h.credit = 10_000_000;
-    h.lots = [{ source_type: 'PLAN_ALLOWANCE', remaining_amount: 10_000_000, reserved_amount: 0, expires_at: null }];
-    h.profile = null;
-    const before = { card: (await cardOf('gpt-5.4-mini')).conversationsWithCredit, panel: (await aiSection(cfg, ws)).conversations.available };
+  it('a measured profile that meets the minimum with the switch off is ignored everywhere: website, panel and model card at the assumed profile', async () => {
     h.profile = { ...MEASURED, use_for_public_prices: false };
-    resetConversationPricing();
-    const after = { card: (await cardOf('gpt-5.4-mini')).conversationsWithCredit, panel: (await aiSection(cfg, ws)).conversations.available };
-    expect(before).toEqual({ card: 214, panel: 214 });
-    // gpt-5.4-mini, 12000/900: 115,936 Rial; 10,000,000 / 115,936 = 86.
-    expect(after).toEqual({ card: 86, panel: 86 });
-    expect(await publicConversationBasis(cfg)).toEqual(FIXED);
+    expect(await everywhere()).toEqual(ASSUMED_EVERYWHERE);
   });
 
-  it('switch on: the website follows the model', async () => {
+  it('the switch on with a measured profile that meets the minimum: the website, the panel and the model card all use it', async () => {
     h.profile = { ...MEASURED };
+    const all = await everywhere();
+    expect(all).toEqual(MEASURED_EVERYWHERE);
+    expect(all.section.available).toBe(all.modelCard.mini);
+  });
+
+  it('saving a profile with the switch off moves nothing; turning the switch on moves the website, the panel and the model card together', async () => {
+    h.profile = null;
+    expect(await everywhere()).toEqual(ASSUMED_EVERYWHERE);
+    // The measurement saved, the switch still off.
+    h.profile = { ...MEASURED, use_for_public_prices: false };
+    expect(await everywhere()).toEqual(ASSUMED_EVERYWHERE);
+    // The switch on.
+    h.profile = { ...MEASURED, use_for_public_prices: true };
+    expect(await everywhere()).toEqual(MEASURED_EVERYWHERE);
+    // And off again: back to the assumed profile everywhere.
+    h.profile = { ...MEASURED, use_for_public_prices: false };
+    expect(await everywhere()).toEqual(ASSUMED_EVERYWHERE);
+  });
+
+  it('the switch on with a stored profile below the minimum is ignored everywhere', async () => {
+    const old: Row = { ...MEASURED };
+    delete old.workspaces;
+    delete old.largest_workspace_conversations;
+    const cases: Array<[string, Row]> = [
+      // The 2026-12-17 measurement: 29 conversations, all of one workspace.
+      ['sample_too_small (29)', { ...MEASURED, sample_size: 29, workspaces: 1, largest_workspace_conversations: 29 }],
+      ['too_few_workspaces (3)', { ...MEASURED, workspaces: 3, largest_workspace_conversations: 100 }],
+      ['workspace_dominates (101 of 400)', { ...MEASURED, largest_workspace_conversations: 101 }],
+      ['an old row without workspace counts', old],
+      ['never measured (no measured_at)', { ...MEASURED, measured_at: null }],
+    ];
+    for (const [label, stored] of cases) {
+      h.profile = stored;
+      expect(await everywhere(), label).toEqual(ASSUMED_EVERYWHERE);
+    }
+  });
+
+  it('at the GLOBAL multiplier the panel\'s platform-default basis is the website\'s (same model, same cost)', async () => {
+    h.saved = null;
+    const cases: Array<[string, Row | null, { costIrr: number; modelDisplayName: string | null }]> = [
+      ['no profile', null, LUNA_ASSUMED],
+      ['measured, switch on', { ...MEASURED }, LUNA],
+      ['measured, switch off', { ...MEASURED, use_for_public_prices: false }, LUNA_ASSUMED],
+      ['below the minimum, switch on', { ...MEASURED, sample_size: 29, workspaces: 1, largest_workspace_conversations: 29 }, LUNA_ASSUMED],
+    ];
+    for (const [label, stored, expected] of cases) {
+      h.profile = stored;
+      resetConversationPricing();
+      const website = await publicConversationBasis(cfg);
+      expect(website, label).toEqual(expected);
+      expect(await workspacePublicBasis(cfg, ws), label).toEqual(website);
+      expect(await workspaceConversationBasis(cfg, ws), label).toEqual(website);
+    }
+    // Another GLOBAL multiplier moves both alike: 0.001 × 2221000 × 3 = 6663 Rial.
+    h.profile = null;
+    h.globalMultiplier = '3';
     resetConversationPricing();
-    expect(await publicConversationBasis(cfg)).toEqual(LUNA);
+    resetRateCache();
+    const at3 = { costIrr: 6663, modelDisplayName: 'GPT-6 Luna' };
+    expect(await publicConversationBasis(cfg)).toEqual(at3);
+    expect(await workspacePublicBasis(cfg, ws)).toEqual(at3);
+    // A workspace's own multiplier is its own: × 2 is 0.001 × 2221000 × 2 = 4442; the website keeps the GLOBAL one.
+    h.wsMultiplier = '2';
+    resetRateCache();
+    expect(await workspacePublicBasis(cfg, ws)).toEqual({ costIrr: 4442, modelDisplayName: 'GPT-6 Luna' });
+    expect(await publicConversationBasis(cfg)).toEqual(at3);
+  });
+});
+
+describe('the fixed fallback only when an input is missing (owner, 2026-12-17)', () => {
+  const ws = 'ws-1';
+
+  it('no FX, no multiplier or no priced model: 7000 Rial and no model, on the website and the panel alike', async () => {
+    expect(AI_CONVERSATION_COST_IRR).toBe(7000);
+    const cases: Array<[string, () => void]> = [
+      ['no FX rate', () => { h.fx = null; }],
+      ['no multiplier', () => { h.globalMultiplier = null; h.wsMultiplier = null; }],
+      ['no priced model', () => {
+        const snap = snapshot();
+        snap.prices.clear();
+        h.snapshot = snap;
+      }],
+    ];
+    for (const [label, arrange] of cases) {
+      // Even a measured profile in use does not stand in for a missing input.
+      h.profile = { ...MEASURED };
+      h.fx = '2221000';
+      h.globalMultiplier = '4';
+      h.wsMultiplier = null;
+      h.snapshot = snapshot();
+      h.allows = true;
+      h.saved = { provider: 'openai', model: 'gpt-5.4-mini' };
+      h.account = { currency: 'USD' };
+      h.lots = [{ source_type: 'PLAN_ALLOWANCE', remaining_amount: 10_000_000, reserved_amount: 0, expires_at: null }];
+      h.plans = [
+        { id: 'p2', slug: 'pro-ai', name: 'pro-ai', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: {}, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } },
+        { id: 'p3', slug: 'business-ai', name: 'b', is_free: false, is_active: true, sort_order: 1, limits: {}, entitlements: { ai_model_choice: true }, prices: { USD: { monthly: 2900 } }, ai_allowance: { IRR: 11_000_000 } },
+      ];
+      arrange();
+      resetConversationPricing();
+      resetRateCache();
+      expect(await publicConversationBasis(cfg), label).toEqual(FIXED);
+      expect(await workspacePublicBasis(cfg, ws), label).toEqual(FIXED);
+      expect(await workspaceConversationBasis(cfg, ws), label).toEqual(FIXED);
+      // 10,000,000 / 7000 = 1428.6 → 1428; 11,000,000 / 7000 = 1571.4 → 1571.
+      expect((await aiSection(cfg, ws)).conversations, label).toMatchObject({ cost_wallet: 7000, model: null, available: 1428 });
+      const options = await listPlanOptions(cfg, 'USD', ws);
+      expect(options.map((o) => [o.slug, o.ai_conversations, o.ai_conversation_model]), label).toEqual([
+        ['pro-ai', 1571, null],
+        ['business-ai', 1571, null],
+      ]);
+    }
   });
 });
 

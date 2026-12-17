@@ -121,13 +121,15 @@ describe('Super Admin locale strings name Toman, never Rial', () => {
     l.admin.plans.form.priceUnitHint,
     l.admin.billingSettings.aiPacks.walletEquivalentToman,
     l.adminProviders.smsTest.balance,
-    // Super Admin → Providers → AI, the token profile card and the default-change note (PR 4).
+    // Super Admin → Providers → AI, the token profile card and the default-change note (PR 4; 2026-12-17).
     l.adminAiModels.profile.description,
     l.adminAiModels.profile.publicSwitchHint,
     l.adminAiModels.profile.publicNow,
-    l.adminAiModels.profile.publicOnFallback,
-    l.adminAiModels.routing.confirmPublicOff,
-    l.adminAiModels.routing.confirmPublicOn,
+    l.adminAiModels.profile.publicFallback,
+    l.adminAiModels.profile.publicOff,
+    l.adminAiModels.profile.publicOn,
+    l.adminAiModels.profile.belowMinimum,
+    l.adminAiModels.routing.confirmPublic,
   ];
   it.each([['fa', fa], ['en', en], ['tr', tr]] as const)('%s', (_locale, l) => {
     for (const text of keys(l as typeof en)) expect(text).not.toMatch(/ریال|Rial|Riyal|IRR/);

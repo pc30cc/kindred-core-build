@@ -138,9 +138,9 @@ plansRouter.get('/', async (req, res) => {
     // The rate the AI wallet charges with (IRR per US dollar), once per
     // request, for each plan's ai_credit.usd: never fails the plans list.
     aiWalletRate(serverConfigOf(req), 'USD').catch(() => null),
-    // What one conversation costs with the effective platform default
-    // (AI_CONVERSATION_COST_IRR while the Super Admin's public-prices switch
-    // is off or anything is missing): never fails the plans list.
+    // What one conversation costs with the effective platform default at
+    // the profile in use (AI_CONVERSATION_COST_IRR when anything is
+    // missing): never fails the plans list.
     publicConversationBasis(serverConfigOf(req)).catch(() => FALLBACK_CONVERSATION_BASIS),
   ]);
   if (error) return res.status(500).json({ error: 'Failed to load plans' });
@@ -153,9 +153,10 @@ plansRouter.get('/', async (req, res) => {
   // row) is that same allowance as { irr, usd, conversations }, or null for
   // a plan with none (shared/planLimits.ts aiCreditOf); usd is null when the
   // AI wallet's USD rate cannot be read. Since PR 4 (2026-12-16) conversations
-  // follow the effective platform default model, and two additive fields say
-  // what they were counted at: cost_per_conversation_irr and model
-  // ({ display_name } only; null on the fixed 5000 Rial fallback).
+  // follow the effective platform default model (since 2026-12-17 whatever
+  // the Super Admin's switch, at the profile in use), and two additive fields
+  // say what they were counted at: cost_per_conversation_irr and model
+  // ({ display_name } only; null on the fixed fallback).
   // A channel this edition does not offer (Bale outside Iran) is never
   // advertised, even if a plan row still has it on (unknown edition: as stored).
   type PublicRow = {

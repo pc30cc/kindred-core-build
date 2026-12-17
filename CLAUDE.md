@@ -212,18 +212,21 @@ never `secrets`. Runbook: `docs/operations/AI_MODELS.md`, "Workspace model
 choice".
 
 Since PR 4 (no migration) every customer "≈ N conversations" is a model's
-rate card × FX × multiplier × the token profile
-(`server/services/ai/conversationPricing.ts`), by two rules. The website
-(`GET /api/plans` `ai_credit`) follows the effective platform default only
-once the Super Admin turns on "Use the measured profile for public prices"
-(off by default, owner decision 11); until then, and whenever anything is
-missing, `AI_CONVERSATION_COST_IRR` (5000 Rial). The panel (the billing
-page's plan picker, AI card and packs) always follows the model, whatever the
-switch: the workspace's saved model on a plan with `ai_model_choice`, else
-the platform default, at the workspace's own multiplier and with PR 3's
-profile reader (measured, else 4,000 / 500), so it agrees with the model
-card; 5000 only when an input is missing. Rollout (measure on both brands,
-check, then switch the website on): `docs/operations/AI_MODELS.md`, "Prices
+rate card × FX × multiplier × the token profile in use
+(`server/services/ai/conversationPricing.ts`), and since 2026-12-17 (owner:
+an interim basis of about 7,000 Rial; this amends decision 11) by ONE rule:
+the website (`GET /api/plans` `ai_credit`: the effective platform default at
+the GLOBAL multiplier) and the panel (the billing page's plan picker, AI card
+and packs, and the model card: the workspace's saved model on a plan with
+`ai_model_choice`, else the platform default, at the workspace's own
+multiplier) use the same profile, `profileInUse`
+(`shared/ai/conversationCost.ts`): the assumed 5,500 input / 900 output
+tokens (gpt-6-luna: 6,936 Rial on WebYar, 8,884 on RESPOK) until a measured
+profile of at least 300 conversations from 10 workspaces, none over a
+quarter, is saved and the Super Admin's "Use the measured profile for
+prices" is on (the server refuses a smaller sample, and a save stores only
+the figures shown). `AI_CONVERSATION_COST_IRR` (7000 since 2026-12-17) only
+when an input is missing. Runbook: `docs/operations/AI_MODELS.md`, "Prices
 follow the model".
 
 Rolled out on both brands on 2026-12-17 (owner: "با luna انجام بده"; WebYar
@@ -238,8 +241,10 @@ synced (94 listed); prices published, USD per 1M: `gpt-6-luna` in 0.10, out
 mirrored to `gpt-6-luna`); "Workspaces may choose" on for luna, nano and mini;
 `ai_model_choice` on for `business-ai`. Each model answered a real
 completion first, and both main workspaces answered with `gpt-6-luna`
-after. Not done yet, each on the owner's go: measuring the profile and the
-website's switch (`/api/plans` still reads 5000 with `model` null).
+after. The profile was measured the same day (read-only: WebYar 1
+conversation in 30 days, RESPOK none, 29 internal ones on record; knowledge
+base `05-reports/2026-12-17-ai-usage-measurement.md`), which led to the
+interim basis above; nothing is saved and the switch is off on both brands.
 
 ## Chat routing
 

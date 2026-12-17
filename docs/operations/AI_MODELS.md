@@ -329,8 +329,8 @@ working on the legacy row meanwhile).
    entry). A new default opens a confirmation with the old and new price per
    1M, per conversation and the resulting "≈ N conversations" of each
    Human + AI plan's monthly credit, counted with the pricing pages' own
-   function (`aiConversationsEstimate`), and a note whether the website
-   follows (the public-prices switch). Saving publishes `all`: new messages
+   function (`aiConversationsEstimate`) at the profile in use, and a note
+   that the website and the billing page move with it. Saving publishes `all`: new messages
    use it at once. The **token profile** card sits above the routing (see
    "Prices follow the model").
 4. **Health.** Every mark with its end, last error (redacted) and last
@@ -365,13 +365,13 @@ whatever host was typed.
 - Provider prices: always USD per 1M tokens (what the card stores).
 - Per conversation: `profile.input_tokens × in + profile.output_tokens × out`
   (`shared/ai/conversationCost.ts`, fixed-point), × the open USD→IRR rate ×
-  the global sell multiplier, in the wallet's unit. Until the profile is
-  measured (`ai_conversation_profile`, PR 4) it assumes 4,000 input and 500
-  output tokens, and the screen says so. A measured profile replaces the
-  assumption at once in the sort order, the confirmation, the billing
-  page's estimates (plan picker, AI card, packs) and the workspace model
-  card; the website's pricing pages follow it only with the public-prices
-  switch on.
+  the global sell multiplier, in the wallet's unit, at the profile in use:
+  the assumed 5,500 input and 900 output tokens (since 2026-12-17; 4,000 /
+  500 before) until a measured profile that meets the minimum is saved and
+  switched on (`ai_conversation_profile`, "Prices follow the model"), and
+  the screen says which. The same profile is used in the sort order, the
+  confirmation, the website, the billing page's estimates (plan picker, AI
+  card, packs) and the workspace model card.
 - **Iran**: shown as Toman (`src/lib/money.ts`), never Rial.
 - **International**: USD (or TRY in a Turkish region) through
   `billing_ai_wallet_rate`; never Rial or Toman. A missing FX rate or
@@ -600,24 +600,39 @@ server reads the AI row's or the webhook row's secrets.
 The way back: turn the key off on the plan (every saved choice is then
 ignored, nothing is deleted), or turn off **Workspaces may choose** on a model.
 
-### Prices follow the model (PR 4, no migration)
+### Prices follow the model (PR 4, no migration; one rule since 2026-12-17)
 
 What customers read as "≈ N conversations" follows a model, not a fixed
 amount (`server/services/ai/conversationPricing.ts`; pricing-page fields:
-`docs/billing/SIMPLE_BILLING.md`, "`ai_credit`"), by two rules (design
-§2.10, owner decision 11):
+`docs/billing/SIMPLE_BILLING.md`, "`ai_credit`"). Since 2026-12-17 (owner:
+an interim basis of about 7,000 Rial per conversation, the website and the
+billing page on one basis; this amends owner decision 11, under which the
+website kept a fixed 5000 Rial until a measured profile was switched on)
+there is ONE rule: every customer figure is a model at **the profile in
+use**.
 
 - **The website** (`GET /api/plans` `ai_credit`): the effective platform
-  default at the GLOBAL multiplier and the measured profile, only once the
-  switch below is on; until then, and whenever anything is missing, 5000
-  Rial.
-- **The panel** (the billing page's plan picker, AI card and packs): always
-  the model, whatever the switch, at the workspace's own multiplier and with
-  PR 3's profile reader (`customerPrice.ts` `readConversationProfile`: the
-  measured profile, else the 4,000 / 500 assumption), the same inputs as the
-  model card (`GET /api/ai-agent/model-choice`), so the two never disagree.
-  5000 Rial only when an input is missing (no priced model, no FX rate or
-  multiplier).
+  default at the GLOBAL multiplier, whatever the switch.
+- **The panel** (the billing page's plan picker, AI card and packs) and the
+  workspace model card (`GET /api/ai-agent/model-choice`): the workspace's
+  saved model where its plan allows choosing, else the platform default, at
+  the workspace's own multiplier. At the platform default and the GLOBAL
+  multiplier it is the website's number.
+- **The profile in use** (`shared/ai/conversationCost.ts` `profileInUse`):
+  the saved measured profile only when the switch below is on **and** its
+  sample meets the minimum; otherwise **the assumed profile, 5,500 input and
+  900 output tokens** (`DEFAULT_CONVERSATION_PROFILE`). The assumed profile
+  comes from the 2026-12-17 measurement (`05-reports/2026-12-17-ai-usage-measurement.md`
+  in the knowledge base): the 29 AI conversations on record, all in
+  WebYar's own workspace (RESPOK had none), each cut at the customers'
+  default cap of 3 AI replies, averaged 5,335 input and 921 output tokens
+  (about 3,000 input and 490 output per reply). With `gpt-6-luna` (USD 0.10
+  / 0.50 per 1M) at the multiplier 4 that is USD 0.004 a conversation:
+  **6,936 Rial on WebYar, 8,884 on RESPOK** (their FX).
+- **Fallback** `AI_CONVERSATION_COST_IRR`, **7000 Rial** since 2026-12-17
+  (5000 before), with no model named: only when an input is missing (no
+  priced default model, no FX rate or multiplier) or a read fails; the plans
+  list never fails for it.
 
 - **One conversation** = the model's open rate card (USD per 1M) × the
   token profile × the open USD→IRR rate × the sell multiplier, in Rial (`conversationCostIrr`, the same function as the
@@ -636,52 +651,67 @@ amount (`server/services/ai/conversationPricing.ts`; pricing-page fields:
   (`server/services/ai/pricingChoice.ts`, over PR 3's uncached
   `readStoredChoice` (a read failure is "unknown", never "none"),
   `workspacePlanAllowsChoice` and `isOfferedIn`, plus the dead check).
-  Everything else reads the platform default.
-- **Model names.** The public pricing pages show the effective default's
+  Everything else reads the platform default. Changing the default (or its
+  price, the FX rate or the multiplier) moves the website and the panel
+  together; the Routing tab's confirmation shows each Human + AI plan's
+  "After" count, which is what the pricing pages show once it is saved.
+- **Model names.** The public pricing pages carry the effective default's
   display name only (`ai_credit.model.display_name`, design §2.10: a public
-  page, not a workspace). In the panel (owner decision 5) a workspace whose
-  current plan lacks `ai_model_choice` sees the same counts with no model
-  named: `ai_conversation_model` and the AI card's `model` are `null`. Nor
-  is one named while the saved choice cannot be judged (an unreadable
-  catalog or a failed read): the count is then the platform default's.
+  page, not a workspace; the landing pages of both brands read `irr`, `usd`
+  and `conversations` only). In the panel (owner decision 5) a workspace
+  whose current plan lacks `ai_model_choice` sees the same counts with no
+  model named: `ai_conversation_model` and the AI card's `model` are
+  `null`. Nor is one named while the saved choice cannot be judged (an
+  unreadable catalog or a failed read): the count is then the platform
+  default's.
 - **Multiplier.** A workspace's figures use the multiplier its billing
   charges (its WORKSPACE sell policy, else GLOBAL: `resolveSellPolicy`); the
   website and the Super Admin's list use GLOBAL.
 - **The token profile** (`app_runtime_config.ai_conversation_profile`:
   `input_tokens`, `output_tokens`, `window_days`, `measured_at`,
-  `measured_by`, `sample_size`, `use_for_public_prices`). Routing tab →
+  `measured_by`, `sample_size`, `workspaces`,
+  `largest_workspace_conversations`, `use_for_public_prices`). Routing tab →
   **Measure (last 30 days)** (`POST /api/admin/ai/profile/measure`): every
   `agent_turn` run of the last 30 days with a conversation, its usage events
-  summed (input with its cached part, which errs towards fewer
-  conversations; output), divided by the number of conversations; it shows
-  the sample size and the AI turns read (at most 50,000 turns, newest
-  first; it says when it cut). Nothing is saved until **Save this profile**
-  (`{ confirm: true }`: the server measures again and saves that, audited
-  `admin.ai_profile.measured`). No conversation in the window: 422
-  `no_sample`. The generic runtime-config route refuses the key.
-- **The switch** "Use the measured profile for public prices" (`PUT
+  summed (input with its cached part; output), divided by the number of
+  conversations; it shows the sample (conversations, workspaces) and the AI
+  turns read (at most 50,000 turns, newest first; it says when it cut), and
+  `problem`, why it could not be saved.
+- **The minimum** (`PROFILE_MIN_SAMPLE`, the 2026-12-17 review: a mean over
+  29 conversations of one workspace is off by about ±49%, over 300 by about
+  ±15%): at least **300 conversations** from at least **10 workspaces**,
+  and no workspace holding more than **a quarter** of them. Below it the card
+  shows why and no Save button, and the server refuses a save with 422
+  `no_sample`, `sample_too_small`, `too_few_workspaces` or
+  `workspace_dominates`. A stored row below it (or saved before it existed:
+  no `workspaces`) is never used.
+- **Save this profile** saves what the Super Admin saw: the card sends `{
+  confirm: true, to, expect }` (the end of the window shown, in the last
+  24 h, and its figures); the server measures that same window again and
+  saves only the same figures (else 409 `measurement_changed`, and the card
+  shows the new figures; a missing or stale `to` is 400
+  `measurement_required`). Audited `admin.ai_profile.measured`. The generic
+  runtime-config route refuses the key.
+- **The switch** "Use the measured profile for prices" (`PUT
   /api/admin/ai/profile/public-prices`, audited
-  `admin.ai_profile.public_prices`; it needs a saved profile, 422
-  `profile_required`) is **off by default** (owner decision 11) and governs
-  the website only: while it is off the pricing pages keep
-  `AI_CONVERSATION_COST_IRR` (5000 Rial), as before PR 4. The panel and the
-  model card use the saved profile whatever the switch, so saving a profile
-  moves them at once and leaves the website alone. A later measurement keeps
-  the switch as it is, so with it on a saved re-measurement moves the
-  website too. Both writes are
-  compare-and-set on the row's `updated_at` (a changed row is read again):
-  a save writes only the token fields and the switch only the switch, so
-  neither undoes the other, and a failed read is refused (500
-  `storage_error`), never read as "no profile". The card's sentence is
-  about the website: "on" only when the server really counts the website
-  with the model; on but on the fixed amount (the default's price, the rate
-  or the multiplier missing) it says so.
-- **Fallback.** On the website anything missing (no profile, no priced
-  chain model, no FX rate or multiplier, a failed read) keeps 5000 Rial; the
-  plans list never fails for it. The website's numbers are memoized 60 s per
-  process and dropped by cache scope `ai` (a profile save, the switch, a
-  price publish). In the panel a saved model that cannot be priced falls
-  back to the platform default, and 5000 Rial answers only when no model can
+  `admin.ai_profile.public_prices`; the key keeps its first name
+  `use_for_public_prices`) is **off by default**. Turning it on needs a
+  saved profile (422 `profile_required`) that meets the minimum (422 with
+  its problem); turning it off is always allowed. On, the measured profile
+  replaces the assumed one in every customer figure at once (website, panel,
+  model card, the Super Admin's sort order and confirmation); off, they go
+  back to 5,500 / 900. A later save keeps the switch as it is. Both writes
+  are compare-and-set on the row's `updated_at` (a changed row is read
+  again): a save writes only the measured fields and the switch only the
+  switch, so neither undoes the other, and a failed read is refused (500
+  `storage_error`), never read as "no profile". The card's line says which
+  profile is in use and what the website counts one conversation at now; on
+  the fixed amount (the default's price, the rate or the multiplier
+  missing) it says so.
+- **Caching.** The website's numbers are memoized 60 s per process and
+  dropped by cache scope `ai` (a profile save, the switch, a price publish,
+  a routing save). In the panel a saved model that cannot be priced falls
+  back to the platform default, and 7000 Rial answers only when no model can
   be priced.
 - **Currency.** Iran: Rial stored, Toman shown. International: the
   customer's USD or TRY through `billing_ai_wallet_rate`, never Rial or
@@ -690,27 +720,35 @@ amount (`server/services/ai/conversationPricing.ts`; pricing-page fields:
   with up to 4 decimals ($0.0173, $0.0026), hidden only when it would read
   as zero (under 0.005 of a cent or kuruş; under 5 Rial, 0 Toman). The plan
   picker's and a pack's "≈ N conversations" are rounded down like the wallet
-  line and the model card, never the pricing pages' rounding (which pads to
-  at least 10): only the website rounds that way.
+  line and the model card, never the pricing pages' rounding (nearest 10
+  below 100, 50 below 1000, else 100; at least 10): only the website rounds
+  that way, so the same basis can read 86 in the panel and 90 on the site.
 
 #### Rollout of PR 4 (each brand, its own Super Admin)
 
-1. After the merge the website serves the same numbers as before (the
-   switch is off): check `GET /api/plans` on `api.webyar.ai` and
-   `api.respok.app` — every `ai_credit` has `cost_per_conversation_irr`
-   5000 and `model` `null`, and the conversations are unchanged. The billing
-   page's plan picker and AI card already follow the model (with the 4,000 /
-   500 assumption until a profile is saved) and agree with the model card.
-2. Providers → AI → Routing → **Measure (last 30 days)** on WebYar, then on
-   RESPOK. Check the sample size (a few dozen conversations at least) and
-   that the tokens are plausible against the 4,000 / 500 assumption; the
-   "After" column of the default's confirmation shows what the plans would
-   read.
-3. **Save this profile** on each brand: the billing page and the model card
-   move to it at once; the website does not.
-4. With the owner's go, turn on **Use the measured profile for public
-   prices** on each brand; check `GET /api/plans` (`model.display_name` is
-   the chain head, the conversations moved as expected) and the landing
-   pages (webyar.ai, the RESPOK site).
-5. The way back for the website: turn the switch off (the next request
-   reads 5000 Rial again). The panel has no switch: it follows the model.
+Done in part on 2026-12-17: both brands measured (read-only; nothing saved),
+then the interim basis replaced the fixed 5000 (below).
+
+1. After the merge of PR 4 the website served 5000 with `model` `null`; the
+   billing page followed the model with the then 4,000 / 500 assumption.
+2. Measure on each brand (2026-12-17: WebYar 1 conversation in 30 days,
+   RESPOK none; the whole history 29, all internal). Do not save below the
+   minimum (the server now refuses it).
+
+#### The interim basis (2026-12-17, no migration)
+
+1. After the merge, `GET /api/plans` on `api.webyar.ai` and `api.respok.app`:
+   every `ai_credit` has `cost_per_conversation_irr` 6936 (WebYar) or 8884
+   (RESPOK) and `model.display_name` the chain head's; WebYar's AI plans
+   read about 90, 200 and 600 conversations (600,000, 1,500,000 and
+   4,000,000 Rial), RESPOK's about 250, 500 and 1,000 (2,200,000,
+   4,500,000 and 9,000,000). The billing page of a workspace at the GLOBAL
+   multiplier counts the same cost (rounded down: 86, 216, 576 on WebYar).
+2. The Super Admin card reads "In use: the assumed profile, 5,500 input and
+   900 output tokens", the switch off and locked (nothing saved).
+3. Later, once a 30-day window holds the minimum (months at today's
+   traffic): measure, save, check, and with the owner's go turn the switch
+   on. The way back: turn the switch off (the assumed profile again at
+   once).
+4. The way back from the interim basis itself is a code change (revert the
+   2026-12-17 commit): the website then reads the fixed 5000 again.

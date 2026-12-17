@@ -27,7 +27,7 @@ export function AiReplyPanel({ workspaceId, onPrepare }: { workspaceId: string; 
         <input type="checkbox" checked={!!selected[contact.id]} disabled={contact.deleting || !contact.enabled || (!selected[contact.id] && Object.keys(selected).length>=500)} onChange={event => {
           setSelected(current => { const next = {...current}; if (event.target.checked) next[contact.id]=contact.url; else delete next[contact.id]; return next; });
         }} />
-        <span className="min-w-0"><span className="block truncate">{contact.name}</span><span dir="ltr" className="block truncate text-xs text-muted-foreground">{contact.url}</span>
+        <span className="min-w-0"><span className="block truncate">{contact.name}</span><span dir="ltr" data-latin-digits className="block truncate text-xs text-muted-foreground">{contact.url}</span>
           <span className="block text-xs text-muted-foreground">{contact.ai_reply_source==='manual' ? t('widgetBridge.ai.manual') : contact.ai_reply_label}
             {contact.ai_replied_at ? ` · ${new Date(contact.ai_replied_at).toLocaleString(locale)}` : ''}</span>
           {!contact.enabled && <span className="text-xs">{t('widgetBridge.status.disabled')}</span>}

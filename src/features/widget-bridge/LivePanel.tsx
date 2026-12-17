@@ -28,13 +28,13 @@ export function LivePanel({ workspaceId, active }: { workspaceId: string; active
         : <span className="text-xs text-muted-foreground">{t('widgetBridge.live.off')}</span>}
     </div>
     {frame?.step && <p className="text-sm">{t(`widgetBridge.live.steps.${frame.step}` as TranslationKey)}
-      {frame.url && <> · <span dir="ltr" className="text-muted-foreground">{frame.url}</span></>}</p>}
+      {frame.url && <> · <span dir="ltr" data-latin-digits className="text-muted-foreground">{frame.url}</span></>}</p>}
     <div className="relative aspect-video w-full overflow-hidden rounded-lg border bg-muted">
       {showing
         ? <img src={frame!.image!} alt={t('widgetBridge.live.alt')} className="h-full w-full object-contain" />
         : <p className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">{t('widgetBridge.live.idle')}</p>}
     </div>
-    {frame?.capturedAt && <p className="text-xs text-muted-foreground">{t('widgetBridge.live.captured')}: <span dir="ltr">{new Date(frame.capturedAt).toLocaleTimeString(locale)}</span></p>}
+    {frame?.capturedAt && <p className="text-xs text-muted-foreground">{t('widgetBridge.live.captured')}: <span dir="ltr" data-latin-digits>{new Date(frame.capturedAt).toLocaleTimeString(locale)}</span></p>}
     <p className="text-xs text-muted-foreground">{t('widgetBridge.live.help')}</p>
     {live.error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.live.error')}</p>}
   </section>;

@@ -35,6 +35,7 @@ beforeEach(() => {
     if (path === '/settings' && method === 'GET') return { settings: { enabled: state.enabled, identity: { name: 'Default Admin', email: 'admin@example.com', phone: '+90555' } } };
     if (path === '/settings' && method === 'PUT') { state.enabled = (body as { enabled: boolean }).enabled; return { settings: body }; }
     if (path === '/site-lists') return {lists:state.lists};
+    if (path === '/live') return { frame: { live: true, contactId: 'site-1', url: 'https://a-shop.ir/', step: 'sending', capturedAt: '2026-12-17T10:00:00Z', image: 'data:image/jpeg;base64,AAAA' } };
     if (path === '/directory') return { lists: [
       { key: 'goftino', label: 'Goftino', total: 2, messaged: 1, provider: 'goftino', body: 'Default hello' },
       { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null, body: null },
@@ -181,4 +182,14 @@ it('saves a list’s default message and blocks preparing until it is saved', as
   expect((screen.getByRole('button', { name: 'Prepare next sites not messaged' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Save default message' }));
   await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/directory/goftino/message', 'PUT', { body: 'New hello' }));
+});
+
+it('opens the send tab on prepare and watches the live browser only there', async () => {
+  mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+  await screen.findByText('a-shop.ir');
+  expect(state.request.mock.calls.some(call => call[1] === '/live')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare next sites not messaged' }));
+  expect(await screen.findByText('Sending the message', { exact: false })).toBeTruthy();
+  expect((screen.getByAltText('The worker browser page right now') as HTMLImageElement).src).toContain('data:image/jpeg');
+  expect(screen.getByRole('tab', { name: 'Send and live view' }).getAttribute('data-state')).toBe('active');
 });

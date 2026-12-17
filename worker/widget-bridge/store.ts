@@ -13,6 +13,8 @@ export interface StoredBridgeMessage extends Omit<BridgeMessage, 'required_provi
 export interface LeasedContact extends Omit<BridgeContact, 'provider'> {
   provider: StoredBridgeProvider;
   app_id: string;
+  owner_id: string;
+  workspace_id: string;
   generation: number;
   session_envelope: SecretEnvelope | null;
   identity: BridgeIdentity;
@@ -151,6 +153,27 @@ export class BridgeStore {
       WHERE status='running' AND id IN (SELECT batch_id FROM failed)`,
       [contact.id, this.appId, this.workerId, contact.generation, error ? 'error' : 'idle', error, needsAttention]);
   }
+  /** Whether a Super Admin of this contact's inbox is watching the live view now. */
+  async liveWatched(contact: LeasedContact) {
+    const { rows } = await this.db.query<{ watched: boolean }>(`SELECT EXISTS(SELECT 1 FROM widget_bridge_live
+      WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND watch_until>now()) AS watched`,
+      [this.appId, contact.owner_id, contact.workspace_id]);
+    return rows[0]?.watched === true;
+  }
+  /** Overwrites the inbox's one live frame, only while watched and while this worker holds the lease. */
+  async saveFrame(contact: LeasedContact, step: string, frame: Buffer | null) {
+    await this.db.query(`UPDATE widget_bridge_live l SET contact_id=c.id,url=c.url,step=$5,
+      frame=COALESCE($6::bytea,CASE WHEN l.contact_id=c.id THEN l.frame END),captured_at=now()
+      FROM widget_bridge_contacts c WHERE l.app_id=$1 AND l.owner_id=$2 AND l.workspace_id=$3 AND l.watch_until>now()
+        AND c.id=$4 AND c.app_id=l.app_id AND c.lease_owner=$7 AND c.lease_until>now()`,
+      [this.appId, contact.owner_id, contact.workspace_id, contact.id, step, frame, this.workerId]);
+  }
+  /** Drops the live frame when this contact's session ends. */
+  async clearFrame(contact: LeasedContact) {
+    await this.db.query(`UPDATE widget_bridge_live SET contact_id=NULL,url=NULL,step=NULL,frame=NULL,captured_at=NULL
+      WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND contact_id=$4`,
+      [this.appId, contact.owner_id, contact.workspace_id, contact.id]);
+  }
   async yieldForBatch(contact: LeasedContact) {
     const { rows } = await this.db.query<{ waiting: boolean }>(`SELECT EXISTS(
       SELECT 1 FROM widget_bridge_contacts c JOIN widget_bridge_settings s USING(app_id,owner_id,workspace_id)
@@ -161,6 +184,9 @@ export class BridgeStore {
     return rows[0]?.waiting === true;
   }
   async reap() {
+    // Nobody watching for a minute: no frame is kept.
+    await this.db.query(`UPDATE widget_bridge_live SET contact_id=NULL,url=NULL,step=NULL,frame=NULL,captured_at=NULL
+      WHERE app_id=$1 AND frame IS NOT NULL AND watch_until<now()-interval '1 minute'`, [this.appId]);
     await this.db.query(`UPDATE widget_bridge_contacts SET status='idle' WHERE app_id=$1
       AND lease_until<now() AND status IN ('connecting','connected')`, [this.appId]);
     // Can finish deletions with no worker/browser still holding a lease.

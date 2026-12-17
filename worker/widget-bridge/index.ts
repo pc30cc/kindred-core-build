@@ -12,6 +12,7 @@ import { makeAdapter, type BridgeAdapter } from './adapters.js';
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
 import { SessionRelay } from './sessionRelay.js';
+import { LiveView, type BridgeLiveStep } from './live.js';
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
@@ -19,24 +20,28 @@ const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_
 const safeError = (err: unknown) => err instanceof Error && SAFE_ERRORS.has(err.message) ? err.message : 'widget_connection_failed';
 
 /** The irreversible step is fenced and marked before touching the widget. */
-export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url)) {
+export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}) {
   const message = await store.next(contact);
   if (!message) return;
   let dispatching = false;
   try {
     guard();
     if (message.required_provider && message.required_provider !== adapter.provider) throw new Error('provider_not_allowed');
+    onStep('filling');
     await adapter.prepare(contact.identity);
     // Save the visitor identity BEFORE any message can leave the process.
     await persist();
     if (!await store.dispatch(contact, message)) return;
     dispatching = true;
     guard();
+    onStep('sending');
     const posted = await adapter.send(message.body);
     await persist();
     await store.finish(contact, message, posted ? 'sent' : 'uncertain', posted ? null : 'send_not_confirmed');
+    onStep(posted ? 'sent' : 'failed');
   } catch (err) {
     await store.finish(contact, message, dispatching ? 'uncertain' : 'failed', safeError(err));
+    onStep('failed');
   }
 }
 
@@ -75,6 +80,7 @@ export async function startWidgetBridgeWorker() {
       let heartbeatBusy = false;
       let heartbeat: ReturnType<typeof setInterval> | undefined;
       let error: string | null = null;
+      let live: LiveView | undefined;
       try {
         assertBridgeTarget(contact.url);
         await store.recover(contact);
@@ -96,9 +102,12 @@ export async function startWidgetBridgeWorker() {
         context.on('page', extra => { if (extra !== page) void extra.close(); });
         page.setDefaultTimeout(10000);
         const guard = await guardBridgePage(page);
+        live = new LiveView(store, contact, page);
+        live.start();
         try { await page.goto(contact.url, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
         catch (err) { guard(); throw err; }
         guard();
+        live.mark('connecting');
         const adapter = new SessionRelay(await makeAdapter(page, contact.provider, contact.selectors, contact.allowed_providers), guard);
         guard();
         await adapter.prepare(contact.identity);
@@ -127,15 +136,17 @@ export async function startWidgetBridgeWorker() {
             if (await store.hasWaiting()) break;
           }
           await syncReplies(store, contact, adapter, received);
-          await sendNext(store, contact, adapter, persist, guard);
+          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
+          live.mark('listening');
           if (await store.yieldForBatch(contact)) break;
           if (Date.now() - lastPersist > 30000) { await persist(); lastPersist = Date.now(); }
           await pause(1500);
         }
         if (!stopped && !stopping && await store.alive(contact)) await persist();
-      } catch (err) { error = safeError(err); }
+      } catch (err) { error = safeError(err); live?.mark('failed'); await live?.capture(true); }
       finally {
         if (heartbeat) clearInterval(heartbeat);
+        await live?.stop(error === null);
         await context?.close().catch(() => {});
         await store.release(contact, error).catch(() => {});
       }

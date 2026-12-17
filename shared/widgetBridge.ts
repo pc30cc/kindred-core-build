@@ -65,6 +65,17 @@ export interface BridgeDirectorySite {
   last_delivery: BridgeMessage['delivery'] | null; last_message_at: string | null; replied: boolean;
 }
 
+/** What the worker's browser is doing right now for this inbox, while the panel watches. */
+export const bridgeLiveSteps = ['opening', 'connecting', 'filling', 'sending', 'sent', 'failed', 'listening'] as const;
+export type BridgeLiveStep = typeof bridgeLiveSteps[number];
+export interface BridgeLiveFrame {
+  /** True while the worker has a session for this inbox and wrote a frame in the last few seconds. */
+  live: boolean;
+  contactId: string | null; url: string | null; step: BridgeLiveStep | null; capturedAt: string | null;
+  /** A JPEG data URL of the page, or null. */
+  image: string | null;
+}
+
 export interface BridgeContact {
   id: string;
   name: string;

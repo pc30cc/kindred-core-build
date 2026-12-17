@@ -7,6 +7,7 @@ import express from 'express';
 import request from 'supertest';
 import { BridgeStore, type LeasedContact } from '../../../worker/widget-bridge/store.js';
 import { sendNext, syncReplies } from '../../../worker/widget-bridge/index.js';
+import { LiveView } from '../../../worker/widget-bridge/live.js';
 import type { BridgeAdapter } from '../../../worker/widget-bridge/adapters.js';
 import type { Queryable } from '../../../server/db/postgrest/types.js';
 
@@ -68,7 +69,7 @@ beforeEach(async () => {
 describe('standalone bridge database and API', () => {
   it('creates only isolated bridge tables, no main-app records', async () => {
     const { rows } = await db.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
-    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_messages','widget_bridge_settings']);
+    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_live','widget_bridge_messages','widget_bridge_settings']);
   });
   it('rejects ordinary users before touching the bridge database', async () => {
     gate.admin = false;
@@ -551,5 +552,46 @@ describe('imported directory lists', () => {
     await request(app).put(api('/directory/goftino/message')).send({ body: 'x'.repeat(2001) }).expect(400);
     await request(app).put(api('/directory/goftino/message')).send({ body: '' }).expect(200);
     expect((await request(app).get(api('/directory/goftino/next?limit=1')).expect(200)).body.draft).not.toHaveProperty('body');
+  });
+});
+
+describe('live view of the worker browser', () => {
+  const page = (shots: string[] = []) => ({
+    isClosed: () => false,
+    screenshot: vi.fn(async () => { shots.push('shot'); return Buffer.from('jpeg-bytes'); }),
+  });
+  it('captures nothing while nobody watches, and only the latest frame while watched', async () => {
+    const contact = await connected();
+    const shots: string[] = [];
+    const live = new LiveView(store(), contact, page(shots) as never, 60000);
+    await live.capture(true);
+    expect(shots).toHaveLength(0);
+    const first = (await request(app).get(api('/live')).expect(200)).body.frame;
+    expect(first).toMatchObject({ live: false, image: null, step: null });
+    live.mark('sending');
+    await live.capture(true);
+    const frame = (await request(app).get(api('/live')).expect(200)).body.frame;
+    expect(frame).toMatchObject({ live: true, contactId: contact.id, url: contact.url, step: 'sending',
+      image: `data:image/jpeg;base64,${Buffer.from('jpeg-bytes').toString('base64')}` });
+    expect((await db.query('SELECT count(*)::int AS n FROM widget_bridge_live')).rows[0]).toEqual({ n: 1 });
+    await live.stop();
+    expect((await request(app).get(api('/live')).expect(200)).body.frame).toMatchObject({ live: false, image: null });
+  });
+  it('keeps a failed session’s last frame for the watcher and never another inbox’s', async () => {
+    const contact = await connected();
+    await request(app).get(api('/live')).expect(200);
+    const live = new LiveView(store(), contact, page() as never, 60000);
+    live.mark('failed'); await live.capture(true); await live.stop(false);
+    expect((await request(app).get(api('/live')).expect(200)).body.frame).toMatchObject({ step: 'failed' });
+    gate.workspace = randomUUID();
+    expect((await request(app).get(api('/live')).expect(200)).body.frame).toMatchObject({ contactId: null, image: null });
+  });
+  it('writes no frame for a worker that lost its lease', async () => {
+    const contact = await connected();
+    await request(app).get(api('/live')).expect(200);
+    await db.query('UPDATE widget_bridge_contacts SET lease_owner=NULL');
+    const live = new LiveView(store(), contact, page() as never, 60000);
+    live.mark('sending'); await live.capture(true);
+    expect((await request(app).get(api('/live')).expect(200)).body.frame.image).toBeNull();
   });
 });

@@ -245,7 +245,8 @@ export class RaychatAdapter implements BridgeAdapter {
  * name or type (Persian or English). null: a field we do not know.
  */
 export function goftinoFieldValue(hint: string, identity: BridgeIdentity): string | null {
-  if (/موبایل|همراه|تلفن|تماس|شماره|phone|mobile|tel\b/.test(hint)) return identity.phone || '';
+  // Not a bare «شماره»: «شماره سفارش» is an order number, not a phone.
+  if (/موبایل|همراه|تلفن|تماس|phone|mobile|\btel\b/.test(hint)) return identity.phone || '';
   if (/ایمیل|پست الکترونیک|e-?mail/.test(hint)) return identity.email || '';
   if (/نام|name/.test(hint)) return identity.name || '';
   return null;

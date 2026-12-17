@@ -98,7 +98,8 @@ export class BridgeStore {
     return rows.length > 0;
   }
   async finish(contact: LeasedContact, message: StoredBridgeMessage, delivery: 'sent' | 'failed' | 'uncertain', error: string | null = null) {
-    await this.db.query(`WITH finished AS (UPDATE widget_bridge_messages m SET delivery=$1,error=$2 FROM widget_bridge_contacts c
+    await this.db.query(`WITH finished AS (UPDATE widget_bridge_messages m SET delivery=$1,error=$2,
+      delivered_at=CASE WHEN $1 IN ('sent','uncertain') THEN now() ELSE NULL END FROM widget_bridge_contacts c
       WHERE m.id=$3 AND c.id=m.contact_id AND c.id=$4 AND c.app_id=$5 AND c.lease_owner=$6 AND c.generation=$7
       AND m.delivery IN ('preparing','dispatching') RETURNING m.batch_id
     ) UPDATE widget_bridge_batches SET next_send_at=now()+interval_seconds*interval '1 second',

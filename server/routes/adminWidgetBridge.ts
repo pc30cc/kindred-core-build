@@ -1,4 +1,4 @@
-import { bridgeDirectoryFilters, type BridgeBatchItem, type BridgeDirectorySite, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
+import { bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createHash } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
@@ -117,7 +117,7 @@ function directoryProvider(key: string) {
     ? toApiProvider(key as StoredBridgeAllowedProvider) : null;
 }
 const directoryJoin = `LEFT JOIN widget_bridge_contacts c ON c.app_id=d.app_id AND c.owner_id=$2 AND c.workspace_id=$3 AND c.url=d.url
-  LEFT JOIN LATERAL (SELECT m.delivery,m.created_at FROM widget_bridge_messages m
+  LEFT JOIN LATERAL (SELECT m.delivery,COALESCE(m.delivered_at,m.created_at) AS created_at FROM widget_bridge_messages m
     WHERE m.contact_id=c.id AND m.direction='outbound' AND m.delivery<>'cancelled'
     ORDER BY m.created_at DESC,m.id DESC LIMIT 1) o ON true`;
 
@@ -220,6 +220,43 @@ adminWidgetBridgeRouter.get('/contacts', handle(async (req, res) => {
   res.json({ contacts: rows.map(apiBridgeContact), hasMore: rows.length===100 });
 }));
 
+/**
+ * The inbox: only sites this inbox has actually messaged (sent, or sent with
+ * an unknown result) or that wrote to it, newest activity first. A site still
+ * queued or never reached is not listed: it has no conversation yet.
+ */
+adminWidgetBridgeRouter.get('/inbox', handle(async (req, res) => {
+  const filter = bridgeInboxFilters.find(value => value === (req.query.filter ?? 'all'));
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+  const offset = Number(req.query.offset ?? 0);
+  if (!filter || q.length > 100 || !Number.isInteger(offset) || offset < 0 || offset > 100000) { res.status(400).json({ error: 'invalid_cursor' }); return; }
+  const sites = `WITH s AS (
+    SELECT c.id,c.name,c.url,c.enabled,c.deleting,c.last_error,c.ai_replied_at,c.ai_reply_label,
+      o.first_sent_at,o.last_sent_at,o.sent::int,o.uncertain::int,i.replies::int,i.last_reply_at,
+      l.direction AS last_direction,l.body AS last_body,l.delivery AS last_delivery,l.created_at AS last_at
+    FROM widget_bridge_contacts c
+    CROSS JOIN LATERAL (SELECT min(COALESCE(m.delivered_at,m.created_at)) AS first_sent_at,max(COALESCE(m.delivered_at,m.created_at)) AS last_sent_at,
+        count(*) FILTER (WHERE m.delivery='sent') AS sent,count(*) FILTER (WHERE m.delivery='uncertain') AS uncertain
+      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.direction='outbound' AND m.delivery IN ('sent','uncertain')) o
+    CROSS JOIN LATERAL (SELECT count(*) AS replies,max(m.created_at) AS last_reply_at
+      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.direction='inbound') i
+    CROSS JOIN LATERAL (SELECT m.direction,left(m.body,160) AS body,m.delivery,COALESCE(m.delivered_at,m.created_at) AS created_at
+      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND (m.direction='inbound' OR m.delivery IN ('sent','uncertain'))
+      ORDER BY COALESCE(m.delivered_at,m.created_at) DESC,m.id DESC LIMIT 1) l
+    WHERE c.app_id=$1 AND c.owner_id=$2 AND c.workspace_id=$3 AND NOT c.deleting
+  )`;
+  const [list, counts] = await Promise.all([
+    bridgePool().query<BridgeInboxSite>(`${sites} SELECT * FROM s
+      WHERE ($4='all' OR ($4='replied' AND replies>0) OR ($4='unanswered' AND replies=0) OR ($4='ai' AND ai_replied_at IS NOT NULL))
+        AND ($5='' OR position($5 in lower(url))>0 OR position($5 in lower(name))>0)
+      ORDER BY last_at DESC,id DESC LIMIT 51 OFFSET $6`, [...params(res), filter, q, offset]),
+    bridgePool().query<BridgeInboxCounts>(`${sites} SELECT count(*)::int AS "all",count(*) FILTER (WHERE replies>0)::int AS replied,
+      count(*) FILTER (WHERE replies=0)::int AS unanswered,count(*) FILTER (WHERE ai_replied_at IS NOT NULL)::int AS ai FROM s`, params(res)),
+  ]);
+  res.set('Cache-Control', 'no-store');
+  res.json({ sites: list.rows.slice(0, 50), counts: counts.rows[0], hasMore: list.rows.length > 50 });
+}));
+
 adminWidgetBridgeRouter.post('/contacts', handle(async (req, res) => {
   const parsed = bridgeContactSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.issues.some(issue => issue.message === 'provider_site_blocked') ? 'provider_site_blocked' : 'invalid_contact' }); return; }
@@ -285,7 +322,7 @@ adminWidgetBridgeRouter.get('/contacts/:id/messages', handle(async (req, res) =>
   const id = uuid.safeParse(req.params.id);
   const before = req.query.before === undefined ? null : uuid.safeParse(req.query.before);
   if (!id.success || (before && !before.success)) { res.status(400).json({ error: 'invalid_cursor' }); return; }
-  const { rows } = await bridgePool().query(`SELECT m.id,m.contact_id,m.direction,m.body,m.delivery,m.dedupe_key,m.error,m.ai_label,m.created_at
+  const { rows } = await bridgePool().query(`SELECT m.id,m.contact_id,m.direction,m.body,m.delivery,m.dedupe_key,m.error,m.ai_label,m.created_at,m.delivered_at
     FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
     WHERE c.app_id=$1 AND c.owner_id=$2 AND c.workspace_id=$3 AND c.id=$4
       AND ($5::uuid IS NULL OR (m.created_at,m.id)<

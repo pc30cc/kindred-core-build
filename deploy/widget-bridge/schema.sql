@@ -182,3 +182,10 @@ CREATE TABLE IF NOT EXISTS widget_bridge_live (
 ALTER TABLE widget_bridge_live ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_live FROM PUBLIC;
 COMMIT;
+
+-- When the widget confirmed an outbound message (sent) or the send ended with
+-- an unknown result (uncertain). created_at is when it was queued, which for a
+-- batch can be hours earlier; the inbox shows this time.
+BEGIN;
+ALTER TABLE widget_bridge_messages ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+COMMIT;

@@ -123,15 +123,17 @@ owner's decisions (`00-decisions/DECISIONS.md`), the roadmap (`01-roadmap`),
 research, evaluations, designs with their screenshots, reports, security
 fixes and the deploy log. After every step (a decision, a design, a PR merged
 and deployed) update it, in Persian for the owner. Text goes through Desktop
-Commander's `write_file`. Never carry a file to the Mac through a commit to
-this repository (owner, 2026-12-17): it is public since that day, and a commit
-pushed and then reset stays readable by its id (the repository's activity
-lists it). A small binary (an image) goes through Desktop Commander as base64:
-write it to a temporary file on the Mac, decode it there (`base64 -D`) and
-compare its sha256 with yours. For anything too large for that, ask the owner
-for a private transfer repository; until one exists, describe it in text.
-Never write a secret there, and keep people's names and personal addresses
-out of this repository.
+Commander's `write_file`. Never push a commit only to carry a file to the Mac
+(an image, a report, a scratch file): this repository is public since
+2026-12-17, and a commit pushed and then reset stays readable by its id (the
+repository's activity lists it). A PR's code still reaches the Mac's worktrees
+through its pushed branch. A small binary (an image) goes through Desktop
+Commander as base64: write it to a temporary file on the Mac, decode it there
+(`base64 -D -i <file>.b64 -o <file>`) and compare `shasum -a 256` with yours.
+For anything too large for that, ask the owner for a private transfer
+repository; until one exists, describe it in text. Never write a secret in the
+knowledge base, and keep people's names and personal addresses out of this
+repository (code, docs, fixtures, commit messages and PR texts).
 
 ## Members hidden from each other (owner, 2026-11-04)
 

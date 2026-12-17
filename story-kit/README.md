@@ -69,12 +69,16 @@ Each widget story is four files and the same five acts.
   - The white kit backdrop and the lockup: the logo at top 690/width 600, the tagline at 968, and the title line «X، Y» at 1062 with its 56 px glyph disc.
   - A browser window with the business's page. The URL pill reads «… شما».
   - The flying brand mark, the drawn mouse cursor and the story's own device (clock chip, sound rings, viewfinder, polaroid, captions).
-- `capture.cjs`: the recorder. It is the same skeleton in every story. Its sections, in order:
-  1. Constants: the origin `https://shop.example` (it never resolves), the workspace id, the virtual clock start, the geometry (`ZOOM` 2.05, the `HOST` rect, `PANEL_H`).
+- `capture.cjs`: the story's config. The recorder itself is shared: `kit/widget-story.cjs` (since 2026-12-17). A story's file holds only what is its own, in this order:
+  1. Constants: the origin (a reserved `*.example` name that never resolves), the workspace id, the virtual clock start, the geometry (`ZOOM` 2.05, the `HOST` rect, `PANEL_H`).
   2. The words: the team's and AI's replies, and the visitor's typed text.
   3. The timeline `T` and the ending `END`, in story seconds. `buildEvents()` turns them into scheduled actions: real mouse moves, clicks, keystrokes, and realtime frames from the stand-in driver.
-  4. The in-memory API: `widgetConfig()` in `configSnapshot.ts`'s shape, plus availability, team and template options. Every `/api/widget/*` call is answered here and every other request is aborted, so nothing leaves the machine and no real conversation exists.
-  5. The frame loop. `page.clock` is virtual. Each frame it advances 1/30 s, runs the due events, and pauses and seeks every CSS animation and transition in the page and in the widget's shadow root. Then it takes a screenshot and encodes with ffmpeg.
+  4. `widgetConfig()` in `configSnapshot.ts`'s shape, the team and template options, and the stand-in realtime driver (`FAKE_DRIVER`).
+  5. The in-memory API (`api`, and `early` for answers held until a story moment): every `/api/widget/*` call the feature makes is answered in the server's real shape.
+  6. `plan(geo)`: the stage plan (the mark's flight, the cursor's first glide and click, the story's device).
+  7. `handlers`: the story's own events (`measure-*` glides, `answer`, `typing`, `invite`, …).
+  8. `kit.main({...})`: the config and the hooks it needs (see the list at the top of `kit/widget-story.cjs`).
+- `kit/widget-story.cjs` does everything the stories did the same: the hermetic browser (no DNS, a dead proxy, every request answered or aborted), the page with the real loader tag, the widget's files from `$REPO/public/widget`, the boot and the freeze onto the virtual clock, the widget pinned and zoomed into the browser window, the geometry (the lockup's mark, the launcher's glyph, `tipOnLauncher`), the shared events (`classes`, `down`, `up`, `char`, `enter`, `park`, `launcher-class`, `story-class`, `host-class`), the frame loop (advance 1/30 s, run the due events, move the real mouse along the drawn cursor, seek every animation in the page and the shadow root, screenshot), and the encode, poster and contact sheet. Its hooks cover what differs: a fast-forward (`warpMs`), events on their own clock moment (`eventClock`, f5), extra boot waits (`bootReady`), a custom animation seek (`stepAll`, f4), per-frame work before the stage (`beforeStage`, f2) or after the flight (`afterFlight`, f3's camera), and the report.
 - The five acts:
   1. The lockup builds and holds (0 to about 4 s). It is fully gone before the site rises.
   2. The site rises. The mark flies to the corner and becomes the real launcher (enter + ping).
@@ -85,18 +89,21 @@ Each widget story is four files and the same five acts.
 ## Making a new story fast
 
 1. Pick the nearest story and copy its folder:
-   - `f1-ai` for anything the AI or chat answers;
-   - `f2-voice-call` or `f3-video-call` for calls;
-   - `f4-photo` for attachments;
-   - `f5-voice-note` for audio.
+   - `s1-widget` for the plainest chat (the team answers);
+   - `f1-ai` for anything the AI answers (held answers, Q&A chips, the night clock);
+   - `f2-voice-call` or `f3-video-call` for calls (the LiveKit stand-in, a fast-forward);
+   - `f4-photo` for attachments (the file chooser, held uploads);
+   - `f5-voice-note` for audio (the media stand-ins).
 2. In the copy, change:
-   - `NAME`;
-   - the site in `index.html` and `stage.css` (the business, the URL pill «… شما»);
+   - `NAME` (it must equal the folder's name: the page is served at `/<NAME>/index.html`);
+   - the site in `index.html` and `stage.css` (the business, the URL pill «… شما»), and the origin;
    - the title line «X، Y» and its icon;
-   - the words in `capture.cjs`;
-   - the mocks the feature needs (look at the server route the widget calls, and answer in its real shape);
-   - `T` and `END`.
-3. Iterate with `--only` stills at the moments that matter. Look at every still at full size.
+   - the words;
+   - `T`, `END` and `buildEvents()`;
+   - the API answers the feature needs (look at the server route the widget calls, and answer in its real shape);
+   - `plan()` and the `handlers` for the new glides and the story's own device.
+   Leave `kit/widget-story.cjs` alone unless every story needs the change; a story-only need is a hook in its own `kit.main({...})`. If the kit must change, re-render s1-widget and f1–f5 and compare them with the previous kit's renders (below).
+3. Iterate with `--only` stills at the moments that matter (`--plan` prints the timeline's moments). Look at every still at full size.
 4. Render in full, then run the checks in `SERIES-FIX.md` §7:
    - stills at the moments you changed;
    - the final hold next to s1-widget's at 27.0 s;
@@ -105,7 +112,31 @@ Each widget story is four files and the same five acts.
    - `git -C $REPO status --porcelain` empty: the repository is never touched.
 5. Deliver to the Mac (below) and report to the owner in Persian.
 
-A worthwhile next step: about 80% of each `capture.cjs` is shared. Moving that part into one `kit/widget-story.cjs` would leave a new story as a short config plus its stage. The proof is that s1-widget and f1–f5 re-render frame-identical afterwards.
+### Checking a kit change
+
+Render the six widget stories with `--keep-frames`, once with the old kit and once with the new, against the same `REPO` on the same machine. Hash the PNG frames (`ffmpeg -framerate 30 -i <frames>/f%05d.png -f framemd5 -`). Do not compare the mp4s by md5: x264 does not give the same bytes twice here, and `finals/` were encoded elsewhere. Use PSNR against `finals/`.
+
+Repeatability: no widget story is frame-exact from run to run, even with an unchanged recorder. A few percent of the frames differ between two runs of the same code, scattered single frames plus a few short stretches. The causes:
+- a hover's transition starts a frame early or late (the browser updates `:hover` on its own schedule);
+- a keystroke's or a realtime frame's repaint lands either side of a screenshot (the `settle()` waits are real time);
+- in f5, the captions follow the real `<audio>` playback.
+So compare with the old recorder's own run-to-run noise, not with zero.
+
+The kit's acceptance run (2026-12-17, `REPO` at `8980fb209`, two renders at a time, 4 CPUs). The numbers are differing frames, by hash of the PNG frames:
+
+| story | frames | old kit vs old kit | old kit vs new kit |
+|---|---|---|---|
+| s1-widget | 827 | 54 | 48 |
+| f1-ai | 893 | 27 | 21 |
+| f2-voice-call | 857 | 38 | 42 |
+| f3-video-call | 958 | 61 | 69 |
+| f4-photo | 848 | 49 | 45 |
+| f5-voice-note | 793 | 43 | 40 |
+
+All twelve renders reported no errors and no blocked requests. f3's longest run of differing frames (9.53–11.13 s, the visitor typing) shows up between two old-kit renders too. Every poster was checked as a still with `--only`:
+- s1, f1, f3 and f4: pixel-identical to `finals/`;
+- f2: 17 pixels in the sound rings differ from `finals/`, with the old kit and the new alike;
+- f5: differs run to run (its captions).
 
 ## The owner's rules (all in force)
 

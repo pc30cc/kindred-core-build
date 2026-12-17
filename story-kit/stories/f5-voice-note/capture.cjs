@@ -51,19 +51,8 @@
 // Env: PW (playwright package path), CHROME (browser executable), REPO (the checkout).
 const path = require('path');
 const fs = require('fs');
-const { execFileSync, spawnSync } = require('child_process');
-
-const STORIES = path.resolve(__dirname, '..');
-const REPO = process.env.REPO || '/home/user/kindred-core-build';
-const PW = process.env.PW || (fs.existsSync(path.join(REPO, 'node_modules/playwright')) ? path.join(REPO, 'node_modules/playwright') : 'playwright');
-const { chromium } = require(PW);
-
-const argv = process.argv.slice(2);
-const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
-const has = (k) => argv.includes('--' + k);
-const OUT = path.resolve(STORIES, argv[0] && !argv[0].startsWith('--') ? argv[0] : 'out/f5-voice-note');
-const FPS = Number(opt('fps', 30));
-const ONLY = opt('only', '') ? opt('only').split(',').map(Number) : null;
+const kit = require('../kit/widget-story.cjs');
+const { opt, has, FPS } = kit;
 const NAME = 'f5-voice-note';
 const DIR = '/f5-voice-note/';
 
@@ -438,287 +427,115 @@ function wavBytes(seconds) {
   return b;
 }
 
-const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.png': 'image/png' };
+// ─── The in-memory API: the chat and the voice notes' attachments ───
+const server = { messages: [], conversation: null, attachments: {} };
+const gates = {};
+const gate = (name) => {
+  const g = gates[name] || (gates[name] = { open: false, waiters: [] });
+  return g.open ? Promise.resolve() : new Promise((r) => g.waiters.push(r));
+};
+const release = (name) => {
+  const g = gates[name] || (gates[name] = { open: false, waiters: [] });
+  g.open = true;
+  g.waiters.splice(0).forEach((r) => r());
+};
+const bytesOf = { [ATT_TEAM]: wavBytes(TEAM_NOTE_S) };
+// The server's own name rule (server/routes/widgetAttachments.ts safeFileName).
+const safeFileName = (name, mime) => String(name || '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+|[._]+$/g, '').slice(0, 80) || `file.${mime.split('/')[1]}`;
+// PublicAttachmentMeta (widgetAttachments.ts): no storage path, no provider URL.
+const publicMeta = (a) => ({ id: a.id, file_name: a.file_name, mime_type: a.mime_type, size_bytes: a.size_bytes, kind: a.mime_type.startsWith('image/') ? 'image' : a.mime_type.startsWith('audio/') ? 'audio' : 'file' });
+// widgetAttachments.ts AUDIO_MIMES: voice notes, gated by voice_notes_enabled, not by allowedMimes.
+const AUDIO_MIMES = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'];
+// The team's note as the operator apps send it (ios VoiceRecorder.swift, Android's
+// RecordedVoice): «voice-note.m4a», audio/mp4.
+server.attachments[ATT_TEAM] = { id: ATT_TEAM, file_name: 'voice-note.m4a', mime_type: 'audio/mp4', size_bytes: bytesOf[ATT_TEAM].length, status: 'attached' };
 
-function chromePath() {
-  if (process.env.CHROME) return process.env.CHROME;
-  for (const root of ['/opt/pw-browsers', '/opt/ms-playwright']) {
-    if (!fs.existsSync(root)) continue;
-    for (const d of fs.readdirSync(root).filter((x) => /^chromium-\d+$/.test(x)).sort().reverse()) {
-      for (const sub of ['chrome-linux64', 'chrome-linux']) {
-        const c = path.join(root, d, sub, 'chrome');
-        if (fs.existsSync(c)) return c;
-      }
-    }
-  }
-  return undefined;
+// the held answers (before they count as in flight)
+async function early({ p, method }) {
+  if (/^\/api\/widget\/attachments\/[^/]+$/.test(p) && method === 'GET') await gate('media:' + decodeURIComponent(p.split('/').pop()));
 }
 
-(async () => {
-  fs.mkdirSync(OUT, { recursive: true });
-  const events = buildEvents();
-  const DURATION = Math.round(T.end * FPS) / FPS;
-  const total = Math.round(DURATION * FPS);
+async function api({ p, url, method, json, body, fulfill }, k) {
+  if (p === '/api/widget/boot' || p === '/api/widget/bootstrap') {
+    return json({ session_token: 'story-token', workspace_id: WS, protocol: 3, is_new_visitor: true, availability: { state: 'online' }, config: widgetConfig() });
+  }
+  if (p === '/api/widget/config') return json(widgetConfig());
+  // ── attachments (server/routes/widgetAttachments.ts: the same checks and answers) ──
+  if (p === '/api/widget/attachments/init' && method === 'POST') {
+    const b = body();
+    const cfg = widgetConfig().attachments;
+    const isVoice = AUDIO_MIMES.includes(b.mime_type);
+    if (isVoice && !cfg.voiceNotesEnabled) return json({ error: 'Voice notes not enabled for this workspace' }, 403);
+    if (!isVoice && !cfg.allowedMimes.includes(b.mime_type)) return json({ error: 'File type not allowed', mime_type: b.mime_type }, 415);
+    if (b.size_bytes > cfg.maxSizeMb * 1024 * 1024) return json({ error: 'File too large', max_bytes: cfg.maxSizeMb * 1024 * 1024 }, 413);
+    const row = { id: ATT_VISITOR, file_name: safeFileName(b.file_name, b.mime_type), mime_type: b.mime_type, size_bytes: b.size_bytes, status: 'uploading' };
+    server.attachments[row.id] = row;
+    return json({ attachment_id: row.id, file_name: row.file_name, mime_type: row.mime_type, size_bytes: row.size_bytes });
+  }
+  if (/^\/api\/widget\/attachments\/[^/]+\/upload$/.test(p) && method === 'POST') {
+    const id = decodeURIComponent(p.split('/')[4]);
+    const row = server.attachments[id];
+    if (!row) return json({ error: 'Attachment not found' }, 404);
+    if (row.status !== 'uploading') return json({ error: 'Attachment not in uploading state' }, 409);
+    const b = body();
+    const buf = Buffer.from(String(b.data || ''), 'base64');
+    if (buf.length > row.size_bytes + 4) return json({ error: 'Uploaded size exceeds declared size' }, 413);
+    bytesOf[id] = buf;  // what comes back is what went up
+    row.status = 'uploaded';
+    return json({ attachment_id: row.id, status: 'uploaded' });
+  }
+  if (/^\/api\/widget\/attachments\/[^/]+$/.test(p) && method === 'GET') {
+    const id = decodeURIComponent(p.split('/').pop());
+    const row = server.attachments[id];
+    if (!row || (row.status !== 'uploaded' && row.status !== 'attached')) return json({ error: 'Attachment not available' }, 404);
+    return fulfill({ status: 200, contentType: row.mime_type, body: bytesOf[id],
+      headers: { 'Cache-Control': 'private, max-age=300', 'Content-Disposition': `inline; filename="${row.file_name}"` } });
+  }
+  // server/routes/widgetDepartments.ts, a workspace with no departments
+  // (services/calls/departments.ts resolveWidgetDepartmentMode → 'general').
+  if (p === '/api/widget/departments/visible') {
+    const ch = url.searchParams.get('channel');
+    return json({ mode: 'general', channel: ['chat', 'audio', 'video'].includes(ch) ? ch : 'chat', default_department_id: null, visible_departments: [] });
+  }
+  if (p.includes('/api/widget/identity/me')) return json({ identity_state: 'anonymous', contact: null });
+  if (p.includes('/api/widget/identity/history')) return json({ conversation_id: null, messages: [] });
+  if (p.includes('/api/widget/conversations') && p.endsWith('/read')) return json({ ok: true });
+  if (p.includes('/api/widget/conversations') && p.endsWith('/csat')) return json({ closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: false, to: null } });
+  if (p.includes('/api/widget/conversations') && p.endsWith('/reactions')) return json({ reactions: {}, at: 1 });
+  if (p.includes('/api/widget/conversations')) {
+    const c = server.conversation;
+    return json({ conversations: c ? [{ id: c.id, status: 'open', preview: c.preview, unreadCount: 0, outbound: false, updatedAt: c.at, lastMessageAt: c.at, attachmentKind: c.attachmentKind || null, operatorName: null, operatorAvatar: null, operatorOnline: true }] : [] });
+  }
+  if (p.includes('/api/widget/history')) {
+    const cid = url.searchParams.get('conversation_id') || '';
+    return json({ messages: server.conversation && cid === server.conversation.id ? server.messages : [], assigned_operator: server.messages.some((m) => m.role === 'agent') ? OPERATOR : null });
+  }
+  if (p.includes('/api/widget/poll')) return json({ conversation_id: server.conversation ? server.conversation.id : null, messages: [] });
+  if (p.endsWith('/api/widget/message') && method === 'POST') {
+    const b = body();
+    const id = `v${server.messages.length + 1}-0000-4000-8000-000000000000`;
+    const at = await k.nowIso();
+    if (!server.conversation) server.conversation = { id: 'c-story', at, preview: '' };
+    const att = b.attachment_id && server.attachments[b.attachment_id];
+    if (att) { att.status = 'attached'; server.conversation.attachmentKind = 'audio'; }
+    const text = b.message || b.body || '';
+    server.conversation.at = at; server.conversation.preview = text;
+    server.messages.push({ id, role: 'visitor', sender_type: 'contact', text, time: at, conversation_id: 'c-story', attachment: att ? publicMeta(att) : null });
+    return json({ ok: true, conversation_id: 'c-story', message_id: id });
+  }
+  if (p.includes('/api/realtime/connect')) {
+    return json({ vendor: 'centrifugo', token: 't', ws_url: 'wss://realtime.travel.example', capabilities: { supportsTyping: true, supportsRealtime: true } });
+  }
+  if (p.includes('/api/widget/ai-agent/qna-suggestions')) return json({ questions: [] });
+  if (p.includes('/api/widget/kb/categories')) return json({ locale: 'fa', categories: [], articles: [] });
+  if (p.endsWith('/api/widget/queue')) return json({ position: null, wait_minutes: null });
+}
 
-  // Belt and braces: no DNS and a dead proxy, so even a request the routes below
-  // missed could not leave the machine; and the routes abort whatever they do not answer.
-  // The microphone is Chromium's own fake device (no prompt, no real input).
-  const browser = await chromium.launch({
-    executablePath: chromePath(),
-    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
-      '--disable-background-networking', '--disable-component-update', '--no-pings', '--hide-scrollbars',
-      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
-  });
-  const ctx = await browser.newContext({
-    viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1, locale: 'fa-IR', timezoneId: 'Asia/Tehran',
-    reducedMotion: 'no-preference', serviceWorkers: 'block', permissions: ['microphone'],
-  });
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-
-  // ─── Network: everything answered here, the rest aborted and logged ───
-  const log = { fulfilled: 0, aborted: [], api: [] };
-  let inflight = 0;
-  const server = { messages: [], conversation: null, attachments: {} };
-  const nowIso = () => page.evaluate(() => new Date().toISOString());
-  // Gates: an answer held until its moment on the story's clock (a voice note read back).
-  // A held request is not "in flight" for settle().
-  const gates = {};
-  const gate = (name) => {
-    const g = gates[name] || (gates[name] = { open: false, waiters: [] });
-    return g.open ? Promise.resolve() : new Promise((r) => g.waiters.push(r));
-  };
-  const release = (name) => {
-    const g = gates[name] || (gates[name] = { open: false, waiters: [] });
-    g.open = true;
-    g.waiters.splice(0).forEach((r) => r());
-  };
-  const bytesOf = { [ATT_TEAM]: wavBytes(TEAM_NOTE_S) };
-  // The server's own name rule (server/routes/widgetAttachments.ts safeFileName).
-  const safeFileName = (name, mime) => String(name || '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+|[._]+$/g, '').slice(0, 80) || `file.${mime.split('/')[1]}`;
-  // PublicAttachmentMeta (widgetAttachments.ts): no storage path, no provider URL.
-  const publicMeta = (a) => ({ id: a.id, file_name: a.file_name, mime_type: a.mime_type, size_bytes: a.size_bytes, kind: a.mime_type.startsWith('image/') ? 'image' : a.mime_type.startsWith('audio/') ? 'audio' : 'file' });
-  // widgetAttachments.ts AUDIO_MIMES: voice notes, gated by voice_notes_enabled, not by allowedMimes.
-  const AUDIO_MIMES = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'];
-  // The team's note as the operator apps send it (ios VoiceRecorder.swift, Android's
-  // RecordedVoice): «voice-note.m4a», audio/mp4.
-  server.attachments[ATT_TEAM] = { id: ATT_TEAM, file_name: 'voice-note.m4a', mime_type: 'audio/mp4', size_bytes: bytesOf[ATT_TEAM].length, status: 'attached' };
-  await ctx.route('**/*', async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const p = url.pathname;
-    if (url.origin !== ORIGIN) {
-      log.aborted.push(req.method() + ' ' + req.url());
-      return route.abort('blockedbyclient');
-    }
-    const method = req.method();
-    // the held answers
-    if (/^\/api\/widget\/attachments\/[^/]+$/.test(p) && method === 'GET') await gate('media:' + decodeURIComponent(p.split('/').pop()));
-    inflight++;
-    try {
-      const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-      const file = (abs) => route.fulfill({ status: 200, contentType: TYPES[path.extname(abs)] || 'application/octet-stream', body: fs.readFileSync(abs) });
-      if (p.startsWith('/api/')) log.api.push(method + ' ' + p.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ':id'));
-      if (p === DIR + 'index.html') {
-        // The page as a customer's site carries it: the loader tag, the same one webyar.ai has.
-        const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replace('</body>',
-          `<script id="gs-widget-loader" src="${ORIGIN}/widget/loader.js" data-workspace-id="${WS}" data-api-base="${ORIGIN}" data-asset-base="${ORIGIN}" async></script>\n</body>`);
-        log.fulfilled++;
-        return route.fulfill({ status: 200, contentType: TYPES['.html'], body: html });
-      }
-      if (p.startsWith(DIR) || p.startsWith('/kit/')) {
-        const abs = path.join(STORIES, p);
-        if (!abs.startsWith(STORIES) || !fs.existsSync(abs)) { log.aborted.push('404 ' + p); return route.fulfill({ status: 404, body: '' }); }
-        log.fulfilled++;
-        return file(abs);
-      }
-      if (p === '/widget/runtime-rt-centrifugo.js') {
-        log.fulfilled++;
-        return route.fulfill({ status: 200, contentType: TYPES['.js'], body: FAKE_DRIVER });
-      }
-      if (p.startsWith('/widget/') || p.startsWith('/brand/')) {
-        const abs = path.join(REPO, 'public', p);
-        if (!fs.existsSync(abs)) { log.aborted.push('404 ' + p); return route.fulfill({ status: 404, body: '' }); }
-        log.fulfilled++;
-        return file(abs);
-      }
-      log.fulfilled++;
-      if (p === '/api/widget/boot' || p === '/api/widget/bootstrap') {
-        return json({ session_token: 'story-token', workspace_id: WS, protocol: 3, is_new_visitor: true, availability: { state: 'online' }, config: widgetConfig() });
-      }
-      if (p === '/api/widget/config') return json(widgetConfig());
-      // ── attachments (server/routes/widgetAttachments.ts: the same checks and answers) ──
-      if (p === '/api/widget/attachments/init' && method === 'POST') {
-        const b = req.postDataJSON() || {};
-        const cfg = widgetConfig().attachments;
-        const isVoice = AUDIO_MIMES.includes(b.mime_type);
-        if (isVoice && !cfg.voiceNotesEnabled) return json({ error: 'Voice notes not enabled for this workspace' }, 403);
-        if (!isVoice && !cfg.allowedMimes.includes(b.mime_type)) return json({ error: 'File type not allowed', mime_type: b.mime_type }, 415);
-        if (b.size_bytes > cfg.maxSizeMb * 1024 * 1024) return json({ error: 'File too large', max_bytes: cfg.maxSizeMb * 1024 * 1024 }, 413);
-        const row = { id: ATT_VISITOR, file_name: safeFileName(b.file_name, b.mime_type), mime_type: b.mime_type, size_bytes: b.size_bytes, status: 'uploading' };
-        server.attachments[row.id] = row;
-        return json({ attachment_id: row.id, file_name: row.file_name, mime_type: row.mime_type, size_bytes: row.size_bytes });
-      }
-      if (/^\/api\/widget\/attachments\/[^/]+\/upload$/.test(p) && method === 'POST') {
-        const id = decodeURIComponent(p.split('/')[4]);
-        const row = server.attachments[id];
-        if (!row) return json({ error: 'Attachment not found' }, 404);
-        if (row.status !== 'uploading') return json({ error: 'Attachment not in uploading state' }, 409);
-        const b = req.postDataJSON() || {};
-        const buf = Buffer.from(String(b.data || ''), 'base64');
-        if (buf.length > row.size_bytes + 4) return json({ error: 'Uploaded size exceeds declared size' }, 413);
-        bytesOf[id] = buf;  // what comes back is what went up
-        row.status = 'uploaded';
-        return json({ attachment_id: row.id, status: 'uploaded' });
-      }
-      if (/^\/api\/widget\/attachments\/[^/]+$/.test(p) && method === 'GET') {
-        const id = decodeURIComponent(p.split('/').pop());
-        const row = server.attachments[id];
-        if (!row || (row.status !== 'uploaded' && row.status !== 'attached')) return json({ error: 'Attachment not available' }, 404);
-        return route.fulfill({ status: 200, contentType: row.mime_type, body: bytesOf[id],
-          headers: { 'Cache-Control': 'private, max-age=300', 'Content-Disposition': `inline; filename="${row.file_name}"` } });
-      }
-      // server/routes/widgetDepartments.ts, a workspace with no departments
-      // (services/calls/departments.ts resolveWidgetDepartmentMode → 'general').
-      if (p === '/api/widget/departments/visible') {
-        const ch = url.searchParams.get('channel');
-        return json({ mode: 'general', channel: ['chat', 'audio', 'video'].includes(ch) ? ch : 'chat', default_department_id: null, visible_departments: [] });
-      }
-      if (p.includes('/api/widget/identity/me')) return json({ identity_state: 'anonymous', contact: null });
-      if (p.includes('/api/widget/identity/history')) return json({ conversation_id: null, messages: [] });
-      if (p.includes('/api/widget/conversations') && p.endsWith('/read')) return json({ ok: true });
-      if (p.includes('/api/widget/conversations') && p.endsWith('/csat')) return json({ closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: false, to: null } });
-      if (p.includes('/api/widget/conversations') && p.endsWith('/reactions')) return json({ reactions: {}, at: 1 });
-      if (p.includes('/api/widget/conversations')) {
-        const c = server.conversation;
-        return json({ conversations: c ? [{ id: c.id, status: 'open', preview: c.preview, unreadCount: 0, outbound: false, updatedAt: c.at, lastMessageAt: c.at, attachmentKind: c.attachmentKind || null, operatorName: null, operatorAvatar: null, operatorOnline: true }] : [] });
-      }
-      if (p.includes('/api/widget/history')) {
-        const cid = url.searchParams.get('conversation_id') || '';
-        return json({ messages: server.conversation && cid === server.conversation.id ? server.messages : [], assigned_operator: server.messages.some((m) => m.role === 'agent') ? OPERATOR : null });
-      }
-      if (p.includes('/api/widget/poll')) return json({ conversation_id: server.conversation ? server.conversation.id : null, messages: [] });
-      if (p.endsWith('/api/widget/message') && method === 'POST') {
-        const b = req.postDataJSON() || {};
-        const id = `v${server.messages.length + 1}-0000-4000-8000-000000000000`;
-        const at = await nowIso();
-        if (!server.conversation) server.conversation = { id: 'c-story', at, preview: '' };
-        const att = b.attachment_id && server.attachments[b.attachment_id];
-        if (att) { att.status = 'attached'; server.conversation.attachmentKind = 'audio'; }
-        const text = b.message || b.body || '';
-        server.conversation.at = at; server.conversation.preview = text;
-        server.messages.push({ id, role: 'visitor', sender_type: 'contact', text, time: at, conversation_id: 'c-story', attachment: att ? publicMeta(att) : null });
-        return json({ ok: true, conversation_id: 'c-story', message_id: id });
-      }
-      if (p.includes('/api/realtime/connect')) {
-        return json({ vendor: 'centrifugo', token: 't', ws_url: 'wss://realtime.travel.example', capabilities: { supportsTyping: true, supportsRealtime: true } });
-      }
-      if (p.includes('/api/widget/ai-agent/qna-suggestions')) return json({ questions: [] });
-      if (p.includes('/api/widget/kb/categories')) return json({ locale: 'fa', categories: [], articles: [] });
-      if (p.endsWith('/api/widget/queue')) return json({ position: null, wait_minutes: null });
-      if (p.includes('/api/')) return json({});
-      log.aborted.push('unknown ' + p);
-      return route.fulfill({ status: 404, body: '' });
-    } finally {
-      inflight--;
-    }
-  });
-  const settle = async () => {
-    for (let i = 0, quiet = 0; i < 200 && quiet < 2; i++) {
-      await page.waitForTimeout(12);
-      quiet = inflight === 0 ? quiet + 1 : 0;
-    }
-  };
-
-  // ─── Boot (real time), then freeze ───
-  await page.clock.install({ time: CLOCK_START });
-  await page.addInitScript(() => { window.__GS_WIDGET_TEST_HOOKS__ = true; });
-  await page.addInitScript(mediaStandIns);
-  await page.goto(`${ORIGIN}${DIR}index.html`, { waitUntil: 'load' });
-  await page.waitForFunction(() => !!document.querySelector('gs-widget')?.shadowRoot?.querySelector('.launcher.revealed.lk-kit'), undefined, { timeout: 30000, polling: 100 });
-  // The visitor's first intent (as a mouse resting on the launcher does): the
-  // panel's files load and run, init waits for the click.
-  await page.evaluate(() => document.querySelector('gs-widget').shadowRoot.querySelector('.launcher').dispatchEvent(new Event('focus')));
-  await page.waitForFunction(() => !!(window.__gs_runtime && window.__gs_presentation_registry && window.__gs_presentation_t1), undefined, { timeout: 30000, polling: 100 });
-  await settle();
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await page.waitForTimeout(300);
-  const t0ms = await page.evaluate(() => Date.now());
-  await page.clock.pauseAt(t0ms + 50);
-  // Let every boot timer run out (the loader's own ping 6 s after the reveal, …).
-  await page.clock.runFor(11000);
-  await settle();
-
-  // Pin the widget into the drawn browser window: the page area is its viewport.
-  await page.addStyleTag({ content: `gs-widget{position:fixed!important;display:block!important;left:${HOST.x}px!important;top:${HOST.y}px!important;width:${HOST.w}px!important;height:${HOST.h}px!important;contain:strict!important;overflow:clip!important;border-radius:0 0 36px 36px!important;z-index:5!important;}` });
-  await page.evaluate(({ zoom, panelH }) => {
-    const sr = document.querySelector('gs-widget').shadowRoot;
-    const st = document.createElement('style');
-    st.setAttribute('data-story', '');
-    // zoom: the whole widget enlarged (vector, crisp). max-height: the panel's own
-    // calc(100dvh − 118px) as a browser window of that height gives it.
-    // s1-covered / s1-exit: at the very end the button's glyph hides under the
-    // drawn mark, and the button leaves under it, its own entrance played
-    // backwards (stage effects, not something the widget does).
-    st.textContent = `.shell{zoom:${zoom}!important}.panel{max-height:${panelH}px!important}` +
-      '.launcher.lk-kit.s1-covered svg.chat-icon.lk-kit-glyph{opacity:0;transition:none}' +
-      '.launcher.lk-kit.s1-exit{animation:s1-fab-out .42s cubic-bezier(.5,0,.75,0) forwards;pointer-events:none}' +
-      '@keyframes s1-fab-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(18px) scale(.6)}}';
-    sr.appendChild(st);
-    // Back to the state before the first reveal: the story plays it.
-    const l = sr.querySelector('.launcher');
-    l.classList.remove('revealed', 'pulse', 'lk-kit-enter', 'lk-kit-pinging', 'enter', 'lk-kit-nudge', 'lk-kit-typing');
-    l.classList.add('pending');
-    for (const a of [...document.getAnimations(), ...sr.getAnimations()]) { try { a.finish(); } catch (_) { a.cancel(); } }
-    window.__born = new Map();
-  }, { zoom: ZOOM, panelH: PANEL_H });
-
-  // ─── Geometry for the stage: the lockup's mark (logo fully built) and the launcher's glyph ───
-  const stepAll = (t) => page.evaluate((t) => {
-    const sr = document.querySelector('gs-widget').shadowRoot;
-    for (const a of new Set([...document.getAnimations(), ...sr.getAnimations()])) {
-      if (!window.__born.has(a)) window.__born.set(a, t);
-      a.pause();
-      a.currentTime = Math.max(0, (t - window.__born.get(a)) * 1000);
-    }
-  }, t);
-  // What an event just started (a click's new view, a class's animation) began at the
-  // event's own moment, not at the next frame: note that birth and hold it there.
-  const bornAt = (et) => page.evaluate((et) => {
-    const sr = document.querySelector('gs-widget').shadowRoot;
-    for (const a of new Set([...document.getAnimations(), ...sr.getAnimations()])) {
-      if (window.__born.has(a)) continue;
-      window.__born.set(a, et);
-      a.pause();
-      a.currentTime = 0;
-    }
-  }, et);
-  const geo = await page.evaluate(() => {
-    // seek the stage's own animations to 3.3 s to read the built logo
-    for (const a of document.getAnimations()) { a.pause(); a.currentTime = 3300; }
-    const mark = window.__stage.measure();
-    // and to 0.95 s: the mark alone, 1.9x, centred (where the flight back ends)
-    for (const a of document.getAnimations()) { a.currentTime = 950; }
-    const markAlone = window.__stage.measure();
-    for (const a of document.getAnimations()) { a.currentTime = 0; }
-    const sr = document.querySelector('gs-widget').shadowRoot;
-    const l = sr.querySelector('.launcher');
-    l.classList.remove('pending'); l.classList.add('revealed');
-    const r = l.getBoundingClientRect();
-    l.classList.remove('revealed'); l.classList.add('pending');
-    return { mark, markAlone, launcher: { x: r.left, y: r.top, w: r.width, h: r.height } };
-  });
-  // The glyph's mark inside the 60x60 button: (17.40, 13.62)–(42.61, 46.76) (loader.js LOCAL_KIT_CHAT_GLYPH).
-  const L = geo.launcher, u = L.w / 60;
-  const glyph = { x: L.x + 17.40 * u, y: L.y + 13.62 * u, w: 25.21 * u, h: 33.14 * u };
-  const lc = { x: L.x + L.w / 2, y: L.y + L.h / 2 };
-  console.error('geometry', JSON.stringify({ ...geo, glyph }));
-  // low on the button's right, so the arrow leaves the glyph in view
-  const tipOnLauncher = { x: lc.x + 16, y: lc.y + 20 };
+// ─── The cursor plan (story px) ───
+function plan(geo) {
+  const { tipOnLauncher, glyph } = geo;
   const start = { x: 430, y: 1240 };
-  const plan = {
+  return {
     // on the button the mark turns into the white bubble, then gives way to the real glyph
     fly: { start: T.fly.start, land: T.fly.land, whiten: T.enter + 0.08, end: T.enter + 0.45, from: geo.mark },
     // the way back: from the resting launcher's glyph to the mark alone in the centre
@@ -738,159 +555,146 @@ function chromePath() {
       t: { in: T.team + 0.12, words: VOICE.t.words, syl: VOICE.t.syl, end: VOICE.t.end, out: T.played + 0.45, playedAt: T.play, endedAt: T.played },
     },
   };
-  await page.evaluate((p) => window.__stage.setup(p), plan);
+}
 
-  // ─── The frames ───
-  const dir = fs.mkdtempSync(path.join(OUT, '.frames-'));
-  let ei = 0, vms = 0, mouse = null;
-  const rectOf = (sel) => page.evaluate((sel) => {
-    const sr = document.querySelector('gs-widget').shadowRoot;
-    const all = [...sr.querySelectorAll(sel)].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-    const b = all[all.length - 1];
-    if (!b) return null;
-    const x = b.getBoundingClientRect();
-    return { x: x.left, y: x.top, w: x.width, h: x.height };
-  }, sel);
-  const lastTo = () => plan.cursor.moves[plan.cursor.moves.length - 1].to;
-  // where the hand rests after the mic and the send: up over the thread, never in the bottom 340 px
-  const REST = { x: 70, y: -150 };
-  const run = async (e) => {
-    switch (e.kind) {
-      case 'classes':
-        await page.evaluate(({ add, remove }) => {
-          const l = document.querySelector('gs-widget').shadowRoot.querySelector('.launcher');
-          l.classList.remove(...remove); l.classList.add(...add);
-        }, e.data);
-        break;
-      case 'down': await page.mouse.down(); break;
-      case 'up': await page.mouse.up(); await settle(); break;
-      case 'release': release(e.data); await settle(); break;
-      case 'measure-start': {
-        const r = await rectOf('[data-home-action="chat"]');
-        if (!r) { errors.push('no «شروع گفتگو» button on home'); break; }
-        const to = { x: r.x + r.w * 0.42, y: r.y + r.h * 0.56 };
-        plan.cursor.moves.push({ t0: T.move2[0], t1: T.move2[1], from: tipOnLauncher, c1: { x: tipOnLauncher.x - 60, y: tipOnLauncher.y - 160 }, c2: { x: to.x + 120, y: to.y + 120 }, to });
-        plan.cursor.clicks.push({ down: T.click2, up: T.click2 + HOLD, x: to.x, y: to.y, size: 0.9 });
-        await page.evaluate((p) => window.__stage.setup(p), plan);
-        break;
+/** The last visible element matching sel in the widget, in story px. */
+const rectOf = (page, sel) => page.evaluate((sel) => {
+  const sr = document.querySelector('gs-widget').shadowRoot;
+  const all = [...sr.querySelectorAll(sel)].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+  const b = all[all.length - 1];
+  if (!b) return null;
+  const x = b.getBoundingClientRect();
+  return { x: x.left, y: x.top, w: x.width, h: x.height };
+}, sel);
+// where the hand rests after the mic and the send: up over the thread, never in the bottom 340 px
+const REST = { x: 70, y: -150 };
+
+// ─── This story's events ───
+const handlers = {
+  release: async (e, k) => { release(e.data); await k.settle(); },
+  'measure-start': async (e, k) => {
+    const { plan } = k, tipOnLauncher = k.geo.tipOnLauncher;
+    const r = await rectOf(k.page, '[data-home-action="chat"]');
+    if (!r) { k.errors.push('no «شروع گفتگو» button on home'); return; }
+    const to = { x: r.x + r.w * 0.42, y: r.y + r.h * 0.56 };
+    plan.cursor.moves.push({ t0: T.move2[0], t1: T.move2[1], from: tipOnLauncher, c1: { x: tipOnLauncher.x - 60, y: tipOnLauncher.y - 160 }, c2: { x: to.x + 120, y: to.y + 120 }, to });
+    plan.cursor.clicks.push({ down: T.click2, up: T.click2 + HOLD, x: to.x, y: to.y, size: 0.9 });
+    await k.setup();
+  },
+  'measure-mic': async (e, k) => {
+    const { plan } = k;
+    // the composer's microphone (t1: the round action at the end of the box)
+    const r = await rectOf(k.page, '[data-mic-btn]');
+    if (!r) { k.errors.push('no microphone in the composer'); return; }
+    const from = k.lastTo();
+    const to = { x: r.x + r.w * 0.56, y: r.y + r.h * 0.6 };
+    plan.cursor.moves.push({ t0: T.move3[0], t1: T.move3[1], from, c1: { x: from.x + 40, y: from.y + 160 }, c2: { x: to.x + 140, y: to.y - 90 }, to });
+    plan.cursor.clicks.push({ down: T.click3, up: T.rec, x: to.x, y: to.y, size: 0.8 });
+    // then the hand rests above the bar, over the thread's empty space (clear of
+    // Instagram's bottom band), while the visitor speaks
+    const rest = { x: to.x + REST.x, y: to.y + REST.y };
+    plan.cursor.moves.push({ t0: T.rec + 0.12, t1: T.rec + 0.8, from: to, c1: { x: to.x + 14, y: to.y - 40 }, c2: { x: rest.x - 16, y: rest.y + 34 }, to: rest, ease: 'out' });
+    await k.setup();
+  },
+  'measure-send': async (e, k) => {
+    const { plan } = k;
+    // the recording bar's send (feature recSend: stop and send in one tap)
+    const r = await rectOf(k.page, '[data-rec-send]');
+    if (!r) { k.errors.push('no send on the recording bar'); return; }
+    const from = k.lastTo();
+    const to = { x: r.x + r.w * 0.55, y: r.y + r.h * 0.58 };
+    plan.cursor.moves.push({ t0: T.rec + 3.32, t1: T.sendDown - 0.14, from, c1: { x: from.x + 20, y: from.y + 30 }, c2: { x: to.x + 50, y: to.y - 80 }, to });
+    plan.cursor.clicks.push({ down: T.sendDown, up: T.send, x: to.x, y: to.y, size: 0.8 });
+    const rest = { x: to.x + REST.x, y: to.y + REST.y };
+    plan.cursor.moves.push({ t0: T.send + 0.1, t1: T.send + 0.75, from: to, c1: { x: to.x + 14, y: to.y - 40 }, c2: { x: rest.x - 16, y: rest.y + 34 }, to: rest, ease: 'out' });
+    await k.setup();
+  },
+  'measure-play': async (e, k) => {
+    const { plan } = k;
+    // the team's voice note: its player's real play button
+    const r = await rectOf(k.page, '.msg-row.operator [data-audio-toggle]');
+    if (!r) { k.errors.push('no play button on the team voice note'); return; }
+    const from = k.lastTo();
+    const to = { x: r.x + r.w * 0.6, y: r.y + r.h * 0.62 };
+    plan.cursor.moves.push({ t0: T.team + 0.36, t1: T.playDown - 0.13, from, c1: { x: from.x + 30, y: from.y - 200 }, c2: { x: to.x - 40, y: to.y + 150 }, to });
+    plan.cursor.clicks.push({ down: T.playDown, up: T.play, x: to.x, y: to.y, size: 0.8 });
+    // then off the bubble, so the playing note is seen whole
+    const rest = { x: to.x + 70, y: to.y + 120 };
+    plan.cursor.moves.push({ t0: T.play + 0.12, t1: T.play + 0.85, from: to, c1: { x: to.x + 18, y: to.y + 40 }, c2: { x: rest.x - 10, y: rest.y - 24 }, to: rest, ease: 'out' });
+    await k.setup();
+  },
+  'measure-close': async (e, k) => {
+    const { plan } = k;
+    // the X in the conversation's header (the panel's own close button)
+    const r = await rectOf(k.page, '.panel.visible [data-panel-close]');
+    if (!r) { k.errors.push('no close button in the open panel'); return; }
+    const from = k.lastTo();
+    const to = { x: r.x + r.w * 0.5, y: r.y + r.h * 0.55 };
+    // round the two voice notes, not across them (no hover on their play buttons):
+    // up beside the team's note, left through the gap between the two, up past the
+    // visitor's note on its left, to the X
+    const vb = await k.page.evaluate(() => [...document.querySelector('gs-widget').shadowRoot.querySelectorAll('.msg.att-voice')].map((b) => { const x = b.getBoundingClientRect(); return { x: x.left, y: x.top, w: x.width, h: x.height }; }));
+    if (vb.length < 2) { k.errors.push('expected two voice notes before the close'); return; }
+    const vis = vb[0], team = vb[vb.length - 1], gapY = (vis.y + vis.h + team.y) / 2;
+    const via = [
+      { x: team.x + team.w + 48, y: gapY + 20 },
+      { x: team.x + team.w * 0.6, y: gapY + 8 },
+      { x: vis.x - 70, y: vis.y + vis.h * 0.35 },
+    ];
+    plan.cursor.moves.push({ t0: T.move4[0], t1: T.move4[1], from, via, to });
+    plan.cursor.clicks.push({ down: T.click4, up: T.click4 + HOLD, x: to.x, y: to.y, size: 0.8 });
+    plan.cursor.moves.push({ t0: T.move5[0], t1: T.move5[1], from: to, c1: { x: to.x + 15, y: to.y + 30 }, c2: { x: to.x + 40, y: to.y + 80 }, to: { x: to.x + 50, y: to.y + 95 }, ease: 'out' });
+    await k.setup();
+  },
+  seen: async (e, k) => {
+    // The team has heard it: the visitor's ticks turn to seen.
+    const ids = server.messages.filter((m) => m.role === 'visitor').map((m) => m.id);
+    await k.page.evaluate((ids) => window.__gsSeen({ conversation_id: 'c-story', message_ids: ids, seen_at: new Date().toISOString() }), ids);
+    await k.settle();
+  },
+  'team-voice': async (e, k) => {
+    // The team's answer: a voice note (a message row with an audio attachment, as the
+    // operator's recorder makes it), over realtime (server/services/realtime/publish.ts
+    // carries `attachment` on the row).
+    const at = await k.nowIso();
+    const row = { id: 'a1-0000-4000-8000-000000000000', role: 'agent', sender_type: 'agent', sender_name: OPERATOR.name, sender_avatar: null, text: '', time: at, conversation_id: 'c-story', attachment: publicMeta(server.attachments[ATT_TEAM]) };
+    server.messages.push(row);
+    await k.page.evaluate((r) => window.__gsMessage([r]), row);
+    await k.settle();
+  },
+};
+
+const probe = [];
+let frameNo = 0;
+const r2 = kit.r2;
+kit.main({
+  name: NAME, dir: __dirname, origin: ORIGIN, ws: WS, clockStart: CLOCK_START,
+  zoom: ZOOM, host: HOST, panelH: PANEL_H, T, events: buildEvents(), server,
+  fakeDriver: FAKE_DRIVER, early, api, plan, handlers,
+  chromeArgs: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+  contextOptions: { permissions: ['microphone'] },
+  apiLogName: (p) => p.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ':id'),
+  initScripts: [mediaStandIns],
+  markAt: 3300,
+  // each event at its own moment on the clock; what it started (a click's new view, a
+  // class's animation) began at the event's own moment, not at the next frame: note
+  // that birth and hold it there
+  eventClock: true,
+  afterEvent: async (e, et, k) => {
+    if (/^measure-|^park$/.test(e.kind)) return;
+    await k.page.evaluate((et) => {
+      const sr = document.querySelector('gs-widget').shadowRoot;
+      for (const a of new Set([...document.getAnimations(), ...sr.getAnimations()])) {
+        if (window.__born.has(a)) continue;
+        window.__born.set(a, et);
+        a.pause();
+        a.currentTime = 0;
       }
-      case 'measure-mic': {
-        // the composer's microphone (t1: the round action at the end of the box)
-        const r = await rectOf('[data-mic-btn]');
-        if (!r) { errors.push('no microphone in the composer'); break; }
-        const from = lastTo();
-        const to = { x: r.x + r.w * 0.56, y: r.y + r.h * 0.6 };
-        plan.cursor.moves.push({ t0: T.move3[0], t1: T.move3[1], from, c1: { x: from.x + 40, y: from.y + 160 }, c2: { x: to.x + 140, y: to.y - 90 }, to });
-        plan.cursor.clicks.push({ down: T.click3, up: T.rec, x: to.x, y: to.y, size: 0.8 });
-        // then the hand rests above the bar, over the thread's empty space (clear of
-        // Instagram's bottom band), while the visitor speaks
-        const rest = { x: to.x + REST.x, y: to.y + REST.y };
-        plan.cursor.moves.push({ t0: T.rec + 0.12, t1: T.rec + 0.8, from: to, c1: { x: to.x + 14, y: to.y - 40 }, c2: { x: rest.x - 16, y: rest.y + 34 }, to: rest, ease: 'out' });
-        await page.evaluate((p) => window.__stage.setup(p), plan);
-        break;
-      }
-      case 'measure-send': {
-        // the recording bar's send (feature recSend: stop and send in one tap)
-        const r = await rectOf('[data-rec-send]');
-        if (!r) { errors.push('no send on the recording bar'); break; }
-        const from = lastTo();
-        const to = { x: r.x + r.w * 0.55, y: r.y + r.h * 0.58 };
-        plan.cursor.moves.push({ t0: T.rec + 3.32, t1: T.sendDown - 0.14, from, c1: { x: from.x + 20, y: from.y + 30 }, c2: { x: to.x + 50, y: to.y - 80 }, to });
-        plan.cursor.clicks.push({ down: T.sendDown, up: T.send, x: to.x, y: to.y, size: 0.8 });
-        const rest = { x: to.x + REST.x, y: to.y + REST.y };
-        plan.cursor.moves.push({ t0: T.send + 0.1, t1: T.send + 0.75, from: to, c1: { x: to.x + 14, y: to.y - 40 }, c2: { x: rest.x - 16, y: rest.y + 34 }, to: rest, ease: 'out' });
-        await page.evaluate((p) => window.__stage.setup(p), plan);
-        break;
-      }
-      case 'measure-play': {
-        // the team's voice note: its player's real play button
-        const r = await rectOf('.msg-row.operator [data-audio-toggle]');
-        if (!r) { errors.push('no play button on the team voice note'); break; }
-        const from = lastTo();
-        const to = { x: r.x + r.w * 0.6, y: r.y + r.h * 0.62 };
-        plan.cursor.moves.push({ t0: T.team + 0.36, t1: T.playDown - 0.13, from, c1: { x: from.x + 30, y: from.y - 200 }, c2: { x: to.x - 40, y: to.y + 150 }, to });
-        plan.cursor.clicks.push({ down: T.playDown, up: T.play, x: to.x, y: to.y, size: 0.8 });
-        // then off the bubble, so the playing note is seen whole
-        const rest = { x: to.x + 70, y: to.y + 120 };
-        plan.cursor.moves.push({ t0: T.play + 0.12, t1: T.play + 0.85, from: to, c1: { x: to.x + 18, y: to.y + 40 }, c2: { x: rest.x - 10, y: rest.y - 24 }, to: rest, ease: 'out' });
-        await page.evaluate((p) => window.__stage.setup(p), plan);
-        break;
-      }
-      case 'measure-close': {
-        // the X in the conversation's header (the panel's own close button)
-        const r = await rectOf('.panel.visible [data-panel-close]');
-        if (!r) { errors.push('no close button in the open panel'); break; }
-        const from = lastTo();
-        const to = { x: r.x + r.w * 0.5, y: r.y + r.h * 0.55 };
-        // round the two voice notes, not across them (no hover on their play buttons):
-        // up beside the team's note, left through the gap between the two, up past the
-        // visitor's note on its left, to the X
-        const vb = await page.evaluate(() => [...document.querySelector('gs-widget').shadowRoot.querySelectorAll('.msg.att-voice')].map((b) => { const x = b.getBoundingClientRect(); return { x: x.left, y: x.top, w: x.width, h: x.height }; }));
-        if (vb.length < 2) { errors.push('expected two voice notes before the close'); break; }
-        const vis = vb[0], team = vb[vb.length - 1], gapY = (vis.y + vis.h + team.y) / 2;
-        const via = [
-          { x: team.x + team.w + 48, y: gapY + 20 },
-          { x: team.x + team.w * 0.6, y: gapY + 8 },
-          { x: vis.x - 70, y: vis.y + vis.h * 0.35 },
-        ];
-        plan.cursor.moves.push({ t0: T.move4[0], t1: T.move4[1], from, via, to });
-        plan.cursor.clicks.push({ down: T.click4, up: T.click4 + HOLD, x: to.x, y: to.y, size: 0.8 });
-        plan.cursor.moves.push({ t0: T.move5[0], t1: T.move5[1], from: to, c1: { x: to.x + 15, y: to.y + 30 }, c2: { x: to.x + 40, y: to.y + 80 }, to: { x: to.x + 50, y: to.y + 95 }, ease: 'out' });
-        await page.evaluate((p) => window.__stage.setup(p), plan);
-        break;
-      }
-      case 'launcher-class':
-        await page.evaluate((c) => document.querySelector('gs-widget').shadowRoot.querySelector('.launcher').classList.add(c), e.data);
-        break;
-      case 'story-class':
-        await page.evaluate((c) => document.querySelector('.story').classList.add(c), e.data);
-        break;
-      case 'park': await page.mouse.move(20, 1900); mouse = null; break;
-      case 'seen': {
-        // The team has heard it: the visitor's ticks turn to seen.
-        const ids = server.messages.filter((m) => m.role === 'visitor').map((m) => m.id);
-        await page.evaluate((ids) => window.__gsSeen({ conversation_id: 'c-story', message_ids: ids, seen_at: new Date().toISOString() }), ids);
-        await settle();
-        break;
-      }
-      case 'team-voice': {
-        // The team's answer: a voice note (a message row with an audio attachment, as the
-        // operator's recorder makes it), over realtime (server/services/realtime/publish.ts
-        // carries `attachment` on the row).
-        const at = await nowIso();
-        const row = { id: 'a1-0000-4000-8000-000000000000', role: 'agent', sender_type: 'agent', sender_name: OPERATOR.name, sender_avatar: null, text: '', time: at, conversation_id: 'c-story', attachment: publicMeta(server.attachments[ATT_TEAM]) };
-        server.messages.push(row);
-        await page.evaluate((r) => window.__gsMessage([r]), row);
-        await settle();
-        break;
-      }
-    }
-  };
-  const probe = [];
-  for (let i = 0; i < total; i++) {
-    const t = i / FPS;
-    const target = Math.round(t * 1000);
-    // each event at its own moment on the clock, then on to the frame
-    while (ei < events.length && events[ei].t <= t + 1e-6) {
-      const e = events[ei++];
-      const et = Math.min(target, Math.round(e.t * 1000));
-      if (et > vms) { await page.clock.runFor(et - vms); vms = et; }
-      await run(e);
-      if (!/^measure-|^park$/.test(e.kind)) await bornAt(et / 1000);
-    }
-    if (target > vms) { await page.clock.runFor(target - vms); vms = target; }
-    const st = await page.evaluate((t) => window.__stage.frame(t), t);
-    if (st && st.cursor) {
-      const c = st.cursor;
-      if (!mouse || Math.abs(mouse.x - c.x) > 0.01 || Math.abs(mouse.y - c.y) > 0.01) {
-        await page.mouse.move(c.x, c.y);
-        mouse = c;
-      }
-    }
-    await settle();
-    await stepAll(t);
-    // the flying mark follows the launcher's box as its entrance plays; the band follows the real voice note
-    const pr = await page.evaluate((t) => {
+    }, et / 1000);
+  },
+  // the flying mark follows the launcher's box as its entrance plays; the band follows the real voice note
+  flight: async (t, k) => {
+    const pr = await k.page.evaluate((t) => {
       const sr = document.querySelector('gs-widget').shadowRoot;
       const r = sr.querySelector('.launcher').getBoundingClientRect();
       window.__stage.flight(t, { x: r.left, y: r.top, w: r.width, h: r.height });
@@ -900,32 +704,14 @@ function chromePath() {
       const bar = sr.querySelector('[data-input-bar]');
       return { aud, rec: !!(bar && bar.classList.contains('is-recording')), timer: (sr.querySelector('[data-rec-timer]') || {}).textContent || '' };
     }, t);
-    if (has('probe') && i % 6 === 0) probe.push({ t: Math.round(t * 100) / 100, ...pr });
-    const want = !ONLY || ONLY.some((x) => Math.abs(x - t) < 0.5 / FPS);
-    if (want) {
-      const f = ONLY ? path.join(OUT, `still-${t.toFixed(2)}.png`) : path.join(dir, `f${String(i).padStart(5, '0')}.png`);
-      await page.screenshot({ path: f, caret: 'hide' });
-    }
-    if (ONLY && t > Math.max(...ONLY)) break;
-    if (opt('until') && t > Number(opt('until'))) break;
-  }
-
-  if (!ONLY && !opt('until')) {
-    const mp4 = path.join(OUT, `${NAME}.mp4`);
-    // the poster is the team's voice note playing, not the closing logo
-    const pi = Math.min(total - 1, Math.round(T.poster * FPS));
-    fs.copyFileSync(path.join(dir, `f${String(pi).padStart(5, '0')}.png`), path.join(OUT, `${NAME}.png`));
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(FPS), '-i', path.join(dir, 'f%05d.png'),
-      '-map_metadata', '-1', '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.2', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'slow',
-      '-movflags', '+faststart', mp4]);
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', mp4, '-vf',
-      `select='not(mod(n\\,${Math.round(FPS / 2)}))',scale=270:480,tile=4x${Math.ceil(Math.ceil(total / Math.round(FPS / 2)) / 4)}:color=white`,
-      '-frames:v', '1', path.join(OUT, `${NAME}-contact.png`)]);
-  }
-  if (!has('keep-frames')) fs.rmSync(dir, { recursive: true, force: true });
-  await browser.close();
-  const r2 = (x) => Math.round(x * 100) / 100;
-  if (probe.length) console.error('probe', JSON.stringify(probe));
-  console.error('timeline', JSON.stringify({ rec: r2(T.rec), send: r2(T.send), team: r2(T.team), play: r2(T.play), played: r2(T.played), poster: r2(T.poster), clickX: r2(T.click4), handOver: r2(T.back.start), landCentre: r2(T.back.arrive), logoSettled: r2(T.back.arrive + END.rebuild), end: r2(T.end) }));
-  console.log(JSON.stringify({ name: NAME, duration: DURATION, frames: total, fulfilled: log.fulfilled, aborted: log.aborted, apiCalls: [...new Set(log.api)], errors }, null, 1));
-})().catch((e) => { console.error(e); process.exit(1); });
+    if (has('probe') && frameNo % 6 === 0) probe.push({ t: Math.round(t * 100) / 100, ...pr });
+    frameNo++;
+  },
+  // the poster (T.poster) is the team's voice note playing, not the closing logo
+  contact: 'white-tiles',
+  timeline: () => ({ rec: r2(T.rec), send: r2(T.send), team: r2(T.team), play: r2(T.play), played: r2(T.played), poster: r2(T.poster), clickX: r2(T.click4), handOver: r2(T.back.start), landCentre: r2(T.back.arrive), logoSettled: r2(T.back.arrive + END.rebuild), end: r2(T.end) }),
+  report: () => {
+    if (probe.length) console.error('probe', JSON.stringify(probe));
+    return {};
+  },
+});

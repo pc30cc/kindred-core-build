@@ -291,20 +291,26 @@ export class GoftinoAdapter implements BridgeAdapter {
     // and setUser() throw ("openbigwin is not a function") for a few seconds.
     // Retry each on its own; if open() never works, the launcher click in the
     // DOM adapter below opens the widget instead.
-    const calls = await this.page.evaluate(async identity => {
-      const sdk = (globalThis as unknown as { Goftino: { setUser(value: unknown): void; open(): void } }).Goftino;
-      const attempt = async (call: () => void, tries: number) => {
-        for (let i = 0; i < tries; i++) {
-          try { call(); return true; } catch { await new Promise(resolve => setTimeout(resolve, 500)); }
-        }
-        return false;
-      };
-      const user = await attempt(() => sdk.setUser({ ...identity, forceUpdate: true }), 20);
-      const open = await attempt(() => sdk.open(), 16);
-      return { user, open };
-    }, identity);
+    // The loop runs here, not in the page: the worker runs through tsx, which
+    // wraps a named function in a `__name` helper the page does not have.
+    let user = false;
+    for (let i = 0; i < 20 && !user; i++) {
+      user = await this.page.evaluate(identity => {
+        try { (globalThis as unknown as { Goftino: { setUser(value: unknown): void } }).Goftino.setUser({ ...identity, forceUpdate: true }); return true; }
+        catch { return false; }
+      }, identity);
+      if (!user) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    for (let i = 0; i < 16; i++) {
+      const opened = await this.page.evaluate(() => {
+        try { (globalThis as unknown as { Goftino: { open(): void } }).Goftino.open(); return true; }
+        catch { return false; }
+      });
+      if (opened) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
     // The identity is what the site's team sees; never send anonymously.
-    if (!calls.user) throw new Error('identity_required');
+    if (!user) throw new Error('identity_required');
     await new DomAdapter(this.page, this.selectors).prepare(identity);
   }
   async send(body: string) {

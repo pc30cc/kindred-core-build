@@ -6,7 +6,7 @@ import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { Send, Settings, Globe, Loader2, MessageCircleReply, Clock, Bot } from 'lucide-react';
+import { Send, Settings, Globe, Loader2, MessageCircleReply, Clock, Bot, MousePointerClick } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useBridgeSettings, useBridgeInbox } from '@/features/widget-bridge/hooks';
 import { bridgeInboxFilters, type BridgeInboxFilter } from '../../../shared/widgetBridge';
@@ -103,6 +103,7 @@ export default function WidgetBridgeInboxPage() {
                     ? <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"><Clock className="h-3 w-3" />{t('widgetBridge.inbox.unanswered')}</span>
                     : null}
                 {value.uncertain > 0 && !value.sent && <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning">{t('widgetBridge.inbox.uncertain')}</span>}
+                {value.clicks > 0 && <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300"><MousePointerClick className="h-3 w-3" />{t('widgetBridge.inbox.clicked')} · <span data-latin-digits>{value.clicks}</span></span>}
                 {value.ai_replied_at && <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary"><Bot className="h-3 w-3" />{t('widgetBridge.inbox.filters.ai')}</span>}
               </div>
               <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
@@ -118,6 +119,8 @@ export default function WidgetBridgeInboxPage() {
             <p className="text-xs text-muted-foreground">
               {contact.first_sent_at && <>{t('widgetBridge.inbox.sentAt')}: {when(contact.first_sent_at)}</>}
               {contact.replies > 0 ? <> · {t('widgetBridge.inbox.replyAt')}: {when(contact.last_reply_at)} · <span data-latin-digits>{contact.replies}</span> {t('widgetBridge.inbox.replies')}</> : <> · {t('widgetBridge.inbox.unanswered')}</>}
+
+              {contact.clicks > 0 && <> · {t('widgetBridge.inbox.clickedAt')}: {when(contact.first_click_at)} · <span data-latin-digits>{contact.clicks}</span></>}
             </p>
             <Button variant="ghost" disabled={classify.isPending} onClick={()=>classify.mutate({id:contact.id,aiReplied:!contact.ai_replied_at})}>{t(contact.ai_replied_at ? 'widgetBridge.ai.clear' : 'widgetBridge.ai.mark')}</Button>
             {classify.error && <BridgeErrorNotice error={classify.error} />}

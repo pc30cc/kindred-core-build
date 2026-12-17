@@ -17,7 +17,9 @@ vi.mock('../../../server/lib/workspaceAuth.js', () => ({
     if (!gate.admin) { res.status(403).json({ error: 'Not authorized' }); return null; }
     return gate.owner;
   },
+  serverConfigOf: () => ({}),
 }));
+vi.mock('../../../server/services/platformOrigins.js', () => ({ mutationOrigins: () => ['https://app.example.com'] }));
 vi.mock('../../../server/db/index.js', () => ({ directPool: () => ({
   query: async (_sql: string, values: unknown[]) => ({ rows: values[0] === gate.workspace && values[1] === gate.owner ? [{ id: gate.workspace }] : [], rowCount: 0 }),
 }) }));
@@ -30,13 +32,14 @@ vi.mock('../../../shared/net/hostGuard.js', async importOriginal => {
   return { ...original, checkOutboundUrl: async () => ({ ok: true }) };
 });
 import { adminWidgetBridgeRouter } from '../../../server/routes/adminWidgetBridge.js';
+import { widgetBridgeLinkRouter } from '../../../server/routes/widgetBridgeLinks.js';
 
 const owner = '00000000-0000-4000-8000-000000000001';
 const workspace = '00000000-0000-4000-8000-000000000002';
 const worker = '00000000-0000-4000-8000-000000000003';
 const identity = { name: 'Super Admin', email: 'admin@example.com', phone: '+905551234567' };
 let db: PGlite;
-const app = express(); app.use(express.json()); app.use('/bridge', adminWidgetBridgeRouter);
+const app = express(); app.use(express.json()); app.use('/bridge', adminWidgetBridgeRouter); app.use('/r', widgetBridgeLinkRouter);
 const api = (path: string) => `/bridge${path}${path.includes('?') ? '&' : '?'}workspaceId=${gate.workspace}`;
 const adapter = (): BridgeAdapter => ({ prepare: vi.fn(async () => {}), send: vi.fn(async () => true), receive: vi.fn(async () => []) });
 const store = () => new BridgeStore(gate.pool, process.env.WIDGET_BRIDGE_APP_ID || 'webyar', worker);
@@ -69,7 +72,7 @@ beforeEach(async () => {
 describe('standalone bridge database and API', () => {
   it('creates only isolated bridge tables, no main-app records', async () => {
     const { rows } = await db.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
-    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_live','widget_bridge_messages','widget_bridge_settings']);
+    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_links','widget_bridge_live','widget_bridge_messages','widget_bridge_settings']);
   });
   it('rejects ordinary users before touching the bridge database', async () => {
     gate.admin = false;
@@ -568,7 +571,7 @@ describe('the inbox list', () => {
     await db.query(`UPDATE widget_bridge_messages SET delivery='failed',error='widget_offline' WHERE contact_id=$1`, [await id(urls[3])]);
     await db.query(`UPDATE widget_bridge_messages SET delivery='uncertain',delivered_at='2026-12-17T17:30:00Z' WHERE contact_id=$1`, [await id(urls[4])]);
     const all = (await request(app).get(api('/inbox')).expect(200)).body;
-    expect(all.counts).toEqual({ all: 3, replied: 1, unanswered: 2, ai: 0 });
+    expect(all.counts).toEqual({ all: 3, replied: 1, unanswered: 2, clicked: 0, ai: 0 });
     expect(all.sites.map((site: { url: string }) => site.url)).toEqual(['https://replied.ir/', 'https://sent.ir/', 'https://unknown.ir/']);
     expect(all.sites[0]).toMatchObject({ replies: 1, sent: 1, last_direction: 'inbound', last_body: 'ممنون، بررسی می‌کنیم' });
     expect(new Date(all.sites[1].first_sent_at).toISOString()).toBe('2026-12-17T17:40:00.000Z');
@@ -635,5 +638,56 @@ describe('live view of the worker browser', () => {
     const live = new LiveView(store(), contact, page() as never, 60000);
     live.mark('sending'); await live.capture(true);
     expect((await request(app).get(api('/live')).expect(200)).body.frame.image).toBeNull();
+  });
+});
+
+describe('tracked campaign links', () => {
+  const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36';
+  const body = 'سلام، وب‌یار را ببینید: https://webyar.ai.';
+  it('gives each site its own link, counts a person’s click and shows it in the campaign, inbox and lists', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    const id = randomUUID();
+    await request(app).post(api('/batches')).set('Origin', 'https://app.example.com')
+      .send({ clientBatchId: id, body, urls: ['https://one.ir/', 'https://two.ir/'] }).expect(202);
+    const messages = (await db.query<{ body: string }>('SELECT body FROM widget_bridge_messages ORDER BY body')).rows.map(row => row.body);
+    const tokens = messages.map(text => text.match(/^سلام، وب‌یار را ببینید: https:\/\/app\.example\.com\/r\/([A-Za-z0-9]{12})\.$/)?.[1]);
+    expect(tokens.every(Boolean)).toBe(true);
+    expect(new Set(tokens).size).toBe(2);
+    const links = (await db.query<{ token: string; target: string; batch_position: number }>('SELECT token, target, batch_position FROM widget_bridge_links ORDER BY batch_position')).rows;
+    expect(links.map(link => [link.batch_position, link.target])).toEqual([[1, 'https://webyar.ai'], [2, 'https://webyar.ai']]);
+    const first = links[0].token;
+    // A preview and a HEAD are not clicks, but still redirect.
+    await request(app).get(`/r/${first}`).set('User-Agent', 'TelegramBot (like TwitterBot)').expect(302);
+    await request(app).head(`/r/${first}`).set('User-Agent', browser).expect(302);
+    let batch = (await request(app).get(api(`/batches/${id}`)).expect(200)).body;
+    expect(batch.items.map((item: { clicks: number }) => item.clicks)).toEqual([0, 0]);
+    const click = await request(app).get(`/r/${first}`).set('User-Agent', browser).expect(302);
+    expect(click.headers.location).toBe('https://webyar.ai');
+    expect(click.headers['cache-control']).toBe('no-store');
+    await request(app).get(`/r/${first}`).set('User-Agent', browser).expect(302);
+    expect((await db.query<{ clicks: number; bot_hits: number }>('SELECT clicks, bot_hits FROM widget_bridge_links WHERE token=$1', [first])).rows[0]).toEqual({ clicks: 2, bot_hits: 2 });
+    batch = (await request(app).get(api(`/batches/${id}`)).expect(200)).body;
+    expect(batch.items.map((item: { clicks: number }) => item.clicks)).toEqual([2, 0]);
+    expect((await request(app).get(api('/batches')).expect(200)).body.batches[0].clicked).toBe(1);
+    await db.query("UPDATE widget_bridge_messages SET delivery='sent',delivered_at=now()");
+    const inbox = (await request(app).get(api('/inbox')).expect(200)).body;
+    expect(inbox.counts.clicked).toBe(1);
+    const one = inbox.sites.find((site: { url: string }) => site.url === 'https://one.ir/');
+    expect(one.clicks).toBe(2);
+    expect(one.first_click_at).toBeTruthy();
+    expect((await request(app).get(api('/inbox?filter=clicked')).expect(200)).body.sites.map((site: { url: string }) => site.url)).toEqual(['https://one.ir/']);
+  });
+  it('sends the message as written without a trusted panel origin, and refuses unknown tokens', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    await request(app).post(api('/batches')).set('Origin', 'https://evil.example.net')
+      .send({ clientBatchId: randomUUID(), body, urls: ['https://three.ir/'] }).expect(202);
+    expect((await db.query<{ body: string }>('SELECT body FROM widget_bridge_messages')).rows[0].body).toBe(body);
+    expect((await db.query('SELECT 1 FROM widget_bridge_links')).rows).toHaveLength(0);
+    await request(app).get('/r/AAAAAAAAAAAA').set('User-Agent', browser).expect(404);
+    await request(app).get('/r/short').set('User-Agent', browser).expect(404);
+    // Another app's link is not followed.
+    await db.query(`INSERT INTO widget_bridge_links(token,app_id,owner_id,workspace_id,batch_id,batch_position,target)
+      SELECT 'BBBBBBBBBBBB','respok',owner_id,workspace_id,id,1,'https://respok.app' FROM widget_bridge_batches LIMIT 1`);
+    await request(app).get('/r/BBBBBBBBBBBB').set('User-Agent', browser).expect(404);
   });
 });

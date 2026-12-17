@@ -53,6 +53,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
     <div className="space-y-2"><Label htmlFor="bridge-batch-body">{t('widgetBridge.batch.message')}</Label>
       <textarea id="bridge-batch-body" rows={4} maxLength={2000} className="w-full rounded-md border bg-background p-3 text-sm"
         value={body} disabled={start.isPending} onChange={event => { setBody(event.target.value); requestId.current = null; }} />
+      <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.links')}</p>
     </div>
     <Button disabled={!enabled || active || start.isPending || !urls.length || urls.length>500 || !body.trim()}
       onClick={() => start.mutate()}>{t('widgetBridge.batch.start')}</Button>
@@ -68,13 +69,14 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
         </div>
         <p className="text-xs text-muted-foreground">{t('widgetBridge.pacing.roundSize')}: {batch.round_size} · {t('widgetBridge.pacing.interval')}: {batch.interval_seconds}</p>
         {batch.status==='paused' && <p className="my-2 text-sm">{t('widgetBridge.pacing.review')}</p>}
-        <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.count')}: {batch.total} · {t('widgetBridge.delivery.sent')}: {batch.sent} · {t('widgetBridge.delivery.queued')}: {batch.pending} · {t('widgetBridge.delivery.failed')}: {batch.failed} · {t('widgetBridge.delivery.uncertain')}: {batch.uncertain} · {t('widgetBridge.batch.skipped')}: {batch.skipped}</p>
+        <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.count')}: {batch.total} · {t('widgetBridge.delivery.sent')}: {batch.sent} · {t('widgetBridge.delivery.queued')}: {batch.pending} · {t('widgetBridge.delivery.failed')}: {batch.failed} · {t('widgetBridge.delivery.uncertain')}: {batch.uncertain} · {t('widgetBridge.batch.skipped')}: {batch.skipped} · {t('widgetBridge.batch.clicked')}: {batch.clicked ?? 0}</p>
       </div>)}
     </div>
     {selected && <div className="max-h-80 overflow-auto rounded-lg border">
       {items.data?.items.map(item => <div key={item.position} className="flex flex-wrap justify-between gap-2 border-b p-3 text-xs">
         <span dir="ltr" data-latin-digits>{item.position}. {item.url}</span>
         <span>{t((item.delivery==='skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}</span>
+        {(item.clicks ?? 0)>0 && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{t('widgetBridge.inbox.clicked')} · <span dir="ltr" data-latin-digits>{item.clicks}</span></span>}
         {item.error && <span>{t('widgetBridge.batch.review')}</span>}
       </div>)}
     </div>}

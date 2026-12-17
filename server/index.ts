@@ -72,6 +72,7 @@ import { emailEventsRouter } from './routes/emailEvents.js';
 
 import { phoneVerificationRouter } from './routes/phoneVerification.js';
 import { adminRouter } from './routes/admin.js';
+import { widgetBridgeLinkRouter } from './routes/widgetBridgeLinks.js';
 import { adminBootstrapRouter } from './routes/adminBootstrap.js';
 import { realtimeRouter } from './routes/realtime.js';
 import { mapGeoRouter } from './routes/mapGeo.js';
@@ -436,6 +437,8 @@ app.use('/api/manifest.webmanifest', manifestRouter);
 // Platform branding, region and realtime tuning for every page — public,
 // read-only; the dashboard's only source for them (no browser Supabase client).
 app.use('/api/platform/public', platformPublicRouter);
+// Widget bridge campaign links (public; the panel's /r/<token> is proxied here).
+app.use('/api/r', widgetBridgeLinkRouter);
 
 // Prometheus/OpenTelemetry readiness stub — off by default (404) unless
 // OBSERVABILITY_PROMETHEUS_ENABLED=1, and token-gated even when enabled.

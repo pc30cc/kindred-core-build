@@ -130,7 +130,8 @@ describe('admin widget bridge routes', () => {
       pool.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ id: WORKSPACE }] });
       await request(app).post(api('/batches')).send({ clientBatchId: WORKSPACE, body: 'hi', urls: ['https://example.com'], provider }).expect(202);
       const insert = pool.query.mock.calls[1][1];
-      expect(insert[insert.length - 1]).toBe(LEGACY_PLATFORM_PROVIDER);
+      // $9 is the provider; $10 and $11 are the per-site bodies and tracked links.
+      expect(insert[8]).toBe(LEGACY_PLATFORM_PROVIDER);
       hashes.push(insert[6]);
     }
     expect(hashes[0]).toBe(hashes[1]);

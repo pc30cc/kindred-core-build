@@ -99,12 +99,12 @@ describe('the content vocabulary', () => {
   });
 
   it('a details table is data: th scope=row, no presentation role on it, labels whole, long values breakable', () => {
-    const html = styleContent('<table class="details"><tr><th>Email</th><td>mohammadreza.hosseinzadeh1990@gmail.com</td></tr><tr><th>Card</th><td dir="ltr">•••• 4242</td></tr></table>', en);
+    const html = styleContent('<table class="details"><tr><th>Email</th><td>firstname.longlastname1990@example.com</td></tr><tr><th>Card</th><td dir="ltr">•••• 4242</td></tr></table>', en);
     expect(html).toMatch(/<table class="details x-details" width="100%"/);
     expect(html).not.toMatch(/<table class="details x-details"[^>]*role="presentation"/);
     expect(html.match(/scope="row"/g)).toHaveLength(2);
     expect(html).toMatch(/<th[^>]*style="[^"]*word-break:normal;overflow-wrap:normal;/);
-    expect(html).toMatch(/gmail\.com<\/td>/);
+    expect(html).toMatch(/example\.com<\/td>/);
     expect(html).toMatch(/<td class="x-ink x-line"[^>]*overflow-wrap:anywhere;word-break:break-word;/);
     // A short left-to-right value (a phone, a card) never breaks or reorders.
     expect(html).toMatch(/<td dir="ltr" class="x-ink"[^>]*unicode-bidi:isolate;white-space:nowrap;/);

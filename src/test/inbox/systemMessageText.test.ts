@@ -109,7 +109,7 @@ describe('the sentences say the right thing', () => {
 
   it('calls the person on the other end «بازدیدکننده» in Persian, never «کاربر» or «ویزیتور»', () => {
     const text = systemMessageText(
-      { kind: 'call_invitation', channel: 'video', operator_name: 'مجتبی داودی', status: 'pending' },
+      { kind: 'call_invitation', channel: 'video', operator_name: 'سارا محمدی', status: 'pending' },
       T.fa,
     )!;
     expect(text).toContain('بازدیدکننده');

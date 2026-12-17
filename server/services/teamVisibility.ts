@@ -1,6 +1,7 @@
 /**
- * Members of one workspace who never see each other (owner, 2026-11-04:
- * "mahmod sees only Maryam and Mojtaba, not Golpari; the same for Golpari").
+ * Members of one workspace who never see each other (owner, 2026-11-04: one
+ * new member must not see one colleague, and that colleague must not see them
+ * either).
  *
  * A pair in `workspace_member_hidden_pairs` (migration 295) hides the two
  * members from each other, both ways, on every surface a member is shown to

@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="fa" data-duration="8" data-poster="7.6">
+<head>
+<meta charset="utf-8">
+<title>ایجنت هوش مصنوعی</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<style>
+  /* s4-ai-agent, white (owner, 2026-12-16): 03:12 at night, the team is asleep, the AI agent
+     answers. The night is told by the moon, the stars and the clock, never by a dark sky. The
+     widget mirrors WebYar's real t1 widget (public/widget/presentation-t1.css) at story scale. */
+  @property --spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+  @keyframes spin { to { --spin: 360deg; } }
+
+  .story {
+    --w-ink: #0F1217; --w-ink-2: #434955; --w-ink-3: #666D7A;
+    --w-line: #E6EAEC; --w-line-2: #D3D9DD;
+    --w-op: #ECF1F0;
+    --w-a2: #E2F6F2;
+    --w-a3: #C4EDE4;
+    --w-aink: #0A7A68;
+    --w-ok: #12A150;
+  }
+
+  /* ---------- night, on white: a few brand-coloured stars ---------- */
+  .sky { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+  .st { position: absolute; color: var(--turquoise); animation: fade 1.4s ease both; }
+  .st svg { display: block; width: 100%; height: 100%; }
+  .st.tw { animation: fade 1.4s ease both, twinkle 4.4s ease-in-out infinite; }
+  @keyframes twinkle { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+  .dotst { position: absolute; width: 8px; height: 8px; border-radius: 50%; animation: fade 1.4s ease both; }
+
+  /* one quiet shooting star in the ambient part */
+  .shoot { position: absolute; left: 1080px; top: 120px; width: 220px; height: 4px; border-radius: 4px; z-index: 0;
+    background: linear-gradient(90deg, transparent, rgba(22,199,168,.45) 55%, #0FB397);
+    transform-origin: 0 50%; opacity: 0;
+    animation: shoot 1.1s cubic-bezier(.3,.1,.3,1) 5.3s both; }
+  @keyframes shoot {
+    0%   { opacity: 0; transform: translate(0,0) rotate(152deg) scaleX(.3); }
+    15%  { opacity: 1; }
+    65%  { opacity: .85; }
+    100% { opacity: 0; transform: translate(-220px, 118px) rotate(152deg) scaleX(1); }
+  }
+
+  /* ---------- headline ---------- */
+  .top { position: absolute; top: 262px; left: 72px; right: 72px; text-align: center; z-index: 4; }
+  .top .kicker { animation: rise .8s var(--ease-out) .05s both; }
+  .kicker .dot { position: relative; }
+  .kicker .dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--turquoise); animation: ring 1.8s var(--ease-out) 1s infinite both; }
+  .headline { margin-top: 30px; font-weight: 700; font-size: 80px; line-height: 1.3; letter-spacing: -.3px; color: var(--ink); }
+  .headline .ln { display: block; animation: rise .9s var(--ease-out) both; }
+  .headline .ln:nth-child(1) { animation-delay: .18s; }
+  .headline .ln:nth-child(2) { animation-delay: .36s; }
+
+  /* ---------- moon and clock ---------- */
+  .moon { position: absolute; left: 146px; top: 572px; width: 112px; height: 112px; z-index: 1; animation: moonIn 1.4s var(--ease-out) .55s both; }
+  .moon .mh { position: absolute; left: -104px; top: -104px; width: 320px; height: 320px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(45,222,191,.30), rgba(45,222,191,.10) 50%, transparent);
+    animation: glow 5s ease-in-out 2s infinite; }
+  .moon svg { position: relative; width: 112px; height: 112px; display: block; filter: drop-shadow(0 10px 18px rgba(11,138,120,.30)); }
+  @keyframes moonIn { from { opacity: 0; transform: translateY(40px) rotate(-14deg); } to { opacity: 1; transform: none; } }
+
+  .clock {
+    position: absolute; right: 145px; top: 596px; z-index: 5;
+    display: inline-flex; align-items: center; gap: 16px; height: 74px; padding: 0 32px 0 36px; border-radius: 999px;
+    background: #fff; border: 1.5px solid rgba(18,20,31,.06);
+    box-shadow: 0 18px 44px -14px rgba(11,125,108,.30), 0 4px 12px rgba(18,20,31,.06);
+    color: var(--ink); font-weight: 700; font-size: 38px; line-height: 1;
+    animation: pop .7s var(--ease-spring) .85s both;
+  }
+  .clock svg { width: 36px; height: 36px; color: var(--green-2); }
+  .clock .t { direction: ltr; unicode-bidi: isolate; display: inline-flex; align-items: center; letter-spacing: 1px; }
+  .clock .colon { margin: 0 3px; animation: colon 2s ease-in-out 2s infinite; }
+  @keyframes colon { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  /* ---------- the chat widget (t1) ----------
+     Drawn in the real widget's own CSS pixels (public/widget/presentation-t1.css) and enlarged
+     with zoom, as s1 enlarges the real one: the visitor on the right in the brand green, the AI
+     on the team's side, left, in light grey beside the workspace's tile, with t1's AI line under
+     its reply (the sparkle, «هوش مصنوعی», the time). */
+  .wfloat { position: absolute; left: 0; right: 0; top: 702px; z-index: 3; display: flex; justify-content: center; animation: floatS 6.5s ease-in-out 4.7s infinite; }
+  @keyframes floatS { 0%,100% { transform: none; } 50% { transform: translateY(-10px); } }
+  .wz { position: relative; zoom: 1.72; }
+  /* the AI at work: a soft brand aurora around the widget while it thinks, then a calm glow */
+  .wglow {
+    position: absolute; inset: 0; border-radius: 28px; z-index: -1; pointer-events: none;
+    background: conic-gradient(from var(--spin), #2DDEBF, rgba(45,222,191,0) 22%, #0B8A78 45%, rgba(11,138,120,0) 68%, #8FF7E4 85%, #2DDEBF);
+    filter: blur(19px);
+    animation: spin 5s linear infinite, think 2.2s ease 2.35s both;
+  }
+  @keyframes think { 0% { opacity: 0; } 30% { opacity: .9; } 70% { opacity: .9; } 100% { opacity: .5; } }
+
+  .panel {
+    --a: #0B7D6C; --on-a: #fff;
+    --a-2: color-mix(in oklab, var(--a) 10%, #fff);
+    --a-3: color-mix(in oklab, var(--a) 19%, #fff);
+    --a-ink: color-mix(in oklab, var(--a) 74%, #0B0D12);
+    --a-hi: color-mix(in oklab, var(--a) 92%, #fff);
+    --ink: #0F1217; --ink-2: #434955; --ink-3: #666D7A;
+    --line: color-mix(in oklab, var(--a) 6%, #E7E9ED);
+    --line-2: color-mix(in oklab, var(--a) 7%, #D4D8DE);
+    --op: color-mix(in oklab, var(--a) 6%, #F0F2F5);
+    --ok: #12A150;
+    position: relative; width: 460px; display: flex; flex-direction: column; overflow: hidden;
+    border-radius: 28px; background: #fff; color: var(--ink); font: 14px/1.7 'IRANSans', sans-serif;
+    box-shadow: 0 0 0 1px rgba(15,18,23,.05), 0 14px 32px -14px rgba(15,18,23,.22), 0 50px 100px -40px rgba(15,18,23,.38);
+    transform-origin: 50% 100%;
+    animation: t1open .55s cubic-bezier(.22,1,.36,1) 1.3s both;
+  }
+  @keyframes t1open { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
+
+  /* header (t1 .hd: back, who, ⋯; the shell's close at the end) */
+  .hd { position: relative; z-index: 2; display: flex; align-items: center; gap: 4px; height: 68px; padding: 0 10px; padding-inline-end: 50px; background: #fff; box-shadow: 0 1px 0 var(--line); }
+  .ib { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 12px; color: var(--ink-2); }
+  .ib svg { width: 20px; height: 20px; }
+  .panel-close { position: absolute; z-index: 20; top: 16px; inset-inline-end: 10px; }
+  .who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding-inline: 4px; }
+  /* the workspace: its storefront glyph on the reserved tile (t1 .av.c4) */
+  .av { position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 50%; background: var(--a-2); color: var(--a-ink); }
+  .av::before { content: ''; width: 58%; height: 58%; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.6 3h10.8q.9 0 1.38.83L21.5 8.5A2.375 2.375 0 0 1 20.25 10.59v8.16A2.25 2.25 0 0 1 18 21H6a2.25 2.25 0 0 1-2.25-2.25v-8.16A2.375 2.375 0 0 1 2.5 8.5l2.72-4.67Q5.7 3 6.6 3zm-.85 7.71v8.04q0 .25.25.25h4v-2.75a2 2 0 0 1 4 0V19h4q.25 0 .25-.25v-8.04A2.375 2.375 0 0 1 16.75 8.5a2.375 2.375 0 0 1-4.75 0 2.375 2.375 0 0 1-4.75 0 2.375 2.375 0 0 1-1.5 2.21z'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.6 3h10.8q.9 0 1.38.83L21.5 8.5A2.375 2.375 0 0 1 20.25 10.59v8.16A2.25 2.25 0 0 1 18 21H6a2.25 2.25 0 0 1-2.25-2.25v-8.16A2.375 2.375 0 0 1 2.5 8.5l2.72-4.67Q5.7 3 6.6 3zm-.85 7.71v8.04q0 .25.25.25h4v-2.75a2 2 0 0 1 4 0V19h4q.25 0 .25-.25v-8.04A2.375 2.375 0 0 1 16.75 8.5a2.375 2.375 0 0 1-4.75 0 2.375 2.375 0 0 1-4.75 0 2.375 2.375 0 0 1-1.5 2.21z'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .s40 { width: 40px; height: 40px; }
+  .s28 { width: 28px; height: 28px; }
+  .pr { position: absolute; bottom: -1px; inset-inline-end: -1px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2.5px #fff; }
+  .who-x { display: block; min-width: 0; }
+  .hn { display: block; font-size: 15px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+  .hs { display: block; font-size: 12px; line-height: 1.45; color: var(--ink-3); white-space: nowrap; }
+
+  /* thread (t1 .wy-chat-scroll > .messages) */
+  .scroll { display: flex; flex-direction: column; padding: 14px 14px 4px; }
+  .messages { display: flex; flex-direction: column; }
+  .msg-row { display: flex; align-items: flex-end; gap: 8px; max-width: 86%; }
+  .msg-row + .slot { margin-top: 3px; }
+  .msg-row.is-last { margin-bottom: 11px; }
+  .messages > :last-child { margin-bottom: 6px; }
+  .msg-col { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
+  .msg-row.visitor { align-self: flex-start; }                         /* RTL: right */
+  .msg-row.visitor .msg-col { align-items: flex-start; }
+  .msg-row.operator { align-self: flex-end; flex-direction: row-reverse; }   /* RTL: left, avatar outside */
+  .msg-row.operator .msg-col { align-items: flex-end; }
+  .msg { position: relative; width: fit-content; max-width: 100%; padding: 9px 14px; border-radius: 20px; font-size: 14.5px; line-height: 1.75; white-space: nowrap; }
+  .msg.operator { background: var(--op); color: var(--ink); }
+  .msg.visitor { color: var(--on-a); background: linear-gradient(180deg, var(--a-hi), var(--a) 30%); box-shadow: 0 1px 2px rgba(11,125,108,.28); }
+  .msg-avatar { width: 28px; height: 28px; margin-bottom: 21px; }
+  .msg-footline { margin: 5px 8px 0; }
+  .msg-meta { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.5; color: var(--ink-3); white-space: nowrap; }
+  .msg-ticks { display: inline-flex; align-items: center; }
+  .msg-ticks.is-seen { color: var(--a); }
+  .msg-ticks svg { width: 16px; height: 16px; }
+  .msg-ai-badge { display: inline-flex; color: var(--a-ink); }
+  .msg-ai-badge svg { width: 13px; height: 13px; }
+
+  /* the reply's slot: the AI's thinking row stands where the answer lands, then gives way to it */
+  .slot { position: relative; display: flex; flex-direction: column; }
+  .slot > .ai-thinking-row { position: absolute; top: 0; left: 0; }
+  .ai-thinking-row .msg-avatar { margin-bottom: 0; }        /* t1: no line under the thinking bubble */
+  .typing-bubble { display: flex; align-items: center; padding: 15px 16px; }
+  .typing-dots { display: flex; gap: 6px; }
+  .typing-dots i { display: block; width: 6px; height: 6px; border-radius: 1.5px; background: var(--ink-3); opacity: .45; transform: rotate(45deg); animation: wytyp 1.3s ease-in-out infinite; }
+  .typing-dots i:nth-child(2) { animation-delay: .16s; }
+  .typing-dots i:nth-child(3) { animation-delay: .32s; }
+  @keyframes wytyp { 0%, 60%, 100% { opacity: .45; transform: rotate(45deg); } 25% { opacity: 1; transform: translateY(-3px) rotate(45deg); } }
+
+  /* t1's wy-msg-in, a touch slower at story pace */
+  @keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes gone { to { opacity: 0; visibility: hidden; } }
+  .m1 { animation: msgIn .34s cubic-bezier(.22,1,.36,1) 1.95s both; }
+  .ai-thinking-row { animation: msgIn .3s cubic-bezier(.22,1,.36,1) 2.5s both, gone .01s linear 3.34s forwards; }
+  .m2 { animation: msgIn .34s cubic-bezier(.22,1,.36,1) 3.34s both; }
+  /* the answer streams in word by word, as t1 reveals the AI's reply */
+  .msg .w { display: inline; opacity: 0; animation: word .34s var(--ease-out) both; }
+  @keyframes word { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: none; } }
+  .m2 .msg-footline { animation: fade .4s ease 4.05s both; }
+
+  /* composer (t1 .cmp > .cbox: the field on top; emoji and attach at the start, the round mic at the end) */
+  .cmp { padding: 8px 12px 12px; background: #fff; }
+  .cbox { display: grid; grid-template-columns: auto auto 1fr auto; grid-template-areas: 't t t t' 'e a . s'; align-items: center; gap: 2px;
+    padding: 11px 6px 5px; border-radius: 20px; background: #fff; box-shadow: 0 0 0 1px var(--line-2), 0 6px 16px -12px rgba(15,18,23,.25); }
+  .ph { grid-area: t; padding: 0 9px; font-size: 14.5px; line-height: 26px; color: #7A808C; white-space: nowrap; }
+  .cbox .ib { width: 34px; height: 34px; border-radius: 10px; color: var(--ink-3); }
+  .cbox .e { grid-area: e; }
+  .cbox .a { grid-area: a; }
+  .ra { grid-area: s; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--a-2); color: var(--a-ink); box-shadow: inset 0 0 0 1px var(--a-3); }
+  .ra svg { width: 20px; height: 20px; }
+
+  /* ---------- payoff ---------- */
+  .payoff {
+    position: absolute; left: 72px; right: 72px; top: 1392px; text-align: center;
+    display: flex; align-items: center; justify-content: center; gap: 18px; white-space: nowrap;
+    font-size: 38px; font-weight: 500; line-height: 1.6; color: #2E3644;
+    animation: rise .8s var(--ease-out) 4.3s both;
+  }
+  .payoff .ic { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: rgba(22,199,168,.12); border: 1.5px solid rgba(11,138,120,.25); color: var(--green-2); flex: none; }
+  .payoff .ic svg { width: 30px; height: 30px; }
+  .payoff b { font-weight: 700; }
+  .brandline { animation: fade 1s var(--ease-out) .9s both; }
+  .brandline .wm { height: 44px; width: auto; display: block; }
+</style>
+</head>
+<body>
+<div class="story theme-light bg-light bg-grid grain">
+  <div class="sky" id="sky">
+    <i class="shoot"></i>
+  </div>
+
+  <header class="top">
+    <span class="kicker" data-safe="kicker"><span class="dot"></span>ایجنت هوش مصنوعی</span>
+    <h1 class="headline" data-safe="headline">
+      <span class="ln">۲۴ ساعته جواب می&zwnj;دهد،</span>
+      <span class="ln">حتی <span class="accent">وقتی شما خوابید</span></span>
+    </h1>
+  </header>
+
+  <!-- night: a crescent moon and the clock -->
+  <div class="moon" data-safe="moon">
+    <span class="mh"></span>
+    <svg viewBox="0 0 100 100">
+      <defs>
+        <linearGradient id="moonFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5FEBD2"/><stop offset=".55" stop-color="#16C7A8"/><stop offset="1" stop-color="#0B8A78"/></linearGradient>
+        <mask id="moonCut"><rect width="100" height="100" fill="#fff"/><circle cx="66" cy="36" r="34" fill="#000"/></mask>
+      </defs>
+      <circle cx="50" cy="52" r="40" fill="url(#moonFill)" mask="url(#moonCut)"/>
+    </svg>
+  </div>
+
+  <div class="clock" data-safe="clock">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    <span class="t"><span>۰۳</span><span class="colon">:</span><span>۱۲</span></span>
+  </div>
+
+  <!-- the chat widget (t1) -->
+  <div class="wfloat">
+    <div class="wz">
+    <div class="wglow"></div>
+    <div class="panel" data-safe="widget">
+      <div class="hd">
+        <span class="ib bk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"/></svg></span>
+        <div class="who">
+          <span class="av s40"><span class="pr"></span></span>
+          <span class="who-x"><span class="hn">پشتیبانی فروشگاه</span><span class="hs">آنلاین</span></span>
+        </div>
+        <span class="ib more"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg></span>
+      </div>
+      <span class="ib panel-close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></span>
+
+      <div class="scroll"><div class="messages">
+        <div class="msg-row visitor is-first is-last m1"><div class="msg-col">
+          <div class="msg visitor">سفارشم کی می&zwnj;رسد؟</div>
+          <div class="msg-footline"><div class="msg-meta"><span class="msg-time">۰۳:۱۲</span><span class="msg-ticks is-seen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 12.5 4 4 8-9M10.5 15.5l1 1 8-9"/></svg></span></div></div>
+        </div></div>
+        <div class="slot">
+          <div class="msg-row operator is-first is-last ai-thinking-row"><span class="av s28 msg-avatar"></span><div class="msg-col">
+            <div class="msg operator typing-bubble"><span class="typing-dots"><i></i><i></i><i></i></span></div>
+          </div></div>
+          <div class="msg-row operator is-first is-last m2"><span class="av s28 msg-avatar"></span><div class="msg-col">
+            <div class="msg operator" id="answer">سفارش شما امروز ارسال شده<br>و تا دو روز کاری دیگر به دستتان می&zwnj;رسد.</div>
+            <div class="msg-footline"><div class="msg-meta"><span class="msg-ai-badge" role="img" aria-label="هوش مصنوعی"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/><path d="M18.5 15.5v4M16.5 17.5h4"/></svg></span><span class="msg-sender">هوش مصنوعی</span><span class="msg-time">۰۳:۱۲</span></div></div>
+          </div></div>
+        </div>
+      </div></div>
+
+      <div class="cmp">
+        <div class="cbox">
+          <span class="ph">پیام خود را بنویسید…</span>
+          <span class="ib e"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8"/><path d="M9 9.5h.01M15 9.5h.01" stroke-width="2.6"/></svg></span>
+          <span class="ib a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l7.8-7.8a3.3 3.3 0 0 1 4.7 4.7l-7.6 7.6a1.7 1.7 0 0 1-2.4-2.4l7-7"/></svg></span>
+          <span class="ra"><svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12.5" rx="3.5" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  <p class="payoff" data-safe="line">
+    <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6a3.5 3.5 0 0 1 3.5 3.5v12a2.8 2.8 0 0 0-2.8-2.8H2.5z"/><path d="M21.5 4.5h-6A3.5 3.5 0 0 0 12 8v12a2.8 2.8 0 0 1 2.8-2.8h6.7z"/></svg></span>
+    <span>با محتوای سایت و <b class="accent">پایگاه دانش شما</b> آموزش می&zwnj;بیند</span>
+  </p>
+
+  <div class="brandline" data-safe="brandline">
+    <img class="wm" src="../kit/brand/webyar-logo-fa-color.svg" alt="وب‌یار">
+    <span class="sep"></span>
+    <span class="latin">webyar.ai</span>
+  </div>
+</div>
+<script>
+  /* static DOM only */
+  (function () {
+    /* the answer: each word wrapped so it can stream in (CSS delays) */
+    var el = document.getElementById('answer');
+    var lines = [[3.42, 0.06], [3.74, 0.05]];   /* each line: first word, step */
+    el.innerHTML = el.innerHTML.split('<br>').map(function (part, n) {
+      return part.split(' ').map(function (w, i) {
+        return '<span class="w" style="animation-delay:' + (lines[n][0] + lines[n][1] * i).toFixed(3) + 's">' + w + '</span>';
+      }).join(' ');
+    }).join('<br>');
+
+    /* a few brand-coloured stars: four-point sparkles and dots, placed by hand */
+    var STAR = '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5c.7 5.6 2.9 7.8 8.5 8.5-5.6.7-7.8 2.9-8.5 8.5-.7-5.6-2.9-7.8-8.5-8.5 5.6-.7 7.8-2.9 8.5-8.5z"/></svg>';
+    var stars = [   /* x, y, size, opacity, delay, twinkle delay (or -1); all clear of the type and the widget */
+      [140, 120, 18, .45, .5, -1], [760, 150, 22, .55, .6, 2.4], [420, 90, 14, .35, .6, -1], [960, 214, 16, .45, .7, 3.4],
+      [60, 420, 16, .4, .8, 2.9], [1016, 384, 14, .4, .8, -1],
+      [268, 598, 28, .9, .75, 1.9], [304, 676, 15, .55, .85, 3.1], [70, 646, 18, .5, .85, -1],
+      [1004, 604, 18, .6, .9, 2.6], [1000, 694, 12, .4, 1.0, -1],
+      [48, 1010, 16, .4, 1.0, 3.6], [1032, 1170, 18, .5, 1.1, 3.3], [50, 1330, 14, .4, 1.1, -1],
+      [180, 1640, 24, .5, 1.2, 2.8], [880, 1690, 18, .45, 1.2, -1], [540, 1770, 14, .35, 1.2, 3.9], [990, 1600, 16, .4, 1.2, -1]
+    ];
+    var dots = [[340, 624, .5], [1012, 520, .4], [930, 1492, .35], [60, 1500, .35], [640, 1700, .3], [300, 180, .35], [880, 300, .3], [36, 860, .3]];
+    var sky = document.getElementById('sky'), html = '';
+    stars.forEach(function (s) {
+      html += '<i class="st' + (s[5] >= 0 ? ' tw' : '') + '" style="left:' + (s[0] - s[2] / 2) + 'px;top:' + (s[1] - s[2] / 2) + 'px;width:' + s[2] + 'px;height:' + s[2] + 'px;animation-delay:' + s[4] + 's' + (s[5] >= 0 ? ',' + s[5] + 's' : '') + '">' +
+        STAR.replace('<svg ', '<svg style="opacity:' + s[3] + '" ') + '</i>';
+    });
+    dots.forEach(function (d) { html += '<i class="dotst" style="left:' + d[0] + 'px;top:' + d[1] + 'px;background:rgba(22,199,168,' + d[2] + ');animation-delay:.9s"></i>'; });
+    sky.insertAdjacentHTML('beforeend', html);
+  })();
+</script>
+</body>
+</html>

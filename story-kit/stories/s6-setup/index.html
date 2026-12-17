@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="fa" data-duration="8" data-poster="7.6">
+<head>
+<meta charset="utf-8">
+<title>راه‌اندازی سریع</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<style>
+  :root { --ink-2: #4A5261; --ink-3: #6B7383; --line: #E6ECEC; }
+  /* the kit accent, mirrored so an RTL phrase starts on its light end (as in s5) */
+  .accent { background: linear-gradient(270deg, #14B395, #0B8A78 55%, #0B7D6C); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  /* ---------- headline ---------- */
+  .top { position: absolute; top: 262px; left: 72px; right: 72px; text-align: center; z-index: 4; }
+  .top .kicker { animation: rise .8s var(--ease-out) .05s both; }
+  .kicker .dot { position: relative; }
+  .kicker .dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--turquoise); opacity: 0; animation: ring 1.8s var(--ease-out) 1s infinite; }
+  .headline { margin-top: 30px; font-weight: 700; font-size: 80px; line-height: 1.3; letter-spacing: -.3px; color: var(--ink); }
+  .headline .ln { display: block; animation: rise .9s var(--ease-out) both; }
+  .headline .ln:nth-child(1) { animation-delay: .18s; }
+  .headline .ln:nth-child(2) { animation-delay: .34s; }
+
+  .aura {
+    position: absolute; left: -60px; top: 640px; width: 1200px; height: 900px; z-index: 0; pointer-events: none;
+    background: radial-gradient(closest-side, rgba(45,222,191,.24), rgba(45,222,191,.09) 55%, transparent 100%);
+    animation: fade 1.2s var(--ease-out) .8s both, glow 4.5s ease-in-out 3s infinite;
+  }
+
+  /* ---------- stepper: step 1 on the right (RTL start) ---------- */
+  .steps { position: absolute; top: 598px; left: 72px; right: 72px; display: grid; grid-template-columns: repeat(3, 1fr); z-index: 3; }
+  .step { position: relative; z-index: 1; display: grid; justify-items: center; gap: 12px; animation: rise .7s var(--ease-out) both; }
+  .step:nth-child(3) { animation-delay: .5s; } .step:nth-child(4) { animation-delay: .58s; } .step:nth-child(5) { animation-delay: .66s; }
+  .node { position: relative; width: 80px; height: 80px; }
+  .node .base, .node .lit { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; }
+  .node .base { background: #fff; border: 2px solid #E2E8E9; color: #A3ABB6; box-shadow: 0 8px 20px -10px rgba(18,20,31,.18); }
+  .node .lit {
+    background: linear-gradient(140deg, #22D3B4, #0B7D6C); color: #fff;
+    box-shadow: 0 14px 30px -8px rgba(11,125,108,.55), inset 0 1.5px 0 rgba(255,255,255,.35);
+    animation: nodeOn .7s var(--ease-spring) both;
+  }
+  .node svg { width: 38px; height: 38px; }
+  @keyframes nodeOn { 0% { opacity: 0; transform: scale(.55); } 60% { opacity: 1; transform: scale(1.08); } 100% { opacity: 1; transform: none; } }
+  .node .busy { position: absolute; inset: -9px; border-radius: 50%; opacity: 0; }
+  .node .busy::before {
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    border: 3px solid transparent; border-top-color: #16C7A8; border-left-color: rgba(22,199,168,.3);
+    animation: spin .9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(-360deg); } }
+  @keyframes busy { 0% { opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { opacity: 0; } }
+  .node .ok {
+    position: absolute; left: -6px; bottom: -4px; width: 34px; height: 34px; border-radius: 50%;
+    background: #fff; color: #0B8A78; display: grid; place-items: center;
+    box-shadow: 0 4px 10px rgba(18,20,31,.18), 0 0 0 1.5px rgba(11,125,108,.15);
+    animation: pop .55s var(--ease-spring) both;
+  }
+  .node .ok svg { width: 22px; height: 22px; }
+  .node .halo3 { position: absolute; inset: 0; border-radius: 50%; border: 2.5px solid rgba(22,199,168,.6); opacity: 0; animation: hubRing 2.4s var(--ease-out) 4.6s infinite; }
+  @keyframes hubRing { from { transform: scale(1); opacity: .85; } to { transform: scale(1.6); opacity: 0; } }
+  .labels { position: relative; display: grid; justify-items: center; }
+  .label { font-size: 29px; font-weight: 500; line-height: 1.4; white-space: nowrap; color: #8A93A0; }
+  .label.on { position: absolute; inset: 0; text-align: center; color: var(--ink); font-weight: 700; animation: fade .45s var(--ease-out) both; }
+  .track { position: absolute; top: 37px; height: 6px; border-radius: 6px; background: #E4EAEB; overflow: hidden; z-index: 0; animation: fade .6s var(--ease-out) .6s both; }
+  .track i { position: absolute; inset: 0; border-radius: inherit; transform-origin: 100% 50%; background: linear-gradient(270deg, #2DDEBF, #16C7A8 55%, #0FA58C); animation: fillTrack .5s var(--ease-out) both; }
+  .track i::after { content: ''; position: absolute; top: 0; bottom: 0; width: 70px; left: 100%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.95), transparent); animation: trackSheen 2.6s ease-in-out 5s infinite both; }
+  .track:nth-child(2) i::after { animation-delay: 5.4s; }
+  @keyframes fillTrack { from { transform: scaleX(0); } to { transform: none; } }
+  @keyframes trackSheen { 0% { transform: translateX(0); } 45%, 100% { transform: translateX(-280px); } }
+
+  /* ---------- the code card (the dashboard's install snippet) ---------- */
+  .code {
+    position: absolute; left: 72px; right: 72px; top: 772px; z-index: 2; direction: ltr; text-align: left;
+    border-radius: 30px; background: #fff; border: 1.5px solid rgba(18,20,31,.07);
+    box-shadow: 0 36px 80px -30px rgba(11,125,108,.36), 0 10px 26px -14px rgba(18,20,31,.16);
+    animation: codeIn .9s var(--ease-out) .6s both;
+  }
+  @keyframes codeIn { from { opacity: 0; transform: translateY(50px) scale(.97); } to { opacity: 1; transform: none; } }
+  .code .flash { position: absolute; inset: -2px; border-radius: 32px; pointer-events: none; box-shadow: 0 0 0 3px rgba(22,199,168,.85), 0 0 0 10px rgba(22,199,168,.14); opacity: 0; animation: flash 1.1s var(--ease-out) 3.0s both; }
+  @keyframes flash { 0% { opacity: 0; } 20% { opacity: 1; } 100% { opacity: 0; } }
+  .c-head { display: flex; align-items: center; gap: 12px; height: 66px; padding: 0 12px 0 22px; border-bottom: 1.5px solid #EEF2F3; }
+  .c-tag { display: inline-flex; align-items: center; gap: 12px; font-family: 'Figtree', sans-serif; font-weight: 700; font-size: 23px; letter-spacing: 1.2px; color: #7A8594; }
+  .c-tag .ti { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: #E3F6F2; color: #0B7D6C; }
+  .c-tag .ti svg { width: 22px; height: 22px; }
+  .copy { position: relative; margin-left: auto; width: 168px; height: 50px; }
+  .copy .idle {
+    position: absolute; right: 0; top: 0; width: 50px; height: 50px; border-radius: 15px; display: grid; place-items: center;
+    background: #F3F6F7; box-shadow: inset 0 0 0 1.5px #E5EAEC; color: #556070;
+    animation: idleOut .14s ease-in 3.0s both;
+  }
+  .copy .idle svg { width: 26px; height: 26px; }
+  @keyframes idleOut { to { opacity: 0; transform: scale(.7); } }
+  .copy .done {
+    position: absolute; right: 0; top: 0; height: 50px; padding: 0 20px 0 16px; border-radius: 999px;
+    display: flex; align-items: center; gap: 9px; direction: rtl; white-space: nowrap;
+    background: #E1F6F1; box-shadow: inset 0 0 0 1.5px #A9E6D9; color: #0B7D6C;
+    font-family: 'IRANSans', sans-serif; font-size: 26px; font-weight: 700;
+    transform-origin: 100% 50%; animation: doneIn .6s var(--ease-spring) 3.08s both;
+  }
+  .copy .done svg { width: 24px; height: 24px; }
+  @keyframes doneIn { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+  .c-body { display: flex; padding: 20px 30px 44px; }
+  .gut { flex: none; width: 58px; padding-right: 16px; text-align: right; font-family: 'Figtree', sans-serif; font-size: 23px; font-weight: 500; line-height: 46px; color: #C2C9D1; }
+  .src { flex: 1; font-family: 'Figtree', sans-serif; font-size: 26px; font-weight: 500; line-height: 44px; color: #2A3140; }
+  .src .ln { display: block; white-space: pre; min-height: 44px; }
+  .src .ln.ind { padding-left: 1.4em; }
+  .t-p { color: #98A1AE; }
+  .t-tag { color: #0B8A78; font-weight: 600; }
+  .t-attr { color: #B4580A; }
+  .t-str { color: #33598F; }
+  .t-dom { color: #12141F; font-weight: 700; }
+  .ch { position: relative; opacity: 0; animation: chIn .04s steps(1, start) both; }
+  .ch.ang { margin: 0 -.05em; }
+  @keyframes chIn { from { opacity: 0; } to { opacity: 1; } }
+  .ch::after { content: ''; position: absolute; right: -3px; top: .28em; bottom: .2em; width: 3px; border-radius: 2px; background: #16C7A8; opacity: 0; animation: caretAt var(--win) linear var(--d) 1; }
+  @keyframes caretAt { 0%, 100% { opacity: 1; } }
+  .caretw { display: inline-block; margin-left: 3px; vertical-align: -.14em; animation: fade .01s linear both; }
+  .caret { display: block; width: 3px; height: 1.05em; border-radius: 2px; background: #16C7A8; animation: caretBlink 1s step-end .4s infinite both; }
+  @keyframes caretBlink { 0%, 55% { opacity: 1; } 55.01%, 100% { opacity: 0; } }
+
+  /* ---------- your site, in front: WebYar arrives in its corner ---------- */
+  .browser {
+    position: absolute; left: 100px; right: 100px; top: 928px; height: 330px; z-index: 3; border-radius: 32px; overflow: hidden;
+    background: #fff; border: 1.5px solid rgba(18,20,31,.07);
+    box-shadow: 0 40px 90px -34px rgba(11,125,108,.34), 0 -10px 30px -16px rgba(18,20,31,.10), 0 14px 30px -16px rgba(18,20,31,.16);
+    animation: panelIn .9s var(--ease-out) .75s both;
+  }
+  @keyframes panelIn { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+  .browser .flash { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 3px rgba(22,199,168,.8); opacity: 0; animation: flash 1.1s var(--ease-out) 3.45s both; }
+  .b-bar { height: 56px; display: flex; align-items: center; gap: 18px; padding: 0 24px; background: #F6F8F9; border-bottom: 1.5px solid #ECF0F1; direction: ltr; }
+  .b-lights { display: flex; gap: 9px; }
+  .b-lights i { width: 13px; height: 13px; border-radius: 50%; background: #DDE3E6; }
+  .b-url { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; height: 38px; margin: 0 80px 0 50px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1.5px #E7ECED; color: var(--ink-2); font-size: 23px; font-weight: 500; direction: rtl; }
+  .b-url svg { width: 21px; height: 21px; color: #0B8A78; }
+  .page { position: relative; height: 274px; }
+  .sk { position: absolute; display: block; border-radius: 8px; background: #E9EEF1; }
+  .sk.logo { top: 18px; right: 28px; width: 42px; height: 42px; border-radius: 13px; background: #FFE3D3; }
+  .sk.m1 { top: 33px; right: 92px; width: 70px; height: 12px; }
+  .sk.m2 { top: 33px; right: 180px; width: 70px; height: 12px; }
+  .sk.m3 { top: 33px; right: 268px; width: 70px; height: 12px; }
+  .sk.cta0 { top: 24px; left: 28px; width: 110px; height: 30px; border-radius: 999px; background: #F0F3F5; }
+  .sk.h1 { top: 82px; right: 28px; width: 370px; height: 26px; background: #DFE5E9; }
+  .sk.h2 { top: 120px; right: 28px; width: 260px; height: 26px; background: #DFE5E9; }
+  .sk.img { top: 80px; left: 28px; width: 350px; height: 200px; display: grid; place-items: center; color: #CDD6DB; border-radius: 22px 22px 0 0; background: linear-gradient(160deg, #F2F6F8, #E7EDF0); }
+
+  /* the first visitor, typing in the widget's received bubble */
+  .nudge {
+    position: absolute; right: 222px; top: 1161px; z-index: 5; display: flex; align-items: center; gap: 12px;
+    padding: 11px 12px 11px 16px; border-radius: 26px; border-bottom-right-radius: 8px; background: #fff; direction: rtl;
+    box-shadow: 0 0 0 1.5px rgba(17,19,26,.06), 0 18px 36px -14px rgba(17,19,26,.30);
+    transform-origin: 100% 100%; animation: nudgeIn .55s var(--ease-spring) 4.05s both;
+  }
+  @keyframes nudgeIn { from { opacity: 0; transform: translateX(14px) scale(.8); } to { opacity: 1; transform: none; } }
+  .nudge .av { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: #DCE6FB; color: #2A58A6; flex: none; }
+  .nudge .av svg { width: 30px; height: 30px; fill: currentColor; }
+  .nudge .tb { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 16px; border-radius: 20px; background: #EFF3F4; }
+  .nudge .tb i { width: 9px; height: 9px; border-radius: 2px; background: #6B7383; opacity: .45; transform: rotate(45deg); animation: typ 1.3s ease-in-out infinite both; }
+  .nudge .tb i:nth-child(2) { animation-delay: .16s; }
+  .nudge .tb i:nth-child(3) { animation-delay: .32s; }
+  @keyframes typ { 0%, 60%, 100% { opacity: .45; transform: rotate(45deg); } 25% { opacity: 1; transform: translateY(-4px) rotate(45deg); } }
+
+  /* the pointer that presses copy */
+  .pointer { position: absolute; z-index: 8; width: 0; height: 0; }
+  .pointer .pdrift { position: absolute; animation: ptrRest .9s var(--ease-out) 3.35s both; }
+  .pointer .pin { position: absolute; animation: ptrIn .6s var(--ease-out) 2.4s both; }
+  @keyframes ptrIn { from { opacity: 0; transform: translate(110px, 170px); } 35% { opacity: 1; } to { opacity: 1; transform: none; } }
+  @keyframes ptrRest { to { transform: translate(60px, 90px); opacity: 0; } }
+  .pointer svg { position: absolute; left: -7px; top: -5px; width: 54px; height: 54px; filter: drop-shadow(0 6px 10px rgba(18,20,31,.28)); animation: press .22s ease-in-out 2.92s both; transform-origin: 7px 5px; }
+  @keyframes press { 0%, 100% { transform: none; } 50% { transform: scale(.82); } }
+  .pointer .tap { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; border-radius: 50%; border: 3px solid rgba(22,199,168,.85); opacity: 0; animation: ring .7s var(--ease-out) 3.0s 1 forwards; }
+
+  /* ---------- WebYar's launcher, live in the site's corner (the real brand kit) ---------- */
+  .launch { position: absolute; left: 872px; top: 1150px; width: 90px; height: 90px; z-index: 5; }
+  .launch .btn {
+    position: absolute; inset: 0; border-radius: 50%; color: #fff;
+    background: linear-gradient(140deg, #22D3B4, #0B7D6C);
+    box-shadow: 0 12px 28px rgba(11,125,108,.36), 0 3px 8px rgba(18,20,31,.16);
+    animation: fabIn .62s cubic-bezier(.2,1.25,.4,1) 3.45s both;
+  }
+  @keyframes fabIn { 0% { opacity: 0; transform: translateY(18px) scale(.6); } 100% { opacity: 1; transform: none; } }
+  .launch svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .launch .body { fill: #fff; transform-box: fill-box; transform-origin: 50% 50%; animation: bodyIn .5s cubic-bezier(.2,1.2,.4,1) 3.57s both; }
+  .launch .dt { fill: #18AD94; transform-box: fill-box; transform-origin: 50% 50%; animation: dotIn .32s cubic-bezier(.3,1.45,.5,1) both, dotType 1.3s ease-in-out infinite; }
+  .launch .d1 { animation-delay: 3.9s, 4.5s; } .launch .d2 { animation-delay: 4.1s, 4.66s; } .launch .d3 { animation-delay: 4.3s, 4.82s; }
+  @keyframes bodyIn { 0% { opacity: 0; transform: scale(.7); } 100% { opacity: 1; transform: none; } }
+  @keyframes dotIn { 0% { opacity: 0; transform: scale(.4); } 100% { opacity: 1; transform: none; } }
+  @keyframes dotType { 0%, 60%, 100% { transform: none; } 25% { transform: translateY(-2.5px); } }
+  .launch .ping { position: absolute; inset: 0; border-radius: 50%; border: 2.5px solid #16C7A8; opacity: 0; animation: lkPing 1.8s cubic-bezier(.2,.6,.3,1) 3.95s infinite; }
+  @keyframes lkPing { 0% { opacity: .6; transform: scale(1); } 100% { opacity: 0; transform: scale(1.75); } }
+
+  /* ---------- payoff ---------- */
+  .payoff { position: absolute; left: 72px; right: 72px; top: 1298px; text-align: center; z-index: 4; }
+  .payoff .r1 { display: flex; align-items: center; justify-content: center; gap: 18px; font-size: 44px; font-weight: 500; line-height: 1.5; color: #2E3644; animation: rise .8s var(--ease-out) 3.9s both; }
+  .payoff .r1 b { font-weight: 700; }
+  .payoff .ic { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: rgba(22,199,168,.12); border: 1.5px solid rgba(11,138,120,.25); color: var(--green-2); flex: none; }
+  .payoff .ic svg { width: 30px; height: 30px; }
+  .payoff .r2 {
+    display: inline-flex; align-items: center; gap: 14px; margin-top: 18px; padding: 13px 30px 13px 34px; border-radius: 999px;
+    background: #fff; border: 1.5px solid rgba(18,20,31,.07); box-shadow: 0 12px 28px -14px rgba(11,125,108,.3);
+    font-size: 31px; font-weight: 500; line-height: 1.4; color: var(--ink-2);
+    animation: rise .8s var(--ease-out) 4.05s both;
+  }
+  .payoff .r2 svg { width: 32px; height: 32px; color: #0B8A78; flex: none; }
+  .payoff .r2 .latin { font-weight: 700; letter-spacing: .4px; color: var(--ink); }
+  .brandline { animation: fade 1s var(--ease-out) .9s both; }
+  .brandline .wm { height: 44px; width: auto; display: block; }
+  .brandline .latin { font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="story theme-light bg-light bg-grid grain">
+  <div class="aura"></div>
+
+  <header class="top">
+    <span class="kicker" data-safe="kicker"><span class="dot"></span>راه‌اندازی سریع</span>
+    <h1 class="headline" data-safe="headline">
+      <span class="ln">در کمتر از <span class="accent">۵ دقیقه</span>،</span>
+      <span class="ln">روی سایت شما</span>
+    </h1>
+  </header>
+
+  <section class="steps" data-safe="steps">
+    <div class="track" style="right: 230px; width: 168px;"><i style="animation-delay: 1.15s"></i></div>
+    <div class="track" style="right: 542px; width: 168px;"><i style="animation-delay: 3.12s"></i></div>
+
+    <div class="step">
+      <div class="node">
+        <div class="base"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-3.3 3.1-6 7-6 1.3 0 2.5.3 3.5.8"/><path d="M19 14v6M16 17h6"/></svg></div>
+        <div class="busy" style="animation: busy .45s linear .65s both"></div>
+        <div class="lit" style="animation-delay: .95s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-3.3 3.1-6 7-6 1.3 0 2.5.3 3.5.8"/><path d="M19 14v6M16 17h6"/></svg></div>
+        <div class="ok" style="animation-delay: 1.1s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
+      </div>
+      <div class="labels"><span class="label">ثبت‌نام رایگان</span><span class="label on" style="animation-delay: .95s">ثبت‌نام رایگان</span></div>
+    </div>
+
+    <div class="step">
+      <div class="node">
+        <div class="base"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 4-4 16"/></svg></div>
+        <div class="busy" style="animation: busy 1.75s linear 1.35s both"></div>
+        <div class="lit" style="animation-delay: 3.05s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 4-4 16"/></svg></div>
+        <div class="ok" style="animation-delay: 3.2s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
+      </div>
+      <div class="labels"><span class="label">کپی یک خط کد</span><span class="label on" style="animation-delay: 3.05s">کپی یک خط کد</span></div>
+    </div>
+
+    <div class="step">
+      <div class="node">
+        <div class="base"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.6L3.5 20.5l1.4-4.4A8.5 8.5 0 1 1 20.5 11.5z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" stroke-width="3"/></svg></div>
+        <div class="busy" style="animation: busy .55s linear 3.5s both"></div>
+        <div class="lit" style="animation-delay: 3.95s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.6L3.5 20.5l1.4-4.4A8.5 8.5 0 1 1 20.5 11.5z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" stroke-width="3"/></svg></div>
+        <span class="halo3"></span>
+        <div class="ok" style="animation-delay: 4.1s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
+      </div>
+      <div class="labels"><span class="label">شروع گفتگو با مشتری</span><span class="label on" style="animation-delay: 3.95s">شروع گفتگو با مشتری</span></div>
+    </div>
+  </section>
+
+  <div class="code" data-safe="code">
+    <div class="flash"></div>
+    <div class="c-head">
+      <span class="c-tag"><span class="ti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/></svg></span>HTML</span>
+      <div class="copy">
+        <div class="idle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></div>
+        <div class="done" data-safe="copied"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>کپی شد</div>
+      </div>
+    </div>
+    <div class="c-body"><div class="src" id="code"></div></div>
+  </div>
+
+  <div class="browser" data-safe="site">
+    <span class="flash"></span>
+    <div class="b-bar">
+      <div class="b-lights"><i></i><i></i><i></i></div>
+      <div class="b-url"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>سایت شما</div>
+    </div>
+    <div class="page">
+      <i class="sk logo"></i><i class="sk m1"></i><i class="sk m2"></i><i class="sk m3"></i><i class="sk cta0"></i>
+      <i class="sk h1"></i><i class="sk h2"></i><i class="sk img"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:64px;height:64px"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-5-5-8.5 8.5"/></svg></i>
+    </div>
+  </div>
+
+  <div class="pointer" style="left: 966px; top: 812px;"><div class="pdrift"><div class="pin">
+    <span class="tap"></span>
+    <svg viewBox="0 0 24 24"><path d="M5 3.2 19.2 12l-6.3 1.4-3.3 5.9z" fill="#12141F" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  </div></div></div>
+
+  <div class="nudge" data-safe="nudge">
+    <span class="av"><svg viewBox="0 0 24 24"><path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 10.75c-4.6 0-8 2.3-8 5.25 0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2 0-2.95-3.4-5.25-8-5.25z"/></svg></span>
+    <span class="tb"><i></i><i></i><i></i></span>
+  </div>
+  <div class="launch" data-safe="launcher">
+    <span class="ping"></span>
+    <div class="btn"><svg viewBox="0 0 60 60"><path class="body" d="M42.28 27.95A12.4 12.4 0 0 0 21.7 17.01A12.4 12.4 0 0 0 30.43 38.62A7.75 7.75 0 0 0 22.95 46.14A0.43 0.43 0 0 1 22.56 46.56A21.7 21.7 0 0 0 42.28 27.95Z"/><path class="dt d1" d="M35.21 24.12L37.32 26.23L35.21 28.34L33.1 26.23Z"/><path class="dt d2" d="M30 24.12L32.11 26.23L30 28.34L27.89 26.23Z"/><path class="dt d3" d="M24.79 24.12L26.9 26.23L24.79 28.34L22.69 26.23Z"/></svg></div>
+  </div>
+
+  <div class="payoff" data-safe="line">
+    <p class="r1"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 9.5 14 21l1.9-5.1L21 14z"/><path d="M5 5l1.8 1.8M10 3v2.5M3 10h2.5M15 5l-1.8 1.8M5 15l1.8-1.8"/></svg></span><span><b class="accent">بدون نیاز</b> به برنامه‌نویس</span></p>
+    <p class="r2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4M15 3v4"/><path d="M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 16v5"/></svg><span>افزونه‌ی ووکامرس، اپن‌کارت و <span class="latin">WHMCS</span></span></p>
+  </div>
+
+  <div class="brandline" data-safe="brandline">
+    <img class="wm" src="../kit/brand/webyar-logo-fa-color.svg" alt="وب‌یار">
+    <span class="sep"></span>
+    <span class="latin">webyar.ai</span>
+  </div>
+</div>
+<script>
+  // Static DOM only: the snippet, split into characters with their own entrance delay
+  // (the typing), and a caret window per character. No timers.
+  (function () {
+    var lines = [
+      { cls: '', toks: [['t-p', '<'], ['t-tag', 'script'], ['', ' '], ['t-attr', 'async'], ['', ' '], ['t-attr', 'src'], ['t-p', '='], ['t-str', '"https://'], ['t-dom', 'app.webyar.ai'], ['t-str', '/widget/loader.js"'], ['t-p', '></'], ['t-tag', 'script'], ['t-p', '>']] }
+    ];
+    var start = 1.4, t = start, host = document.getElementById('code');
+    var seed = 7; function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
+    var all = [];
+    lines.forEach(function (ln, li) {
+      var row = document.createElement('span'); row.className = 'ln ' + ln.cls;
+      ln.toks.forEach(function (tk) {
+        var span = document.createElement('span'); if (tk[0]) span.className = tk[0];
+        for (var i = 0; i < tk[1].length; i++) {
+          var c = document.createElement('span'); c.className = (tk[1][i] === '<' || tk[1][i] === '>') ? 'ch ang' : 'ch'; c.textContent = tk[1][i];
+          span.appendChild(c); all.push(c);
+        }
+        row.appendChild(span);
+      });
+      host.appendChild(row);
+      if (li < lines.length - 1) all.push(null); // a short pause at each line break
+    });
+    var cs = [];
+    all.forEach(function (c) {
+      if (!c) { t += 0.07; return; }
+      cs.push({ el: c, t: t });
+      t += 0.011 + rnd() * 0.008;
+    });
+    cs.forEach(function (o, i) {
+      var next = i < cs.length - 1 ? cs[i + 1].t : o.t;
+      var win = Math.max(0.001, next - o.t);
+      o.el.style.animationDelay = o.t.toFixed(3) + 's';
+      o.el.style.setProperty('--d', o.t.toFixed(3) + 's');
+      o.el.style.setProperty('--win', win.toFixed(3) + 's');
+    });
+    var last = cs[cs.length - 1];
+    var caret = document.createElement('span'); caret.className = 'caretw';
+    caret.innerHTML = '<i class="caret"></i>';
+    caret.style.animationDelay = (last.t + 0.02).toFixed(3) + 's';
+    last.el.parentNode.parentNode.appendChild(caret);
+    document.documentElement.dataset.typedEnd = last.t.toFixed(2);
+  })();
+</script>
+</body>
+</html>

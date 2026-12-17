@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="fa" data-duration="8" data-poster="7.6">
+<head>
+<meta charset="utf-8">
+<title>همیشه همراه شما</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<style>
+  /* s7-apps, white (owner, 2026-12-16): a phone whose lock screen receives WebYar's
+     notifications one after another (each one lands on top and pushes the older ones down,
+     the phone buzzes, the app icon's badge counts), then the four platforms. */
+
+  :root { --hc: 140px; --ht: 110px; --hs: 146px; --gap: 12px; }
+
+  /* ---------- headline ---------- */
+  .top { position: absolute; top: 262px; left: 72px; right: 72px; text-align: center; z-index: 6; }
+  .top .kicker { animation: rise .8s var(--ease-out) .05s both; }
+  .kicker .dot { position: relative; }
+  .kicker .dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--turquoise);
+    animation: ring 1.8s var(--ease-out) 1s infinite both; }
+  .headline { margin-top: 30px; font-weight: 700; font-size: 78px; line-height: 1.3; letter-spacing: -.3px; color: var(--ink); }
+  .headline .ln { display: block; animation: rise .9s var(--ease-out) both; }
+  .headline .ln:nth-child(1) { animation-delay: .18s; }
+  .headline .ln:nth-child(2) { animation-delay: .36s; }
+
+  .aura { position: absolute; left: 90px; top: 640px; width: 900px; height: 900px; z-index: 0; pointer-events: none;
+    background: radial-gradient(closest-side, rgba(45,222,191,.30), rgba(45,222,191,.08) 58%, transparent 100%);
+    animation: fade 1.2s var(--ease-out) .5s both, glow 4s ease-in-out 3s infinite; }
+
+  /* ---------- the phone ---------- */
+  /* the lower part of the phone fades into the white page, under the platform chips */
+  .stage { position: absolute; left: 0; right: 0; top: 606px; height: 1000px; z-index: 2; pointer-events: none;
+    -webkit-mask-image: linear-gradient(180deg, #000 0, #000 730px, transparent 840px); mask-image: linear-gradient(180deg, #000 0, #000 730px, transparent 840px); }
+  .p-in { position: absolute; left: 230px; top: 0; width: 620px; height: 1280px; animation: phoneIn 1.1s var(--ease-out) .45s both; }
+  @keyframes phoneIn { from { opacity: 0; transform: translateY(240px) scale(.96); } to { opacity: 1; transform: none; } }
+  .p-float { position: absolute; inset: 0; animation: floatS 6s ease-in-out 4.4s infinite; }
+  @keyframes floatS { 0%,100% { transform: none; } 50% { transform: translateY(-10px); } }
+  .p-buzz { position: absolute; inset: 0; animation: buzz .32s linear 1.55s, buzz .32s linear 2.35s, buzz .32s linear 3.15s; }
+  @keyframes buzz { 0%,100% { transform: none; } 20% { transform: translateX(-5px) rotate(-.4deg); } 40% { transform: translateX(5px) rotate(.4deg); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+
+  .phone { position: absolute; inset: 0; border-radius: 104px; padding: 14px;
+    background: linear-gradient(140deg, #FDFEFE 0%, #E3E8EC 22%, #F7F9FA 46%, #D5DCE1 74%, #EEF2F4 100%);
+    box-shadow:
+      0 0 0 1.5px rgba(18,20,31,.10),
+      inset 0 0 0 1.5px rgba(255,255,255,.9),
+      inset 0 -2px 3px rgba(18,20,31,.10),
+      0 40px 80px -30px rgba(18,20,31,.30),
+      0 100px 180px -60px rgba(11,125,108,.38); }
+  .btn-side { position: absolute; width: 7px; border-radius: 4px; background: linear-gradient(90deg, #C9D0D6, #EEF1F3); box-shadow: 0 0 0 1px rgba(18,20,31,.08); }
+  .btn-side.a { left: -6px; top: 250px; height: 80px; }
+  .btn-side.b { left: -6px; top: 352px; height: 128px; }
+  .btn-side.c { left: -6px; top: 500px; height: 128px; }
+  .btn-side.d { right: -6px; top: 330px; height: 190px; }
+  .bezel { position: absolute; inset: 14px; border-radius: 90px; background: #0D0F16; padding: 11px; }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 79px; overflow: hidden;
+    background:
+      radial-gradient(460px 360px at 82% 4%, rgba(255,255,255,.45), transparent 70%),
+      radial-gradient(420px 420px at 4% 30%, rgba(160,250,232,.40), transparent 70%),
+      radial-gradient(520px 520px at 96% 78%, rgba(8,110,96,.45), transparent 70%),
+      radial-gradient(480px 400px at 10% 96%, rgba(45,222,191,.45), transparent 70%),
+      linear-gradient(165deg, #3BE5C8 0%, #1BC9AB 32%, #10A68E 64%, #0B8A78 100%); }
+  /* the wallpaper: the mark, large and soft, as a watermark */
+  .sheen { position: absolute; inset: 0; pointer-events: none; z-index: 5;
+    background: linear-gradient(118deg, transparent 30%, rgba(255,255,255,.10) 42%, rgba(255,255,255,.02) 52%, transparent 60%); }
+  .island { position: absolute; left: 50%; top: 22px; width: 176px; height: 50px; margin-left: -88px; border-radius: 30px; background: #05060A; }
+  .sbar { position: absolute; top: 30px; left: 46px; right: 46px; height: 34px; display: flex; align-items: center; justify-content: space-between; color: #fff; }
+  .sbar .ic { display: flex; align-items: center; gap: 10px; direction: ltr; }
+  .sbar svg { display: block; }
+  .sbar .op { font-size: 24px; font-weight: 500; opacity: .95; }
+  .lock { position: absolute; left: 0; right: 0; top: 92px; display: flex; justify-content: center; color: rgba(255,255,255,.92); }
+  .lock svg { width: 30px; height: 30px; }
+  .date { position: absolute; left: 0; right: 0; top: 92px; text-align: center; color: rgba(255,255,255,.95); font-size: 30px; font-weight: 500; line-height: 1;
+    text-shadow: 0 2px 12px rgba(6,70,60,.18); }
+  .clock { position: absolute; left: 0; right: 0; top: 124px; text-align: center; color: #fff; font-size: 128px; font-weight: 500; line-height: 1;
+    letter-spacing: -2px; text-shadow: 0 6px 30px rgba(6,70,60,.20); }
+
+  /* ---------- notifications ---------- */
+  .stack { position: absolute; left: 20px; right: 20px; top: 272px; }
+  .slot { position: absolute; left: 0; right: 0; top: 0; }
+  .slot.call { z-index: 3; }
+  .slot.tg { z-index: 2; top: calc(var(--hc) + var(--gap)); }
+  .slot.site { z-index: 1; top: calc(var(--hc) + var(--ht) + 2 * var(--gap)); }
+  /* each older card is pushed down when a newer one lands on top */
+  .push-c { animation: pushC .55s var(--ease-out) 3.15s both; }
+  @keyframes pushC { from { transform: translateY(calc(-1 * (var(--hc) + var(--gap)))); } to { transform: none; } }
+  .push-t { animation: pushT .55s var(--ease-out) 2.35s both; }
+  @keyframes pushT { from { transform: translateY(calc(-1 * (var(--ht) + var(--gap)))); } to { transform: none; } }
+  .note { position: relative; display: flex; align-items: center; gap: 20px; padding: 0 22px; border-radius: 36px;
+    background: rgba(255,255,255,.94); backdrop-filter: blur(20px) saturate(1.2);
+    box-shadow: 0 1px 0 rgba(255,255,255,.9) inset, 0 14px 34px -12px rgba(4,60,52,.38);
+    animation: land .6s var(--ease-spring) both; }
+  .slot.call .note { height: var(--hc); animation-delay: 3.15s; }
+  .slot.tg .note { height: var(--ht); animation-delay: 2.35s; }
+  .slot.site .note { height: var(--hs); animation-delay: 1.55s; }
+  .sliver { position: absolute; left: 22px; right: 22px; height: 40px; border-radius: 0 0 30px 30px; background: rgba(255,255,255,.62);
+    box-shadow: 0 10px 20px -12px rgba(4,60,52,.35); }
+  .sliver.s1 { top: calc(var(--hs) - 26px); animation: fade .5s ease-out 1.9s both; }
+  .sliver.s2 { left: 44px; right: 44px; top: calc(var(--hs) - 14px); background: rgba(255,255,255,.40); animation: fade .5s ease-out 2.0s both; }
+  @keyframes land { from { opacity: 0; transform: translateY(-46px) scale(.9); } to { opacity: 1; transform: none; } }
+
+  .appic { position: relative; flex: none; width: 76px; height: 76px; border-radius: 19px; background: var(--brand-grad); display: grid; place-items: center;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 4px 10px -2px rgba(11,125,108,.35); }
+  .appic svg { width: 44px; height: 58px; }
+  .appic svg { fill: #fff; }
+  .txt { flex: 1; min-width: 0; }
+  .meta { display: flex; align-items: center; justify-content: space-between; font-size: 24px; line-height: 1.2; color: #5E6876; font-weight: 500; }
+  .meta b { font-weight: 700; color: #3A4352; }
+  .ttl { margin-top: 6px; font-size: 30px; line-height: 1.35; font-weight: 700; color: var(--ink); white-space: nowrap; }
+  .body { margin-top: 2px; font-size: 28px; line-height: 1.4; font-weight: 400; color: #3A4352; white-space: nowrap; }
+  .chan { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-inline-start: 10px; vertical-align: 2px; }
+
+  /* the call: answer and decline */
+  .cbtns { flex: none; display: flex; gap: 16px; }
+  .cbtn { position: relative; width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
+  .cbtn svg { position: relative; width: 38px; height: 38px; }
+  .cbtn.no { background: linear-gradient(160deg, #FF6B6B, #E5484D); box-shadow: 0 8px 18px -6px rgba(229,72,77,.55); }
+  .cbtn.yes { background: linear-gradient(160deg, #2DDEBF, #10AE93); box-shadow: 0 8px 18px -6px rgba(13,160,135,.6); }
+  .cbtn.yes .pulse { position: absolute; inset: 0; border-radius: 50%; background: rgba(22,199,168,.5); animation: ripple 1.6s var(--ease-out) 3.7s infinite both; }
+  @keyframes ripple { from { transform: scale(1); opacity: .9; } to { transform: scale(1.7); opacity: 0; } }
+  .slot.call .appic::after { content: ''; position: absolute; inset: -5px; border-radius: 23px; border: 3px solid rgba(255,255,255,0); }
+
+  /* ---------- the app icon, floating beside the phone ---------- */
+  .icon-wrap { position: absolute; left: 92px; top: 700px; width: 190px; height: 190px; z-index: 5; animation: pop .7s var(--ease-spring) 1.0s both; }
+  .icon-float { position: absolute; inset: 0; animation: floatI 5s ease-in-out 1.8s infinite; }
+  @keyframes floatI { 0%,100% { transform: rotate(-8deg); } 50% { transform: translateY(-14px) rotate(-6deg); } }
+  .bigic { position: absolute; inset: 0; border-radius: 46px; background: linear-gradient(135deg, #2DDEBF, #0B8A78); display: grid; place-items: center;
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.45), inset 0 -3px 8px rgba(4,60,52,.25), 0 26px 50px -18px rgba(11,125,108,.65), 0 8px 18px rgba(18,20,31,.10); }
+  .bigic::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(140px 100px at 30% 10%, rgba(255,255,255,.35), transparent 70%); }
+  .bigic svg { position: relative; width: 104px; height: 136px; filter: drop-shadow(0 4px 8px rgba(4,60,52,.25)); }
+  .bigic svg { fill: #fff; }
+  .badge { position: absolute; right: -18px; top: -18px; min-width: 66px; height: 66px; border-radius: 33px; background: #F0444E; color: #fff;
+    display: grid; place-items: center; font-size: 36px; font-weight: 700; line-height: 1; box-shadow: 0 0 0 6px #fff, 0 10px 20px -6px rgba(240,68,78,.6);
+    animation: pop .45s var(--ease-spring) 1.6s both; }
+  .badge span { grid-area: 1 / 1; }
+  .badge .n1 { animation: numOut .01s linear 2.4s both; }
+  .badge .n2 { animation: numIn .35s var(--ease-spring) 2.4s both, numOut .01s linear 3.2s both; }
+  .badge .n3 { animation: numIn .35s var(--ease-spring) 3.2s both; }
+  @keyframes numIn { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+  @keyframes numOut { to { opacity: 0; } }
+  .badge .bump { position: absolute; inset: 0; border-radius: inherit; }
+
+  /* ---------- the bell, floating on the other side; it rings with every notification ---------- */
+  .bell-wrap { position: absolute; left: 846px; top: 1046px; width: 132px; height: 132px; z-index: 5; animation: pop .6s var(--ease-spring) 1.25s both; }
+  .bell-float { position: absolute; inset: 0; animation: floatB 5.6s ease-in-out 2.2s infinite; }
+  @keyframes floatB { 0%,100% { transform: none; } 50% { transform: translateY(12px); } }
+  .bell { position: absolute; inset: 0; border-radius: 50%; background: #fff; display: grid; place-items: center; color: var(--green-2);
+    border: 1.5px solid rgba(18,20,31,.05);
+    box-shadow: 0 22px 44px -16px rgba(11,125,108,.45), 0 4px 12px rgba(18,20,31,.07); }
+  .bell svg { width: 62px; height: 62px; transform-origin: 50% 12%; animation: ringB .7s ease-in-out 1.55s, ringB .7s ease-in-out 2.35s, ringB .7s ease-in-out 3.15s; }
+  @keyframes ringB { 0%,100% { transform: none; } 15% { transform: rotate(16deg); } 35% { transform: rotate(-14deg); } 55% { transform: rotate(9deg); } 75% { transform: rotate(-5deg); } }
+  .bell .dotn { position: absolute; right: 30px; top: 28px; width: 22px; height: 22px; border-radius: 50%; background: #F0444E; box-shadow: 0 0 0 4px #fff;
+    animation: pop .4s var(--ease-spring) 1.6s both; }
+
+  /* ---------- platforms ---------- */
+  .plats { position: absolute; left: 72px; right: 72px; top: 1378px; z-index: 6; display: flex; justify-content: center; gap: 18px; }
+  .chip { display: inline-flex; align-items: center; gap: 14px; height: 78px; padding: 0 30px 0 32px; border-radius: 999px;
+    background: #fff; border: 1.5px solid rgba(18,20,31,.06); box-shadow: 0 16px 36px -14px rgba(11,125,108,.40), 0 3px 10px rgba(18,20,31,.06);
+    font-size: 32px; font-weight: 700; color: var(--ink); line-height: 1; animation: rise .7s var(--ease-out) both; }
+  .chip svg { width: 34px; height: 34px; color: var(--green-2); }
+  .chip:nth-child(1) { animation-delay: 3.75s; }
+  .chip:nth-child(2) { animation-delay: 3.9s; }
+  .chip:nth-child(3) { animation-delay: 4.05s; }
+  .chip:nth-child(4) { animation-delay: 4.2s; }
+
+  .brandline { animation: fade 1s var(--ease-out) .9s both; z-index: 6; }
+  .brandline .wm { height: 44px; width: auto; display: block; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <path id="mark" fill-rule="evenodd" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57ZM37.4 35.29L42.5 40.39L37.4 45.49L32.3 40.39ZM50 35.29L55.1 40.39L50 45.49L44.9 40.39ZM62.6 35.29L67.7 40.39L62.6 45.49L57.5 40.39Z"/>
+  </defs>
+</svg>
+<div class="story theme-light bg-light bg-grid grain">
+  <div class="aura"></div>
+
+  <header class="top">
+    <span class="kicker" data-safe="kicker"><span class="dot"></span>همیشه همراه شما</span>
+    <h1 class="headline" data-safe="headline">
+      <span class="ln">هر جا هستید،</span>
+      <span class="ln"><span class="accent">هیچ پیامی</span> از دستتان نمی‌رود</span>
+    </h1>
+  </header>
+
+  <div class="stage">
+    <div class="p-in"><div class="p-float"><div class="p-buzz">
+      <div class="phone">
+        <i class="btn-side a"></i><i class="btn-side b"></i><i class="btn-side c"></i><i class="btn-side d"></i>
+        <div class="bezel"><div class="screen">
+          <div class="island"></div>
+          <div class="sheen"></div>
+          <div class="sbar">
+            <span class="ic">
+              <svg width="30" height="20" viewBox="0 0 30 20"><rect x="0" y="13" width="5" height="7" rx="1.5" fill="#fff"/><rect x="8" y="9" width="5" height="11" rx="1.5" fill="#fff"/><rect x="16" y="5" width="5" height="15" rx="1.5" fill="#fff"/><rect x="24" y="1" width="5" height="19" rx="1.5" fill="#fff"/></svg>
+              <svg width="28" height="20" viewBox="0 0 28 20" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M2 7.5a17 17 0 0 1 24 0"/><path d="M6.5 12a10.5 10.5 0 0 1 15 0"/><circle cx="14" cy="17" r="1.8" fill="#fff" stroke="none"/></svg>
+              <svg width="46" height="22" viewBox="0 0 46 22"><rect x="1" y="1" width="39" height="20" rx="6" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="2"/><rect x="4" y="4" width="30" height="14" rx="3.5" fill="#fff"/><rect x="42" y="7" width="3" height="8" rx="1.5" fill="#fff" fill-opacity=".6"/></svg>
+            </span>
+            <span></span>
+          </div>
+          <div class="date">چهارشنبه، ۲۵ آذر</div>
+          <div class="clock">۹:۴۱</div>
+
+          <div class="stack">
+            <div class="slot call" data-safe="notification: call">
+              <div class="note">
+                <span class="appic"><svg viewBox="19.51 9.9 60.99 80.18"><use href="#mark"/></svg></span>
+                <div class="txt">
+                  <div class="meta"><b>وب‌یار</b><span>اکنون</span></div>
+                  <div class="ttl">تماس تصویری ورودی</div>
+                </div>
+                <div class="cbtns">
+                  <span class="cbtn yes"><i class="pulse"></i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg></span>
+                </div>
+              </div>
+            </div>
+            <div class="slot tg"><div class="push-c" data-safe="notification: telegram">
+              <div class="note">
+                <span class="appic"><svg viewBox="19.51 9.9 60.99 80.18"><use href="#mark"/></svg></span>
+                <div class="txt">
+                  <div class="meta"><b>وب‌یار</b><span>اکنون</span></div>
+                  <div class="ttl">پیام جدید از تلگرام</div>
+                </div>
+              </div>
+            </div></div>
+            <div class="slot site"><div class="push-c"><div class="push-t" data-safe="notification: site">
+              <i class="sliver s2"></i><i class="sliver s1"></i>
+              <div class="note">
+                <span class="appic"><svg viewBox="19.51 9.9 60.99 80.18"><use href="#mark"/></svg></span>
+                <div class="txt">
+                  <div class="meta"><b>وب‌یار</b><span>اکنون</span></div>
+                  <div class="ttl">پیام جدید از سایت</div>
+                  <div class="body">سلام، می‌خواستم بپرسم…</div>
+                </div>
+              </div>
+            </div></div></div>
+          </div>
+        </div></div>
+      </div>
+    </div></div></div>
+  </div>
+
+  <div class="icon-wrap" data-safe="app icon"><div class="icon-float">
+    <div class="bigic"><svg viewBox="19.51 9.9 60.99 80.18"><use href="#mark"/></svg></div>
+    <div class="badge"><span class="n1">۱</span><span class="n2">۲</span><span class="n3">۳</span></div>
+  </div></div>
+
+  <div class="bell-wrap" data-safe="bell"><div class="bell-float"><div class="bell">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5a6 6 0 0 1 12 0c0 3.6 1 5.6 2 6.8.4.5 0 1.2-.6 1.2H4.6c-.6 0-1-.7-.6-1.2 1-1.2 2-3.2 2-6.8z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>
+    <i class="dotn"></i>
+  </div></div></div>
+
+  <div class="plats" data-safe="platforms">
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10.5 5.5h3"/></svg>آیفون</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2"/><circle cx="12" cy="5.8" r=".6" fill="currentColor"/><path d="M10 18.5h4"/></svg>اندروید</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M9 20.5h6M12 16.5v4"/></svg>ویندوز</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="10.5" rx="1.8"/><path d="M2 19h20"/></svg>مک</span>
+  </div>
+
+  <div class="brandline" data-safe="brandline">
+    <img class="wm" src="../kit/brand/webyar-logo-fa-color.svg" alt="وب‌یار">
+    <span class="sep"></span>
+    <span class="latin">webyar.ai</span>
+  </div>
+</div>
+</body>
+</html>

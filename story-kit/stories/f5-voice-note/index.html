@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>وب‌یار</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="stage.css">
+</head>
+<body>
+<!-- f5-voice-note: the stage around WebYar's REAL chat widget, for its voice messages.
+     This page draws only what is not the widget: the white kit backdrop, the
+     logo build with its tagline and title line, a travel agency's website (the "site"
+     the widget sits on), the live captions and the waveform of each voice, the mark that
+     flies to the corner and the mouse cursor. The widget itself is
+     public/widget/loader.js from the repository, booted by capture.cjs against
+     mocked API routes; it mounts <gs-widget> into this page's body. -->
+<div class="story theme-light bg-light bg-grid grain">
+  <i class="orb o1"></i><i class="orb o2"></i>
+
+  <!-- the voice, seen: a soft glow behind the browser window, and above it the voice's
+       badge with its waveform on both sides (stage.js): perched there, quiet, while the
+       website is up, alive while a voice speaks -->
+  <i class="vglow" aria-hidden="true"></i>
+  <div class="wave" aria-hidden="true"></div>
+  <span class="vbadge" aria-hidden="true">
+    <svg class="ic-v" viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12.5" rx="3.5" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <svg class="ic-t" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z" fill="currentColor"/><path d="M15.6 9a4.2 4.2 0 0 1 0 6M18.4 6.4a8 8 0 0 1 0 11.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </span>
+
+  <!-- the website the widget lives on: a travel agency -->
+  <div class="site" data-m="site">
+    <div class="bar">
+      <span class="lights"><i></i><i></i><i></i></span>
+      <span class="url"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>آژانس مسافرتی شما</span></span>
+      <span class="bar-end"></span>
+    </div>
+    <div class="page">
+      <div class="nav">
+        <span class="brand"><i class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 3.5 3 10.6l7.1 2.8 2.8 7.1L21.5 3.5z"/><path d="m10.1 13.4 4.6-4.6"/></svg></i><i class="sk w140"></i></span>
+        <span class="menu"><i class="sk w64"></i><i class="sk w88"></i><i class="sk w76"></i><i class="pill"></i></span>
+      </div>
+
+      <div class="hero">
+        <svg class="scene" viewBox="0 0 896 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4F8F3"/><stop offset="1" stop-color="#C9EFE6"/></linearGradient>
+            <linearGradient id="seaG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7FD9C6"/><stop offset="1" stop-color="#3FB9A2"/></linearGradient>
+          </defs>
+          <rect width="896" height="300" fill="url(#skyG)"/>
+          <!-- the sky's right half: the sun and clouds; the headline has the left half -->
+          <circle cx="772" cy="82" r="44" fill="#fff" opacity=".95"/>
+          <rect x="548" y="54" width="110" height="24" rx="12" fill="#fff" opacity=".8"/>
+          <rect x="580" y="38" width="62" height="24" rx="12" fill="#fff" opacity=".8"/>
+          <rect x="420" y="176" width="84" height="18" rx="9" fill="#fff" opacity=".65"/>
+          <path d="M90 200 C 240 168, 360 222, 560 150" fill="none" stroke="#0B8A78" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round" opacity=".55"/>
+          <g transform="translate(560 150) rotate(-20)" fill="#0B8A78"><path d="M-14 -4 L14 0 L-14 4 L-9 0 Z"/><path d="M-2 -1 L-8 -12 L-4 -12 L6 -1 Z"/><path d="M-2 1 L-8 12 L-4 12 L6 1 Z"/></g>
+          <path d="M0 214 Q 112 196 224 214 T 448 214 T 672 214 T 896 214 V300 H0Z" fill="url(#seaG)"/>
+          <path d="M0 246 Q 112 230 224 246 T 448 246 T 672 246 T 896 246 V300 H0Z" fill="#2FA992" opacity=".55"/>
+          <!-- the island and its palm, on the right -->
+          <ellipse cx="690" cy="218" rx="120" ry="20" fill="#F3E6C8"/>
+          <g transform="translate(454 0)">
+            <path d="M226 214 C 230 176, 238 150, 252 128" fill="none" stroke="#8C6A45" stroke-width="7" stroke-linecap="round"/>
+            <g fill="#1FA98F"><path d="M252 128 C 226 112, 204 116, 190 130 C 214 122, 232 124, 252 130Z"/><path d="M252 128 C 274 108, 298 110, 312 124 C 288 118, 270 122, 252 130Z"/><path d="M252 128 C 246 100, 232 88, 214 86 C 232 98, 242 112, 250 130Z"/><path d="M252 128 C 262 102, 280 92, 298 94 C 280 102, 266 114, 254 130Z"/></g>
+          </g>
+        </svg>
+        <div class="hero-copy">
+          <b>سفر بعدی‌تان کجاست؟</b>
+          <i class="sk w320"></i>
+        </div>
+      </div>
+
+      <div class="search">
+        <span class="fld"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg><span><small>مقصد</small><em>کیش</em></span></span>
+        <i class="div"></i>
+        <span class="fld"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span><small>تاریخ رفت</small><i class="sk w90"></i></span></span>
+        <i class="div"></i>
+        <span class="fld"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6"/></svg><span><small>مسافران</small><em>۲ نفر</em></span></span>
+        <span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>جستجو</span>
+      </div>
+
+      <div class="row-title"><b>مقاصد محبوب</b><i class="sk w90 faint"></i></div>
+      <div class="grid">
+        <div class="card">
+          <svg class="img" viewBox="0 0 260 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="260" height="200" fill="#DDF5EF"/><circle cx="190" cy="62" r="30" fill="#fff"/>
+            <path d="M0 130 Q 65 118 130 130 T 260 130 V200 H0Z" fill="#6FD0BC"/><path d="M0 156 Q 65 144 130 156 T 260 156 V200 H0Z" fill="#3DB7A0"/>
+            <path d="M74 132 C 76 104, 82 86, 94 72" fill="none" stroke="#8C6A45" stroke-width="5" stroke-linecap="round"/>
+            <g fill="#1FA98F"><path d="M94 72 C 76 62, 60 66, 52 76 C 68 70, 82 72, 94 74Z"/><path d="M94 72 C 110 58, 126 60, 136 70 C 120 66, 106 68, 94 74Z"/><path d="M94 72 C 92 54, 82 46, 70 44 C 82 52, 88 62, 92 74Z"/></g>
+          </svg>
+          <b>کیش</b><i class="sk w60p faint"></i><span class="chip">تور</span>
+        </div>
+        <div class="card">
+          <svg class="img" viewBox="0 0 260 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="260" height="200" fill="#EAF4F7"/>
+            <rect x="0" y="150" width="260" height="50" fill="#D9E9EC"/>
+            <rect x="48" y="60" width="12" height="96" rx="4" fill="#C8DADF"/><rect x="200" y="60" width="12" height="96" rx="4" fill="#C8DADF"/>
+            <path d="M86 112 A44 44 0 0 1 174 112 Z" fill="#2DBFA6"/><rect x="128" y="56" width="4" height="16" rx="2" fill="#2DBFA6"/>
+            <rect x="80" y="110" width="100" height="44" fill="#E2EEF1"/>
+            <path d="M112 154 V134 A18 18 0 0 1 148 134 V154Z" fill="#B9D3D9"/>
+          </svg>
+          <b>اصفهان</b><i class="sk w50p faint"></i><span class="chip">تور</span>
+        </div>
+        <div class="card">
+          <svg class="img" viewBox="0 0 260 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="260" height="200" fill="#EEF7EF"/>
+            <rect x="70" y="136" width="120" height="30" rx="6" fill="#9ADCCB"/>
+            <g fill="#3FA57E"><ellipse cx="50" cy="112" rx="13" ry="46"/><ellipse cx="84" cy="102" rx="12" ry="48"/><ellipse cx="176" cy="102" rx="12" ry="48"/><ellipse cx="210" cy="112" rx="13" ry="46"/></g>
+            <rect x="0" y="160" width="260" height="40" fill="#DCEFE2"/>
+          </svg>
+          <b>شیراز</b><i class="sk w45p faint"></i><span class="chip">تور</span>
+        </div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><i class="img2 c4"></i></div>
+        <div class="card"><i class="img2 c5"></i></div>
+        <div class="card"><i class="img2 c6"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- the logo: the colour lockup (webyar-logo-fa-color.svg), split into its pieces so each can move.
+       Its three dots are the mask's holes: stage.js shapes them (diamonds, or sound bars while the mark "speaks"). -->
+  <div class="logo" data-safe="logo" data-m="logo">
+    <i class="halo"></i>
+    <svg viewBox="-1.84 -137.99 484.93 186.35" role="img" aria-label="وب‌یار">
+      <defs>
+        <mask id="mkMask" maskUnits="userSpaceOnUse" x="380" y="-100" width="115" height="145">
+          <path fill="#fff" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+          <g class="hole h1"><rect class="hr" fill="#000"/></g>
+          <g class="hole h2"><rect class="hr" fill="#000"/></g>
+          <g class="hole h3"><rect class="hr" fill="#000"/></g>
+        </mask>
+        <!-- the word is hidden right of this edge, so it seems to come out from behind the mark -->
+        <linearGradient id="edgeG" gradientUnits="userSpaceOnUse" x1="380.5" y1="0" x2="390.5" y2="0">
+          <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <mask id="wdMask" maskUnits="userSpaceOnUse" x="-20" y="-160" width="520" height="230">
+          <rect x="-20" y="-160" width="520" height="230" fill="url(#edgeG)"/>
+        </mask>
+        <linearGradient id="shineG" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+          <stop offset=".5" stop-color="#fff" stop-opacity=".7"/>
+          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <g class="word">
+        <g mask="url(#wdMask)">
+          <path class="gl g-r"  fill="#12141F" d="M23.1 -56A18 18 0 0 1 59.1 -56L59.1 -34.21A66 66 0 0 1 3.04 31.04A2.5 2.5 0 0 1 0.18 28.28A27.5 27.5 0 0 1 3.92 17.28A134.7 134.7 0 0 0 23.1 -52L23.1 -56Z"/>
+          <path class="gl g-ya" fill="#12141F" d="M139.1 -56A18 18 0 0 1 175.1 -56L175.1 -44A44 44 0 0 1 131.1 0L123.1 0A44 44 0 0 1 79.1 -44L79.1 -118A18 18 0 0 1 115.1 -118L115.1 -45A12 12 0 0 0 127.1 -33L127.1 -33A12 12 0 0 0 139.1 -45Z"/>
+          <path class="gl g-b"  fill="#12141F" d="M343.1 -56A18 18 0 0 1 379.1 -56L379.1 -44A44 44 0 0 1 335.1 0L243.1 0A44 44 0 0 1 202.25 -60.34A4 4 0 0 1 209.58 -60.57A48.14 48.14 0 0 0 253.1 -33L331.1 -33A12 12 0 0 0 343.1 -45Z"/>
+        </g>
+        <path class="wd-dot d1" fill="#12141F" d="M136.92 11L154.6 28.68L136.92 46.36L119.25 28.68Z"/>
+        <path class="wd-dot d2" fill="#12141F" d="M177.28 11L194.96 28.68L177.28 46.36L159.6 28.68Z"/>
+        <path class="wd-dot d3" fill="#12141F" d="M289.1 11L306.78 28.68L289.1 46.36L271.42 28.68Z"/>
+      </g>
+
+      <g class="mk">
+        <circle class="mk-ring" cx="437.1" cy="-26.93" r="58" vector-effect="non-scaling-stroke"/>
+        <path class="mk-fill" fill="#16C7A8" mask="url(#mkMask)" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+        <g mask="url(#mkMask)"><rect class="mk-sweep" x="492" y="-120" width="44" height="190" fill="url(#shineG)"/></g>
+        <path class="mk-line" pathLength="1" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+      </g>
+    </svg>
+  </div>
+
+  <p class="desc" data-safe="description" data-m="desc">پشتیبانی آنلاین مشتریان، <b class="accent">همه در یک پنل</b></p>
+  <!-- the title line (SERIES-FIX §1): the glyph disc at the start (right, in RTL), then «X، Y» -->
+  <p class="title" data-safe="title" data-m="title"><span class="disc" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="2.75" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5M8.75 21h6.5"/></svg></span><span class="tt">پیام صوتی، <b class="accent">به‌جای تایپ</b></span></p>
+
+  <!-- the live captions: what each voice says, as it is said (stage.js lights the words) -->
+  <div class="cap cv" data-safe="caption">
+    <p class="line"><span class="w">سلام،</span> <span class="w">برای</span> <span class="w">تور</span> <span class="w">کیش</span> <span class="w">دو</span> <span class="w">نفر</span> <span class="w">جا</span> <span class="w">دارید؟</span></p>
+  </div>
+  <div class="cap ct" data-safe="caption">
+    <p class="line"><span class="w">سلام!</span> <span class="w">بله،</span> <span class="w">برای</span> <span class="w">آخر</span> <span class="w">هفته</span> <span class="w">دو</span> <span class="w">جا</span> <span class="w">داریم.</span></p>
+  </div>
+</div>
+
+<!-- the mark on its way to the corner (positioned per frame by capture.cjs → window.__stage);
+     its dots are holes stage.js shapes: diamonds at rest, sound bars while it flies -->
+<svg class="flymark" viewBox="19.51 9.9 60.99 80.18" aria-hidden="true">
+  <defs>
+    <mask id="fmMask" maskUnits="userSpaceOnUse" x="15" y="5" width="70" height="90">
+      <rect x="15" y="5" width="70" height="90" fill="#fff"/>
+      <rect class="fh" fill="#000"/><rect class="fh" fill="#000"/><rect class="fh" fill="#000"/>
+    </mask>
+  </defs>
+  <path fill="#16C7A8" mask="url(#fmMask)" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57Z"/>
+  <path class="fm-body" fill="#fff" opacity="0" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57Z"/>
+</svg>
+
+<!-- the mouse cursor (a macOS-style arrow: screenshots never show the OS cursor) and its click ripple -->
+<i class="ripple" aria-hidden="true"></i>
+<svg class="cursor" viewBox="0 0 30 44" aria-hidden="true">
+  <path d="M3.2 2.6 L3.2 33.2 L10.4 26.4 L15.1 37.9 Q15.6 39 16.7 38.6 L20 37.2 Q21.1 36.7 20.6 35.6 L15.9 24.5 L25.6 24.5 Z" fill="#12141F" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>
+
+<script src="stage.js"></script>
+</body>
+</html>

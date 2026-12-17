@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="fa" data-duration="8" data-poster="7.6">
+<head>
+<meta charset="utf-8">
+<title>وب‌یار: معرفی</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<style>
+  /* s1: brand reveal. The mark's circle is the centre of an orbit system. */
+  :root {
+    --cx: 540px;          /* orbit centre = centre of the mark's circle */
+    --cy: 645px;
+    --s: 3.7;             /* mark scale: px per SVG unit */
+  }
+  .abs { position: absolute; }
+
+  /* ---------- light behind the mark ---------- */
+  .halo {
+    position: absolute; z-index: 0; width: 1100px; height: 1100px; border-radius: 50%;
+    left: calc(var(--cx) - 550px); top: calc(var(--cy) - 550px);
+    background: radial-gradient(circle, rgba(22,199,168,.34) 0%, rgba(22,199,168,.14) 26%, rgba(11,125,108,.06) 46%, transparent 66%);
+    animation: haloIn 1.6s var(--ease-out) both;
+  }
+  .halo i {
+    position: absolute; inset: 0; border-radius: 50%;
+    background: radial-gradient(circle, rgba(45,222,191,.28), transparent 34%);
+    animation: breathe 3.6s ease-in-out 1.6s infinite both;
+  }
+  @keyframes haloIn { from { opacity: .25; transform: scale(.35); } to { opacity: 1; transform: none; } }
+  @keyframes breathe { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.92); } }
+
+  /* ---------- orbit rings ---------- */
+  .orbits { position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    -webkit-mask-image: linear-gradient(180deg, transparent 160px, #000 310px, #000 815px, transparent 975px);
+            mask-image: linear-gradient(180deg, transparent 160px, #000 310px, #000 815px, transparent 975px); }
+  .orbits svg { position: absolute; inset: 0; }
+  .rg { fill: none; stroke-width: 1.5; stroke-dasharray: 100; stroke-linecap: round; animation: draw 1.6s var(--ease-out) both; }
+  .rg.r0 { stroke: rgba(45,222,191,.22); stroke-dasharray: .6 1.4; animation: fade 1s ease .5s both; }
+  .rg.r1 { stroke: rgba(255,255,255,.14); animation-delay: .45s; }
+  .rg.r2 { stroke: rgba(255,255,255,.11); animation-delay: .6s; }
+  @keyframes draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+
+  /* a comet of light running on each ring */
+  .comet { position: absolute; left: calc(var(--cx) - var(--r)); top: calc(var(--cy) - var(--r));
+    width: calc(var(--r) * 2); height: calc(var(--r) * 2);
+    animation: spin var(--dur) linear var(--del) infinite both, fade .8s ease var(--del) both; }
+  .comet .trail { position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent 0deg 250deg, rgba(45,222,191,.0) 250deg, rgba(110,245,220,.9) 359deg, transparent 360deg);
+    -webkit-mask: radial-gradient(circle, transparent calc(var(--r) - 2.5px), #000 calc(var(--r) - 1.5px), #000 calc(var(--r) + .5px), transparent calc(var(--r) + 1.5px));
+            mask: radial-gradient(circle, transparent calc(var(--r) - 2.5px), #000 calc(var(--r) - 1.5px), #000 calc(var(--r) + .5px), transparent calc(var(--r) + 1.5px)); }
+  .comet .head { position: absolute; left: 50%; top: 0; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+    background: #D9FFF7; box-shadow: 0 0 12px 4px rgba(45,222,191,.75), 0 0 34px 8px rgba(22,199,168,.35); }
+  .comet.rev { animation-name: spinRev, fade; }
+  .comet.rev .trail { transform: scaleX(-1); }
+  @keyframes spin { from { transform: rotate(var(--a0)); } to { transform: rotate(calc(var(--a0) + var(--turn))); } }
+  @keyframes spinRev { from { transform: rotate(var(--a0)); } to { transform: rotate(calc(var(--a0) - var(--turn))); } }
+
+  /* ---------- the mark ---------- */
+  .mark-wrap { position: absolute; z-index: 5;
+    width: calc(60.99px * var(--s)); height: calc(80.18px * var(--s));
+    left: calc(var(--cx) - 30.495px * var(--s)); top: calc(var(--cy) - 30.49px * var(--s)); }
+  .mark-glow { position: absolute; inset: 0; filter: drop-shadow(0 0 46px rgba(22,199,168,.55)) drop-shadow(0 24px 40px rgba(0,0,0,.45)); }
+  .mark { display: block; width: 100%; height: 100%; overflow: visible;
+    transform-origin: 50% 38%; animation: markIn 1.1s var(--ease-spring) .1s both; }
+  @keyframes markIn {
+    0%   { opacity: 0; transform: scale(.5); filter: blur(22px); }
+    55%  { opacity: 1; filter: blur(0); }
+    100% { opacity: 1; transform: scale(1); filter: blur(0); }
+  }
+  .dia { transform-box: fill-box; transform-origin: 50% 50%;
+    animation: diaPop .55s var(--ease-spring) var(--d) both, typing 1.4s ease-in-out var(--t) infinite; }
+  @keyframes diaPop { from { transform: scale(0) rotate(-45deg); } to { transform: none; } }
+  @keyframes typing { 0%, 46%, 100% { transform: none; } 20% { transform: translateY(-1.7px); } }
+  .sweep { animation: sweep1 1s cubic-bezier(.45,0,.25,1) 1.05s both; }
+  .sweep.s2 { animation-delay: 5.3s; animation-duration: 1.1s; }
+  @keyframes sweep1 { from { transform: translateX(130px); } to { transform: translateX(0); } }
+
+  /* shockwaves when the mark lands */
+  .shock { position: absolute; z-index: 3; width: 240px; height: 240px; border-radius: 50%;
+    left: calc(var(--cx) - 120px); top: calc(var(--cy) - 120px);
+    border: 2.5px solid rgba(45,222,191,.8); animation: shock 1.6s var(--ease-out) var(--d) both; }
+  @keyframes shock { 0% { opacity: 0; transform: scale(.85); } 8% { opacity: .9; } 100% { opacity: 0; transform: scale(3.1); } }
+
+  /* ---------- chips on the orbit ---------- */
+  /* nested: drift (slow orbit) > in (spiral out) > radius > un-in > un-drift > float > chip */
+  .sat { position: absolute; left: var(--cx); top: var(--cy); width: 0; height: 0; z-index: 4; }
+  .sat > .drift   { animation: drift 8s linear both; }
+  .sat .in        { animation: armIn 1.3s var(--ease-out) var(--d) both; }
+  .sat .rad       { animation: radius 1.3s var(--ease-out) var(--d) both; }
+  .sat .unin      { animation: unArmIn 1.3s var(--ease-out) var(--d) both; }
+  .sat .undrift   { animation: unDrift 8s linear both; }
+  .sat .float     { animation: bob 4.8s ease-in-out var(--f) infinite both; }
+  .sat .drift, .sat .in, .sat .rad, .sat .unin, .sat .undrift, .sat .float { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+  @keyframes drift   { from { transform: rotate(calc(var(--a) - 7.6deg)); } to { transform: rotate(calc(var(--a) + .4deg)); } }
+  @keyframes unDrift { from { transform: rotate(calc(7.6deg - var(--a))); } to { transform: rotate(calc(-.4deg - var(--a))); } }
+  @keyframes armIn   { from { transform: rotate(-75deg); } to { transform: none; } }
+  @keyframes unArmIn { from { transform: rotate(75deg); } to { transform: none; } }
+  @keyframes radius  { from { transform: translateX(70px); } to { transform: translateX(var(--r)); } }
+  @keyframes bob     { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
+
+  .chip {
+    position: absolute; left: 0; top: 0; translate: -50% -50%;
+    display: flex; align-items: center; gap: 16px; white-space: nowrap;
+    height: 92px; padding-inline: 14px 34px; border-radius: 999px;
+    font-size: 35px; font-weight: 500; color: #fff; line-height: 1;
+    background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.05));
+    border: 1.5px solid rgba(255,255,255,.16);
+    box-shadow: 0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.12);
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+    animation: chipIn 1s var(--ease-out) var(--d) both;
+  }
+  @keyframes chipIn { 0% { opacity: 0; transform: scale(.55); } 45% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+  .chip .ico { width: 62px; height: 62px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 30%, rgba(45,222,191,.32), rgba(22,199,168,.12));
+    border: 1.5px solid rgba(45,222,191,.42); }
+  .chip .ico svg { width: 32px; height: 32px; fill: none; stroke: #7EF5DE; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* small satellites (particles) */
+  .dot { position: absolute; left: var(--cx); top: var(--cy); width: 0; height: 0; z-index: 2;
+    animation: spin var(--dur) linear infinite both, fade .8s ease var(--del) both; }
+  .dot i { position: absolute; left: var(--r); top: 0; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%;
+    background: #BFFCEF; box-shadow: 0 0 12px 3px rgba(45,222,191,.6); }
+
+  /* ---------- type ---------- */
+  .wordmark { position: absolute; z-index: 6; left: 50%; top: 1018px; height: 100px; translate: -50% 0;
+    -webkit-mask-image: linear-gradient(270deg, #000 44%, transparent 56%); mask-image: linear-gradient(270deg, #000 44%, transparent 56%);
+    -webkit-mask-size: 300% 100%; mask-size: 300% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    animation: wipe 1.15s cubic-bezier(.33,0,.2,1) 1.7s both, lift 1.1s var(--ease-out) 1.7s both; }
+  @keyframes wipe { from { -webkit-mask-position: 0% 0; mask-position: 0% 0; } to { -webkit-mask-position: 100% 0; mask-position: 100% 0; } }
+  @keyframes lift { from { transform: translateY(18px); } to { transform: none; } }
+
+  .headline { position: absolute; z-index: 6; left: 72px; right: 72px; top: 1176px; text-align: center; }
+  .headline .ln { display: block; animation: rise 1s var(--ease-out) both; }
+  .headline .l1 { animation-delay: 2.25s; }
+  .headline .l2 { animation-delay: 2.42s; width: fit-content; margin-inline: auto; }
+
+  .brandline { z-index: 6; animation: rise .9s var(--ease-out) 3s both; }
+  .brandline img { height: 44px; display: block; }
+</style>
+</head>
+<body>
+<div class="story bg-dark bg-grid grain">
+
+  <div class="halo"><i></i></div>
+
+  <!-- orbit rings, comets and particles -->
+  <div class="orbits">
+    <svg width="1080" height="1920" viewBox="0 0 1080 1920" aria-hidden="true">
+      <circle class="rg r0" cx="540" cy="645" r="176" pathLength="100" transform="rotate(-90 540 645)"/>
+      <circle class="rg r1" cx="540" cy="645" r="248" pathLength="100" transform="rotate(-90 540 645)"/>
+      <circle class="rg r2" cx="540" cy="645" r="322" pathLength="100" transform="rotate(-90 540 645)"/>
+    </svg>
+    <div class="comet" style="--r:322px; --a0:-65.6deg; --turn:150deg; --dur:8s; --del:.9s"><div class="trail"></div><div class="head"></div></div>
+    <div class="comet rev" style="--r:248px; --a0:27.5deg; --turn:120deg; --dur:8s; --del:1.1s"><div class="trail"></div><div class="head"></div></div>
+    <div class="dot" style="--r:322px; --a0:150deg; --dur:30s; --del:1.6s"><i></i></div>
+    <div class="dot" style="--r:248px; --a0:95deg; --dur:26s; --del:1.8s"><i></i></div>
+    <div class="dot" style="--r:176px; --a0:-120deg; --dur:18s; --del:2s"><i></i></div>
+  </div>
+
+  <div class="shock" style="--d:.42s"></div>
+  <div class="shock" style="--d:.62s"></div>
+
+  <!-- the mark: the brand symbol's own paths; the three diamonds are cut out by a mask so they can pop in like typing dots -->
+  <div class="mark-wrap" data-safe="mark">
+    <div class="mark-glow">
+      <svg class="mark" viewBox="19.51 9.9 60.99 80.18" aria-label="نشانه‌ی وب‌یار">
+        <defs>
+          <linearGradient id="mkFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#26D6B7"/>
+            <stop offset=".5" stop-color="#16C7A8"/>
+            <stop offset="1" stop-color="#14BC9F"/>
+          </linearGradient>
+          <linearGradient id="mkSweep" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+            <stop offset=".5" stop-color="#fff" stop-opacity=".75"/>
+            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+          <clipPath id="mkClip"><path d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57Z"/></clipPath>
+          <mask id="mkHoles" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+            <rect x="0" y="0" width="100" height="100" fill="#fff"/>
+            <path class="dia" style="--d:.62s; --t:3.6s" fill="#000" d="M62.6 35.29L67.7 40.39L62.6 45.49L57.5 40.39Z"/>
+            <path class="dia" style="--d:.76s; --t:3.75s" fill="#000" d="M50 35.29L55.1 40.39L50 45.49L44.9 40.39Z"/>
+            <path class="dia" style="--d:.90s; --t:3.9s" fill="#000" d="M37.4 35.29L42.5 40.39L37.4 45.49L32.3 40.39Z"/>
+          </mask>
+        </defs>
+        <g mask="url(#mkHoles)">
+          <path fill="url(#mkFill)" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57Z"/>
+          <g clip-path="url(#mkClip)">
+            <g transform="rotate(24 50 50)"><rect class="sweep" x="-14" y="-30" width="18" height="160" fill="url(#mkSweep)"/><rect class="sweep s2" x="-14" y="-30" width="14" height="160" fill="url(#mkSweep)" opacity=".8"/></g>
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <!-- chips: angle and radius on the orbit (angles are the poster positions) -->
+  <div class="sat" style="--a:-90deg; --r:322px; --d:1.0s; --f:2.3s">
+    <div class="drift"><div class="in"><div class="rad"><div class="unin"><div class="undrift"><div class="float">
+      <div class="chip" data-safe="chip-chat">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-6.5L7 21v-3.5H6A2.5 2.5 0 0 1 3.5 15V7A2.5 2.5 0 0 1 6 4.5z"/><path d="M8 9.5h8M8 13h5"/></svg></span>
+        <span>چت زنده</span>
+      </div>
+    </div></div></div></div></div></div>
+  </div>
+  <div class="sat" style="--a:30deg; --r:322px; --d:1.22s; --f:2.9s">
+    <div class="drift"><div class="in"><div class="rad"><div class="unin"><div class="undrift"><div class="float">
+      <div class="chip" data-safe="chip-video">
+        <span class="ico"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.3 21 7.2v9.6l-5.5-3.1"/></svg></span>
+        <span>تماس تصویری</span>
+      </div>
+    </div></div></div></div></div></div>
+  </div>
+  <div class="sat" style="--a:150deg; --r:322px; --d:1.44s; --f:2.6s">
+    <div class="drift"><div class="in"><div class="rad"><div class="unin"><div class="undrift"><div class="float">
+      <div class="chip" data-safe="chip-ai">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M11 4.5l1.6 4.4a2 2 0 0 0 1.2 1.2l4.4 1.6-4.4 1.6a2 2 0 0 0-1.2 1.2L11 18.9l-1.6-4.4a2 2 0 0 0-1.2-1.2L3.8 11.7l4.4-1.6a2 2 0 0 0 1.2-1.2z"/><path d="M18.5 3v4M16.5 5h4"/></svg></span>
+        <span>هوش مصنوعی</span>
+      </div>
+    </div></div></div></div></div></div>
+  </div>
+
+  <img class="wordmark" data-safe="wordmark" src="../kit/brand/webyar-logo-fa-on-dark.svg" alt="وب‌یار">
+
+  <h1 class="h1 headline" data-safe="headline">
+    <span class="ln l1">همه‌ی گفتگو با مشتری،</span>
+    <span class="ln l2 accent">در یک پنل</span>
+  </h1>
+
+  <div class="brandline" data-safe="brandline">
+    <img src="../kit/brand/webyar-logo-fa-on-dark.svg" alt="وب‌یار">
+    <span class="sep"></span>
+    <span class="latin">webyar.ai</span>
+  </div>
+</div>
+</body>
+</html>

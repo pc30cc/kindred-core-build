@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="fa" data-duration="8" data-poster="7.6">
+<head>
+<meta charset="utf-8">
+<title>صندوق پیام یکپارچه</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<style>
+  :root {
+    --c-site: #16C7A8;
+    --c-tg: #229ED9;
+    --c-wa: #22C25E;
+    --c-ig: #E1306C;
+    --c-bale: #F29D0B;
+    --ig-grad: linear-gradient(45deg, #FDB44B, #F2575C 45%, #C13BB0);
+    --rh: 96px;            /* inbox row height */
+    --ink-2: #4A5261;
+    --ink-3: #6B7383;
+  }
+  /* the kit accent, mirrored so an RTL phrase starts on its light end */
+
+  /* ---------- headline block ---------- */
+  .top { position: absolute; top: 262px; left: 72px; right: 72px; text-align: center; z-index: 4; }
+  .top .kicker { animation: rise .8s var(--ease-out) .05s both; }
+  .kicker .dot { position: relative; }
+  .kicker .dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--turquoise); opacity: 0; animation: ring 1.8s var(--ease-out) 1s infinite; }
+  .headline { margin-top: 30px; font-weight: 700; letter-spacing: -.3px; }
+  .headline .ln { display: block; animation: rise .9s var(--ease-out) both; }
+  .headline .l1 { font-size: 56px; line-height: 1.45; color: var(--ink); animation-delay: .18s; }
+  .headline .l2 { font-size: 88px; line-height: 1.24; animation-delay: .34s; }
+
+  /* ---------- channel chips ---------- */
+  .chips { position: absolute; top: 584px; left: 0; right: 0; display: flex; justify-content: center; gap: 18px; z-index: 3; }
+  .chip {
+    position: relative; display: inline-flex; align-items: center; gap: 12px; height: 66px; padding: 0 26px 0 24px;
+    border-radius: 999px; background: #fff;
+    border: 1.5px solid rgba(18,20,31,.07);
+    box-shadow: 0 14px 30px -10px rgba(11,125,108,.22), 0 2px 6px rgba(18,20,31,.05);
+    font-size: 30px; font-weight: 500; color: var(--ink); line-height: 1;
+    animation: pop .7s var(--ease-spring) both;
+  }
+  .chip .d { position: relative; width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 18%, transparent); flex: none; }
+  .chip .port { position: absolute; left: 50%; bottom: -7px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px #fff, 0 2px 6px rgba(18,20,31,.18); }
+  .chip.site { --c: var(--c-site); animation-delay: .7s; }
+  .chip.tg   { --c: var(--c-tg);   animation-delay: .8s; }
+  .chip.wa   { --c: var(--c-wa);   animation-delay: .9s; }
+  .chip.ig   { --c: var(--c-ig); animation: pop .7s var(--ease-spring) 1s both, ping 1.1s ease-out 2.6s both; }
+  .chip.ig .d, .chip.ig .port { background: var(--ig-grad); }
+  .chip.bale { --c: var(--c-bale); animation-delay: 1.1s; }
+  .chip.ig .d::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--c-ig); opacity: 0; animation: ring 1s var(--ease-out) 2.6s 1 forwards; }
+  @keyframes ping {
+    0%, 100% { border-color: rgba(18,20,31,.07); box-shadow: 0 14px 30px -10px rgba(11,125,108,.22), 0 2px 6px rgba(18,20,31,.05); }
+    30% { border-color: rgba(225,48,108,.55); box-shadow: 0 14px 34px -8px rgba(225,48,108,.35), 0 0 0 6px rgba(225,48,108,.10); }
+  }
+
+  /* ---------- flow lines ---------- */
+  .flow { position: absolute; inset: 0; width: 1080px; height: 1920px; z-index: 2; pointer-events: none; overflow: visible; }
+  .flow .base { fill: none; stroke-width: 3.5; stroke-linecap: round; opacity: .9; stroke-dasharray: 100 102; animation: draw .7s var(--ease-out) both; }
+  .flow .halo { fill: none; stroke-width: 16; stroke-linecap: round; opacity: .10; stroke-dasharray: 100 102; animation: drawH .7s var(--ease-out) both; }
+  .flow .shot, .flow .loop { fill: none; stroke-width: 7; stroke-linecap: round; stroke-dasharray: 9 200; stroke-dashoffset: 9; }
+  .flow .shot { animation: shot .65s cubic-bezier(.5,0,.75,1) both; }
+  .flow .loop { animation: loop 2.4s linear infinite both; }
+  @keyframes draw { 0% { stroke-dashoffset: 100; opacity: 0; } 12% { opacity: .9; } 100% { stroke-dashoffset: 0; opacity: .9; } }
+  @keyframes drawH { 0% { stroke-dashoffset: 100; opacity: 0; } 12% { opacity: .1; } 100% { stroke-dashoffset: 0; opacity: .1; } }
+  @keyframes shot { from { stroke-dashoffset: 9; } to { stroke-dashoffset: -100; } }
+  @keyframes loop { 0% { stroke-dashoffset: 9; animation-timing-function: cubic-bezier(.4,0,.6,1); } 50% { stroke-dashoffset: -100; } 100% { stroke-dashoffset: -100; } }
+
+  /* ---------- hub: the WebYar launcher, where everything meets ---------- */
+  .hub { position: absolute; left: 482px; top: 714px; width: 116px; height: 116px; z-index: 6; animation: pop .7s var(--ease-spring) 1.05s both; }
+  .hub .core {
+    position: absolute; inset: 0; border-radius: 50%;
+    background: linear-gradient(140deg, #22D3B4, #0B7D6C);
+    box-shadow: 0 0 0 7px #fff, 0 0 0 8.5px rgba(11,125,108,.12), 0 22px 44px rgba(11,125,108,.38), 0 4px 10px rgba(18,20,31,.14);
+  }
+  .hub .core svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .hub .core .body { fill: #fff; }
+  .hub .core .dt { fill: #18AD94; transform-box: fill-box; transform-origin: 50% 50%; animation: hubDot 1.3s ease-in-out infinite both; }
+  .hub .core .d2 { animation-delay: 4.66s; } .hub .core .d1 { animation-delay: 4.5s; } .hub .core .d3 { animation-delay: 4.82s; }
+  @keyframes hubDot { 0%, 60%, 100% { transform: none; opacity: .7; } 25% { transform: translateY(-1.6px); opacity: 1; } }
+  .hub .rg { position: absolute; inset: 0; border-radius: 50%; border: 2.5px solid rgba(22,199,168,.75); opacity: 0; }
+  .hub .rg.a { animation: hubRing 1.1s var(--ease-out) 3.3s 1 forwards; }
+  .hub .rg.b { animation: hubRing 2.4s var(--ease-out) 4.8s infinite; }
+  @keyframes hubRing { from { transform: scale(1.06); opacity: .9; } to { transform: scale(1.75); opacity: 0; } }
+
+  /* soft brand light behind the inbox */
+  .aura {
+    position: absolute; left: -80px; top: 660px; width: 1240px; height: 860px; z-index: 0; pointer-events: none;
+    background: radial-gradient(closest-side, rgba(45,222,191,.26), rgba(45,222,191,.10) 55%, transparent 100%);
+    animation: fade 1.2s var(--ease-out) 1.2s both, glow 4s ease-in-out 2.6s infinite;
+  }
+
+  /* ---------- the inbox ---------- */
+  .panel {
+    position: absolute; left: 108px; right: 108px; top: 772px; z-index: 5; border-radius: 42px; overflow: hidden;
+    background: #fff; border: 1.5px solid rgba(18,20,31,.06);
+    box-shadow: 0 50px 110px -30px rgba(11,125,108,.30), 0 18px 40px -18px rgba(18,20,31,.16), 0 2px 6px rgba(18,20,31,.04);
+    animation: rise .9s var(--ease-out) .9s both;
+  }
+  .p-head {
+    height: 84px; display: flex; align-items: center; gap: 16px; padding: 0 30px;
+    border-bottom: 1.5px solid #EEF1F3;
+  }
+  .p-title { display: inline-flex; align-items: center; gap: 16px; font-size: 32px; font-weight: 700; color: var(--ink); }
+  .p-title .lt { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: #E3F6F2; color: #0B7D6C; box-shadow: inset 0 0 0 1.5px #CBEDE5; }
+  .p-title .lt svg { width: 30px; height: 30px; }
+  .p-dots { margin-right: auto; display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 16px; border-radius: 999px; background: #F4F7F7; box-shadow: inset 0 0 0 1.5px #EAEFEF; }
+  .p-dots i { width: 13px; height: 13px; border-radius: 50%; }
+
+  /* four chats, then the new one slides in on top and the list makes room */
+  .list { height: calc(var(--rh) * 4); overflow: hidden; animation: grow .75s var(--ease-out) 3.4s both; }
+  .list-in { animation: shift .75s var(--ease-out) 3.4s both; }
+  @keyframes grow { from { height: calc(var(--rh) * 4); } to { height: calc(var(--rh) * 5); } }
+  @keyframes shift { from { transform: translateY(calc(var(--rh) * -1)); } to { transform: none; } }
+
+  .row { position: relative; height: var(--rh); display: flex; align-items: center; gap: 22px; padding: 0 30px; }
+  .row + .row::before { content: ''; position: absolute; top: 0; left: 30px; right: 116px; height: 1.5px; background: #EFF2F4; }
+  .st { flex: none; min-width: 46px; display: grid; justify-items: center; gap: 6px; }
+  .av { position: relative; width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center; }
+  .av svg { width: 40px; height: 40px; fill: currentColor; }
+  .av.c1 { background: #FCE3D4; color: #A2461C; }
+  .av.c2 { background: #DCE6FB; color: #2A58A6; }
+  .av.c3 { background: #D6EFE2; color: #1D6B44; }
+  .av.c4 { background: #DDF4EF; color: #0B7D6C; }
+  .av.c5 { background: #EDE6FA; color: #5B3FA0; }
+  .rb { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .rb .l1, .rb .l2 { display: flex; align-items: center; gap: 14px; }
+  .rb .l1 { height: 42px; } .rb .l2 { height: 40px; }
+  .rb .l1 b { font-size: 31px; font-weight: 700; line-height: 1.2; color: var(--ink); }
+  .rb .l2 .pv { font-size: 28px; font-weight: 400; color: var(--ink-3); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 15px;
+    border-radius: 999px; font-size: 22px; font-weight: 500; line-height: 1;
+    background: color-mix(in srgb, var(--c) 11%, #fff); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 26%, #fff);
+    color: color-mix(in srgb, var(--c) 72%, #12141F);
+  }
+  .tag i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  .tag.ig i { background: var(--ig-grad); }
+  .site { --c: var(--c-site); } .tg { --c: var(--c-tg); } .wa { --c: var(--c-wa); } .ig { --c: var(--c-ig); } .bale { --c: var(--c-bale); }
+  .ticks { width: 36px; height: 36px; color: #0B8A78; flex: none; }
+  .time { font-size: 22px; font-weight: 500; color: #0B8A78; line-height: 1; }
+  .badge {
+    position: relative; min-width: 42px; height: 42px; padding: 0 10px; border-radius: 999px; flex: none;
+    display: grid; place-items: center; font-size: 25px; font-weight: 700; color: #fff;
+    background: linear-gradient(180deg, #1FD2B2, #0FA58C);
+    box-shadow: 0 6px 14px -4px rgba(11,138,120,.55), inset 0 1px 0 rgba(255,255,255,.3);
+    animation: pop .6s var(--ease-spring) 3.9s both;
+  }
+  .badge::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 2.5px solid rgba(22,199,168,.7); opacity: 0; animation: badgeRing 2.2s var(--ease-out) 4.6s infinite; }
+  @keyframes badgeRing { from { transform: scale(1); opacity: .9; } to { transform: scale(1.9); opacity: 0; } }
+  /* the widget's typing dots (t1: small diamonds) in a received bubble */
+  .tbub { display: inline-flex; align-items: center; gap: 9px; height: 38px; padding: 0 16px; border-radius: 19px; border-bottom-left-radius: 7px; background: #EFF3F4; }
+  .tbub i { width: 9px; height: 9px; border-radius: 2px; background: #6B7383; opacity: .45; transform: rotate(45deg); animation: typ 1.3s ease-in-out infinite both; }
+  .tbub i:nth-child(2) { animation-delay: .16s; }
+  .tbub i:nth-child(3) { animation-delay: .32s; }
+  @keyframes typ { 0%, 60%, 100% { opacity: .45; transform: rotate(45deg); } 25% { opacity: 1; transform: translateY(-4px) rotate(45deg); } }
+
+  .row.r0 { background: linear-gradient(270deg, rgba(22,199,168,.13), rgba(22,199,168,.03) 75%); }
+  .row.r0::after { content: ''; position: absolute; right: 0; top: 16px; bottom: 16px; width: 6px; border-radius: 4px 0 0 4px; background: var(--turquoise); }
+  .row.r0 .pv { color: var(--ink); font-weight: 500; }
+  .row.r0 { overflow: hidden; animation: newIn .7s var(--ease-out) 3.45s both; }
+  .row.r0 .sheen { position: absolute; top: 0; bottom: 0; left: 100%; width: 300px; z-index: 0; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(255,255,255,.9), transparent); animation: rowSheen 1.1s ease-in-out 3.75s both; }
+  .row.r0 > :not(.sheen) { position: relative; z-index: 1; }
+  .row.r0 + .row::before { display: none; }
+  @keyframes newIn { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+  @keyframes rowSheen { from { transform: translateX(0) skewX(-20deg); } to { transform: translateX(-1200px) skewX(-20deg); } }
+  .row.r1 { animation: rowIn .55s var(--ease-out) 1.78s both; }
+  .row.r2 { animation: rowIn .55s var(--ease-out) 1.88s both; }
+  .row.r3 { animation: rowIn .55s var(--ease-out) 1.98s both; }
+  .row.r4 { animation: rowIn .55s var(--ease-out) 2.08s both; }
+  @keyframes rowIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+
+  /* ---------- payoff ---------- */
+  .payoff {
+    position: absolute; left: 72px; right: 72px; top: 1378px; text-align: center;
+    display: flex; align-items: center; justify-content: center; gap: 18px;
+    font-size: 44px; font-weight: 500; line-height: 1.6; color: #2E3644;
+    animation: rise .8s var(--ease-out) 4.05s both;
+  }
+  .payoff .ic { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: rgba(22,199,168,.12); border: 1.5px solid rgba(11,138,120,.25); color: var(--green-2); flex: none; }
+  .payoff .ic svg { width: 30px; height: 30px; }
+  .payoff b { font-weight: 700; }
+  .brandline { animation: fade 1s var(--ease-out) .9s both; }
+  .brandline .wm { height: 44px; width: auto; display: block; }
+  .brandline .latin { font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="story theme-light bg-light bg-grid grain">
+  <div class="aura"></div>
+
+  <header class="top">
+    <span class="kicker" data-safe="kicker"><span class="dot"></span>صندوق پیام یکپارچه</span>
+    <h1 class="headline" data-safe="headline">
+      <span class="ln l1">سایت، تلگرام، واتس&zwnj;اپ، اینستاگرام و بله؛</span>
+      <span class="ln l2 accent">همه در یک صندوق</span>
+    </h1>
+  </header>
+
+  <div class="chips" data-safe="chips">
+    <span class="chip site"><i class="d"></i>سایت<i class="port"></i></span>
+    <span class="chip tg"><i class="d"></i>تلگرام<i class="port"></i></span>
+    <span class="chip wa"><i class="d"></i>واتس&zwnj;اپ<i class="port"></i></span>
+    <span class="chip ig"><i class="d"></i>اینستاگرام<i class="port"></i></span>
+    <span class="chip bale"><i class="d"></i>بله<i class="port"></i></span>
+  </div>
+
+  <svg class="flow" viewBox="0 0 1080 1920" id="flow"></svg>
+
+  <div class="panel" data-safe="inbox">
+    <div class="p-head">
+      <span class="p-title">
+        <span class="lt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5.5 3 13v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5l-2.5-7.5A2 2 0 0 0 16.6 4H7.4a2 2 0 0 0-1.9 1.5z"/></svg></span>
+        صندوق پیام
+      </span>
+      <span class="p-dots"><i style="background:var(--c-site)"></i><i style="background:var(--c-tg)"></i><i style="background:var(--c-wa)"></i><i style="background:var(--ig-grad)"></i><i style="background:var(--c-bale)"></i></span>
+    </div>
+    <div class="list"><div class="list-in">
+      <div class="row r0"><span class="sheen"></span>
+        <div class="av c5"><svg viewBox="0 0 24 24"><path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 10.75c-4.6 0-8 2.3-8 5.25 0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2 0-2.95-3.4-5.25-8-5.25z"/></svg></div>
+        <div class="rb">
+          <div class="l1"><b>سارا</b><span class="tag ig"><i></i>اینستاگرام</span></div>
+          <div class="l2"><span class="pv">سلام، رنگ مشکی هم دارید؟</span></div>
+        </div>
+        <div class="st"><span class="time">الان</span><span class="badge">۱</span></div>
+      </div>
+      <div class="row r1">
+        <div class="av c4"><svg viewBox="0 0 24 24"><path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 10.75c-4.6 0-8 2.3-8 5.25 0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2 0-2.95-3.4-5.25-8-5.25z"/></svg></div>
+        <div class="rb">
+          <div class="l1"><b>علی</b><span class="tag site"><i></i>سایت</span></div>
+          <div class="l2"><span class="pv">هزینه‌ی ارسال چقدر است؟</span></div>
+        </div>
+        <div class="st"><svg class="ticks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 12.5 4 4 8-9"/><path d="m10.5 15.5 1 1 8-9"/></svg></div>
+      </div>
+      <div class="row r2">
+        <div class="av c2"><svg viewBox="0 0 24 24"><path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 10.75c-4.6 0-8 2.3-8 5.25 0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2 0-2.95-3.4-5.25-8-5.25z"/></svg></div>
+        <div class="rb">
+          <div class="l1"><b>مریم</b><span class="tag tg"><i></i>تلگرام</span></div>
+          <div class="l2"><span class="tbub"><i></i><i></i><i></i></span></div>
+        </div>
+        <div class="st"></div>
+      </div>
+      <div class="row r3">
+        <div class="av c3"><svg viewBox="0 0 24 24"><path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 10.75c-4.6 0-8 2.3-8 5.25 0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2 0-2.95-3.4-5.25-8-5.25z"/></svg></div>
+        <div class="rb">
+          <div class="l1"><b>رضا</b><span class="tag wa"><i></i>واتس&zwnj;اپ</span></div>
+          <div class="l2"><span class="pv">فاکتور را برایم می‌فرستید؟</span></div>
+        </div>
+        <div class="st"><svg class="ticks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 12.5 4 4 8-9"/><path d="m10.5 15.5 1 1 8-9"/></svg></div>
+      </div>
+      <div class="row r4">
+        <div class="av c1"><svg viewBox="0 0 24 24"><path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 10.75c-4.6 0-8 2.3-8 5.25 0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2 0-2.95-3.4-5.25-8-5.25z"/></svg></div>
+        <div class="rb">
+          <div class="l1"><b>نگار</b><span class="tag bale"><i></i>بله</span></div>
+          <div class="l2"><span class="pv">ممنون، سفارشم رسید</span></div>
+        </div>
+        <div class="st"><svg class="ticks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 12.5 4 4 8-9"/><path d="m10.5 15.5 1 1 8-9"/></svg></div>
+      </div>
+    </div></div>
+  </div>
+
+  <div class="hub" data-safe="hub">
+    <span class="rg a"></span><span class="rg b"></span>
+    <div class="core">
+      <svg viewBox="9 7 42 46"><path class="body" d="M42.28 27.95A12.4 12.4 0 0 0 21.7 17.01A12.4 12.4 0 0 0 30.43 38.62A7.75 7.75 0 0 0 22.95 46.14A0.43 0.43 0 0 1 22.56 46.56A21.7 21.7 0 0 0 42.28 27.95Z"/><path class="dt d1" d="M35.21 24.12L37.32 26.23L35.21 28.34L33.1 26.23Z"/><path class="dt d2" d="M30 24.12L32.11 26.23L30 28.34L27.89 26.23Z"/><path class="dt d3" d="M24.79 24.12L26.9 26.23L24.79 28.34L22.69 26.23Z"/></svg>
+    </div>
+  </div>
+
+  <p class="payoff" data-safe="line">
+    <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M21 7H9"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h12"/></svg></span>
+    <span>دیگر بین اپ&zwnj;ها <b class="accent">جابه&zwnj;جا نشوید</b></span>
+  </p>
+
+  <div class="brandline" data-safe="brandline">
+    <img class="wm" src="../kit/brand/webyar-logo-fa-color.svg" alt="وب‌یار">
+    <span class="sep"></span>
+    <span class="latin">webyar.ai</span>
+  </div>
+</div>
+<script>
+  // Static DOM only: draw the five flow lines from each chip's port to the hub,
+  // once the fonts have set the chips' widths. No timers; CSS animates them.
+  (function () {
+    var NS = 'http://www.w3.org/2000/svg';
+    var colors = { site: '#16C7A8', tg: '#229ED9', wa: '#22C25E', ig: '#E1306C', bale: '#F29D0B' };
+    var order = ['site', 'tg', 'wa', 'ig', 'bale'];
+    // one-shot pulses: the four earlier chats, then the new Instagram message
+    var shots = { site: 1.2, tg: 1.3, wa: 1.4, bale: 1.5, ig: 2.7 };
+    // ambient pulses after the build, spread so the poster (7.6 s) catches some mid-way
+    var loops = { site: 4.5, tg: 6.0, wa: 5.6, ig: 4.2, bale: 4.85 };
+    function build() {
+      var svg = document.getElementById('flow');
+      if (svg.childNodes.length) return;
+      var defs = document.createElementNS(NS, 'defs');
+      svg.appendChild(defs);
+      var hx = 540, hy = 772;
+      order.forEach(function (k, i) {
+        var chip = document.querySelector('.chip.' + k);
+        var r = chip.getBoundingClientRect();
+        var x = r.left + r.width / 2, y = r.bottom + 2;
+        var d = 'M' + x.toFixed(1) + ' ' + y.toFixed(1) +
+          ' C' + x.toFixed(1) + ' ' + (y + 90).toFixed(1) + ' ' + hx + ' ' + (hy - 110) + ' ' + hx + ' ' + hy;
+        var g = document.createElementNS(NS, 'linearGradient');
+        g.id = 'g-' + k; g.setAttribute('gradientUnits', 'userSpaceOnUse');
+        g.setAttribute('x1', x); g.setAttribute('y1', y); g.setAttribute('x2', hx); g.setAttribute('y2', hy);
+        g.innerHTML = '<stop offset="0" stop-color="' + colors[k] + '"/><stop offset=".55" stop-color="' + colors[k] + '"/><stop offset="1" stop-color="#16C7A8"/>';
+        defs.appendChild(g);
+        [['halo', .95 + i * 0.05], ['base', .95 + i * 0.05], ['shot', shots[k]], ['loop', loops[k]]].forEach(function (p) {
+          var path = document.createElementNS(NS, 'path');
+          path.setAttribute('d', d);
+          path.setAttribute('pathLength', '100');
+          path.setAttribute('class', p[0]);
+          path.setAttribute('stroke', 'url(#g-' + k + ')');
+          path.style.animationDelay = p[1] + 's';
+          svg.appendChild(path);
+        });
+      });
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(build); else build();
+  })();
+</script>
+</body>
+</html>

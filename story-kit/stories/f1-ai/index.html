@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>وب‌یار</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="stage.css">
+</head>
+<body>
+<!-- f1-ai: the stage around WebYar's REAL chat widget, its AI agent at 3 a.m.
+     This page draws only what is not the widget: the white kit backdrop, the
+     logo build, the title line, a «۳:۱۲ بامداد» clock chip with a crescent,
+     a few twinkling sparkles, a fashion shop's page (white: the night is the
+     chip, the stars and the widget's own away state), the mark that flies to
+     the corner, its glint, and the mouse cursor. The
+     widget itself is public/widget/loader.js from the repository, booted by
+     capture.cjs against mocked API routes; it mounts <gs-widget> into this
+     page's body. -->
+<div class="story theme-light bg-light bg-grid grain">
+  <i class="orb o1"></i><i class="orb o2"></i>
+
+  <!-- a few sparkles: the night's stars, in the AI's own shape (t1's sparkle) -->
+  <div class="stars" aria-hidden="true">
+    <svg class="st s1" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s2" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s3" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s4" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s5" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s6" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s7" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <svg class="st s8" viewBox="0 0 24 24"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/></svg>
+    <i class="dot d1"></i><i class="dot d2"></i><i class="dot d3"></i><i class="dot d4"></i><i class="dot d5"></i><i class="dot d6"></i>
+  </div>
+
+  <!-- the website the widget lives on: an online fashion shop at night -->
+  <div class="site" data-m="site">
+    <div class="bar">
+      <span class="lights"><i></i><i></i><i></i></span>
+      <span class="url"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>پوشاک آنلاین شما</span></span>
+      <span class="bar-end"></span>
+    </div>
+    <div class="page">
+      <div class="promo"><i class="sk w260"></i></div>
+      <div class="nav">
+        <span class="brand"><i class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5a1.8 1.8 0 1 0-1.8-1.8"/><path d="M12 6.5v1.2L3.5 13.5a1 1 0 0 0 .6 1.8h15.8a1 1 0 0 0 .6-1.8L12 7.7"/></svg></i><i class="sk w120"></i></span>
+        <span class="menu"><i class="sk w64"></i><i class="sk w76"></i><i class="sk w58"></i><i class="sk w70"></i></span>
+        <span class="icons">
+          <i class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></i>
+          <i class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></svg></i>
+          <i class="ic bag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12h-11z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg><b></b></i>
+        </span>
+      </div>
+
+      <div class="hero">
+        <div class="rack" aria-hidden="true">
+          <svg viewBox="0 0 420 330">
+            <path class="rail" d="M30 58h360" />
+            <path class="leg" d="M48 58v262M372 58v262" />
+            <!-- hangers + garments -->
+            <g transform="translate(70 58)">
+              <path class="hg" d="M28 -10v8l-24 16h48l-24-16" /><path fill="#CFE9E1" d="M10 14h36l10 22-10 4v76h-36v-76l-10-4z"/>
+            </g>
+            <g transform="translate(150 58)">
+              <path class="hg" d="M28 -10v8l-24 16h48l-24-16" /><path fill="#E9DCCB" d="M14 14h28l4 30 22 140h-80l22-140z"/>
+            </g>
+            <g transform="translate(232 58)">
+              <path class="hg" d="M28 -10v8l-24 16h48l-24-16" /><path fill="#BFD8EE" d="M6 14h44l10 30-8 3v120h-48v-120l-8-3z"/><path fill="#AFCBE4" d="M28 14v153" stroke="#A3C2DD" stroke-width="2"/>
+            </g>
+            <g transform="translate(310 58)">
+              <path class="hg" d="M28 -10v8l-24 16h48l-24-16" /><path fill="#F0D2C7" d="M12 14h32l6 36-6 76h-32l-6-76z"/>
+            </g>
+          </svg>
+        </div>
+        <div class="copy">
+          <i class="sk k"></i>
+          <i class="sk t1"></i><i class="sk t2"></i>
+          <i class="sk s1"></i><i class="sk s2"></i>
+          <span class="ctas"><i class="cta"></i></span>
+        </div>
+      </div>
+
+      <div class="cats">
+        <span class="cat"><i class="c c1"></i><i class="sk w60"></i></span>
+        <span class="cat"><i class="c c2"></i><i class="sk w52"></i></span>
+        <span class="cat"><i class="c c3"></i><i class="sk w66"></i></span>
+        <span class="cat"><i class="c c4"></i><i class="sk w48"></i></span>
+        <span class="cat"><i class="c c5"></i><i class="sk w58"></i></span>
+      </div>
+
+      <div class="row-title"><i class="sk w200"></i><i class="sk w84 faint"></i></div>
+      <div class="grid">
+        <div class="card"><i class="img p1"><svg viewBox="0 0 100 120"><path fill="#D7EDE6" d="M32 22l14-6q4 8 8 0l14 6 12 18-11 6v56h-46v-56l-11-6z"/></svg><b class="fav"></b></i><i class="sk w70p"></i><i class="price"></i></div>
+        <div class="card"><i class="img p2"><svg viewBox="0 0 100 120"><path fill="#EBDDCB" d="M42 16h16l2 18 18 70h-56l18-70z"/></svg><b class="fav"></b></i><i class="sk w60p"></i><i class="price"></i></div>
+        <div class="card"><i class="img p3"><svg viewBox="0 0 100 120"><path fill="#C9DDF0" d="M30 20h40l10 26-8 3v58h-44v-58l-8-3z"/></svg><b class="fav"></b></i><i class="sk w75p"></i><i class="price"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- the clock: 3:12 at night (its minute turns 13 after the X). No leading
+       zero: IRANSans draws ۰ as a round "o", so «۰۳» would read as «o۳». -->
+  <div class="clock" data-safe="clock" data-m="clock">
+    <span class="moon" aria-hidden="true"><svg viewBox="0 0 24 24"><defs><linearGradient id="moonG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2DDEBF"/><stop offset="1" stop-color="#0B8A78"/></linearGradient></defs><path fill="url(#moonG)" d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span>
+    <span class="time"><span>۳:۱</span><span class="roll"><span class="r"><i>۲</i><i>۳</i></span></span></span>
+    <span class="ampm">بامداد</span>
+  </div>
+
+  <!-- the logo: the colour lockup (webyar-logo-fa-color.svg), split into its pieces so each can move (s1's) -->
+  <div class="logo" data-safe="logo" data-m="logo">
+    <i class="halo"></i>
+    <svg viewBox="-1.84 -137.99 484.93 186.35" role="img" aria-label="وب‌یار">
+      <defs>
+        <mask id="mkMask" maskUnits="userSpaceOnUse" x="380" y="-100" width="115" height="145">
+          <path fill="#fff" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+          <path class="hole h1" fill="#000" d="M418.62 -48.48L426.1 -41L418.62 -33.52L411.14 -41Z"/>
+          <path class="hole h2" fill="#000" d="M437.1 -48.48L444.58 -41L437.1 -33.52L429.62 -41Z"/>
+          <path class="hole h3" fill="#000" d="M455.58 -48.48L463.06 -41L455.58 -33.52L448.1 -41Z"/>
+        </mask>
+        <!-- the word is hidden right of this edge, so it seems to come out from behind the mark -->
+        <linearGradient id="edgeG" gradientUnits="userSpaceOnUse" x1="380.5" y1="0" x2="390.5" y2="0">
+          <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <mask id="wdMask" maskUnits="userSpaceOnUse" x="-20" y="-160" width="520" height="230">
+          <rect x="-20" y="-160" width="520" height="230" fill="url(#edgeG)"/>
+        </mask>
+        <linearGradient id="shineG" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+          <stop offset=".5" stop-color="#fff" stop-opacity=".7"/>
+          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <g class="word">
+        <g mask="url(#wdMask)">
+          <path class="gl g-r"  fill="#12141F" d="M23.1 -56A18 18 0 0 1 59.1 -56L59.1 -34.21A66 66 0 0 1 3.04 31.04A2.5 2.5 0 0 1 0.18 28.28A27.5 27.5 0 0 1 3.92 17.28A134.7 134.7 0 0 0 23.1 -52L23.1 -56Z"/>
+          <path class="gl g-ya" fill="#12141F" d="M139.1 -56A18 18 0 0 1 175.1 -56L175.1 -44A44 44 0 0 1 131.1 0L123.1 0A44 44 0 0 1 79.1 -44L79.1 -118A18 18 0 0 1 115.1 -118L115.1 -45A12 12 0 0 0 127.1 -33L127.1 -33A12 12 0 0 0 139.1 -45Z"/>
+          <path class="gl g-b"  fill="#12141F" d="M343.1 -56A18 18 0 0 1 379.1 -56L379.1 -44A44 44 0 0 1 335.1 0L243.1 0A44 44 0 0 1 202.25 -60.34A4 4 0 0 1 209.58 -60.57A48.14 48.14 0 0 0 253.1 -33L331.1 -33A12 12 0 0 0 343.1 -45Z"/>
+        </g>
+        <path class="wd-dot d1" fill="#12141F" d="M136.92 11L154.6 28.68L136.92 46.36L119.25 28.68Z"/>
+        <path class="wd-dot d2" fill="#12141F" d="M177.28 11L194.96 28.68L177.28 46.36L159.6 28.68Z"/>
+        <path class="wd-dot d3" fill="#12141F" d="M289.1 11L306.78 28.68L289.1 46.36L271.42 28.68Z"/>
+      </g>
+
+      <g class="mk">
+        <circle class="mk-ring" cx="437.1" cy="-26.93" r="58" vector-effect="non-scaling-stroke"/>
+        <path class="mk-fill" fill="#16C7A8" mask="url(#mkMask)" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+        <g mask="url(#mkMask)"><rect class="mk-sweep" x="492" y="-120" width="44" height="190" fill="url(#shineG)"/></g>
+        <path class="mk-line" pathLength="1" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+      </g>
+    </svg>
+  </div>
+
+  <p class="desc" data-safe="description" data-m="desc">پشتیبانی آنلاین مشتریان، <b class="accent">همه در یک پنل</b></p>
+  <!-- the title line (SERIES-FIX §1): the glyph disc at the start (right, in RTL), then «X، Y» -->
+  <p class="title" data-safe="title" data-m="title"><span class="disc" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 2.6c.72 4.75 3.25 7.28 8 8-4.75.72-7.28 3.25-8 8-.72-4.75-3.25-7.28-8-8 4.75-.72 7.28-3.25 8-8z"/><path d="M19 15.2c.3 1.95 1.1 2.75 3.05 3.05-1.95.3-2.75 1.1-3.05 3.05-.3-1.95-1.1-2.75-3.05-3.05 1.95-.3 2.75-1.1 3.05-3.05z"/></svg></span><span class="tt">دستیار هوش مصنوعی، <b class="accent">۲۴ ساعته پاسخ می‌دهد</b></span></p>
+</div>
+
+<!-- the mark on its way to the corner (positioned per frame by capture.cjs → window.__stage).
+     On the night launcher the glyph is turquoise on ink, so the mark stays turquoise:
+     it only closes its three holes (fm-body) before the real glyph takes over. -->
+<svg class="flymark" viewBox="19.51 9.9 60.99 80.18" aria-hidden="true"><path fill="#16C7A8" fill-rule="evenodd" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57ZM37.4 35.29L42.5 40.39L37.4 45.49L32.3 40.39ZM50 35.29L55.1 40.39L50 45.49L44.9 40.39ZM62.6 35.29L67.7 40.39L62.6 45.49L57.5 40.39Z"/><path class="fm-body" fill="#16C7A8" opacity="0" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57Z"/></svg>
+
+<!-- the glint on the landed mark: the AI's sparkle, catching the light once -->
+<svg class="glint" viewBox="-24 -24 48 48" aria-hidden="true">
+  <defs><radialGradient id="glintG"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#C9FFF3"/><stop offset="1" stop-color="#2DDEBF"/></radialGradient>
+  <radialGradient id="flareG"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".4" stop-color="#B9FBEE" stop-opacity=".45"/><stop offset="1" stop-color="#2DDEBF" stop-opacity="0"/></radialGradient></defs>
+  <circle class="flare" r="22" fill="url(#flareG)"/>
+  <path class="star" fill="url(#glintG)" d="M0 -20C1.2 -6.5 6.5 -1.2 20 0C6.5 1.2 1.2 6.5 0 20C-1.2 6.5 -6.5 1.2 -20 0C-6.5 -1.2 -1.2 -6.5 0 -20Z"/>
+</svg>
+<svg class="glint g2" viewBox="-24 -24 48 48" aria-hidden="true">
+  <path class="star" fill="url(#glintG)" d="M0 -20C1.2 -6.5 6.5 -1.2 20 0C6.5 1.2 1.2 6.5 0 20C-1.2 6.5 -6.5 1.2 -20 0C-6.5 -1.2 -1.2 -6.5 0 -20Z"/>
+</svg>
+
+<!-- the mouse cursor (a macOS-style arrow: screenshots never show the OS cursor) and its click ripple -->
+<i class="ripple" aria-hidden="true"></i>
+<svg class="cursor" viewBox="0 0 30 44" aria-hidden="true">
+  <path d="M3.2 2.6 L3.2 33.2 L10.4 26.4 L15.1 37.9 Q15.6 39 16.7 38.6 L20 37.2 Q21.1 36.7 20.6 35.6 L15.9 24.5 L25.6 24.5 Z" fill="#12141F" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>
+
+<script src="stage.js"></script>
+</body>
+</html>

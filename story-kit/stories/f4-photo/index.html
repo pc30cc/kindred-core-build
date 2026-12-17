@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>وب‌یار</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="stage.css">
+</head>
+<body>
+<!-- f4-photo: the stage around WebYar's REAL chat widget (sending a photo).
+     This page draws only what is not the widget: the white kit backdrop, the
+     logo "shot" as an instant print (a shutter flash, a white polaroid border,
+     the picture developing from pale to full colour), a sneaker shop's product
+     page (the site the widget sits on), the operating system's file chooser
+     the widget's paperclip opens, the photo that flies from it into the
+     widget, the mark that flies to the corner and the mouse cursor. The widget itself is public/widget/loader.js from the
+     repository, booted by capture.cjs against mocked API routes; it mounts
+     <gs-widget> into this page's body. -->
+<div class="story theme-light bg-light bg-grid grain">
+  <i class="orb o1"></i><i class="orb o2"></i>
+  <!-- the instant print the lockup develops in (f4's own device), its developing veil, the shutter's flash -->
+  <div class="print" aria-hidden="true"><i class="pr-img"></i></div>
+  <i class="veil" aria-hidden="true"></i>
+  <i class="flash" aria-hidden="true"></i>
+  <i class="shutter" aria-hidden="true"></i>
+
+  <!-- the website the widget lives on: a sneaker shop's product page -->
+  <div class="site" data-m="site">
+    <div class="bar">
+      <span class="lights"><i></i><i></i><i></i></span>
+      <span class="url"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>فروشگاه کتانی شما</span></span>
+      <span class="bar-end"></span>
+    </div>
+    <div class="page">
+      <div class="nav">
+        <span class="brand"><i class="tile"><svg viewBox="0 0 900 420"><use href="#shoeMini"/></svg></i><i class="sk w140"></i></span>
+        <span class="menu"><i class="sk w64"></i><i class="sk w76"></i><i class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></i><i class="ic cart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h2.2l2.1 10.2a1.6 1.6 0 0 0 1.6 1.3h7.4a1.6 1.6 0 0 0 1.6-1.2l1.4-6.3H7"/><circle cx="10" cy="19.6" r="1.2"/><circle cx="17" cy="19.6" r="1.2"/></svg><b></b></i></span>
+      </div>
+      <div class="crumbs"><i class="sk w76 faint"></i><i class="dot"></i><i class="sk w88 faint"></i><i class="dot"></i><i class="sk w120"></i></div>
+      <div class="pdp">
+        <div class="hero">
+          <i class="glow"></i>
+          <img class="shoe" src="shoe-hero.svg" alt="">
+          <i class="fav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-10.1A4.1 4.1 0 0 1 12 7.6a4.1 4.1 0 0 1 7.5 2.3C19.5 15.4 12 20 12 20z"/></svg></i>
+          <span class="dots"><i class="on"></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="thumbs">
+          <i class="th on"><img src="shoe-hero.svg" alt=""></i>
+          <i class="th t2"><img src="shoe-hero.svg" alt=""></i>
+          <i class="th t3"><img src="shoe-hero.svg" alt=""></i>
+          <i class="th t4"><img src="shoe-hero.svg" alt=""></i>
+        </div>
+        <div class="info">
+          <div class="ttl"><i class="sk t1"></i><i class="sk t2"></i></div>
+          <span class="stars"><i></i><i></i><i></i><i></i><i class="half"></i><b class="sk w90 faint"></b></span>
+          <i class="price"></i>
+          <div class="sizes"><i class="sk w120 lbl"></i>
+            <span class="chips"><b>۳۹</b><b>۴۰</b><b>۴۱</b><b>۴۲</b><b class="out">۴۳</b><b>۴۴</b></span>
+          </div>
+          <div class="buy"><i class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h2.2l2.1 10.2a1.6 1.6 0 0 0 1.6 1.3h7.4a1.6 1.6 0 0 0 1.6-1.2l1.4-6.3H7"/><circle cx="10" cy="19.6" r="1.2"/><circle cx="17" cy="19.6" r="1.2"/></svg><b></b></i><i class="wish"></i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <svg width="0" height="0" style="position:absolute"><defs>
+    <g id="shoeMini"><path fill="#0B8A78" d="M54 300 C48 252 92 220 160 212 C232 204 282 186 334 160 L556 74 C576 66 596 70 606 86 C626 100 652 112 690 108 C734 104 760 72 800 74 C832 76 850 140 848 300 Z"/><path fill="#0B7D6C" d="M58 292 L852 292 C866 292 872 304 870 316 L866 342 C864 354 854 362 840 362 L118 362 C82 362 56 350 46 332 C40 318 44 300 58 292 Z"/></g>
+  </defs></svg>
+
+  <!-- the logo: the colour lockup (webyar-logo-fa-color.svg), split into its pieces so each can move -->
+  <div class="logo" data-safe="logo" data-m="logo">
+    <i class="halo"></i>
+    <svg viewBox="-1.84 -137.99 484.93 186.35" role="img" aria-label="وب‌یار">
+      <defs>
+        <mask id="mkMask" maskUnits="userSpaceOnUse" x="380" y="-100" width="115" height="145">
+          <path fill="#fff" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+          <path class="hole h1" fill="#000" d="M418.62 -48.48L426.1 -41L418.62 -33.52L411.14 -41Z"/>
+          <path class="hole h2" fill="#000" d="M437.1 -48.48L444.58 -41L437.1 -33.52L429.62 -41Z"/>
+          <path class="hole h3" fill="#000" d="M455.58 -48.48L463.06 -41L455.58 -33.52L448.1 -41Z"/>
+        </mask>
+        <!-- the word is hidden right of this edge, so it seems to come out from behind the mark -->
+        <linearGradient id="edgeG" gradientUnits="userSpaceOnUse" x1="380.5" y1="0" x2="390.5" y2="0">
+          <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <mask id="wdMask" maskUnits="userSpaceOnUse" x="-20" y="-160" width="520" height="230">
+          <rect x="-20" y="-160" width="520" height="230" fill="url(#edgeG)"/>
+        </mask>
+        <linearGradient id="shineG" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+          <stop offset=".5" stop-color="#fff" stop-opacity=".7"/>
+          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <g class="word">
+        <g mask="url(#wdMask)">
+          <path class="gl g-r"  fill="#12141F" d="M23.1 -56A18 18 0 0 1 59.1 -56L59.1 -34.21A66 66 0 0 1 3.04 31.04A2.5 2.5 0 0 1 0.18 28.28A27.5 27.5 0 0 1 3.92 17.28A134.7 134.7 0 0 0 23.1 -52L23.1 -56Z"/>
+          <path class="gl g-ya" fill="#12141F" d="M139.1 -56A18 18 0 0 1 175.1 -56L175.1 -44A44 44 0 0 1 131.1 0L123.1 0A44 44 0 0 1 79.1 -44L79.1 -118A18 18 0 0 1 115.1 -118L115.1 -45A12 12 0 0 0 127.1 -33L127.1 -33A12 12 0 0 0 139.1 -45Z"/>
+          <path class="gl g-b"  fill="#12141F" d="M343.1 -56A18 18 0 0 1 379.1 -56L379.1 -44A44 44 0 0 1 335.1 0L243.1 0A44 44 0 0 1 202.25 -60.34A4 4 0 0 1 209.58 -60.57A48.14 48.14 0 0 0 253.1 -33L331.1 -33A12 12 0 0 0 343.1 -45Z"/>
+        </g>
+        <path class="wd-dot d1" fill="#12141F" d="M136.92 11L154.6 28.68L136.92 46.36L119.25 28.68Z"/>
+        <path class="wd-dot d2" fill="#12141F" d="M177.28 11L194.96 28.68L177.28 46.36L159.6 28.68Z"/>
+        <path class="wd-dot d3" fill="#12141F" d="M289.1 11L306.78 28.68L289.1 46.36L271.42 28.68Z"/>
+      </g>
+
+      <g class="mk">
+        <circle class="mk-ring" cx="437.1" cy="-26.93" r="58" vector-effect="non-scaling-stroke"/>
+        <path class="mk-fill" fill="#16C7A8" mask="url(#mkMask)" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+        <g mask="url(#mkMask)"><rect class="mk-sweep" x="492" y="-120" width="44" height="190" fill="url(#shineG)"/></g>
+        <path class="mk-line" pathLength="1" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+      </g>
+    </svg>
+  </div>
+
+  <p class="desc" data-safe="description" data-m="desc">پشتیبانی آنلاین مشتریان، <b class="accent">همه در یک پنل</b></p>
+  <p class="title" data-safe="title" data-m="title"><i class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="9.7" r="1.6"/><path d="m4.2 17.6 4.9-4.7a1.6 1.6 0 0 1 2.2 0l5.3 5.1"/><path d="m14.2 15.6 1.8-1.7a1.6 1.6 0 0 1 2.2 0l2.2 2.1"/></svg></i><span>ارسال عکس و فایل، <b class="accent">وسط گفتگو</b></span></p>
+</div>
+
+<!-- The operating system's file chooser (stage-drawn, neutral system greys): the
+     widget's paperclip is a real <input type=file>, whose chooser Playwright
+     intercepts; this is what the visitor's computer shows for it. Centred over
+     the browser window's page, as an OS modal opens over its window. -->
+<div class="osdlg" aria-hidden="true">
+  <div class="od-title"><span class="od-lights"><i></i><i></i><i></i></span><b>باز کردن</b></div>
+  <div class="od-tool">
+    <span class="od-nav"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></svg></i><i class="off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg></i></span>
+    <span class="od-loc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span>تصاویر</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 10 4.5 4.5 4.5-4.5"/></svg></span>
+    <span class="od-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.2"/><path d="m15.6 15.6 4 4"/></svg><span>جستجو</span></span>
+  </div>
+  <div class="od-body">
+    <div class="od-side">
+      <b>علاقه‌مندی‌ها</b>
+      <i class="od-it"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="11.5" rx="1.8"/><path d="M9 20h6M12 16v4"/></svg>دسکتاپ</i>
+      <i class="od-it"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>دانلودها</i>
+      <i class="od-it"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13.5 3.5V8.5h5"/></svg>اسناد</i>
+      <i class="od-it on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><circle cx="9" cy="9.7" r="1.5"/><path d="m4.2 17.6 4.9-4.7a1.6 1.6 0 0 1 2.2 0l5.3 5.1"/></svg>تصاویر</i>
+    </div>
+    <div class="od-grid">
+      <i class="od-cell"><span class="od-th"><img class="land" src="tile-runner.svg" alt=""></span><span class="od-nm">IMG_4198.jpg</span></i>
+      <i class="od-cell pick"><span class="od-th"><img class="land" src="photo-sneaker.jpg" alt=""></span><span class="od-nm">IMG_4207.jpg</span></i>
+      <i class="od-cell"><span class="od-th"><img class="land" src="tile-high.svg" alt=""></span><span class="od-nm">IMG_4211.jpg</span></i>
+      <i class="od-cell"><span class="od-th"><img class="port" src="tile-plant.svg" alt=""></span><span class="od-nm">IMG_4215.jpg</span></i>
+      <i class="od-cell"><span class="od-th"><img class="port" src="tile-mug.svg" alt=""></span><span class="od-nm">IMG_4220.jpg</span></i>
+      <i class="od-cell"><span class="od-th"><img class="land" src="tile-hills.svg" alt=""></span><span class="od-nm">IMG_4226.jpg</span></i>
+    </div>
+  </div>
+  <div class="od-foot">
+    <span class="od-name"><span>نام فایل:</span><i class="od-field"><span class="latin">IMG_4207.jpg</span></i></span>
+    <span class="od-btns"><b class="od-btn od-open">باز کردن</b><b class="od-btn">انصراف</b></span>
+  </div>
+</div>
+
+<!-- the chosen photo on its way into the widget (and its trail), and the ring where it lands -->
+<i class="trail t4" aria-hidden="true"><img src="photo-sneaker.jpg" alt=""></i>
+<i class="trail t3" aria-hidden="true"><img src="photo-sneaker.jpg" alt=""></i>
+<i class="trail t2" aria-hidden="true"><img src="photo-sneaker.jpg" alt=""></i>
+<i class="trail t1" aria-hidden="true"><img src="photo-sneaker.jpg" alt=""></i>
+<i class="flyphoto" aria-hidden="true"><img src="photo-sneaker.jpg" alt=""></i>
+<i class="landring" aria-hidden="true"></i>
+<!-- the glow around the real preview row while it uploads; the glow inside the team's photo as it comes in -->
+<i class="upglow" aria-hidden="true"></i>
+<i class="teamglow" aria-hidden="true"></i>
+
+<!-- the mark on its way to the corner (positioned per frame by capture.cjs → window.__stage) -->
+<svg class="flymark" viewBox="19.51 9.9 60.99 80.18" aria-hidden="true"><path fill="#16C7A8" fill-rule="evenodd" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57ZM37.4 35.29L42.5 40.39L37.4 45.49L32.3 40.39ZM50 35.29L55.1 40.39L50 45.49L44.9 40.39ZM62.6 35.29L67.7 40.39L62.6 45.49L57.5 40.39Z"/><path class="fm-body" fill="#fff" opacity="0" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57Z"/></svg>
+
+<!-- the mouse cursor (a macOS-style arrow: screenshots never show the OS cursor) and its click ripple -->
+<i class="ripple" aria-hidden="true"></i>
+<svg class="cursor" viewBox="0 0 30 44" aria-hidden="true">
+  <path d="M3.2 2.6 L3.2 33.2 L10.4 26.4 L15.1 37.9 Q15.6 39 16.7 38.6 L20 37.2 Q21.1 36.7 20.6 35.6 L15.9 24.5 L25.6 24.5 Z" fill="#12141F" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>
+
+<script src="stage.js"></script>
+</body>
+</html>

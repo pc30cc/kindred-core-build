@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fa" data-duration="8" data-poster="7.6">
+<head>
+<meta charset="utf-8">
+<title>همین امروز شروع کنید</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<style>
+  /* s8-cta: the closing call to action, on the brand gradient (the app icon's colours).
+     White lockup, a big white headline, a white pill «webyar.ai» with a shine, and an arrow
+     down to the empty zone (y 1250-1450) where the owner places Instagram's link sticker. */
+
+  .story { color: #fff; }
+  .bg-cta {
+    background:
+      radial-gradient(760px 620px at 12% 4%, rgba(255,255,255,.30), transparent 65%),
+      radial-gradient(900px 760px at 100% 100%, rgba(6,92,80,.55), transparent 65%),
+      linear-gradient(135deg, #2DDEBF 0%, #17C4A6 26%, #0FA48C 56%, #0B8A78 80%, #0B7D6C 100%);
+  }
+  /* a faint white grid, like the white stories' one */
+  .bg-cta.bg-grid::before {
+    background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px);
+    mask-image: radial-gradient(ellipse 85% 60% at 50% 42%, #000 25%, transparent 80%); }
+
+
+  /* the features of the series, as small glass bubbles floating at the edges */
+  .bub { position: absolute; width: 118px; height: 118px; z-index: 2; animation: pop .7s var(--ease-spring) both; }
+  .bub i { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; color: #fff;
+    background: linear-gradient(160deg, rgba(255,255,255,.30), rgba(255,255,255,.12)); border: 2px solid rgba(255,255,255,.42);
+    box-shadow: 0 20px 40px -16px rgba(4,60,52,.40), inset 0 1px 0 rgba(255,255,255,.5); backdrop-filter: blur(8px); }
+  .bub svg { width: 54px; height: 54px; }
+  .bub.b1 { right: 96px; top: 262px; animation-delay: .7s; }
+  .bub.b2 { left: 92px; top: 318px; width: 108px; height: 108px; animation-delay: .82s; }
+  .bub.b3 { right: 52px; top: 452px; width: 94px; height: 94px; animation-delay: .94s; }
+  .bub.b4 { left: 46px; top: 488px; width: 94px; height: 94px; animation-delay: 1.06s; }
+  .bub.b4 svg { width: 44px; height: 44px; }
+  .bub.b2 svg, .bub.b3 svg { width: 46px; height: 46px; }
+  .bub.b1 i { animation: bf1 6s ease-in-out 2s infinite; }
+  .bub.b2 i { animation: bf2 7s ease-in-out 2.2s infinite; }
+  .bub.b3 i { animation: bf1 6.5s ease-in-out 2.4s infinite; }
+  .bub.b4 i { animation: bf2 5.6s ease-in-out 2.1s infinite; }
+  @keyframes bf1 { 0%,100% { transform: none; } 50% { transform: translateY(-16px) rotate(4deg); } }
+  @keyframes bf2 { 0%,100% { transform: none; } 50% { transform: translateY(14px) rotate(-4deg); } }
+
+  /* ---------- lockup ---------- */
+  .lockup { position: absolute; left: 50%; top: 292px; width: 376px; height: 144px; margin-left: -188px; z-index: 3; }
+  .lockup svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 10px 24px rgba(4,70,60,.22)); }
+  .lockup .lt { fill: #fff; animation: wipe .9s var(--ease-out) .3s both; }
+  .lockup .mk { fill: #fff; transform-box: fill-box; transform-origin: 50% 60%; animation: markIn .8s var(--ease-spring) .02s both; }
+  @keyframes markIn { from { opacity: 0; transform: scale(.3) rotate(-25deg); } to { opacity: 1; transform: none; } }
+  /* the letters reveal right to left, the way Persian reads */
+  @keyframes wipe { from { clip-path: inset(-20% 0 -20% 100%); opacity: .2; } to { clip-path: inset(-20% 0 -20% 0); opacity: 1; } }
+
+  /* ---------- headline ---------- */
+  .headline { position: absolute; left: 72px; right: 72px; top: 506px; text-align: center; z-index: 3;
+    font-weight: 700; font-size: 104px; line-height: 1.28; letter-spacing: -.5px; color: #fff;
+    text-shadow: 0 6px 30px rgba(4,70,60,.22); }
+  .headline .ln { display: block; animation: rise .9s var(--ease-out) both; }
+  .headline .ln:nth-child(1) { animation-delay: .45s; }
+  .headline .ln:nth-child(2) { animation-delay: .6s; }
+  .free { position: relative; display: inline-block; }
+  .free svg { position: absolute; left: -8px; right: -8px; bottom: -14px; width: calc(100% + 16px); height: 40px; overflow: visible; }
+  .free path { fill: none; stroke: #fff; stroke-width: 9; stroke-linecap: round; stroke-dasharray: 420; stroke-dashoffset: 420;
+    animation: draw .7s var(--ease-out) 1.15s forwards; filter: drop-shadow(0 4px 10px rgba(4,70,60,.25)); }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+
+  .sub { position: absolute; left: 72px; right: 72px; top: 812px; z-index: 3; display: flex; justify-content: center; align-items: center; gap: 22px;
+    font-size: 40px; font-weight: 500; line-height: 1.5; color: rgba(255,255,255,.95); text-shadow: 0 3px 16px rgba(4,70,60,.25);
+    animation: rise .8s var(--ease-out) 1.05s both; }
+  .sub .sep { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.8); }
+
+  /* ---------- the button ---------- */
+  .cta-wrap { position: absolute; left: 50%; top: 928px; width: 600px; height: 136px; margin-left: -300px; z-index: 4;
+    animation: pop .7s var(--ease-spring) 1.7s both; }
+  .cta-halo { position: absolute; inset: -26px -40px; border-radius: 999px; background: radial-gradient(closest-side, rgba(255,255,255,.45), transparent);
+    animation: fade .6s ease-out 1.9s both, glow 2.6s ease-in-out 2.7s infinite; }
+  .cta { position: relative; height: 100%; border-radius: 999px; background: #fff; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; gap: 26px;
+    box-shadow: 0 28px 60px -20px rgba(4,60,52,.55), 0 6px 16px rgba(4,60,52,.18), inset 0 -3px 0 rgba(11,125,108,.10); }
+  .cta .url { font-family: 'Figtree', sans-serif; font-weight: 800; font-size: 64px; line-height: 1; letter-spacing: -.5px; color: #0B7D6C; direction: ltr; }
+  .cta .go { width: 84px; height: 84px; border-radius: 50%; background: var(--brand-grad); display: grid; place-items: center; color: #fff; flex: none;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 6px 14px -4px rgba(11,125,108,.5); }
+  .cta .go svg { width: 44px; height: 44px; }
+  .cta .shine { position: absolute; top: -20%; bottom: -20%; left: 0; width: 150px; pointer-events: none; mix-blend-mode: multiply;
+    background: linear-gradient(90deg, rgba(45,222,191,0), rgba(45,222,191,.42) 45%, rgba(130,240,220,.30) 60%, rgba(45,222,191,0));
+    animation: sweep 1.3s ease-in-out 2.4s, sweep 1.3s ease-in-out 4.8s; transform: translateX(-300%) skewX(-20deg); }
+  @keyframes sweep { from { transform: translateX(760px) skewX(-20deg); } to { transform: translateX(-160px) skewX(-20deg); } }
+
+  /* ---------- pointer to the link sticker ---------- */
+  .tap { position: absolute; left: 72px; right: 72px; top: 1110px; z-index: 3; text-align: center;
+    font-size: 44px; font-weight: 700; line-height: 1.4; color: #fff; text-shadow: 0 3px 16px rgba(4,70,60,.25);
+    animation: rise .8s var(--ease-out) 2.25s both; }
+  .arrow { position: absolute; left: 50%; top: 1170px; width: 80px; height: 84px; margin-left: -40px; z-index: 3; animation: fade .4s ease-out 2.55s both; }
+  .arrow svg { position: absolute; left: 0; width: 80px; height: 40px; overflow: visible; }
+  .arrow path { fill: none; stroke: #fff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+  .arrow svg:nth-child(1) { top: 0; animation: chev 1.5s ease-in-out 2.7s infinite both; }
+  .arrow svg:nth-child(2) { top: 34px; animation: chev 1.5s ease-in-out 2.9s infinite both; }
+  @keyframes chev { 0%,100% { opacity: .35; transform: none; } 50% { opacity: 1; transform: translateY(8px); } }
+
+  /* the zone where the link sticker goes: a soft light and rings, nothing that a sticker must hide */
+  .zone { position: absolute; left: 50%; top: 1350px; width: 0; height: 0; z-index: 1; animation: fade .8s ease-out 2.7s both; }
+  .zone .spot { position: absolute; left: -380px; top: -150px; width: 760px; height: 300px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255,255,255,.30), rgba(255,255,255,.08) 60%, transparent);
+    animation: fade .8s ease-out 2.7s both, glow 3s ease-in-out 3.5s infinite; }
+  .zone .rg { position: absolute; left: -300px; top: -95px; width: 600px; height: 190px; border-radius: 999px; border: 3px solid rgba(255,255,255,.5);
+    animation: zring 2.4s ease-out 3.1s infinite both; }
+  /* one ring that pulses out from behind the sticker; it is invisible at the poster's moment */
+  @keyframes zring { 0% { transform: scale(.86); opacity: 0; } 12% { opacity: .85; } 70% { transform: scale(1.22); opacity: 0; } 100% { transform: scale(1.22); opacity: 0; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <path id="mark" fill-rule="evenodd" d="M79.71 44.57A30 30 0 0 0 29.93 18.1A30 30 0 0 0 51.05 70.37A18.75 18.75 0 0 0 32.97 88.57A1.05 1.05 0 0 1 32 89.58A52.5 52.5 0 0 0 79.71 44.57ZM37.4 35.29L42.5 40.39L37.4 45.49L32.3 40.39ZM50 35.29L55.1 40.39L50 45.49L44.9 40.39ZM62.6 35.29L67.7 40.39L62.6 45.49L57.5 40.39Z"/>
+  </defs>
+</svg>
+<div class="story bg-cta bg-grid grain">
+  <div class="bub b1"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5z"/><path d="M9 11.5h.01M12.5 11.5h.01M16 11.5h.01"/></svg></i></div>
+  <div class="bub b2"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></svg></i></div>
+  <div class="bub b3"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.8 2.2 2.2.8-2.2.8L19 22l-.8-2.2-2.2-.8 2.2-.8z"/></svg></i></div>
+  <div class="bub b4"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.8"/><path d="M10.5 5.5h3"/></svg></i></div>
+
+  <div class="lockup" data-safe="lockup">
+    <svg viewBox="-1.84 -137.99 484.93 186.35" role="img" aria-label="وب‌یار">
+      <g class="lt">
+        <path d="M23.1 -56A18 18 0 0 1 59.1 -56L59.1 -34.21A66 66 0 0 1 3.04 31.04A2.5 2.5 0 0 1 0.18 28.28A27.5 27.5 0 0 1 3.92 17.28A134.7 134.7 0 0 0 23.1 -52L23.1 -56ZM139.1 -56A18 18 0 0 1 175.1 -56L175.1 -44A44 44 0 0 1 131.1 0L123.1 0A44 44 0 0 1 79.1 -44L79.1 -118A18 18 0 0 1 115.1 -118L115.1 -45A12 12 0 0 0 127.1 -33L127.1 -33A12 12 0 0 0 139.1 -45ZM343.1 -56A18 18 0 0 1 379.1 -56L379.1 -44A44 44 0 0 1 335.1 0L243.1 0A44 44 0 0 1 202.25 -60.34A4 4 0 0 1 209.58 -60.57A48.14 48.14 0 0 0 253.1 -33L331.1 -33A12 12 0 0 0 343.1 -45Z"/>
+        <path d="M136.92 11L154.6 28.68L136.92 46.36L119.25 28.68ZM177.28 11L194.96 28.68L177.28 46.36L159.6 28.68ZM289.1 11L306.78 28.68L289.1 46.36L271.42 28.68Z"/>
+      </g>
+      <path class="mk" fill-rule="evenodd" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88ZM418.62 -48.48L426.1 -41L418.62 -33.52L411.14 -41ZM437.1 -48.48L444.58 -41L437.1 -33.52L429.62 -41ZM455.58 -48.48L463.06 -41L455.58 -33.52L448.1 -41Z"/>
+    </svg>
+  </div>
+
+  <h1 class="headline" data-safe="headline">
+    <span class="ln">همین امروز،</span>
+    <span class="ln"><span class="free">رایگان<svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M296 22 C 220 10, 120 30, 4 16"/></svg></span> شروع کنید</span>
+  </h1>
+
+  <div class="sub" data-safe="line"><span>نصب در ۵ دقیقه</span><span class="sep"></span><span>بدون نیاز به برنامه‌نویس</span></div>
+
+  <div class="cta-wrap" data-safe="button">
+    <div class="cta-halo"></div>
+    <div class="cta">
+      <span class="url">webyar.ai</span>
+      <span class="go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></span>
+      <i class="shine"></i>
+    </div>
+  </div>
+
+  <div class="tap" data-safe="tap label">روی لینک بزنید</div>
+  <div class="arrow" data-safe="arrow"><svg viewBox="0 0 80 40"><path d="M10 8l30 26 30-26"/></svg><svg viewBox="0 0 80 40"><path d="M10 8l30 26 30-26"/></svg></div>
+
+  <div class="zone"><i class="spot"></i><i class="rg"></i></div>
+</div>
+</body>
+</html>

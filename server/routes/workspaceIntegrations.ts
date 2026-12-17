@@ -224,6 +224,23 @@ workspaceIntegrationsRouter.get('/:workspaceId/email-templates', async (req, res
 });
 
 // ── Workspace provider settings (email/ai/webhook) ─────────────────────
+/**
+ * A provider row as the browser may see it: every field but `secrets`, which
+ * becomes `secretSet` (which secret names are stored, never their values).
+ * The secrets never leave the server again (docs/design/2026-12-16-ai-models.md
+ * §2.12): the PUT merges a blank secret with the stored one itself.
+ */
+export function redactProviderSetting(row: Record<string, unknown>): Record<string, unknown> {
+  const { secrets, ...rest } = row;
+  const secretSet: Record<string, boolean> = {};
+  if (secrets && typeof secrets === 'object' && !Array.isArray(secrets)) {
+    for (const [name, value] of Object.entries(secrets as Record<string, unknown>)) {
+      if (value !== null && value !== undefined && value !== '') secretSet[name] = true;
+    }
+  }
+  return { ...rest, secretSet };
+}
+
 workspaceIntegrationsRouter.get('/:workspaceId/providers', async (req, res) => {
   const config = serverConfigOf(req);
   if (!(await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true }))) return;
@@ -234,7 +251,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/providers', async (req, res) => {
     .eq('workspace_id', req.params.workspaceId)
     .order('provider_type');
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ settings: data });
+  return res.json({ settings: ((data ?? []) as Array<Record<string, unknown>>).map(redactProviderSetting) });
 });
 
 /**
@@ -294,10 +311,25 @@ workspaceIntegrationsRouter.put('/:workspaceId/providers', async (req, res) => {
     }
   }
   const sb = getServiceClient(config);
+  // The browser no longer holds the stored secrets (the GET answers
+  // secretSet only): a secret sent blank, or not sent, keeps the stored one;
+  // null removes it.
+  const { data: stored, error: storedError } = await sb
+    .from('workspace_provider_settings')
+    .select('secrets')
+    .eq('workspace_id', req.params.workspaceId)
+    .eq('provider_type', parsed.data.provider_type)
+    .maybeSingle();
+  if (storedError) return res.status(500).json({ error: storedError.message });
+  const secrets: Record<string, unknown> = { ...(((stored as { secrets?: Record<string, unknown> } | null)?.secrets) ?? {}) };
+  for (const [name, value] of Object.entries(parsed.data.secrets)) {
+    if (value === null) delete secrets[name];
+    else if (value !== undefined && value !== '') secrets[name] = value;
+  }
   const { data, error } = await sb
     .from('workspace_provider_settings')
     .upsert(
-      { workspace_id: req.params.workspaceId, ...parsed.data },
+      { workspace_id: req.params.workspaceId, ...parsed.data, secrets },
       { onConflict: 'workspace_id,provider_type' },
     )
     .select()
@@ -305,7 +337,7 @@ workspaceIntegrationsRouter.put('/:workspaceId/providers', async (req, res) => {
   if (error) return res.status(500).json({ error: error.message });
   // provider_type 'call' is the widget's call-channel overrides.
   publishCacheInvalidation([`widget:${req.params.workspaceId}`]);
-  return res.json({ setting: data });
+  return res.json({ setting: redactProviderSetting((data ?? {}) as Record<string, unknown>) });
 });
 
 // DELETE stays open to every provider_type on purpose: it can only remove a

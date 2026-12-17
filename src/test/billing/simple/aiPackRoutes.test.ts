@@ -220,6 +220,10 @@ describe('GET /ai', () => {
       sellable: true,
       reason: null,
       can_manage: true,
+      // PR 4: on the fixed basis (no measured profile): 5000 Rial a
+      // conversation = 0.8333 cents, unrounded; 4,005,999 / 5000 = 801; packs
+      // rounded down like the wallet: $6 = 3,600,000 → 720; $24 = 14,400,000 → 2880.
+      conversations: { cost_wallet: 5000, cost_minor: 0.8333, model: null, available: 801, packs: { s: 720, b: 2880 } },
     });
     expect(rpcNames()).toEqual(['billing_ai_wallet_rate']);
     expect(h.rpcCalls[0][1]).toEqual({ p_currency: 'USD' });

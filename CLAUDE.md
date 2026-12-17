@@ -142,6 +142,84 @@ screen or admin route for it. A pair is written by hand on the database
 (user_a < user_b, both members). Guard (only `teamVisibility.ts` reads the
 table): `src/test/teamCalls/teamVisibility.test.ts`.
 
+## AI models, failover and prices (owner, 2026-12-16)
+
+When a model does not answer, the next one answers on its own, on both
+brands, and the customer pays the model that answered. Core decides, the AI
+Runtime executes one attempt per call: the failover loop is
+`runOneCompletion` (`server/services/ai/index.ts`), inside the idempotency
+memo and the operation's one billing Run; the route is `resolveAIRoute`
+(`server/services/ai/routing.ts`: a workspace BYOK row alone, else
+`default_ai_provider` plus its same-provider `fallback_models`); the failure
+classes are `shared/ai/failover.ts`; the in-process cooldowns
+`server/services/ai/health.ts`. Interactive calls get 40 s / 3 attempts,
+background ones 90 s / 4. A failed attempt is a FAILED billing step with no
+usage event (free); the answer is priced with its own provider and model
+(the old `PLATFORM_FALLBACK` cap is gone); under ENFORCED (both brands) a
+model without an open rate card is never called (no price, no route). When
+every model fails, the visitor is handed to the team (`no_ai_provider`). A
+provider's own "insufficient credits" is never the workspace's credit. The
+runtime answers a provider failure with 424, not 502 (Cloudflare, in front of
+`ai.webyar.ai`, replaces a 502 body with its own page), with optional
+`providerStatus`/`providerCode`/`errorClass`; contract stays `'1'`. gpt-5+
+and gpt-6* take `max_completion_tokens`, and a refused `max_tokens` /
+`temperature` is re-shaped once. Runbook, classes, cooldowns, billing and
+rollout: `docs/operations/AI_MODELS.md`; design and the later PRs (catalog,
+encrypted keys, prices on the panel, plan-level choice):
+`docs/design/2026-12-16-ai-models.md`.
+
+Since migration 307 (PR 2) Super Admin → Providers → AI is its own panel
+(`src/features/aiModels`, `/api/admin/ai`, `server/routes/adminAiModels.ts`):
+several vendors at once, each key encrypted under `PLUGIN_SECRETS_MASTER_KEY`
+in `ai_platform_providers` (a browser sees a fingerprint only); the catalog
+(`ai_models` + the append-only rate cards, prices published through
+`ai_publish_rate_card`), sorted by cost per conversation; the routing chain
+`app_runtime_config.ai_model_routing` (default, ordered fallbacks, embedding
+provider, budget), written only by its own audited route (the generic
+runtime-config route refuses it); health marks in `ai_model_health`. No
+price, no route: 422 `price_required`. The resolver is BYOK → (workspace
+choice, PR 3) → platform chain → legacy `default_ai_provider`, from a
+per-process snapshot dropped by cache scopes `ai` and `all`. Every routing
+save mirrors the chain's model on the legacy row's provider into
+`default_ai_provider.model` (owner decision 7: workers 17/22 and RESPOK's
+twins cannot decrypt yet); its plaintext key stays until every AI-calling app
+holds the master key. A dead model, a rejected key or an empty
+quota shows a banner on `/admin` and mails every platform admin, at most
+once per 6 h per (provider, model) across processes
+(`ai_model_health.last_alerted_at`; `server/services/ai/healthAlerts.ts`;
+never a key in the mail). Super Admin runbook and rollout:
+`docs/operations/AI_MODELS.md`, "Super Admin runbook".
+
+Since migration 308 (PR 3) a workspace may choose its model when its plan has
+`ai_model_choice` (off by default, per plan only, no migration names it;
+`shared/aiModelChoice.ts`): owners and admins pick on the AI section's
+Behavior page among the models the Super Admin marked "Workspaces may choose"
+(enabled, priced, provider enabled), each with its cost per conversation in
+the account's currency (Toman in Iran); members see it; without the key a
+locked card names no model. `GET`/`PUT /api/ai-agent/model-choice`
+(`server/routes/ai-agent/modelChoice.ts`); the resolver puts the valid choice
+first, then the platform chain without it; a saved choice is kept but ignored
+when the plan drops the key or the model is no longer offered. The
+playground's override is limited to those models or the effective head
+model. Settings → Providers has no AI card, and its GET answers `secretSet`,
+never `secrets`. Runbook: `docs/operations/AI_MODELS.md`, "Workspace model
+choice".
+
+Since PR 4 (no migration) every customer "≈ N conversations" is a model's
+rate card × FX × multiplier × the token profile
+(`server/services/ai/conversationPricing.ts`), by two rules. The website
+(`GET /api/plans` `ai_credit`) follows the effective platform default only
+once the Super Admin turns on "Use the measured profile for public prices"
+(off by default, owner decision 11); until then, and whenever anything is
+missing, `AI_CONVERSATION_COST_IRR` (5000 Rial). The panel (the billing
+page's plan picker, AI card and packs) always follows the model, whatever the
+switch: the workspace's saved model on a plan with `ai_model_choice`, else
+the platform default, at the workspace's own multiplier and with PR 3's
+profile reader (measured, else 4,000 / 500), so it agrees with the model
+card; 5000 only when an input is missing. Rollout (measure on both brands,
+check, then switch the website on): `docs/operations/AI_MODELS.md`, "Prices
+follow the model".
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and
@@ -706,6 +784,45 @@ over unchanged. A full disk stops Postgres too.
     no-op, EXECUTE for `service_role` only). The file applied is sha256
     `fedfe681…`. The function before it, a schema dump, the dry run and the
     run's log: `/root/webyar-migrate-306/`. RESPOK by its migrator on push.
+    Then `307_ai_model_routing.sql` (AI providers with encrypted keys,
+    `ai_models`' catalog columns, `ai_model_health` with the alert slot
+    `last_alerted_at`; Super Admin's data reset keeps `ai_platform_providers`;
+    it writes no data) and `307b_ai_model_alert_email_template.sql` (the AI
+    health alert's email template `ai_model_alert`, fa/en/tr for both
+    editions, added only where no row exists), applied by hand in one run
+    before the merge of PR 2 (AI model catalog), 2026-12-16 18:07:07 UTC
+    (ledger 18:07:07.377 and 18:07:07.426), after a dry run of both inside one
+    `BEGIN … ROLLBACK` at 17:42 on WebYar and on RESPOK's database (both new
+    tables RLS on, `service_role` only; the 3 `ai_models` rows at the new
+    defaults; `admin_reset_settings_tables` 55 → 56 entries, the new one
+    `ai_platform_providers`, the rest as live; a second run a no-op; nothing
+    left after the rollback). 307b inserted the 6 `ai_model_alert` rows
+    (fa/en/tr × iran/international). The files applied are sha256
+    `aa8f9901…` (307) and `62925c24…` (307b). A schema dump of `ai_models`
+    and `email_templates`, a data dump of both, the function before, the dry
+    run and the run's logs: `/root/webyar-migrate-307/`. The ledger holds 316
+    files. RESPOK by its migrator on push (its overlay touches neither
+    table's new rows; the templates carry no brand name).
+    Then `308_workspace_ai_model_choice.sql` (a workspace's own AI model,
+    `workspace_ai_model_choice`: one row per workspace, server-only; Super
+    Admin's data-only purge keeps it: `admin_reset_settings_tables` gets that
+    table; it writes no data), applied by hand before the merge of #450 (PR 3,
+    workspace model choice), 2026-12-16 21:21:43 UTC (ledger
+    21:21:43.542735; WebYar's ledger 316 → 317 files). A first dry run of an
+    earlier version of the file (CHECK length 1-128) ran at about 18:09
+    (`first-dry-run-a0949b02/`); the file applied, sha256 `85651f37…`, was
+    dry-run inside `BEGIN … ROLLBACK` on both databases at 20:07:23 (RLS on,
+    `service_role` only through the policy `service_role_only`; the reset
+    list 56 → 57; a 160-character model id accepted, 161 and empty refused; a
+    second run a no-op; nothing left after the rollback). A schema dump of
+    `workspaces`, the function before, the dry runs and the run's log:
+    `/root/webyar-migrate-308/` (RESPOK's dry run: `/root/respok-migrate-308/`).
+    RESPOK by its migrator on push. After the deploy, the plan key
+    `ai_model_choice` (no migration) is turned on for `business-ai` on both
+    databases through Super Admin → Plans: ON AT <date, UTC, and actor, to be
+    filled>; the models to offer get "Workspaces may choose" in Super Admin →
+    Providers → AI (`docs/operations/AI_MODELS.md`, "Workspace model choice",
+    Rollout).
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

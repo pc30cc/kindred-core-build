@@ -1,10 +1,12 @@
 import type { TranslationKeys } from './en';
 import { widgetBridgeFa } from '../widgetBridge';
 import { widgetCatalogFa } from '../widgetCatalog';
+import { adminAiModelsFa } from '../adminAiModels';
 
 const fa: TranslationKeys = {
   widgetBridge: widgetBridgeFa,
   widgetCatalog: widgetCatalogFa,
+  adminAiModels: adminAiModelsFa,
     billing: {
     locks: {
       report: {
@@ -374,6 +376,10 @@ const fa: TranslationKeys = {
         planPart: 'اعتبار پلن {{amount}}، تا {{date}}',
         planPartNoDate: 'اعتبار پلن {{amount}}',
         purchasedPart: 'خریداری‌شده {{amount}}، بدون تاریخ انقضا',
+        conversationsAvailable: '≈ {{count}} گفتگوی هوش مصنوعی',
+        conversationsAvailableModel: '≈ {{count}} گفتگوی هوش مصنوعی با {{model}}',
+        conversationCost: 'حدود {{amount}} برای هر گفتگو',
+        packConversations: '≈ {{count}} گفتگو',
         packsTitle: 'خرید اعتبار هوش مصنوعی',
         packCredit: '{{credit}} اعتبار هوش مصنوعی',
         bonus: '+{{percent}}٪',
@@ -467,6 +473,8 @@ const fa: TranslationKeys = {
         data_retention_days: 'نگهداری داده تا {{value}} روز',
       },
       aiCreditMonthly: '{{value}} اعتبار هوش مصنوعی در ماه',
+      aiConversations: '≈ {{count}} گفتگوی هوش مصنوعی در ماه',
+      aiConversationsModel: '≈ {{count}} گفتگوی هوش مصنوعی در ماه با {{model}}',
       feat: {
         chat_widget: 'ویجت گفتگوی سایت',
         telegram: 'تلگرام', whatsapp: 'واتساپ', instagram: 'اینستاگرام', x: 'ایکس (توییتر)', bale: 'بله', sms: 'پیامک', email: 'ایمیل',
@@ -475,6 +483,7 @@ const fa: TranslationKeys = {
         ai_kb_builder: 'ساخت خودکار پایگاه دانش',
         ai_operator_assist: 'کمک هوشمند به اپراتور',
         ai_advanced_tools: 'ابزارهای پیشرفتهٔ هوش مصنوعی',
+        ai_model_choice: 'انتخاب مدل هوش مصنوعی',
         knowledge_base: 'پایگاه دانش', help_center: 'مرکز راهنما',
         call_center: 'مرکز تماس', call_recording: 'ضبط تماس', call_queue: 'صف تماس', voice_video: 'تماس صوتی و تصویری',
         team_calls: 'تماس با همکاران در پنل و اپ‌های موبایل',
@@ -6692,11 +6701,11 @@ const fa: TranslationKeys = {
       emailTemplates: {
         edition: { iran: 'در حال ویرایش قالب‌های ایمیل نسخه‌ی ایران هستید. نسخه‌ی بین‌المللی قالب‌های خودش را دارد.', international: 'در حال ویرایش قالب‌های ایمیل نسخه‌ی بین‌المللی هستید. نسخه‌ی ایران قالب‌های خودش را دارد.' },
         filterCategory: 'فیلتر بر اساس دسته', allCategories: 'همه دسته‌ها', categories: { auth: 'احراز هویت', transactional: 'تراکنشی', notification: 'اعلان‌ها', billing: 'مالی و صورتحساب' },
-        slugs: { verification_code: 'کد تأیید', email_test: 'ایمیل آزمایشی', offline_message_received: 'دریافت پیام آفلاین', offline_messages_summary: 'خلاصه‌ی پیام‌های آفلاین', subscription_activated: 'فعال شدن پلن', wallet_deposit_received: 'شارژ کیف پول', ai_credit_purchased: 'خرید اعتبار هوش مصنوعی', trial_ending_soon: 'نزدیک شدن پایان دوره‌ی آزمایشی', trial_expired: 'پایان دوره‌ی آزمایشی', email_verify: 'تأیید ایمیل', password_reset: 'بازنشانی رمز عبور', magic_link: 'ورود با پیوند یک‌بارمصرف', welcome: 'ایمیل خوش‌آمدگویی', invite_member: 'دعوت عضو تیم', invite_otp: 'کد تأیید دعوت', payment_success: 'پرداخت موفق', payment_failed: 'پرداخت ناموفق', subscription_renewed: 'تمدید اشتراک', subscription_cancelled: 'لغو اشتراک', new_conversation: 'گفتگوی جدید', task_assigned: 'تخصیص وظیفه', account_expiry: 'هشدار انقضای حساب', system_alert: 'هشدار سیستم', invoice_issued: 'صدور صورتحساب', invoice_reminder: 'یادآوری پرداخت', invoice_due: 'سررسید صورتحساب', invoice_past_due: 'صورتحساب معوق', wallet_autopay_insufficient: 'کسری موجودی کیف پول', payment_received: 'دریافت پرداخت', subscription_restored: 'فعال‌سازی مجدد اشتراک', subscription_free_fallback: 'انتقال به پلن رایگان', billing_renewal_reminder: 'یادآوری تمدید پلن', billing_renewed: 'تمدید پلن', billing_expired: 'پایان پلن', billing_plan_changed: 'تغییر پلن', billing_change_scheduled: 'ثبت تغییر پلن', billing_payment_receipt: 'رسید پرداخت', billing_plan_activated: 'فعال شدن پلن', billing_trial_ending: 'نزدیک شدن پایان دوره‌ی آزمایشی', billing_trial_ended: 'پایان دوره‌ی آزمایشی', operator_unread_digest: 'اپراتور — گفتگوهای منتظر', operator_conversation_transcript: 'اپراتور — متن گفتگو', operator_invoice_paid: 'اپراتور — پرداخت دریافت‌شده', operator_weekly_summary: 'اپراتور — خلاصه‌ی هفتگی', operator_product_update: 'اپراتور — اعلان محصول', billing_card_renewed: 'تمدید پلن با کارت', billing_card_payment_failed: 'پرداخت ناموفق با کارت', billing_card_removed: 'حذف کارت', billing_locked_data_deletion: 'اطلاع حذف داده‌های قفل‌شده', billing_ai_pack_purchased: 'افزوده شدن اعتبار هوش مصنوعی', visitor_conversation_transcript: 'بازدیدکننده — متن گفتگو' },
+        slugs: { ai_model_alert: 'هشدار مدل هوش مصنوعی (مدیران پلتفرم)', verification_code: 'کد تأیید', email_test: 'ایمیل آزمایشی', offline_message_received: 'دریافت پیام آفلاین', offline_messages_summary: 'خلاصه‌ی پیام‌های آفلاین', subscription_activated: 'فعال شدن پلن', wallet_deposit_received: 'شارژ کیف پول', ai_credit_purchased: 'خرید اعتبار هوش مصنوعی', trial_ending_soon: 'نزدیک شدن پایان دوره‌ی آزمایشی', trial_expired: 'پایان دوره‌ی آزمایشی', email_verify: 'تأیید ایمیل', password_reset: 'بازنشانی رمز عبور', magic_link: 'ورود با پیوند یک‌بارمصرف', welcome: 'ایمیل خوش‌آمدگویی', invite_member: 'دعوت عضو تیم', invite_otp: 'کد تأیید دعوت', payment_success: 'پرداخت موفق', payment_failed: 'پرداخت ناموفق', subscription_renewed: 'تمدید اشتراک', subscription_cancelled: 'لغو اشتراک', new_conversation: 'گفتگوی جدید', task_assigned: 'تخصیص وظیفه', account_expiry: 'هشدار انقضای حساب', system_alert: 'هشدار سیستم', invoice_issued: 'صدور صورتحساب', invoice_reminder: 'یادآوری پرداخت', invoice_due: 'سررسید صورتحساب', invoice_past_due: 'صورتحساب معوق', wallet_autopay_insufficient: 'کسری موجودی کیف پول', payment_received: 'دریافت پرداخت', subscription_restored: 'فعال‌سازی مجدد اشتراک', subscription_free_fallback: 'انتقال به پلن رایگان', billing_renewal_reminder: 'یادآوری تمدید پلن', billing_renewed: 'تمدید پلن', billing_expired: 'پایان پلن', billing_plan_changed: 'تغییر پلن', billing_change_scheduled: 'ثبت تغییر پلن', billing_payment_receipt: 'رسید پرداخت', billing_plan_activated: 'فعال شدن پلن', billing_trial_ending: 'نزدیک شدن پایان دوره‌ی آزمایشی', billing_trial_ended: 'پایان دوره‌ی آزمایشی', operator_unread_digest: 'اپراتور — گفتگوهای منتظر', operator_conversation_transcript: 'اپراتور — متن گفتگو', operator_invoice_paid: 'اپراتور — پرداخت دریافت‌شده', operator_weekly_summary: 'اپراتور — خلاصه‌ی هفتگی', operator_product_update: 'اپراتور — اعلان محصول', billing_card_renewed: 'تمدید پلن با کارت', billing_card_payment_failed: 'پرداخت ناموفق با کارت', billing_card_removed: 'حذف کارت', billing_locked_data_deletion: 'اطلاع حذف داده‌های قفل‌شده', billing_ai_pack_purchased: 'افزوده شدن اعتبار هوش مصنوعی', visitor_conversation_transcript: 'بازدیدکننده — متن گفتگو' },
         availableVariables: 'متغیرهای قابل استفاده', subject: 'موضوع', subjectPlaceholder: 'موضوع ایمیل…', htmlBody: 'بدنه HTML', preview: 'پیش‌نمایش', previewTitle: 'پیش‌نمایش قالب ایمیل', plainTextBody: 'بدنه متن ساده (اختیاری)', plainTextPlaceholder: 'متن جایگزین ساده…', delete: 'حذف', duplicate: 'کپی برای زبان دیگر', update: 'به‌روزرسانی قالب', create: 'ساخت قالب',
         toasts: { loadFailed: 'بارگذاری قالب‌ها ناموفق بود', required: 'موضوع و بدنه HTML الزامی است', updated: 'قالب به‌روزرسانی شد', created: 'قالب ساخته شد', updateFailed: 'به‌روزرسانی قالب ناموفق بود', createFailed: 'ساخت قالب ناموفق بود', deleted: 'قالب حذف شد', deleteFailed: 'حذف قالب ناموفق بود', allLocales: 'این قالب برای تمام زبان‌های فعال وجود دارد', duplicated: 'قالب برای {{locale}} کپی شد', duplicateFailed: 'کپی قالب ناموفق بود', copied: '{{variable}} کپی شد', inUse: 'پلتفرم این ایمیل را می‌فرستد: قالبش را می‌توانید تغییر دهید، اما نمی‌توانید حذف یا خاموشش کنید.', contentRefused: 'ذخیره نشد. {{problems}}' },
         groups: { legacy: 'دیگر فرستاده نمی‌شود', notSentHere: 'در این نسخه فرستاده نمی‌شود' },
-        descriptions: { email_verify: 'لینکی که حساب تازه با آن نشانی ایمیلش را تأیید می‌کند.', verification_code: 'کد یک‌بارمصرف برای ثبت‌نام با ایمیل، و برای مشتری فروشگاهی که سفارشش را پیگیری می‌کند.', password_reset: 'لینک انتخاب رمز تازه، از فرم فراموشی رمز یا فرستاده‌شده از سوپر ادمین.', invite_member: 'دعوت به تیم یک فضای کاری، همراه با لینک آن.', invite_otp: 'کد یک‌بارمصرفی که فرد دعوت‌شده برای پیوستن به تیم وارد می‌کند.', email_test: 'ایمیلی که سوپر ادمین از ارائه‌دهندگان ← ایمیل می‌فرستد تا ببیند ایمیل‌ها فرستاده می‌شوند.', visitor_conversation_transcript: 'متن گفتگویی که بازدیدکننده از پنجرهٔ گفتگو درخواست می‌کند.', operator_unread_digest: 'خلاصهٔ گفتگوهایی که هنوز منتظر پاسخ اپراتور هستند.', operator_conversation_transcript: 'متن گفتگویی که اپراتور به آن رسیدگی کرده، وقتی حل شد.', operator_invoice_paid: 'به مالک و مدیران فضای کاری خبر می‌دهد که پرداختی دریافت شد.', operator_weekly_summary: 'هفتهٔ فضای کاری در چند عدد: گفتگوها، حل‌شده‌ها و پیام‌ها.', operator_product_update: 'اطلاعیهٔ سوپر ادمین برای همهٔ اعضای تیم‌ها.', offline_message_received: 'به مالک و مدیران فضای کاری خبر می‌دهد که بازدیدکننده‌ای وقتی تیم در دسترس نبود پیام گذاشته است.', offline_messages_summary: 'چند پیام آفلاین دیگر در دقیقه‌های بعد رسید؛ یک بار و در پایان فرستاده می‌شود.', billing_renewal_reminder: 'یادآوری چند روز پیش از تمدید پلن.', billing_renewed: 'پلن از موجودی تمدید شد.', billing_expired: 'پلن بدون تمدید به پایان رسید.', billing_plan_changed: 'پلن هنگام تمدید به پلن دیگری تغییر کرد.', billing_change_scheduled: 'تغییر پلن برای پایان دوره ثبت شد.', billing_payment_receipt: 'رسید یک پرداخت.', billing_plan_activated: 'پلنی خریده یا ارتقا داده شد.', billing_trial_ending: 'دورهٔ آزمایشی تا چند روز دیگر تمام می‌شود.', billing_trial_ended: 'دورهٔ آزمایشی تمام شد.', billing_card_renewed: 'پلن با کارت ذخیره‌شده تمدید شد.', billing_card_payment_failed: 'پرداخت تمدید با کارت ذخیره‌شده انجام نشد.', billing_card_removed: 'کارت ذخیره‌شده حذف شد و پلن دیگر خودکار تمدید نمی‌شود.', billing_locked_data_deletion: 'داده‌های قفل‌شدهٔ بیش از سقف پلن در تاریخی پاک می‌شوند؛ ۳۰ و ۷ روز پیش از آن فرستاده می‌شود.', billing_ai_pack_purchased: 'بستهٔ اعتبار هوش مصنوعی خریده شد.', magic_link: 'لینک ورود، از نسخه‌ای قدیمی‌تر.', welcome: 'ایمیل خوش‌آمد، از نسخه‌ای قدیمی‌تر.', new_conversation: 'خبر گفتگوی تازه، از نسخه‌ای قدیمی‌تر؛ حالا اپراتورها خلاصهٔ گفتگوهای منتظر را می‌گیرند.', task_assigned: 'خبر واگذاری کار، از نسخه‌ای قدیمی‌تر.', account_expiry: 'هشدار پایان اعتبار حساب، از نسخه‌ای قدیمی‌تر؛ ایمیل‌های صورتحساب جای آن را گرفته‌اند.', system_alert: 'هشدار سیستم، از نسخه‌ای قدیمی‌تر.', billingV2: 'ایمیلی از صورتحساب قدیمی (فاکتورها و کیف پول) که ایمیل‌های صورتحساب امروز جای آن را گرفته‌اند.' },
+        descriptions: { ai_model_alert: 'به همهٔ مدیران پلتفرم خبر می‌دهد که یک مدل هوش مصنوعی پاسخ نمی‌دهد یا ارائه‌دهنده کلید را رد کرده یا سهمیه‌اش تمام شده، و چه باید کرد.', email_verify: 'لینکی که حساب تازه با آن نشانی ایمیلش را تأیید می‌کند.', verification_code: 'کد یک‌بارمصرف برای ثبت‌نام با ایمیل، و برای مشتری فروشگاهی که سفارشش را پیگیری می‌کند.', password_reset: 'لینک انتخاب رمز تازه، از فرم فراموشی رمز یا فرستاده‌شده از سوپر ادمین.', invite_member: 'دعوت به تیم یک فضای کاری، همراه با لینک آن.', invite_otp: 'کد یک‌بارمصرفی که فرد دعوت‌شده برای پیوستن به تیم وارد می‌کند.', email_test: 'ایمیلی که سوپر ادمین از ارائه‌دهندگان ← ایمیل می‌فرستد تا ببیند ایمیل‌ها فرستاده می‌شوند.', visitor_conversation_transcript: 'متن گفتگویی که بازدیدکننده از پنجرهٔ گفتگو درخواست می‌کند.', operator_unread_digest: 'خلاصهٔ گفتگوهایی که هنوز منتظر پاسخ اپراتور هستند.', operator_conversation_transcript: 'متن گفتگویی که اپراتور به آن رسیدگی کرده، وقتی حل شد.', operator_invoice_paid: 'به مالک و مدیران فضای کاری خبر می‌دهد که پرداختی دریافت شد.', operator_weekly_summary: 'هفتهٔ فضای کاری در چند عدد: گفتگوها، حل‌شده‌ها و پیام‌ها.', operator_product_update: 'اطلاعیهٔ سوپر ادمین برای همهٔ اعضای تیم‌ها.', offline_message_received: 'به مالک و مدیران فضای کاری خبر می‌دهد که بازدیدکننده‌ای وقتی تیم در دسترس نبود پیام گذاشته است.', offline_messages_summary: 'چند پیام آفلاین دیگر در دقیقه‌های بعد رسید؛ یک بار و در پایان فرستاده می‌شود.', billing_renewal_reminder: 'یادآوری چند روز پیش از تمدید پلن.', billing_renewed: 'پلن از موجودی تمدید شد.', billing_expired: 'پلن بدون تمدید به پایان رسید.', billing_plan_changed: 'پلن هنگام تمدید به پلن دیگری تغییر کرد.', billing_change_scheduled: 'تغییر پلن برای پایان دوره ثبت شد.', billing_payment_receipt: 'رسید یک پرداخت.', billing_plan_activated: 'پلنی خریده یا ارتقا داده شد.', billing_trial_ending: 'دورهٔ آزمایشی تا چند روز دیگر تمام می‌شود.', billing_trial_ended: 'دورهٔ آزمایشی تمام شد.', billing_card_renewed: 'پلن با کارت ذخیره‌شده تمدید شد.', billing_card_payment_failed: 'پرداخت تمدید با کارت ذخیره‌شده انجام نشد.', billing_card_removed: 'کارت ذخیره‌شده حذف شد و پلن دیگر خودکار تمدید نمی‌شود.', billing_locked_data_deletion: 'داده‌های قفل‌شدهٔ بیش از سقف پلن در تاریخی پاک می‌شوند؛ ۳۰ و ۷ روز پیش از آن فرستاده می‌شود.', billing_ai_pack_purchased: 'بستهٔ اعتبار هوش مصنوعی خریده شد.', magic_link: 'لینک ورود، از نسخه‌ای قدیمی‌تر.', welcome: 'ایمیل خوش‌آمد، از نسخه‌ای قدیمی‌تر.', new_conversation: 'خبر گفتگوی تازه، از نسخه‌ای قدیمی‌تر؛ حالا اپراتورها خلاصهٔ گفتگوهای منتظر را می‌گیرند.', task_assigned: 'خبر واگذاری کار، از نسخه‌ای قدیمی‌تر.', account_expiry: 'هشدار پایان اعتبار حساب، از نسخه‌ای قدیمی‌تر؛ ایمیل‌های صورتحساب جای آن را گرفته‌اند.', system_alert: 'هشدار سیستم، از نسخه‌ای قدیمی‌تر.', billingV2: 'ایمیلی از صورتحساب قدیمی (فاکتورها و کیف پول) که ایمیل‌های صورتحساب امروز جای آن را گرفته‌اند.' },
         locales: { label: 'زبان', noRow: 'بدون قالب' },
         notices: { legacy: 'دیگر چیزی این ایمیل را نمی‌فرستد. ردیف‌های آن همان‌طور که بودند نگه داشته شده‌اند و اینجا دیده می‌شوند؛ جز نام برند، سال و نشانی پشتیبانی، چیزی جای متغیرهایش را پر نمی‌کند.', notSentInEdition: 'این نسخه هرگز این ایمیل را نمی‌فرستد. ردیف‌های آن نگه داشته شده‌اند و اینجا دیده می‌شوند، اما به دست کسی نمی‌رسند.', fallback: 'ایمیل‌های این نسخه به {{languages}} نوشته می‌شوند. این ردیف فقط وقتی فرستاده می‌شود که ردیف {{primary}} نباشد یا خاموش باشد.', neverSent: 'این نسخه هرگز به این زبان ایمیل نمی‌فرستد. این ردیف نگه داشته شده و اینجا دیده می‌شود، اما به دست کسی نمی‌رسد.', readOnly: 'این ردیف را اینجا می‌توانید ببینید. فقط زبان‌هایی که پلتفرم ارائه می‌دهد ویرایش می‌شوند (تنظیمات ← زبان‌ها).', inactive: 'این ردیف خاموش است، پس ایمیل از ردیف زبان دیگری فرستاده می‌شود. با ذخیره، دوباره روشن می‌شود.', missing: 'هنوز قالبی به این زبان نیست.', alwaysOn: 'پلتفرم این ایمیل را می‌فرستد، پس قالبش همیشه روشن است: متنش را می‌توانید تغییر دهید، اما نمی‌توانید خاموش یا حذفش کنید.', unknown: 'پلتفرم این قالب را نمی‌شناسد و چیزی آن را نمی‌فرستد.' },
         previewPanel: { sampleNote: 'با مقدارهای نمونه و با ظاهر این نسخه، همان‌طور که فرستاده می‌شود. از اینجا چیزی فرستاده نمی‌شود.', email: 'ایمیل', text: 'متن ساده', desktop: 'رایانه', mobile: 'گوشی', light: 'روشن', dark: 'تیره', loading: 'در حال ساختن پیش‌نمایش…', failed: 'پیش‌نمایش ساخته نشد. HTML را بررسی کنید و دوباره امتحان کنید.', empty: 'برای دیدن پیش‌نمایش، بدنهٔ HTML را بنویسید.' },
@@ -8186,6 +8195,34 @@ const fa: TranslationKeys = {
     persona: {
       title: 'شخصیت و رفتار',
       subtitle: 'دستیار شما کیست، چطور حرف می‌زند و چه زمانی پاسخ می‌دهد. برای بیشتر فروشگاه‌ها تنظیمات بالای صفحه کافی است.',
+      model: {
+        title: 'مدل هوش مصنوعی',
+        desc: 'مدلی که به بازدیدکنندگان شما پاسخ می‌دهد.',
+        platformDefault: 'پیش‌فرض پلتفرم (پیشنهادی)',
+        platformDefaultHint: 'پلتفرم مدل را انتخاب می‌کند و به‌روز نگه می‌دارد.',
+        perConversation: 'حدود {{cost}} برای هر گفتگو',
+        conversations: 'حدود {{count}} گفتگو با اعتبار ماهانهٔ شما',
+        priceIncomplete: 'قیمت هنوز در دسترس نیست',
+        fallbackNote: 'اگر مدل انتخاب‌شده پاسخ ندهد، پلتفرم به‌طور خودکار به مدل بعدی می‌رود.',
+        estimateNote: 'هزینه‌ها تقریبی است؛ هر پاسخ با قیمت مدلی که آن را داده حساب می‌شود.',
+        instant: 'انتخاب تازه همان لحظه ذخیره می‌شود و از پیام بعدی اعمال می‌شود.',
+        viewOnly: 'فقط مالک و مدیران فضای کاری می‌توانند مدل را تغییر دهند.',
+        notInUse: 'مدلی که ذخیره کرده‌اید دیگر ارائه نمی‌شود، پس اکنون پیش‌فرض پلتفرم پاسخ می‌دهد:',
+        useDefault: 'استفاده از پیش‌فرض پلتفرم',
+        catalogUnavailable: 'فهرست مدل‌ها همین حالا بارگذاری نشد. چند لحظه دیگر دوباره امتحان کنید.',
+        noOptions: 'هنوز مدل دیگری ارائه نشده است.',
+        locked: 'پلن شما این امکان را ندارد: پلتفرم مدل را برای شما انتخاب می‌کند.',
+        upgrade: 'دیدن پلن‌ها',
+        saved: 'مدل هوش مصنوعی ذخیره شد',
+        error: {
+          plan_upgrade_required: 'پلن شما امکان انتخاب مدل هوش مصنوعی را ندارد.',
+          model_not_available: 'این مدل دیگر ارائه نمی‌شود. مدل دیگری انتخاب کنید.',
+          owner_or_admin_required: 'فقط مالک و مدیران فضای کاری می‌توانند مدل را تغییر دهند.',
+          migration_required: 'این امکان هنوز در دسترس نیست. بعداً دوباره امتحان کنید.',
+          catalog_unavailable: 'فهرست مدل‌ها همین حالا بارگذاری نشد. چیزی تغییر نکرد؛ چند لحظه دیگر دوباره امتحان کنید.',
+          generic: 'مدل ذخیره نشد. دوباره امتحان کنید.',
+        },
+      },
       identity: {
         title: 'هویت دستیار',
         desc: 'بازدیدکنندگان دستیار شما را این‌طور می‌بینند.',
@@ -8669,6 +8706,7 @@ const fa: TranslationKeys = {
         test_run_failed: 'بررسی کامل نشد. لطفاً دوباره امتحان کنید.',
         invalid_params: 'این پیام پذیرفته نشد. متن آن را بررسی کنید.',
         network_error: 'اتصال به سرور برقرار نشد. اینترنت را بررسی کنید و دوباره امتحان کنید.',
+        model_not_available: 'این مدل برای این فضای کاری در دسترس نیست.',
       },
     },
     integrations: {

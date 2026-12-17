@@ -22,7 +22,8 @@ import { getBillingRegion } from '../edition.js';
 import { AccountBillingError, getBillingSettings, readAccount } from './index.js';
 import { billingMailKey, sendBillingEmail } from './notify.js';
 import { rpc } from './plans.js';
-import { activePacks, packLabel, walletToMinor, type AiPack } from '../../../../shared/aiPacks.js';
+import { activePacks, creditToWallet, currencyExponent, packLabel, walletToMinor, type AiPack } from '../../../../shared/aiPacks.js';
+import { workspaceConversationBasis } from '../../ai/conversationPricing.js';
 
 export type AiSectionReason = null | 'mode' | 'no_packs' | 'no_rate';
 
@@ -41,12 +42,52 @@ export interface AiSection {
   packs: AiPack[];
   sellable: boolean;
   reason: AiSectionReason;
+  /**
+   * "≈ N conversations" at the workspace's effective model (its saved choice
+   * while the plan allows it, else the platform default), always, whatever
+   * the public-prices switch (that switch is the website's only); the same
+   * inputs as the model card (server/services/ai/conversationPricing.ts).
+   * The fixed 5000 Rial basis only when an input is missing.
+   */
+  conversations: AiConversationEstimate;
+}
+
+export interface AiConversationEstimate {
+  /** What one conversation is counted at, in the wallet's unit (IRR). */
+  cost_wallet: number;
+  /**
+   * The same in minor units of the account currency, UNROUNDED (decimals
+   * kept: a price is never floored like a balance; the page formats it with
+   * enough fraction digits and hides what is under half a minor unit); null
+   * without a rate.
+   */
+  cost_minor: number | null;
+  /**
+   * The model the estimate follows (display name only); null on the fixed
+   * basis, and for a workspace whose plan lacks ai_model_choice (owner
+   * decision 5: no model names without the key).
+   */
+  model: string | null;
+  /** About how many conversations the wallet holds now (rounded down, never padded). */
+  available: number;
+  /** About how many each offered pack buys, by pack id: rounded down, like the wallet line (never padded). */
+  packs: Record<string, number>;
 }
 
 const num = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
+
+/**
+ * A price in the AI wallet's unit as minor units of `currency`, unrounded
+ * (4 decimals kept): never floored like a balance (walletToMinor), so
+ * 30,000 Rial at 1,734,000 Rial a dollar is 1.7301 cents, not 1.
+ */
+export function costInMinor(wallet: number, rate: number, currency: string): number {
+  const minor = (wallet * 10 ** currencyExponent(currency)) / rate;
+  return Math.round(minor * 10_000) / 10_000;
+}
 
 /** AI wallet units (IRR) per one major unit of `currency`; null when no rate exists (or it cannot be read). */
 export async function aiWalletRate(config: ServerConfig, currency: string): Promise<number | null> {
@@ -110,9 +151,10 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
     getBillingSettings(config),
   ]);
   const currency = account?.currency ?? (await getBillingRegion(config)).currency;
-  const [rate, { wallet, plan_expires_at }] = await Promise.all([
+  const [rate, { wallet, plan_expires_at }, basis] = await Promise.all([
     aiWalletRate(config, currency),
     walletOf(config, workspaceId),
+    workspaceConversationBasis(config, workspaceId),
   ]);
   const offered = activePacks(settings.ai_packs, currency);
   const reason: AiSectionReason = mode !== 'ENFORCED' ? 'mode' : offered.length === 0 ? 'no_packs' : rate === null ? 'no_rate' : null;
@@ -123,6 +165,14 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
         plan_remaining_minor: walletToMinor(wallet.plan_remaining, rate, currency) ?? 0,
         purchased_remaining_minor: walletToMinor(wallet.purchased_remaining, rate, currency) ?? 0,
       };
+  const packs = reason === null ? offered : [];
+  const packConversations: Record<string, number> = {};
+  for (const p of packs) {
+    const added = creditToWallet(p.credit_minor, rate, currency);
+    // Rounded down like the wallet line, so a pack never promises more than
+    // the wallet will show after it is bought (not the pricing pages' rounding).
+    if (added !== null && basis.costIrr > 0) packConversations[p.id] = Math.floor(added / basis.costIrr);
+  }
   return {
     mode,
     currency,
@@ -130,9 +180,16 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
     wallet,
     display,
     plan_expires_at,
-    packs: reason === null ? offered : [],
+    packs,
     sellable: reason === null,
     reason,
+    conversations: {
+      cost_wallet: basis.costIrr,
+      cost_minor: rate === null ? null : costInMinor(basis.costIrr, rate, currency),
+      model: basis.modelDisplayName,
+      available: wallet.available > 0 ? Math.floor(wallet.available / basis.costIrr) : 0,
+      packs: packConversations,
+    },
   };
 }
 

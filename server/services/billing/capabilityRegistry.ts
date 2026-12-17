@@ -135,6 +135,14 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   // like team_calls. It replaced the platform's advanced_tools_enabled /
   // *_visible_to_customers switches for customer visibility.
   { key: 'ai_advanced_tools',     type: 'feature', label: 'AI Advanced Tools',      group: 'ai',       description: 'The AI section\'s Advanced tools for the workspace\'s owner and admins: test cases and test runs, suggested tests, regression runs, source health and knowledge-search debugging of the AI assistant. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 40 },
+  // Workspaces choose their AI model (owner, 2026-12-16;
+  // docs/operations/AI_MODELS.md, "Workspace model choice"). Off by default,
+  // so off on every plan until the Super Admin turns it on in one (no
+  // migration names it). With it on, the workspace's owner and admins pick
+  // among the models the Super Admin offers to workspaces
+  // (shared/aiModelChoice.ts); without it a saved choice is kept but never
+  // used. Plan-only, never overridden per workspace.
+  { key: 'ai_model_choice',       type: 'feature', label: 'Choose the AI model',    group: 'ai',       description: 'The workspace\'s owner and admins choose which AI model answers, among the models the platform offers to workspaces; the platform falls back automatically when it does not answer. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 50 },
   { key: 'priority_support',      type: 'feature', label: 'Priority Support',       group: 'support',  defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 10 },
   // RESERVED: there is no single sign-on; nothing reads the key.
   { key: 'sso',                   type: 'feature', label: 'SSO / SAML',             group: 'security', description: 'Reserved: there is no single sign-on yet, so this grants nothing. Kept because existing plans may set it.', defaultValue: false, planConfigurable: false, workspaceOverridable: false, userVisible: false, sortOrder: 10 },

@@ -12,6 +12,13 @@
  * (PayOnlineDialog, purpose 'ai_pack'). The server decides every amount: the
  * page sends the price it showed, and a pack changed meanwhile is refused
  * (QUOTE_CHANGED) with the card as it is now.
+ *
+ * "≈ N conversations" (the wallet now and each pack) and the cost of one
+ * conversation always follow the workspace's model, as the server estimates
+ * them (server/services/ai/conversationPricing.ts; the public-prices switch
+ * is the website's only, and the fixed basis answers only when an input is
+ * missing), so they agree with the model card. The money stays in the
+ * account currency (Toman in Iran; USD or TRY elsewhere).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
@@ -26,11 +33,35 @@ import { billingDate, money } from '../shared';
 import { bonusPercent, packLabel } from '../../../../../shared/aiPacks';
 import type { PayOnlineRequest } from './PayOnlineDialog';
 import { accountErrorText, aiSectionOf, newPurchaseKey } from './accountUi';
+import { TLatin } from '@/features/aiModels/shared';
 
 /** Refusals after which the card shows what is on offer now. */
 const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACKS_UNAVAILABLE', 'AI_CREDIT_UNAVAILABLE']);
 
 type Chosen = { pack: AiPack; key: string; online: boolean };
+
+/**
+ * The price of one conversation, from the server's UNROUNDED minor units:
+ * never floored (a price is not a balance). Rial is shown as the page's
+ * Toman; other currencies keep up to 4 decimals of the major unit, so
+ * $0.0026 reads "$0.0026", as the model card shows it. Hidden (null) only
+ * when it would read as zero: under 0.005 of a minor unit (0.00005 of the
+ * major one) for USD/TRY, or under 5 Rial (0 Toman) for IRR.
+ */
+function unitPrice(
+  costMinor: number | null | undefined,
+  currency: string,
+  locale: string,
+  amount: (minor: number) => string,
+): string | null {
+  if (typeof costMinor !== 'number' || !Number.isFinite(costMinor)) return null;
+  if (currency.toUpperCase() === 'IRR') return costMinor < 5 ? null : amount(Math.round(costMinor));
+  if (costMinor < 0.005) return null;
+  const tag = locale === 'fa' ? 'fa-IR' : locale === 'tr' ? 'tr-TR' : 'en-US';
+  return new Intl.NumberFormat(tag, {
+    style: 'currency', currency: currency.toUpperCase(), minimumFractionDigits: 2, maximumFractionDigits: 4,
+  }).format(costMinor / 100);
+}
 
 /** A whole number in the page language's digits (Persian digits in fa, as the amounts beside it). */
 function localNumber(n: number, locale: string): string {
@@ -89,6 +120,8 @@ export default function AiCreditCard({
   const amount = (minor: number) => money(minor, locale, currency);
   const display = section.display;
   const packs = view.can_manage && section.sellable && display ? section.packs : [];
+  const conv = section.conversations ?? null;
+  const count = (n: number) => localNumber(n, locale);
   const nameOf = (pack: AiPack) => packLabel(pack, locale, t('billing.account.ai.packCredit', { credit: amount(pack.credit_minor) }));
 
   const open = (pack: AiPack) => {
@@ -170,6 +203,25 @@ export default function AiCreditCard({
               {amount(display.available_minor)}
             </CardTitle>
             <p className="text-xs text-muted-foreground">{t('billing.account.ai.available')}</p>
+            {conv && (
+              <p className="text-xs text-muted-foreground" data-testid="ai-conversations">
+                {conv.model
+                  ? (
+                    // The model name stays Latin (never Persian digits).
+                    <TLatin
+                      text={(v) => t('billing.account.ai.conversationsAvailableModel', { count: count(conv.available), model: v.model })}
+                      values={{ model: conv.model }}
+                    />
+                  )
+                  : t('billing.account.ai.conversationsAvailable', { count: count(conv.available) })}
+                {unitPrice(conv.cost_minor, currency, locale, amount) && (
+                  <span data-testid="ai-conversation-cost">
+                    {' · '}
+                    {t('billing.account.ai.conversationCost', { amount: unitPrice(conv.cost_minor, currency, locale, amount)! })}
+                  </span>
+                )}
+              </p>
+            )}
           </>
         )}
       </CardHeader>
@@ -221,6 +273,11 @@ export default function AiCreditCard({
                     {labelled && (
                       <span className="text-xs text-muted-foreground">
                         {t('billing.account.ai.packCredit', { credit: amount(p.credit_minor) })}
+                      </span>
+                    )}
+                    {typeof conv?.packs[p.id] === 'number' && conv.packs[p.id] > 0 && (
+                      <span className="text-xs text-muted-foreground" data-testid={`ai-pack-conversations-${p.id}`}>
+                        {t('billing.account.ai.packConversations', { count: count(conv.packs[p.id]) })}
                       </span>
                     )}
                     <span className="text-sm font-semibold tabular-nums text-foreground">{amount(p.price_minor)}</span>

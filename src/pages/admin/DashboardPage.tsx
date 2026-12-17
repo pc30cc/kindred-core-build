@@ -16,6 +16,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
+import { AiHealthBanner } from '@/features/aiModels/AiHealthBanner';
 
 type DashboardRange = '24h' | '7d' | '30d';
 const HEALTH_COLORS = ['hsl(var(--primary))', '#f59e0b', 'hsl(var(--destructive))'];
@@ -117,6 +118,8 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="space-y-6 pb-8">
+      {/* A dead AI model, a rejected key or an empty quota (owner decision 8). */}
+      <AiHealthBanner />
       <section className="relative overflow-hidden rounded-3xl border border-primary/20 bg-gradient-to-br from-primary/15 via-card to-violet-500/10 p-5 shadow-sm sm:p-7">
         <div className="pointer-events-none absolute -end-16 -top-24 h-64 w-64 rounded-full bg-primary/15 blur-3xl" />
         <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">

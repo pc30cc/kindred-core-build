@@ -13,7 +13,8 @@
  * credit (server/services/widget/poweredBy.ts) is listed instead: none in
  * the widget, or the owner's option to hide it.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { TLatin } from '@/features/aiModels/shared';
 import { Check } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
@@ -45,6 +46,7 @@ const FEATURE_KEYS = [
   'ai_kb_builder',
   'ai_operator_assist',
   'ai_advanced_tools',
+  'ai_model_choice',
   'knowledge_base',
   'help_center',
   'call_center',
@@ -87,11 +89,17 @@ export default function PlanFeatures({
   limits,
   entitlements,
   aiCredit = null,
+  aiConversations = null,
+  aiConversationModel = null,
 }: {
   limits: Record<string, unknown>;
   entitlements: Record<string, unknown>;
   /** The plan's monthly AI credit, formatted; null or omitted when it grants none. */
   aiCredit?: string | null;
+  /** About how many AI conversations that credit pays for (the server's estimate); null to leave it out. */
+  aiConversations?: number | null;
+  /** The model that estimate follows (display name); null on the fixed basis. */
+  aiConversationModel?: string | null;
 }) {
   const { t, locale } = useTranslation();
   // Bale (an Iranian messenger) is a feature of the Iranian edition only.
@@ -101,7 +109,19 @@ export default function PlanFeatures({
 
   // The monthly AI credit first: it is what plans differ by most, and the
   // list is cut after SHOWN items.
-  const items: string[] = aiCredit ? [t('billing.plans.aiCreditMonthly', { value: aiCredit })] : [];
+  // An item is its text, or (the model's line) a node whose model name stays
+  // Latin: never turned into Persian digits ("GPT-6 Luna", not "GPT-۶ Luna").
+  const items: Array<string | { id: string; node: ReactNode }> = aiCredit ? [t('billing.plans.aiCreditMonthly', { value: aiCredit })] : [];
+  // "≈ N conversations" right after the credit, at the workspace's model.
+  if (aiCredit && typeof aiConversations === 'number' && aiConversations > 0) {
+    const count = nf.format(aiConversations);
+    items.push(aiConversationModel
+      ? {
+        id: 'ai-conversations',
+        node: <TLatin text={(v) => t('billing.plans.aiConversationsModel', { count, model: v.model })} values={{ model: aiConversationModel }} />,
+      }
+      : t('billing.plans.aiConversations', { count }));
+  }
   for (const key of CAP_KEYS) {
     // Storage in MB (storage_mb).
     const raw = key === 'storage_mb' ? storageLimitMb(limits) ?? NaN : Number(limits[key]);
@@ -125,9 +145,9 @@ export default function PlanFeatures({
     <div className="space-y-1.5">
       <ul className="space-y-1 text-xs text-muted-foreground">
         {shown.map((label) => (
-          <li key={label} className="flex items-start gap-1.5">
+          <li key={typeof label === 'string' ? label : label.id} className="flex items-start gap-1.5">
             <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-            <span>{label}</span>
+            <span>{typeof label === 'string' ? label : label.node}</span>
           </li>
         ))}
       </ul>

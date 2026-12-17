@@ -23,12 +23,33 @@ import {
   recordStepUsage,
   settleAiRun,
   failAiRun,
+  allocateStepSeq,
+  recordFailedAttempt,
+  isModelPricedForRun,
+  ensureBudgetForAttempt,
   type AiRunContext,
 } from '../ai-billing/runContext.js';
 import { normalizeUsage } from '../ai-billing/normalize.js';
 import { AiBillingError } from '../ai-billing/errors.js';
+import { entriesForNeeds, routeEntriesOf, routeFailoverOf, routeSourceOf } from './routing.js';
+import { isPluginCryptoConfigured } from '../../lib/pluginCrypto.js';
+import {
+  failoverPolicyFor,
+  classifyAttemptError,
+  AiFailoverError,
+  MIN_ATTEMPT_MS,
+  type AiAttemptRecord,
+  type FailoverPolicy,
+} from './failover.js';
+import { orderByHealth, recordAiFailure, recordAiSuccess, claimAiProbe, aiHealthOf } from './health.js';
+import type { AiFailureVerdict } from '../../../shared/ai/failover.js';
 
 export { withAiIdempotency, newAiRequestId, resetAiIdempotency } from './idempotency.js';
+export { resolveAIConfig, resolveAIRoute, routeEntriesOf, parseFallbackModels } from './routing.js';
+export type { AIRoute, AIRouteNeeds, AIRouteSource, RoutedAIConfig } from './routing.js';
+export { AiFailoverError, isAiFailoverError, failoverPolicyFor } from './failover.js';
+export type { AiAttemptRecord, FailoverPolicy } from './failover.js';
+export { resetAiHealth } from './health.js';
 
 
 // Pure, network-free helpers re-exported for existing Core callers and tests.
@@ -54,116 +75,10 @@ export type {
 } from '../../../shared/ai/types.js';
 
 import type { AIConfig, AIRequest, AIResponse } from '../../../shared/ai/types.js';
-
-/** Stored provider config JSON (provider_configs.config / app_runtime_config.value). */
-interface StoredProviderConfig {
-  provider?: string;
-  provider_name?: string;
-  config?: unknown;
-  api_key?: string;
-  model?: string;
-  max_tokens?: string | number;
-  temperature?: string | number;
-  base_url?: string;
-  endpoint?: string;
-  org_id?: string;
-}
+import { resolveAIConfig } from './routing.js';
 
 function errorMessageOf(err: unknown): string | undefined {
   return (err as { message?: string } | null | undefined)?.message;
-}
-
-/**
- * Resolve AI provider config from DB for a workspace.
- * Resolution: workspace provider_configs → global app_runtime_config → null
- *
- * Database only — no provider contact. Default endpoints are intentionally NOT
- * applied here: the AI Runtime owns the provider endpoint catalog, so Core
- * holds no provider hostnames.
- */
-export async function resolveAIConfig(serverConfig: ServerConfig, workspaceId: string): Promise<AIConfig | null> {
-  const sb = getServiceClient(serverConfig);
-
-  // 1. Workspace-level provider config
-  // .maybeSingle(), not .single(): "this workspace has no override" is the
-  // NORMAL case (provider_configs is empty on a fresh install), and .single()
-  // answers 0 rows with PostgREST 406 — one rejected transaction per call.
-  // The error was also dropped, so a genuine read failure was indistinguishable
-  // from "no override" and fell through to the global default unnoticed.
-  const { data: wsConfig, error: wsConfigError } = await sb
-    .from('provider_configs')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('provider_type', 'ai')
-    .eq('is_active', true)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (wsConfigError) {
-    // Fall through to the global default (intended behaviour) but say so.
-    console.error('[ai] provider_configs lookup failed:', wsConfigError.message);
-  }
-
-  if (wsConfig?.config) {
-    const c = wsConfig.config as StoredProviderConfig;
-    if (!c.api_key) {
-      console.error('[ai] workspace provider_configs missing api_key', {
-        workspaceId,
-        provider: wsConfig.provider_name,
-      });
-    } else {
-      return {
-        provider: wsConfig.provider_name,
-        apiKey: c.api_key,
-        model: c.model || 'gpt-4o-mini',
-        maxTokens: c.max_tokens ? parseInt(String(c.max_tokens)) : undefined,
-        temperature: c.temperature ? parseFloat(String(c.temperature)) : undefined,
-        baseUrl: c.base_url || c.endpoint || undefined,
-        orgId: c.org_id,
-        // Tenant-supplied endpoint: the AI Runtime restricts it (public https
-        // only, DNS-pinned). Always set here — never taken from the row.
-        endpointScope: 'workspace',
-      };
-    }
-  }
-
-  // 2. Global default from runtime config
-  const { data: globalConfig } = await sb
-    .from('app_runtime_config')
-    .select('value')
-    .eq('key', 'default_ai_provider')
-    .single();
-
-  if (globalConfig?.value) {
-    const raw = globalConfig.value as StoredProviderConfig;
-    // Support two shapes:
-    //  A) flat: { provider, api_key, model, ... }
-    //  B) nested: { provider_name, config: { api_key, model, ... } }
-    const provider = raw.provider || raw.provider_name || 'openai';
-    const c = (raw.config && typeof raw.config === 'object' ? raw.config : raw) as StoredProviderConfig;
-    if (!c.api_key) {
-      console.error('[ai] default_ai_provider missing api_key', {
-        provider,
-        hasConfigWrapper: !!raw.config,
-        keys: Object.keys(raw),
-      });
-      return null;
-    }
-    return {
-      provider,
-      apiKey: c.api_key,
-      model: c.model || 'gpt-4o-mini',
-      maxTokens: c.max_tokens ? parseInt(String(c.max_tokens)) : undefined,
-      temperature: c.temperature ? parseFloat(String(c.temperature)) : undefined,
-      baseUrl: c.base_url || c.endpoint || undefined,
-      orgId: c.org_id,
-      // Operator (platform admin) configuration — may legitimately target a
-      // private/self-hosted LLM, so the runtime leaves its transport as is.
-      endpointScope: 'platform',
-    };
-  }
-
-  return null;
 }
 
 /**
@@ -228,6 +143,71 @@ export async function executeAICompletionWithConfig(
   );
 }
 
+/**
+ * The entries this call will try, head first. ANY explicit `request.model`
+ * (the playground's model override) pins the call to that one model, even
+ * when it equals the head: an operator testing a model must see that model's
+ * own answer or error, and a pinned call is price-checked on that exact model.
+ */
+function attemptEntries(aiConfig: AIConfig, request: AIRequest): AIConfig[] {
+  const entries = routeEntriesOf(aiConfig);
+  if (request.model) return [{ ...entries[0], model: request.model }];
+  // A JSON-mode or tools call skips the platform chain's models that cannot
+  // serve it (routing.ts entriesForNeeds; never empties the route).
+  return entriesForNeeds(aiConfig, entries, { json: !!request.jsonMode, tools: !!request.tools?.length });
+}
+
+/**
+ * The Super Admin's failover budget (Super Admin → Providers → AI →
+ * Routing), when the route carries one: its deadlines replace the defaults,
+ * its attempt cap applies to interactive calls, and background calls keep at
+ * least their own default cap.
+ */
+function applyRouteBudget(policy: FailoverPolicy, aiConfig: AIConfig): FailoverPolicy {
+  const budget = routeFailoverOf(aiConfig);
+  if (!budget) return policy;
+  return policy.kind === 'background'
+    ? { ...policy, deadlineMs: budget.background_deadline_ms, maxAttempts: Math.max(policy.maxAttempts, budget.max_attempts) }
+    : { ...policy, deadlineMs: budget.interactive_deadline_ms, maxAttempts: budget.max_attempts };
+}
+
+/**
+ * Whether this call's health marks may be persisted and shared (and alerted):
+ * only marks earned with the platform's own credential as the shared health
+ * describes it. The platform chain always; the legacy plaintext row only in a
+ * process that can decrypt the platform's keys (a worker without
+ * PLUGIN_SECRETS_MASTER_KEY may hold an old plaintext key the Super Admin
+ * has since rotated in Providers → AI); never a workspace's own key.
+ */
+export function healthIsShared(serverConfig: ServerConfig, aiConfig: AIConfig, entry?: AIConfig): boolean {
+  // An entry may carry its own source (the legacy default behind a workspace
+  // choice): its rule, not the route's.
+  const source = routeSourceOf(aiConfig, entry);
+  if (source === 'workspace_byok' || aiConfig.endpointScope === 'workspace' || entry?.endpointScope === 'workspace') return false;
+  if (source === 'platform_chain' || source === 'workspace_choice') return true;
+  return isPluginCryptoConfigured(serverConfig.pluginSecretsMasterKey);
+}
+
+function sameModel(a: { provider: string; model: string }, b: { provider: string; model: string } | undefined): boolean {
+  return !!b && a.provider === b.provider && a.model === b.model;
+}
+
+function runtimeErrorDetail(err: unknown): string | undefined {
+  return redactSecrets(err instanceof AiRuntimeError ? `[${err.code}] ${err.message}` : errorMessageOf(err));
+}
+
+/**
+ * ONE logical completion: tries the route's entries in order (failover),
+ * inside the caller's Run (or a standalone one opened here), and writes
+ * exactly one `ai_usage_logs` row for the whole call.
+ *
+ * Per attempt: health-ordered entry, ENFORCED price check (an unpriced model
+ * is skipped before any provider call), budget top-up before a fallback,
+ * a Core-side timeout of min(45 s, deadline − elapsed), then the verdict of
+ * the shared classifier decides whether the next entry may answer.
+ * Failed attempts are FAILED billing steps without usage events (free); the
+ * attempt that answers is priced with its own provider and model.
+ */
 async function runOneCompletion(
   serverConfig: ServerConfig,
   aiConfig: AIConfig,
@@ -235,7 +215,9 @@ async function runOneCompletion(
   providedCtx?: AiRunContext,
 ): Promise<AIResponse> {
   const sb = getServiceClient(serverConfig);
-  let response: AIResponse;
+  const entries = attemptEntries(aiConfig, request);
+  const head = entries[0];
+  const promptChars = (request.prompt || '').length + (request.systemPrompt || '').length;
 
   // Attach to the caller's Run, or open a standalone one for this operation.
   let ctx: AiRunContext | null = providedCtx ?? null;
@@ -254,48 +236,174 @@ async function runOneCompletion(
         workspaceId: request.workspaceId,
         prompt: request.prompt,
         systemPrompt: request.systemPrompt,
+        // The HEAD model: the Run is opened once for every attempt (its hash
+        // must not change per attempt, or the resume would conflict).
         model: request.model || aiConfig.model,
       },
       entryPoint: request.billing?.entryPoint || 'ai_complete',
       channel: request.billing?.channel ?? null,
       conversationId: request.billing?.conversationId ?? null,
       estimate: {
-        promptChars: (request.prompt || '').length + (request.systemPrompt || '').length,
+        promptChars,
         maxTokens: request.maxTokens ?? aiConfig.maxTokens ?? null,
-        provider: aiConfig.provider,
-        model: request.model || aiConfig.model,
+        provider: head.provider,
+        model: head.model,
+        candidates: entries.slice(1).map((e) => ({ provider: e.provider, model: e.model })),
       },
     });
     ownsRun = !!ctx;
   }
 
+  const healthOptsFor = (entry: AIConfig) => ({ persist: healthIsShared(serverConfig, aiConfig, entry) });
+  const policy = applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig);
+  const startedAt = Date.now();
+  const deadline = startedAt + policy.deadlineMs;
+  const stepSeq = ctx ? allocateStepSeq(ctx) : 0;
+  let skipped: ReturnType<typeof orderByHealth<AIConfig>>['skipped'] = [];
+
+  const attempts: AiAttemptRecord[] = [];
+  const skippedProviders = new Set<string>();
+  let attemptNo = 0;
+  let lastError: unknown = null;
+  let lastVerdict: AiFailureVerdict | null = null;
+  let lastEntry: AIConfig = head;
+  let response: AIResponse | null = null;
+  let answered: AIConfig | null = null;
+
   try {
-    // The ONLY outbound AI path in Core: an authenticated, private call to the
-    // AI Runtime. Never a provider socket.
-    response = await runtimeComplete(serverConfig, aiConfig, request);
+    // No price, no route: under ENFORCED a model without an open rate card is
+    // never called. Filtered BEFORE health ordering, so "keep the entry whose
+    // mark ends first" applies to entries that can actually be attempted. An
+    // unpriced entry does not burn the provider (no health mark).
+    const priced: AIConfig[] = [];
+    for (const entry of entries) {
+      if (await isModelPricedForRun(serverConfig, ctx, entry.provider, entry.model)) priced.push(entry);
+      else attempts.push({ provider: entry.provider, model: entry.model, class: 'unpriced', ms: 0 });
+    }
+    if (priced.length === 0) {
+      throw new AiBillingError(
+        'billing_rate_not_configured',
+        `No rate card for any model of the route (${entries.map((e) => `${e.provider}/${e.model}`).join(', ')})`,
+        503,
+      );
+    }
+    const ordered = orderByHealth(priced, startedAt);
+    skipped = ordered.skipped;
+
+    for (const entry of ordered.usable) {
+      if (attemptNo >= policy.maxAttempts) break;
+      if (skippedProviders.has(entry.provider)) continue;
+      const remaining = deadline - Date.now();
+      if (attemptNo > 0 && remaining < MIN_ATTEMPT_MS) break;
+
+      // The reservation was sized from one model; any OTHER model (a
+      // fallback, or an entry health moved to the front) may be pricier: top
+      // it up first. Unknown basis (a resumed run): before fallbacks only.
+      // A denial (ai_allowance_exhausted) propagates, never a failover.
+      const basis = ctx?.reservationBasis;
+      if (basis ? !sameModel(entry, basis) : attemptNo > 0) {
+        await ensureBudgetForAttempt(serverConfig, ctx, {
+          provider: entry.provider,
+          model: entry.model,
+          promptChars,
+          maxTokens: request.maxTokens ?? entry.maxTokens ?? null,
+        });
+      }
+
+      attemptNo += 1;
+      lastEntry = entry;
+      // The platform's half-open probe is taken only by a call that will
+      // report its outcome (the same rule as recording): a workspace's own
+      // key (BYOK) never takes it, or it would hold the platform's probe for
+      // probeHoldMs without ever resolving it.
+      if (entry.endpointScope !== 'workspace' && aiHealthOf(entry.provider, entry.model).state === 'half_open') {
+        claimAiProbe(entry.provider, entry.model);
+      }
+      const t0 = Date.now();
+      try {
+        // The ONLY outbound AI path in Core: an authenticated, private call to
+        // the AI Runtime. Never a provider socket. Only this entry's wire
+        // fields travel (runtimeClient.toWireConfig).
+        // The entry's OWN model travels in the request too: the runtime
+        // prefers `request.model` over `config.model`.
+        response = await runtimeComplete(serverConfig, entry, { ...request, model: entry.model }, {
+          timeoutMs: Math.max(MIN_ATTEMPT_MS, deadline - Date.now()),
+        });
+        answered = entry;
+        if (entry.endpointScope !== 'workspace') recordAiSuccess(entry.provider, entry.model, Date.now(), healthOptsFor(entry));
+        if (attemptNo > 1 || attempts.length > 0) {
+          attempts.push({ provider: entry.provider, model: entry.model, class: 'ok', ms: Date.now() - t0 });
+        }
+        break;
+      } catch (err: unknown) {
+        const verdict = classifyAttemptError(err);
+        lastError = err;
+        lastVerdict = verdict;
+        attempts.push({
+          provider: entry.provider,
+          model: entry.model,
+          class: verdict.cls,
+          ...(err instanceof AiRuntimeError && err.providerStatus ? { status: err.providerStatus } : {}),
+          ms: Date.now() - t0,
+        });
+        // A workspace's own key (BYOK) says nothing about the platform's
+        // health: never recorded (it would trim every other workspace's chain).
+        if (entry.endpointScope !== 'workspace') recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err), Date.now(), healthOptsFor(entry));
+        if (ctx) {
+          await recordFailedAttempt(serverConfig, ctx, {
+            stepKind: 'COMPLETION',
+            stepSeq,
+            attemptNo,
+            provider: entry.provider,
+            requestedModel: entry.model,
+          }).catch((e: unknown) => console.error('[ai-billing] failed attempt not recorded', errorMessageOf(e)));
+        }
+        if (!verdict.failover) break;
+        if (verdict.scope === 'provider') skippedProviders.add(entry.provider);
+        if (entries.length > 1) {
+          console.warn('[ai] attempt failed, trying the next model', {
+            provider: entry.provider,
+            model: entry.model,
+            class: verdict.cls,
+            attempt: attemptNo,
+          });
+        }
+      }
+    }
+
+    if (!response) {
+      // Priced entries existed but none could be attempted (health, provider
+      // skips): the models failed, not the billing — end as a failover so the
+      // engine hands the visitor to the team.
+      if (!lastError) throw new AiFailoverError(attempts, new AiRuntimeError('provider_error', 'No AI model could be attempted'));
+      throw lastVerdict && lastVerdict.failover ? new AiFailoverError(attempts, lastError) : lastError;
+    }
   } catch (err: unknown) {
-    const message = redactSecrets(
-      err instanceof AiRuntimeError ? `[${err.code}] ${err.message}` : errorMessageOf(err),
-    );
-    // Log failure. Runtime-boundary failures are recorded as such so an
-    // operator can tell "AI runtime down" from "provider rejected the key".
+    // Exactly one failure row for the whole logical call. Runtime-boundary
+    // failures are recorded as such so an operator can tell "AI runtime down"
+    // from "provider rejected the key".
+    const failure = err instanceof AiFailoverError ? err.lastError : err;
+    const message = runtimeErrorDetail(failure);
     await recordAiUsageLog(serverConfig, sb, {
       workspace_id: request.workspaceId,
-      provider_name: aiConfig.provider,
-      model: request.model || aiConfig.model,
+      provider_name: lastEntry.provider,
+      model: lastEntry.model,
       success: false,
       error_message: message,
       endpoint: 'complete',
+      ...(attempts.length > 0 || skipped.length > 0 ? { metadata: attemptsMetadata(attempts, skipped) } : {}),
     });
     if (ctx && ownsRun) await failAiRun(serverConfig, ctx, message || 'runtime_error').catch(() => undefined);
     throw err;
   }
 
+  const entry = answered ?? head;
   // ONE normalized usage object feeds BOTH the immutable financial events and
-  // the legacy analytics projection. There is no second parser.
+  // the legacy analytics projection. There is no second parser. It is priced
+  // with the provider and model of the attempt that ANSWERED.
   const usage = normalizeUsage({
-    provider: aiConfig.provider,
-    requestedModel: request.model || aiConfig.model,
+    provider: entry.provider,
+    requestedModel: entry.model,
     actualModel: response.model,
     promptTokens: response.promptTokens,
     completionTokens: response.completionTokens,
@@ -315,11 +423,18 @@ async function runOneCompletion(
     latency_ms: usage.latencyMs,
     success: true,
     endpoint: 'complete',
+    ...(attempts.length > 0 || skipped.length > 0 ? { metadata: attemptsMetadata(attempts, skipped) } : {}),
   });
 
   if (ctx) {
     try {
-      await recordStepUsage(serverConfig, ctx, { stepKind: 'COMPLETION', usage });
+      await recordStepUsage(serverConfig, ctx, {
+        stepKind: 'COMPLETION',
+        stepSeq,
+        attemptNo: Math.max(1, attemptNo),
+        usage,
+        failover: attemptNo > 1,
+      });
       if (ownsRun) await settleAiRun(serverConfig, ctx);
     } catch (err) {
       if (err instanceof AiBillingError && err.code === 'ai_allowance_exhausted') throw err;
@@ -327,7 +442,24 @@ async function runOneCompletion(
     }
   }
 
-  return response;
+  return { ...response, provider: entry.provider };
 }
 
-
+function attemptsMetadata(
+  attempts: AiAttemptRecord[],
+  skipped: Array<{ entry: AIConfig; verdict: { state: string; until: number } }>,
+): Record<string, unknown> {
+  return {
+    attempts,
+    ...(skipped.length > 0
+      ? {
+          skipped_by_health: skipped.map((s) => ({
+            provider: s.entry.provider,
+            model: s.entry.model,
+            state: s.verdict.state,
+            until: s.verdict.until ? new Date(s.verdict.until).toISOString() : null,
+          })),
+        }
+      : {}),
+  };
+}

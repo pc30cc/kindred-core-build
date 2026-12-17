@@ -287,6 +287,10 @@ export default function AiBillingPage() {
         <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight">{t('aiBilling.title')}</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">{t('aiBilling.subtitle')}</p>
+          {/* Models, their prices and the routing chain live on Super Admin → Providers → AI. */}
+          <a href="/admin/providers?type=ai" className="text-xs text-primary underline-offset-2 hover:underline">
+            {t('adminAiModels.financeLink')}
+          </a>
           <p className="text-xs text-muted-foreground">
             {t('aiBilling.cycle')}: <span className="font-semibold text-foreground">{overview?.cycleId}</span> ·{' '}
             {t('aiBilling.totalRuns')}: <span className="font-semibold text-foreground">{nf(overview?.runs)}</span>

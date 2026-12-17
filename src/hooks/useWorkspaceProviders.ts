@@ -10,7 +10,8 @@ export interface WsProviderSetting {
   provider_name: string;
   enabled: boolean;
   config: Record<string, unknown>;
-  secrets: Record<string, unknown>;
+  /** Which secrets are stored (names only): the server never sends their values. */
+  secretSet?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -51,6 +52,7 @@ export function useUpsertWsProvider(workspaceId: string | undefined) {
       provider_name: string;
       enabled: boolean;
       config: Record<string, unknown>;
+      /** Only the secrets to change: a blank or missing one keeps the stored value (null removes it). */
       secrets: Record<string, unknown>;
     }) => {
       const { setting } = await integrationsFetch<{ setting: WsProviderSetting }>(
@@ -74,13 +76,6 @@ export function useDeleteWsProvider(workspaceId: string | undefined) {
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKey(workspaceId!) }),
   });
-}
-
-/** Mask a secret value — show first 4 chars then ••• */
-export function maskSecret(val: unknown): string {
-  if (!val || typeof val !== 'string') return '';
-  if (val.length <= 4) return '••••••••';
-  return val.substring(0, 4) + '••••••••';
 }
 
 /** Get status for a provider type */

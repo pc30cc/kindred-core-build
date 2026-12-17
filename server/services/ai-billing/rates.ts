@@ -14,6 +14,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { onInvalidate } from '../../lib/cacheBus.js';
 import * as D from './decimal.js';
 
 export interface RateCardComponent {
@@ -46,11 +47,16 @@ export interface SellPolicySnapshot {
 }
 
 const CACHE_TTL_MS = 15_000;
-const cache = new Map<string, { at: number; value: any }>();
+const cache = new Map<string, { at: number; value: unknown }>();
 
 export function resetRateCache(): void {
   cache.clear();
 }
+
+// A price published from Super Admin (→ Providers → AI, or Finance → AI)
+// publishes cache scope 'ai': every node drops its memo at once, so the next
+// step is priced with the new card. The 15 s TTL stays as the backstop.
+onInvalidate('ai', () => resetRateCache());
 
 async function memo<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
@@ -82,9 +88,9 @@ export async function resolveRateCard(
       model_key: data.model_key as string,
       currency: (data.currency as string) || 'USD',
       version: data.version as number,
-      components: ((data as any).ai_rate_card_components || []).map((c: any) => ({
-        component_type: c.component_type,
-        unit: c.unit,
+      components: (((data as { ai_rate_card_components?: unknown }).ai_rate_card_components || []) as Array<Record<string, unknown>>).map((c) => ({
+        component_type: String(c.component_type),
+        unit: String(c.unit),
         unit_amount: String(c.unit_amount),
         per_units: String(c.per_units),
       })),

@@ -31,7 +31,8 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
-import { aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
+import { FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
+import { publicConversationBasis } from '../services/ai/conversationPricing.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
 import {
   handleWorkspaceEntitlementChanged,
@@ -118,7 +119,7 @@ export const PUBLIC_PLAN_COLUMNS = `${PUBLIC_PLAN_COLUMNS_BEFORE_305}, pricing_g
 plansRouter.get('/', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const [{ data, error }, edition, trialDays, usdRate] = await Promise.all([
+  const [{ data, error }, edition, trialDays, usdRate, basis] = await Promise.all([
     readWithColumnFallback(
       (columns) => supabase
         .from('billing_plans')
@@ -137,6 +138,10 @@ plansRouter.get('/', async (req, res) => {
     // The rate the AI wallet charges with (IRR per US dollar), once per
     // request, for each plan's ai_credit.usd: never fails the plans list.
     aiWalletRate(serverConfigOf(req), 'USD').catch(() => null),
+    // What one conversation costs with the effective platform default
+    // (AI_CONVERSATION_COST_IRR while the Super Admin's public-prices switch
+    // is off or anything is missing): never fails the plans list.
+    publicConversationBasis(serverConfigOf(req)).catch(() => FALLBACK_CONVERSATION_BASIS),
   ]);
   if (error) return res.status(500).json({ error: 'Failed to load plans' });
   // Storage is `storage_mb` only (the landing pages' pricing tables read it
@@ -147,7 +152,10 @@ plansRouter.get('/', async (req, res) => {
   // ai_credit (owner, 2026-12-02: the Human + AI cards' "Monthly AI credit"
   // row) is that same allowance as { irr, usd, conversations }, or null for
   // a plan with none (shared/planLimits.ts aiCreditOf); usd is null when the
-  // AI wallet's USD rate cannot be read.
+  // AI wallet's USD rate cannot be read. Since PR 4 (2026-12-16) conversations
+  // follow the effective platform default model, and two additive fields say
+  // what they were counted at: cost_per_conversation_irr and model
+  // ({ display_name } only; null on the fixed 5000 Rial fallback).
   // A channel this edition does not offer (Bale outside Iran) is never
   // advertised, even if a plan row still has it on (unknown edition: as stored).
   type PublicRow = {
@@ -162,7 +170,7 @@ plansRouter.get('/', async (req, res) => {
       ...p,
       entitlements: entitlementsForEdition(p.entitlements, edition),
       limits: { ...p.limits, ai_credits_per_month: planAiAllowance(p) },
-      ai_credit: aiCreditOf(planAiAllowance(p), usdRate),
+      ai_credit: aiCreditOf(planAiAllowance(p), usdRate, basis),
       pricing_group: pricingGroupOf(p.pricing_group),
       is_popular: p.is_popular === true,
     })),

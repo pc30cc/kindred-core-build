@@ -22,8 +22,14 @@ import tr from '@/i18n/locales/tr';
 import { CAPABILITY_REGISTRY } from '../../../server/services/billing/capabilityRegistry';
 import { isPoweredByAllowedForPlan } from '../../../server/services/widget/poweredBy';
 
+const i18nMock = vi.hoisted(() => ({ withModel: false }));
 vi.mock('@/i18n', () => ({
-  useTranslation: () => ({ locale: 'en', dir: 'ltr', t: (k: string) => k }),
+  useTranslation: () => ({
+    locale: 'en',
+    dir: 'ltr',
+    // With withModel, the model value is interpolated (to see where it lands).
+    t: (k: string, vars?: Record<string, string>) => (i18nMock.withModel && vars?.model ? `${k} ${vars.model}` : k),
+  }),
 }));
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ features: { bale: true } }) }));
 
@@ -113,5 +119,53 @@ describe('the plan editor never offers a reserved key', () => {
 
   it('the credit capabilities stay offered', () => {
     expect(editable).toEqual(expect.arrayContaining(['widget_powered_by', 'widget_powered_by_toggle']));
+  });
+});
+
+describe('the monthly AI credit and its conversations (PR 4)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const items = (props: { aiCredit?: string | null; aiConversations?: number | null; aiConversationModel?: string | null }) => {
+    render(<PlanFeatures limits={{}} entitlements={{}} {...props} />);
+    return screen.queryAllByRole('listitem').map((li) => li.textContent);
+  };
+
+  it('"≈ N conversations" follows the credit, naming the model when there is one', () => {
+    expect(items({ aiCredit: '$5.00', aiConversations: 750, aiConversationModel: 'GPT-6 Luna' }))
+      .toEqual(['billing.plans.aiCreditMonthly', 'billing.plans.aiConversationsModel']);
+    document.body.innerHTML = '';
+    expect(items({ aiCredit: '$5.00', aiConversations: 2200 })).toEqual(['billing.plans.aiCreditMonthly', 'billing.plans.aiConversations']);
+  });
+
+  it('no credit, or no estimate, no conversations line', () => {
+    expect(items({ aiCredit: null, aiConversations: 750 })).toEqual([]);
+    document.body.innerHTML = '';
+    expect(items({ aiCredit: '$5.00', aiConversations: 0 })).toEqual(['billing.plans.aiCreditMonthly']);
+    document.body.innerHTML = '';
+    expect(items({ aiCredit: '$5.00' })).toEqual(['billing.plans.aiCreditMonthly']);
+  });
+
+  it('both lines are translated in every language', () => {
+    for (const l of [en, fa, tr]) {
+      expect(l.billing.plans.aiConversations).toContain('{{count}}');
+      expect(l.billing.plans.aiConversationsModel).toContain('{{model}}');
+      expect(l.billing.account.ai.conversationCost).toContain('{{amount}}');
+    }
+    expect(fa.billing.plans.aiConversations).not.toBe(en.billing.plans.aiConversations);
+    expect(tr.billing.plans.aiConversations).not.toBe(en.billing.plans.aiConversations);
+  });
+});
+
+describe('the model name stays Latin (review, PR 4)', () => {
+  it('is its own Latin island, so the Persian-digit pass never touches it', () => {
+    document.body.innerHTML = '';
+    i18nMock.withModel = true;
+    render(<PlanFeatures limits={{}} entitlements={{}} aiCredit="500 Toman" aiConversations={750} aiConversationModel="GPT-6 Luna" />);
+    i18nMock.withModel = false;
+    const island = [...document.querySelectorAll('[data-latin-digits]')].find((el) => el.textContent === 'GPT-6 Luna');
+    expect(island).toBeTruthy();
+    expect(island?.getAttribute('dir')).toBe('ltr');
   });
 });

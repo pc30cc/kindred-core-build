@@ -98,6 +98,53 @@ describe('the chat runtime and a call', () => {
     expect(h.scripts.some((s) => /runtime-call/.test(s))).toBe(false);
   });
 
+  it('the visitor\'s hang-up tells the server (the invitation\'s /end), once', async () => {
+    // closeCallSurface lives in __gs_runtime.init and the request helper in
+    // createChatUI. It used to call the helper by a name it could not see,
+    // and the ReferenceError went into its catch, so nothing was sent.
+    const h = boot({});
+    await flush(20);
+    const surface = (h.runtime as unknown as { __test: { callSurface(p: Dict): void } }).__test;
+    surface.callSurface({ phase: 'connected', channel: 'audio', callId: 'call-1', invitationId: 'inv-1', micEnabled: true, connectedAt: Date.now() - 5_000 });
+    await flush(5);
+    const hangup = h.q<HTMLButtonElement>('[data-call-host] [data-call-action="hangup"]');
+    expect(hangup, 'the hang-up button is drawn').toBeTruthy();
+    click(hangup);
+    await flush(5);
+    const ends = h.posts.filter((p) => p.url.endsWith('/call-invitations/inv-1/end'));
+    expect(ends.map((p) => p.url)).toEqual(['https://api.test/api/widget/call-invitations/inv-1/end']);
+    expect(ends[0].body).toMatchObject({ workspace_id: 'ws-test' });
+    expect(h.q('[data-call-host] .gs-call-surface')).toBeNull();
+  });
+
+  it('leaving a call the other side ended ("Back to chat") sends no /end', async () => {
+    const h = boot({});
+    await flush(20);
+    const surface = (h.runtime as unknown as { __test: { callSurface(p: Dict): void } }).__test;
+    surface.callSurface({ phase: 'connected', channel: 'audio', callId: 'call-1', invitationId: 'inv-1', micEnabled: true, connectedAt: Date.now() - 5_000 });
+    await flush(5);
+    surface.callSurface({ phase: 'ended' });
+    await flush(5);
+    const back = h.q<HTMLButtonElement>('[data-call-host] [data-call-action="close"]');
+    expect(back, 'the ended card offers the way back to the chat').toBeTruthy();
+    click(back);
+    await flush(5);
+    expect(h.q('[data-call-host] .gs-call-surface')).toBeNull();
+    expect(h.posts.filter((p) => p.url.includes('/call-invitations/'))).toEqual([]);
+  });
+
+  it('two call:ended for one call (two ends at once) leave one line in the thread', async () => {
+    const h = boot({ hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1' }], history: { c1: [] } });
+    await flush(30);
+    const ended = (win.__gs_call as Dict).ended as (p: Dict) => void;
+    const payload = { call_session_id: 'call-1', ended_by: 'visitor', reason: 'visitor_ended', duration_seconds: 75 };
+    ended(payload);
+    ended({ ...payload });
+    await flush(5);
+    const lines = (h.runtime.__test.chatState().messages as Dict[]).filter((m) => m.id === 'call-ended-call-1');
+    expect(lines).toHaveLength(1);
+  });
+
   it('the call clock moves every second while connected', async () => {
     const h = boot({});
     await flush(20);

@@ -86,8 +86,14 @@ introduced by AI Billing.
 - active provider-currency FX rows and the active USD→IRR billing FX;
 - the active customer multiplier and overage policy (global and per workspace);
 - included AI allowance per plan;
-- `runtimePaths` — every provider/model runtime can actually bill, derived from
-  the model catalog, recorded usage events and legacy usage logs;
+- `runtimePaths` — every provider/model runtime can actually bill: every
+  model of the routing chain and its embedding model (Super Admin → Providers
+  → AI, `ai_model_routing`, source `routing`), the catalog's enabled models
+  (since migration 307 only `selectable` rows; an imported suggestion or a
+  synced id nobody enabled is not a path), recorded usage events and legacy
+  usage logs. Coverage therefore means **every chain model is priced**; the
+  Routing screen refuses an unpriced one anyway (422 `price_required`,
+  `docs/operations/AI_MODELS.md`);
 - `missingRates` — billable paths with **no** valid rate card.
 
 **Gate:** `readyForEnforced` is `false` while `missingRates` is non-empty or FX

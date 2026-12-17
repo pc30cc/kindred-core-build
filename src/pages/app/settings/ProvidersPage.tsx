@@ -18,8 +18,8 @@ import { Mail, Brain, Webhook, Check, AlertCircle, Loader2, Trash2, Eye, EyeOff 
 import { toast } from '@/lib/toast';
 import {
   useWorkspaceProviders, useUpsertWsProvider, useDeleteWsProvider,
-  maskSecret, getProviderStatus,
-  type WsProviderType, type WsProviderSetting,
+  getProviderStatus,
+  type WsProviderSetting,
 } from '@/hooks/useWorkspaceProviders';
 import { WorkspacePrivacyStorageCard } from '@/features/providers/WorkspacePrivacyStorageCard';
 import { WorkspaceCallSettingsCard } from '@/features/providers/WorkspaceCallSettingsCard';
@@ -50,153 +50,14 @@ function StatusBadge({ status }: { status: 'workspace' | 'platform' | 'none' }) 
 // backend refuses `provider_type: "email"` on this route now too
 // (server/routes/workspaceIntegrations.ts), so this is not a UI-only rule.
 
-// ─── AI Provider Card ────────────────────────────────────────────
-
-function AIProviderCard({ workspaceId, settings }: { workspaceId: string; settings: WsProviderSetting[] | undefined }) {
-  const existing = settings?.find((s) => s.provider_type === 'ai');
-  const status = getProviderStatus(settings, 'ai');
-  const upsert = useUpsertWsProvider(workspaceId);
-  const del = useDeleteWsProvider(workspaceId);
-
-  const [providerName, setProviderName] = useState(existing?.provider_name || 'disabled');
-  const [enabled, setEnabled] = useState(existing?.enabled ?? false);
-  const [config, setConfig] = useState<Record<string, string>>({
-    model: String(existing?.config?.model ?? ''),
-    base_url: String(existing?.config?.base_url ?? ''),
-  });
-  const [apiKey, setApiKey] = useState('');
-  const [showKey, setShowKey] = useState(false);
-  const hasExistingKey = !!existing?.secrets?.api_key;
-
-  const handleSave = () => {
-    const secretsToSave: Record<string, string> = {};
-    if (apiKey) secretsToSave.api_key = apiKey;
-    const mergedSecrets = { ...(existing?.secrets ?? {}), ...secretsToSave };
-
-    upsert.mutate({
-      provider_type: 'ai',
-      provider_name: providerName,
-      enabled: providerName !== 'disabled' && enabled,
-      config,
-      secrets: mergedSecrets,
-    }, {
-      onSuccess: () => toast.success('AI provider settings saved'),
-      onError: (e) => toast.error('Failed to save: ' + e.message),
-    });
-  };
-
-  return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-violet-500/10"><Brain className="h-5 w-5 text-violet-500" /></div>
-            <div>
-              <CardTitle className="text-base">AI Provider</CardTitle>
-              <CardDescription className="text-xs mt-0.5">Language model for chatbot & auto-replies</CardDescription>
-            </div>
-          </div>
-          <StatusBadge status={status} />
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-3">
-          <div className="space-y-1.5">
-            <Label className="text-xs">Provider Type</Label>
-            <Select value={providerName} onValueChange={setProviderName}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="disabled">Disabled (use platform default)</SelectItem>
-                <SelectItem value="openai">OpenAI</SelectItem>
-                <SelectItem value="openrouter">OpenRouter</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {providerName !== 'disabled' && (
-            <>
-              <div className="flex items-center gap-2">
-                <Switch checked={enabled} onCheckedChange={setEnabled} />
-                <Label className="text-xs">Enable workspace AI</Label>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">
-                  API Key {hasExistingKey && <span className="text-muted-foreground">(saved: {maskSecret(existing?.secrets?.api_key)})</span>}
-                </Label>
-                <div className="relative">
-                  <Input
-                    type={showKey ? 'text' : 'password'}
-                    value={apiKey}
-                    onChange={e => setApiKey(e.target.value)}
-                    placeholder={hasExistingKey ? 'Leave empty to keep current' : 'sk-xxxx...'}
-                  />
-                  <button type="button" onClick={() => setShowKey(!showKey)} className="absolute end-2 top-2.5 text-muted-foreground hover:text-foreground">
-                    {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">Model</Label>
-                <Input
-                  value={config.model}
-                  onChange={e => setConfig(c => ({ ...c, model: e.target.value }))}
-                  placeholder={providerName === 'openai' ? 'gpt-5-nano' : 'meta-llama/llama-3-8b'}
-                  list={providerName === 'openai' ? 'openai-model-suggestions' : undefined}
-                />
-                {providerName === 'openai' && (
-                  <datalist id="openai-model-suggestions">
-                    {['gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-mini'].map(m => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                )}
-              </div>
-
-              {providerName === 'openrouter' && (
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Base URL (optional)</Label>
-                  <Input value={config.base_url} onChange={e => setConfig(c => ({ ...c, base_url: e.target.value }))} placeholder="https://openrouter.ai/api/v1" />
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        <Separator />
-        <div className="flex items-center justify-between">
-          <Button onClick={handleSave} disabled={upsert.isPending} size="sm">
-            {upsert.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin me-1.5" />}
-            Save
-          </Button>
-          {existing && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
-                  <Trash2 className="h-3.5 w-3.5 me-1" />Remove
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Remove AI provider config?</AlertDialogTitle>
-                  <AlertDialogDescription>This workspace will revert to using the platform default AI configuration.</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => del.mutate('ai', {
-                    onSuccess: () => toast.success('AI config removed'),
-                    onError: (e) => toast.error(e.message),
-                  })}>Remove</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
+// ─── AI ─────────────────────────────────────────────────────────
+//
+// There is no AI card here either (2026-12-16): it wrote
+// workspace_provider_settings, which the AI route resolver never read, and
+// its GET handed the stored key back to the browser. The workspace's AI model
+// is chosen on the AI section's Behavior page when the plan allows it
+// (plan key ai_model_choice); providers and keys are the Super Admin's
+// (Super Admin → Providers → AI).
 
 // ─── Webhook Card ────────────────────────────────────────────────
 
@@ -214,19 +75,19 @@ function WebhookCard({ workspaceId, settings }: { workspaceId: string; settings:
   });
   const [signingKey, setSigningKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const hasExistingKey = !!existing?.secrets?.signing_key;
+  const hasExistingKey = !!existing?.secretSet?.signing_key;
 
   const handleSave = () => {
+    // Only a new key is sent: the server keeps the stored one otherwise.
     const secretsToSave: Record<string, string> = {};
     if (signingKey) secretsToSave.signing_key = signingKey;
-    const mergedSecrets = { ...(existing?.secrets ?? {}), ...secretsToSave };
 
     upsert.mutate({
       provider_type: 'webhook',
       provider_name: 'webhook',
       enabled,
       config: config as Record<string, unknown>,
-      secrets: mergedSecrets,
+      secrets: secretsToSave,
     }, {
       onSuccess: () => toast.success('Webhook settings saved'),
       onError: (e) => toast.error('Failed to save: ' + e.message),
@@ -263,7 +124,7 @@ function WebhookCard({ workspaceId, settings }: { workspaceId: string; settings:
 
               <div className="space-y-1.5">
                 <Label className="text-xs">
-                  Signing Key {hasExistingKey && <span className="text-muted-foreground">(saved: {maskSecret(existing?.secrets?.signing_key)})</span>}
+                  Signing Key {hasExistingKey && <span className="text-muted-foreground">(saved: ••••••••)</span>}
                 </Label>
                 <div className="relative">
                   <Input
@@ -341,7 +202,7 @@ export default function SettingsProvidersPage() {
       <div>
         <h1 className="text-2xl font-bold text-foreground">Provider Settings</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Connect your own services for email, AI, and notifications. If you leave them empty, the default platform configuration will be used automatically.
+          Connect your own services for notifications and storage. If you leave them empty, the default platform configuration will be used automatically.
         </p>
       </div>
 
@@ -353,7 +214,6 @@ export default function SettingsProvidersPage() {
         </div>
       ) : (
         <div className="space-y-5">
-          <AIProviderCard workspaceId={workspace.id} settings={settings} />
           <WebhookCard workspaceId={workspace.id} settings={settings} />
           <WorkspacePrivacyStorageCard workspaceId={workspace.id} />
           {isWorkspaceAdmin && (

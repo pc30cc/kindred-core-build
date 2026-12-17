@@ -19,7 +19,7 @@ never used to charge a workspace.
 ```text
 business operation
    └── ai_runs                (1 run per business operation, idempotent)
-        ├── ai_run_steps      (each provider call attempt)
+        ├── ai_run_steps      (each provider call attempt: step_seq = logical call, attempt_no = failover attempt)
         │     └── ai_usage_events   (IMMUTABLE, insert-only, per component)
         └── ai_run_settlements      (exactly one settlement per run)
 
@@ -50,8 +50,10 @@ workspace_ai_wallets
    ledger entry and closes the reservation in one transaction, keyed by
    `settle:<runId>` in `ai_billing_commands`; a replay returns the first result.
 4. **Reservation → settlement, never a double charge.** In `ENFORCED` mode a run
-   reserves an estimate before the first billable step, tops it up between steps
-   (`ensureBudgetForNextStep`), and the reservation is consumed by settlement.
+   reserves an estimate before the first billable step (sized from the route's
+   first priced model), tops it up before a failover attempt
+   (`ensureBudgetForAttempt` → `ensureBudgetForNextStep`, in customer-charge
+   IRR), and the reservation is consumed by settlement.
 5. **Refund routing is deterministic.** Consumption from purchased balance
    refunds to purchased balance; consumption from a still-active plan allowance
    refunds to that allowance; if the original allowance already expired a
@@ -66,6 +68,34 @@ workspace_ai_wallets
 8. **Precision.** All arithmetic runs on BigInt fixed point at 12 decimals
    (`decimal.ts`); rounding happens only at the storage boundary
    (`NUMERIC(24,6)`).
+
+## Failover attempts (2026-12-16)
+
+The failover loop (`runOneCompletion`, `docs/operations/AI_MODELS.md`) runs
+inside the one Run of the operation:
+
+- One logical completion is one `step_seq`; each attempt is `attempt_no`
+  1..n of it (`allocateStepSeq`, `recordFailedAttempt`, `recordStepUsage` with
+  an explicit `{stepSeq, attemptNo}`).
+- **A failed attempt costs nothing**: its step is opened with the attempt's
+  provider and requested model and closed `FAILED`, with no usage event.
+  `ctx.stepSeq` moves only when usage is recorded, so a run whose every
+  attempt failed is still failed (`no_billable_usage`), never settled.
+- **The answer is priced with the provider and model of the attempt that
+  answered** (its rate card, its usage events). `ai_runs.fallback_kind` is
+  `MODEL_FAILOVER` when more than one attempt was made; `primary_provider` /
+  `primary_model` hold the model that answered.
+- **No cap.** The customer pays the model that was used (owner, 2026-12-16):
+  the dormant `PLATFORM_FALLBACK` / `userSelectedModel` cap ("never more than
+  the chosen model") is removed. Settlement is the sum of the usage events ×
+  the frozen multiplier, as recovery already settles.
+- **ENFORCED, no price, no route**: a model without an open rate card is never
+  called (`isModelPricedForRun`); it is logged as an `unpriced` attempt with no
+  step. Before a fallback attempt the reservation is topped up to that model's
+  worst case; a denial is `ai_allowance_exhausted` (the limit handoff), never a
+  failover.
+- `ai_usage_logs` (analytics) keeps exactly one row per logical call, with
+  `metadata.attempts` when there was more than one attempt.
 
 ## Modes
 

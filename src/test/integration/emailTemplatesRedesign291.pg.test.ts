@@ -56,6 +56,8 @@ const SENT: Record<string, string[]> = Object.fromEntries(
   EMAIL_TEMPLATE_CATALOG.filter((e) => e.status === 'sent').map((e) => [e.slug, [...e.keys]]),
 );
 const SLUGS = Object.keys(SENT);
+/** Sent slugs a later migration seeds (after 291): absent before it, checked with every other one after the chain. */
+const SEEDED_AFTER_291: Record<string, string> = { ai_model_alert: '307b_ai_model_alert_email_template.sql' };
 /** The rows this test edits before 291, which 291 keeps. */
 const EDITED = ['iran/password_reset/en', 'international/visitor_conversation_transcript/tr'];
 
@@ -125,6 +127,10 @@ suite('291 — the content of every sent email template (real PostgreSQL)', () =
 
   it('every sent slug had its six rows before, each a whole document (the old layouts) but the operator notices\'', () => {
     for (const slug of SLUGS) {
+      if (SEEDED_AFTER_291[slug]) {
+        expect(before.filter((r) => r.slug === slug), slug).toEqual([]);
+        continue;
+      }
       const own = before.filter((r) => r.slug === slug);
       expect(own.map((r) => `${r.edition}/${r.locale}`), slug).toEqual([
         'international/en', 'iran/en', 'international/fa', 'iran/fa', 'international/tr', 'iran/tr',

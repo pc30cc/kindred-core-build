@@ -18,21 +18,83 @@ import {
   AI_RUNTIME_CONTRACT_HEADER,
   type AiRuntimeErrorCode,
 } from '../../../shared/ai/internalRoutes.js';
-import type { AIConfig, AIRequest, AIResponse, AIConnectionTestResult } from '../../../shared/ai/types.js';
+import type {
+  AIConfig,
+  AIRequest,
+  AIResponse,
+  AIConnectionTestResult,
+  AIModelInfo,
+} from '../../../shared/ai/types.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { readBoundedEnvInt } from '../../../shared/ai/policy.js';
 
 /** Wall clock for the Core→Runtime hop. Must exceed the runtime's own budget. */
 const RUNTIME_TIMEOUT_MS = readBoundedEnvInt('AI_RUNTIME_TIMEOUT_MS', 45000, 1000, 180000);
 
+/** Optional typed detail of a runtime failure (all absent from an older runtime). */
+export interface AiRuntimeErrorDetail {
+  /** HTTP status Core received from the runtime hop. */
+  httpStatus?: number;
+  /** The provider's HTTP status (provider_error only). */
+  providerStatus?: number;
+  /** The provider's own error code (provider_error only). */
+  providerCode?: string;
+  /** Failure class (shared/ai/failover.ts); 'timeout' also marks a Core-side abort. */
+  errorClass?: string;
+  /** The runtime predates the route that was called (404). */
+  runtimeOutdated?: boolean;
+}
+
 export class AiRuntimeError extends Error {
   readonly code: AiRuntimeErrorCode;
-  constructor(code: AiRuntimeErrorCode, message: string) {
+  readonly httpStatus?: number;
+  readonly providerStatus?: number;
+  readonly providerCode?: string;
+  readonly errorClass?: string;
+  readonly runtimeOutdated?: boolean;
+  constructor(code: AiRuntimeErrorCode, message: string, detail: AiRuntimeErrorDetail = {}) {
     super(message);
     this.name = 'AiRuntimeError';
     this.code = code;
+    if (detail.httpStatus) this.httpStatus = detail.httpStatus;
+    if (detail.providerStatus) this.providerStatus = detail.providerStatus;
+    if (detail.providerCode) this.providerCode = detail.providerCode;
+    if (detail.errorClass) this.errorClass = detail.errorClass;
+    if (detail.runtimeOutdated) this.runtimeOutdated = true;
   }
 }
+
+/**
+ * The fields of an AIConfig that travel to the runtime. Core may hang its own
+ * data on a config (the resolved route with every entry's key); only the one
+ * entry being executed ever leaves the process.
+ */
+export function toWireConfig(aiConfig: AIConfig): AIConfig {
+  const wire: AIConfig = { provider: aiConfig.provider, apiKey: aiConfig.apiKey, model: aiConfig.model };
+  if (aiConfig.maxTokens !== undefined) wire.maxTokens = aiConfig.maxTokens;
+  if (aiConfig.temperature !== undefined) wire.temperature = aiConfig.temperature;
+  if (aiConfig.baseUrl !== undefined) wire.baseUrl = aiConfig.baseUrl;
+  if (aiConfig.orgId !== undefined) wire.orgId = aiConfig.orgId;
+  if (aiConfig.endpointScope !== undefined) wire.endpointScope = aiConfig.endpointScope;
+  return wire;
+}
+
+export interface RuntimeCallOptions {
+  /**
+   * Per-call wall clock (the failover loop's per-attempt timeout), capped at
+   * AI_RUNTIME_TIMEOUT_MS. Core-side only: nothing changes on the wire.
+   */
+  timeoutMs?: number;
+}
+
+type RuntimePayload = {
+  ok?: unknown;
+  error?: AiRuntimeErrorCode;
+  message?: string;
+  providerStatus?: unknown;
+  providerCode?: unknown;
+  errorClass?: unknown;
+} | null;
 
 function runtimeTarget(config: ServerConfig): { baseUrl: string; secret: string } {
   const baseUrl = config.aiRuntimeBaseUrl;
@@ -55,15 +117,18 @@ async function callRuntime<T>(
   config: ServerConfig,
   route: string,
   body: unknown,
+  options: RuntimeCallOptions = {},
 ): Promise<T> {
   const { baseUrl, secret } = runtimeTarget(config);
+  const timeoutMs =
+    options.timeoutMs && options.timeoutMs > 0 ? Math.min(Math.trunc(options.timeoutMs), RUNTIME_TIMEOUT_MS) : RUNTIME_TIMEOUT_MS;
   const ctrl = new AbortController();
   // The deadline covers the whole call, the body included: a runtime that
   // sends its headers and then stalls must not hold the request forever
   // (audit ai-7; the timer used to be cleared once the headers arrived).
-  const timer = setTimeout(() => ctrl.abort(), RUNTIME_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res: Response;
-  let payload: { ok?: unknown; error?: AiRuntimeErrorCode; message?: string } | null = null;
+  let payload: RuntimePayload = null;
   try {
     try {
       res = await fetch(`${baseUrl}${route}`, {
@@ -80,6 +145,11 @@ async function callRuntime<T>(
         signal: ctrl.signal,
       });
     } catch (err: unknown) {
+      if (ctrl.signal.aborted) {
+        throw new AiRuntimeError('runtime_unreachable', `AI runtime timed out after ${timeoutMs}ms`, {
+          errorClass: 'timeout',
+        });
+      }
       throw new AiRuntimeError(
         'runtime_unreachable',
         `AI runtime unreachable: ${redactSecrets((err as { message?: string } | null | undefined)?.message || String(err))}`,
@@ -87,10 +157,13 @@ async function callRuntime<T>(
     }
 
     try {
-      payload = (await res.json()) as typeof payload;
+      payload = (await res.json()) as RuntimePayload;
     } catch {
       if (ctrl.signal.aborted) {
-        throw new AiRuntimeError('runtime_unreachable', 'AI runtime unreachable: response timed out');
+        throw new AiRuntimeError('runtime_unreachable', 'AI runtime unreachable: response timed out', {
+          errorClass: 'timeout',
+          httpStatus: res.status,
+        });
       }
       payload = null;
     }
@@ -99,9 +172,26 @@ async function callRuntime<T>(
   }
 
   if (!res.ok || payload?.ok !== true) {
+    // A 5xx with no JSON body never came from the runtime's own error handler
+    // (which always answers JSON): it is a proxy's page — Cloudflare's 502/
+    // 520-526, Traefik's 503 while the app deploys. Report it as the runtime
+    // being unreachable, with the status, not as an internal error.
+    if (!payload && res.status >= 500) {
+      throw new AiRuntimeError(
+        'runtime_unreachable',
+        `AI runtime unreachable: HTTP ${res.status} with no JSON body (a proxy or gateway answered)`,
+        { httpStatus: res.status },
+      );
+    }
     const code: AiRuntimeErrorCode = payload?.error || (res.status === 401 ? 'runtime_unauthorized' : 'internal_error');
     const message = payload?.message || `AI runtime responded ${res.status}`;
-    throw new AiRuntimeError(code, redactSecrets(message));
+    throw new AiRuntimeError(code, redactSecrets(message), {
+      httpStatus: res.status,
+      providerStatus: typeof payload?.providerStatus === 'number' ? payload.providerStatus : undefined,
+      providerCode: typeof payload?.providerCode === 'string' ? redactSecrets(payload.providerCode) : undefined,
+      errorClass: typeof payload?.errorClass === 'string' ? payload.errorClass : undefined,
+      runtimeOutdated: res.status === 404 && (!payload?.error || payload.error === 'invalid_request'),
+    });
   }
   return payload as T;
 }
@@ -111,11 +201,14 @@ export async function runtimeComplete(
   config: ServerConfig,
   aiConfig: AIConfig,
   request: AIRequest,
+  options: RuntimeCallOptions = {},
 ): Promise<AIResponse> {
-  const payload = await callRuntime<{ response: AIResponse }>(config, AI_RUNTIME_ROUTES.complete, {
-    config: aiConfig,
-    request,
-  });
+  const payload = await callRuntime<{ response: AIResponse }>(
+    config,
+    AI_RUNTIME_ROUTES.complete,
+    { config: toWireConfig(aiConfig), request },
+    options,
+  );
   return payload.response;
 }
 
@@ -125,9 +218,34 @@ export async function runtimeTestConnection(
   aiConfig: AIConfig,
 ): Promise<AIConnectionTestResult> {
   const payload = await callRuntime<{ result: AIConnectionTestResult }>(config, AI_RUNTIME_ROUTES.test, {
-    config: aiConfig,
+    config: toWireConfig(aiConfig),
   });
   return payload.result;
+}
+
+/**
+ * Lists a provider's models through the runtime. An AI Runtime older than
+ * the route answers 404: reported as `invalid_request` with
+ * `runtimeOutdated` set and the message "AI runtime not updated yet".
+ */
+export async function runtimeListModels(
+  config: ServerConfig,
+  providerConfig: Omit<AIConfig, 'model'> & { model?: string },
+): Promise<AIModelInfo[]> {
+  try {
+    const payload = await callRuntime<{ models: AIModelInfo[] }>(config, AI_RUNTIME_ROUTES.models, {
+      config: toWireConfig({ ...providerConfig, model: providerConfig.model || '' }),
+    });
+    return Array.isArray(payload.models) ? payload.models : [];
+  } catch (err: unknown) {
+    if (err instanceof AiRuntimeError && err.runtimeOutdated) {
+      throw new AiRuntimeError('invalid_request', 'AI runtime not updated yet: it cannot list models', {
+        httpStatus: err.httpStatus,
+        runtimeOutdated: true,
+      });
+    }
+    throw err;
+  }
 }
 
 /** Embedding generation on the remote runtime. */

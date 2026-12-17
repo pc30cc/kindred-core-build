@@ -45,9 +45,9 @@ export interface BridgeSettings { enabled: boolean; identity: BridgeIdentity; al
 export interface BridgeBatch {
   id: string; body: string; status: 'running' | 'paused' | 'completed' | 'cancelled'; created_at: string;
   round_size: number; interval_seconds: number; approved_through: number; review_version: number; next_send_at: string;
-  total: number; pending: number; sent: number; failed: number; uncertain: number; skipped: number;
+  total: number; pending: number; sent: number; failed: number; uncertain: number; skipped: number; clicked?: number;
 }
-export interface BridgeBatchItem { url: string; position: number; contact_id: string | null; delivery: string; error: string | null }
+export interface BridgeBatchItem { url: string; position: number; contact_id: string | null; delivery: string; error: string | null; clicks?: number }
 
 /** An imported directory list (e.g. Enamad sites with Goftino), app-wide. */
 export interface BridgeDirectoryList {
@@ -63,10 +63,12 @@ export type BridgeDirectoryFilter = typeof bridgeDirectoryFilters[number];
 export interface BridgeDirectorySite {
   domain: string; url: string; widgets: string[]; contact_id: string | null;
   last_delivery: BridgeMessage['delivery'] | null; last_message_at: string | null; replied: boolean;
+  /** Clicks on this site's campaign links (people only). */
+  clicks: number;
 }
 
 /** The inbox lists only sites this inbox has messaged (sent or uncertain) or that wrote to it. */
-export const bridgeInboxFilters = ['all', 'replied', 'unanswered', 'ai'] as const;
+export const bridgeInboxFilters = ['all', 'replied', 'unanswered', 'clicked', 'ai'] as const;
 export type BridgeInboxFilter = typeof bridgeInboxFilters[number];
 export interface BridgeInboxSite {
   id: string; name: string; url: string; enabled: boolean; deleting: boolean; last_error: string | null;
@@ -74,10 +76,12 @@ export interface BridgeInboxSite {
   /** First and latest message this inbox posted (sent or uncertain). */
   first_sent_at: string | null; last_sent_at: string | null; sent: number; uncertain: number;
   replies: number; last_reply_at: string | null;
+  /** Clicks on this site's campaign links (people only), and the first one. */
+  clicks: number; first_click_at: string | null;
   /** The latest message either way, for the row preview. */
   last_direction: 'inbound' | 'outbound'; last_body: string; last_delivery: BridgeMessage['delivery']; last_at: string;
 }
-export interface BridgeInboxCounts { all: number; replied: number; unanswered: number; ai: number }
+export interface BridgeInboxCounts { all: number; replied: number; unanswered: number; clicked: number; ai: number }
 
 /** What the worker's browser is doing right now for this inbox, while the panel watches. */
 export const bridgeLiveSteps = ['opening', 'connecting', 'filling', 'sending', 'sent', 'failed', 'listening'] as const;

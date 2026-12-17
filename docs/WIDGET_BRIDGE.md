@@ -492,3 +492,30 @@ when the widget confirms a message (or its result becomes unknown). Before
 it, an outbound message had only `created_at`, the time it was queued, which
 in a batch can be hours earlier. Rows from before the column fall back to
 `created_at`.
+
+## Tracked links in campaigns (2026-12-17)
+
+Each http(s) link in a batch message is sent to each site as its own short
+link, `<panel origin>/r/<12 characters>` (`shared/widgetBridgeLinks.ts`).
+Opening it redirects (302) to the address written in the message and counts
+a click for that site in `widget_bridge_links` (token, app, owner,
+workspace, batch, position, target, `clicks`, `bot_hits`, first and last
+click time; nothing about the visitor is stored). Link previews, crawlers,
+scripts, HEAD and requests without a browser user agent count as
+`bot_hits`, never as clicks.
+
+- The panel origin is the request's `Origin`, only when it is https and one
+  of the platform's mutation origins (`app.webyar.ai`, `app.respok.app`);
+  otherwise the message is sent as written, with no tracking. A message that
+  would pass 4000 characters is also sent as written.
+- The frontend's nginx sends `/r/<token>` to the backend's `/api/r/<token>`
+  (`server/routes/widgetBridgeLinks.ts`); it follows only tokens of its own
+  app (`WIDGET_BRIDGE_APP_ID`) and only to the stored target.
+- Shown in the batch (clicked sites, clicks per site), the inbox (a
+  "Link clicked" badge, the "Clicked a link" filter, first click time) and
+  the imported lists (a "Link clicked" mark).
+- Messages queued before this change keep their plain links.
+
+Rollout: apply the `widget_bridge_links` block of
+`deploy/widget-bridge/schema.sql` to the bridge database before the merge
+(the backend's batch insert writes it). The workers do not change.

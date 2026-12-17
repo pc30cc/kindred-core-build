@@ -189,3 +189,28 @@ COMMIT;
 BEGIN;
 ALTER TABLE widget_bridge_messages ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
 COMMIT;
+
+-- Campaign link tracking: each link of a batch message becomes, for that one
+-- site, <panel origin>/r/<token>. A person opening it counts a click and is
+-- redirected to `target`; link previews and crawlers count apart (bot_hits).
+-- Nothing about the visitor is stored: only counts and times.
+BEGIN;
+CREATE TABLE IF NOT EXISTS widget_bridge_links (
+  token text PRIMARY KEY CHECK (token ~ '^[A-Za-z0-9]{12}$'),
+  app_id text NOT NULL,
+  owner_id uuid NOT NULL,
+  workspace_id uuid NOT NULL,
+  batch_id uuid NOT NULL REFERENCES widget_bridge_batches(id) ON DELETE CASCADE,
+  batch_position integer NOT NULL CHECK (batch_position > 0),
+  target text NOT NULL CHECK (length(target) <= 2048 AND target ~ '^https?://'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  clicks integer NOT NULL DEFAULT 0,
+  bot_hits integer NOT NULL DEFAULT 0,
+  first_click_at timestamptz,
+  last_click_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS widget_bridge_links_batch
+  ON widget_bridge_links (batch_id, batch_position);
+ALTER TABLE widget_bridge_links ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON widget_bridge_links FROM PUBLIC;
+COMMIT;

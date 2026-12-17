@@ -80,6 +80,7 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
         {rows.map(site => <div key={site.domain} className="flex flex-wrap items-center justify-between gap-2 border-b p-3 text-sm">
           <span dir="ltr" data-latin-digits className="truncate">{site.domain}</span>
           <span className="text-xs text-muted-foreground">{t(stateOf(site))}
+            {site.clicks>0 && <> · <span className="text-emerald-700 dark:text-emerald-300">{t('widgetBridge.directory.clicked')}</span></>}
             {site.last_message_at && <> · <span dir="ltr" data-latin-digits>{new Date(site.last_message_at).toLocaleString(locale)}</span></>}</span>
         </div>)}
         {sites.data && !rows.length && <p className="p-3 text-sm text-muted-foreground">{t('widgetBridge.directory.none')}</p>}

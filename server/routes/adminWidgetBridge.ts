@@ -1,4 +1,4 @@
-import type { BridgeBatchItem } from '../../shared/widgetBridge.js';
+import { bridgeDirectoryFilters, type BridgeBatchItem, type BridgeDirectorySite } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createHash } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
@@ -8,7 +8,7 @@ import { directPool } from '../db/index.js';
 import { BridgeError, bridgeConfig, bridgePool } from '../services/widgetBridge/config.js';
 import { bridgeSiteListSchema, bridgeSettingsSchema, bridgeContactSchema, bridgeMessageSchema, bridgeBatchSchema } from '../services/widgetBridge/validation.js';
 import { checkOutboundUrl } from '../../shared/net/hostGuard.js';
-import { acceptedBridgeProviders, apiBridgeContact, apiBridgeSettings, apiBridgeSiteLists, storedBridgeProviders, toStoredProvider } from '../services/widgetBridge/providerIds.js';
+import { acceptedBridgeProviders, apiBridgeContact, apiBridgeSettings, apiBridgeSiteLists, storedBridgeProviders, toApiProvider, toStoredProvider, type StoredBridgeAllowedProvider } from '../services/widgetBridge/providerIds.js';
 
 export const adminWidgetBridgeRouter = Router();
 type Scope = { appId: string; ownerId: string; workspaceId: string };
@@ -105,6 +105,64 @@ adminWidgetBridgeRouter.put('/site-lists/:provider', handle(async (req, res) => 
     WHERE ${scoped} AND NOT deleting RETURNING app_id`, [...params(res),key.data,JSON.stringify(value)]);
   if (!rows.length) { res.status(409).json({ error: 'save_settings_first' }); return; }
   res.json({ list: value });
+}));
+
+// Imported directories (widget_bridge_directory_sites): app-wide lists, one per
+// widget found on each site. A site's send state is this workspace's own
+// contact and messages, joined by URL; reading a list never sends anything.
+const directoryKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+/** The adapter a directory list sends through, as the API names it; null when there is none. */
+function directoryProvider(key: string) {
+  return (storedBridgeProviders as readonly string[]).includes(key) && key !== 'custom'
+    ? toApiProvider(key as StoredBridgeAllowedProvider) : null;
+}
+const directoryJoin = `LEFT JOIN widget_bridge_contacts c ON c.app_id=d.app_id AND c.owner_id=$2 AND c.workspace_id=$3 AND c.url=d.url
+  LEFT JOIN LATERAL (SELECT m.delivery,m.created_at FROM widget_bridge_messages m
+    WHERE m.contact_id=c.id AND m.direction='outbound' AND m.delivery<>'cancelled'
+    ORDER BY m.created_at DESC,m.id DESC LIMIT 1) o ON true`;
+
+adminWidgetBridgeRouter.get('/directory', handle(async (_req, res) => {
+  const { rows } = await bridgePool().query<{ key: string; label: string; total: number; messaged: number }>(`SELECT d.list_key AS key,max(d.list_label) AS label,
+    count(*)::int AS total,count(o.delivery)::int AS messaged
+    FROM widget_bridge_directory_sites d ${directoryJoin}
+    WHERE d.app_id=$1 GROUP BY d.list_key ORDER BY count(*) DESC,d.list_key`, params(res));
+  res.json({ lists: rows.map(row => ({ ...row, provider: directoryProvider(row.key) })) });
+}));
+
+adminWidgetBridgeRouter.get('/directory/:key', handle(async (req, res) => {
+  const key = directoryKey.safeParse(req.params.key);
+  const query = z.object({
+    status: z.enum(bridgeDirectoryFilters).default('all'),
+    q: z.string().trim().toLowerCase().max(100).regex(/^[a-z0-9.-]*$/).default(''),
+    offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+    workspaceId: z.string(),
+  }).strict().safeParse(req.query);
+  if (!key.success || !query.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
+  const { status, q, offset } = query.data;
+  const { rows } = await bridgePool().query<BridgeDirectorySite & { matching: number }>(`SELECT d.domain,d.url,d.widgets,c.id AS contact_id,
+    o.delivery AS last_delivery,o.created_at AS last_message_at,
+    (c.id IS NOT NULL AND EXISTS(SELECT 1 FROM widget_bridge_messages i WHERE i.contact_id=c.id AND i.direction='inbound')) AS replied,
+    count(*) OVER()::int AS matching
+    FROM widget_bridge_directory_sites d ${directoryJoin}
+    WHERE d.app_id=$1 AND d.list_key=$4 AND ($5='' OR strpos(d.domain,$5)>0)
+      AND ($6='all' OR ($6='new')=(o.delivery IS NULL))
+    ORDER BY d.domain LIMIT 100 OFFSET $7`, [...params(res), key.data, q, status, offset]);
+  res.json({ sites: rows.map(({ matching: _matching, ...site }) => site), total: rows[0]?.matching ?? 0, hasMore: rows.length === 100 });
+}));
+
+// Fills the batch draft only: the Super Admin still reviews it and presses Start.
+adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
+  const key = directoryKey.safeParse(req.params.key);
+  const limit = z.coerce.number().int().min(1).max(500).safeParse(req.query.limit);
+  if (!key.success || !limit.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
+  const provider = directoryProvider(key.data);
+  if (!provider) { res.status(409).json({ error: 'directory_provider_unsupported' }); return; }
+  // Never-messaged sites only, in the list's order, skipping disabled or
+  // deleting contacts (a batch would skip them) and widget providers' own sites.
+  const { rows } = await bridgePool().query<{ url: string }>(`SELECT d.url FROM widget_bridge_directory_sites d ${directoryJoin}
+    WHERE d.app_id=$1 AND d.list_key=$4 AND o.delivery IS NULL AND (c.id IS NULL OR (c.enabled AND NOT c.deleting))
+    ORDER BY d.domain LIMIT $5`, [...params(res), key.data, limit.data + 50]);
+  res.json({ draft: { urls: rows.map(row => row.url).filter(url => !isBridgeProviderSite(url)).slice(0, limit.data), provider } });
 }));
 
 adminWidgetBridgeRouter.get('/contacts', handle(async (req, res) => {

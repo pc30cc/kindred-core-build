@@ -125,3 +125,23 @@ ALTER TABLE widget_bridge_settings ADD COLUMN IF NOT EXISTS site_lists jsonb NOT
 ALTER TABLE widget_bridge_messages ADD COLUMN IF NOT EXISTS required_provider text
   CHECK (required_provider IN ('webyar','crisp','raychat','goftino','custom'));
 COMMIT;
+
+-- Imported website directories (e.g. Enamad), one list per chat widget found
+-- on each site. App-wide, not per workspace: whether a site was messaged is
+-- read from the selected workspace's own contacts and messages, never stored
+-- here, so it cannot drift from what the worker actually did.
+BEGIN;
+CREATE TABLE IF NOT EXISTS widget_bridge_directory_sites (
+  app_id text NOT NULL,
+  list_key text NOT NULL CHECK (list_key ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+  list_label text NOT NULL CHECK (length(list_label) BETWEEN 1 AND 80),
+  domain text NOT NULL CHECK (domain ~ '^[a-z0-9][a-z0-9.-]{0,252}$'),
+  url text NOT NULL CHECK (url = 'https://' || domain || '/'),
+  source text NOT NULL DEFAULT 'enamad' CHECK (source ~ '^[a-z0-9-]{1,40}$'),
+  widgets text[] NOT NULL DEFAULT '{}',
+  imported_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (app_id, list_key, domain)
+);
+ALTER TABLE widget_bridge_directory_sites ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON widget_bridge_directory_sites FROM PUBLIC;
+COMMIT;

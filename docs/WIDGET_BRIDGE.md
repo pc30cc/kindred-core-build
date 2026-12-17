@@ -440,3 +440,27 @@ and preparing a list opens the send tab.
 Rollout: apply the schema's last block, then deploy the backend and the
 bridge workers (42 and RESPOK's 43, whose auto-deploy is off: queue them by
 hand). An old worker never captures; an old backend never renews watching.
+
+## Slow and lazy widgets (2026-12-17)
+
+What made the first Enamad batch fail, and what the worker does about it:
+
+- Goftino's SDK appears before its iframe is ready: `Goftino.open()` throws
+  (`openbigwin is not a function`) for about 3 s. `setUser` and `open` are
+  retried apart (open up to 8 s); if `open` never works, the launcher click
+  opens the widget. Before this, every such contact failed as
+  `widget_connection_failed`.
+- Many Goftino snippets load the widget only on the page's `load` event.
+  The Enamad and Samandehi trust badges (`trustseal.enamad.ir`,
+  `logo.samandehi.ir`) do not answer outside Iran, so `load` came about 30 s
+  late and the widget looked missing (`unsupported_widget`). The worker drops
+  those badge requests (`targetGuard.ts`); the badge is a picture and is never
+  touched.
+- Some sites load their widget only after a visitor scrolls or moves the
+  mouse. Detection moves the mouse and scrolls with the wheel (never a click),
+  returns to the top, and waits 20 s.
+- An unclassified failure is still stored as `widget_connection_failed`, and
+  the worker's log keeps the first line of its real cause
+  (`[widget-bridge] contact <id> widget_connection_failed: …`).
+- Addresses in the panel carry `data-latin-digits`, so `1000network.com` is
+  not shown as `۱۰۰۰network.com`; they were always stored in Latin digits.

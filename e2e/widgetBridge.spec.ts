@@ -212,6 +212,18 @@ test('provider assets and iframes work, but a top-level provider destination is 
   expect(()=>guard()).toThrow('provider_site_blocked');
 });
 
+test('a trust badge that never answers does not hold the load event that starts a widget', async ({ page }) => {
+  await page.route('**/*', route => route.request().url().includes('bridge-fixture')
+    ? route.fulfill({ contentType: 'text/html', body: '<img src="https://trustseal.enamad.ir/logo.aspx?id=1"><script>addEventListener("load",()=>{window.loadedAt=Date.now()})</script>' })
+    : new Promise(() => {})); // the badge hangs, as it does outside Iran
+  const guard = await guardBridgePage(page);
+  const started = Date.now();
+  await page.goto('https://bridge-fixture.test/', { waitUntil: 'load', timeout: 10000 });
+  expect(await page.evaluate(() => (globalThis as unknown as { loadedAt?: number }).loadedAt)).toBeGreaterThan(0);
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(() => guard()).not.toThrow();
+});
+
 test('top-level redirect destinations are checked before adapter interaction', async ({ page }) => {
   // Initial mocked response works offline; redirected requests cannot reach a real provider.
   await page.context().setOffline(true);

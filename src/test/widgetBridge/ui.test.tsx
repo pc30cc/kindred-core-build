@@ -36,15 +36,15 @@ beforeEach(() => {
     if (path === '/settings' && method === 'PUT') { state.enabled = (body as { enabled: boolean }).enabled; return { settings: body }; }
     if (path === '/site-lists') return {lists:state.lists};
     if (path === '/directory') return { lists: [
-      { key: 'goftino', label: 'Goftino', total: 2, messaged: 1, provider: 'goftino' },
-      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null },
+      { key: 'goftino', label: 'Goftino', total: 2, messaged: 1, provider: 'goftino', body: 'Default hello' },
+      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null, body: null },
     ] };
     if (path.startsWith('/directory/goftino?')) return { sites: [
       { domain: 'a-shop.ir', url: 'https://a-shop.ir/', widgets: ['Goftino'], contact_id: null, last_delivery: null, last_message_at: null, replied: false },
       { domain: 'b-shop.ir', url: 'https://b-shop.ir/', widgets: ['Goftino'], contact_id: 'c1', last_delivery: 'sent', last_message_at: '2026-12-17T10:00:00Z', replied: true },
     ], total: 2, hasMore: false };
     if (path.startsWith('/directory/gapify?')) return { sites: [], total: 0, hasMore: false };
-    if (path === '/directory/goftino/next?limit=20') return { draft: { urls: ['https://a-shop.ir/'], provider: 'goftino' } };
+    if (path === '/directory/goftino/next?limit=20') return { draft: { urls: ['https://a-shop.ir/'], provider: 'goftino', body: 'Default hello' } };
     if (path.startsWith('/site-lists/') && method === 'PUT') { const key=path.split('/').pop()!; state.lists={...state.lists,[key]:body as {urls:string[];includeShared:boolean}}; return {list:state.lists[key]}; }
     if (path === '/batches') return method === 'POST' ? { batch: { id: 'batch-1' } } : { batches: [] };
     if (path === '/batches/batch-1') return { items: [] };
@@ -165,9 +165,20 @@ it('shows each imported list with its sites’ send state and prepares only a dr
   expect(screen.getByText('a-shop.ir').parentElement!.textContent).toContain('Not messaged');
   fireEvent.click(screen.getByRole('button', { name: 'Prepare next sites not messaged' }));
   await waitFor(() => expect((screen.getByLabelText('Website list (one per line)') as HTMLTextAreaElement).value).toBe('https://a-shop.ir/'));
+  expect((screen.getByLabelText('Message for all sites') as HTMLTextAreaElement).value).toBe('Default hello');
   expect((screen.getByLabelText('Provider for this batch') as HTMLSelectElement).value).toBe('goftino');
   expect(state.request.mock.calls.filter(call => call[1] === '/batches' && call[2] === 'POST')).toHaveLength(0);
   fireEvent.change(screen.getByLabelText('List'), { target: { value: 'gapify' } });
   expect(await screen.findByText(widgetBridgeEn.directory.noAdapter)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Prepare next sites not messaged' })).toBeNull();
+});
+
+it('saves a list’s default message and blocks preparing until it is saved', async () => {
+  mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+  const box = await screen.findByLabelText('Default message for this list') as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe('Default hello'));
+  fireEvent.change(box, { target: { value: 'New hello' } });
+  expect((screen.getByRole('button', { name: 'Prepare next sites not messaged' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Save default message' }));
+  await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/directory/goftino/message', 'PUT', { body: 'New hello' }));
 });

@@ -58,7 +58,7 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => { await db?.close(); vi.unstubAllEnvs(); });
 beforeEach(async () => {
-  await db.exec('TRUNCATE widget_bridge_settings, widget_bridge_directory_sites CASCADE');
+  await db.exec('TRUNCATE widget_bridge_settings, widget_bridge_directory_sites, widget_bridge_directory_messages CASCADE');
   gate.admin = true; gate.owner = owner; gate.workspace = workspace;
   vi.stubEnv('WIDGET_BRIDGE_ENABLED', '1'); vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'webyar');
   vi.stubEnv('WIDGET_BRIDGE_DATABASE_URL', 'postgresql://bridge@bridge-db/widget_bridge');
@@ -68,7 +68,7 @@ beforeEach(async () => {
 describe('standalone bridge database and API', () => {
   it('creates only isolated bridge tables, no main-app records', async () => {
     const { rows } = await db.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
-    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_sites','widget_bridge_messages','widget_bridge_settings']);
+    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_messages','widget_bridge_settings']);
   });
   it('rejects ordinary users before touching the bridge database', async () => {
     gate.admin = false;
@@ -505,9 +505,9 @@ describe('imported directory lists', () => {
     await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
     const lists = (await request(app).get(api('/directory')).expect(200)).body.lists;
     expect(lists).toEqual([
-      { key: 'goftino', label: 'Goftino', total: 3, messaged: 0, provider: 'goftino' },
-      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null },
-      { key: 'raychat', label: 'Raychat', total: 1, messaged: 0, provider: 'raychat' },
+      { key: 'goftino', label: 'Goftino', total: 3, messaged: 0, provider: 'goftino', body: null },
+      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null, body: null },
+      { key: 'raychat', label: 'Raychat', total: 1, messaged: 0, provider: 'raychat', body: null },
     ]);
     await request(app).post(api('/batches')).send({ clientBatchId: randomUUID(), body: 'سلام', urls: ['https://b-shop.ir/'], provider: 'goftino' }).expect(202);
     const after = (await request(app).get(api('/directory')).expect(200)).body.lists;
@@ -536,5 +536,20 @@ describe('imported directory lists', () => {
   it('is closed to ordinary users', async () => {
     gate.admin = false;
     await request(app).get(api('/directory')).expect(403);
+  });
+  it('keeps one default message per list per app and puts it in the prepared draft only', async () => {
+    await seed();
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    await request(app).put(api('/directory/goftino/message')).send({ body: '  سلام از وب‌یار  ' }).expect(200);
+    expect((await request(app).get(api('/directory')).expect(200)).body.lists[0].body).toBe('سلام از وب‌یار');
+    expect((await request(app).get(api('/directory/goftino/next?limit=1')).expect(200)).body.draft)
+      .toEqual({ urls: ['https://a-shop.ir/'], provider: 'goftino', body: 'سلام از وب‌یار' });
+    expect((await db.query('SELECT * FROM widget_bridge_messages')).rows).toHaveLength(0);
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'respok');
+    expect((await request(app).get(api('/directory')).expect(200)).body.lists[0].body).toBeNull();
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'webyar');
+    await request(app).put(api('/directory/goftino/message')).send({ body: 'x'.repeat(2001) }).expect(400);
+    await request(app).put(api('/directory/goftino/message')).send({ body: '' }).expect(200);
+    expect((await request(app).get(api('/directory/goftino/next?limit=1')).expect(200)).body.draft).not.toHaveProperty('body');
   });
 });

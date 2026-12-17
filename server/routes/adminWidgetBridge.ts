@@ -122,8 +122,9 @@ const directoryJoin = `LEFT JOIN widget_bridge_contacts c ON c.app_id=d.app_id A
     ORDER BY m.created_at DESC,m.id DESC LIMIT 1) o ON true`;
 
 adminWidgetBridgeRouter.get('/directory', handle(async (_req, res) => {
-  const { rows } = await bridgePool().query<{ key: string; label: string; total: number; messaged: number }>(`SELECT d.list_key AS key,max(d.list_label) AS label,
-    count(*)::int AS total,count(o.delivery)::int AS messaged
+  const { rows } = await bridgePool().query<{ key: string; label: string; total: number; messaged: number; body: string | null }>(`SELECT d.list_key AS key,max(d.list_label) AS label,
+    count(*)::int AS total,count(o.delivery)::int AS messaged,
+    (SELECT body FROM widget_bridge_directory_messages b WHERE b.app_id=$1 AND b.list_key=d.list_key) AS body
     FROM widget_bridge_directory_sites d ${directoryJoin}
     WHERE d.app_id=$1 GROUP BY d.list_key ORDER BY count(*) DESC,d.list_key`, params(res));
   res.json({ lists: rows.map(row => ({ ...row, provider: directoryProvider(row.key) })) });
@@ -162,7 +163,25 @@ adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
   const { rows } = await bridgePool().query<{ url: string }>(`SELECT d.url FROM widget_bridge_directory_sites d ${directoryJoin}
     WHERE d.app_id=$1 AND d.list_key=$4 AND o.delivery IS NULL AND (c.id IS NULL OR (c.enabled AND NOT c.deleting))
     ORDER BY d.domain LIMIT $5`, [...params(res), key.data, limit.data + 50]);
-  res.json({ draft: { urls: rows.map(row => row.url).filter(url => !isBridgeProviderSite(url)).slice(0, limit.data), provider } });
+  const message = await bridgePool().query<{ body: string }>('SELECT body FROM widget_bridge_directory_messages WHERE app_id=$1 AND list_key=$2', [params(res)[0], key.data]);
+  res.json({ draft: { urls: rows.map(row => row.url).filter(url => !isBridgeProviderSite(url)).slice(0, limit.data), provider,
+    ...(message.rows[0] ? { body: message.rows[0].body } : {}) } });
+}));
+
+// A list's default message (app-wide, like the lists). Empty clears it. Saving
+// it never queues anything: it only fills the draft when the list is prepared.
+adminWidgetBridgeRouter.put('/directory/:key/message', handle(async (req, res) => {
+  const key = directoryKey.safeParse(req.params.key);
+  const body = z.object({ body: z.string().trim().max(2000) }).strict().safeParse(req.body);
+  if (!key.success || !body.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
+  const appId = params(res)[0];
+  if (!body.data.body) {
+    await bridgePool().query('DELETE FROM widget_bridge_directory_messages WHERE app_id=$1 AND list_key=$2', [appId, key.data]);
+    res.json({ body: null }); return;
+  }
+  await bridgePool().query(`INSERT INTO widget_bridge_directory_messages(app_id,list_key,body) VALUES($1,$2,$3)
+    ON CONFLICT(app_id,list_key) DO UPDATE SET body=EXCLUDED.body,updated_at=now()`, [appId, key.data, body.data.body]);
+  res.json({ body: body.data.body });
 }));
 
 adminWidgetBridgeRouter.get('/contacts', handle(async (req, res) => {

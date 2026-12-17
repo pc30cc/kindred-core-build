@@ -58,7 +58,7 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => { await db?.close(); vi.unstubAllEnvs(); });
 beforeEach(async () => {
-  await db.exec('TRUNCATE widget_bridge_settings CASCADE');
+  await db.exec('TRUNCATE widget_bridge_settings, widget_bridge_directory_sites CASCADE');
   gate.admin = true; gate.owner = owner; gate.workspace = workspace;
   vi.stubEnv('WIDGET_BRIDGE_ENABLED', '1'); vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'webyar');
   vi.stubEnv('WIDGET_BRIDGE_DATABASE_URL', 'postgresql://bridge@bridge-db/widget_bridge');
@@ -68,7 +68,7 @@ beforeEach(async () => {
 describe('standalone bridge database and API', () => {
   it('creates only isolated bridge tables, no main-app records', async () => {
     const { rows } = await db.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
-    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_messages','widget_bridge_settings']);
+    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_sites','widget_bridge_messages','widget_bridge_settings']);
   });
   it('rejects ordinary users before touching the bridge database', async () => {
     gate.admin = false;
@@ -483,5 +483,58 @@ describe('provider website lists', () => {
     const remote=Object.assign(adapter(),{provider:'goftino' as const});
     await sendNext(store(),contact,remote,async()=>{}); await sendNext(store(),contact,remote,async()=>{});
     expect(remote.send).toHaveBeenCalledExactlyOnceWith('سلام');
+  });
+});
+
+describe('imported directory lists', () => {
+  async function seed() {
+    await db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url,widgets) VALUES
+      ('webyar','goftino','Goftino','a-shop.ir','https://a-shop.ir/','{Goftino}'),
+      ('webyar','goftino','Goftino','b-shop.ir','https://b-shop.ir/','{Goftino,Raychat}'),
+      ('webyar','goftino','Goftino','goftino.com','https://goftino.com/','{Goftino}'),
+      ('webyar','raychat','Raychat','b-shop.ir','https://b-shop.ir/','{Goftino,Raychat}'),
+      ('webyar','gapify','Gapify','c-shop.ir','https://c-shop.ir/','{Gapify}'),
+      ('respok','goftino','Goftino','other.com','https://other.com/','{Goftino}')`);
+  }
+  it('refuses a URL that is not the domain’s own HTTPS root', async () => {
+    await expect(db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url) VALUES ('webyar','goftino','Goftino','a.ir','http://a.ir/')`)).rejects.toThrow();
+    await expect(db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url) VALUES ('webyar','Goftino','Goftino','a.ir','https://a.ir/')`)).rejects.toThrow();
+  });
+  it('lists this app’s directories with each site’s send state in this workspace only', async () => {
+    await seed();
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    const lists = (await request(app).get(api('/directory')).expect(200)).body.lists;
+    expect(lists).toEqual([
+      { key: 'goftino', label: 'Goftino', total: 3, messaged: 0, provider: 'goftino' },
+      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null },
+      { key: 'raychat', label: 'Raychat', total: 1, messaged: 0, provider: 'raychat' },
+    ]);
+    await request(app).post(api('/batches')).send({ clientBatchId: randomUUID(), body: 'سلام', urls: ['https://b-shop.ir/'], provider: 'goftino' }).expect(202);
+    const after = (await request(app).get(api('/directory')).expect(200)).body.lists;
+    expect(after.find((list: { key: string }) => list.key === 'goftino').messaged).toBe(1);
+    expect(after.find((list: { key: string }) => list.key === 'raychat').messaged).toBe(1);
+    const sent = (await request(app).get(api('/directory/goftino?status=messaged')).expect(200)).body;
+    expect(sent.total).toBe(1);
+    expect(sent.sites[0]).toMatchObject({ domain: 'b-shop.ir', last_delivery: 'queued', replied: false });
+    const fresh = (await request(app).get(api('/directory/goftino?status=new')).expect(200)).body;
+    expect(fresh.sites.map((site: { domain: string }) => site.domain)).toEqual(['a-shop.ir', 'goftino.com']);
+    expect((await request(app).get(api('/directory/goftino?q=a-sh')).expect(200)).body.sites).toHaveLength(1);
+    await request(app).get(api('/directory/goftino?q=%27%3B')).expect(400);
+    // Another workspace of the same admin sees the lists, but none of them messaged.
+    gate.workspace = randomUUID();
+    expect((await request(app).get(api('/directory')).expect(200)).body.lists[0].messaged).toBe(0);
+  });
+  it('prepares only never-messaged sites of a list with an adapter, and never queues anything', async () => {
+    await seed();
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    const draft = (await request(app).get(api('/directory/goftino/next?limit=5')).expect(200)).body.draft;
+    expect(draft).toEqual({ urls: ['https://a-shop.ir/', 'https://b-shop.ir/'], provider: 'goftino' });
+    expect((await db.query('SELECT * FROM widget_bridge_messages')).rows).toHaveLength(0);
+    await request(app).get(api('/directory/gapify/next?limit=5')).expect(409);
+    await request(app).get(api('/directory/goftino/next?limit=501')).expect(400);
+  });
+  it('is closed to ordinary users', async () => {
+    gate.admin = false;
+    await request(app).get(api('/directory')).expect(403);
   });
 });

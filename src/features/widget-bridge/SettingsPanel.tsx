@@ -2,6 +2,7 @@ import { bridgeProviders } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
 import { AiReplyPanel } from './AiReplyPanel';
 import { SiteListsPanel } from './SiteListsPanel';
+import { DirectoryPanel } from './DirectoryPanel';
 import type { BridgeBatchDraft } from '../../../shared/widgetBridge';
 import { BatchPanel } from './BatchPanel';
 import { useEffect, useState } from 'react';
@@ -56,6 +57,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
     void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] });
     void qc.invalidateQueries({ queryKey: ['widget-bridge-batches'] });
     void qc.invalidateQueries({ queryKey: ['widget-bridge-site-lists'] });
+    void qc.invalidateQueries({ queryKey: ['widget-bridge-directory'] });
   };
   const save = useMutation({
     mutationFn: () => bridgeRequest(workspaceId, '/settings', 'PUT', form),
@@ -118,6 +120,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
       {save.isSuccess && !dirty && <p role="status" className="mt-2 text-sm text-success">{t('widgetBridge.saved')}</p>}
       {save.error && <BridgeErrorNotice error={save.error} />}
     </div>
+    <DirectoryPanel workspaceId={workspaceId} onPrepare={setFollowup} />
     <SiteListsPanel workspaceId={workspaceId} onPrepare={setFollowup} />
     <AiReplyPanel workspaceId={workspaceId} onPrepare={urls => setFollowup({ urls })} />
     <BatchPanel followup={followup} workspaceId={workspaceId} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />

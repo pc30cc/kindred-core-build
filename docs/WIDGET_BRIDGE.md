@@ -373,3 +373,42 @@ then upgrade both bridge workers before exposing the new backend batch endpoint.
 Old workers do not enforce `required_provider`; stop only bridge workers through
 Coolify if backend and worker rollout cannot otherwise be ordered. Queued work
 waits while stopped. Do not run old workers against new provider-specific batches.
+
+## Imported website directories (Enamad)
+
+Large site lists imported from a directory live in their own table,
+`widget_bridge_directory_sites`, in the bridge database: one list per chat
+widget found on each site (`list_key` `goftino`, `raychat`, `crisp`, `gapify`,
+`muchat`, `tawk-to`, …; a site with two widgets is in both lists). The table is
+app-wide (`app_id` only): every Super Admin workspace of that brand sees the
+same lists. Nothing about sending is stored there: a site's state in the panel
+("Imported website lists") is the selected workspace's own contact for the
+site's URL (`https://<domain>/`, the URL a batch creates) and its latest
+outbound message (not messaged, queued, sent, failed, uncertain) or any reply
+("replied"). So the lists always show what the worker really did, and deleting
+an inbox's bridge data leaves the lists in place with every site "not
+messaged" again.
+
+Reading a list sends nothing. **Prepare next sites not messaged** (1-500) fills
+the batch draft with the list's next sites, in domain order, that this inbox has
+never messaged (skipping disabled or deleting contacts and the widget providers'
+own sites), bound to the list's adapter. Only lists whose key is an adapter
+(`goftino`, `raychat`, `crisp`) can be prepared; the others are kept for later.
+The Super Admin still writes the message and starts the paced batch.
+
+Import (by hand, as the bridge's table owner `bridge_app`):
+
+1. On the Iran server (Desktop Commander device `webyar`), export the crawler's
+   SQLite read-only (`/root/enamad-viewer/domains.sqlite3`, tables `domains` and
+   `site_details`) to CSV and move it to the production server, checking its
+   sha256 on both sides. The export of 2026-12-17 (502,021 domains, 13,340 with a
+   widget) is in `/root/enamad-import-20261217/` on `host.respok.app`.
+2. Turn it into `list_key,list_label,domain,url,widgets` rows, one per (site,
+   widget): the key is the widget name in lower case with any parenthesised
+   note dropped and every other run of characters made `-` (`Tawk.to` →
+   `tawk-to`, `Chatwoot (signature)` → `chatwoot`); sites without a widget are
+   not imported.
+3. Apply the schema's last block, then load the rows into a temporary table with
+   `\copy` and `INSERT … ON CONFLICT (app_id,list_key,domain) DO UPDATE SET
+   list_label, widgets` inside one transaction, dry-run first with `ROLLBACK`.
+   The same rows go under `app_id` `webyar` and, if wanted, `respok`.

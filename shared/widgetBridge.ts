@@ -49,6 +49,20 @@ export interface BridgeBatch {
 }
 export interface BridgeBatchItem { url: string; position: number; contact_id: string | null; delivery: string; error: string | null }
 
+/** An imported directory list (e.g. Enamad sites with Goftino), app-wide. */
+export interface BridgeDirectoryList {
+  key: string; label: string; total: number; messaged: number;
+  /** The adapter a batch from this list sends through; null: no automatic adapter yet. */
+  provider: BridgeAllowedProvider | null;
+}
+export const bridgeDirectoryFilters = ['all', 'new', 'messaged'] as const;
+export type BridgeDirectoryFilter = typeof bridgeDirectoryFilters[number];
+/** A directory site with its send state in the selected workspace (read, never stored). */
+export interface BridgeDirectorySite {
+  domain: string; url: string; widgets: string[]; contact_id: string | null;
+  last_delivery: BridgeMessage['delivery'] | null; last_message_at: string | null; replied: boolean;
+}
+
 export interface BridgeContact {
   id: string;
   name: string;

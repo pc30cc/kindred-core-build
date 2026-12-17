@@ -1,0 +1,90 @@
+import { useState } from 'react';
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { bridgeRequest } from './api';
+import { bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilter, type BridgeDirectoryList, type BridgeDirectorySite } from '../../../shared/widgetBridge';
+
+/**
+ * Imported directories (e.g. Enamad), one list per widget found on each site,
+ * with each site's send state in this workspace. Reading never sends: the
+ * prepare button only fills the batch draft, which the Super Admin starts.
+ */
+export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string; onPrepare: (draft: BridgeBatchDraft) => void }) {
+  const { t, locale } = useTranslation();
+  const { user } = useAuth();
+  const lists = useQuery({
+    queryKey: ['widget-bridge-directory', user?.id, workspaceId],
+    queryFn: () => bridgeRequest<{ lists: BridgeDirectoryList[] }>(workspaceId, '/directory'),
+    refetchInterval: 15000,
+  });
+  const [picked, setPicked] = useState('');
+  const [status, setStatus] = useState<BridgeDirectoryFilter>('all');
+  const [search, setSearch] = useState('');
+  const [count, setCount] = useState(20);
+  const list = lists.data?.lists.find(value => value.key === picked) || lists.data?.lists[0];
+  const q = search.trim().toLowerCase().replace(/[^a-z0-9.-]/g, '');
+  const sites = useInfiniteQuery({
+    queryKey: ['widget-bridge-directory', user?.id, workspaceId, list?.key, status, q],
+    enabled: !!list, refetchInterval: 15000, initialPageParam: 0,
+    queryFn: ({ pageParam }) => bridgeRequest<{ sites: BridgeDirectorySite[]; total: number; hasMore: boolean }>(workspaceId,
+      `/directory/${list!.key}?status=${status}&offset=${pageParam}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    getNextPageParam: (page, pages) => page.hasMore ? pages.length * 100 : undefined,
+  });
+  const prepare = useMutation({
+    mutationFn: () => bridgeRequest<{ draft: BridgeBatchDraft }>(workspaceId, `/directory/${list!.key}/next?limit=${count}`),
+    onSuccess: result => onPrepare(result.draft),
+  });
+  const number = (value: number) => value.toLocaleString(locale);
+  const rows = sites.data?.pages.flatMap(page => page.sites) || [];
+  const stateOf = (site: BridgeDirectorySite): TranslationKey => site.replied ? 'widgetBridge.directory.replied'
+    : site.last_delivery ? `widgetBridge.delivery.${site.last_delivery}` as TranslationKey : 'widgetBridge.directory.new';
+  return <section className="space-y-4 rounded-xl border p-5">
+    <h2 className="font-semibold">{t('widgetBridge.directory.title')}</h2>
+    <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.help')}</p>
+    {lists.error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.error')}</p>}
+    {lists.data && !lists.data.lists.length && <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.empty')}</p>}
+    {list && <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="space-y-2 sm:col-span-2"><Label htmlFor="bridge-directory-list">{t('widgetBridge.directory.list')}</Label>
+          <select id="bridge-directory-list" className="h-10 w-full rounded-md border bg-background px-3" value={list.key}
+            onChange={event => { setPicked(event.target.value); prepare.reset(); }}>
+            {lists.data!.lists.map(value => <option key={value.key} value={value.key}>
+              {value.label} · {number(value.total)} · {t('widgetBridge.directory.messaged')}: {number(value.messaged)}
+            </option>)}
+          </select></div>
+        <div className="space-y-2"><Label htmlFor="bridge-directory-status">{t('widgetBridge.directory.filter')}</Label>
+          <select id="bridge-directory-status" className="h-10 w-full rounded-md border bg-background px-3" value={status}
+            onChange={event => setStatus(event.target.value as BridgeDirectoryFilter)}>
+            {bridgeDirectoryFilters.map(value => <option key={value} value={value}>{t(`widgetBridge.directory.filters.${value}`)}</option>)}
+          </select></div>
+      </div>
+      <p className="text-sm">{t('widgetBridge.directory.total')}: {number(list.total)} · {t('widgetBridge.directory.messaged')}: {number(list.messaged)} · {t('widgetBridge.directory.filters.new')}: {number(list.total - list.messaged)}</p>
+      <div className="space-y-2"><Label htmlFor="bridge-directory-search">{t('widgetBridge.directory.search')}</Label>
+        <Input id="bridge-directory-search" dir="ltr" value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></div>
+      <div className="max-h-96 overflow-auto rounded-lg border">
+        {rows.map(site => <div key={site.domain} className="flex flex-wrap items-center justify-between gap-2 border-b p-3 text-sm">
+          <span dir="ltr" className="truncate">{site.domain}</span>
+          <span className="text-xs text-muted-foreground">{t(stateOf(site))}
+            {site.last_message_at && <> · <span dir="ltr">{new Date(site.last_message_at).toLocaleString(locale)}</span></>}</span>
+        </div>)}
+        {sites.data && !rows.length && <p className="p-3 text-sm text-muted-foreground">{t('widgetBridge.directory.none')}</p>}
+      </div>
+      {sites.data && <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.shown')}: {number(rows.length)} / {number(sites.data.pages[0]?.total ?? 0)}</p>}
+      {sites.hasNextPage && <Button variant="outline" disabled={sites.isFetchingNextPage} onClick={() => void sites.fetchNextPage()}>{t('widgetBridge.moreSites')}</Button>}
+      {list.provider ? <div className="flex flex-wrap items-end gap-3">
+        <div className="space-y-2"><Label htmlFor="bridge-directory-count">{t('widgetBridge.directory.count')}</Label>
+          <Input id="bridge-directory-count" type="number" min={1} max={500} className="w-32" value={count}
+            onChange={event => setCount(Number(event.target.value))} /></div>
+        <Button variant="outline" disabled={prepare.isPending || !Number.isInteger(count) || count < 1 || count > 500 || list.total === list.messaged}
+          onClick={() => prepare.mutate()}>{t('widgetBridge.directory.prepare')}</Button>
+      </div> : <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.noAdapter')}</p>}
+      <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.review')}</p>
+      {prepare.isSuccess && <p role="status" className="text-sm">{t('widgetBridge.directory.prepared')}: {number(prepare.data.draft.urls.length)}</p>}
+      {(sites.error || prepare.error) && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.error')}</p>}
+    </>}
+  </section>;
+}

@@ -464,3 +464,14 @@ What made the first Enamad batch fail, and what the worker does about it:
   (`[widget-bridge] contact <id> widget_connection_failed: …`).
 - Addresses in the panel carry `data-latin-digits`, so `1000network.com` is
   not shown as `۱۰۰۰network.com`; they were always stored in Latin digits.
+- Some Goftino widgets show a pre-chat form first (`#startformbox`, button
+  `#send_form_start`), usually a mobile number. The worker fills it from the
+  bridge identity (mobile/phone, email, name, read from each field's
+  placeholder, name or type) and starts the chat, like a visitor. A required
+  field it cannot fill (e.g. a national id) is `identity_required`; nothing is
+  guessed. With every operator away Goftino shows only a call-back form
+  (`#send_form_offline`) and no message box: `widget_offline`, retried after
+  5 minutes, never submitted.
+- Functions sent to the page carry no named function: the worker runs through
+  tsx, whose `__name` helper does not exist in the page (guard:
+  `src/test/widgetBridge/pageFunctions.test.ts`).

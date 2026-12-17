@@ -240,6 +240,17 @@ export class RaychatAdapter implements BridgeAdapter {
   acknowledge(count: number) { this.messages.splice(0, count); }
 }
 
+/**
+ * Which identity value a Goftino pre-chat field asks for, from its placeholder,
+ * name or type (Persian or English). null: a field we do not know.
+ */
+export function goftinoFieldValue(hint: string, identity: BridgeIdentity): string | null {
+  if (/موبایل|همراه|تلفن|تماس|شماره|phone|mobile|tel\b/.test(hint)) return identity.phone || '';
+  if (/ایمیل|پست الکترونیک|e-?mail/.test(hint)) return identity.email || '';
+  if (/نام|name/.test(hint)) return identity.name || '';
+  return null;
+}
+
 /** Goftino.sendMessage is display-only. Submit through its visitor form. */
 export class GoftinoAdapter implements BridgeAdapter {
   private messages: RemoteMessage[] = [];
@@ -311,7 +322,43 @@ export class GoftinoAdapter implements BridgeAdapter {
     }
     // The identity is what the site's team sees; never send anonymously.
     if (!user) throw new Error('identity_required');
+    await this.startForm(identity);
     await new DomAdapter(this.page, this.selectors).prepare(identity);
+  }
+  /**
+   * Some Goftino widgets ask for contact details before the chat starts
+   * (#startformbox, button #send_form_start), usually a mobile number. Fill it
+   * from the bridge identity, like a visitor would. With every operator away,
+   * Goftino shows only a call-back form (#send_form_offline) and no message
+   * box: that is `widget_offline`, never a send.
+   */
+  private async startForm(identity: BridgeIdentity) {
+    const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
+    const composer = root.locator(this.selectors.composer!);
+    for (let i = 0; i < 12; i++) {
+      if (await composer.isVisible().catch(() => false)) return;
+      if (await root.locator('#send_form_start').isVisible().catch(() => false)) break;
+      if (await root.locator('#send_form_offline').isVisible().catch(() => false)) throw new Error('widget_offline');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    const form = root.locator('#startformbox');
+    if (!await root.locator('#send_form_start').isVisible().catch(() => false)) return;
+    const fields = form.locator('input.goftino_field, textarea.goftino_field, select.goftino_field');
+    const count = await fields.count();
+    for (let i = 0; i < count; i++) {
+      const field = fields.nth(i);
+      if (!await field.isVisible().catch(() => false)) continue;
+      const hint = [await field.getAttribute('placeholder'), await field.getAttribute('name'), await field.getAttribute('type'), await field.getAttribute('aria-label')]
+        .filter(Boolean).join(' ').toLowerCase();
+      const value = goftinoFieldValue(hint, identity);
+      if (value === null) {
+        if (await field.getAttribute('required') !== null || await field.getAttribute('aria-required') === 'true') throw new Error('identity_required');
+        continue;
+      }
+      if (!value) throw new Error('identity_required');
+      await field.fill(value, { timeout: 5000 });
+    }
+    await root.locator('#send_form_start').click({ timeout: 5000 });
   }
   async send(body: string) {
     const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);

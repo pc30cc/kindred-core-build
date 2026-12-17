@@ -10,6 +10,7 @@ const {
   providerHostPolicy,
   OFFICIAL_AI_PROVIDER_HOSTS,
   MAX_TEST_REDIRECTS,
+  pinnedLookup,
 } = await import('../../../runtime/ai/providers/safeTransport.js');
 
 const { isBlockedIpAddress } = await import('../../../server/lib/workspaceAuth.js');
@@ -477,5 +478,46 @@ describe('IPv6 link-local coverage (fe80::/10)', () => {
     expect(isBlockedIpAddress('ff02::1', 6)).toBe(true);
     expect(isBlockedIpAddress('::ffff:127.0.0.1', 6)).toBe(true);
     expect(isBlockedIpAddress('2606:2800:220:1:248:1893:25c8:1946', 6)).toBe(false);
+  });
+});
+
+describe('safe test transport — a real socket (Node 20+ asks the lookup for every address)', () => {
+  it('answers a lookup asked with { all: true } with a list, and a plain one with the address', () => {
+    const lookup = pinnedLookup({ address: '93.184.216.34', family: 4 });
+    const all: unknown[] = [];
+    lookup('api.example.com', { all: true }, (...args: unknown[]) => all.push(args));
+    expect(all).toEqual([[null, [{ address: '93.184.216.34', family: 4 }]]]);
+    const one: unknown[] = [];
+    lookup('api.example.com', {}, (...args: unknown[]) => one.push(args));
+    expect(one).toEqual([[null, '93.184.216.34', 4]]);
+    const noOptions: unknown[] = [];
+    lookup('api.example.com', (...args: unknown[]) => noOptions.push(args));
+    expect(noOptions).toEqual([[null, '93.184.216.34', 4]]);
+  });
+
+  it('reaches the pinned address through node:http itself (no request seam)', async () => {
+    const http = await import('node:http');
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ host: req.headers.host, path: req.url }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    const asked: string[] = [];
+    try {
+      const fetchImpl = createSafeTestFetch({
+        lookupImpl: (async (hostname: string) => {
+          asked.push(hostname);
+          return [{ address: '127.0.0.1', family: 4 }];
+        }) as never,
+        isPrivateHostAllowed: (hostname) => hostname === 'ai.internal.test',
+      });
+      const res = await fetchImpl(`http://ai.internal.test:${port}/v1/models`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ host: `ai.internal.test:${port}`, path: '/v1/models' });
+      expect(asked).toEqual(['ai.internal.test']);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

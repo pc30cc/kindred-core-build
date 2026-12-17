@@ -172,6 +172,29 @@ interface RawResponse {
   body: string;
 }
 
+type PinnedLookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | LookupAddress[],
+  family?: number,
+) => void;
+
+/**
+ * The socket's `lookup`, answering only the address that was validated.
+ * Node 20+ connects with `autoSelectFamily` on, and then asks with
+ * `{ all: true }` and expects a list: answered with a bare address it fails
+ * with ERR_INVALID_IP_ADDRESS before any byte is sent (every connection test
+ * and every workspace base-URL call failed as `network_error` on Node 24).
+ * Either way the answer is the one pinned address.
+ */
+export function pinnedLookup(target: { address: string; family: number }) {
+  return (_hostname: string, options: unknown, callback?: unknown): void => {
+    const cb = (typeof options === 'function' ? options : callback) as PinnedLookupCallback;
+    const wantAll = typeof options === 'object' && options !== null && (options as { all?: unknown }).all === true;
+    if (wantAll) cb(null, [{ address: target.address, family: target.family }]);
+    else cb(null, target.address, target.family);
+  };
+}
+
 function abortError(): Error {
   return Object.assign(new Error('aborted'), { name: 'AbortError' });
 }
@@ -224,14 +247,7 @@ function performRequest(
         timeout: remainingMs,
         // Pin the socket to the exact address we validated: the system resolver
         // is never consulted again for this connection.
-        lookup: (_hostname: string, _options: unknown, callback: unknown) => {
-          const cb = callback as (
-            err: NodeJS.ErrnoException | null,
-            address: string,
-            family: number,
-          ) => void;
-          cb(null, target.address, target.family);
-        },
+        lookup: pinnedLookup(target),
       },
       (res: IncomingMessage) => {
         const chunks: Buffer[] = [];

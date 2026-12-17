@@ -220,6 +220,21 @@ card; 5000 only when an input is missing. Rollout (measure on both brands,
 check, then switch the website on): `docs/operations/AI_MODELS.md`, "Prices
 follow the model".
 
+Rolled out on both brands on 2026-12-17 (owner: "با luna انجام بده"; WebYar
+08:53-08:56 UTC, RESPOK 08:56-08:57), through the services the Super Admin
+routes call (script and logs: `/root/ai-rollout-20261217/` on the host): the
+OpenAI key moved into `ai_platform_providers` (encrypted; the plaintext copy
+in `default_ai_provider` stays, for workers 17/22 and RESPOK's twins); models
+synced (94 listed); prices published, USD per 1M: `gpt-6-luna` in 0.10, out
+0.50, cached 0.01; `gpt-5.4-mini` in 0.75, out 4.50 (`gpt-5.4-nano` 0.20 /
+1.25 and `text-embedding-3-small` 0.02 as before); the chain `gpt-6-luna` →
+`gpt-5.4-nano`, embeddings `text-embedding-3-small` (the legacy row's model
+mirrored to `gpt-6-luna`); "Workspaces may choose" on for luna, nano and mini;
+`ai_model_choice` on for `business-ai`. Each model answered a real
+completion first, and both main workspaces answered with `gpt-6-luna`
+after. Not done yet, each on the owner's go: measuring the profile and the
+website's switch (`/api/plans` still reads 5000 with `model` null).
+
 ## Chat routing
 
 Who may receive and answer chats is `shared/chatRoles.ts` only: the owner and
@@ -819,10 +834,13 @@ over unchanged. A full disk stops Postgres too.
     `/root/webyar-migrate-308/` (RESPOK's dry run: `/root/respok-migrate-308/`).
     RESPOK by its migrator on push. After the deploy, the plan key
     `ai_model_choice` (no migration) is turned on for `business-ai` on both
-    databases through Super Admin → Plans: ON AT <date, UTC, and actor, to be
-    filled>; the models to offer get "Workspaces may choose" in Super Admin →
-    Providers → AI (`docs/operations/AI_MODELS.md`, "Workspace model choice",
-    Rollout).
+    databases: ON 2026-12-17 08:56:05 UTC (WebYar) and 08:57:01 UTC
+    (RESPOK), written as the plan editor's save writes it, with the
+    platform admin `fc7c4681…` as actor, by the rollout script (owner,
+    "با luna انجام بده"; see "Rolled out" in the AI models section above);
+    the models offered with "Workspaces may choose": `gpt-6-luna`,
+    `gpt-5.4-nano`, `gpt-5.4-mini` (`docs/operations/AI_MODELS.md`,
+    "Workspace model choice", Rollout).
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

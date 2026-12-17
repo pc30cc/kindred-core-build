@@ -6,9 +6,11 @@ import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { Send, Settings, Globe, Loader2 } from 'lucide-react';
+import { Send, Settings, Globe, Loader2, MessageCircleReply, Clock, Bot } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useBridgeSettings, useBridgeContacts } from '@/features/widget-bridge/hooks';
+import { useBridgeSettings, useBridgeInbox } from '@/features/widget-bridge/hooks';
+import { bridgeInboxFilters, type BridgeInboxFilter } from '../../../shared/widgetBridge';
+import { Input } from '@/components/ui/input';
 import { BridgeErrorNotice } from '@/features/widget-bridge/SettingsPanel';
 import { bridgeRequest, type BridgeMessage } from '@/features/widget-bridge/api';
 
@@ -18,13 +20,18 @@ export default function WidgetBridgeInboxPage() {
   const workspace = useCurrentWorkspace();
   const qc = useQueryClient();
   const settings = useBridgeSettings(workspace?.id);
-  const [aiOnly, setAiOnly] = useState(false);
+  const [filter, setFilter] = useState<BridgeInboxFilter>('all');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => { const timer = setTimeout(() => setQ(search.trim().toLowerCase()), 300); return () => clearTimeout(timer); }, [search]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const draftRequest = useRef<{ body: string; contactId: string; id: string } | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const contacts = useBridgeContacts(workspace?.id, !!settings.data, aiOnly);
-  const contact = contacts.data?.contacts.find(value => value.id === selectedId && !value.deleting);
+  const inbox = useBridgeInbox(workspace?.id, !!settings.data, filter, q);
+  const contact = inbox.sites?.find(value => value.id === selectedId && !value.deleting);
+  const when = (value: string | null | undefined) => value
+    ? new Date(value).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   const messages = useInfiniteQuery({
     queryKey: ['widget-bridge-messages', user?.id, workspace?.id, selectedId],
     enabled: !!workspace && !!contact, initialPageParam: null as string | null,
@@ -44,7 +51,7 @@ export default function WidgetBridgeInboxPage() {
   });
   const classify = useMutation({
     mutationFn: (value: { id: string; aiReplied: boolean }) => bridgeRequest(workspace!.id, `/contacts/${value.id}/ai-reply`, 'PUT', { aiReplied: value.aiReplied }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey:['widget-bridge-contacts'] }); },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey:['widget-bridge-inbox'] }); },
   });
   const thread = [...(messages.data?.pages || [])].reverse().flatMap(page => page.messages);
   const lastMessageId = thread[thread.length - 1]?.id;
@@ -64,24 +71,54 @@ export default function WidgetBridgeInboxPage() {
       <h1 className="font-semibold">{t('widgetBridge.title')}</h1><p className="text-xs text-muted-foreground">{t('widgetBridge.inboxDescription')}</p>
     </div><Button variant="outline" asChild><Link to="/admin/widget-bridge"><Settings className="me-2 h-4 w-4" />{t('widgetBridge.settings')}</Link></Button></header>
     <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-      <aside className="max-h-48 shrink-0 overflow-auto border-b sm:max-h-none sm:w-72 sm:border-b-0 sm:border-e" aria-label={t('widgetBridge.sites')}>
-        <label className="flex items-center gap-2 p-3 text-sm"><input type="checkbox" checked={aiOnly} onChange={event => { setAiOnly(event.target.checked); setSelectedId(null); }} />{t('widgetBridge.ai.title')}</label>
-        {contacts.error && <BridgeErrorNotice error={contacts.error} />}
-        {!contacts.data?.contacts.length && <p className="p-4 text-sm text-muted-foreground">{t('widgetBridge.empty')}</p>}
-        {contacts.data?.contacts.filter(value => !value.deleting).map(value => <button key={value.id}
-          onClick={() => { setSelectedId(value.id); setDraft(''); draftRequest.current = null; send.reset(); }}
-          className={cn('flex w-full items-start gap-3 border-b p-4 text-start hover:bg-muted/50', selectedId === value.id && 'bg-primary/10')}>
-          <Globe className="mt-1 h-5 w-5 shrink-0 text-primary" /><div className="min-w-0"><p className="truncate font-medium">{value.name}</p>
-            <p dir="ltr" className="truncate text-xs text-muted-foreground">{new URL(value.url).hostname}</p>
-            {value.ai_replied_at && <p className="text-xs text-primary">{t('widgetBridge.ai.title')}</p>}
-            <p className="mt-1 text-xs text-muted-foreground">{t(`widgetBridge.status.${value.enabled ? value.status : 'disabled'}` as TranslationKey)}</p>
-          </div></button>)}
-        {contacts.hasNextPage && <Button variant="ghost" disabled={contacts.isFetchingNextPage} onClick={() => void contacts.fetchNextPage()}>{t('widgetBridge.moreSites')}</Button>}
+      <aside className="flex max-h-72 shrink-0 flex-col border-b sm:max-h-none sm:w-80 sm:border-b-0 sm:border-e" aria-label={t('widgetBridge.sites')}>
+        <div className="space-y-2 border-b p-3">
+          <p className="text-xs text-muted-foreground">{t('widgetBridge.inbox.help')}</p>
+          <div className="flex flex-wrap gap-1" role="tablist">
+            {bridgeInboxFilters.map(value => <button key={value} type="button" role="tab" aria-selected={filter === value}
+              onClick={() => { setFilter(value); setSelectedId(null); }}
+              className={cn('rounded-full border px-2.5 py-1 text-xs', filter === value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted')}>
+              {t(`widgetBridge.inbox.filters.${value}` as TranslationKey)}{inbox.counts && <span className="ms-1 opacity-80" data-latin-digits>{inbox.counts[value]}</span>}
+            </button>)}
+          </div>
+          <Input dir="ltr" data-latin-digits aria-label={t('widgetBridge.inbox.search')} placeholder={t('widgetBridge.inbox.search')} value={search} maxLength={100}
+            onChange={event => setSearch(event.target.value)} className="h-8 text-sm" />
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {inbox.error && <BridgeErrorNotice error={inbox.error} />}
+          {inbox.sites && !inbox.sites.length && <p className="p-4 text-sm text-muted-foreground">{t(inbox.counts?.all ? 'widgetBridge.inbox.none' : 'widgetBridge.inbox.empty')}</p>}
+          {inbox.sites?.map(value => <button key={value.id} type="button"
+            onClick={() => { setSelectedId(value.id); setDraft(''); draftRequest.current = null; send.reset(); }}
+            className={cn('flex w-full items-start gap-3 border-b p-3 text-start hover:bg-muted/50', selectedId === value.id && 'bg-primary/10')}>
+            <Globe className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p dir="ltr" data-latin-digits className="truncate text-sm font-medium">{new URL(value.url).hostname}</p>
+                <span className="shrink-0 text-[11px] text-muted-foreground">{when(value.last_at)}</span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {value.replies > 0
+                  ? <span className="inline-flex items-center gap-1 rounded bg-success/15 px-1.5 py-0.5 text-[11px] text-success"><MessageCircleReply className="h-3 w-3" />{t('widgetBridge.inbox.replied')} · <span data-latin-digits>{value.replies}</span></span>
+                  : value.sent > 0
+                    ? <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"><Clock className="h-3 w-3" />{t('widgetBridge.inbox.unanswered')}</span>
+                    : null}
+                {value.uncertain > 0 && !value.sent && <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning">{t('widgetBridge.inbox.uncertain')}</span>}
+                {value.ai_replied_at && <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary"><Bot className="h-3 w-3" />{t('widgetBridge.inbox.filters.ai')}</span>}
+              </div>
+              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                <span className="font-medium">{t(value.last_direction === 'inbound' ? 'widgetBridge.inbox.site' : 'widgetBridge.inbox.you')}: </span>{value.last_body}
+              </p>
+            </div></button>)}
+          {inbox.hasNextPage && <Button variant="ghost" className="w-full" disabled={inbox.isFetchingNextPage} onClick={() => void inbox.fetchNextPage()}>{t('widgetBridge.inbox.more')}</Button>}
+        </div>
       </aside>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         {!contact ? <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">{t('widgetBridge.selectSite')}</div> : <>
-          <div className="border-b px-4 py-3"><h2 className="font-medium">{contact.name}</h2>
-            <p className="text-xs text-muted-foreground">{t(`widgetBridge.status.${contact.status}` as TranslationKey)}</p>
+          <div className="border-b px-4 py-3"><h2 dir="ltr" data-latin-digits className="text-start font-medium">{new URL(contact.url).hostname}</h2>
+            <p className="text-xs text-muted-foreground">
+              {contact.first_sent_at && <>{t('widgetBridge.inbox.sentAt')}: {when(contact.first_sent_at)}</>}
+              {contact.replies > 0 ? <> · {t('widgetBridge.inbox.replyAt')}: {when(contact.last_reply_at)} · <span data-latin-digits>{contact.replies}</span> {t('widgetBridge.inbox.replies')}</> : <> · {t('widgetBridge.inbox.unanswered')}</>}
+            </p>
             <Button variant="ghost" disabled={classify.isPending} onClick={()=>classify.mutate({id:contact.id,aiReplied:!contact.ai_replied_at})}>{t(contact.ai_replied_at ? 'widgetBridge.ai.clear' : 'widgetBridge.ai.mark')}</Button>
             {classify.error && <BridgeErrorNotice error={classify.error} />}
             {contact.last_error && <p className="mt-1 text-xs text-destructive">{t(`widgetBridge.remoteErrors.${contact.last_error}` as TranslationKey)}</p>}
@@ -93,7 +130,7 @@ export default function WidgetBridgeInboxPage() {
               <div className={cn('max-w-[85%] rounded-xl p-3', message.direction === 'outbound' ? 'bg-primary/10' : 'bg-muted')}>
                 {message.ai_label && <p className="mb-1 text-xs text-primary">{t('widgetBridge.ai.title')}: {message.ai_label}</p>}
                 <p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{new Date(message.created_at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
+                <p className="mt-1 text-xs text-muted-foreground">{when(message.delivered_at ?? message.created_at)}
                   {' · '}{t(`widgetBridge.delivery.${message.delivery}`)}</p>
                 {message.delivery === 'uncertain' && <p className="mt-2 text-xs text-warning">{t('widgetBridge.uncertainNotice')}</p>}
               </div>

@@ -555,6 +555,48 @@ describe('imported directory lists', () => {
   });
 });
 
+describe('the inbox list', () => {
+  it('lists only messaged sites, newest activity first, with exact send and reply times', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    const urls = ['https://sent.ir/', 'https://replied.ir/', 'https://queued.ir/', 'https://failed.ir/', 'https://unknown.ir/'];
+    await request(app).post(api('/batches')).send({ clientBatchId: randomUUID(), body: 'سلام', urls }).expect(202);
+    const id = async (url: string) => (await db.query<{ id: string }>('SELECT id FROM widget_bridge_contacts WHERE url=$1', [url])).rows[0].id;
+    await db.query(`UPDATE widget_bridge_messages SET delivery='sent',delivered_at='2026-12-17T17:40:00Z' WHERE contact_id=$1`, [await id(urls[0])]);
+    await db.query(`UPDATE widget_bridge_messages SET delivery='sent',delivered_at='2026-12-17T17:41:00Z' WHERE contact_id=$1`, [await id(urls[1])]);
+    await db.query(`INSERT INTO widget_bridge_messages(contact_id,direction,body,delivery,dedupe_key,created_at)
+      VALUES ($1,'inbound','ممنون، بررسی می‌کنیم','received','r1','2026-12-17T17:50:00Z')`, [await id(urls[1])]);
+    await db.query(`UPDATE widget_bridge_messages SET delivery='failed',error='widget_offline' WHERE contact_id=$1`, [await id(urls[3])]);
+    await db.query(`UPDATE widget_bridge_messages SET delivery='uncertain',delivered_at='2026-12-17T17:30:00Z' WHERE contact_id=$1`, [await id(urls[4])]);
+    const all = (await request(app).get(api('/inbox')).expect(200)).body;
+    expect(all.counts).toEqual({ all: 3, replied: 1, unanswered: 2, ai: 0 });
+    expect(all.sites.map((site: { url: string }) => site.url)).toEqual(['https://replied.ir/', 'https://sent.ir/', 'https://unknown.ir/']);
+    expect(all.sites[0]).toMatchObject({ replies: 1, sent: 1, last_direction: 'inbound', last_body: 'ممنون، بررسی می‌کنیم' });
+    expect(new Date(all.sites[1].first_sent_at).toISOString()).toBe('2026-12-17T17:40:00.000Z');
+    expect(all.sites[2]).toMatchObject({ sent: 0, uncertain: 1, replies: 0 });
+    expect((await request(app).get(api('/inbox?filter=replied')).expect(200)).body.sites).toHaveLength(1);
+    expect((await request(app).get(api('/inbox?filter=unanswered')).expect(200)).body.sites).toHaveLength(2);
+    expect((await request(app).get(api('/inbox?q=SENT')).expect(200)).body.sites.map((site: { url: string }) => site.url)).toEqual(['https://sent.ir/']);
+    await request(app).get(api('/inbox?filter=queued')).expect(400);
+    await request(app).get(api('/inbox?offset=-1')).expect(400);
+    // Another workspace of the same admin has no conversation.
+    gate.workspace = randomUUID();
+    expect((await request(app).get(api('/inbox')).expect(200)).body).toMatchObject({ sites: [], counts: { all: 0 } });
+  });
+  it('records when the worker posted a message, not when it was queued', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    await request(app).post(api('/batches')).send({ clientBatchId: randomUUID(), body: 'سلام', urls: ['https://posted.ir/'] }).expect(202);
+    await db.query("UPDATE widget_bridge_messages SET created_at=now()-interval '2 hours'");
+    const contact = (await store().claim())!;
+    const message = (await store().next(contact))!;
+    expect(await store().dispatch(contact, message)).toBe(true);
+    await store().finish(contact, message, 'sent');
+    const row = (await db.query<{ delivered_at: string; at: string }>("SELECT delivered_at, created_at, now() AS at FROM widget_bridge_messages WHERE id=$1", [message.id])).rows[0];
+    expect(Math.abs(new Date(row.delivered_at).getTime() - new Date(row.at).getTime())).toBeLessThan(60000);
+    const listed = (await request(app).get(api('/inbox')).expect(200)).body.sites[0];
+    expect(new Date(listed.first_sent_at).getTime()).toBe(new Date(row.delivered_at).getTime());
+  });
+});
+
 describe('live view of the worker browser', () => {
   const page = (shots: string[] = []) => ({
     isClosed: () => false,

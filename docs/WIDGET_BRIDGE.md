@@ -475,3 +475,20 @@ What made the first Enamad batch fail, and what the worker does about it:
 - Functions sent to the page carry no named function: the worker runs through
   tsx, whose `__name` helper does not exist in the page (guard:
   `src/test/widgetBridge/pageFunctions.test.ts`).
+
+## The inbox list (2026-12-17)
+
+The widget bridge inbox (`/inbox`, `GET /api/admin/widget-bridge/inbox`) lists
+only the sites this inbox has messaged (a message `sent`, or `uncertain`) or
+that wrote to it. A site that is only queued, failed or never reached is not
+listed, and the worker's own state ("waiting for worker", "connecting") is not
+shown there. Each row shows the domain, "replied · N" or "no reply yet" (or
+"send result unknown"), an AI badge, the latest message either way and its
+time. Filters: all, replied, no reply yet, AI replied, each with its count;
+search by domain; 50 per page, newest activity first.
+
+Times are exact: `widget_bridge_messages.delivered_at` is set by the worker
+when the widget confirms a message (or its result becomes unknown). Before
+it, an outbound message had only `created_at`, the time it was queued, which
+in a batch can be hours earlier. Rows from before the column fall back to
+`created_at`.

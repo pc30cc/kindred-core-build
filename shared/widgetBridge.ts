@@ -65,6 +65,20 @@ export interface BridgeDirectorySite {
   last_delivery: BridgeMessage['delivery'] | null; last_message_at: string | null; replied: boolean;
 }
 
+/** The inbox lists only sites this inbox has messaged (sent or uncertain) or that wrote to it. */
+export const bridgeInboxFilters = ['all', 'replied', 'unanswered', 'ai'] as const;
+export type BridgeInboxFilter = typeof bridgeInboxFilters[number];
+export interface BridgeInboxSite {
+  id: string; name: string; url: string; enabled: boolean; deleting: boolean; last_error: string | null;
+  ai_replied_at: string | null; ai_reply_label: string | null;
+  /** First and latest message this inbox posted (sent or uncertain). */
+  first_sent_at: string | null; last_sent_at: string | null; sent: number; uncertain: number;
+  replies: number; last_reply_at: string | null;
+  /** The latest message either way, for the row preview. */
+  last_direction: 'inbound' | 'outbound'; last_body: string; last_delivery: BridgeMessage['delivery']; last_at: string;
+}
+export interface BridgeInboxCounts { all: number; replied: number; unanswered: number; ai: number }
+
 /** What the worker's browser is doing right now for this inbox, while the panel watches. */
 export const bridgeLiveSteps = ['opening', 'connecting', 'filling', 'sending', 'sent', 'failed', 'listening'] as const;
 export type BridgeLiveStep = typeof bridgeLiveSteps[number];
@@ -99,6 +113,8 @@ export interface BridgeMessage {
   delivery: 'queued' | 'preparing' | 'dispatching' | 'sent' | 'received' | 'failed' | 'uncertain' | 'cancelled';
   dedupe_key: string;
   ai_label?: string | null;
+  /** When the widget confirmed an outbound message (or its result became unknown). */
+  delivered_at?: string | null;
   required_provider?: BridgeAllowedProvider | null;
   batch_id?: string | null;
   batch_position?: number | null;

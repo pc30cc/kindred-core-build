@@ -25,6 +25,9 @@ vi.mock('@/i18n', () => ({ useTranslation: () => ({
 vi.mock('@/features/widget-bridge/api', () => ({ bridgeRequest: (...args: unknown[]) => state.request(...args) }));
 
 const contact = { id: 'site-1', name: 'Example support', url: 'https://example.com/', provider: 'auto', selectors: {}, enabled: true, deleting: false, status: 'connected', last_error: null, last_seen_at: null };
+const inboxSite = { id: 'site-1', name: 'Example support', url: 'https://example.com/', enabled: true, deleting: false, last_error: null,
+  ai_replied_at: null, ai_reply_label: null, first_sent_at: '2026-10-14T07:00:00Z', last_sent_at: '2026-10-14T07:00:00Z', sent: 1, uncertain: 0,
+  replies: 1, last_reply_at: '2026-10-14T08:00:00Z', last_direction: 'inbound', last_body: 'Remote reply', last_delivery: 'received', last_at: '2026-10-14T08:00:00Z' };
 function mount(component: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(<QueryClientProvider client={client}><MemoryRouter>{component}</MemoryRouter></QueryClientProvider>);
@@ -51,6 +54,12 @@ beforeEach(() => {
     if (path === '/batches/batch-1') return { items: [] };
     if (path === '/contacts?aiReplied=true') return { contacts: [{ ...contact, ai_replied_at:'2026-10-14T10:00:00Z', ai_reply_source:'widget_label', ai_reply_label:'AI assistant' }], hasMore:false };
     if (path === '/contacts') return { contacts: [contact] };
+    if (path.startsWith('/inbox?')) {
+      const filter = new URLSearchParams(path.split('?')[1]).get('filter');
+      const sites = [inboxSite, { ...inboxSite, id: 'site-2', name: 'quiet.ir', url: 'https://quiet.ir/', replies: 0, last_reply_at: null, last_direction: 'outbound', last_body: 'Hello from WebYar' }];
+      return { sites: sites.filter(site => filter === 'all' || (filter === 'replied' ? site.replies > 0 : filter === 'unanswered' ? site.replies === 0 : false)),
+        counts: { all: 2, replied: 1, unanswered: 1, ai: 0 }, hasMore: false };
+    }
     if (path.endsWith('/messages') && method === 'GET') return { messages: [{ id: 'reply-1', body: 'Remote reply', direction: 'inbound', delivery: 'received', created_at: '2026-10-14T08:00:00Z' }], hasMore: false };
     return { message: { id: 'queued-1', delivery: 'queued' } };
   });
@@ -98,19 +107,31 @@ describe('Super Admin bridge UI', () => {
   });
   it('shows received replies and queues the admin’s message instead of opening a site in the UI', async () => {
     mount(<WidgetBridgeInboxPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /Example support/ }));
-    expect(await screen.findByText('Remote reply')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /example\.com/ }));
+    expect(await screen.findByText('Remote reply', { selector: '.whitespace-pre-wrap' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Write a message…'), { target: { value: 'Hello from my inbox' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/contacts/site-1/messages', 'POST', {
       body: 'Hello from my inbox', clientMessageId: '00000000-0000-4000-8000-000000000010',
     }));
   });
+  it('lists only messaged sites with their reply state, and filters by it', async () => {
+    mount(<WidgetBridgeInboxPage />);
+    const replied = await screen.findByRole('button', { name: /example\.com/ });
+    expect(replied.textContent).toContain('Replied');
+    const quiet = screen.getByRole('button', { name: /quiet\.ir/ });
+    expect(quiet.textContent).toContain('No reply yet');
+    expect(quiet.textContent).toContain('Hello from WebYar');
+    expect(screen.queryByText('Waiting for worker')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /^Replied/ }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /quiet\.ir/ })).toBeNull());
+    expect(state.request).toHaveBeenCalledWith('workspace-1', '/inbox?filter=replied');
+  });
   it('keeps history visible but blocks the composer while disabled', async () => {
     state.enabled = false;
     mount(<WidgetBridgeInboxPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /Example support/ }));
-    expect(await screen.findByText('Remote reply')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /example\.com/ }));
+    expect(await screen.findByText('Remote reply', { selector: '.whitespace-pre-wrap' })).toBeTruthy();
     expect((screen.getByLabelText('Write a message…') as HTMLTextAreaElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
   });

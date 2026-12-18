@@ -11,6 +11,7 @@ import { makeAdapter, type BridgeAdapter } from './adapters.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
+import { bridgeUserAgent } from './userAgent.js';
 import { SessionRelay } from './sessionRelay.js';
 import { LiveView, type BridgeLiveStep } from './live.js';
 
@@ -101,7 +102,7 @@ export async function startWidgetBridgeWorker() {
         }, 5000);
         const storageState = contact.session_envelope
           ? JSON.parse(decryptPluginSecret(contact.session_envelope, config.encryptionKey)) : undefined;
-        context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [] });
+        context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [], userAgent: bridgeUserAgent(browser!.version()) });
         // Do not let popups create unbounded new pages. Network egress is
         // enforced below Chromium, including WebSockets and redirected frames.
         const page = await context.newPage();

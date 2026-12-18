@@ -364,6 +364,19 @@ export class GoftinoAdapter implements BridgeAdapter {
       if (opened) break;
       await new Promise(resolve => setTimeout(resolve, 500));
     }
+    // Some sites hide Goftino's frame with their own CSS and open it only from
+    // their own button (3gaam.com, ageniz.com, 2026-12-18: display:none, so
+    // open() changes nothing a visitor sees). Show it, as that button would.
+    await this.page.evaluate(frameSelector => {
+      const doc = (globalThis as unknown as { document: { querySelector(selector: string): { style: { setProperty(name: string, value: string, priority: string): void } } | null } }).document;
+      const view = globalThis as unknown as { getComputedStyle(node: unknown): { display: string; visibility: string; opacity: string } };
+      const frame = doc.querySelector(frameSelector);
+      if (!frame) return;
+      const style = view.getComputedStyle(frame);
+      if (style.display === 'none') frame.style.setProperty('display', 'block', 'important');
+      if (style.visibility === 'hidden') frame.style.setProperty('visibility', 'visible', 'important');
+      if (style.opacity === '0') frame.style.setProperty('opacity', '1', 'important');
+    }, this.selectors.frame || '#goftino_w').catch(() => {});
     // The identity is what the site's team sees; never send anonymously.
     if (!user) throw new Error('identity_required');
     await this.startForm(identity);

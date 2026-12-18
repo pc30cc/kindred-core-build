@@ -603,3 +603,12 @@ its own, to send to again later.
 - Speed: one site at a time (10-20 s a site), so the whole Goftino list
   (about 11,000 sites) takes two to three days. An uncertain send, or 5
   failed sites in a row, still pauses the campaign for review.
+
+## The Iran route (2026-12-18)
+
+Some Iranian sites take no connection from outside Iran. WebYar's worker (42)
+tunnels only those through a relay on WebYar's server in Iran: a direct
+connection is tried first, and a host that does not connect within 10 s goes
+through the relay from then on (until the worker restarts). Settings,
+security and the relay itself: `deploy/bridge-iran-relay/README.md`. RESPOK's
+worker (43) has no Iran route.

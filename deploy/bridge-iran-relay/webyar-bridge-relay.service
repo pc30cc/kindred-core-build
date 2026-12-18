@@ -1,0 +1,35 @@
+[Unit]
+Description=WebYar widget bridge: Iran route (HTTPS CONNECT relay for the worker on host.respok.app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A transient user that exists only while the relay runs. Its name differs
+# from the group webyar-bridge-relay, which owns the key, certificate and token
+# (root, 0640): a dynamic user named like an existing group does not start.
+DynamicUser=yes
+User=webyar-bridge-relay-run
+SupplementaryGroups=webyar-bridge-relay
+Environment=RELAY_PORT=8790
+Environment=RELAY_ALLOWED_IPS=5.39.70.213
+Environment=RELAY_OWN_IPS=185.213.167.216,2a05:ab80:300:167::bd
+Environment=RELAY_MAX_TUNNELS=64
+ExecStart=/usr/bin/node /opt/webyar-bridge-relay/relay.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

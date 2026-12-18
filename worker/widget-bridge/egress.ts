@@ -1,5 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
+import tls from 'node:tls';
 import { lookup } from 'node:dns/promises';
 import { isBlockedHostname, isBlockedIpAddress, isSafeOutboundUrl, normalizeHostname } from '../../shared/net/hostGuard.js';
 
@@ -17,28 +18,126 @@ export async function publicDestination(authority: string, resolve = lookup) {
   return { address: answers[0].address, family: answers[0].family };
 }
 
+/**
+ * The Iran route (owner, 2026-12-18): some Iranian sites do not answer outside
+ * Iran. When a site's address does not take a connection from here, the
+ * egress tunnels that host through the relay on WebYar's server in Iran
+ * (`deploy/bridge-iran-relay/`), and keeps doing so for that host while the
+ * worker runs. Everything else goes direct, as before.
+ */
+export interface IranRoute { host: string; port: number; token: string; sha256: string }
+
+/** Read from the worker's environment; null (no Iran route) when any part is missing. */
+export function iranRouteConfig(env: NodeJS.ProcessEnv = process.env): IranRoute | null {
+  const url = env.WIDGET_BRIDGE_IRAN_RELAY_URL?.trim();
+  const token = env.WIDGET_BRIDGE_IRAN_RELAY_TOKEN?.trim();
+  const sha256 = env.WIDGET_BRIDGE_IRAN_RELAY_SHA256?.trim().replace(/:/g, '').toLowerCase();
+  if (!url || !token || token.length < 32 || !sha256 || !/^[0-9a-f]{64}$/.test(sha256)) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.pathname !== '/' || parsed.search || parsed.username) return null;
+    return { host: parsed.hostname.replace(/^\[|\]$/g, ''), port: Number(parsed.port || 443), token, sha256 };
+  } catch { return null; }
+}
+
+/**
+ * A tunnel to `host:443` through the relay: TLS to the relay, its certificate
+ * pinned by SHA-256 (it is self-signed), then an authenticated CONNECT. The
+ * token is written only after the pin matched.
+ */
+export function openIranTunnel(route: IranRoute, host: string, timeoutMs = 15_000): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = tls.connect({ host: route.host, port: route.port, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'] });
+    let settled = false;
+    let buffer = Buffer.alloc(0);
+    const fail = (code: string) => { if (settled) return; settled = true; clearTimeout(timer); socket.destroy(); reject(new Error(code)); };
+    const timer = setTimeout(() => fail('iran_route_timeout'), timeoutMs);
+    socket.once('error', () => fail('iran_route_failed'));
+    socket.once('close', () => fail('iran_route_failed'));
+    socket.once('secureConnect', () => {
+      const pin = socket.getPeerCertificate().fingerprint256?.replace(/:/g, '').toLowerCase();
+      if (pin !== route.sha256) return fail('iran_route_untrusted');
+      socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\nProxy-Authorization: Bearer ${route.token}\r\n\r\n`);
+    });
+    const onData = (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      const end = buffer.indexOf('\r\n\r\n');
+      if (end < 0) { if (buffer.length > 8192) fail('iran_route_failed'); return; }
+      socket.off('data', onData);
+      if (!/^HTTP\/1\.[01] 200 /.test(buffer.subarray(0, end).toString('latin1'))) return fail('iran_route_refused');
+      const rest = buffer.subarray(end + 4);
+      if (rest.length) socket.unshift(rest);
+      settled = true; clearTimeout(timer);
+      socket.removeAllListeners('close'); socket.removeAllListeners('error');
+      resolve(socket);
+    };
+    socket.on('data', onData);
+  });
+}
+
+/** A direct connection to the validated address, or an error after timeoutMs. */
+function connectDirect(address: string, family: number, timeoutMs: number): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: address, family, port: 443 });
+    const timer = setTimeout(() => { socket.destroy(); reject(new Error('direct_timeout')); }, timeoutMs);
+    socket.once('error', err => { clearTimeout(timer); socket.destroy(); reject(err); });
+    socket.once('connect', () => { clearTimeout(timer); socket.removeAllListeners('error'); resolve(socket); });
+  });
+}
+
+export interface BridgeEgressOptions {
+  iran?: IranRoute | null;
+  /** How long a direct connection may take before the Iran route is tried. */
+  directTimeoutMs?: number;
+  tunnel?: (route: IranRoute, host: string) => Promise<net.Socket>;
+  direct?: (address: string, family: number, timeoutMs: number) => Promise<net.Socket>;
+  resolve?: typeof lookup;
+  /** Told once for each host that starts going through Iran. */
+  onIranHost?: (host: string) => void;
+}
+
 /** HTTPS/WSS only, for the page AND its frames, scripts, redirects and APIs. */
-export async function startBridgeEgress() {
+export async function startBridgeEgress(options: BridgeEgressOptions = {}) {
+  const { iran = null, directTimeoutMs = 10_000, tunnel = openIranTunnel, direct = connectDirect, resolve = lookup, onIranHost } = options;
   const sockets = new Set<net.Socket>();
+  // Hosts that answered only through Iran; bounded, oldest dropped first.
+  const viaIran = new Set<string>();
+  const remember = (host: string) => {
+    if (viaIran.has(host)) return;
+    if (viaIran.size >= 5000) viaIran.delete(viaIran.values().next().value!);
+    viaIran.add(host);
+    onIranHost?.(host);
+  };
   const server = http.createServer((_req, res) => { res.writeHead(403); res.end(); });
   server.on('connect', async (req, client, head) => {
     const socket = client as net.Socket;
     sockets.add(socket); socket.on('close', () => sockets.delete(socket));
     socket.setTimeout(90_000, () => socket.destroy());
+    socket.on('error', () => {});
     try {
-      const { address, family } = await publicDestination(req.url || '');
+      const { address, family } = await publicDestination(req.url || '', resolve);
+      const host = normalizeHostname(new URL(`https://${req.url}`).hostname);
       if (socket.destroyed) return;
-      const upstream = net.connect({ host: address, family, port: 443 });
+      let upstream: net.Socket;
+      if (iran && viaIran.has(host)) upstream = await tunnel(iran, host);
+      else {
+        try { upstream = await direct(address, family, directTimeoutMs); }
+        catch (err) {
+          if (!iran) throw err;
+          upstream = await tunnel(iran, host);
+          remember(host);
+        }
+      }
+      if (socket.destroyed) { upstream.destroy(); return; }
       sockets.add(upstream); upstream.on('close', () => sockets.delete(upstream));
       upstream.setTimeout(90_000, () => upstream.destroy());
       upstream.on('error', () => socket.destroy());
       socket.on('error', () => upstream.destroy());
       socket.on('close', () => upstream.destroy());
-      upstream.once('connect', () => {
-        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length) upstream.write(head);
-        socket.pipe(upstream); upstream.pipe(socket);
-      });
+      upstream.on('close', () => socket.destroy());
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length) upstream.write(head);
+      socket.pipe(upstream); upstream.pipe(socket);
     } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
   });
   await new Promise<void>((resolve, reject) => {
@@ -47,6 +146,7 @@ export async function startBridgeEgress() {
   const address = server.address() as net.AddressInfo;
   return {
     url: `http://127.0.0.1:${address.port}`,
+    viaIran: () => [...viaIran],
     close: async () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>(resolve => server.close(() => resolve()));

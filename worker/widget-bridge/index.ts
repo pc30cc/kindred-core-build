@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { bridgeConfig, bridgePool } from '../../server/services/widgetBridge/config.js';
 import { encryptPluginSecret, decryptPluginSecret } from '../../server/lib/pluginCrypto.js';
-import { startBridgeEgress } from './egress.js';
+import { iranRouteConfig, startBridgeEgress } from './egress.js';
 import { BridgeStore, replyCheckPending, type LeasedContact } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 
@@ -66,7 +66,10 @@ export async function syncReplies(store: BridgeStore, contact: LeasedContact, ad
 export async function startWidgetBridgeWorker() {
   const config = bridgeConfig();
   const store = new BridgeStore(bridgePool(), config.appId, randomUUID());
-  const egress = await startBridgeEgress();
+  // WebYar only: RESPOK's worker has no Iran relay configured.
+  const iran = iranRouteConfig();
+  const egress = await startBridgeEgress({ iran, onIranHost: host => console.log(`[widget-bridge] ${host} goes through the Iran route`) });
+  if (iran) console.log(`[widget-bridge] Iran route on (${iran.host}:${iran.port})`);
   let browser: Browser | undefined;
   let stopping = false;
   const stop = () => { stopping = true; };

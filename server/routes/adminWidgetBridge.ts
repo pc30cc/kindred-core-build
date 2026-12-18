@@ -400,8 +400,9 @@ adminWidgetBridgeRouter.post('/batches', handle(async (req, res) => {
   const parsed = bridgeBatchSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   const { body, clientBatchId, provider } = parsed.data;
+  const auto = parsed.data.auto === true;
   const urls = [...new Set(parsed.data.urls.map(value => { const u = new URL(value); u.hash=''; return u.toString(); }))];
-  const hash = createHash('sha256').update(JSON.stringify({ body, urls, ...(provider ? { provider } : {}) })).digest('hex');
+  const hash = createHash('sha256').update(JSON.stringify({ body, urls, ...(provider ? { provider } : {}), ...(auto ? { auto } : {}) })).digest('hex');
   const existing = await bridgePool().query(`SELECT id,request_hash FROM widget_bridge_batches WHERE ${scoped} AND id=$4`, [...params(res),clientBatchId]);
   if (existing.rows.length) {
     if (existing.rows[0].request_hash !== hash) { res.status(409).json({ error: 'batch_conflict' }); return; }
@@ -419,7 +420,9 @@ adminWidgetBridgeRouter.post('/batches', handle(async (req, res) => {
   // from being accepted concurrently. Retries cannot duplicate destinations.
   const { rows } = await bridgePool().query(`WITH batch AS (
     INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,round_size,interval_seconds,approved_through)
-    SELECT $4,$1,$2,$3,$5,$6::jsonb,$7,round_size,interval_seconds,round_size FROM widget_bridge_settings
+    SELECT $4,$1,$2,$3,$5,$6::jsonb,$7,
+      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,interval_seconds,
+      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END FROM widget_bridge_settings
     WHERE ${scoped} AND enabled AND NOT deleting AND jsonb_array_length(allowed_providers)>0
       AND ($9::text IS NULL OR allowed_providers ? $9::text)
     ON CONFLICT DO NOTHING RETURNING *
@@ -443,7 +446,7 @@ adminWidgetBridgeRouter.post('/batches', handle(async (req, res) => {
     FROM batch b CROSS JOIN jsonb_array_elements($11::jsonb) l
     WHERE (l->>'p')::int IN (SELECT batch_position FROM messages)
   ) SELECT id FROM batch`, [...params(res),clientBatchId,body,JSON.stringify(urls),hash,urls.filter(isBridgeProviderSite),provider || null,
-    JSON.stringify(bodies),JSON.stringify(links)]);
+    JSON.stringify(bodies),JSON.stringify(links),auto]);
   if (!rows.length) { res.status(409).json({ error: 'batch_conflict' }); return; }
   res.status(202).json({ batch: rows[0] });
 }));
@@ -468,18 +471,20 @@ adminWidgetBridgeRouter.delete('/batches/:id', handle(async (req, res) => {
 
 adminWidgetBridgeRouter.post('/batches/:id/continue', handle(async (req, res) => {
   const id = uuid.safeParse(req.params.id);
-  const body = z.object({ reviewVersion: z.number().int().nonnegative() }).strict().safeParse(req.body);
+  const body = z.object({ reviewVersion: z.number().int().nonnegative(), auto: z.boolean().optional() }).strict().safeParse(req.body);
   if (!id.success || !body.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   // Versioned approvals cannot accidentally approve another round on retry.
+  // auto: the rest of the list becomes one round, with no approval between sites.
   const { rows } = await bridgePool().query(`UPDATE widget_bridge_batches b SET status='running',
-    approved_through=CASE WHEN EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.batch_id=b.id
+    round_size=CASE WHEN $6 THEN jsonb_array_length(b.sites) ELSE b.round_size END,
+    approved_through=CASE WHEN $6 THEN jsonb_array_length(b.sites) WHEN EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.batch_id=b.id
       AND m.batch_position<=b.approved_through AND m.delivery='queued') THEN b.approved_through
       ELSE LEAST(jsonb_array_length(b.sites),b.approved_through+b.round_size) END
     WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.id=$4
       AND b.status='paused' AND b.review_version=$5
       AND EXISTS(SELECT 1 FROM widget_bridge_settings s WHERE s.app_id=b.app_id AND s.owner_id=b.owner_id
         AND s.workspace_id=b.workspace_id AND s.enabled AND NOT s.deleting)
-    RETURNING id`, [...params(res),id.data,body.data.reviewVersion]);
+    RETURNING id`, [...params(res),id.data,body.data.reviewVersion,body.data.auto === true]);
   if (!rows.length) { res.status(409).json({ error: 'batch_conflict' }); return; }
   res.json({ batch: rows[0] });
 }));

@@ -519,3 +519,25 @@ scripts, HEAD and requests without a browser user agent count as
 Rollout: apply the `widget_bridge_links` block of
 `deploy/widget-bridge/schema.sql` to the bridge database before the merge
 (the backend's batch insert writes it). The workers do not change.
+
+## Faster campaigns (2026-12-18)
+
+- The wait between sites may be 0 seconds (it was at least 5): with 0, the
+  next site starts as soon as the widget confirms the message (the worker
+  yields as soon as the next site is due).
+- A site where nothing was sent (it did not load, its widget is offline or
+  missing, the form needs a field we do not have) no longer pauses the batch:
+  its message is marked failed and the next site follows. An uncertain send
+  still pauses at once, and so do 5 failed sites in a row
+  (`BATCH_FAILURE_BRAKE`, `worker/widget-bridge/store.ts`), which points at
+  the worker or its network rather than the sites. Nothing is retried.
+- Automatic send (on by default when starting a batch, `auto: true`): the
+  whole list is one round (`round_size` = `approved_through` = the number of
+  sites), so no approval is asked between sites. A paused batch has
+  "Continue automatically to the end" (`POST /batches/:id/continue` with
+  `auto: true`), which makes the rest of the list one round. Without it,
+  rounds and their approval are as before (1–50 sites per round).
+
+Rollout: the `interval_seconds` check of `widget_bridge_settings` is
+replaced (0–3600) by the last block of `deploy/widget-bridge/schema.sql`;
+apply it before the merge. The workers (42, 43) must be deployed by hand.

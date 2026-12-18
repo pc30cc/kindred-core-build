@@ -84,7 +84,7 @@ describe('Super Admin bridge UI', () => {
     await screen.findByLabelText('Default name');
     fireEvent.click(screen.getByLabelText('Crisp'));
     fireEvent.change(screen.getByLabelText('Sites per round (1–50)'), { target:{value:'3'} });
-    fireEvent.change(screen.getByLabelText('Wait between sites (seconds, 5–3600)'), { target:{value:'60'} });
+    fireEvent.change(screen.getByLabelText('Wait between sites (seconds, 0–3600)'), { target:{value:'60'} });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/settings', 'PUT', expect.objectContaining({ roundSize:3,intervalSeconds:60,allowedProviders: ['platform','raychat','goftino','custom'] })));
     fireEvent.change(screen.getByLabelText('Website list (one per line)'), { target: { value: 'first.example.com\nhttps://first.example.com/#same\nsecond.example.com' } });
@@ -92,7 +92,7 @@ describe('Super Admin bridge UI', () => {
     await waitFor(() => expect((screen.getByRole('button', { name:'Start sequential sending' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Start sequential sending' }));
     await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1','/batches','POST', {
-      urls: ['https://first.example.com/','https://second.example.com/'], body: 'Shared message', clientBatchId: '00000000-0000-4000-8000-000000000010',
+      urls: ['https://first.example.com/','https://second.example.com/'], body: 'Shared message', auto: true, clientBatchId: '00000000-0000-4000-8000-000000000010',
     }));
   });
   it('continues only the reviewed batch version from the pause button', async () => {
@@ -104,6 +104,16 @@ describe('Super Admin bridge UI', () => {
     mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
     fireEvent.click(await screen.findByRole('button',{name:'Approve and continue'}));
     await waitFor(()=>expect(state.request).toHaveBeenCalledWith('workspace-1','/batches/paused-1/continue','POST',{reviewVersion:7}));
+  });
+  it('continues a paused batch automatically to the end', async () => {
+    const original=state.request.getMockImplementation()!;
+    state.request.mockImplementation(async (...args: unknown[]) => {
+      if (args[1]==='/batches' && (!args[2] || args[2]==='GET')) return { batches:[{id:'paused-1',body:'Review me',status:'paused',review_version:7,round_size:1,interval_seconds:30,total:2,pending:1,sent:1,failed:0,uncertain:0,skipped:0}] };
+      return original(...args);
+    });
+    mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+    fireEvent.click(await screen.findByRole('button',{name:'Continue automatically to the end'}));
+    await waitFor(()=>expect(state.request).toHaveBeenCalledWith('workspace-1','/batches/paused-1/continue','POST',{reviewVersion:7,auto:true}));
   });
   it('shows received replies and queues the admin’s message instead of opening a site in the UI', async () => {
     mount(<WidgetBridgeInboxPage />);

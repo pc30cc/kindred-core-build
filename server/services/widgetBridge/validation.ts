@@ -18,7 +18,7 @@ export const bridgeSelectorsSchema = z.object({
 export const bridgeSettingsSchema = z.object({
   enabled: z.boolean(),
   roundSize: z.number().int().min(1).max(50).default(1),
-  intervalSeconds: z.number().int().min(5).max(3600).default(30),
+  intervalSeconds: z.number().int().min(0).max(3600).default(30),
   allowedProviders: z.array(z.enum(acceptedBridgeProviders)).max(acceptedBridgeProviders.length)
     .transform(ids => toStoredProviderList(ids)).default([...storedBridgeProviders]),
   identity: z.object({
@@ -54,6 +54,9 @@ export const bridgeBatchSchema = z.object({
     if (!isSafeOutboundUrl(value)) return false;
     return !new URL(value).port || new URL(value).port === '443';
   })).min(1).max(500),
+  // Automatic: the whole list is one round, so no approval is asked between
+  // sites; an uncertain send or a run of failures still pauses it.
+  auto: z.boolean().optional(),
 }).strict();
 
 export const bridgeSiteListSchema = z.object({

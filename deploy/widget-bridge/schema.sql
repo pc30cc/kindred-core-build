@@ -214,3 +214,11 @@ CREATE INDEX IF NOT EXISTS widget_bridge_links_batch
 ALTER TABLE widget_bridge_links ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_links FROM PUBLIC;
 COMMIT;
+
+-- Faster campaigns (2026-12-18): no wait between sites is allowed (0 s), so
+-- the next site follows as soon as a send is confirmed.
+BEGIN;
+ALTER TABLE widget_bridge_settings DROP CONSTRAINT IF EXISTS widget_bridge_settings_interval_seconds_check;
+ALTER TABLE widget_bridge_settings ADD CONSTRAINT widget_bridge_settings_interval_seconds_check
+  CHECK (interval_seconds BETWEEN 0 AND 3600);
+COMMIT;

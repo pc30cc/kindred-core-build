@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Send, Settings, Globe, Loader2, MessageCircleReply, Clock, Bot, MousePointerClick } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useBridgeSettings, useBridgeInbox } from '@/features/widget-bridge/hooks';
-import { bridgeInboxFilters, type BridgeInboxFilter } from '../../../shared/widgetBridge';
+import { bridgeInboxFilters, type BridgeInboxFilter, type BridgeReplyCheck } from '../../../shared/widgetBridge';
 import { Input } from '@/components/ui/input';
 import { BridgeErrorNotice } from '@/features/widget-bridge/SettingsPanel';
 import { bridgeRequest, type BridgeMessage } from '@/features/widget-bridge/api';
@@ -49,6 +49,26 @@ export default function WidgetBridgeInboxPage() {
       void qc.invalidateQueries({ queryKey: ['widget-bridge-messages'] });
     },
   });
+  // Opening a conversation asks the worker to visit the site once and read
+  // its replies; the worker no longer stays on sites to listen.
+  const checkKey = ['widget-bridge-check', user?.id, workspace?.id, selectedId];
+  const requestCheck = useMutation({
+    mutationFn: (id: string) => bridgeRequest<{ check: BridgeReplyCheck }>(workspace!.id, `/contacts/${id}/check`, 'POST'),
+    onSuccess: result => { qc.setQueryData(checkKey, result); },
+  });
+  const check = useQuery({
+    queryKey: checkKey, enabled: !!workspace && !!selectedId, retry: false,
+    queryFn: () => bridgeRequest<{ check: BridgeReplyCheck }>(workspace!.id, `/contacts/${selectedId}/check`),
+    refetchInterval: query => query.state.data?.check?.checking ? 2000 : false,
+  });
+  const checking = !!check.data?.check?.checking;
+  const checkedAt = check.data?.check?.checked_at;
+  useEffect(() => { if (workspace && selectedId && contact?.enabled) requestCheck.mutate(selectedId); },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opened conversation
+    [selectedId, workspace?.id]);
+  useEffect(() => { if (checkedAt) { void qc.invalidateQueries({ queryKey: ['widget-bridge-messages'] }); void qc.invalidateQueries({ queryKey: ['widget-bridge-inbox'] }); } },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when a check finishes
+    [checkedAt]);
   const classify = useMutation({
     mutationFn: (value: { id: string; aiReplied: boolean }) => bridgeRequest(workspace!.id, `/contacts/${value.id}/ai-reply`, 'PUT', { aiReplied: value.aiReplied }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey:['widget-bridge-inbox'] }); },
@@ -121,6 +141,12 @@ export default function WidgetBridgeInboxPage() {
               {contact.replies > 0 ? <> · {t('widgetBridge.inbox.replyAt')}: {when(contact.last_reply_at)} · <span data-latin-digits>{contact.replies}</span> {t('widgetBridge.inbox.replies')}</> : <> · {t('widgetBridge.inbox.unanswered')}</>}
 
               {contact.clicks > 0 && <> · {t('widgetBridge.inbox.clickedAt')}: {when(contact.first_click_at)} · <span data-latin-digits>{contact.clicks}</span></>}
+            </p>
+            <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {checking
+                ? <span className="inline-flex items-center gap-1 text-primary"><Loader2 className="h-3 w-3 animate-spin" />{t('widgetBridge.inbox.checking')}</span>
+                : checkedAt && <span>{t('widgetBridge.inbox.checkedAt')}: {when(checkedAt)}</span>}
+              {!checking && contact.enabled && <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" disabled={requestCheck.isPending} onClick={() => requestCheck.mutate(contact.id)}>{t('widgetBridge.inbox.check')}</Button>}
             </p>
             <Button variant="ghost" disabled={classify.isPending} onClick={()=>classify.mutate({id:contact.id,aiReplied:!contact.ai_replied_at})}>{t(contact.ai_replied_at ? 'widgetBridge.ai.clear' : 'widgetBridge.ai.mark')}</Button>
             {classify.error && <BridgeErrorNotice error={classify.error} />}

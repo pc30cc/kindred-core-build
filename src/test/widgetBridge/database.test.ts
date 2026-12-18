@@ -141,6 +141,9 @@ describe('standalone bridge database and API', () => {
     expect(response.body.contacts[0].last_error).toBe('composer_unavailable');
     await queue(contact).expect(409);
     await request(app).patch(api(`/contacts/${contact.id}`)).send({ enabled: true }).expect(200);
+    // Re-enabled, the site is visited again for its next message.
+    expect(await store().claim()).toBeNull();
+    await queue(contact).expect(202);
     expect((await store().claim())?.id).toBe(contact.id);
   });
   it('posts queued messages through the worker and receives replies without echoing or duplicates', async () => {
@@ -741,5 +744,46 @@ describe('tracked campaign links', () => {
     await db.query(`INSERT INTO widget_bridge_links(token,app_id,owner_id,workspace_id,batch_id,batch_position,target)
       SELECT 'BBBBBBBBBBBB','respok',owner_id,workspace_id,id,1,'https://respok.app' FROM widget_bridge_batches LIMIT 1`);
     await request(app).get('/r/BBBBBBBBBBBB').set('User-Agent', browser).expect(404);
+  });
+});
+
+describe('replies on demand', () => {
+  it('visits a site only for work, and once for a reply check the inbox asked for', async () => {
+    const contact = await connected();
+    await queue(contact).expect(202);
+    const message = (await store().next(contact))!;
+    await store().dispatch(contact, message); await store().finish(contact, message, 'sent');
+    await store().release(contact, null);
+    // Sent and nothing else to do: the worker does not come back to listen.
+    expect(await store().claim()).toBeNull();
+    const asked = (await request(app).post(api(`/contacts/${contact.id}/check`)).expect(200)).body.check;
+    expect(asked.checking).toBe(true);
+    // Even inside an error backoff, a check is visited.
+    await db.query("UPDATE widget_bridge_contacts SET next_poll_at=now()+interval '5 minutes'");
+    const visit = (await store().claim())!; expect(visit.id).toBe(contact.id);
+    await store().receive(visit, [{ key: 'goftino:h:1:abc', body: 'سلام، ممنون' }]);
+    await store().release(visit, null);
+    const done = (await request(app).get(api(`/contacts/${contact.id}/check`)).expect(200)).body.check;
+    expect(done.checking).toBe(false); expect(done.checked_at).toBeTruthy();
+    expect(await store().claim()).toBeNull();
+    // Within 30 s of a finished check, opening the conversation again asks nothing.
+    expect((await request(app).post(api(`/contacts/${contact.id}/check`)).expect(200)).body.check.checking).toBe(false);
+    const thread = (await request(app).get(api(`/contacts/${contact.id}/messages`)).expect(200)).body.messages;
+    expect(thread.map((m: { direction: string }) => m.direction)).toEqual(['outbound', 'inbound']);
+    await request(app).post(api(`/contacts/${randomUUID()}/check`)).expect(404);
+  });
+  it('tells the live view why a campaign is waiting', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity, roundSize: 1, intervalSeconds: 0 }).expect(200);
+    const id = randomUUID();
+    await request(app).post(api('/batches')).send({ clientBatchId: id, body: 'Hi', urls: ['https://l1.example.com', 'https://l2.example.com'] }).expect(202);
+    let campaign = (await request(app).get(api('/live')).expect(200)).body.campaign;
+    expect(campaign).toMatchObject({ id, status: 'running', state: 'next', total: 2, done: 0, next_position: 1, next_url: 'https://l1.example.com/' });
+    const first = (await store().claim())!; await sendNext(store(), first, adapter(), async () => {}); await store().release(first, null); await store().reap();
+    campaign = (await request(app).get(api('/live')).expect(200)).body.campaign;
+    expect(campaign).toMatchObject({ status: 'paused', state: 'round', done: 1, sent: 1, next_position: 2, last_url: 'https://l1.example.com/' });
+    await request(app).post(api(`/batches/${id}/continue`)).send({ reviewVersion: campaign.review_version, auto: true }).expect(200);
+    const second = (await store().claim())!; const remote = adapter(); remote.send = async () => false;
+    await sendNext(store(), second, remote, async () => {});
+    expect((await request(app).get(api('/live')).expect(200)).body.campaign).toMatchObject({ status: 'paused', state: 'uncertain', last_url: 'https://l2.example.com/' });
   });
 });

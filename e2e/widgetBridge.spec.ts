@@ -308,3 +308,18 @@ test('Goftino captures the responder header for each reply, not message wording 
   expect(replies[0].aiLabel).toBe('هوش مصنوعی ایران سرور');
   expect(replies[1].aiLabel).toBeUndefined();
 });
+
+test('Goftino reads replies from the widget history on a later visit, older messages included', async ({ page }) => {
+  // A reloaded widget: Goftino renders history as .dc-msg bubbles (ours on the
+  // left, the site's on the right) and replays no events. Older ones load
+  // behind its own button.
+  const history = goftinoFixture.replace('<div id="chatbox"></div>', '<div id="chatbox"><button class="load-older">نمایش پیام های قبلی</button></div>')
+    .replace('window.Goftino={', `frame.contentDocument.body.addEventListener('click',event=>{if(!event.target.classList.contains('load-older'))return;const box=frame.contentDocument.querySelector('#chatbox');event.target.remove();box.innerHTML='<div class="dc-msg right"><div class="dc-text" data-date="2026-12-18T05:00:00Z">خوش آمدید</div></div><div class="dc-msg left"><div class="dc-text" data-date="2026-12-18T06:10:00Z">سلام از وب‌یار</div></div><div class="dc-msg right"><div class="dc-text" data-date="2026-12-18T07:00:00Z">ممنون، بررسی می‌کنیم</div></div><div class="dc-msg form_offline type_offline right" id="offline_text"><div class="dc-text" data-date="2026-12-18T07:01:00Z">ساعت کاری تمام شده</div></div>';});window.Goftino={`);
+  await openGoftinoFixture(page, true, history);
+  const adapter = await makeAdapter(page, 'goftino', {}); await adapter.prepare(identity);
+  const replies = await adapter.receive();
+  expect(replies.map(reply => reply.body)).toEqual(['ممنون، بررسی می‌کنیم']);
+  expect(replies[0].key).toMatch(/^goftino:h:2026-12-18T07:00:00Z:[0-9a-f]{16}$/);
+  // The same history read again gives the same key, so nothing is stored twice.
+  expect((await adapter.receive())[0].key).toBe(replies[0].key);
+});

@@ -6,7 +6,7 @@ import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { bridgeConfig, bridgePool } from '../../server/services/widgetBridge/config.js';
 import { encryptPluginSecret, decryptPluginSecret } from '../../server/lib/pluginCrypto.js';
 import { startBridgeEgress } from './egress.js';
-import { BridgeStore, type LeasedContact } from './store.js';
+import { BridgeStore, replyCheckPending, type LeasedContact } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
@@ -73,7 +73,6 @@ export async function startWidgetBridgeWorker() {
   const active = new Map<string, Promise<void>>();
   // One live site per worker: round size controls count, never concurrency.
   const maxContexts = 1;
-  const sessionMs = Math.min(1800000, Math.max(60000, Number(process.env.WIDGET_BRIDGE_SESSION_MS) || 600000));
   try {
     browser = await chromium.launch({
       headless: true, chromiumSandbox: true,
@@ -130,25 +129,15 @@ export async function startWidgetBridgeWorker() {
           }
         };
         await persist();
-        const started = Date.now();
-        let lastPersist = Date.now();
-        let lastRotationCheck = started;
+        // One visit per piece of work, then on to the next site: no staying
+        // on a site to listen. A reply check reads the widget's message list
+        // (history included) once; a due message is sent.
         const received = new Map<string, string>();
-        while (!stopping && !stopped) {
-          if (!await store.alive(contact)) break;
-          // Do not create a receive gap every ten minutes for a lone active
-          // contact. Rotate only when another site is actually waiting.
-          if (Date.now() - started >= sessionMs && Date.now() - lastRotationCheck > 30000) {
-            lastRotationCheck = Date.now();
-            if (await store.hasWaiting()) break;
-          }
+        if (replyCheckPending(contact)) {
+          live.mark('reading');
           await syncReplies(store, contact, adapter, received);
-          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
-          live.mark('listening');
-          if (await store.yieldForBatch(contact)) break;
-          if (Date.now() - lastPersist > 30000) { await persist(); lastPersist = Date.now(); }
-          await pause(1500);
         }
+        await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
         if (!stopped && !stopping && await store.alive(contact)) await persist();
       } catch (err) { error = safeError(err, contact.id); live?.mark('failed'); await live?.capture(true); }
       finally {
@@ -173,7 +162,8 @@ export async function startWidgetBridgeWorker() {
       if (Date.now() - lastHealth > 10000) {
         writeFileSync('/tmp/widget-bridge-health', String(Date.now())); lastHealth = Date.now();
       }
-      await pause(1000);
+      // Straight on to the next site when this one is done.
+      await pause(active.size ? 500 : 250);
     }
   } finally {
     stopping = true;

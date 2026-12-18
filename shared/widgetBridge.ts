@@ -83,8 +83,11 @@ export interface BridgeInboxSite {
 }
 export interface BridgeInboxCounts { all: number; replied: number; unanswered: number; clicked: number; ai: number }
 
+/** A reply check of one site: `checking` while the worker has not visited it since the request. */
+export interface BridgeReplyCheck { check_requested_at: string | null; checked_at: string | null; checking: boolean }
+
 /** What the worker's browser is doing right now for this inbox, while the panel watches. */
-export const bridgeLiveSteps = ['opening', 'connecting', 'filling', 'sending', 'sent', 'failed', 'listening'] as const;
+export const bridgeLiveSteps = ['opening', 'connecting', 'filling', 'sending', 'sent', 'failed', 'listening', 'reading'] as const;
 export type BridgeLiveStep = typeof bridgeLiveSteps[number];
 export interface BridgeLiveFrame {
   /** True while the worker has a session for this inbox and wrote a frame in the last few seconds. */
@@ -92,6 +95,21 @@ export interface BridgeLiveFrame {
   contactId: string | null; url: string | null; step: BridgeLiveStep | null; capturedAt: string | null;
   /** A JPEG data URL of the page, or null. */
   image: string | null;
+}
+
+/**
+ * Why a running or paused campaign is (not) moving, for the live view:
+ * `next` the next site is due now, `wait` its gap has not passed, and while
+ * paused: `uncertain` (the last send was not confirmed), `failures` (5 failed
+ * sites in a row), `round` (the approved round is done) or `stopped` (paused
+ * otherwise, e.g. by a worker restart).
+ */
+export const bridgeCampaignStates = ['next', 'wait', 'uncertain', 'failures', 'round', 'stopped'] as const;
+export interface BridgeLiveCampaign {
+  id: string; status: 'running' | 'paused'; state: typeof bridgeCampaignStates[number];
+  review_version: number; total: number; done: number; sent: number; failed: number;
+  next_position: number | null; next_url: string | null; next_send_at: string;
+  last_url: string | null; last_error: string | null;
 }
 
 export interface BridgeContact {

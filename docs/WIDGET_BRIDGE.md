@@ -541,3 +541,33 @@ Rollout: apply the `widget_bridge_links` block of
 Rollout: the `interval_seconds` check of `widget_bridge_settings` is
 replaced (0–3600) by the last block of `deploy/widget-bridge/schema.sql`;
 apply it before the merge. The workers (42, 43) must be deployed by hand.
+
+## Replies on demand, no listening (2026-12-18)
+
+The worker no longer stays on a site after sending to listen for replies.
+It visits a site only for work (`hasWork`, `worker/widget-bridge/store.ts`):
+a campaign message that is due, a message written in the inbox, a site added
+by hand that has never connected, or a reply check. One visit, then
+straight on to the next site.
+
+- Opening a conversation in the inbox calls `POST /contacts/:id/check`
+  (`check_requested_at`); the worker visits that site first (even inside an
+  error backoff), reads its replies once and, on release, sets `checked_at`.
+  `GET /contacts/:id/check` answers `checking` while it has not been there
+  since the request; a request within 30 s of a finished check adds nothing.
+  The thread shows "Checking the site for a reply…" and a "Check for a reply"
+  button.
+- Goftino replays no events after a reload, so a visit reads the widget's
+  message list (`GoftinoAdapter.history`): older messages through its own
+  "نمایش پیام های قبلی" button, then each site-side bubble (`.dc-msg.right`)
+  after our first message (`.dc-msg.left`), without Goftino's forms and
+  offline notice (`form_*`, `type_offline`, `#offline_text`). Key:
+  `goftino:h:<data-date>:<sha256 of the text, 16 hex>`. When the list shows
+  no `.dc-msg`, the live events are used as before.
+- The live view shows the active campaign: progress, the next site and why
+  it waits (`next`, `wait`, or paused: `uncertain`, `failures`, `round`,
+  `stopped`), with "Continue automatically to the end" when paused.
+
+Rollout: apply the `check_requested_at`/`checked_at` block of
+`deploy/widget-bridge/schema.sql` to the bridge database before the merge,
+then deploy workers 42 and 43 by hand.

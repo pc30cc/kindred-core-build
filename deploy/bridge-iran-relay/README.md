@@ -34,7 +34,7 @@ Without all three the worker has no Iran route and behaves as before.
 ## The relay
 
 `relay.mjs` (Node, no dependencies) under systemd
-(`webyar-bridge-relay.service`, a dynamic user, 256 MB, half a CPU):
+(`webyar-bridge-relay.service`, a transient user `webyar-bridge-relay-run` in the group `webyar-bridge-relay`, 256 MB, half a CPU):
 
 - accepts only `RELAY_ALLOWED_IPS` (`5.39.70.213`); anyone else is dropped
   before TLS;

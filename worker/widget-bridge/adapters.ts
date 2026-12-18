@@ -256,6 +256,10 @@ export function goftinoFieldValue(hint: string, identity: BridgeIdentity): strin
   return null;
 }
 export const GOFTINO_FORM_GREETING = 'سلام';
+/** A field of Goftino's offline contact form that takes the visitor's message. */
+export function goftinoMessageField(hint: string) {
+  return /توضیح|شرح|پیام|سوال|سؤال|متن|درخواست|message|question|description/.test(hint);
+}
 
 /** Types a value key by key, as a visitor does, so the widget's own key handlers run. */
 async function typeLikeVisitor(field: Locator, value: string) {
@@ -267,6 +271,8 @@ async function typeLikeVisitor(field: Locator, value: string) {
 
 /** Goftino.sendMessage is display-only. Submit through its visitor form. */
 export class GoftinoAdapter implements BridgeAdapter {
+  /** Nobody online: the message goes through Goftino's offline contact form. */
+  private offline: Locator | null = null;
   private messages: RemoteMessage[] = [];
   private sent = new Map<string, number>();
   private installed = false;
@@ -337,6 +343,7 @@ export class GoftinoAdapter implements BridgeAdapter {
     // The identity is what the site's team sees; never send anonymously.
     if (!user) throw new Error('identity_required');
     await this.startForm(identity);
+    if (this.offline) return;
     await new DomAdapter(this.page, this.selectors).prepare(identity);
     // Only a visible message box takes a message (see startForm).
     const composer = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!).locator(this.selectors.composer!);
@@ -346,8 +353,8 @@ export class GoftinoAdapter implements BridgeAdapter {
    * Some Goftino widgets ask for contact details before the chat starts
    * (#startformbox, button #send_form_start), usually a mobile number. Fill it
    * from the bridge identity, like a visitor would. With every operator away,
-   * Goftino shows only a call-back form (#send_form_offline) and no message
-   * box: that is `widget_offline`, never a send.
+   * Goftino shows only its offline contact form (#send_form_offline) and no
+   * message box: see offlineForm.
    */
   private async startForm(identity: BridgeIdentity) {
     const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
@@ -355,7 +362,7 @@ export class GoftinoAdapter implements BridgeAdapter {
     for (let i = 0; i < 12; i++) {
       if (await composer.isVisible().catch(() => false)) return;
       if (await root.locator('#send_form_start').isVisible().catch(() => false)) break;
-      if (await root.locator('#send_form_offline').isVisible().catch(() => false)) throw new Error('widget_offline');
+      if (await root.locator('#send_form_offline').isVisible().catch(() => false)) { await this.offlineForm(identity); return; }
       await new Promise(resolve => setTimeout(resolve, 500));
     }
     const form = root.locator('#startformbox');
@@ -386,7 +393,63 @@ export class GoftinoAdapter implements BridgeAdapter {
     }
     throw new Error('composer_unavailable');
   }
+  /**
+   * With every operator away, Goftino shows only a contact form (name, phone,
+   * a description field) that the site's team reads later. Owner, 2026-12-18:
+   * "send in any case": the contact details are typed here, before anything
+   * can leave, and the campaign's message goes in the form's message field in
+   * send(). A form without such a field cannot carry a message:
+   * `widget_offline`. A required field we cannot fill: `identity_required`.
+   */
+  private async offlineForm(identity: BridgeIdentity) {
+    const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
+    const all = root.locator('input.goftino_field, textarea.goftino_field');
+    const fields: { field: Locator; hint: string }[] = [];
+    const count = await all.count();
+    for (let i = 0; i < count; i++) {
+      const field = all.nth(i);
+      if (!await field.isVisible().catch(() => false)) continue;
+      fields.push({ field, hint: [await field.getAttribute('placeholder'), await field.getAttribute('name'), await field.getAttribute('aria-label')]
+        .filter(Boolean).join(' ').toLowerCase() });
+    }
+    // Nothing is typed unless the form can carry the message.
+    const message = fields.find(item => goftinoMessageField(item.hint));
+    if (!message) throw new Error('widget_offline');
+    const values: { field: Locator; value: string }[] = [];
+    for (const { field, hint } of fields) {
+      if (field === message.field) continue;
+      const value = goftinoFieldValue(hint, identity);
+      if (value === null || value === GOFTINO_FORM_GREETING) {
+        if (await field.getAttribute('required') !== null || await field.getAttribute('aria-required') === 'true') throw new Error('identity_required');
+        continue;
+      }
+      if (!value) throw new Error('identity_required');
+      values.push({ field, value });
+    }
+    for (const { field, value } of values) await typeLikeVisitor(field, value);
+    this.offline = message.field;
+  }
+  private async sendOffline(field: Locator, body: string) {
+    const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
+    const limit = Number(await field.getAttribute('maxlength'));
+    if (limit > 0 && body.length > limit) throw new Error('message_too_long');
+    // A long message is set at once, then a key press lets Goftino see it.
+    await field.click({ timeout: 5000 });
+    await field.fill(body, { timeout: 5000 });
+    await field.press('End', { timeout: 5000 });
+    await field.press('Space', { timeout: 5000 });
+    await field.press('Backspace', { timeout: 5000 });
+    const button = root.locator('#send_form_offline');
+    await button.click({ timeout: 5000 });
+    // Sent: Goftino takes the form away. Still there: not confirmed.
+    for (let i = 0; i < 20; i++) {
+      if (!await button.isVisible().catch(() => false)) return true;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    return false;
+  }
   async send(body: string) {
+    if (this.offline) return this.sendOffline(this.offline, body);
     const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
     const composer = root.locator(this.selectors.composer!);
     if (await root.count() !== 1 || await composer.count() !== 1 || !await composer.isEditable()) throw new Error('composer_unavailable');
@@ -505,6 +568,12 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
     // never fires on a page with a hanging resource (seen on 3030pc.ir). Do
     // what the loader would do then: add its widget script, once.
     if (i === 12 && (provider === 'auto' || provider === 'goftino')) await page.evaluate(goftinoLoaderFallback).catch(() => false);
+    // Goftino answers a widget of an inactive account with an error comment
+    // and no widget (seen on 2ham2.com: goftino_comment="Error-0").
+    if (provider === 'auto' || provider === 'goftino') {
+      const comment = await page.evaluate(() => (globalThis as unknown as { goftino_comment?: unknown }).goftino_comment).catch(() => undefined);
+      if (typeof comment === 'string' && /^error/i.test(comment) && !await page.locator('#goftino_w').count()) throw new Error('widget_disabled');
+    }
     if ((provider === 'auto' || provider === 'goftino') && await page.evaluate(() => {
       const sdk = (globalThis as unknown as { Goftino?: { open?: unknown } }).Goftino;
       return typeof sdk?.open === 'function';

@@ -174,7 +174,7 @@ export class BridgeStore {
     // worker's lease or revive a deleted/disabled session.
     await this.db.query(`WITH released AS (UPDATE widget_bridge_contacts SET lease_owner=NULL,lease_until=NULL,
       enabled=CASE WHEN generation=$4 AND $7 THEN false ELSE enabled END,
-      next_poll_at=now()+CASE WHEN $6 IN ('unsupported_widget','identity_required','ambiguous_widget','widget_offline') THEN interval '5 minutes' ELSE interval '30 seconds' END,
+      next_poll_at=now()+CASE WHEN $6 IN ('unsupported_widget','identity_required','ambiguous_widget','widget_offline','widget_disabled') THEN interval '5 minutes' ELSE interval '30 seconds' END,
       status=CASE WHEN generation=$4 THEN $5 ELSE status END,
       checked_at=CASE WHEN check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at) THEN now() ELSE checked_at END,
       last_error=CASE WHEN generation=$4 THEN $6 ELSE last_error END

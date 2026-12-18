@@ -230,3 +230,10 @@ BEGIN;
 ALTER TABLE widget_bridge_contacts ADD COLUMN IF NOT EXISTS check_requested_at timestamptz;
 ALTER TABLE widget_bridge_contacts ADD COLUMN IF NOT EXISTS checked_at timestamptz;
 COMMIT;
+
+-- Automatic campaigns (2026-12-18): a campaign started or continued
+-- automatically goes on past an uncertain send and pauses only after a long
+-- run of failures (owner: "send in any case").
+BEGIN;
+ALTER TABLE widget_bridge_batches ADD COLUMN IF NOT EXISTS auto boolean NOT NULL DEFAULT false;
+COMMIT;

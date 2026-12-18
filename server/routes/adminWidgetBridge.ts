@@ -184,7 +184,7 @@ adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
 // Sends a whole list in one campaign, back to back, with the list's default
 // message: every site this inbox never messaged (`new`), or every site whose
 // last send failed (`failed`, their contacts enabled again). Automatic: no
-// approval between sites; an uncertain send or 5 failures in a row pause it.
+// approval between sites; only AUTO_BATCH_FAILURE_BRAKE (25) failures in a row pause it.
 adminWidgetBridgeRouter.post('/directory/:key/send', handle(async (req, res) => {
   const key = directoryKey.safeParse(req.params.key);
   const body = z.object({ mode: z.enum(['new', 'failed']), clientBatchId: uuid }).strict().safeParse(req.body);
@@ -515,6 +515,7 @@ adminWidgetBridgeRouter.post('/batches/:id/continue', handle(async (req, res) =>
   // auto: the rest of the list becomes one round, with no approval between sites.
   const { rows } = await bridgePool().query(`UPDATE widget_bridge_batches b SET status='running',
     round_size=CASE WHEN $6 THEN jsonb_array_length(b.sites) ELSE b.round_size END,
+    auto=b.auto OR $6,
     approved_through=CASE WHEN $6 THEN jsonb_array_length(b.sites) WHEN EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.batch_id=b.id
       AND m.batch_position<=b.approved_through AND m.delivery='queued') THEN b.approved_through
       ELSE LEAST(jsonb_array_length(b.sites),b.approved_through+b.round_size) END

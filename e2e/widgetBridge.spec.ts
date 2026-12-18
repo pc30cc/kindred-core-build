@@ -1,7 +1,7 @@
 import { SessionRelay } from '../worker/widget-bridge/sessionRelay';
 import { guardBridgePage } from '../worker/widget-bridge/targetGuard';
 import { test, expect } from '@playwright/test';
-import { makeAdapter, DomAdapter, CrispAdapter, RaychatAdapter, GoftinoAdapter } from '../worker/widget-bridge/adapters';
+import { makeAdapter, DomAdapter, CrispAdapter, RaychatAdapter, GoftinoAdapter, goftinoLoaderFallback } from '../worker/widget-bridge/adapters';
 
 const identity = { name: 'Admin', email: 'admin@example.com', phone: '+905551234567' };
 const fixture = `<!doctype html><html><body><div id="host"></div><script>
@@ -190,6 +190,27 @@ test('Goftino pre-chat form is filled from the bridge identity before the messag
   expect(await adapter.send('Hello after the form')).toBe(true);
 });
 
+// Seen on 7revers.ir (2026-12-18): Goftino reads the form from its own key
+// events, so a number pasted in at once leaves the form where it was.
+const goftinoKeyForm = (form: string, accept = true) => goftinoFixture
+  .replace('<form id="box-send">', `${form}<form id="box-send" hidden>`)
+  .replace("window.Goftino={", `frame.contentDocument.addEventListener('keyup',e=>{if(e.target.classList?.contains('goftino_field'))e.target.dataset.typed=e.target.value;});
+frame.contentDocument.querySelector('#send_form_start')?.addEventListener('click',()=>{const d=frame.contentDocument;const fields=[...d.querySelectorAll('.goftino_field')];
+if(!${accept}||fields.some(f=>f.dataset.typed!==f.value))return;window.startFields=fields.map(f=>f.value);d.querySelector('#startformbox').hidden=true;d.querySelector('#box-send').hidden=false;});window.Goftino={`);
+
+test('Goftino pre-chat form is typed key by key, as Goftino needs, before the message is sent', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoKeyForm('<div id="startformbox"><input class="goftino_field" id="field0" placeholder="شماره موبایل"><a id="send_form_start">شروع</a></div>'));
+  const adapter = await makeAdapter(page, 'goftino', {}); await adapter.prepare(identity);
+  expect(await page.evaluate(() => (globalThis as unknown as { startFields: string[] }).startFields)).toEqual([identity.phone]);
+  expect(await adapter.send('Hello after the form')).toBe(true);
+});
+
+test('Goftino pre-chat form that does not open the message box fails before anything is sent', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoKeyForm('<div id="startformbox"><input class="goftino_field" id="field0" placeholder="شماره موبایل"><a id="send_form_start">شروع</a></div>', false));
+  const adapter = await makeAdapter(page, 'goftino', {});
+  await expect(adapter.prepare(identity)).rejects.toThrow('composer_unavailable');
+});
+
 test('Goftino pre-chat form with a required field we cannot fill is refused, not guessed', async ({ page }) => {
   await openGoftinoFixture(page, true, goftinoForm('<div id="startformbox"><input class="goftino_field" id="field1" placeholder="کد ملی" required><a id="send_form_start">شروع</a></div>'));
   const adapter = await makeAdapter(page, 'goftino', {});
@@ -202,6 +223,19 @@ test('Goftino offline call-back form is reported as widget_offline and nothing i
   const adapter = await makeAdapter(page, 'goftino', {});
   await expect(adapter.prepare(identity)).rejects.toThrow('widget_offline');
   await expect(page.frameLocator('#goftino_w').locator('#field0')).toHaveValue('');
+});
+
+// Seen on 20payment.com (2026-12-18): nobody online, a contact form with a
+// description field. Owner: send in any case, so the message goes there.
+test('Goftino offline contact form carries the message in its description field', async ({ page }) => {
+  const form = '<div id="offlinebox"><input class="goftino_field" id="field0" placeholder="نام خانوادگی"><input class="goftino_field" id="field1" placeholder="شماره تماس"><textarea class="goftino_field" id="field2" placeholder="توضیح در مورد درخواست"></textarea><a id="send_form_offline">ارسال</a></div>';
+  const fixture = goftinoFixture.replace('<form id="box-send">', `${form}<form id="box-send" hidden>`)
+    .replace("window.Goftino={", "frame.contentDocument.querySelector('#send_form_offline').addEventListener('click',()=>{const d=frame.contentDocument;window.offlineFields=[...d.querySelectorAll('.goftino_field')].map(f=>f.value);d.querySelector('#offlinebox').hidden=true;});window.Goftino={");
+  await openGoftinoFixture(page, true, fixture);
+  const adapter = await makeAdapter(page, 'goftino', {}); await adapter.prepare(identity);
+  expect(await page.evaluate(() => 'offlineFields' in globalThis)).toBe(false);
+  expect(await adapter.send('Hello while you are away')).toBe(true);
+  expect(await page.evaluate(() => (globalThis as unknown as { offlineFields: string[] }).offlineFields)).toEqual([identity.name, identity.phone, 'Hello while you are away']);
 });
 
 test('Goftino optimistic bubble and incoming event do not confirm rejected visitor send', async ({ page }) => {
@@ -322,4 +356,24 @@ test('Goftino reads replies from the widget history on a later visit, older mess
   expect(replies[0].key).toMatch(/^goftino:h:2026-12-18T07:00:00Z:[0-9a-f]{16}$/);
   // The same history read again gives the same key, so nothing is stored twice.
   expect((await adapter.receive())[0].key).toBe(replies[0].key);
+});
+
+// Seen on 3030pc.ir (2026-12-18): a resource that never finishes keeps the
+// page's load event from firing, so Goftino's loader never adds its widget.
+test('Goftino loader that never ran gets its widget script added, once', async ({ page }) => {
+  await page.setContent(`<!doctype html><head></head><body><script>!function(){var a=window,d=document,u="https://www.goftino.com/",i="Qwhcg2";function g(){}a.addEventListener("load",g,!1);var s=u+"widget/"+i;}();</script></body>`);
+  expect(await page.evaluate(goftinoLoaderFallback)).toBe(true);
+  expect(await page.evaluate(() => Array.from(document.scripts).map(script => script.src).filter(Boolean))).toEqual(['https://www.goftino.com/widget/Qwhcg2']);
+  expect(await page.evaluate(goftinoLoaderFallback)).toBe(false);
+  await page.setContent('<!doctype html><head></head><body><script>var x=1;</script></body>');
+  expect(await page.evaluate(goftinoLoaderFallback)).toBe(false);
+});
+
+// Seen on 2ham2.com (2026-12-18): Goftino answers an inactive account's
+// widget with goftino_comment="Error-0" and never adds the widget.
+test('Goftino widget of an inactive account is reported at once as widget_disabled', async ({ page }) => {
+  await page.setContent('<!doctype html><body><script>var goftino_comment="Error-0";</script></body>');
+  const started = Date.now();
+  await expect(makeAdapter(page, 'goftino', {})).rejects.toThrow('widget_disabled');
+  expect(Date.now() - started).toBeLessThan(5000);
 });

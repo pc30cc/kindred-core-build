@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { goftinoFieldValue } from '../../../worker/widget-bridge/adapters';
+import { GOFTINO_FORM_GREETING, goftinoFieldValue } from '../../../worker/widget-bridge/adapters';
 
 const identity = { name: 'WebYar', email: 'hello@example.com', phone: '+989120000000' };
 
@@ -14,6 +14,9 @@ describe('Goftino pre-chat fields', () => {
     ['mobile tel', identity.phone],
     ['نام و نام خانوادگی:', identity.name],
     ['ایمیل email', identity.email],
+    // A start form that asks for the first message (3030pc.ir, 2026-12-18).
+    ['پیام خود را اینجا بنویسید ...', GOFTINO_FORM_GREETING],
+    ['سوال شما', GOFTINO_FORM_GREETING],
   ])('fills «%s»', (hint, value) => expect(goftinoFieldValue(hint.toLowerCase(), identity)).toBe(value));
 
   it.each(['شماره سفارش:', 'مقطع، رشته و گرایش', 'شرح درخواست', 'توضیحات:  (اختیاری)', 'انلاین نیستیم', 'کد ملی'])(

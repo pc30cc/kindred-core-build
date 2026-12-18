@@ -16,7 +16,7 @@ import { LiveView, type BridgeLiveStep } from './live.js';
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
-  'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline','widget_disabled']);
+  'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline','widget_disabled','verification_required']);
 const safeError = (err: unknown, contactId?: string) => {
   if (err instanceof Error && SAFE_ERRORS.has(err.message)) return err.message;
   // The stored code stays generic; the log keeps the first line of the real
@@ -110,7 +110,14 @@ export async function startWidgetBridgeWorker() {
         const guard = await guardBridgePage(page);
         live = new LiveView(store, contact, page);
         live.start();
-        try { await page.goto(contact.url, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
+        // Many Iranian pages stall on a script from a host that does not answer
+        // abroad, so their DOMContentLoaded comes late or never (abbasrafiee.com,
+        // 2026-12-18) while the chat widget is already there. Go on once the
+        // page has started; the adapter waits for the widget itself.
+        try {
+          await page.goto(contact.url, { waitUntil: 'commit', timeout: 30000 });
+          await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
+        }
         catch (err) { guard(); throw err; }
         guard();
         live.mark('connecting');

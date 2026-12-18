@@ -258,7 +258,7 @@ export function goftinoFieldValue(hint: string, identity: BridgeIdentity): strin
 export const GOFTINO_FORM_GREETING = 'سلام';
 /** A field of Goftino's offline contact form that takes the visitor's message. */
 export function goftinoMessageField(hint: string) {
-  return /توضیح|شرح|پیام|سوال|سؤال|متن|درخواست|message|question|description/.test(hint);
+  return /توضیح|شرح|پیام|سوال|سؤال|سووال|مشکل|متن|درخواست|message|question|description/.test(hint);
 }
 
 /** Types a value key by key, as a visitor does, so the widget's own key handlers run. */
@@ -387,8 +387,15 @@ export class GoftinoAdapter implements BridgeAdapter {
       if (await composer.isVisible().catch(() => false)) return;
       if (await root.locator('#send_form_start').isVisible().catch(() => false)) break;
       if (await root.locator('#send_form_offline').isVisible().catch(() => false)) { await this.offlineForm(identity); return; }
+      // A mobile number checked with an SMS code (seen on abzi24.com:
+      // #form_auth, #send_form_auth): the code cannot be received here.
+      if (await root.locator('#send_form_auth').isVisible().catch(() => false)) throw new Error('verification_required');
       await new Promise(resolve => setTimeout(resolve, 500));
     }
+    // The site closed its chat and left only a notice, no message box and no
+    // form (seen on account4all.ir: «... با پشتیبانی تلگرام در ارتباط باشید»).
+    if (!await composer.isVisible().catch(() => false) && !await root.locator('#send_form_start').isVisible().catch(() => false)
+      && await root.locator('#offline_text').isVisible().catch(() => false)) throw new Error('widget_offline');
     const form = root.locator('#startformbox');
     if (!await root.locator('#send_form_start').isVisible().catch(() => false)) return;
     const fields = form.locator('input.goftino_field, textarea.goftino_field, select.goftino_field');

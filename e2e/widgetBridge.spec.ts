@@ -216,6 +216,21 @@ test('Goftino start form with a department list gets its first department picked
   expect(await adapter.send('Hello department')).toBe(true);
 });
 
+// Seen on abzi24.com (2026-12-18): a mobile number checked with an SMS code.
+test('Goftino phone verification is reported as verification_required and nothing is typed', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoForm('<div id="form_auth"><input class="goftino_field" id="field1" placeholder="مثال: 09939998901"><a id="send_form_auth">ارسال</a></div>'));
+  const adapter = await makeAdapter(page, 'goftino', {});
+  await expect(adapter.prepare(identity)).rejects.toThrow('verification_required');
+  await expect(page.frameLocator('#goftino_w').locator('#field1')).toHaveValue('');
+});
+
+// Seen on account4all.ir (2026-12-18): chat closed, only a notice is left.
+test('Goftino with only a closing notice and no message box is widget_offline', async ({ page }) => {
+  await openGoftinoFixture(page, true, goftinoForm('<div id="offline_text">با پشتیبانی تلگرام در ارتباط باشید</div>'));
+  const adapter = await makeAdapter(page, 'goftino', {});
+  await expect(adapter.prepare(identity)).rejects.toThrow('widget_offline');
+});
+
 test('Goftino pre-chat form that does not open the message box fails before anything is sent', async ({ page }) => {
   await openGoftinoFixture(page, true, goftinoKeyForm('<div id="startformbox"><input class="goftino_field" id="field0" placeholder="شماره موبایل"><a id="send_form_start">شروع</a></div>', false));
   const adapter = await makeAdapter(page, 'goftino', {});

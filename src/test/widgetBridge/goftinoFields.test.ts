@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GOFTINO_FORM_GREETING, goftinoFieldValue } from '../../../worker/widget-bridge/adapters';
+import { GOFTINO_FORM_GREETING, goftinoFieldValue, goftinoMessageField } from '../../../worker/widget-bridge/adapters';
 
 const identity = { name: 'WebYar', email: 'hello@example.com', phone: '+989120000000' };
 
@@ -25,4 +25,8 @@ describe('Goftino pre-chat fields', () => {
   it('asks for the identity when the value is missing', () => {
     expect(goftinoFieldValue('تلفن همراه', { ...identity, phone: '' })).toBe('');
   });
+
+  // Offline contact forms: the field that carries the campaign's message.
+  it.each(['توضیح در مورد درخواست', 'سوالت رو بپرس ...', 'مشکل یا سووال خود را مطرح کنید'])('takes the message in «%s»', hint => expect(goftinoMessageField(hint)).toBe(true));
+  it.each(['نام و نام خانوادگی', 'شماره تماس', 'اسمتو به ما نمیگی؟'])('takes no message in «%s»', hint => expect(goftinoMessageField(hint)).toBe(false));
 });

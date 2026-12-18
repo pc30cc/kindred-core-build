@@ -571,3 +571,35 @@ straight on to the next site.
 Rollout: apply the `check_requested_at`/`checked_at` block of
 `deploy/widget-bridge/schema.sql` to the bridge database before the merge,
 then deploy workers 42 and 43 by hand.
+
+## A whole list in one campaign (2026-12-18)
+
+The owner asked to send to a whole imported list at once, back to back, not
+20 sites at a time, and to keep every site where the send failed in a list of
+its own, to send to again later.
+
+- Lists → Imported lists has two buttons per list with an adapter, both with
+  the list's saved default message (unsaved or empty: disabled):
+  "Send to every site not messaged (N)" and "Send again to failed sites (N)".
+  Each is `POST /api/admin/widget-bridge/directory/:key/send`
+  `{ mode: 'new' | 'failed', clientBatchId }`, which starts one automatic
+  campaign (`auto`, no approval between sites) and answers
+  `202 { batch: { id }, count }`; the panel then opens the Send tab.
+- `new` takes every site of the list this inbox never messaged, skipping
+  disabled or deleting contacts and the widget providers' own sites, as
+  "prepare" does. `failed` takes every site whose last send failed and
+  enables its contact again (`reenable`: `enabled`, `status` idle,
+  `last_error` cleared), since a failure may have disabled it.
+- The same `clientBatchId` retried answers the campaign it started (a lost
+  answer never starts a second one). Refusals: 409
+  `directory_provider_unsupported`, `directory_message_required`,
+  `directory_nothing_to_send`, `batch_conflict`, or another campaign active.
+- A campaign holds up to `MAX_BATCH_SITES` (20,000) sites; the manual list
+  stays at 500. The batch insert lives in `server/services/widgetBridge/batches.ts`
+  (`createBridgeBatch`), used by both routes.
+- The lists show a "Failed" count and filter (`status=failed`): the sites
+  whose last send failed. `GET /batches/:id` pages the campaign's sites 200
+  at a time (`offset` = the last position shown; `hasMore`).
+- Speed: one site at a time (10-20 s a site), so the whole Goftino list
+  (about 11,000 sites) takes two to three days. An uncertain send, or 5
+  failed sites in a row, still pauses the campaign for review.

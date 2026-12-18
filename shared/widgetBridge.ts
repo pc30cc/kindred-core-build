@@ -52,12 +52,14 @@ export interface BridgeBatchItem { url: string; position: number; contact_id: st
 /** An imported directory list (e.g. Enamad sites with Goftino), app-wide. */
 export interface BridgeDirectoryList {
   key: string; label: string; total: number; messaged: number;
+  /** Sites whose last send failed: the list a resend goes to. */
+  failed?: number;
   /** The adapter a batch from this list sends through; null: no automatic adapter yet. */
   provider: BridgeAllowedProvider | null;
   /** The list's default message, filled into the batch draft when it is prepared. */
   body: string | null;
 }
-export const bridgeDirectoryFilters = ['all', 'new', 'messaged'] as const;
+export const bridgeDirectoryFilters = ['all', 'new', 'messaged', 'failed'] as const;
 export type BridgeDirectoryFilter = typeof bridgeDirectoryFilters[number];
 /** A directory site with its send state in the selected workspace (read, never stored). */
 export interface BridgeDirectorySite {

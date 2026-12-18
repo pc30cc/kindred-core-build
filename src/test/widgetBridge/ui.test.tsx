@@ -16,10 +16,10 @@ const state = vi.hoisted(() => ({
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'admin-1' } }) }));
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'workspace-1', slug: 'admin', owner_id: 'admin-1' }) }));
 vi.mock('@/i18n', () => ({ useTranslation: () => ({
-  locale: 'en', dir: 'ltr', t: (key: string) => {
+  locale: 'en', dir: 'ltr', t: (key: string, vars?: Record<string, unknown>) => {
     let value: unknown = widgetBridgeEn;
     for (const part of key.split('.').slice(1)) value = (value as Record<string, unknown>)?.[part];
-    return typeof value === 'string' ? value : key;
+    return typeof value === 'string' ? Object.entries(vars ?? {}).reduce((text, [k, v]) => text.split(`{{${k}}}`).join(String(v)), value) : key;
   },
 }) }));
 vi.mock('@/features/widget-bridge/api', () => ({ bridgeRequest: (...args: unknown[]) => state.request(...args) }));
@@ -41,7 +41,7 @@ beforeEach(() => {
     if (path.endsWith('/check')) return { check: { check_requested_at: '2026-12-18T07:00:00Z', checked_at: null, checking: true } };
     if (path === '/live') return { frame: { live: true, contactId: 'site-1', url: 'https://a-shop.ir/', step: 'sending', capturedAt: '2026-12-17T10:00:00Z', image: 'data:image/jpeg;base64,AAAA' } };
     if (path === '/directory') return { lists: [
-      { key: 'goftino', label: 'Goftino', total: 2, messaged: 1, provider: 'goftino', body: 'Default hello' },
+      { key: 'goftino', label: 'Goftino', total: 2, messaged: 1, failed: 1, provider: 'goftino', body: 'Default hello' },
       { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null, body: null },
     ] };
     if (path.startsWith('/directory/goftino?')) return { sites: [
@@ -52,7 +52,8 @@ beforeEach(() => {
     if (path === '/directory/goftino/next?limit=20') return { draft: { urls: ['https://a-shop.ir/'], provider: 'goftino', body: 'Default hello' } };
     if (path.startsWith('/site-lists/') && method === 'PUT') { const key=path.split('/').pop()!; state.lists={...state.lists,[key]:body as {urls:string[];includeShared:boolean}}; return {list:state.lists[key]}; }
     if (path === '/batches') return method === 'POST' ? { batch: { id: 'batch-1' } } : { batches: [] };
-    if (path === '/batches/batch-1') return { items: [] };
+    if (path.startsWith('/batches/batch-1')) return { items: [] };
+    if (path === '/directory/goftino/send') return { batch: { id: 'batch-1' }, count: 1 };
     if (path === '/contacts?aiReplied=true') return { contacts: [{ ...contact, ai_replied_at:'2026-10-14T10:00:00Z', ai_reply_source:'widget_label', ai_reply_label:'AI assistant' }], hasMore:false };
     if (path === '/contacts') return { contacts: [contact] };
     if (path.startsWith('/inbox?')) {
@@ -206,12 +207,22 @@ it('shows each imported list with its sites’ send state and prepares only a dr
   expect(screen.queryByRole('button', { name: 'Prepare next sites not messaged' })).toBeNull();
 });
 
+it('sends a whole list, or its failed sites again, in one click and opens the send tab', async () => {
+  mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+  const all = await screen.findByRole('button', { name: 'Send to every site not messaged (1)' });
+  expect((screen.getByRole('button', { name: 'Send again to failed sites (1)' }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(all);
+  await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/directory/goftino/send', 'POST', { mode: 'new', clientBatchId: expect.any(String) }));
+  expect(await screen.findByText('Sending the message', { exact: false })).toBeTruthy();
+});
+
 it('saves a list’s default message and blocks preparing until it is saved', async () => {
   mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
   const box = await screen.findByLabelText('Default message for this list') as HTMLTextAreaElement;
   await waitFor(() => expect(box.value).toBe('Default hello'));
   fireEvent.change(box, { target: { value: 'New hello' } });
   expect((screen.getByRole('button', { name: 'Prepare next sites not messaged' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Send to every site not messaged (1)' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Save default message' }));
   await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/directory/goftino/message', 'PUT', { body: 'New hello' }));
 });

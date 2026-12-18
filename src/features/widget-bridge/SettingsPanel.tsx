@@ -98,7 +98,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
       </TabsList>
       {/* Every tab stays mounted (forceMount), so drafts survive switching tabs. */}
       <TabsContent value="lists" forceMount className="mt-4 space-y-6 data-[state=inactive]:hidden">
-        <DirectoryPanel workspaceId={workspaceId} onPrepare={prepareDraft} />
+        <DirectoryPanel workspaceId={workspaceId} onPrepare={prepareDraft} onStarted={() => setTab('send')} />
         <SiteListsPanel workspaceId={workspaceId} onPrepare={prepareDraft} />
         <AiReplyPanel workspaceId={workspaceId} onPrepare={urls => prepareDraft({ urls })} />
       </TabsContent>

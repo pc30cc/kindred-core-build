@@ -1,7 +1,6 @@
 import { bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
-import { createHash, randomBytes } from 'node:crypto';
-import { bridgeLinkToken, trackBridgeLinks } from '../../shared/widgetBridgeLinks.js';
+import { createBridgeBatch, MAX_BATCH_SITES } from '../services/widgetBridge/batches.js';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
@@ -135,7 +134,7 @@ const directoryJoin = `LEFT JOIN widget_bridge_contacts c ON c.app_id=d.app_id A
 
 adminWidgetBridgeRouter.get('/directory', handle(async (_req, res) => {
   const { rows } = await bridgePool().query<{ key: string; label: string; total: number; messaged: number; body: string | null }>(`SELECT d.list_key AS key,max(d.list_label) AS label,
-    count(*)::int AS total,count(o.delivery)::int AS messaged,
+    count(*)::int AS total,count(o.delivery)::int AS messaged,count(*) FILTER (WHERE o.delivery='failed')::int AS failed,
     (SELECT body FROM widget_bridge_directory_messages b WHERE b.app_id=$1 AND b.list_key=d.list_key) AS body
     FROM widget_bridge_directory_sites d ${directoryJoin}
     WHERE d.app_id=$1 GROUP BY d.list_key ORDER BY count(*) DESC,d.list_key`, params(res));
@@ -160,7 +159,7 @@ adminWidgetBridgeRouter.get('/directory/:key', handle(async (req, res) => {
     count(*) OVER()::int AS matching
     FROM widget_bridge_directory_sites d ${directoryJoin}
     WHERE d.app_id=$1 AND d.list_key=$4 AND ($5='' OR strpos(d.domain,$5)>0)
-      AND ($6='all' OR ($6='new')=(o.delivery IS NULL))
+      AND CASE $6 WHEN 'all' THEN true WHEN 'new' THEN o.delivery IS NULL WHEN 'failed' THEN o.delivery='failed' ELSE o.delivery IS NOT NULL END
     ORDER BY d.domain LIMIT 100 OFFSET $7`, [...params(res), key.data, q, status, offset]);
   res.json({ sites: rows.map(({ matching: _matching, ...site }) => site), total: rows[0]?.matching ?? 0, hasMore: rows.length === 100 });
 }));
@@ -180,6 +179,35 @@ adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
   const message = await bridgePool().query<{ body: string }>('SELECT body FROM widget_bridge_directory_messages WHERE app_id=$1 AND list_key=$2', [params(res)[0], key.data]);
   res.json({ draft: { urls: rows.map(row => row.url).filter(url => !isBridgeProviderSite(url)).slice(0, limit.data), provider,
     ...(message.rows[0] ? { body: message.rows[0].body } : {}) } });
+}));
+
+// Sends a whole list in one campaign, back to back, with the list's default
+// message: every site this inbox never messaged (`new`), or every site whose
+// last send failed (`failed`, their contacts enabled again). Automatic: no
+// approval between sites; an uncertain send or 5 failures in a row pause it.
+adminWidgetBridgeRouter.post('/directory/:key/send', handle(async (req, res) => {
+  const key = directoryKey.safeParse(req.params.key);
+  const body = z.object({ mode: z.enum(['new', 'failed']), clientBatchId: uuid }).strict().safeParse(req.body);
+  if (!key.success || !body.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
+  const provider = directoryProvider(key.data);
+  if (!provider) { res.status(409).json({ error: 'directory_provider_unsupported' }); return; }
+  const [appId, ownerId, workspaceId] = params(res);
+  // The same click retried (a lost answer) answers the campaign it started.
+  const done = await bridgePool().query<{ count: number }>(`SELECT jsonb_array_length(sites) AS count FROM widget_bridge_batches
+    WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND id=$4`, [appId, ownerId, workspaceId, body.data.clientBatchId]);
+  if (done.rows[0]) { res.status(202).json({ batch: { id: body.data.clientBatchId }, count: done.rows[0].count }); return; }
+  const message = await bridgePool().query<{ body: string }>('SELECT body FROM widget_bridge_directory_messages WHERE app_id=$1 AND list_key=$2', [appId, key.data]);
+  if (!message.rows[0]?.body) { res.status(409).json({ error: 'directory_message_required' }); return; }
+  const { rows } = await bridgePool().query<{ url: string }>(`SELECT d.url FROM widget_bridge_directory_sites d ${directoryJoin}
+    WHERE d.app_id=$1 AND d.list_key=$4 AND CASE WHEN $5='new' THEN o.delivery IS NULL AND (c.id IS NULL OR (c.enabled AND NOT c.deleting))
+      ELSE o.delivery='failed' AND NOT c.deleting END
+    ORDER BY d.domain LIMIT $6`, [appId, ownerId, workspaceId, key.data, body.data.mode, MAX_BATCH_SITES]);
+  const urls = rows.map(row => row.url).filter(url => !isBridgeProviderSite(url));
+  if (!urls.length) { res.status(409).json({ error: 'directory_nothing_to_send' }); return; }
+  const result = await createBridgeBatch(bridgePool(), { appId, ownerId, workspaceId, id: body.data.clientBatchId, body: message.rows[0].body,
+    urls, provider: toStoredProvider(provider), auto: true, reenable: body.data.mode === 'failed', linkBase: linkBase(req) });
+  if ('reason' in result) { res.status(409).json({ error: result.reason }); return; }
+  res.status(202).json({ batch: { id: result.id }, count: urls.length });
 }));
 
 // A list's default message (app-wide, like the lists). Empty clears it. Saving
@@ -432,69 +460,33 @@ adminWidgetBridgeRouter.get('/batches', handle(async (_req, res) => {
 
 adminWidgetBridgeRouter.get('/batches/:id', handle(async (req, res) => {
   const id = uuid.safeParse(req.params.id);
-  if (!id.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
+  // A campaign may hold a whole list: items come 200 at a time.
+  const offset = z.coerce.number().int().min(0).max(MAX_BATCH_SITES).default(0).safeParse(req.query.offset);
+  if (!id.success || !offset.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   const { rows } = await bridgePool().query<BridgeBatchItem>(`SELECT site.url,site.position::int,m.contact_id,
     COALESCE(m.delivery,'skipped') AS delivery,m.error,
     (SELECT COALESCE(sum(k.clicks),0)::int FROM widget_bridge_links k WHERE k.batch_id=b.id AND k.batch_position=site.position) AS clicks
     FROM widget_bridge_batches b CROSS JOIN LATERAL jsonb_array_elements_text(b.sites) WITH ORDINALITY site(url,position)
     LEFT JOIN widget_bridge_messages m ON m.batch_id=b.id AND m.batch_position=site.position
-    WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.id=$4 ORDER BY site.position`, [...params(res),id.data]);
-  res.json({ items: rows.map(row => isBridgeProviderSite(row.url) && row.delivery === 'skipped' ? { ...row, error: 'provider_site_blocked' } : row) });
+    WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.id=$4 AND site.position>$5 ORDER BY site.position LIMIT 201`,
+    [...params(res),id.data,offset.data]);
+  res.json({ items: rows.slice(0, 200).map(row => isBridgeProviderSite(row.url) && row.delivery === 'skipped' ? { ...row, error: 'provider_site_blocked' } : row),
+    hasMore: rows.length > 200 });
 }));
 
 adminWidgetBridgeRouter.post('/batches', handle(async (req, res) => {
   const parsed = bridgeBatchSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   const { body, clientBatchId, provider } = parsed.data;
-  const auto = parsed.data.auto === true;
   const urls = [...new Set(parsed.data.urls.map(value => { const u = new URL(value); u.hash=''; return u.toString(); }))];
-  const hash = createHash('sha256').update(JSON.stringify({ body, urls, ...(provider ? { provider } : {}), ...(auto ? { auto } : {}) })).digest('hex');
-  const existing = await bridgePool().query(`SELECT id,request_hash FROM widget_bridge_batches WHERE ${scoped} AND id=$4`, [...params(res),clientBatchId]);
-  if (existing.rows.length) {
-    if (existing.rows[0].request_hash !== hash) { res.status(409).json({ error: 'batch_conflict' }); return; }
-    res.status(202).json({ batch: { id: clientBatchId } }); return;
-  }
-  // Each site gets its own tracking links (shared/widgetBridgeLinks.ts), under
-  // the panel's own origin: the browser's Origin, already checked against the
-  // dashboard's origins for this cookie mutation, and checked again here.
-  // Without one (a script, a test) the links are sent as they are.
-  const base = linkBase(req);
-  const tracked = urls.map(() => base ? trackBridgeLinks(body, base, () => bridgeLinkToken(randomBytes)) : { body, links: [] });
-  const bodies = tracked.map(item => item.body);
-  const links = tracked.flatMap((item, index) => item.links.map(link => ({ p: index + 1, ...link })));
-  // One atomic statement: an active-scope unique index prevents two campaigns
-  // from being accepted concurrently. Retries cannot duplicate destinations.
-  const { rows } = await bridgePool().query(`WITH batch AS (
-    INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,round_size,interval_seconds,approved_through)
-    SELECT $4,$1,$2,$3,$5,$6::jsonb,$7,
-      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,interval_seconds,
-      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END FROM widget_bridge_settings
-    WHERE ${scoped} AND enabled AND NOT deleting AND jsonb_array_length(allowed_providers)>0
-      AND ($9::text IS NULL OR allowed_providers ? $9::text)
-    ON CONFLICT DO NOTHING RETURNING *
-  ), sites AS (
-    SELECT site.url,site.position FROM batch CROSS JOIN LATERAL jsonb_array_elements_text(batch.sites) WITH ORDINALITY site(url,position)
-  ), contacts AS (
-    INSERT INTO widget_bridge_contacts(app_id,owner_id,workspace_id,name,url,provider,enabled)
-    SELECT $1,$2,$3,substring(url from '^https://([^/:]+)'),url,COALESCE($9::text,'auto'),true FROM sites
-    WHERE NOT (url = ANY($8::text[]))
-    ON CONFLICT(app_id,owner_id,workspace_id,url) DO UPDATE SET url=EXCLUDED.url,next_poll_at=now()
-      WHERE widget_bridge_contacts.enabled AND NOT widget_bridge_contacts.deleting
-    RETURNING id,url
-  ), messages AS (
-    INSERT INTO widget_bridge_messages(contact_id,direction,body,delivery,dedupe_key,batch_id,batch_position,created_at,required_provider)
-    SELECT c.id,'outbound',COALESCE($10::jsonb->>((s.position-1)::int),$5),'queued',$4::text||':'||s.position,b.id,s.position,
-      statement_timestamp()+s.position*interval '1 microsecond',$9::text
-    FROM contacts c JOIN sites s USING(url) CROSS JOIN batch b RETURNING batch_position
-  ), links AS (
-    INSERT INTO widget_bridge_links(token,app_id,owner_id,workspace_id,batch_id,batch_position,target)
-    SELECT l->>'token',$1,$2,$3,b.id,(l->>'p')::int,l->>'target'
-    FROM batch b CROSS JOIN jsonb_array_elements($11::jsonb) l
-    WHERE (l->>'p')::int IN (SELECT batch_position FROM messages)
-  ) SELECT id FROM batch`, [...params(res),clientBatchId,body,JSON.stringify(urls),hash,urls.filter(isBridgeProviderSite),provider || null,
-    JSON.stringify(bodies),JSON.stringify(links),auto]);
-  if (!rows.length) { res.status(409).json({ error: 'batch_conflict' }); return; }
-  res.status(202).json({ batch: rows[0] });
+  const [appId, ownerId, workspaceId] = params(res);
+  // Links are tracked under the panel's own origin: the browser's Origin,
+  // already checked against the dashboard's origins for this cookie mutation,
+  // and checked again here. Without one (a script, a test) they stay as written.
+  const result = await createBridgeBatch(bridgePool(), { appId, ownerId, workspaceId, id: clientBatchId, body, urls,
+    provider: provider || null, auto: parsed.data.auto === true, linkBase: linkBase(req) });
+  if ('reason' in result) { res.status(409).json({ error: result.reason }); return; }
+  res.status(202).json({ batch: { id: result.id } });
 }));
 
 adminWidgetBridgeRouter.delete('/batches/:id', handle(async (req, res) => {

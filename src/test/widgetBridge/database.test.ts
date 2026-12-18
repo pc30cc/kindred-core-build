@@ -564,9 +564,9 @@ describe('imported directory lists', () => {
     await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
     const lists = (await request(app).get(api('/directory')).expect(200)).body.lists;
     expect(lists).toEqual([
-      { key: 'goftino', label: 'Goftino', total: 3, messaged: 0, provider: 'goftino', body: null },
-      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, provider: null, body: null },
-      { key: 'raychat', label: 'Raychat', total: 1, messaged: 0, provider: 'raychat', body: null },
+      { key: 'goftino', label: 'Goftino', total: 3, messaged: 0, failed: 0, provider: 'goftino', body: null },
+      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, failed: 0, provider: null, body: null },
+      { key: 'raychat', label: 'Raychat', total: 1, messaged: 0, failed: 0, provider: 'raychat', body: null },
     ]);
     await request(app).post(api('/batches')).send({ clientBatchId: randomUUID(), body: 'سلام', urls: ['https://b-shop.ir/'], provider: 'goftino' }).expect(202);
     const after = (await request(app).get(api('/directory')).expect(200)).body.lists;
@@ -591,6 +591,54 @@ describe('imported directory lists', () => {
     expect((await db.query('SELECT * FROM widget_bridge_messages')).rows).toHaveLength(0);
     await request(app).get(api('/directory/gapify/next?limit=5')).expect(409);
     await request(app).get(api('/directory/goftino/next?limit=501')).expect(400);
+  });
+  it('sends a whole list in one automatic campaign and keeps failed sites in their own list to send again', async () => {
+    await seed();
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    const send = (mode: string, clientBatchId = randomUUID()) => request(app).post(api('/directory/goftino/send')).send({ mode, clientBatchId });
+    expect((await send('new').expect(409)).body.error).toBe('directory_message_required');
+    await request(app).put(api('/directory/goftino/message')).send({ body: 'سلام از وب‌یار' }).expect(200);
+    await request(app).post(api('/directory/gapify/send')).send({ mode: 'new', clientBatchId: randomUUID() }).expect(409);
+    expect((await send('failed').expect(409)).body.error).toBe('directory_nothing_to_send');
+    await send('all').expect(400);
+    const id = randomUUID();
+    const started = (await send('new', id).expect(202)).body;
+    expect(started).toEqual({ batch: { id }, count: 2 });
+    // The same click retried answers the same campaign.
+    expect((await send('new', id).expect(202)).body.batch.id).toBe(id);
+    const batch = (await db.query<{ round_size: number; total: number; body: string }>(
+      'SELECT round_size,jsonb_array_length(sites) AS total,body FROM widget_bridge_batches')).rows;
+    expect(batch).toHaveLength(1);
+    expect(batch[0]).toMatchObject({ body: 'سلام از وب‌یار', total: 2 });
+    expect(batch[0].round_size).toBeGreaterThanOrEqual(2);
+    // Nothing new is left: the provider's own site is never sent to.
+    expect((await send('new').expect(409)).body.error).toBe('directory_nothing_to_send');
+    // a-shop failed and its contact was disabled; b-shop went through.
+    await db.query(`UPDATE widget_bridge_messages m SET delivery=CASE WHEN c.url='https://a-shop.ir/' THEN 'failed' ELSE 'sent' END
+      FROM widget_bridge_contacts c WHERE c.id=m.contact_id`);
+    await db.query(`UPDATE widget_bridge_contacts SET enabled=false,last_error='widget_offline' WHERE url='https://a-shop.ir/'`);
+    await db.query(`UPDATE widget_bridge_batches SET status='completed'`);
+    const lists = (await request(app).get(api('/directory')).expect(200)).body.lists;
+    expect(lists[0]).toMatchObject({ key: 'goftino', messaged: 2, failed: 1 });
+    expect((await request(app).get(api('/directory/goftino?status=failed')).expect(200)).body.sites.map((site: { domain: string }) => site.domain)).toEqual(['a-shop.ir']);
+    expect((await send('failed').expect(202)).body.count).toBe(1);
+    const contact = (await db.query<{ enabled: boolean; last_error: string | null }>(`SELECT enabled,last_error FROM widget_bridge_contacts WHERE url='https://a-shop.ir/'`)).rows[0];
+    expect(contact).toEqual({ enabled: true, last_error: null });
+    expect((await db.query(`SELECT 1 FROM widget_bridge_messages WHERE delivery='queued'`)).rows).toHaveLength(1);
+  });
+  it('pages a campaign’s sites 200 at a time', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    await db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url,widgets)
+      SELECT 'webyar','goftino','Goftino','s'||i||'.ir','https://s'||i||'.ir/','{Goftino}' FROM generate_series(1,450) i`);
+    await request(app).put(api('/directory/goftino/message')).send({ body: 'سلام' }).expect(200);
+    const id = (await request(app).post(api('/directory/goftino/send')).send({ mode: 'new', clientBatchId: randomUUID() }).expect(202)).body.batch.id;
+    const first = (await request(app).get(api(`/batches/${id}`)).expect(200)).body;
+    expect(first.items).toHaveLength(200);
+    expect(first.hasMore).toBe(true);
+    const last = (await request(app).get(api(`/batches/${id}?offset=400`)).expect(200)).body;
+    expect(last.items).toHaveLength(50);
+    expect(last.hasMore).toBe(false);
+    await request(app).get(api(`/batches/${id}?offset=-1`)).expect(400);
   });
   it('is closed to ordinary users', async () => {
     gate.admin = false;

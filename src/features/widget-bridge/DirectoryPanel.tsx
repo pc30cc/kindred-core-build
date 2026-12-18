@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -13,7 +13,7 @@ import { bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilt
  * with each site's send state in this workspace. Reading never sends: the
  * prepare button only fills the batch draft, which the Super Admin starts.
  */
-export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string; onPrepare: (draft: BridgeBatchDraft) => void }) {
+export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspaceId: string; onPrepare: (draft: BridgeBatchDraft) => void; onStarted?: () => void }) {
   const { t, locale } = useTranslation();
   const { user } = useAuth();
   const lists = useQuery({
@@ -49,6 +49,23 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
     mutationFn: () => bridgeRequest<{ draft: BridgeBatchDraft }>(workspaceId, `/directory/${list!.key}/next?limit=${count}`),
     onSuccess: result => onPrepare(result.draft),
   });
+  // A whole list in one automatic campaign: every site not messaged yet, or
+  // every site whose last send failed. One request id per click, so a retry
+  // after a lost answer never starts a second campaign.
+  const sendId = useRef<{ mode: string; id: string } | null>(null);
+  const send = useMutation({
+    mutationFn: (mode: 'new' | 'failed') => {
+      if (sendId.current?.mode !== mode) sendId.current = { mode, id: crypto.randomUUID() };
+      return bridgeRequest<{ batch: { id: string }; count: number }>(workspaceId, `/directory/${list!.key}/send`, 'POST', { mode, clientBatchId: sendId.current.id });
+    },
+    onSuccess: () => {
+      sendId.current = null;
+      void qc.invalidateQueries({ queryKey: ['widget-bridge-directory'] });
+      void qc.invalidateQueries({ queryKey: ['widget-bridge-batches'] });
+      void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] });
+      onStarted?.();
+    },
+  });
   const number = (value: number) => value.toLocaleString(locale);
   const rows = sites.data?.pages.flatMap(page => page.sites) || [];
   const stateOf = (site: BridgeDirectorySite): TranslationKey => site.replied ? 'widgetBridge.directory.replied'
@@ -73,7 +90,7 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
             {bridgeDirectoryFilters.map(value => <option key={value} value={value}>{t(`widgetBridge.directory.filters.${value}`)}</option>)}
           </select></div>
       </div>
-      <p className="text-sm">{t('widgetBridge.directory.total')}: {number(list.total)} · {t('widgetBridge.directory.messaged')}: {number(list.messaged)} · {t('widgetBridge.directory.filters.new')}: {number(list.total - list.messaged)}</p>
+      <p className="text-sm">{t('widgetBridge.directory.total')}: {number(list.total)} · {t('widgetBridge.directory.messaged')}: {number(list.messaged)} · {t('widgetBridge.directory.filters.new')}: {number(list.total - list.messaged)} · {t('widgetBridge.directory.failed')}: {number(list.failed ?? 0)}</p>
       <div className="space-y-2"><Label htmlFor="bridge-directory-search">{t('widgetBridge.directory.search')}</Label>
         <Input id="bridge-directory-search" dir="ltr" data-latin-digits value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></div>
       <div className="max-h-96 overflow-auto rounded-lg border">
@@ -96,6 +113,17 @@ export function DirectoryPanel({ workspaceId, onPrepare }: { workspaceId: string
         {saveBody.isSuccess && <p role="status" className="text-sm">{t('widgetBridge.directory.bodySaved')}</p>}
         {saveBody.error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.error')}</p>}
       </div>
+      {list.provider && <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+        <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.sendHelp')}</p>
+        <div className="flex flex-wrap gap-3">
+          <Button disabled={send.isPending || bodyDirty || !list.body || list.total === list.messaged} onClick={() => send.mutate('new')}>
+            {t('widgetBridge.directory.sendAll', { count: number(list.total - list.messaged) })}</Button>
+          <Button variant="outline" disabled={send.isPending || bodyDirty || !list.body || !list.failed} onClick={() => send.mutate('failed')}>
+            {t('widgetBridge.directory.resendFailed', { count: number(list.failed ?? 0) })}</Button>
+        </div>
+        {send.isSuccess && <p role="status" className="text-sm">{t('widgetBridge.directory.sendStarted', { count: number(send.data.count) })}</p>}
+        {send.error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.sendError')}</p>}
+      </div>}
       {list.provider ? <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-2"><Label htmlFor="bridge-directory-count">{t('widgetBridge.directory.count')}</Label>
           <Input id="bridge-directory-count" type="number" min={1} max={500} className="w-32" value={count}

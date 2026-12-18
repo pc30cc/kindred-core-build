@@ -19,6 +19,14 @@ export interface LeasedContact extends Omit<BridgeContact, 'provider'> {
   session_envelope: SecretEnvelope | null;
   identity: BridgeIdentity;
   allowed_providers: StoredBridgeAllowedProvider[];
+  check_requested_at?: Date | string | null;
+  checked_at?: Date | string | null;
+}
+
+/** Whether the inbox asked for this site's replies since the worker last visited it. */
+export function replyCheckPending(contact: Pick<LeasedContact, 'check_requested_at' | 'checked_at'>) {
+  if (!contact.check_requested_at) return false;
+  return !contact.checked_at || new Date(contact.checked_at).getTime() < new Date(contact.check_requested_at).getTime();
 }
 
 
@@ -31,20 +39,32 @@ const batchEligible = `(m.batch_id IS NULL OR (
 ))`;
 const readyBatch = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id
   AND m.batch_id IS NOT NULL AND m.delivery IN ('queued','preparing','dispatching') AND ${batchEligible})`;
-const noFutureBatch = `(NOT EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id
-  AND m.batch_id IS NOT NULL AND m.delivery IN ('queued','preparing','dispatching')) OR ${readyBatch})`;
 
 /** Failed sites in a row that pause a batch for review. */
 export const BATCH_FAILURE_BRAKE = 5;
+
+// The inbox asked for this site's replies and the worker has not been there since.
+const checkPending = `(c.check_requested_at IS NOT NULL AND (c.checked_at IS NULL OR c.checked_at<c.check_requested_at))`;
+// A message the admin wrote in the inbox, waiting to be sent.
+const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.batch_id IS NULL AND m.delivery='queued')`;
+/**
+ * A site is visited only for work: a campaign message that is due, a message
+ * written in the inbox, a reply check the inbox asked for, or a site just
+ * added by hand that has never connected. The worker no
+ * longer stays on sites to listen for replies.
+ */
+// A site added by hand is visited once to connect (fill in the details).
+const newSite = `(c.session_envelope IS NULL AND c.last_error IS NULL AND NOT EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id))`;
+const hasWork = `(${checkPending} OR (c.next_poll_at<=now() AND (${readyBatch} OR ${manualQueued} OR ${newSite})))`;
 
 export class BridgeStore {
   constructor(private readonly db: Queryable, readonly appId: string, readonly workerId: string) {}
   async claim(): Promise<LeasedContact | null> {
     const { rows } = await this.db.query<LeasedContact>(`WITH candidate AS (
       SELECT c.id FROM widget_bridge_contacts c JOIN widget_bridge_settings s USING(app_id,owner_id,workspace_id)
-      WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting AND c.next_poll_at<=now()
-        AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${noFutureBatch}
-      ORDER BY ${readyBatch} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
+      WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting
+        AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${hasWork}
+      ORDER BY ${checkPending} DESC,${readyBatch} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
     ) UPDATE widget_bridge_contacts c SET lease_owner=$2,lease_until=now()+interval '45 seconds',
       status='connecting',last_error=NULL FROM candidate,widget_bridge_settings s
       WHERE c.id=candidate.id AND s.app_id=c.app_id AND s.owner_id=c.owner_id AND s.workspace_id=c.workspace_id
@@ -54,8 +74,8 @@ export class BridgeStore {
   async hasWaiting() {
     const { rows } = await this.db.query<{ waiting: boolean }>(`SELECT EXISTS(
       SELECT 1 FROM widget_bridge_contacts c JOIN widget_bridge_settings s USING(app_id,owner_id,workspace_id)
-      WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting AND c.next_poll_at<=now()
-        AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${noFutureBatch}
+      WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting
+        AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${hasWork}
     ) AS waiting`, [this.appId]);
     return rows[0]?.waiting === true;
   }
@@ -148,6 +168,7 @@ export class BridgeStore {
       enabled=CASE WHEN generation=$4 AND $7 THEN false ELSE enabled END,
       next_poll_at=now()+CASE WHEN $6 IN ('unsupported_widget','identity_required','ambiguous_widget','widget_offline') THEN interval '5 minutes' ELSE interval '30 seconds' END,
       status=CASE WHEN generation=$4 THEN $5 ELSE status END,
+      checked_at=CASE WHEN check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at) THEN now() ELSE checked_at END,
       last_error=CASE WHEN generation=$4 THEN $6 ELSE last_error END
       WHERE id=$1 AND app_id=$2 AND lease_owner=$3 RETURNING id,generation
     ), failed AS (UPDATE widget_bridge_messages SET delivery=CASE WHEN delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6

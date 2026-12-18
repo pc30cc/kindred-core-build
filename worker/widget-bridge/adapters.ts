@@ -382,8 +382,55 @@ export class GoftinoAdapter implements BridgeAdapter {
     }
     return false;
   }
-  async receive() { return this.messages.slice(0, 200); }
-  acknowledge(count: number) { this.messages.splice(0, count); }
+  /**
+   * Goftino's events never replay old messages after a reload, so a visit
+   * reads the widget's message list instead: older messages are loaded with
+   * its own button, then every bubble from the site's side (`.dc-msg.right`)
+   * except Goftino's own forms and offline notice. Null when the list cannot
+   * be read (a cross-origin widget) or shows no message; then the events are
+   * used.
+   */
+  async history(): Promise<RemoteMessage[] | null> {
+    const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
+    const chatbox = root.locator('#chatbox');
+    if (await chatbox.count().catch(() => 0) !== 1) return null;
+    for (let i = 0; i < 5; i++) {
+      const older = chatbox.locator('button.load-older');
+      if (await older.count().catch(() => 0) !== 1 || !await older.isVisible().catch(() => false)) break;
+      await older.click({ timeout: 3000 }).catch(() => {});
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    }
+    const read = await chatbox.evaluate(node => {
+      const box = node as unknown as { ownerDocument: { querySelector(selector: string): { innerText?: string } | null }; querySelectorAll(selector: string): ArrayLike<{
+        id: string; className: string; querySelector(selector: string): { innerText?: string; textContent: string | null; getAttribute(name: string): string | null } | null } > };
+      const header = box.ownerDocument.querySelector('#box-header')?.innerText || '';
+      // Only what the site wrote after the visitor's first message is a reply.
+      let visitorSeen = false;
+      const all = Array.from(box.querySelectorAll('.dc-msg'));
+      return { header, rendered: all.length, items: all.filter(item => {
+        const cls = ` ${String(item.className)} `;
+        if (cls.includes(' left ')) { visitorSeen = true; return false; }
+        return visitorSeen && cls.includes(' right ') && !item.id && !/ (form_\S*|type_offline) /.test(cls);
+      }).map(item => {
+        const text = item.querySelector('.dc-text');
+        return { date: text?.getAttribute('data-date') || '', body: (text?.innerText ?? text?.textContent ?? '').trim() };
+      }) };
+    }).catch(() => null);
+    // Nothing rendered (yet): the live events are the source.
+    if (!read || !read.rendered) return null;
+    const label = explicitAiResponder(read.header);
+    return read.items.filter(item => item.body).slice(-200).map(item => ({
+      key: `goftino:h:${item.date}:${createHash('sha256').update(item.body).digest('hex').slice(0, 16)}`,
+      body: item.body.slice(0, 4000), ...(label ? { aiLabel: label } : {}),
+    }));
+  }
+  private fromHistory = false;
+  async receive() {
+    const history = await this.history();
+    this.fromHistory = history !== null;
+    return history ?? this.messages.slice(0, 200);
+  }
+  acknowledge(count: number) { if (!this.fromHistory) this.messages.splice(0, count); }
 }
 
 export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders): Promise<BridgeAdapter> {

@@ -1,9 +1,10 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { MonitorPlay } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { bridgeRequest } from './api';
-import type { BridgeLiveFrame } from '../../../shared/widgetBridge';
+import type { BridgeLiveCampaign, BridgeLiveFrame } from '../../../shared/widgetBridge';
 
 /**
  * What the worker's browser shows right now. Polling only while this panel is
@@ -16,8 +17,15 @@ export function LivePanel({ workspaceId, active }: { workspaceId: string; active
   const live = useQuery({
     queryKey: ['widget-bridge-live', user?.id, workspaceId],
     enabled: active, refetchInterval: 1500, retry: false,
-    queryFn: () => bridgeRequest<{ frame: BridgeLiveFrame }>(workspaceId, '/live'),
+    queryFn: () => bridgeRequest<{ frame: BridgeLiveFrame; campaign?: BridgeLiveCampaign | null }>(workspaceId, '/live'),
   });
+  const qc = useQueryClient();
+  const resume = useMutation({
+    mutationFn: (batch: BridgeLiveCampaign) => bridgeRequest(workspaceId, `/batches/${batch.id}/continue`, 'POST', { reviewVersion: batch.review_version, auto: true }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['widget-bridge-live'] }); void qc.invalidateQueries({ queryKey: ['widget-bridge-batches'] }); },
+  });
+  const campaign = live.data?.campaign ?? null;
+  const seconds = campaign ? Math.max(0, Math.ceil((new Date(campaign.next_send_at).getTime() - Date.now()) / 1000)) : 0;
   const frame = live.data?.frame;
   const showing = !!frame?.image && (frame.live || frame.step === 'failed');
   return <section className="space-y-3 rounded-xl border p-5">
@@ -29,6 +37,14 @@ export function LivePanel({ workspaceId, active }: { workspaceId: string; active
     </div>
     {frame?.step && <p className="text-sm">{t(`widgetBridge.live.steps.${frame.step}` as TranslationKey)}
       {frame.url && <> · <span dir="ltr" data-latin-digits className="text-muted-foreground">{frame.url}</span></>}</p>}
+    {campaign && <div className={`space-y-1 rounded-lg border p-3 text-sm ${campaign.status === 'paused' ? 'border-warning/50 bg-warning/10' : 'bg-muted/40'}`}>
+      <p className="text-xs text-muted-foreground">{t('widgetBridge.live.campaign.progress', { done: campaign.done, total: campaign.total, sent: campaign.sent, failed: campaign.failed })}</p>
+      {campaign.status === 'paused'
+        ? <><p className="font-medium">{t('widgetBridge.live.campaign.paused')}: {t(`widgetBridge.live.campaign.${campaign.state}` as TranslationKey, { url: campaign.last_url ?? '' })}</p>
+          <Button size="sm" disabled={resume.isPending} onClick={() => resume.mutate(campaign)}>{t('widgetBridge.live.campaign.continueAuto')}</Button></>
+        : <p>{campaign.state === 'wait' && seconds > 0 ? t('widgetBridge.live.campaign.wait', { seconds }) : t('widgetBridge.live.campaign.next')}</p>}
+      {campaign.next_url && <p className="text-xs text-muted-foreground">{t('widgetBridge.live.campaign.nextSite')} ({campaign.next_position}/{campaign.total}): <span dir="ltr" data-latin-digits>{campaign.next_url}</span></p>}
+    </div>}
     <div className="relative aspect-video w-full overflow-hidden rounded-lg border bg-muted">
       {showing
         ? <img src={frame!.image!} alt={t('widgetBridge.live.alt')} className="h-full w-full object-contain" />

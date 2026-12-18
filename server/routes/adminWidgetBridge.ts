@@ -1,4 +1,4 @@
-import { bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
+import { bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { bridgeLinkToken, trackBridgeLinks } from '../../shared/widgetBridgeLinks.js';
@@ -213,8 +213,28 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     step: row?.step ?? null, capturedAt: row?.captured_at ?? null,
     image: row?.frame ? `data:image/jpeg;base64,${Buffer.from(row.frame).toString('base64')}` : null,
   };
+  // The active campaign and why it is, or is not, moving on.
+  const campaign = await bridgePool().query<BridgeLiveCampaign>(`SELECT b.id,b.status,b.review_version,b.next_send_at,
+    jsonb_array_length(b.sites) AS total,
+    (SELECT count(*)::int FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery NOT IN ('queued','preparing','dispatching')) AS done,
+    (SELECT count(*)::int FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery='sent') AS sent,
+    (SELECT count(*)::int FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery='failed') AS failed,
+    n.batch_position AS next_position,n.url AS next_url,l.url AS last_url,l.error AS last_error,
+    CASE WHEN b.status='running' THEN CASE WHEN b.next_send_at>now() THEN 'wait' ELSE 'next' END
+      WHEN l.delivery='uncertain' THEN 'uncertain'
+      WHEN (SELECT count(*) FILTER (WHERE t.delivery='failed') FROM (SELECT m.delivery FROM widget_bridge_messages m
+        WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') ORDER BY m.batch_position DESC LIMIT 5) t)>=5 THEN 'failures'
+      WHEN n.batch_position>b.approved_through THEN 'round'
+      ELSE 'stopped' END AS state
+    FROM widget_bridge_batches b
+    LEFT JOIN LATERAL (SELECT m.batch_position,c.url FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
+      WHERE m.batch_id=b.id AND m.delivery IN ('queued','preparing','dispatching') ORDER BY m.batch_position LIMIT 1) n ON true
+    LEFT JOIN LATERAL (SELECT m.delivery,m.error,c.url FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
+      WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') ORDER BY m.batch_position DESC LIMIT 1) l ON true
+    WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.status IN ('running','paused')
+    ORDER BY b.created_at DESC LIMIT 1`, params(res));
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ frame });
+  res.json({ frame, campaign: campaign.rows[0] ?? null });
 }));
 
 adminWidgetBridgeRouter.get('/contacts', handle(async (req, res) => {
@@ -334,6 +354,32 @@ adminWidgetBridgeRouter.delete('/contacts/:id', handle(async (req, res) => {
   await bridgePool().query(`DELETE FROM widget_bridge_contacts WHERE ${scoped} AND id=$4
     AND deleting AND (lease_until IS NULL OR lease_until<now())`, [...params(res), id.data]);
   res.status(202).json({ deleting: true });
+}));
+
+// Replies are read on demand: opening a conversation asks the worker to visit
+// that site once and read its widget's message list. A request within 30 s of
+// the last finished check, or while one is pending, adds nothing.
+const checkColumns = `check_requested_at,checked_at,
+  (check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at)) AS checking`;
+adminWidgetBridgeRouter.post('/contacts/:id/check', handle(async (req, res) => {
+  const id = uuid.safeParse(req.params.id);
+  if (!id.success) { res.status(400).json({ error: 'invalid_contact' }); return; }
+  const updated = await bridgePool().query(`UPDATE widget_bridge_contacts SET check_requested_at=now()
+    WHERE ${scoped} AND id=$4 AND enabled AND NOT deleting
+      AND NOT (check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at))
+      AND (checked_at IS NULL OR checked_at<now()-interval '30 seconds')
+    RETURNING ${checkColumns}`, [...params(res), id.data]);
+  if (updated.rows.length) { res.json({ check: updated.rows[0] }); return; }
+  const { rows } = await bridgePool().query(`SELECT ${checkColumns} FROM widget_bridge_contacts WHERE ${scoped} AND id=$4`, [...params(res), id.data]);
+  if (!rows.length) { res.status(404).json({ error: 'contact_not_found' }); return; }
+  res.json({ check: rows[0] });
+}));
+adminWidgetBridgeRouter.get('/contacts/:id/check', handle(async (req, res) => {
+  const id = uuid.safeParse(req.params.id);
+  if (!id.success) { res.status(400).json({ error: 'invalid_contact' }); return; }
+  const { rows } = await bridgePool().query(`SELECT ${checkColumns} FROM widget_bridge_contacts WHERE ${scoped} AND id=$4`, [...params(res), id.data]);
+  if (!rows.length) { res.status(404).json({ error: 'contact_not_found' }); return; }
+  res.json({ check: rows[0] });
 }));
 
 adminWidgetBridgeRouter.get('/contacts/:id/messages', handle(async (req, res) => {

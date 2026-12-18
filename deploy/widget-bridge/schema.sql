@@ -222,3 +222,11 @@ ALTER TABLE widget_bridge_settings DROP CONSTRAINT IF EXISTS widget_bridge_setti
 ALTER TABLE widget_bridge_settings ADD CONSTRAINT widget_bridge_settings_interval_seconds_check
   CHECK (interval_seconds BETWEEN 0 AND 3600);
 COMMIT;
+
+-- Replies on demand (2026-12-18): the worker no longer stays on a site to
+-- listen for replies. Opening a conversation in the inbox asks it to visit
+-- that site once and read the widget's message list.
+BEGIN;
+ALTER TABLE widget_bridge_contacts ADD COLUMN IF NOT EXISTS check_requested_at timestamptz;
+ALTER TABLE widget_bridge_contacts ADD COLUMN IF NOT EXISTS checked_at timestamptz;
+COMMIT;

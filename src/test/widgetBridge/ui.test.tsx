@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { widgetBridgeEn } from '../../i18n/widgetBridge';
@@ -38,6 +38,7 @@ beforeEach(() => {
     if (path === '/settings' && method === 'GET') return { settings: { enabled: state.enabled, identity: { name: 'Default Admin', email: 'admin@example.com', phone: '+90555' } } };
     if (path === '/settings' && method === 'PUT') { state.enabled = (body as { enabled: boolean }).enabled; return { settings: body }; }
     if (path === '/site-lists') return {lists:state.lists};
+    if (path.endsWith('/check')) return { check: { check_requested_at: '2026-12-18T07:00:00Z', checked_at: null, checking: true } };
     if (path === '/live') return { frame: { live: true, contactId: 'site-1', url: 'https://a-shop.ir/', step: 'sending', capturedAt: '2026-12-17T10:00:00Z', image: 'data:image/jpeg;base64,AAAA' } };
     if (path === '/directory') return { lists: [
       { key: 'goftino', label: 'Goftino', total: 2, messaged: 1, provider: 'goftino', body: 'Default hello' },
@@ -223,4 +224,29 @@ it('opens the send tab on prepare and watches the live browser only there', asyn
   expect(await screen.findByText('Sending the message', { exact: false })).toBeTruthy();
   expect((screen.getByAltText('The worker browser page right now') as HTMLImageElement).src).toContain('data:image/jpeg');
   expect(screen.getByRole('tab', { name: 'Send and live view' }).getAttribute('data-state')).toBe('active');
+});
+
+it('asks the worker to read the site’s replies when a conversation is opened', async () => {
+  mount(<WidgetBridgeInboxPage />);
+  fireEvent.click(await screen.findByRole('button', { name: /example\.com/ }));
+  await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/contacts/site-1/check', 'POST'));
+  expect(await screen.findByText('Checking the site for a reply…')).toBeTruthy();
+});
+
+it('shows in the live view why a campaign waits and continues it automatically from there', async () => {
+  const original = state.request.getMockImplementation()!;
+  state.request.mockImplementation(async (...args: unknown[]) => {
+    if (args[1] === '/live') return { frame: { live: false, contactId: null, url: null, step: null, capturedAt: null, image: null },
+      campaign: { id: 'batch-9', status: 'paused', state: 'failures', review_version: 4, total: 20, done: 9, sent: 4, failed: 5,
+        next_position: 10, next_url: 'https://next.example.com/', next_send_at: '2026-12-18T07:00:00Z', last_url: 'https://dead.example.com/', last_error: 'widget_offline' } };
+    return original(...args);
+  });
+  mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+  const tab = await screen.findByRole('tab', { name: 'Send and live view' });
+  fireEvent.mouseDown(tab, { button: 0 }); fireEvent.click(tab);
+  expect(await screen.findByText(/5 sites in a row failed/)).toBeTruthy();
+  expect(screen.getByText('https://next.example.com/')).toBeTruthy();
+  const live = screen.getByText(/5 sites in a row failed/).closest('div')!;
+  fireEvent.click(within(live).getByRole('button', { name: 'Continue automatically to the end' }));
+  await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/batches/batch-9/continue', 'POST', { reviewVersion: 4, auto: true }));
 });

@@ -252,6 +252,14 @@ export function goftinoFieldValue(hint: string, identity: BridgeIdentity): strin
   return null;
 }
 
+/** Types a value key by key, as a visitor does, so the widget's own key handlers run. */
+async function typeLikeVisitor(field: Locator, value: string) {
+  await field.click({ timeout: 5000 });
+  await field.fill('', { timeout: 5000 });
+  await field.pressSequentially(value, { delay: 40, timeout: 15000 });
+  await field.press('Tab', { timeout: 5000 }).catch(() => {});
+}
+
 /** Goftino.sendMessage is display-only. Submit through its visitor form. */
 export class GoftinoAdapter implements BridgeAdapter {
   private messages: RemoteMessage[] = [];
@@ -325,6 +333,9 @@ export class GoftinoAdapter implements BridgeAdapter {
     if (!user) throw new Error('identity_required');
     await this.startForm(identity);
     await new DomAdapter(this.page, this.selectors).prepare(identity);
+    // Only a visible message box takes a message (see startForm).
+    const composer = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!).locator(this.selectors.composer!);
+    if (!await composer.isVisible().catch(() => false)) throw new Error('composer_unavailable');
   }
   /**
    * Some Goftino widgets ask for contact details before the chat starts
@@ -357,9 +368,18 @@ export class GoftinoAdapter implements BridgeAdapter {
         continue;
       }
       if (!value) throw new Error('identity_required');
-      await field.fill(value, { timeout: 5000 });
+      await typeLikeVisitor(field, value);
     }
     await root.locator('#send_form_start').click({ timeout: 5000 });
+    // Goftino checks the form on its own key events: a value pasted in at once
+    // (fill) leaves the form where it was and the message box hidden. Never go
+    // on to a hidden box: a message written there is lost, and the send would
+    // read as uncertain. Not opened: nothing was sent, the site failed.
+    for (let i = 0; i < 20; i++) {
+      if (await composer.isVisible().catch(() => false)) return;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error('composer_unavailable');
   }
   async send(body: string) {
     const root = this.page.frameLocator(this.selectors.frame!).locator(this.selectors.root!);
@@ -433,6 +453,27 @@ export class GoftinoAdapter implements BridgeAdapter {
   acknowledge(count: number) { if (!this.fromHistory) this.messages.splice(0, count); }
 }
 
+/**
+ * Runs in the page (an arrow function: tsx wraps named functions in a helper
+ * the page lacks). Adds Goftino's widget script when the page carries
+ * Goftino's loader but the loader never ran. True when it added it.
+ */
+export const goftinoLoaderFallback = () => {
+  const win = globalThis as unknown as { Goftino?: unknown; document: { scripts: ArrayLike<{ src: string; textContent: string | null }>;
+    createElement(tag: string): { src: string; async: boolean }; head: { appendChild(node: unknown): void } | null } };
+  if (win.Goftino) return false;
+  const scripts = Array.from(win.document.scripts);
+  if (scripts.some(script => /^https:\/\/www\.goftino\.com\/widget\//.test(script.src))) return false;
+  const loader = scripts.map(script => script.textContent || '').find(text => text.includes('goftino.com/') && text.includes('widget/'));
+  const id = loader?.match(/\bi\s*=\s*["']([A-Za-z0-9]{4,16})["']/)?.[1];
+  if (!id || !win.document.head) return false;
+  const script = win.document.createElement('script');
+  script.async = true;
+  script.src = `https://www.goftino.com/widget/${id}`;
+  win.document.head.appendChild(script);
+  return true;
+};
+
 export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders): Promise<BridgeAdapter> {
   const identified = (adapter: BridgeAdapter, kind: BridgeAllowedProvider) => Object.assign(adapter, { provider: kind });
   if (!allowed.length || (provider !== 'auto' && !allowed.includes(provider))) throw new Error('provider_not_allowed');
@@ -455,6 +496,10 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
   // site's initial HTML is still being rendered.
   for (let i = 0; i < 40; i++) {
     if (i === 2 || i === 10 || i === 22) await nudge(i);
+    // Goftino's loader adds its widget only on the page's load event, which
+    // never fires on a page with a hanging resource (seen on 3030pc.ir). Do
+    // what the loader would do then: add its widget script, once.
+    if (i === 12 && (provider === 'auto' || provider === 'goftino')) await page.evaluate(goftinoLoaderFallback).catch(() => false);
     if ((provider === 'auto' || provider === 'goftino') && await page.evaluate(() => {
       const sdk = (globalThis as unknown as { Goftino?: { open?: unknown } }).Goftino;
       return typeof sdk?.open === 'function';

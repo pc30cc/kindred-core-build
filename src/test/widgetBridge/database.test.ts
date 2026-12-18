@@ -378,6 +378,23 @@ describe('paced rounds and approval', () => {
     }
     expect((await request(app).get(api('/batches'))).body.batches.find((b: { id: string }) => b.id===manual)).toMatchObject({status:'completed',sent:3});
   });
+  it('an automatic campaign notes an uncertain send and goes on, and pauses only after 25 failures in a row', async () => {
+    await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:1,intervalSeconds:0}).expect(200);
+    const urls=['https://u.example.com','https://next.example.com',...Array.from({length:26},(_,n)=>`https://dead${n+1}.example.com`)];
+    await request(app).post(api('/batches')).send({clientBatchId:randomUUID(),body:'Go',urls,auto:true}).expect(202);
+    const status=async()=>(await request(app).get(api('/batches'))).body.batches[0];
+    const u=(await store().claim())!; const remote=adapter(); remote.send=async()=>false;
+    await sendNext(store(),u,remote,async()=>{}); await store().release(u,null);
+    expect(await status()).toMatchObject({status:'running',uncertain:1});
+    const next=(await store().claim())!; expect(next.name).toBe('next.example.com');
+    await sendNext(store(),next,adapter(),async()=>{}); await store().release(next,null);
+    for (let n=1;n<=25;n++) {
+      expect((await status()).status).toBe('running');
+      const dead=(await store().claim())!; expect(dead.name).toBe(`dead${n}.example.com`);
+      await store().release(dead,'unsupported_widget');
+    }
+    expect(await status()).toMatchObject({status:'paused',sent:1,uncertain:1,failed:25,pending:1});
+  });
   it('skips sites where nothing was sent and pauses after 5 failures in a row', async () => {
     await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:10,intervalSeconds:0}).expect(200);
     const urls=['https://ok.example.com',...[1,2,3,4,5,6].map(n=>`https://dead${n}.example.com`)];
@@ -829,7 +846,7 @@ describe('replies on demand', () => {
     const first = (await store().claim())!; await sendNext(store(), first, adapter(), async () => {}); await store().release(first, null); await store().reap();
     campaign = (await request(app).get(api('/live')).expect(200)).body.campaign;
     expect(campaign).toMatchObject({ status: 'paused', state: 'round', done: 1, sent: 1, next_position: 2, last_url: 'https://l1.example.com/' });
-    await request(app).post(api(`/batches/${id}/continue`)).send({ reviewVersion: campaign.review_version, auto: true }).expect(200);
+    await request(app).post(api(`/batches/${id}/continue`)).send({ reviewVersion: campaign.review_version }).expect(200);
     const second = (await store().claim())!; const remote = adapter(); remote.send = async () => false;
     await sendNext(store(), second, remote, async () => {});
     expect((await request(app).get(api('/live')).expect(200)).body.campaign).toMatchObject({ status: 'paused', state: 'uncertain', last_url: 'https://l2.example.com/' });

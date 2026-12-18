@@ -46,10 +46,10 @@ export async function createBridgeBatch(pool: Queryable, input: BridgeBatchInput
   const bodies = tracked.map(item => item.body);
   const links = tracked.flatMap((item, index) => item.links.map(link => ({ p: index + 1, ...link })));
   const { rows } = await pool.query<{ id: string }>(`WITH batch AS (
-    INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,round_size,interval_seconds,approved_through)
+    INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,round_size,interval_seconds,approved_through,auto)
     SELECT $4,$1,$2,$3,$5,$6::jsonb,$7,
       CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,interval_seconds,
-      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END FROM widget_bridge_settings
+      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,$12::boolean FROM widget_bridge_settings
     WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND enabled AND NOT deleting AND jsonb_array_length(allowed_providers)>0
       AND ($9::text IS NULL OR allowed_providers ? $9::text)
     ON CONFLICT DO NOTHING RETURNING *

@@ -182,12 +182,12 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
               <Input id="bridge-round-size" type="number" min={1} max={50} value={form.roundSize}
                 onChange={event => { setDirty(true); setForm({ ...form, roundSize: Number(event.target.value) }); }} /></div>
             <div className="space-y-2"><Label htmlFor="bridge-interval">{t('widgetBridge.pacing.interval')}</Label>
-              <Input id="bridge-interval" type="number" min={5} max={3600} value={form.intervalSeconds}
+              <Input id="bridge-interval" type="number" min={0} max={3600} value={form.intervalSeconds}
                 onChange={event => { setDirty(true); setForm({ ...form, intervalSeconds: Number(event.target.value) }); }} /></div>
           </div>
           <p className="mt-3 text-sm text-muted-foreground">{t('widgetBridge.pacing.help')}</p>
           <p className="mt-3 text-xs text-muted-foreground">{t('widgetBridge.settingsChangeNotice')}</p>
-          <Button className="mt-4" disabled={save.isPending || !form.identity.name.trim() || !Number.isInteger(form.roundSize) || form.roundSize<1 || form.roundSize>50 || !Number.isInteger(form.intervalSeconds) || form.intervalSeconds<5 || form.intervalSeconds>3600} onClick={() => save.mutate()}>{t('widgetBridge.save')}</Button>
+          <Button className="mt-4" disabled={save.isPending || !form.identity.name.trim() || !Number.isInteger(form.roundSize) || form.roundSize<1 || form.roundSize>50 || !Number.isInteger(form.intervalSeconds) || form.intervalSeconds<0 || form.intervalSeconds>3600} onClick={() => save.mutate()}>{t('widgetBridge.save')}</Button>
           {save.isSuccess && !dirty && <p role="status" className="mt-2 text-sm text-success">{t('widgetBridge.saved')}</p>}
           {save.error && <BridgeErrorNotice error={save.error} />}
         </div>

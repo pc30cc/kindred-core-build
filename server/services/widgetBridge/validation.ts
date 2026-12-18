@@ -18,7 +18,7 @@ export const bridgeSelectorsSchema = z.object({
 export const bridgeSettingsSchema = z.object({
   enabled: z.boolean(),
   roundSize: z.number().int().min(1).max(50).default(1),
-  intervalSeconds: z.number().int().min(5).max(3600).default(30),
+  intervalSeconds: z.number().int().min(0).max(3600).default(30),
   allowedProviders: z.array(z.enum(acceptedBridgeProviders)).max(acceptedBridgeProviders.length)
     .transform(ids => toStoredProviderList(ids)).default([...storedBridgeProviders]),
   identity: z.object({

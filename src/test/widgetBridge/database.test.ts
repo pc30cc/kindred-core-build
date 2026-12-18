@@ -268,8 +268,9 @@ describe('ordered site batches', () => {
     const id = randomUUID(); await batch(undefined,id).expect(202);
     const first = (await store().claim())!;
     await store().release(first,'provider_not_allowed');
+    // Nothing was sent to the first site: the batch goes on, after its wait.
+    expect((await db.query<{ status: string }>('SELECT status FROM widget_bridge_batches WHERE id=$1',[id])).rows[0].status).toBe('running');
     expect(await store().claim()).toBeNull();
-    await request(app).post(api(`/batches/${id}/continue`)).send({ reviewVersion:1 }).expect(200);
     await db.query("UPDATE widget_bridge_batches SET next_send_at=now()-interval '1 second' WHERE id=$1",[id]);
     const second = (await store().claim())!; expect(second.name).toBe('second.example.com');
     const msg = (await store().next(second))!;
@@ -338,6 +339,31 @@ describe('paced rounds and approval', () => {
     expect((await request(app).get(api('/batches'))).body.batches[0]).toMatchObject({status:'paused',uncertain:1,pending:1});
     expect(await store().claim()).toBeNull();
     await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:0,intervalSeconds:1}).expect(400);
+    await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:1,intervalSeconds:-1}).expect(400);
+  });
+  it('with no wait, the next site starts as soon as the widget confirms the send', async () => {
+    await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:3,intervalSeconds:0}).expect(200);
+    await request(app).post(api('/batches')).send({clientBatchId:randomUUID(),body:'Fast',urls:['https://one.example.com','https://two.example.com','https://three.example.com']}).expect(202);
+    const first=(await store().claim())!;
+    await sendNext(store(),first,adapter(),async()=>{});
+    expect(await store().yieldForBatch(first)).toBe(true);
+    await store().release(first,null);
+    expect((await store().claim())!.name).toBe('two.example.com');
+  });
+  it('skips sites where nothing was sent and pauses after 5 failures in a row', async () => {
+    await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:10,intervalSeconds:0}).expect(200);
+    const urls=['https://ok.example.com',...[1,2,3,4,5,6].map(n=>`https://dead${n}.example.com`)];
+    await request(app).post(api('/batches')).send({clientBatchId:randomUUID(),body:'Go',urls}).expect(202);
+    const ok=(await store().claim())!; await sendNext(store(),ok,adapter(),async()=>{}); await store().release(ok,null);
+    const status=async()=>(await request(app).get(api('/batches'))).body.batches[0].status;
+    for (let n=1;n<=5;n++) {
+      expect(await status()).toBe('running');
+      const dead=(await store().claim())!; expect(dead.name).toBe(`dead${n}.example.com`);
+      await store().release(dead,n%2 ? 'widget_offline' : 'widget_connection_failed');
+    }
+    expect(await status()).toBe('paused');
+    expect(await store().claim()).toBeNull();
+    expect((await request(app).get(api('/batches'))).body.batches[0]).toMatchObject({sent:1,failed:5,pending:1});
   });
 });
 
@@ -476,7 +502,8 @@ describe('provider website lists', () => {
     await sendNext(store(),contact,remote,async()=>{});
     expect(remote.prepare).not.toHaveBeenCalled(); expect(remote.send).not.toHaveBeenCalled();
     expect((await db.query('SELECT delivery,required_provider FROM widget_bridge_messages')).rows[0]).toMatchObject({delivery:'failed',required_provider:'goftino'});
-    expect((await request(app).get(api('/batches'))).body.batches[0].status).toBe('paused');
+    // Nothing left this process, so the batch is not paused for it.
+    expect((await request(app).get(api('/batches'))).body.batches[0].status).not.toBe('paused');
   });
   it('accepts only allowed providers and sends once with the matching adapter', async () => {
     await request(app).put(api('/settings')).send({enabled:true,identity,allowedProviders:['goftino']}).expect(200);

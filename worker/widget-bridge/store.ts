@@ -34,6 +34,9 @@ const readyBatch = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contac
 const noFutureBatch = `(NOT EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id
   AND m.batch_id IS NOT NULL AND m.delivery IN ('queued','preparing','dispatching')) OR ${readyBatch})`;
 
+/** Failed sites in a row that pause a batch for review. */
+export const BATCH_FAILURE_BRAKE = 5;
+
 export class BridgeStore {
   constructor(private readonly db: Queryable, readonly appId: string, readonly workerId: string) {}
   async claim(): Promise<LeasedContact | null> {
@@ -103,9 +106,10 @@ export class BridgeStore {
       WHERE m.id=$3 AND c.id=m.contact_id AND c.id=$4 AND c.app_id=$5 AND c.lease_owner=$6 AND c.generation=$7
       AND m.delivery IN ('preparing','dispatching') RETURNING m.batch_id
     ) UPDATE widget_bridge_batches SET next_send_at=now()+interval_seconds*interval '1 second',
-      status=CASE WHEN $1='sent' THEN status ELSE 'paused' END,
-      review_version=review_version+CASE WHEN $1='sent' THEN 0 ELSE 1 END
+      status=CASE WHEN $1='uncertain' THEN 'paused' ELSE status END,
+      review_version=review_version+CASE WHEN $1='uncertain' THEN 1 ELSE 0 END
       WHERE status='running' AND id IN (SELECT batch_id FROM finished)`, [delivery, error, message.id, contact.id, this.appId, this.workerId, contact.generation]);
+    if (delivery === 'failed') await this.brakeFailingBatches();
   }
   async receive(contact: LeasedContact, messages: RemoteMessage[]) {
     if (!messages.length) return;
@@ -148,11 +152,25 @@ export class BridgeStore {
       WHERE id=$1 AND app_id=$2 AND lease_owner=$3 RETURNING id,generation
     ), failed AS (UPDATE widget_bridge_messages SET delivery=CASE WHEN delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6
       WHERE contact_id IN (SELECT id FROM released WHERE generation=$4) AND batch_id IS NOT NULL AND $6::text IS NOT NULL
-      AND delivery IN ('queued','preparing','dispatching') RETURNING batch_id
-    ) UPDATE widget_bridge_batches SET status='paused',review_version=review_version+1,
+      AND delivery IN ('queued','preparing','dispatching') RETURNING batch_id,delivery
+    ) UPDATE widget_bridge_batches SET
+      status=CASE WHEN id IN (SELECT batch_id FROM failed WHERE delivery='uncertain') THEN 'paused' ELSE status END,
+      review_version=review_version+CASE WHEN id IN (SELECT batch_id FROM failed WHERE delivery='uncertain') THEN 1 ELSE 0 END,
       next_send_at=now()+interval_seconds*interval '1 second'
       WHERE status='running' AND id IN (SELECT batch_id FROM failed)`,
       [contact.id, this.appId, this.workerId, contact.generation, error ? 'error' : 'idle', error, needsAttention]);
+    if (error) await this.brakeFailingBatches();
+  }
+  /**
+   * A site where nothing was sent (dead, offline, no widget) no longer stops a
+   * batch: the next site follows. Only a run of failures in a row, which
+   * points at the worker or its network rather than the sites, pauses it.
+   */
+  async brakeFailingBatches() {
+    await this.db.query(`UPDATE widget_bridge_batches b SET status='paused',review_version=review_version+1
+      WHERE b.app_id=$1 AND b.status='running' AND (SELECT count(*) FILTER (WHERE t.delivery='failed') FROM (
+        SELECT m.delivery FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed')
+        ORDER BY m.batch_position DESC LIMIT $2) t)>=$2`, [this.appId, BATCH_FAILURE_BRAKE]);
   }
   /** Whether a Super Admin of this contact's inbox is watching the live view now. */
   async liveWatched(contact: LeasedContact) {

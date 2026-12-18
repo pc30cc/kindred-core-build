@@ -84,7 +84,7 @@ describe('Super Admin bridge UI', () => {
     await screen.findByLabelText('Default name');
     fireEvent.click(screen.getByLabelText('Crisp'));
     fireEvent.change(screen.getByLabelText('Sites per round (1–50)'), { target:{value:'3'} });
-    fireEvent.change(screen.getByLabelText('Wait between sites (seconds, 5–3600)'), { target:{value:'60'} });
+    fireEvent.change(screen.getByLabelText('Wait between sites (seconds, 0–3600)'), { target:{value:'60'} });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/settings', 'PUT', expect.objectContaining({ roundSize:3,intervalSeconds:60,allowedProviders: ['platform','raychat','goftino','custom'] })));
     fireEvent.change(screen.getByLabelText('Website list (one per line)'), { target: { value: 'first.example.com\nhttps://first.example.com/#same\nsecond.example.com' } });

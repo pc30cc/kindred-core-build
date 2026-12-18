@@ -15,6 +15,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   const [sites, setSites] = useState('');
   const [provider, setProvider] = useState<BridgeProvider>('auto');
   const [body, setBody] = useState('');
+  const [auto, setAuto] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const requestId = useRef<string | null>(null);
   useEffect(() => { if (followup) { setSites(followup.urls.join('\n')); setProvider(followup.provider || 'auto'); if (followup.body) setBody(followup.body); requestId.current = null; } }, [followup]);
@@ -29,10 +30,11 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   const invalidate = () => { void qc.invalidateQueries({ queryKey }); void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] }); };
   const start = useMutation({ mutationFn: () => {
     requestId.current ||= crypto.randomUUID();
-    return bridgeRequest<{ batch: { id: string } }>(workspaceId, '/batches', 'POST', { urls, body, ...(provider === 'auto' ? {} : { provider }), clientBatchId: requestId.current });
+    return bridgeRequest<{ batch: { id: string } }>(workspaceId, '/batches', 'POST', { urls, body, ...(provider === 'auto' ? {} : { provider }), ...(auto ? { auto } : {}), clientBatchId: requestId.current });
   }, onSuccess: result => { setSelected(result.batch.id); setSites(''); requestId.current = null; invalidate(); } });
   const stop = useMutation({ mutationFn: (id: string) => bridgeRequest(workspaceId, `/batches/${id}`, 'DELETE'), onSuccess: invalidate });
-  const resume = useMutation({ mutationFn: (batch: BridgeBatch) => bridgeRequest(workspaceId, `/batches/${batch.id}/continue`, 'POST', { reviewVersion: batch.review_version }), onSuccess: invalidate });
+  const resume = useMutation({ mutationFn: ({ batch, auto: all }: { batch: BridgeBatch; auto?: boolean }) => bridgeRequest(workspaceId, `/batches/${batch.id}/continue`, 'POST',
+    { reviewVersion: batch.review_version, ...(all ? { auto: true } : {}) }), onSuccess: invalidate });
   const active = batches.data?.batches.some(batch => batch.status === 'running' || batch.status === 'paused');
   const error = start.error || stop.error || resume.error || batches.error || items.error;
   return <section className="space-y-4 rounded-xl border p-5">
@@ -55,6 +57,10 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
         value={body} disabled={start.isPending} onChange={event => { setBody(event.target.value); requestId.current = null; }} />
       <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.links')}</p>
     </div>
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1" checked={auto} disabled={start.isPending} onChange={event => { setAuto(event.target.checked); requestId.current = null; }} />
+      <span><span className="font-medium">{t('widgetBridge.batch.auto')}</span><span className="block text-xs text-muted-foreground">{t('widgetBridge.batch.autoHelp')}</span></span>
+    </label>
     <Button disabled={!enabled || active || start.isPending || !urls.length || urls.length>500 || !body.trim()}
       onClick={() => start.mutate()}>{t('widgetBridge.batch.start')}</Button>
     {active && <p className="text-sm text-muted-foreground">{t('widgetBridge.batch.activeNotice')}</p>}
@@ -64,7 +70,9 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="ghost" className="max-w-full truncate" onClick={() => setSelected(batch.id)}>{batch.body.slice(0,60)}</Button>
           <span className="text-sm">{t(`widgetBridge.batch.${batch.status}`)}</span>
-          {batch.status==='paused' && <Button disabled={resume.isPending || !enabled} onClick={() => resume.mutate(batch)}>{t('widgetBridge.pacing.continue')}</Button>}
+          {batch.round_size >= batch.total && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">{t('widgetBridge.batch.auto')}</span>}
+          {batch.status==='paused' && <Button disabled={resume.isPending || !enabled} onClick={() => resume.mutate({ batch, auto: true })}>{t('widgetBridge.batch.continueAuto')}</Button>}
+          {batch.status==='paused' && batch.round_size < batch.total && <Button variant="outline" disabled={resume.isPending || !enabled} onClick={() => resume.mutate({ batch })}>{t('widgetBridge.pacing.continue')}</Button>}
           {(batch.status==='running' || batch.status==='paused') && <Button variant="destructive" disabled={stop.isPending} onClick={() => stop.mutate(batch.id)}>{t('widgetBridge.batch.stop')}</Button>}
         </div>
         <p className="text-xs text-muted-foreground">{t('widgetBridge.pacing.roundSize')}: {batch.round_size} · {t('widgetBridge.pacing.interval')}: {batch.interval_seconds}</p>

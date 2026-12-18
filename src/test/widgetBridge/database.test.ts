@@ -350,6 +350,31 @@ describe('paced rounds and approval', () => {
     await store().release(first,null);
     expect((await store().claim())!.name).toBe('two.example.com');
   });
+  it('an automatic batch goes through the whole list without approval, and a paused one can continue automatically', async () => {
+    await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:1,intervalSeconds:0}).expect(200);
+    const urls=['https://a1.example.com','https://a2.example.com','https://a3.example.com'];
+    const id=randomUUID();
+    await request(app).post(api('/batches')).send({clientBatchId:id,body:'Auto',urls,auto:true}).expect(202);
+    // A retry without the flag is another request.
+    await request(app).post(api('/batches')).send({clientBatchId:id,body:'Auto',urls}).expect(409);
+    for (const name of ['a1','a2','a3']) {
+      const contact=(await store().claim())!; expect(contact.name).toBe(`${name}.example.com`);
+      await sendNext(store(),contact,adapter(),async()=>{}); await store().release(contact,null); await store().reap();
+    }
+    expect((await request(app).get(api('/batches'))).body.batches[0]).toMatchObject({status:'completed',sent:3,round_size:3,approved_through:3});
+    // A batch started one site per round pauses after the first site; continuing automatically finishes it.
+    const manual=randomUUID();
+    await request(app).post(api('/batches')).send({clientBatchId:manual,body:'Manual',urls:['https://b1.example.com','https://b2.example.com','https://b3.example.com']}).expect(202);
+    const b1=(await store().claim())!; await sendNext(store(),b1,adapter(),async()=>{}); await store().release(b1,null); await store().reap();
+    const paused=(await request(app).get(api('/batches'))).body.batches.find((b: { id: string }) => b.id===manual);
+    expect(paused).toMatchObject({status:'paused',approved_through:1});
+    await request(app).post(api(`/batches/${manual}/continue`)).send({reviewVersion:paused.review_version,auto:true}).expect(200);
+    for (const name of ['b2','b3']) {
+      const contact=(await store().claim())!; expect(contact.name).toBe(`${name}.example.com`);
+      await sendNext(store(),contact,adapter(),async()=>{}); await store().release(contact,null); await store().reap();
+    }
+    expect((await request(app).get(api('/batches'))).body.batches.find((b: { id: string }) => b.id===manual)).toMatchObject({status:'completed',sent:3});
+  });
   it('skips sites where nothing was sent and pauses after 5 failures in a row', async () => {
     await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:10,intervalSeconds:0}).expect(200);
     const urls=['https://ok.example.com',...[1,2,3,4,5,6].map(n=>`https://dead${n}.example.com`)];

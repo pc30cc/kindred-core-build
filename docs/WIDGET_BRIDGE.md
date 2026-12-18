@@ -531,7 +531,12 @@ Rollout: apply the `widget_bridge_links` block of
   still pauses at once, and so do 5 failed sites in a row
   (`BATCH_FAILURE_BRAKE`, `worker/widget-bridge/store.ts`), which points at
   the worker or its network rather than the sites. Nothing is retried.
-- Rounds and their approval are unchanged (1–50 sites per round).
+- Automatic send (on by default when starting a batch, `auto: true`): the
+  whole list is one round (`round_size` = `approved_through` = the number of
+  sites), so no approval is asked between sites. A paused batch has
+  "Continue automatically to the end" (`POST /batches/:id/continue` with
+  `auto: true`), which makes the rest of the list one round. Without it,
+  rounds and their approval are as before (1–50 sites per round).
 
 Rollout: the `interval_seconds` check of `widget_bridge_settings` is
 replaced (0–3600) by the last block of `deploy/widget-bridge/schema.sql`;

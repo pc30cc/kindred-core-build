@@ -54,6 +54,9 @@ export const bridgeBatchSchema = z.object({
     if (!isSafeOutboundUrl(value)) return false;
     return !new URL(value).port || new URL(value).port === '443';
   })).min(1).max(500),
+  // Automatic: the whole list is one round, so no approval is asked between
+  // sites; an uncertain send or a run of failures still pauses it.
+  auto: z.boolean().optional(),
 }).strict();
 
 export const bridgeSiteListSchema = z.object({

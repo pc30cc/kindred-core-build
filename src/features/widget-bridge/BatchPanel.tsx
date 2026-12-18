@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -25,8 +25,10 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   }))];
   const queryKey = ['widget-bridge-batches', user?.id, workspaceId];
   const batches = useQuery({ queryKey, queryFn: () => bridgeRequest<{ batches: BridgeBatch[] }>(workspaceId, '/batches'), refetchInterval: 5000 });
-  const items = useQuery({ queryKey: [...queryKey, selected], enabled: !!selected,
-    queryFn: () => bridgeRequest<{ items: BridgeBatchItem[] }>(workspaceId, `/batches/${selected}`), refetchInterval: 5000 });
+  // A campaign can hold a whole directory list: its sites come 200 at a time.
+  const items = useInfiniteQuery({ queryKey: [...queryKey, selected], enabled: !!selected, initialPageParam: 0,
+    queryFn: ({ pageParam }) => bridgeRequest<{ items: BridgeBatchItem[]; hasMore?: boolean }>(workspaceId, `/batches/${selected}?offset=${pageParam}`),
+    getNextPageParam: last => last.hasMore && last.items.length ? last.items[last.items.length - 1].position : undefined, refetchInterval: 5000 });
   const invalidate = () => { void qc.invalidateQueries({ queryKey }); void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] }); };
   const start = useMutation({ mutationFn: () => {
     requestId.current ||= crypto.randomUUID();
@@ -81,12 +83,13 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
       </div>)}
     </div>
     {selected && <div className="max-h-80 overflow-auto rounded-lg border">
-      {items.data?.items.map(item => <div key={item.position} className="flex flex-wrap justify-between gap-2 border-b p-3 text-xs">
+      {items.data?.pages.flatMap(page => page.items).map(item => <div key={item.position} className="flex flex-wrap justify-between gap-2 border-b p-3 text-xs">
         <span dir="ltr" data-latin-digits>{item.position}. {item.url}</span>
         <span>{t((item.delivery==='skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}</span>
         {(item.clicks ?? 0)>0 && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{t('widgetBridge.inbox.clicked')} · <span dir="ltr" data-latin-digits>{item.clicks}</span></span>}
         {item.error && <span>{t('widgetBridge.batch.review')}</span>}
       </div>)}
+      {items.hasNextPage && <div className="p-2 text-center"><Button variant="ghost" disabled={items.isFetchingNextPage} onClick={() => void items.fetchNextPage()}>{t('widgetBridge.batch.more')}</Button></div>}
     </div>}
   </section>;
 }

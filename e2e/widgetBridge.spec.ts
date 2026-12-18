@@ -205,6 +205,17 @@ test('Goftino pre-chat form is typed key by key, as Goftino needs, before the me
   expect(await adapter.send('Hello after the form')).toBe(true);
 });
 
+// Seen on aason.ir (2026-12-18): the start form asks for a department first.
+test('Goftino start form with a department list gets its first department picked', async ({ page }) => {
+  const form = '<div id="startformbox"><input class="goftino_field" id="field0" placeholder="شماره موبایل"><select id="onstartassign"><option value="1" selected>بخش مورد نظر را انتخاب کنید</option><option value="a|1">اخذ نمایندگی</option><option value="b|2">پشتیبانی</option></select><a id="send_form_start">شروع</a></div>';
+  const fixture = goftinoFixture.replace('<form id="box-send">', `${form}<form id="box-send" hidden>`)
+    .replace("window.Goftino={", "frame.contentDocument.querySelector('#send_form_start').addEventListener('click',()=>{const d=frame.contentDocument;const department=d.querySelector('#onstartassign').value;if(department==='1')return;window.department=department;d.querySelector('#startformbox').hidden=true;d.querySelector('#box-send').hidden=false;});window.Goftino={");
+  await openGoftinoFixture(page, true, fixture);
+  const adapter = await makeAdapter(page, 'goftino', {}); await adapter.prepare(identity);
+  expect(await page.evaluate(() => (globalThis as unknown as { department: string }).department)).toBe('a|1');
+  expect(await adapter.send('Hello department')).toBe(true);
+});
+
 test('Goftino pre-chat form that does not open the message box fails before anything is sent', async ({ page }) => {
   await openGoftinoFixture(page, true, goftinoKeyForm('<div id="startformbox"><input class="goftino_field" id="field0" placeholder="شماره موبایل"><a id="send_form_start">شروع</a></div>', false));
   const adapter = await makeAdapter(page, 'goftino', {});

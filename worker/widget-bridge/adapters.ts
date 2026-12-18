@@ -269,6 +269,30 @@ async function typeLikeVisitor(field: Locator, value: string) {
   await field.press('Tab', { timeout: 5000 }).catch(() => {});
 }
 
+/**
+ * Some Goftino forms ask which department the visitor wants (seen on
+ * aason.ir: select#onstartassign, «بخش مورد نظر را انتخاب کنید», whose first
+ * option is that prompt). Owner, 2026-12-18: pick one and send. A list still
+ * on its prompt gets its first real option; a list already set is left.
+ */
+async function pickDepartments(form: Locator) {
+  const lists = form.locator('select');
+  const count = await lists.count();
+  for (let i = 0; i < count; i++) {
+    const list = lists.nth(i);
+    if (!await list.isVisible().catch(() => false)) continue;
+    const state = await list.evaluate(node => {
+      const select = node as unknown as { selectedIndex: number; options: ArrayLike<{ value: string; text: string; disabled: boolean }> };
+      const options = Array.from(select.options);
+      const current = options[select.selectedIndex];
+      const prompt = !current || select.selectedIndex === 0 && (/انتخاب|select|choose/i.test(current.text) || !current.value || current.value === '1');
+      const next = options.findIndex((option, index) => index > 0 && !option.disabled && option.value && !/انتخاب|select|choose/i.test(option.text));
+      return { prompt, next };
+    });
+    if (state.prompt && state.next > 0) await list.selectOption({ index: state.next }, { timeout: 5000 });
+  }
+}
+
 /** Goftino.sendMessage is display-only. Submit through its visitor form. */
 export class GoftinoAdapter implements BridgeAdapter {
   /** Nobody online: the message goes through Goftino's offline contact form. */
@@ -382,6 +406,7 @@ export class GoftinoAdapter implements BridgeAdapter {
       if (!value) throw new Error('identity_required');
       await typeLikeVisitor(field, value);
     }
+    await pickDepartments(form);
     await root.locator('#send_form_start').click({ timeout: 5000 });
     // Goftino checks the form on its own key events: a value pasted in at once
     // (fill) leaves the form where it was and the message box hidden. Never go
@@ -427,6 +452,7 @@ export class GoftinoAdapter implements BridgeAdapter {
       values.push({ field, value });
     }
     for (const { field, value } of values) await typeLikeVisitor(field, value);
+    await pickDepartments(root);
     this.offline = message.field;
   }
   private async sendOffline(field: Locator, body: string) {

@@ -249,8 +249,13 @@ export function goftinoFieldValue(hint: string, identity: BridgeIdentity): strin
   if (/موبایل|همراه|تلفن|تماس|phone|mobile|\btel\b/.test(hint)) return identity.phone || '';
   if (/ایمیل|پست الکترونیک|e-?mail/.test(hint)) return identity.email || '';
   if (/نام|name/.test(hint)) return identity.name || '';
+  // Some start forms ask for the first message itself (seen on 3030pc.ir:
+  // «پیام خود را اینجا بنویسید»). A greeting opens the chat; the campaign's
+  // message follows in the message box, so it is never cut or sent twice.
+  if (/پیام|سوال|سؤال|متن|message|question/.test(hint)) return GOFTINO_FORM_GREETING;
   return null;
 }
+export const GOFTINO_FORM_GREETING = 'سلام';
 
 /** Types a value key by key, as a visitor does, so the widget's own key handlers run. */
 async function typeLikeVisitor(field: Locator, value: string) {

@@ -36,7 +36,7 @@ function humanize(value: string | null | undefined): string {
   return value.replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function DiffBlock({ label, value }: { label: string; value: any }) {
+function DiffBlock({ label, value }: { label: string; value: unknown }) {
   if (value === null || value === undefined) return null;
   return (
     <div className="min-w-0 flex-1">
@@ -63,7 +63,7 @@ export default function AdminAuditLogsPage() {
     limit: PAGE_SIZE, offset: page * PAGE_SIZE, search, action, entityType, from, to,
   });
 
-  const logs = data?.logs ?? [];
+  const logs = useMemo(() => data?.logs ?? [], [data?.logs]);
   const total = data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const hasFilters = !!(search || action || entityType || from || to);
@@ -146,6 +146,52 @@ export default function AdminAuditLogsPage() {
           {isLoading ? (
             <div className="p-4"><SkeletonTable rows={8} columns={6} /></div>
           ) : (
+            <>
+            {/* Phones: one card per change; the table needs a wider screen. */}
+            <ul className="divide-y divide-border md:hidden">
+              {logs.length === 0 && (
+                <li className="py-10 text-center text-sm text-muted-foreground">
+                  <FileText className="mx-auto mb-2 h-6 w-6 opacity-60" />
+                  {t('admin.audit.empty' as never)}
+                </li>
+              )}
+              {logs.map((l: AdminAuditLogRow) => {
+                const open = expanded === l.id;
+                const hasDiff = !!(l.old_value || l.new_value);
+                return (
+                  <li key={l.id}>
+                    <button
+                      type="button"
+                      className="flex w-full flex-col gap-1.5 px-4 py-3 text-start active:bg-muted/50"
+                      aria-expanded={hasDiff ? open : undefined}
+                      onClick={() => setExpanded(open ? null : l.id)}
+                    >
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <Badge variant="outline" className={`whitespace-nowrap text-xs ${actionTone(l.action)}`}>{humanize(l.action)}</Badge>
+                        <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                          {formatDateTime(l.created_at, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          {hasDiff && <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />}
+                        </span>
+                      </span>
+                      <span className="min-w-0 truncate text-sm text-foreground/90">
+                        {humanize(l.entity_type)}
+                        {l.workspace_name && <span className="text-muted-foreground"> · {l.workspace_name}</span>}
+                      </span>
+                      <span className="min-w-0 truncate text-xs text-muted-foreground" dir="ltr">
+                        {l.actor_email || l.actor_name || l.user_id?.slice(0, 8) || '—'}{l.ip_address ? ` · ${l.ip_address}` : ''}
+                      </span>
+                    </button>
+                    {open && hasDiff && (
+                      <div className="flex flex-col gap-3 bg-muted/20 px-4 pb-3">
+                        <DiffBlock label={t('admin.audit.before' as never)} value={l.old_value} />
+                        <DiffBlock label={t('admin.audit.after' as never)} value={l.new_value} />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="hidden md:block">
             <Table>
               <TableHeader>
                 <TableRow className="border-border">
@@ -180,7 +226,7 @@ export default function AdminAuditLogsPage() {
                           {formatDateTime(l.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className={`text-xs ${actionTone(l.action)}`}>{humanize(l.action)}</Badge>
+                          <Badge variant="outline" className={`whitespace-nowrap text-xs ${actionTone(l.action)}`}>{humanize(l.action)}</Badge>
                         </TableCell>
                         <TableCell className="text-sm text-foreground/90">
                           {humanize(l.entity_type)}
@@ -217,6 +263,8 @@ export default function AdminAuditLogsPage() {
                 })}
               </TableBody>
             </Table>
+            </div>
+            </>
           )}
         </CardContent>
       </Card>

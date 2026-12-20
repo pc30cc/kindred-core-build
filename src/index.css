@@ -603,6 +603,23 @@ html[lang="en"] * {
 .admin-main table {
   font-variant-numeric: tabular-nums;
 }
+/* Phones: a row of tabs wider than the screen scrolls sideways instead of
+   pushing the page wider than the phone. */
+@media (max-width: 767px) {
+  .admin-main [role="tablist"] {
+    max-width: 100%;
+    overflow-x: auto;
+    justify-content: flex-start;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .admin-main [role="tablist"]::-webkit-scrollbar {
+    display: none;
+  }
+  .admin-main [role="tablist"] > [role="tab"] {
+    flex-shrink: 0;
+  }
+}
 .admin-main thead tr {
   background: hsl(var(--muted) / 0.45);
 }

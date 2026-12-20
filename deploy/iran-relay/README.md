@@ -104,7 +104,14 @@ gets `turn` with the relay's URLs and a credential minted for that token
 password `base64(HMAC-SHA1(secret, username))`. Every other caller gets
 `turn.urls` empty. The country is the one Cloudflare saw
 (`getClientCountry`, `server/utils/clientIp.ts`, believed only from a
-Cloudflare hop); an unknown country is not on the list.
+Cloudflare hop); when the request did not come through Cloudflare (its proxy
+turned off for the API host) or Cloudflare named no country, it is the
+country of the caller's own address in the local MaxMind database (Super
+Admin → Map & Geo, the one the visitor map reads; `callerCountry` in
+`participantToken.ts`). That address is the one `getClientIp` trusts, never a
+header the caller sent. An unknown country is not on the list. Before this
+fallback (2026-12-20), turning off Cloudflare's proxy for `api.webyar.ai` left
+every caller in Iran without the relay, and their calls had no media.
 
 The call-centre widget's join token and the operator's accept had no `turn`
 before the relay. They carry one only when the countries list names countries

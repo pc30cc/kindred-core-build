@@ -18,7 +18,9 @@
 import { randomBytes } from 'node:crypto';
 import type { Request } from 'express';
 import type { ServerConfig } from '../../config.js';
-import { getClientCountry } from '../../utils/clientIp.js';
+import { getClientCountry, getClientIp } from '../../utils/clientIp.js';
+import { getMapGeoSettingsCached } from '../geo/settings.js';
+import { lookupMaxmindLocal } from '../geo/maxmindLocal.js';
 import {
   getCallNetworkBundle,
   getTurnSharedSecret,
@@ -39,15 +41,48 @@ function limitedToCountries(countries: readonly string[] | undefined): boolean {
 }
 
 /**
+ * The caller's country, for the relay's list. Cloudflare's, when the request
+ * came through Cloudflare (server/utils/clientIp.ts believes cf-ipcountry only
+ * from a Cloudflare hop). Otherwise the country of the caller's own address
+ * in the local MaxMind database (Super Admin -> Map & Geo, the one the visitor
+ * map reads; no network call): with Cloudflare's proxy turned off for the API
+ * host there is no header, and a caller in Iran must still get the relay
+ * (2026-12-20: two calls from Iran had no media while api.webyar.ai was
+ * served without Cloudflare). The address is the one getClientIp trusts (the
+ * socket's own peer when no Cloudflare hop is in front), never a header a
+ * client chose. Unknown, or no request at all, is null.
+ */
+async function callerCountry(config: ServerConfig, req: Request | null | undefined): Promise<string | null> {
+  if (!req) return null;
+  const viaCloudflare = getClientCountry(req);
+  if (viaCloudflare) return viaCloudflare;
+  const ip = getClientIp(req);
+  if (!ip) return null;
+  try {
+    const geo = await getMapGeoSettingsCached(config);
+    const local = geo.maxmind_local;
+    if (!local?.enabled || !local.db_path) return null;
+    const hit = await lookupMaxmindLocal(local.db_path, ip, { autoReload: local.auto_reload });
+    const cc = hit?.country_code?.trim().toUpperCase() ?? '';
+    return /^[A-Z]{2}$/.test(cc) ? cc : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Whether this caller is one the relay is for. An empty list or `*` is
  * everyone (every row written before the list existed). Otherwise the
- * caller's country as Cloudflare saw it (server/utils/clientIp.ts believes
- * the header only from a Cloudflare hop), and an unknown country, or no
+ * caller's country (callerCountry above), and an unknown country, or no
  * request at all, is not on any list.
  */
-function relayServesCaller(countries: readonly string[] | undefined, req: Request | null | undefined): boolean {
+async function relayServesCaller(
+  config: ServerConfig,
+  countries: readonly string[] | undefined,
+  req: Request | null | undefined,
+): Promise<boolean> {
   if (!limitedToCountries(countries)) return true;
-  const country = req ? getClientCountry(req) : null;
+  const country = await callerCountry(config, req);
   return country !== null && countries.includes(country);
 }
 
@@ -126,7 +161,7 @@ export async function buildTokenNetworkBundle(
 ): Promise<TokenNetworkBundle> {
   const network = await getCallNetworkBundle(config);
   let turn: CallTurnConfig = { ...network.turn };
-  if (turn.urls.length > 0 && !relayServesCaller(turn.countries, req)) turn = withoutRelay(turn);
+  if (turn.urls.length > 0 && !(await relayServesCaller(config, turn.countries, req))) turn = withoutRelay(turn);
   if (turn.urls.length > 0 && turn.static_secret_present) {
     try {
       const sharedSecret = await getTurnSharedSecret(config);

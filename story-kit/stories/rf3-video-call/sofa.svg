@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="600" height="300">
+<!-- f3-video-call: the shop's sofa (an illustration). The product page shows it,
+     and the operator's camera scene (scene.js) draws the same artwork in a room. -->
+<defs>
+  <linearGradient id="gBack" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A3472"/><stop offset="1" stop-color="#24204E"/></linearGradient>
+  <linearGradient id="gCush" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4C4689"/><stop offset=".5" stop-color="#38326F"/><stop offset="1" stop-color="#282454"/></linearGradient>
+  <linearGradient id="gSeat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#554E93"/><stop offset="1" stop-color="#38326F"/></linearGradient>
+  <linearGradient id="gFront" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#302B61"/><stop offset="1" stop-color="#201C43"/></linearGradient>
+  <linearGradient id="gArmL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3E3878"/><stop offset=".7" stop-color="#322C65"/><stop offset="1" stop-color="#282354"/></linearGradient>
+  <linearGradient id="gArmR" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#302A61"/><stop offset=".7" stop-color="#342E69"/><stop offset="1" stop-color="#282354"/></linearGradient>
+  <linearGradient id="gArmTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5E589B"/><stop offset="1" stop-color="#3B3573" stop-opacity="0"/></linearGradient>
+  <linearGradient id="gBase" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#272353"/><stop offset="1" stop-color="#1B183A"/></linearGradient>
+  <linearGradient id="gLeg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#A9764A"/><stop offset="1" stop-color="#6F4627"/></linearGradient>
+  <linearGradient id="gPillow" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F2BE57"/><stop offset="1" stop-color="#D99A2B"/></linearGradient>
+  <linearGradient id="gPillow2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBF4EA"/><stop offset="1" stop-color="#E7DAC6"/></linearGradient>
+  <radialGradient id="gSheen" cx=".35" cy=".25" r=".7"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <pattern id="pWeave" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+    <rect width="5" height="5" fill="none"/><path d="M0 0V5" stroke="#fff" stroke-opacity=".075" stroke-width="1.3"/>
+  </pattern>
+  <pattern id="pKnit" width="8" height="8" patternUnits="userSpaceOnUse">
+    <path d="M0 4l4-3 4 3M0 8l4-3 4 3" fill="none" stroke="#C9B79C" stroke-opacity=".55" stroke-width="1"/>
+  </pattern>
+  <clipPath id="cFabric">
+    <rect x="58" y="58" width="484" height="140" rx="36"/>
+    <rect x="22" y="118" width="80" height="136" rx="32"/>
+    <rect x="498" y="118" width="80" height="136" rx="32"/>
+    <rect x="40" y="188" width="520" height="66" rx="20"/>
+  </clipPath>
+</defs>
+
+<!-- legs: tapered oak, splayed -->
+<path d="M84 246h22l-8 46q-1 4-4.5 4h-1q-3.5 0-4-4z" fill="url(#gLeg)"/>
+<path d="M494 246h22l-4 46q-.5 4-4 4h-1q-3.5 0-4.5-4z" fill="url(#gLeg)"/>
+<path d="M150 248h14l-3 30q-.5 3-3 3h-.5q-2.5 0-3-3z" fill="#6F4627" opacity=".75"/>
+<path d="M436 248h14l-4.5 30q-.5 3-3 3h-.5q-2.5 0-3-3z" fill="#6F4627" opacity=".75"/>
+
+<!-- base rail -->
+<rect x="40" y="200" width="520" height="54" rx="20" fill="url(#gBase)"/>
+
+<!-- backrest shell -->
+<rect x="58" y="58" width="484" height="140" rx="36" fill="url(#gBack)"/>
+<!-- back cushions -->
+<g>
+  <rect x="82" y="70" width="148" height="122" rx="28" fill="url(#gCush)"/>
+  <rect x="226" y="70" width="148" height="122" rx="28" fill="url(#gCush)"/>
+  <rect x="370" y="70" width="148" height="122" rx="28" fill="url(#gCush)"/>
+  <path d="M106 80q50-8 100 0" stroke="#fff" stroke-opacity=".16" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M250 80q50-8 100 0" stroke="#fff" stroke-opacity=".16" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M394 80q50-8 100 0" stroke="#fff" stroke-opacity=".16" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <!-- the seams between back cushions -->
+  <path d="M228 76v110M372 76v110" stroke="#1D193E" stroke-opacity=".55" stroke-width="3"/>
+</g>
+
+<!-- seat cushions: top faces, then front faces -->
+<g>
+  <rect x="92" y="166" width="144" height="40" rx="14" fill="url(#gSeat)"/>
+  <rect x="228" y="166" width="144" height="40" rx="14" fill="url(#gSeat)"/>
+  <rect x="364" y="166" width="144" height="40" rx="14" fill="url(#gSeat)"/>
+  <rect x="92" y="194" width="144" height="34" rx="12" fill="url(#gFront)"/>
+  <rect x="228" y="194" width="144" height="34" rx="12" fill="url(#gFront)"/>
+  <rect x="364" y="194" width="144" height="34" rx="12" fill="url(#gFront)"/>
+  <path d="M104 196h120M240 196h120M376 196h120" stroke="#5F589F" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>
+  <path d="M232 170v54M368 170v54" stroke="#1D193E" stroke-opacity=".6" stroke-width="3"/>
+</g>
+
+<!-- arms -->
+<rect x="22" y="118" width="80" height="136" rx="32" fill="url(#gArmL)"/>
+<rect x="498" y="118" width="80" height="136" rx="32" fill="url(#gArmR)"/>
+<rect x="26" y="120" width="72" height="34" rx="17" fill="url(#gArmTop)"/>
+<rect x="502" y="120" width="72" height="34" rx="17" fill="url(#gArmTop)"/>
+
+<!-- velvet: the weave and a soft sheen over every fabric part -->
+<g clip-path="url(#cFabric)">
+  <rect x="0" y="40" width="600" height="230" fill="url(#pWeave)"/>
+  <rect x="0" y="40" width="600" height="230" fill="url(#gSheen)"/>
+</g>
+
+<!-- throw pillows -->
+<g transform="rotate(-11 150 150)">
+  <path d="M104 112q46-10 92 0q8 40 0 80q-46 10-92 0q-8-40 0-80z" fill="url(#gPillow)"/>
+  <path d="M104 112q46-10 92 0q8 40 0 80q-46 10-92 0q-8-40 0-80z" fill="none" stroke="#B97E1C" stroke-opacity=".35" stroke-width="2"/>
+  <circle cx="150" cy="152" r="4" fill="#B97E1C" opacity=".6"/>
+</g>
+<g transform="rotate(7 262 156)">
+  <path d="M224 124q38-8 76 0q7 32 0 64q-38 8-76 0q-7-32 0-64z" fill="url(#gPillow2)"/>
+  <path d="M224 124q38-8 76 0q7 32 0 64q-38 8-76 0q-7-32 0-64z" fill="url(#pKnit)"/>
+</g>
+</svg>

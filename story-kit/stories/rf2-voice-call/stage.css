@@ -1,0 +1,299 @@
+/* rf2-voice-call: the RESPOK edition of f2-voice-call's stage (logo, title line, clinic
+   site, sound waves, flying mark, cursor). Every CSS animation here is paused and seeked
+   per frame by capture.cjs on the same virtual clock as the widget's own animations, so
+   delays below are story seconds. f2's timings, RESPOK's lockup (as rs1-widget builds it)
+   and RESPOK's colours only (kit/respok.css): Ink #16142B, Signal #FF5A3C; no turquoise. */
+
+/* English, left to right: kit.css sets the body RTL (WebYar's Persian); the clinic's page,
+   its booking strip and the title line's disc (at the start) follow the text's direction. */
+body { direction: ltr; }
+
+/* ---------- slow drifting light, under everything ---------- */
+.orb { position: absolute; border-radius: 50%; pointer-events: none; z-index: 0; }
+.orb.o1 { width: 980px; height: 980px; left: 420px; top: -260px;
+  background: radial-gradient(closest-side, rgba(255,90,60,.10), transparent);
+  animation: drift1 31s ease-in-out both; }
+.orb.o2 { width: 1040px; height: 1040px; left: -480px; top: 1120px;
+  background: radial-gradient(closest-side, rgba(48,44,89,.10), transparent);
+  animation: drift2 31s ease-in-out both; }
+@keyframes drift1 { from { transform: translate(0,0); } to { transform: translate(-160px, 140px); } }
+@keyframes drift2 { from { transform: translate(0,0); } to { transform: translate(140px, -110px); } }
+
+/* ---------- the logo (0 – 3.85 s): RESPOK's horizontal Thread lockup (as rs1-widget) ----------
+   The box: 720 px wide (viewBox 804.8 x 184 → 164.6 px tall), its centre at y 805,
+   where WebYar's lockup has its centre, so the tagline keeps its place (top 968). */
+.logo { position: absolute; left: 0; right: 0; margin: 0 auto; top: 723px; width: 720px; z-index: 3; }
+.logo svg { display: block; width: 100%; height: auto; overflow: visible; }
+.halo {
+  position: absolute; left: -35%; width: 170%; aspect-ratio: 1; top: 50%; margin-top: -85%;
+  border-radius: 50%; pointer-events: none; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255,90,60,.16), rgba(255,90,60,.06) 45%, rgba(48,44,89,.03) 70%, transparent);
+  animation: haloIn 1.3s var(--ease-out) .05s both, haloRest 1.1s ease-in-out 1.4s forwards, out .3s ease-in 3.47s forwards;
+}
+@keyframes haloIn   { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes haloRest { from { opacity: 1; } to { opacity: .6; } }
+@keyframes out { to { opacity: 0; } }
+
+/* SVG parts. transform-box view-box + origin 0 0 = the lockup's own user units. */
+:where(.logo svg *) { transform-box: view-box; transform-origin: 0 0; }
+/* the symbol alone, 1.9x, centred on the lockup: its centre (96.2, 50) → the lockup's (402.4, 50) */
+.mk { animation: mkMove .8s var(--ease-out) 1s both; }
+@keyframes mkMove { from { transform: translate(219.62px, -45px) scale(1.9); } to { transform: translate(0,0) scale(1); } }
+/* the Question pill pops in (where f2's mark is drawn), then the Answer pill slides in as the
+   launcher's own answer does (rpk-kit-answer; where f2's mark floods) */
+.logo .mk-q { transform-box: fill-box; transform-origin: 0% 100%; animation: popQ .55s var(--ease-spring) .1s both; }
+@keyframes popQ { from { opacity: 0; transform: scale(.4); } 40% { opacity: 1; } to { opacity: 1; transform: none; } }
+.logo .mk-a { transform-box: fill-box; transform-origin: 100% 0%; animation: slideA .5s cubic-bezier(.3,1.4,.5,1) .5s both; }
+@keyframes slideA { 0% { opacity: 0; transform: translateX(34px); } 60% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.logo .mk-ring { fill: none; stroke: #FF5A3C; stroke-width: 2; transform-box: fill-box; transform-origin: 50% 50%;
+  animation: ringOnce 1.2s var(--ease-out) .82s both, out .3s ease-in 3.47s forwards; }
+@keyframes ringOnce { 0% { opacity: 0; transform: scale(.85); } 15% { opacity: .7; } 100% { opacity: 0; transform: scale(2.1); } }
+
+/* ---------- the ring (2.62 – 3.46 s): the symbol shakes like a ringing phone, waves leave it ---------- */
+/* the shake turns the symbol about its own centre (its two pills' box, 104 x 92) */
+.logo .mk-wig { transform-box: fill-box; transform-origin: 50% 50%; animation: ringWig .84s linear 2.62s both; }
+@keyframes ringWig {
+  0%   { transform: rotate(0deg) scale(1); }
+  7%   { transform: rotate(-12deg) scale(1.05); }
+  18%  { transform: rotate(11deg) scale(1.07); }
+  30%  { transform: rotate(-11deg) scale(1.07); }
+  42%  { transform: rotate(10deg) scale(1.07); }
+  54%  { transform: rotate(-8deg) scale(1.06); }
+  66%  { transform: rotate(6deg) scale(1.05); }
+  78%  { transform: rotate(-3.5deg) scale(1.03); }
+  89%  { transform: rotate(1.5deg) scale(1.01); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+/* the waves end with the word: their own fade-out at 3.47 s, so nothing of the lockup is drawn
+   once the site rises (3.78 s); the last one (3.14 s) would otherwise run on to 4.39 s */
+.logo .mk-wave { fill: none; stroke: #FF5A3C; stroke-width: 2.6; opacity: 0; transform-box: fill-box; transform-origin: 50% 50%;
+  animation: wave 1.25s cubic-bezier(.2,.7,.3,1) both, out .3s ease-in 3.47s forwards; }
+.logo .mk-wave.w1 { animation-delay: 2.62s, 3.47s; } .logo .mk-wave.w2 { animation-delay: 2.88s, 3.47s; } .logo .mk-wave.w3 { animation-delay: 3.14s, 3.47s; }
+@keyframes wave { 0% { opacity: 0; transform: scale(1); } 12% { opacity: .7; } 100% { opacity: 0; transform: scale(2.6); } }
+
+/* the word comes out from behind the symbol, left to right (at f2's word time, 1.3 s); then it leaves with the lines */
+.word { animation: out .3s ease-in 3.47s forwards; }
+.logo .wd { animation: wordOut 1s cubic-bezier(.22,1,.36,1) 1.3s both; }
+@keyframes wordOut { from { transform: translateX(-600px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(0); opacity: 1; } }
+/* while the mark flies, the lockup's own mark is hidden (stage.js) */
+.logo.flying .mk { visibility: hidden; }
+
+/* ---------- the line under the logo, and the feature's title line ---------- */
+.desc {
+  position: absolute; left: 72px; right: 72px; top: 968px; text-align: center; z-index: 3; white-space: nowrap;
+  font-size: 46px; line-height: 1.5; font-weight: 500; color: #3D3B55; letter-spacing: -.005em;
+  animation: rise .9s var(--ease-out) 1.95s both, leave .3s ease-in 3.47s forwards;
+}
+.desc b { font-weight: 700; }
+@keyframes leave { to { opacity: 0; transform: translateY(-16px); } }
+
+/* one centred row, no pill (SERIES-FIX §1, as f1 draws it): the glyph disc at the start
+   (the left, in LTR), then "X, Y" (816 px wide at 46 px, under the 936 px limit). Its top
+   edge is 1062 px (the tagline's box ends at 968 + 69 = 1037, + 25). It rises in 0.25 s
+   after the tagline and leaves with it. */
+.title {
+  position: absolute; left: 0; right: 0; margin: 0 auto; top: 1062px; z-index: 3; width: max-content;
+  display: flex; align-items: center; gap: 16px; white-space: nowrap;
+  font-size: 46px; line-height: 66px; font-weight: 700; color: #16142B; letter-spacing: -.005em;
+  animation: titleIn .85s var(--ease-out) 2.2s both, leave .3s ease-in 3.47s forwards;
+}
+.title .tt { display: block; }
+.title .disc {
+  flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+  background: #16142B; box-shadow: 0 8px 18px rgba(22,20,43,.26);
+}
+/* the phone handset, a white line icon on the Ink disc; one small wiggle of its own, as the symbol rings (2.62 s) */
+.title .disc svg { display: block; width: 28px; height: 28px; overflow: visible; transform-origin: 50% 50%;
+  animation: discWig .66s ease-in-out 2.62s both; }
+@keyframes titleIn { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+@keyframes discWig {
+  0%   { transform: rotate(0deg); }
+  18%  { transform: rotate(-11deg); }
+  40%  { transform: rotate(9deg); }
+  62%  { transform: rotate(-5deg); }
+  82%  { transform: rotate(2deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* ---------- the ending: the opening in reverse (classes set by capture.cjs) ----------
+   .story.ending: the website sinks away while the mark flies back up.
+   .story.rebuild: the mark has landed in the centre (alone, 1.9x, as at 1 s); it
+   rings once more, the lockup builds again as it did from 1 s on (rs1's moves), the
+   title line comes back under the tagline, and all of it stays, breathing softly.
+   New keyframe names, so each one starts fresh at the moment its class is set. */
+.story.ending .site { animation: siteOut .75s cubic-bezier(.55, 0, .75, .2) both; }
+@keyframes siteOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(40px) scale(.965); } }
+
+.story.rebuild .halo { animation: haloInB 1.1s var(--ease-out) both, haloRestB 1.1s ease-in-out 1.2s forwards, haloBreath 2.6s ease-in-out 2.3s infinite alternate; }
+@keyframes haloInB    { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes haloRestB  { from { opacity: 1; } to { opacity: .6; } }
+@keyframes haloBreath { from { opacity: .6; transform: scale(1); } to { opacity: .78; transform: scale(1.04); } }
+.story.rebuild .mk { animation: mkMoveB .8s var(--ease-out) .1s both; }
+@keyframes mkMoveB { from { transform: translate(219.62px, -45px) scale(1.9); } to { transform: translate(0,0) scale(1); } }
+.story.rebuild .logo .mk-wig { animation: ringWigB .84s linear 0s both; }
+@keyframes ringWigB {
+  0%   { transform: rotate(0deg) scale(1); }
+  8%   { transform: rotate(-10deg) scale(1.04); }
+  20%  { transform: rotate(9deg) scale(1.05); }
+  33%  { transform: rotate(-8deg) scale(1.05); }
+  46%  { transform: rotate(7deg) scale(1.04); }
+  60%  { transform: rotate(-5deg) scale(1.03); }
+  74%  { transform: rotate(3deg) scale(1.02); }
+  87%  { transform: rotate(-1.2deg) scale(1.01); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+.story.rebuild .logo .mk-wave { animation: waveB 1.25s cubic-bezier(.2,.7,.3,1) both; }
+.story.rebuild .logo .mk-wave.w1 { animation-delay: 0s; }
+.story.rebuild .logo .mk-wave.w2 { animation-delay: .26s; }
+.story.rebuild .logo .mk-wave.w3 { animation-delay: .52s; }
+@keyframes waveB { 0% { opacity: 0; transform: scale(1); } 12% { opacity: .7; } 100% { opacity: 0; transform: scale(2.6); } }
+.story.rebuild .logo .mk-ring { animation: ringOnceB 1.2s var(--ease-out) both; }
+@keyframes ringOnceB { 0% { opacity: 0; transform: scale(.85); } 15% { opacity: .7; } 100% { opacity: 0; transform: scale(2.1); } }
+.story.rebuild .word { animation: none; }
+.story.rebuild .logo .wd { animation: wordOutB 1s cubic-bezier(.22,1,.36,1) .4s both; }
+@keyframes wordOutB { from { transform: translateX(-600px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(0); opacity: 1; } }
+.story.rebuild .desc { animation: riseB .9s var(--ease-out) 1.0s both; }
+@keyframes riseB { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+.story.rebuild .title { animation: titleInB .85s var(--ease-out) 1.25s both; }
+@keyframes titleInB { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+/* its disc wiggles once as the line lands (settled 2.16 s after the landing), as f1's sparkle twists */
+.story.rebuild .title .disc svg { animation: discWigB .66s ease-in-out 1.5s both; }
+@keyframes discWigB {
+  0%   { transform: rotate(0deg); }
+  18%  { transform: rotate(-11deg); }
+  40%  { transform: rotate(9deg); }
+  62%  { transform: rotate(-5deg); }
+  82%  { transform: rotate(2deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* ---------- the website (from 3.78 s, once the lockup has left): a beauty clinic's booking page ---------- */
+/* The browser window: 984 px wide, 48 px from each side. Its page area (below the
+   bar) is the viewport the real widget is pinned to (capture.cjs places <gs-widget>
+   exactly over .page and clips it there, as a browser window clips a page). */
+.site {
+  position: absolute; left: 48px; top: 262px; width: 984px; height: 1344px; z-index: 1;
+  border-radius: 36px; overflow: hidden; background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.06), 0 40px 100px rgba(22,20,43,.12), 0 10px 28px rgba(22,20,43,.07);
+  animation: siteIn .8s var(--ease-out) 3.78s both;
+}
+@keyframes siteIn { from { opacity: 0; transform: translateY(40px) scale(.965); } to { opacity: 1; transform: none; } }
+.site .bar {
+  position: relative; height: 64px; display: flex; align-items: center; justify-content: center; direction: ltr;
+  background: linear-gradient(180deg, #FCFCFD, #F5F5F8); border-bottom: 1.5px solid rgba(22,20,43,.06);
+}
+.site .lights { position: absolute; left: 28px; top: 0; bottom: 0; display: flex; align-items: center; gap: 11px; }
+.site .lights i { width: 15px; height: 15px; border-radius: 50%; background: #E4E3EC; }
+.site .url {
+  display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 26px 0 22px; border-radius: 20px;
+  background: #fff; border: 1.5px solid rgba(22,20,43,.07); color: #5E5C75; font-size: 22px; font-weight: 500; direction: ltr;
+}
+.site .url svg { width: 19px; height: 19px; color: #5E5C75; }
+.site .page { position: relative; height: 1280px; padding: 34px 48px 0; background: #fff; }
+
+/* skeleton pieces */
+.sk { display: block; height: 16px; border-radius: 8px; background: #ECEBF1; }
+.sk.faint { background: #F3F2F6; }
+.w60 { width: 60px; } .w70 { width: 70px; } .w84 { width: 84px; } .w90 { width: 90px; } .w150 { width: 150px; }
+.w200 { width: 200px; height: 22px; border-radius: 11px; } .w220 { width: 220px; height: 24px; border-radius: 12px; }
+.w40p { width: 40%; } .w45p { width: 45%; } .w50p { width: 50%; } .w60p { width: 60%; } .w70p { width: 70%; }
+
+.nav { display: flex; align-items: center; justify-content: space-between; height: 56px; }
+.nav .brand { display: flex; align-items: center; gap: 16px; }
+.nav .tile {
+  display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 16px;
+  background: linear-gradient(140deg, #F3B9AB, #E3948B);
+}
+.nav .tile svg { width: 28px; height: 28px; }
+.nav .menu { display: flex; align-items: center; gap: 26px; }
+.book-btn {
+  display: inline-flex; align-items: center; height: 48px; padding: 0 26px; border-radius: 24px;
+  background: linear-gradient(135deg, #302C59, #16142B); color: #fff; font-size: 20px; font-weight: 700;
+  box-shadow: 0 8px 18px rgba(22,20,43,.22);
+}
+
+.hero {
+  display: flex; align-items: stretch; gap: 34px; margin-top: 38px; height: 276px; padding: 0 0 0 40px; border-radius: 32px; overflow: hidden;
+  background: linear-gradient(105deg, #FFF2EE 0%, #F9F8FB 52%, #ECEBF4 100%);
+}
+.hero .copy { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+.hero .sk.t1 { width: 86%; height: 36px; border-radius: 18px; background: #E3E1EC; }
+.hero .sk.t2 { width: 58%; height: 36px; border-radius: 18px; background: #E3E1EC; margin-bottom: 6px; }
+.hero .sk.s1 { width: 90%; background: #EAE9F0; } .hero .sk.s2 { width: 64%; background: #EAE9F0; }
+.hero .ctas { display: flex; gap: 14px; margin-top: 10px; }
+.hero .cta { width: 150px; height: 50px; border-radius: 25px; background: linear-gradient(135deg, #4B4680, #2A2650); opacity: .85; }
+.hero .cta2 { width: 118px; height: 50px; border-radius: 25px; border: 2px solid #E0DEEA; }
+.hero .art { position: relative; flex: none; width: 360px; }
+/* a large pale disc behind all three arches (drawn first, so they cover its lower half): a backdrop, never a head over a body */
+.art .sun { position: absolute; width: 236px; height: 236px; border-radius: 50%; left: 74px; top: 20px; background: #FCE4DA; }
+.art .arch { position: absolute; bottom: 0; border-radius: 999px 999px 0 0; }
+.art .a1 { left: 36px; width: 132px; height: 214px; background: #D9D7E8; }
+.art .a2 { left: 150px; width: 112px; height: 168px; background: #F6CFC2; }
+.art .a3 { left: 246px; width: 92px; height: 126px; background: #FFFFFF; box-shadow: inset 0 0 0 2px #EAE9F1; }
+.art .leaf { position: absolute; border-radius: 0 100% 0 100%; background: #F3A592; }
+.art .l1 { width: 46px; height: 46px; left: 18px; top: 74px; transform: rotate(-12deg); }
+.art .l2 { width: 34px; height: 34px; left: 60px; top: 46px; transform: rotate(18deg); background: #F8C6B9; }
+
+.book {
+  margin-top: 34px; padding: 26px 26px 28px; border-radius: 30px; background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.05), 0 14px 32px rgba(22,20,43,.05);
+}
+.book-head { display: flex; align-items: center; justify-content: space-between; height: 32px; }
+.book .month { display: inline-flex; align-items: center; gap: 10px; color: #5E5C75; font-size: 22px; font-weight: 600; }
+.book .month svg { width: 24px; height: 24px; color: #FF5A3C; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; margin-top: 22px; }
+.day {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 112px;
+  border-radius: 22px; background: #F5F5F8; box-shadow: inset 0 0 0 1.5px rgba(22,20,43,.04);
+}
+.day small { font-size: 20px; line-height: 1; color: #8B89A0; font-weight: 500; }
+.day b { font-size: 32px; line-height: 1.25; color: #2B2940; font-weight: 700; }
+.day.today { background: #fff; box-shadow: inset 0 0 0 2px rgba(255,90,60,.5); }
+.day.today::after { content: ''; position: absolute; bottom: 12px; width: 7px; height: 7px; border-radius: 50%; background: #FF5A3C; }
+.day.off { opacity: .45; }
+.slots { display: flex; gap: 12px; margin-top: 20px; }
+.slot {
+  display: inline-flex; align-items: center; justify-content: center; height: 54px; padding: 0 26px; border-radius: 27px;
+  box-shadow: inset 0 0 0 1.5px #E4E3EC; color: #3D3B55; font-size: 22px; font-weight: 600;
+}
+/* the booking the call made (set by capture.cjs once the panel has closed) */
+.pick.on { background: linear-gradient(155deg, #302C59 0%, #1E1B3B 50%, #16142B 100%); box-shadow: 0 10px 22px rgba(22,20,43,.26); color: #fff;
+  animation: pickOn .55s var(--ease-spring) both; }
+.pick.on small, .pick.on b { color: #fff; }
+.slot.pick.on { animation-delay: .12s; }
+@keyframes pickOn { 0% { transform: scale(.86); filter: saturate(.4) brightness(1.25); } 100% { transform: scale(1); filter: none; } }
+
+.row-title { display: flex; align-items: center; justify-content: space-between; margin-top: 40px; }
+.svc { display: flex; flex-direction: column; gap: 16px; margin-top: 22px; }
+.svc .item {
+  display: flex; align-items: center; gap: 22px; height: 112px; padding: 0 22px; border-radius: 26px; background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.05), 0 12px 28px rgba(22,20,43,.045);
+}
+.svc .ico { display: flex; align-items: center; justify-content: center; flex: none; width: 72px; height: 72px; border-radius: 20px; }
+.svc .ico svg { width: 34px; height: 34px; }
+.svc .ico.i1 { background: #FCEDEA; color: #DE8E84; }
+.svc .ico.i2 { background: #EEEDF5; color: #4B4680; }
+.svc .ico.i3 { background: #F3F2F7; color: #5E5C75; }
+.svc .lines { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.svc .dur { flex: none; width: 92px; height: 22px; border-radius: 11px; background: #EFEEF3; }
+.svc .go { flex: none; width: 104px; height: 46px; border-radius: 23px; box-shadow: inset 0 0 0 2px #E4E3EC; }
+
+/* ---------- the sound around the widget (stage.js) ---------- */
+.waves { position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  /* the browser bar stays clean: the waves pass behind it (the window's bar, x 48-1032, y 262-326) */
+  clip-path: path(evenodd, 'M0 0H1080V1920H0Z M48 262H1032V326H48Z'); }
+.waves .wv, .waves .aura { position: absolute; left: 0; top: 0; visibility: hidden; will-change: transform, opacity; }
+.waves .wv { border: 3.5px solid #FF5A3C; box-shadow: 0 0 22px rgba(255,90,60,.30), inset 0 0 22px rgba(255,90,60,.14); }
+.waves .aura { box-shadow: 0 0 0 10px rgba(255,90,60,.18), 0 0 90px 30px rgba(255,90,60,.30); }
+
+/* ---------- the flying mark, the cursor, the click ripple ---------- */
+.flymark, .cursor, .ripple { position: fixed; left: 0; top: 0; pointer-events: none; visibility: hidden; }
+.flymark { z-index: 2147483647; overflow: visible; transform-origin: 0 0; will-change: transform; }
+.cursor {
+  z-index: 2147483647; width: 46px; height: 67px; transform-origin: 6.4% 5.9%; overflow: visible;
+  filter: drop-shadow(0 6px 10px rgba(22,20,43,.28)) drop-shadow(0 1px 2px rgba(22,20,43,.3));
+}
+.ripple {
+  z-index: 2147483646; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+  border: 4px solid rgba(255,90,60,.85); background: rgba(255,90,60,.12);
+}

@@ -39,6 +39,7 @@ import { notificationEmailUnsubscribeRouter } from './routes/notificationEmailUn
 import { pushRouter } from './routes/push.js';
 import { workspaceAlertsRouter } from './routes/workspaceAlerts.js';
 import { availabilityRouter } from './routes/availability.js';
+import { onboardingRouter } from './routes/onboarding.js';
 import { mobilePromotionsRouter } from './routes/mobilePromotions.js';
 import { platformOriginsPublicRouter } from './routes/platformOriginsPublic.js';
 import { desktopAppPublicRouter } from './routes/desktopAppPublic.js';
@@ -548,6 +549,9 @@ app.use('/api/mobile-app', mobilePromotionsRouter);
 
 // Self-service per-user availability schedule
 app.use('/api/availability', availabilityRouter);
+// The getting-started guide: the person's own state and the workspace's setup
+// checklist (migration 309; docs/operations/ONBOARDING_GUIDE.md).
+app.use('/api/onboarding', onboardingRouter);
 app.use('/api/operator-activity', operatorActivityRouter);
 
 // Billing — the simple prepaid-account billing (docs/billing/SIMPLE_BILLING.md);

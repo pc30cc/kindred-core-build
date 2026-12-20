@@ -32,7 +32,7 @@ export function ArtHeader({ nav, compact, wide = false }: { nav: ArtNav; compact
   const searchIcon = (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" data-shell="search" aria-label={searchLabel} aria-keyshortcuts="Meta+K Control+K" onClick={openCommandPalette} className={artIconButton}>
+        <button type="button" data-shell="search" data-tour="search" aria-label={searchLabel} aria-keyshortcuts="Meta+K Control+K" onClick={openCommandPalette} className={artIconButton}>
           <Search />
         </button>
       </TooltipTrigger>

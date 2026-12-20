@@ -139,6 +139,7 @@ function SideItem({
         to={item.to}
         data-nav-item
         data-side-item
+        data-tour={`nav-${item.key}`}
         data-state={state}
         data-active={state === 'page'}
         aria-current={state === 'page' ? 'page' : undefined}
@@ -462,6 +463,7 @@ export function ArtSidebar({
             <button
               type="button"
               data-shell="side-search"
+              data-tour="search"
               aria-label={searchLabel}
               aria-keyshortcuts="Meta+K Control+K"
               onClick={openCommandPalette}

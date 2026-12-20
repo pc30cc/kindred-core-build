@@ -167,6 +167,7 @@ export function ArtPrimaryNav({
           key={item.key}
           to={item.to}
           data-nav-item
+          data-tour={`nav-${item.key}`}
           data-active={item.active}
           aria-current={item.active ? 'page' : undefined}
           className={cn(pill, pillState(item.active))}
@@ -182,6 +183,7 @@ export function ArtPrimaryNav({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
+              data-tour="nav-more"
               data-active={!!activeInMore}
               className={cn(
                 pill,

@@ -24,6 +24,7 @@ import { LockedDataBanner } from '@/components/layout/LockedDataBanner';
 import { SeatLockGate } from '@/components/members/SeatLocked';
 import { OperatorCallProvider } from '@/features/calls/OperatorCallContext';
 import { FloatingOperatorCallWindow } from '@/features/calls/FloatingOperatorCallWindow';
+import { OnboardingHost } from '@/features/onboarding/OnboardingHost';
 import { TeamCallProvider } from '@/features/teamCalls/TeamCallContext';
 import { useOperatorHeartbeat } from '@/hooks/useOperatorHeartbeat';
 import { useOperatorPresenceChannel } from '@/hooks/useOperatorPresenceChannel';
@@ -389,6 +390,8 @@ export function AppLayout() {
             </SeatLockGate>
           </ArtShell>
           <FloatingOperatorCallWindow />
+          {/* The getting-started guide: first sign-in, replay, checklist (ONBOARDING_GUIDE.md). */}
+          <OnboardingHost workspaceId={workspace?.id} />
           {panelTheme.preview && (
             <PanelThemePreviewBar preview={panelTheme.preview} onEnd={panelTheme.endPreview} />
           )}
@@ -451,6 +454,8 @@ export function AppLayout() {
         {/* Survives route changes — reads the same LiveKit room as the
             sidebar surface so navigation never disconnects the call. */}
         <FloatingOperatorCallWindow />
+        {/* The getting-started guide: first sign-in, replay, checklist (ONBOARDING_GUIDE.md). */}
+        <OnboardingHost workspaceId={workspace?.id} />
         {panelTheme.preview && (
           <PanelThemePreviewBar preview={panelTheme.preview} onEnd={panelTheme.endPreview} />
         )}

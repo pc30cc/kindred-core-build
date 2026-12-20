@@ -343,6 +343,18 @@ describe('Account detail', () => {
     expect(calls.every((c) => c.method === 'GET')).toBe(true);
   });
 
+  it('a system entry leaves its actor cell empty, so a phone card has no blank line for it', async () => {
+    renderWith(null, `/admin/finance/accounts/${WS}`);
+    // The top-up was written by the payment, not by a person: no actor.
+    const system = await screen.findByTestId('ledger-row-l-topup');
+    const systemActor = system.querySelectorAll('td')[5];
+    expect(systemActor).toBeEmptyDOMElement();
+    expect(systemActor).not.toHaveAttribute('data-label');
+    const byAdmin = screen.getByTestId('ledger-row-l-admin').querySelectorAll('td')[5];
+    expect(byAdmin).toHaveTextContent('admin@platform.test');
+    expect(byAdmin).toHaveAttribute('data-label', 'By');
+  });
+
   it('opens a receipt in a dialog with the same document the customer prints', async () => {
     renderWith(null, `/admin/finance/accounts/${WS}`);
     const row = await screen.findByTestId('ledger-row-l-topup');

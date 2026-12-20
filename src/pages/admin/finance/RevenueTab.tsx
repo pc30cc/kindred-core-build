@@ -11,8 +11,12 @@
  */
 import { Fragment, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ChevronDown, ChevronRight, Download, Info, Landmark } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  ArrowDownUp, Banknote, CalendarClock, ChevronDown, ChevronRight, Coins, Download, Info, Landmark, Percent, Undo2, Users, Wallet,
+  type LucideIcon,
+} from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel, StatTile, type TileTone } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
@@ -82,27 +86,21 @@ function sumRows(rows: readonly RevenueRow[]): RevenueSums {
   return s;
 }
 
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="rounded-lg border border-border/70 p-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
-      {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
-    </div>
-  );
+function Kpi({ label, value, sub, icon = Banknote, tone = 'neutral' }: { label: string; value: string; sub?: string; icon?: LucideIcon; tone?: TileTone }) {
+  return <StatTile icon={icon} tone={tone} label={label} value={value} hint={sub} />;
 }
 
 function KpiRow({ title, sums, currency }: { title: string; sums: RevenueSums | null; currency: string }) {
   const { t, locale } = useTranslation();
   const m = (v: number) => money(v, locale, currency);
   return (
-    <div className="space-y-2">
-      <h4 className="text-sm font-medium text-muted-foreground">{title}</h4>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label={sbLabel(t, 'revenue.gross')} value={sums ? m(sums.gross_minor) : '—'} sub={sums ? `${sbLabel(t, 'revenue.payments')}: ${sums.payments}` : undefined} />
-        <Kpi label={sbLabel(t, 'revenue.tax')} value={sums ? m(sums.tax_minor) : '—'} />
-        <Kpi label={sbLabel(t, 'revenue.refunds')} value={sums ? m(sums.refund_gross_minor) : '—'} sub={sums && sums.refunds ? String(sums.refunds) : undefined} />
-        <Kpi label={sbLabel(t, 'revenue.netAfterRefunds')} value={sums ? m(sums.net_after_refunds_minor) : '—'} />
+    <div className="space-y-2.5">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Kpi icon={Banknote} tone="info" label={sbLabel(t, 'revenue.gross')} value={sums ? m(sums.gross_minor) : '—'} sub={sums ? `${sbLabel(t, 'revenue.payments')}: ${sums.payments}` : undefined} />
+        <Kpi icon={Percent} tone="neutral" label={sbLabel(t, 'revenue.tax')} value={sums ? m(sums.tax_minor) : '—'} />
+        <Kpi icon={Undo2} tone="danger" label={sbLabel(t, 'revenue.refunds')} value={sums ? m(sums.refund_gross_minor) : '—'} sub={sums && sums.refunds ? String(sums.refunds) : undefined} />
+        <Kpi icon={Wallet} tone="success" label={sbLabel(t, 'revenue.netAfterRefunds')} value={sums ? m(sums.net_after_refunds_minor) : '—'} />
       </div>
     </div>
   );
@@ -131,9 +129,9 @@ function RevenueChart({ report, currency }: { report: RevenueReport; currency: s
   const fmt = (v: number) => money(Math.round(v * factor), locale, currency);
   if (purposes.length === 0 && !hasRefunds) return null;
   return (
-    <div className="space-y-2">
-      <h4 className="text-sm font-medium text-muted-foreground">{sbLabel(t, 'revenue.chartTitle')}</h4>
-      <div className="h-64 w-full" dir="ltr">
+    <div className="space-y-2.5">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sbLabel(t, 'revenue.chartTitle')}</h3>
+      <div className="h-64 w-full rounded-xl border bg-muted/20 p-2 sm:h-72 sm:p-3" dir="ltr">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }} stackOffset="sign">
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
@@ -212,9 +210,10 @@ function MonthlyTable({ report, currency }: { report: RevenueReport; currency: s
   const current = report.months[report.months.length - 1];
   const total = report.totals[currency];
   const m = (v: number) => money(v, locale, currency);
+  const L = (key: string) => sbLabel(t, `revenue.${key}`);
   return (
-    <div className="overflow-x-auto">
-      <Table>
+    <div className="overflow-hidden rounded-xl border">
+      <Table className="admin-table-cards">
         <TableHeader>
           <TableRow>
             <TableHead>{sbLabel(t, 'revenue.month')}</TableHead>
@@ -240,25 +239,25 @@ function MonthlyTable({ report, currency }: { report: RevenueReport; currency: s
                   onClick={expandable ? () => setOpen(isOpen ? null : id) : undefined}
                   aria-expanded={expandable ? isOpen : undefined}
                 >
-                  <TableCell className="whitespace-nowrap font-medium">
+                  <TableCell className="whitespace-nowrap font-medium" data-primary="">
                     <span className="inline-flex items-center gap-1">
                       {expandable ? <Chevron className="h-3.5 w-3.5 text-muted-foreground rtl:-scale-x-100" aria-hidden /> : <span className="w-3.5" />}
                       {monthLabel(r.month, report.calendar, locale, t)}
                       {r.month === current && <span className="text-xs font-normal text-muted-foreground">({sbLabel(t, 'revenue.toDate')})</span>}
                     </span>
                   </TableCell>
-                  <TableCell className="text-end tabular-nums">{r.payments}</TableCell>
-                  <TableCell className="text-end tabular-nums">{m(r.gross_minor)}</TableCell>
-                  <TableCell className="text-end tabular-nums">{m(r.tax_minor)}</TableCell>
-                  <TableCell className="text-end tabular-nums">{m(r.net_minor)}</TableCell>
-                  <TableCell className="text-end tabular-nums">{r.refunds ? m(r.refund_gross_minor) : '—'}</TableCell>
-                  <TableCell className="text-end tabular-nums">{r.refunds ? m(r.refund_net_minor) : '—'}</TableCell>
-                  <TableCell className="text-end font-medium tabular-nums">{m(r.net_after_refunds_minor)}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={L('payments')}>{r.payments}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={L('gross')}>{m(r.gross_minor)}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={L('tax')}>{m(r.tax_minor)}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={L('net')}>{m(r.net_minor)}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={L('refunds')}>{r.refunds ? m(r.refund_gross_minor) : '—'}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={L('refundsNet')}>{r.refunds ? m(r.refund_net_minor) : '—'}</TableCell>
+                  <TableCell className="text-end font-semibold tabular-nums" data-label={L('netAfterRefunds')}>{m(r.net_after_refunds_minor)}</TableCell>
                 </TableRow>
                 {isOpen && (
                   <TableRow className="bg-muted/30 hover:bg-muted/30">
                     <TableCell colSpan={8}>
-                      <div className="grid gap-4 py-1 md:grid-cols-3">
+                      <div className="grid gap-4 py-1 md:grid-cols-3" data-month-split="">
                         <SplitTable
                           title={sbLabel(t, 'revenue.byPurpose')}
                           entries={Object.entries(r.by_purpose)}
@@ -285,15 +284,15 @@ function MonthlyTable({ report, currency }: { report: RevenueReport; currency: s
             );
           })}
           {total && (
-            <TableRow className="border-t-2 font-semibold hover:bg-transparent">
-              <TableCell />
-              <TableCell className="text-end tabular-nums">{total.payments}</TableCell>
-              <TableCell className="text-end tabular-nums">{m(total.gross_minor)}</TableCell>
-              <TableCell className="text-end tabular-nums">{m(total.tax_minor)}</TableCell>
-              <TableCell className="text-end tabular-nums">{m(total.net_minor)}</TableCell>
-              <TableCell className="text-end tabular-nums">{m(total.refund_gross_minor)}</TableCell>
-              <TableCell className="text-end tabular-nums">{m(total.refund_net_minor)}</TableCell>
-              <TableCell className="text-end tabular-nums">{m(total.net_after_refunds_minor)}</TableCell>
+            <TableRow className="border-t-2 bg-muted/40 font-semibold hover:bg-muted/40">
+              <TableCell data-primary="">{L('total')}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('payments')}>{total.payments}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('gross')}>{m(total.gross_minor)}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('tax')}>{m(total.tax_minor)}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('net')}>{m(total.net_minor)}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('refunds')}>{m(total.refund_gross_minor)}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('refundsNet')}>{m(total.refund_net_minor)}</TableCell>
+              <TableCell className="text-end tabular-nums" data-label={L('netAfterRefunds')}>{m(total.net_after_refunds_minor)}</TableCell>
             </TableRow>
           )}
         </TableBody>
@@ -306,17 +305,18 @@ function MovementsTable({ report, currency }: { report: RevenueReport; currency:
   const { t, locale } = useTranslation();
   const rows = report.ledger.filter((l) => l.currency === currency).slice().reverse();
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="text-sm font-medium">{sbLabel(t, 'revenue.movements')}</h4>
+        <ArrowDownUp className="h-4 w-4 text-muted-foreground" aria-hidden />
+        <h3 className="text-sm font-semibold">{sbLabel(t, 'revenue.movements')}</h3>
         <Badge variant="outline" className="text-muted-foreground">{sbLabel(t, 'revenue.notRevenue')}</Badge>
       </div>
       <p className="text-xs text-muted-foreground">{sbLabel(t, 'revenue.movementsHint')}</p>
       {rows.length === 0 ? (
-        <p className="py-3 text-sm text-muted-foreground">{sbLabel(t, 'revenue.movementsEmpty')}</p>
+        <p className="rounded-xl border border-dashed py-6 text-center text-sm text-muted-foreground">{sbLabel(t, 'revenue.movementsEmpty')}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
+        <div className="overflow-hidden rounded-xl border">
+          <Table className="admin-table-cards">
             <TableHeader>
               <TableRow>
                 <TableHead>{sbLabel(t, 'revenue.month')}</TableHead>
@@ -329,11 +329,11 @@ function MovementsTable({ report, currency }: { report: RevenueReport; currency:
             <TableBody>
               {rows.map((l) => (
                 <TableRow key={`${l.month}|${l.kind}`}>
-                  <TableCell className="whitespace-nowrap">{monthLabel(l.month, report.calendar, locale, t)}</TableCell>
-                  <TableCell>{kindLabel(t, l.kind)}</TableCell>
-                  <TableCell className="text-end tabular-nums">{l.count}</TableCell>
-                  <TableCell className="text-end tabular-nums">{l.in_minor ? money(l.in_minor, locale, currency) : '—'}</TableCell>
-                  <TableCell className="text-end tabular-nums">{l.out_minor ? money(l.out_minor, locale, currency) : '—'}</TableCell>
+                  <TableCell className="whitespace-nowrap font-medium" data-primary="">{monthLabel(l.month, report.calendar, locale, t)}</TableCell>
+                  <TableCell data-label={sbLabel(t, 'revenue.kind')}>{kindLabel(t, l.kind)}</TableCell>
+                  <TableCell className="text-end tabular-nums" data-label={sbLabel(t, 'revenue.count')}>{l.count}</TableCell>
+                  <TableCell className="text-end tabular-nums text-success" data-label={sbLabel(t, 'revenue.in')}>{l.in_minor ? money(l.in_minor, locale, currency) : '—'}</TableCell>
+                  <TableCell className="text-end tabular-nums text-destructive" data-label={sbLabel(t, 'revenue.out')}>{l.out_minor ? money(l.out_minor, locale, currency) : '—'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -347,10 +347,12 @@ function MovementsTable({ report, currency }: { report: RevenueReport; currency:
 export function LiabilityTiles({ row, currency }: { row: LiabilityRow | undefined; currency: string }) {
   const { t, locale } = useTranslation();
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
-      <Kpi label={sbLabel(t, 'accounts.liability.balance')} value={money(row?.balance_minor ?? 0, locale, currency)} />
-      <Kpi label={sbLabel(t, 'accounts.liability.prepaid')} value={money(row?.prepaid_minor ?? 0, locale, currency)} />
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <Kpi icon={Wallet} tone="info" label={sbLabel(t, 'accounts.liability.balance')} value={money(row?.balance_minor ?? 0, locale, currency)} />
+      <Kpi icon={CalendarClock} tone="violet" label={sbLabel(t, 'accounts.liability.prepaid')} value={money(row?.prepaid_minor ?? 0, locale, currency)} />
       <Kpi
+        icon={Users}
+        tone="sky"
         label={sbLabel(t, 'accounts.liability.accounts')}
         value={String(row?.accounts ?? 0)}
         sub={t('admin.simpleBilling.accounts.liability.positive', { count: row?.positive_accounts ?? 0 })}
@@ -378,8 +380,8 @@ function YtdRow({ ytd, currency }: { ytd: YtdState; currency: string }) {
   if (ytd.failed) {
     return (
       <div className="space-y-2" data-testid={`revenue-ytd-failed-${currency}`}>
-        <h4 className="text-sm font-medium text-muted-foreground">{title}</h4>
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-destructive/50 p-3 text-sm text-destructive">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-destructive/50 p-3 text-sm text-destructive">
           <span>{sbLabel(t, 'revenue.ytdFailed')}</span>
           <Button variant="outline" size="sm" onClick={ytd.retry}>{sbLabel(t, 'common.retry')}</Button>
         </div>
@@ -388,8 +390,8 @@ function YtdRow({ ytd, currency }: { ytd: YtdState; currency: string }) {
   }
   return (
     <div className="space-y-2" data-testid={`revenue-ytd-loading-${currency}`}>
-      <h4 className="text-sm font-medium text-muted-foreground">{title}</h4>
-      <Skeleton className="h-[74px] w-full" />
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      <Skeleton className="h-[104px] w-full rounded-xl" />
     </div>
   );
 }
@@ -399,19 +401,18 @@ function CurrencySection({ report, ytd, currency }: { report: RevenueReport; ytd
   const { lastMonth } = kpiRows(report, currency);
   const empty = (report.totals[currency]?.payments ?? 0) === 0 && (report.totals[currency]?.refunds ?? 0) === 0;
   return (
-    <Card data-testid={`revenue-section-${currency}`}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg">
-          {t('admin.simpleBilling.revenue.section', { currency: currencyCodeLabel(currency, locale) })}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <div className="grid gap-6 xl:grid-cols-2">
+    <AdminPanel
+      testId={`revenue-section-${currency}`}
+      icon={Coins}
+      title={t('admin.simpleBilling.revenue.section', { currency: currencyCodeLabel(currency, locale) })}
+    >
+      <div className="space-y-7">
+        <div className="space-y-6">
           <KpiRow title={sbLabel(t, 'revenue.lastMonth')} sums={lastMonth} currency={currency} />
           <YtdRow ytd={ytd} currency={currency} />
         </div>
         {empty ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">{sbLabel(t, 'revenue.empty')}</p>
+          <p className="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground">{sbLabel(t, 'revenue.empty')}</p>
         ) : (
           <>
             <RevenueChart report={report} currency={currency} />
@@ -419,15 +420,15 @@ function CurrencySection({ report, ytd, currency }: { report: RevenueReport; ytd
           </>
         )}
         <MovementsTable report={report} currency={currency} />
-        <div className="space-y-2">
-          <h4 className="flex items-center gap-2 text-sm font-medium">
+        <div className="space-y-2.5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
             <Landmark className="h-4 w-4 text-primary" aria-hidden />
             {sbLabel(t, 'revenue.liability')}
-          </h4>
+          </h3>
           <LiabilityTiles row={report.liability.find((l) => l.currency === currency)} currency={currency} />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -446,38 +447,40 @@ export default function RevenueTab() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold">{sbLabel(t, 'revenue.title')}</h2>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{sbLabel(t, 'revenue.subtitle')}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Label htmlFor="revenue-months" className="text-sm text-muted-foreground">{sbLabel(t, 'revenue.months')}</Label>
-            <Select value={String(months)} onValueChange={(v) => setMonths(Number(v))}>
-              <SelectTrigger id="revenue-months" className="w-40"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {MONTH_CHOICES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>{t('admin.simpleBilling.revenue.monthsOption', { count: n })}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+      <Card className="shadow-sm">
+        <CardContent className="flex flex-col gap-4 p-4 sm:p-5 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 xl:flex-1">
+            <h2 className="text-lg font-semibold">{sbLabel(t, 'revenue.title')}</h2>
+            <p className="mt-0.5 max-w-3xl text-sm text-muted-foreground">{sbLabel(t, 'revenue.subtitle')}</p>
           </div>
-          <div className="flex items-center gap-2">
-            <Switch id="revenue-include-test" checked={includeTest} onCheckedChange={setIncludeTest} />
-            <Label htmlFor="revenue-include-test" className="text-sm">{sbLabel(t, 'revenue.includeTest')}</Label>
+          <div className="flex flex-wrap items-center gap-3 xl:shrink-0 xl:flex-nowrap">
+            <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto">
+              <Label htmlFor="revenue-months" className="shrink-0 text-sm text-muted-foreground">{sbLabel(t, 'revenue.months')}</Label>
+              <Select value={String(months)} onValueChange={(v) => setMonths(Number(v))}>
+                <SelectTrigger id="revenue-months" className="min-w-0 flex-1 sm:w-40 sm:flex-none"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {MONTH_CHOICES.map((n) => (
+                    <SelectItem key={n} value={String(n)}>{t('admin.simpleBilling.revenue.monthsOption', { count: n })}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-md border px-3 sm:flex-none">
+              <Switch id="revenue-include-test" checked={includeTest} onCheckedChange={setIncludeTest} />
+              <Label htmlFor="revenue-include-test" className="text-sm">{sbLabel(t, 'revenue.includeTest')}</Label>
+            </div>
+            <Button
+              variant="outline"
+              className="h-10"
+              disabled={!data}
+              onClick={() => data && downloadCsv(`revenue-${data.edition}-${fileDate()}.csv`, revenueCsvRows(data, csvNotes))}
+            >
+              <Download className="me-2 h-4 w-4" aria-hidden />
+              {sbLabel(t, 'revenue.csv')}
+            </Button>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!data}
-            onClick={() => data && downloadCsv(`revenue-${data.edition}-${fileDate()}.csv`, revenueCsvRows(data, csvNotes))}
-          >
-            <Download className="me-2 h-4 w-4" aria-hidden />
-            {sbLabel(t, 'revenue.csv')}
-          </Button>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
       {isLoading ? (
         <div className="space-y-4">
@@ -491,8 +494,8 @@ export default function RevenueTab() {
           {data.currencies.map((currency) => (
             <CurrencySection key={currency} report={data} ytd={ytd} currency={currency} />
           ))}
-          <Card className="border-dashed">
-            <CardContent className="space-y-1.5 py-4 text-xs text-muted-foreground">
+          <Card className="border-dashed bg-muted/20 shadow-none">
+            <CardContent className="space-y-1.5 p-4 text-xs text-muted-foreground sm:px-5">
               {(['refundMonth', 'paddle', 'chargeback', 'purged'] as const).map((k) => (
                 <p key={k} className="flex gap-2">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

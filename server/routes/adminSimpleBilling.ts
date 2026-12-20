@@ -32,6 +32,7 @@ import {
   revenueReport,
 } from '../services/billing/account/adminReports.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
+import { attachAccountDetailLogo, attachAccountListLogos } from '../services/admin/userFaces.js';
 import {
   ACCOUNT_CURRENCIES,
   ACCOUNT_SORTS,
@@ -253,6 +254,8 @@ adminSimpleBillingRouter.get('/accounts', async (req, res) => {
       page: parsed.data.page,
       pageSize: parsed.data.pageSize,
     });
+    // Each workspace's logo, as the Workspaces page shows it (best effort).
+    await attachAccountListLogos(cfg, getServiceClient(cfg), result.items as unknown as Record<string, unknown>[]);
     res.json({ edition, currencies: ACCOUNT_CURRENCIES[edition], ...result });
   } catch (e) {
     editionFail(res, e);
@@ -275,8 +278,10 @@ adminSimpleBillingRouter.get('/accounts/:workspaceId', async (req, res) => {
   const workspaceId = workspaceIdOf(req, res);
   if (!workspaceId) return;
   try {
-    const detail = await adminAccountDetail(serverConfigOf(req), workspaceId);
+    const cfg = serverConfigOf(req);
+    const detail = await adminAccountDetail(cfg, workspaceId);
     if (!detail) return res.status(404).json({ error: 'NOT_FOUND' });
+    await attachAccountDetailLogo(cfg, getServiceClient(cfg), detail.workspace);
     res.json(detail);
   } catch (e) {
     editionFail(res, e);

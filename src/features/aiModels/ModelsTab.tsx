@@ -50,9 +50,9 @@ function StatusBadges({ row }: { row: AiModelRow }) {
     badges.push({ key: 'chain', text: t('adminAiModels.models.status.inChain', { n: row.chainPosition + 1 }), tone: 'text-primary' });
   }
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex flex-wrap gap-1 max-md:justify-end">
       {badges.map((b) => (
-        <Badge key={b.key} variant="outline" className={`h-5 text-[10px] ${b.tone}`} data-badge={b.key}>{b.text}</Badge>
+        <Badge key={b.key} variant="outline" className={`h-5 whitespace-nowrap text-[10px] ${b.tone}`} data-badge={b.key}>{b.text}</Badge>
       ))}
     </div>
   );
@@ -215,35 +215,40 @@ function ModelRow({ row, overview, onEditPrice }: { row: AiModelRow; overview: A
   const caps = (['json', 'tools', 'reasoning'] as const).filter((c) => row.capabilities?.[c]);
   const providerLabel = overview.providers.find((p) => p.id === row.provider)?.label ?? row.provider;
   const customer = (v: number | null) => formatCustomer(v, overview, locale);
+  const label = (c: string) => t(`adminAiModels.models.columns.${c}` as never);
 
   return (
-    <tr className="border-t border-border/50 align-top" data-model={`${row.provider}/${row.model}`}>
-      <td className="p-2">
-        <div className="text-sm text-foreground"><Latin>{row.model}</Latin></div>
-        <div className="text-[11px] text-muted-foreground"><Latin className="font-sans">{providerLabel}</Latin>{row.displayName ? <> · <Latin className="font-sans">{row.displayName}</Latin></> : null}</div>
+    <tr className="border-t border-border/50 align-top max-md:first:border-t-0" data-model={`${row.provider}/${row.model}`}>
+      <td className="p-2" data-primary="">
+        <div className="min-w-0">
+          <div className="text-sm text-foreground max-md:[overflow-wrap:anywhere]"><Latin>{row.model}</Latin></div>
+          <div className="text-[11px] text-muted-foreground"><Latin className="font-sans">{providerLabel}</Latin>{row.displayName ? <> · <Latin className="font-sans">{row.displayName}</Latin></> : null}</div>
+        </div>
       </td>
-      <td className="p-2"><StatusBadges row={row} /></td>
-      <td className="p-2">
-        <div className="flex flex-wrap gap-1">
+      <td className="p-2" data-label={label('status')}><StatusBadges row={row} /></td>
+      <td className="p-2" data-label={label('capabilities')} data-card-hidden={caps.length ? undefined : ''}>
+        <div className="flex flex-wrap gap-1 max-md:justify-end">
           {caps.map((c) => <Badge key={c} variant="secondary" className="h-5 text-[10px]">{t(`adminAiModels.models.caps.${c}` as never)}</Badge>)}
         </div>
       </td>
-      <td className="p-2 text-xs" dir="ltr" data-latin-digits>
-        {row.kind === 'embedding'
-          ? formatUsd(row.price?.embedding ?? null, 'en')
-          : row.price ? `${formatUsd(row.price.input, 'en')} · ${formatUsd(row.price.output, 'en')}` : <span className="text-amber-500">{t('adminAiModels.models.noPrice')}</span>}
+      <td className="p-2 text-xs" data-label={label('providerPrice')}>
+        <span dir="ltr" data-latin-digits>
+          {row.kind === 'embedding'
+            ? formatUsd(row.price?.embedding ?? null, 'en')
+            : row.price ? `${formatUsd(row.price.input, 'en')} · ${formatUsd(row.price.output, 'en')}` : <span className="text-amber-500">{t('adminAiModels.models.noPrice')}</span>}
+        </span>
       </td>
-      <td className="p-2 text-xs">
+      <td className="p-2 text-xs" data-label={label('customerPrice')}>
         {row.price && row.kind !== 'embedding'
           ? overview.priceComplete
             ? `${customer(row.customerPer1M.input)} · ${customer(row.customerPer1M.output)}`
             : <span className="text-amber-500">{t('adminAiModels.models.priceIncomplete')}</span>
           : '—'}
       </td>
-      <td className="p-2 text-xs" data-testid="per-conversation">
+      <td className="p-2 text-xs" data-testid="per-conversation" data-label={label('perConversation')}>
         {row.kind === 'embedding' ? '—' : row.perConversation.irr !== null ? customer(row.perConversation.customer) : '—'}
       </td>
-      <td className="p-2">
+      <td className="p-2" data-label={label('enabled')}>
         <Switch
           checked={row.selectable}
           disabled={toggle.isPending || (!row.selectable && (!row.priced || row.lifecycle === 'retired' || !overview.priceComplete))}
@@ -251,7 +256,7 @@ function ModelRow({ row, overview, onEditPrice }: { row: AiModelRow; overview: A
           aria-label={t('adminAiModels.models.columns.enabled')}
         />
       </td>
-      <td className="p-2">
+      <td className="p-2" data-label={label('workspaces')}>
         <Switch
           checked={row.workspaceSelectable}
           disabled={toggle.isPending || row.kind === 'embedding' || (!row.workspaceSelectable && (!row.selectable || !overview.priceComplete))}
@@ -259,7 +264,7 @@ function ModelRow({ row, overview, onEditPrice }: { row: AiModelRow; overview: A
           aria-label={t('adminAiModels.models.columns.workspaces')}
         />
       </td>
-      <td className="p-2">
+      <td className="p-2 max-md:pt-1">
         <div className="flex flex-wrap gap-1">
           {row.kind !== 'embedding' && (
             <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => test.mutate()} disabled={test.isPending}>
@@ -303,14 +308,14 @@ export function ModelsTab({ overview }: { overview: AiModelsOverview }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Select value={provider} onValueChange={setProvider}>
-          <SelectTrigger className="h-8 w-44 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-8 w-full text-xs sm:w-44"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{t('adminAiModels.models.filterAll')}</SelectItem>
             {providersWithModels.map((p) => <SelectItem key={p.id} value={p.id}><Latin className="font-sans">{p.label}</Latin></SelectItem>)}
           </SelectContent>
         </Select>
-        <Input className="h-8 w-52 text-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('adminAiModels.models.search')} />
-        <div className="ms-auto flex flex-wrap gap-2">
+        <Input className="h-8 w-full text-xs sm:w-52" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('adminAiModels.models.search')} />
+        <div className="flex w-full flex-wrap gap-2 sm:ms-auto sm:w-auto">
           <Button size="sm" variant="outline" onClick={() => importSuggestions.mutate()} disabled={importSuggestions.isPending}>
             <Download className="me-1 h-3.5 w-3.5" /> {t('adminAiModels.models.importSuggestions')}
           </Button>
@@ -329,7 +334,7 @@ export function ModelsTab({ overview }: { overview: AiModelsOverview }) {
         <p className="py-6 text-center text-sm text-muted-foreground">{t('adminAiModels.models.empty')}</p>
       ) : (
         <div className="overflow-x-auto rounded-md border border-border/60">
-          <table className="w-full min-w-[960px] text-start">
+          <table className="admin-table-cards w-full text-start md:min-w-[960px]">
             <thead className="bg-muted/40 text-[11px] text-muted-foreground">
               <tr>
                 {(['model', 'status', 'capabilities', 'providerPrice', 'customerPrice', 'perConversation', 'enabled', 'workspaces', 'actions'] as const).map((c) => (

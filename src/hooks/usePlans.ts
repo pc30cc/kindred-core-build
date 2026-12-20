@@ -53,6 +53,8 @@ export interface SubscriptionRow {
   trial_end?: string | null;
   cancel_at_period_end?: boolean | null;
   billing_plans?: { id: string; name: string; slug: string } | null;
+  /** The workspace (admin list only; null when it is gone, missing when the server could not read it). */
+  workspace?: { id: string; name: string | null; slug: string | null; logo_url: string | null } | null;
 }
 
 /** A row the page reads loosely (usage counters, overrides, change log). */

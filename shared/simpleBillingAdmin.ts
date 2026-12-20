@@ -157,6 +157,8 @@ export interface AdminAccountRow {
   last_payment_at: string | null;
   ledger_count: number;
   account_created_at: string | null;
+  /** The workspace's logo, when it has one (added by the route, best effort). */
+  logo_url?: string | null;
 }
 
 export interface AdminAccountsPage {
@@ -195,7 +197,8 @@ export interface AdminCardSummary {
 }
 
 export interface AdminAccountDetail {
-  workspace: { id: string; name: string; slug: string; owner: { id: string | null; email: string | null } };
+  /** `logo_url`: the workspace's logo, when it has one (added by the route, best effort). */
+  workspace: { id: string; name: string; slug: string; owner: { id: string | null; email: string | null }; logo_url?: string | null };
   has_account: boolean;
   edition: Edition;
   /** The account's currency, else the region's (what a credit would be booked in). */

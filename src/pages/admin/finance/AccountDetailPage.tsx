@@ -12,13 +12,15 @@ import { Fragment, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDownCircle, ArrowLeft, ArrowRight, ArrowUpCircle, ChevronDown, ChevronRight,
-  CreditCard, FileText, Printer, Receipt, Wallet,
+  Coins, CreditCard, FileText, Globe2, Printer, Receipt, ScrollText, UserRound, Wallet,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminPanel, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
+import { WorkspaceMark } from '@/components/ui/workspace-mark';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -45,9 +47,9 @@ const PAGE_SIZE = 20;
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3 py-1 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-end">{children}</span>
+    <div className="flex items-start justify-between gap-3 border-b border-border/60 py-2 text-sm last:border-0">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 text-end font-medium">{children}</span>
     </div>
   );
 }
@@ -55,21 +57,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function BalanceCard({ account, onAdjust }: { account: AdminAccountDetail; onAdjust: (d: AdjustDirection) => void }) {
   const { t, locale } = useTranslation();
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Wallet className="h-4 w-4 text-primary" aria-hidden />
-          {sbLabel(t, 'detail.balance')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="text-2xl font-bold tabular-nums" data-testid="detail-balance">{money(account.balance_minor, locale, account.currency)}</div>
+    <AdminPanel icon={Wallet} tone="success" title={sbLabel(t, 'detail.balance')}>
+      <div className="space-y-3">
+        <div className="text-3xl font-bold tracking-tight tabular-nums" data-testid="detail-balance">{money(account.balance_minor, locale, account.currency)}</div>
         {!account.has_account && (
           <p className="text-xs text-muted-foreground">{t('admin.simpleBilling.detail.noAccount', { currency: currencyCodeLabel(account.currency, locale) })}</p>
         )}
-        <Field label={sbLabel(t, 'detail.autoRenew')}>{sbLabel(t, account.auto_renew ? 'common.yes' : 'common.no')}</Field>
-        {account.vat_percent !== null && <Field label={sbLabel(t, 'detail.vat')}>{`${account.vat_percent}%`}</Field>}
-        <div className="flex gap-2 pt-1">
+        <div>
+          <Field label={sbLabel(t, 'detail.autoRenew')}>{sbLabel(t, account.auto_renew ? 'common.yes' : 'common.no')}</Field>
+          {account.vat_percent !== null && <Field label={sbLabel(t, 'detail.vat')}>{`${account.vat_percent}%`}</Field>}
+        </div>
+        <div className="grid grid-cols-2 gap-2 pt-1">
           <Button size="sm" onClick={() => onAdjust('credit')}>
             <ArrowUpCircle className="me-2 h-4 w-4" aria-hidden />
             {sbLabel(t, 'adjust.credit')}
@@ -79,8 +77,8 @@ function BalanceCard({ account, onAdjust }: { account: AdminAccountDetail; onAdj
             {sbLabel(t, 'adjust.debit')}
           </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -89,16 +87,10 @@ function PlanCardView({ account }: { account: AdminAccountDetail }) {
   const plan = account.plan;
   const name = plan.plan_id ? planLabel(plan.name, plan.localized, locale) : sbLabel(t, 'detail.noPlan');
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <FileText className="h-4 w-4 text-primary" aria-hidden />
-          {sbLabel(t, 'detail.plan')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-1">
+    <AdminPanel icon={FileText} tone="info" title={sbLabel(t, 'detail.plan')}>
+      <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold">{name}</span>
+          <span className="text-lg font-semibold">{name}</span>
           {plan.billing_interval && !plan.is_free && <span className="text-xs text-muted-foreground">{intervalLabel(t, plan.billing_interval)}</span>}
           <PlanStatusBadge status={plan.status} />
         </div>
@@ -126,13 +118,13 @@ function PlanCardView({ account }: { account: AdminAccountDetail }) {
             {account.next_period_start ? ` · ${billingDate(account.next_period_start, locale)}` : ''}
           </Field>
         )}
-        <div className="pt-2">
-          <Button asChild size="sm" variant="outline">
+        <div className="pt-1">
+          <Button asChild size="sm" variant="outline" className="w-full">
             <Link to={`/admin/plans?tab=assign&workspace=${encodeURIComponent(account.workspace.id)}`}>{sbLabel(t, 'detail.openAssign')}</Link>
           </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -140,14 +132,8 @@ function SavedCardView({ account }: { account: AdminAccountDetail }) {
   const { t, locale } = useTranslation();
   const card = account.card;
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <CreditCard className="h-4 w-4 text-primary" aria-hidden />
-          {sbLabel(t, 'detail.card')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-1">
+    <AdminPanel icon={CreditCard} tone="violet" title={sbLabel(t, 'detail.card')}>
+      <div className="space-y-2">
         {!card ? (
           <p className="text-sm text-muted-foreground">{sbLabel(t, 'detail.noCard')}</p>
         ) : (
@@ -165,8 +151,8 @@ function SavedCardView({ account }: { account: AdminAccountDetail }) {
             )}
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -175,14 +161,8 @@ function ProfileCard({ account }: { account: AdminAccountDetail }) {
   const profile = account.billing_profile ?? {};
   const keys = BILLING_PROFILE_KEYS.filter((k) => typeof profile[k] === 'string' && profile[k]);
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Receipt className="h-4 w-4 text-primary" aria-hidden />
-          {sbLabel(t, 'detail.profile')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
+    <AdminPanel icon={Receipt} tone="sky" title={sbLabel(t, 'detail.profile')}>
+      <div>
         {keys.length === 0 ? (
           <p className="text-sm text-muted-foreground">{sbLabel(t, 'detail.profileEmpty')}</p>
         ) : (
@@ -192,8 +172,8 @@ function ProfileCard({ account }: { account: AdminAccountDetail }) {
             </Field>
           ))
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -211,16 +191,17 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
   const { t, locale } = useTranslation();
   const [page, setPage] = useState(1);
   const { data, isLoading, isError, refetch } = useAdminLedger(account.workspace.id, { page, pageSize: PAGE_SIZE });
-  if (isLoading) return <Skeleton className="h-48 w-full" />;
+  if (isLoading) return <Skeleton className="m-4 h-48" />;
   if (isError || !data) {
     return <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={() => void refetch()} retryLabel={sbLabel(t, 'common.retry')} />;
   }
-  if (data.items.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">{sbLabel(t, 'detail.ledgerEmpty')}</p>;
+  if (data.items.length === 0) return <p className="py-12 text-center text-sm text-muted-foreground">{sbLabel(t, 'detail.ledgerEmpty')}</p>;
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
+  const col = (key: string) => sbLabel(t, `detail.col.${key}`);
   return (
     <>
-      <div className="overflow-x-auto">
-        <Table>
+      <div>
+        <Table className="admin-table-cards">
           <TableHeader>
             <TableRow>
               <TableHead>{sbLabel(t, 'detail.col.date')}</TableHead>
@@ -236,26 +217,31 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
             {data.items.map((e) => {
               const admin = adminReason(e);
               const plan = e.plan_id ? planLabel(e.plan_name ?? null, e.plan_localized, locale) : '';
+              // Who made the entry; a system entry has nobody, and its cell stays empty (hidden on a phone card).
+              const actor = e.actor_email ?? (admin ? e.actor_id ?? '' : '');
               return (
                 <TableRow key={e.id} data-testid={`ledger-row-${e.id}`}>
-                  <TableCell className="whitespace-nowrap text-sm">{billingMoment(e.created_at, locale)}</TableCell>
-                  <TableCell className="text-sm">
-                    <div>{kindLabel(t, e.kind)}</div>
-                    {(plan || e.period_end) && (
-                      <div className="text-xs text-muted-foreground">
-                        {plan}
-                        {e.billing_interval ? ` · ${intervalLabel(t, e.billing_interval)}` : ''}
-                        {e.period_start && e.period_end ? ` · ${billingDate(e.period_start, locale)} – ${billingDate(e.period_end, locale)}` : ''}
-                      </div>
-                    )}
+                  <TableCell className="whitespace-nowrap text-sm text-muted-foreground" data-label={col('date')}>{billingMoment(e.created_at, locale)}</TableCell>
+                  <TableCell className="text-sm" data-primary="">
+                    <div className="min-w-0">
+                      <div>{kindLabel(t, e.kind)}</div>
+                      {(plan || e.period_end) && (
+                        <div className="text-xs text-muted-foreground">
+                          {plan}
+                          {e.billing_interval ? ` · ${intervalLabel(t, e.billing_interval)}` : ''}
+                          {e.period_start && e.period_end ? ` · ${billingDate(e.period_start, locale)} – ${billingDate(e.period_end, locale)}` : ''}
+                        </div>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell
-                    className={`text-end font-medium tabular-nums ${e.amount_minor < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}
+                    className={`text-end font-semibold tabular-nums ${e.amount_minor < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}
+                    data-label={col('amount')}
                   >
                     <span dir="ltr">{e.amount_minor < 0 ? '−' : '+'}{money(Math.abs(e.amount_minor), locale, e.currency)}</span>
                   </TableCell>
-                  <TableCell className="text-end tabular-nums">{money(e.balance_after, locale, e.currency)}</TableCell>
-                  <TableCell className="max-w-[280px] text-sm">
+                  <TableCell className="text-end tabular-nums" data-label={col('balanceAfter')}>{money(e.balance_after, locale, e.currency)}</TableCell>
+                  <TableCell className="max-w-[280px] text-sm" data-label={admin ? col('reason') : undefined}>
                     {admin ? (
                       <div className="space-y-0.5">
                         {admin.category && (
@@ -267,7 +253,7 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
                       </div>
                     ) : null}
                   </TableCell>
-                  <TableCell className="text-sm"><bdi>{e.actor_email ?? (admin ? e.actor_id ?? '' : '')}</bdi></TableCell>
+                  <TableCell className="text-sm" data-label={actor ? col('actor') : undefined}>{actor ? <bdi>{actor}</bdi> : null}</TableCell>
                   <TableCell className="text-end">
                     {e.receipt_number && (
                       <Button variant="ghost" size="sm" onClick={() => onReceipt(e.id)}>
@@ -282,13 +268,17 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
           </TableBody>
         </Table>
       </div>
-      <Pager
-        page={page}
-        pageSize={data.pageSize}
-        total={data.total}
-        onPage={setPage}
-        labels={{ page: t('admin.simpleBilling.common.page', { page, pages }), prev: sbLabel(t, 'common.prev'), next: sbLabel(t, 'common.next') }}
-      />
+      {data.total > data.pageSize && (
+        <div className="border-t px-4 pb-4">
+          <Pager
+            page={page}
+            pageSize={data.pageSize}
+            total={data.total}
+            onPage={setPage}
+            labels={{ page: t('admin.simpleBilling.common.page', { page, pages }), prev: sbLabel(t, 'common.prev'), next: sbLabel(t, 'common.next') }}
+          />
+        </div>
+      )}
     </>
   );
 }
@@ -305,34 +295,43 @@ function PaymentRow({ p }: { p: AdminPaymentRow }) {
   const m = (v: number) => money(v, locale, p.currency);
   const Chevron = open ? ChevronDown : ChevronRight;
   const hasRefunds = p.refunds.length > 0;
+  const col = (key: string) => sbLabel(t, `detail.col.${key}`);
   return (
     <Fragment>
       <TableRow data-testid={`payment-row-${p.id}`}>
-        <TableCell className="whitespace-nowrap text-sm">{billingMoment(p.completed_at ?? p.created_at, locale)}</TableCell>
-        <TableCell className="text-sm">
-          <span dir="ltr">{p.provider}</span>
-          {p.is_test && <Badge variant="secondary" className="ms-1 px-1 py-0 text-[10px]">{sbLabel(t, 'common.test')}</Badge>}
+        <TableCell className="whitespace-nowrap text-sm" data-primary="">{billingMoment(p.completed_at ?? p.created_at, locale)}</TableCell>
+        <TableCell className="text-sm" data-label={col('provider')}>
+          <span className="inline-flex items-center gap-1">
+            <span dir="ltr">{p.provider}</span>
+            {p.is_test && <Badge variant="secondary" className="px-1 py-0 text-[10px]">{sbLabel(t, 'common.test')}</Badge>}
+          </span>
         </TableCell>
-        <TableCell className="text-sm">{sbLabel(t, `revenue.source.${p.source}`, p.source)}</TableCell>
-        <TableCell className="text-sm">
-          <div>{sbLabel(t, `revenue.purpose.${p.purpose}`, p.purpose)}</div>
-          {resultText(p.purpose_result) && <div className="text-xs text-muted-foreground" dir="ltr">{resultText(p.purpose_result)}</div>}
-        </TableCell>
-        <TableCell>
-          <div className="flex flex-wrap items-center gap-1">
-            <TxStatusBadge status={p.status} label={sbLabel(t, `paymentStatus.${p.status}`, p.status)} />
-            {p.review && (
-              <Badge variant="outline" className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400" title={p.review}>
-                {sbLabel(t, 'detail.review')}
-              </Badge>
-            )}
+        <TableCell className="text-sm" data-label={col('source')}>{sbLabel(t, `revenue.source.${p.source}`, p.source)}</TableCell>
+        <TableCell className="text-sm" data-label={col('purpose')}>
+          {/* Like the status cell: the result sits under the purpose, at the line's end on a phone card. */}
+          <div className="flex min-w-0 flex-col items-end md:items-start">
+            <div>{sbLabel(t, `revenue.purpose.${p.purpose}`, p.purpose)}</div>
+            {resultText(p.purpose_result) && <div className="text-xs text-muted-foreground" dir="ltr">{resultText(p.purpose_result)}</div>}
           </div>
-          {p.failure_reason && <div className="mt-0.5 text-xs text-muted-foreground" dir="ltr">{p.failure_reason}</div>}
         </TableCell>
-        <TableCell className="text-end tabular-nums">{m(p.amount_minor)}</TableCell>
-        <TableCell className="text-end tabular-nums">{m(p.net_minor)}</TableCell>
-        <TableCell className="text-end tabular-nums">{p.tax_minor ? m(p.tax_minor) : '—'}</TableCell>
-        <TableCell className="text-end tabular-nums">
+        <TableCell data-label={col('status')}>
+          {/* One element: on a phone card the badges sit above the reason, at the line's end. */}
+          <div className="flex min-w-0 flex-col items-end gap-0.5 md:items-start">
+            <div className="flex flex-wrap items-center gap-1">
+              <TxStatusBadge status={p.status} label={sbLabel(t, `paymentStatus.${p.status}`, p.status)} />
+              {p.review && (
+                <Badge variant="outline" className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400" title={p.review}>
+                  {sbLabel(t, 'detail.review')}
+                </Badge>
+              )}
+            </div>
+            {p.failure_reason && <div className="text-xs text-muted-foreground" dir="ltr">{p.failure_reason}</div>}
+          </div>
+        </TableCell>
+        <TableCell className="text-end font-semibold tabular-nums" data-label={col('gross')}>{m(p.amount_minor)}</TableCell>
+        <TableCell className="text-end tabular-nums" data-label={col('net')}>{m(p.net_minor)}</TableCell>
+        <TableCell className="text-end tabular-nums" data-label={col('tax')}>{p.tax_minor ? m(p.tax_minor) : '—'}</TableCell>
+        <TableCell className="text-end tabular-nums" data-label={col('refunded')}>
           {hasRefunds ? (
             <Button variant="ghost" size="sm" className="h-auto px-1 py-0.5" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={sbLabel(t, 'detail.showRefunds')}>
               <Chevron className="me-1 h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden />
@@ -345,7 +344,7 @@ function PaymentRow({ p }: { p: AdminPaymentRow }) {
         <TableRow className="bg-muted/30 hover:bg-muted/30">
           <TableCell colSpan={9}>
             <div className="text-xs font-medium text-muted-foreground">{sbLabel(t, 'detail.refunds')}</div>
-            <table className="mt-1 w-full text-xs">
+            <div className="overflow-x-auto"><table className="mt-1 w-full min-w-[480px] text-xs">
               <thead>
                 <tr className="text-muted-foreground">
                   <th className="py-1 text-start font-normal">{sbLabel(t, 'detail.refundedAt')}</th>
@@ -368,7 +367,7 @@ function PaymentRow({ p }: { p: AdminPaymentRow }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </TableCell>
         </TableRow>
       )}
@@ -380,16 +379,16 @@ function PaymentsTab({ account }: { account: AdminAccountDetail }) {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const { data, isLoading, isError, refetch } = useAdminPayments(account.workspace.id, { page, pageSize: PAGE_SIZE });
-  if (isLoading) return <Skeleton className="h-48 w-full" />;
+  if (isLoading) return <Skeleton className="m-4 h-48" />;
   if (isError || !data) {
     return <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={() => void refetch()} retryLabel={sbLabel(t, 'common.retry')} />;
   }
-  if (data.items.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">{sbLabel(t, 'detail.paymentsEmpty')}</p>;
+  if (data.items.length === 0) return <p className="py-12 text-center text-sm text-muted-foreground">{sbLabel(t, 'detail.paymentsEmpty')}</p>;
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
   return (
     <>
-      <div className="overflow-x-auto">
-        <Table>
+      <div>
+        <Table className="admin-table-cards">
           <TableHeader>
             <TableRow>
               <TableHead>{sbLabel(t, 'detail.col.date')}</TableHead>
@@ -408,13 +407,17 @@ function PaymentsTab({ account }: { account: AdminAccountDetail }) {
           </TableBody>
         </Table>
       </div>
-      <Pager
-        page={page}
-        pageSize={data.pageSize}
-        total={data.total}
-        onPage={setPage}
-        labels={{ page: t('admin.simpleBilling.common.page', { page, pages }), prev: sbLabel(t, 'common.prev'), next: sbLabel(t, 'common.next') }}
-      />
+      {data.total > data.pageSize && (
+        <div className="border-t px-4 pb-4">
+          <Pager
+            page={page}
+            pageSize={data.pageSize}
+            total={data.total}
+            onPage={setPage}
+            labels={{ page: t('admin.simpleBilling.common.page', { page, pages }), prev: sbLabel(t, 'common.prev'), next: sbLabel(t, 'common.next') }}
+          />
+        </div>
+      )}
     </>
   );
 }
@@ -507,24 +510,43 @@ export default function AccountDetailPage() {
   return (
     <div className="space-y-6">
       {back}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{account.workspace.name}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <Link to={`/admin/workspaces?id=${encodeURIComponent(account.workspace.id)}`} className="hover:underline" dir="ltr">
-              {account.workspace.slug}
-            </Link>
-            {owner.id && (
-              <span>
-                {sbLabel(t, 'detail.owner')}:{' '}
-                <Link to={`/admin/users?user=${encodeURIComponent(owner.id)}`} className="hover:underline"><bdi>{owner.email || owner.id}</bdi></Link>
-              </span>
-            )}
-            <span>{sbLabel(t, 'detail.edition')}: {sbLabel(t, `detail.editions.${account.edition}`, account.edition)}</span>
-            <span>{sbLabel(t, 'detail.currency')}: {currencyCodeLabel(account.currency, locale)}</span>
+      <Card className="overflow-hidden shadow-sm">
+        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="flex min-w-0 items-center gap-4">
+            <WorkspaceMark
+              logoUrl={account.workspace.logo_url ?? null}
+              className="h-14 w-14 shrink-0 rounded-2xl bg-primary/10 text-primary ring-4 ring-primary/10 sm:h-16 sm:w-16"
+              imageClassName="h-full w-full rounded-2xl object-cover"
+              glyphClassName="h-7 w-7"
+            />
+            <div className="min-w-0 space-y-1.5">
+              <h1 className="truncate text-xl font-bold tracking-tight text-foreground sm:text-2xl">{account.workspace.name}</h1>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                <Link to={`/admin/workspaces?id=${encodeURIComponent(account.workspace.id)}`} className="hover:text-foreground hover:underline" dir="ltr" data-latin-digits="">
+                  {account.workspace.slug}
+                </Link>
+                {owner.id && (
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {sbLabel(t, 'detail.owner')}:{' '}
+                    <Link to={`/admin/users?user=${encodeURIComponent(owner.id)}`} className="truncate hover:text-foreground hover:underline"><bdi>{owner.email || owner.id}</bdi></Link>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 text-xs">
+              <Globe2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+              {sbLabel(t, 'detail.edition')}: {sbLabel(t, `detail.editions.${account.edition}`, account.edition)}
+            </span>
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 text-xs">
+              <Coins className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+              {sbLabel(t, 'detail.currency')}: {currencyCodeLabel(account.currency, locale)}
+            </span>
           </div>
         </div>
-      </div>
+      </Card>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <BalanceCard account={account} onAdjust={openAdjust} />
@@ -534,15 +556,15 @@ export default function AccountDetailPage() {
       </div>
 
       <Tabs defaultValue="ledger" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="ledger">{sbLabel(t, 'detail.tabs.ledger')}</TabsTrigger>
-          <TabsTrigger value="payments">{sbLabel(t, 'detail.tabs.payments')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="ledger"><ScrollText className="h-4 w-4" aria-hidden />{sbLabel(t, 'detail.tabs.ledger')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="payments"><CreditCard className="h-4 w-4" aria-hidden />{sbLabel(t, 'detail.tabs.payments')}</AdminTabsTrigger>
+        </AdminTabsList>
         <TabsContent value="ledger" className="mt-0">
-          <Card><CardContent className="pt-6"><LedgerTab account={account} onReceipt={setReceiptId} /></CardContent></Card>
+          <Card className="overflow-hidden shadow-sm"><LedgerTab account={account} onReceipt={setReceiptId} /></Card>
         </TabsContent>
         <TabsContent value="payments" className="mt-0">
-          <Card><CardContent className="pt-6"><PaymentsTab account={account} /></CardContent></Card>
+          <Card className="overflow-hidden shadow-sm"><PaymentsTab account={account} /></Card>
         </TabsContent>
       </Tabs>
 

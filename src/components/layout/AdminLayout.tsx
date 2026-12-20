@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { Locale } from '@/i18n/config';
 import { LOCALE_CONFIG } from '@/i18n/config';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, Globe, MoreHorizontal, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,13 @@ export function AdminLayout() {
 
   // A page opened from the drawer closes it, and so does Escape.
   useEffect(() => { setMobileNavOpen(false); }, [pathname]);
+  // Another page opens at its top: pages scroll inside <main>, which the router
+  // does not reset (an account opened from far down the list showed its middle).
+  // A tab or filter in the query string (?tab=, ?type=) keeps the place.
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [pathname]);
   useEffect(() => {
     if (!mobileNavOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileNavOpen(false); };
@@ -86,7 +93,7 @@ export function AdminLayout() {
             )}
           </div>
         </header>
-        <main className="admin-main flex-1 overflow-y-auto">
+        <main ref={mainRef} className="admin-main flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1600px] p-3 pb-6 sm:p-6 lg:p-8">
             <Outlet />
           </div>

@@ -7,9 +7,10 @@
  * and the change trail live. The underlying pages are unchanged — this page
  * only composes them.
  */
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminPageHeader, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { useSearchParams } from 'react-router-dom';
-import { Building2, CreditCard, Sparkles, FileText, TrendingUp, Wallet } from 'lucide-react';
+import { Building2, CreditCard, Landmark, Sparkles, FileText, TrendingUp, Wallet } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import AdminAiBillingPage from './AiBillingPage';
 import AdminAuditLogsPage from './AuditLogsPage';
@@ -55,23 +56,24 @@ export default function AdminFinancePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">{t('admin.finance.title' as never)}</h1>
-        <p className="text-muted-foreground text-sm mt-1">{t('admin.finance.subtitle' as never)}</p>
-      </div>
+      <AdminPageHeader
+        icon={Landmark}
+        title={t('admin.finance.title' as never)}
+        description={t('admin.finance.subtitle' as never)}
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-6">
-        <TabsList className="flex w-full flex-wrap justify-start gap-1 h-auto p-1">
+        <AdminTabsList>
           {tabs.map((key) => {
             const Icon = ICONS[key];
             return (
-              <TabsTrigger key={key} value={key} className="gap-2">
-                <Icon className="w-4 h-4" />
+              <AdminTabsTrigger key={key} value={key}>
+                <Icon className="h-4 w-4" />
                 {labels[key]}
-              </TabsTrigger>
+              </AdminTabsTrigger>
             );
           })}
-        </TabsList>
+        </AdminTabsList>
 
         <TabsContent value="revenue" className="mt-0"><RevenueTab /></TabsContent>
         <TabsContent value="accounts" className="mt-0"><AccountsTab /></TabsContent>

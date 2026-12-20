@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import {
@@ -47,7 +47,7 @@ import { widgetTextDefault, widgetTextValue } from '../../../shared/widgetTextDe
 import { WIDGET_COLOR_PATTERN, widgetBrandColor, widgetOwnColor } from '../../../shared/widgetColor';
 import { useLauncherKit } from '@/components/app/widget/launcherKit';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
 import type { WidgetSettings } from '@/types/models';
@@ -94,6 +94,9 @@ function isValidDomain(d: string): boolean {
   return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d);
 }
 
+/** The page's tabs, as `?tab=` may name them (the tab strip below lists them in order). */
+const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(['appearance', 'behavior', 'smart', 'prechat', 'availability', 'domains', 'install']);
+
 function WidgetPageContent() {
   const { t, dir, locale } = useTranslation();
   const { isInternational, edition } = useEdition();
@@ -126,7 +129,15 @@ function WidgetPageContent() {
   const [copiedVariant, setCopiedVariant] = useState<'window' | 'script' | null>(null);
   const [newDomain, setNewDomain] = useState('');
   const [domainError, setDomainError] = useState('');
-  const [tab, setTab] = useState<string>('appearance');
+  // `?tab=install` (the getting-started checklist's "Get the install code")
+  // opens that tab, also when the page is already open.
+  const [searchParams] = useSearchParams();
+  const askedTab = searchParams.get('tab');
+  const { key: locationKey } = useLocation();
+  const [tab, setTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
+  useEffect(() => {
+    if (askedTab && WIDGET_TAB_IDS.has(askedTab)) setTab(askedTab);
+  }, [askedTab, locationKey]);
   const [manualView, setManualView] = useState<PreviewView | null>(null);
   // A colour being typed that is not #RRGGBB yet: shown, never saved.
   const [colorDraft, setColorDraft] = useState<string | null>(null);

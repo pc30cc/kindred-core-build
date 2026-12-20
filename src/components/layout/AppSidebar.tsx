@@ -511,6 +511,7 @@ export function AppSidebar({
           to={wsPath('/inbox')}
           data-nav-item
           data-nav-key="inbox"
+          data-tour="nav-inbox"
           data-active={isActive('/inbox')}
           title={collapsed ? undefined : t('nav.inbox')}
           aria-label={unreadChats > 0 ? inboxLabel : undefined}
@@ -666,6 +667,7 @@ export function AppSidebar({
           to={wsPath('/team-chat')}
           data-nav-item
           data-nav-key="teamChat"
+          data-tour="nav-teamChat"
           data-active={isActive('/team-chat')}
           title={collapsed ? undefined : t('nav.teamChat')}
           className={cn(
@@ -705,6 +707,7 @@ export function AppSidebar({
           <Link
             to={wsPath(item.path)}
             data-nav-item
+            data-tour={`nav-${item.key}`}
             data-active={isActive(item.path)}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
             className={cn(
@@ -732,6 +735,7 @@ export function AppSidebar({
           <Link
             to={item.path === '#' ? '#' : wsPath(item.path)}
             data-nav-item
+            data-tour={`nav-${item.key}`}
             data-active={isActive(item.path)}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
             onClick={item.key === 'search' ? (e) => {

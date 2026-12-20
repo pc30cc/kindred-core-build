@@ -7,6 +7,7 @@ import { adminAiMapSeoEn } from '../adminPages/aiMapSeo';
 import { adminSystemMonitorEn } from '../adminPages/systemMonitor';
 import { adminDataStorageEn } from '../adminPages/dataStorage';
 import { adminSecurityVerifyEn } from '../adminPages/securityVerify';
+import { onboardingEn } from '../onboarding';
 const en = {
   widgetBridge: widgetBridgeEn,
   widgetCatalog: widgetCatalogEn,
@@ -19,6 +20,7 @@ const en = {
     dataStorage: adminDataStorageEn,
     securityVerify: adminSecurityVerifyEn,
   },
+  onboarding: onboardingEn,
     billing: {
     locks: {
       report: {

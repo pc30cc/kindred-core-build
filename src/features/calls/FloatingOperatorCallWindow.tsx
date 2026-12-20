@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import type { CallVideoQuality } from '@/hooks/useLiveKitCall';
 import { useOperatorCall } from './OperatorCallContext';
 import { VideoCallStage, AudioCallStage, LocalVideoPiP } from './CallStage';
 import { useTranslation } from '@/i18n';
@@ -61,10 +62,11 @@ export function FloatingOperatorCallWindow() {
         title: safeT('inbox.callSurface.transferSuccess', 'Call transferred'),
         description: safeT('inbox.callSurface.transferSuccessDesc', 'Routing to the selected operator…'),
       });
-    } catch (e: any) {
+    } catch (e: unknown) {
+      const message = (e as { message?: unknown } | null | undefined)?.message;
       toast({
         title: safeT('inbox.callSurface.transferFailed', 'Transfer failed'),
-        description: String(e?.message || e),
+        description: String(message || e),
         variant: 'destructive',
       });
     }
@@ -123,7 +125,7 @@ export function FloatingOperatorCallWindow() {
   const firstRemoteVideoTrack = live.remote[0]?.videoTrack || null;
   useEffect(() => {
     if (!firstRemoteVideoTrack) { setRemoteOrientation(null); return; }
-    const ms: MediaStreamTrack | undefined = (firstRemoteVideoTrack as any).mediaStreamTrack;
+    const ms: MediaStreamTrack | undefined = firstRemoteVideoTrack.mediaStreamTrack;
     if (!ms) return;
     let cancelled = false;
     const probe = () => {
@@ -209,6 +211,7 @@ export function FloatingOperatorCallWindow() {
     <div
       role="dialog"
       aria-label={safeT('inbox.callSurface.callDuration', 'Active call')}
+      data-call-surface=""
       className={cn(
         'fixed z-[70] flex overflow-hidden border border-border bg-card shadow-elevated ring-1 ring-foreground/10',
         isMinimized
@@ -339,7 +342,7 @@ export function FloatingOperatorCallWindow() {
             </Button>
           )}
           {!isRemoteEndedTerminal && isVideo && surface.phase === 'connected' && (
-            <Select value={videoQuality} onValueChange={(v) => void setVideoQuality(v as any)}>
+            <Select value={videoQuality} onValueChange={(v) => void setVideoQuality(v as CallVideoQuality)}>
               <SelectTrigger className="h-12 w-auto gap-2 rounded-full border-call-stage-foreground/20 bg-card/75 px-3 text-foreground shadow-elevated backdrop-blur-xl hover:bg-card">
                 <Settings2 className="h-4 w-4" />
                 <span className="text-[12px] font-bold uppercase">{videoQuality}</span>

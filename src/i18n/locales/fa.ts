@@ -8,6 +8,7 @@ import { adminAiMapSeoFa } from '../adminPages/aiMapSeo';
 import { adminSystemMonitorFa } from '../adminPages/systemMonitor';
 import { adminDataStorageFa } from '../adminPages/dataStorage';
 import { adminSecurityVerifyFa } from '../adminPages/securityVerify';
+import { onboardingFa } from '../onboarding';
 
 const fa: TranslationKeys = {
   widgetBridge: widgetBridgeFa,
@@ -21,6 +22,7 @@ const fa: TranslationKeys = {
     dataStorage: adminDataStorageFa,
     securityVerify: adminSecurityVerifyFa,
   },
+  onboarding: onboardingFa,
     billing: {
     locks: {
       report: {

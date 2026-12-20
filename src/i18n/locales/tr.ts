@@ -8,6 +8,7 @@ import { adminAiMapSeoTr } from '../adminPages/aiMapSeo';
 import { adminSystemMonitorTr } from '../adminPages/systemMonitor';
 import { adminDataStorageTr } from '../adminPages/dataStorage';
 import { adminSecurityVerifyTr } from '../adminPages/securityVerify';
+import { onboardingTr } from '../onboarding';
 
 const tr: TranslationKeys = {
   widgetBridge: widgetBridgeTr,
@@ -21,6 +22,7 @@ const tr: TranslationKeys = {
     dataStorage: adminDataStorageTr,
     securityVerify: adminSecurityVerifyTr,
   },
+  onboarding: onboardingTr,
     billing: {
     locks: {
       report: {

@@ -25,7 +25,7 @@ vi.mock('../../../server/services/storage/urlResolver.js', () => {
   };
 });
 
-const { attachUserListFaces, attachUserDetailFaces } = await import('../../../server/services/admin/userFaces');
+const { attachUserListFaces, attachUserDetailFaces, attachWorkspaceListFaces, attachWorkspaceDetailFaces } = await import('../../../server/services/admin/userFaces');
 
 type Row = Record<string, unknown>;
 function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
@@ -88,5 +88,46 @@ describe('Super Admin → Users: photos and workspace logos', () => {
   it('a failed lookup leaves the rows as they were', async () => {
     const rows = await attachUserListFaces(config, fakeDb({}, ['profiles', 'workspaces']), [{ id: 'u1', avatar_url: null }]);
     expect(rows).toEqual([{ id: 'u1', avatar_url: null, workspace_logo_url: null }]);
+  });
+});
+
+describe('Super Admin → Workspaces: logos and photos', () => {
+  const db = () => fakeDb({
+    profiles: [
+      { id: 'u1', full_name: 'Owner One', avatar_storage_key: 'users/u1/avatar/a.webp' },
+      { id: 'u2', full_name: null, avatar_storage_key: null },
+    ],
+    workspace_branding: [
+      { workspace_id: 'w1', logo_url: null, logo_storage_key: 'workspaces/w1/logo.png' },
+      { workspace_id: 'w2', logo_url: 'https://pasted.example/logo.png', logo_storage_key: 'ignored' },
+    ],
+  });
+
+  it('the list carries each logo and its owner\'s name and photo', async () => {
+    const rows = await attachWorkspaceListFaces(config, db(), [
+      { id: 'w1', owner_id: 'u1' },
+      { id: 'w2', owner_id: 'u2' },
+      { id: 'w3', owner_id: 'u9' },
+    ]);
+    expect(rows[0]).toMatchObject({ logo_url: 'https://cdn.test/ws/w1/workspaces/w1/logo.png', owner_full_name: 'Owner One', owner_avatar_url: 'https://cdn.test/users/u1/avatar/a.webp' });
+    expect(rows[1]).toMatchObject({ logo_url: 'https://pasted.example/logo.png', owner_full_name: null, owner_avatar_url: null });
+    expect(rows[2]).toMatchObject({ logo_url: null, owner_full_name: null, owner_avatar_url: null });
+    expect(JSON.stringify(rows)).not.toContain('avatar_storage_key');
+  });
+
+  it('a workspace page carries its logo, the members\' photos and the owner\'s', async () => {
+    const detail: { members: Row[]; owner: Row; logo_url?: string | null } = {
+      members: [{ user_id: 'u1' }, { user_id: 'u2' }],
+      owner: { id: 'u1' },
+    };
+    await attachWorkspaceDetailFaces(config, db(), 'w1', detail);
+    expect(detail.logo_url).toBe('https://cdn.test/ws/w1/workspaces/w1/logo.png');
+    expect(detail.members.map((m) => m.avatar_url)).toEqual(['https://cdn.test/users/u1/avatar/a.webp', null]);
+    expect(detail.owner.avatar_url).toBe('https://cdn.test/users/u1/avatar/a.webp');
+  });
+
+  it('a failed lookup never breaks the list', async () => {
+    const rows = await attachWorkspaceListFaces(config, fakeDb({}, ['profiles', 'workspace_branding']), [{ id: 'w1', owner_id: 'u1' }]);
+    expect(rows[0]).toMatchObject({ id: 'w1', owner_id: 'u1' });
   });
 });

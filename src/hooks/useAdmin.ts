@@ -69,6 +69,10 @@ export interface AdminWorkspaceRow {
   owner_phone_verified: boolean;
   owner_phone_verified_at: string | null;
   owner_phone_verification_method: AdminVerificationMethod;
+  /** The workspace's logo, pasted or stored (derived by the server). */
+  logo_url?: string | null;
+  owner_full_name?: string | null;
+  owner_avatar_url?: string | null;
 }
 
 export function useAdminProfiles(
@@ -198,7 +202,10 @@ export function useAdminWorkspaceDetail(workspaceId: string | null) {
     queryKey: ['admin-workspace-detail', workspaceId],
     queryFn: () => adminFetch<{
       workspace: AdminWorkspaceRecord;
-      members: Array<{ id: string; user_id: string; role: string; created_at: string; email: string; full_name: string | null }>;
+      members: Array<{ id: string; user_id: string; role: string; created_at: string; email: string; full_name: string | null; avatar_url?: string | null }>;
+      owner?: { id: string; email: string | null; full_name: string | null; avatar_url?: string | null } | null;
+      /** The workspace's logo, pasted or stored (derived by the server). */
+      logo_url?: string | null;
       branding: AdminWorkspaceBranding | null;
       widget_settings: AdminWorkspaceWidgetSettings | null;
       contact_count: number;

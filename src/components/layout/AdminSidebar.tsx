@@ -1,138 +1,216 @@
+/**
+ * Super Admin's sidebar: the platform mark, quick search (⌘K), the pages by
+ * group (adminNav.ts), and the signed-in admin with "Back to app" and
+ * "Sign out". On a wide screen it folds to icons (remembered on this
+ * device); on a phone it slides in over the page.
+ */
 import { Link, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard, Users, Building2, Plug, Server,
-  Flag, Palette, Globe, FileText, CreditCard, Shield,
-  Database, Crown, MessageSquare, MapPin, PhoneCall,
-  ChevronLeft, ChevronRight, LogOut, ArrowLeft, ArrowRight, Activity, Video, Sparkles,
-  KeyRound, X, ShieldCheck, Radar, SlidersHorizontal, DatabaseBackup,
-  Smartphone, Bell, Monitor, Apple, Brush,
-} from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, LogOut, ArrowLeft, ArrowRight, X, ShieldCheck, Search, MoreVertical } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/features/auth/AuthContext';
+import { useProfile } from '@/hooks/useProfile';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { useEffect, useState, type ReactElement } from 'react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { OperatorAvatar } from '@/components/ui/operator-avatar';
+import { ADMIN_NAV, ADMIN_NAV_GROUPS, adminNavLabelKey, isAdminNavActive } from './adminNav';
 
-const adminNav = [
-  { group: 'overview', key: 'dashboard', path: '/admin', icon: LayoutDashboard },
-  { group: 'overview', key: 'users', path: '/admin/users', icon: Users },
-  { group: 'overview', key: 'workspaces', path: '/admin/workspaces', icon: Building2 },
-  { group: 'overview', key: 'widgetBridge', path: '/admin/widget-bridge', icon: MessageSquare },
-  { group: 'platform', key: 'providers', path: '/admin/providers', icon: Plug },
-  { group: 'platform', key: 'mapGeo', path: '/admin/map-geo', icon: MapPin },
-  { group: 'experience', key: 'widgetSettings', path: '/admin/widget-settings', icon: MessageSquare },
-  { group: 'experience', key: 'voiceVideo', path: '/admin/voice-video', icon: Video },
-  { group: 'experience', key: 'callCenter', path: '/admin/call-center', icon: PhoneCall },
-  { group: 'experience', key: 'aiAgent', path: '/admin/ai-agent', icon: Sparkles },
-  { group: 'experience', key: 'seoIntegrations', path: '/admin/seo-integrations', icon: Radar },
-  { group: 'experience', key: 'mobileApp', path: '/admin/mobile-app', icon: Smartphone },
-  { group: 'experience', key: 'desktopApp', path: '/admin/desktop-app', icon: Monitor },
-  { group: 'experience', key: 'macosApp', path: '/admin/macos-app', icon: Apple },
-  { group: 'experience', key: 'notifications', path: '/admin/notifications', icon: Bell },
-  { group: 'operations', key: 'system', path: '/admin/system', icon: Server },
-  { group: 'operations', key: 'observability', path: '/admin/observability', icon: Activity },
-  { group: 'operations', key: 'retention', path: '/admin/retention', icon: ShieldCheck },
-  { group: 'operations', key: 'backup', path: '/admin/backup', icon: DatabaseBackup },
-  { group: 'operations', key: 'featureFlags', path: '/admin/feature-flags', icon: Flag },
-  { group: 'operations', key: 'plugins', path: '/admin/plugins', icon: Plug },
-  { group: 'governance', key: 'branding', path: '/admin/branding', icon: Palette },
-  { group: 'governance', key: 'panelTheme', path: '/admin/panel-theme', icon: Brush },
-  { group: 'governance', key: 'domains', path: '/admin/domains', icon: Globe },
-  { group: 'governance', key: 'finance', path: '/admin/finance', icon: FileText },
-  { group: 'governance', key: 'plans', path: '/admin/plans', icon: Crown },
-  { group: 'governance', key: 'database', path: '/admin/database', icon: Database },
-  { group: 'governance', key: 'security', path: '/admin/security', icon: Shield },
-  { group: 'governance', key: 'verification', path: '/admin/verification', icon: KeyRound },
-  { group: 'governance', key: 'coreSettings', path: '/admin/core-settings', icon: SlidersHorizontal },
-] as const;
+const COLLAPSED_KEY = 'admin-sidebar-collapsed';
 
-export function AdminSidebar({ mobileOpen = false, onMobileClose }: { mobileOpen?: boolean; onMobileClose?: () => void }) {
+export function AdminSidebar({
+  mobileOpen = false, onMobileClose, onOpenSearch,
+}: { mobileOpen?: boolean; onMobileClose?: () => void; onOpenSearch?: () => void }) {
   const location = useLocation();
-  const { signOut } = useAuth();
+  const { user, signOut } = useAuth();
+  const { data: profile } = useProfile();
   const { t, dir } = useTranslation();
-  const [collapsed, setCollapsed] = useState(false);
-
-  const isActive = (path: string) => {
-    if (path === '/admin') return location.pathname === '/admin';
-    return location.pathname.startsWith(path);
-  };
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0'); } catch { /* private mode */ }
+  }, [collapsed]);
 
   const isRtl = dir === 'rtl';
-  const CollapseIcon = isRtl
-    ? (collapsed ? ChevronLeft : ChevronRight)
-    : (collapsed ? ChevronRight : ChevronLeft);
+  const CollapseIcon = (collapsed !== isRtl) ? ChevronsRight : ChevronsLeft;
   const BackIcon = isRtl ? ArrowRight : ArrowLeft;
+  const name = profile?.full_name || user?.email || '';
+  const email = profile?.email || user?.email || '';
 
-  let lastGroup = '';
-  const content = (
+  // On a phone the drawer is always full width.
+  const render = (folded: boolean, mobile: boolean) => (
     <aside
       className={cn(
-        'flex h-dvh flex-col border-e border-border/70 bg-sidebar/95 text-sidebar-foreground shadow-2xl shadow-black/10 backdrop-blur-xl transition-[width] duration-300',
-        collapsed ? 'w-[4.5rem]' : 'w-72'
+        'flex h-dvh flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200',
+        folded ? 'w-[4.25rem]' : mobile ? 'w-[min(18rem,86vw)]' : 'w-64',
+        mobile && 'pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl',
       )}
     >
-      <div className="flex h-16 items-center justify-between border-b border-border/70 px-3">
-        {!collapsed && (
-          <div className="flex min-w-0 items-center gap-3 px-1">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-violet-500 text-primary-foreground shadow-lg shadow-primary/20"><ShieldCheck className="h-5 w-5" /></span>
-            <div className="min-w-0"><p className="truncate text-sm font-bold">{t('admin.nav.title')}</p><p className="truncate text-[11px] text-sidebar-muted-foreground">{t('admin.nav.platformManagement')}</p></div>
-          </div>
+      {/* Brand */}
+      <div className={cn('flex h-16 shrink-0 items-center gap-2 border-b border-sidebar-border', folded ? 'justify-center px-2' : 'px-4')}>
+        <Link to="/admin" onClick={onMobileClose} className="flex min-w-0 items-center gap-2.5" aria-label={t('admin.nav.title')}>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+            <ShieldCheck className="h-[18px] w-[18px]" />
+          </span>
+          {!folded && (
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate text-sm font-semibold">{t('admin.nav.title')}</span>
+              <span className="block truncate text-[11px] text-sidebar-muted-foreground">{t('admin.nav.platformManagement')}</span>
+            </span>
+          )}
+        </Link>
+        {mobile && (
+          <button onClick={onMobileClose} className="ms-auto rounded-lg p-2 text-sidebar-muted-foreground hover:bg-sidebar-accent" aria-label={t('admin.nav.closeMenu')}>
+            <X className="h-5 w-5" />
+          </button>
         )}
-        <button onClick={() => setCollapsed(!collapsed)} className="hidden rounded-lg p-2 text-sidebar-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:block" aria-label={t('admin.nav.collapseMenu')}>
-          <CollapseIcon className="h-4 w-4" />
-        </button>
-        <button onClick={onMobileClose} className="rounded-lg p-2 text-sidebar-muted-foreground hover:bg-sidebar-accent lg:hidden" aria-label={t('admin.nav.closeMenu')}><X className="h-5 w-5" /></button>
       </div>
 
-      <nav className="admin-scrollbar flex-1 overflow-y-auto px-2 py-3">
-        {adminNav.map(item => {
-          const showGroup = !collapsed && item.group !== lastGroup;
-          lastGroup = item.group;
-          return <div key={item.key}>
-          {showGroup && <p className="mb-1 mt-4 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted-foreground first:mt-1">{t(`admin.nav.groups.${item.group}` as TranslationKey)}</p>}
-          <Link
-            key={item.key}
-            to={item.path}
-            onClick={onMobileClose}
-            title={collapsed ? t((item.key === 'widgetBridge' ? 'widgetBridge.title' : `admin.nav.${item.key}`) as TranslationKey) : undefined}
+      {/* Quick search */}
+      <div className={cn('shrink-0 pt-3', folded ? 'px-2' : 'px-3')}>
+        <NavTip show={folded} label={t('admin.nav.search')}>
+          <button
+            type="button"
+            onClick={() => { onMobileClose?.(); onOpenSearch?.(); }}
+            aria-label={t('admin.nav.search')}
             className={cn(
-              'group relative mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all duration-200',
-              isActive(item.path)
-                ? 'bg-primary/12 font-semibold text-primary shadow-sm ring-1 ring-primary/15'
-                : 'text-sidebar-muted-foreground hover:bg-sidebar-accent/80 hover:text-sidebar-accent-foreground'
+              'flex h-9 w-full items-center gap-2 rounded-lg border border-sidebar-border bg-background/60 text-sm text-sidebar-muted-foreground transition-colors hover:border-primary/30 hover:text-sidebar-foreground',
+              folded ? 'justify-center' : 'px-2.5',
             )}
           >
-            {isActive(item.path) && <span className="absolute inset-y-2 start-0 w-0.5 rounded-full bg-primary" />}
-            <item.icon className="h-[18px] w-[18px] shrink-0 transition-transform group-hover:scale-105" />
-            {!collapsed && <span className="truncate">{t((item.key === 'widgetBridge' ? 'widgetBridge.title' : `admin.nav.${item.key}`) as TranslationKey)}</span>}
-          </Link>
-          </div>;
-        })}
+            <Search className="h-4 w-4 shrink-0" />
+            {!folded && (
+              <>
+                <span className="truncate">{t('admin.nav.searchPlaceholder')}</span>
+                <kbd className="ms-auto hidden sm:inline-block rounded border border-sidebar-border bg-sidebar px-1.5 font-mono text-[10px]" dir="ltr" data-latin-digits="">⌘K</kbd>
+              </>
+            )}
+          </button>
+        </NavTip>
+      </div>
+
+      {/* Pages */}
+      <nav className="admin-scrollbar flex-1 overflow-y-auto px-2 pb-3" aria-label={t('admin.nav.title')}>
+        {ADMIN_NAV_GROUPS.map((group, gi) => (
+          <div key={group} className={cn(gi === 0 ? 'mt-3' : 'mt-4')}>
+            {folded
+              ? gi > 0 && <div className="mx-3 mb-2 border-t border-sidebar-border" />
+              : <p className="mb-1 px-3 text-[11px] font-medium text-sidebar-muted-foreground">{t(`admin.nav.groups.${group}` as TranslationKey)}</p>}
+            <ul className="space-y-0.5">
+              {ADMIN_NAV.filter(item => item.group === group).map(item => {
+                const active = isAdminNavActive(item, location.pathname);
+                const label = t(adminNavLabelKey(item));
+                return (
+                  <li key={item.key}>
+                    <NavTip show={folded} label={label}>
+                      <Link
+                        to={item.path}
+                        onClick={onMobileClose}
+                        aria-current={active ? 'page' : undefined}
+                        aria-label={folded ? label : undefined}
+                        className={cn(
+                          'group relative flex items-center gap-3 rounded-lg text-sm transition-colors',
+                          mobile ? 'h-11' : 'h-9',
+                          folded ? 'justify-center' : 'px-3',
+                          active
+                            ? 'bg-primary/10 font-medium text-primary'
+                            : 'text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                        )}
+                      >
+                        {active && <span className="absolute inset-y-1.5 start-0 w-[3px] rounded-full bg-primary" aria-hidden />}
+                        <item.icon className="h-[18px] w-[18px] shrink-0" />
+                        {!folded && <span className="truncate">{label}</span>}
+                      </Link>
+                    </NavTip>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
       </nav>
 
-      <div className="space-y-1 border-t border-border/70 bg-sidebar-accent/20 p-2">
-        <Link
-          to="/app"
-          className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-sidebar-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-        >
-          <BackIcon className="h-4 w-4 shrink-0" />
-          {!collapsed && <span>{t('admin.nav.backToApp')}</span>}
-        </Link>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start gap-3 rounded-xl text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          onClick={signOut}
-        >
-          <LogOut className="h-4 w-4 shrink-0" />
-          {!collapsed && <span>{t('auth.logout')}</span>}
-        </Button>
+      {/* The signed-in admin */}
+      <div className="shrink-0 space-y-1 border-t border-sidebar-border p-2">
+        {!mobile && (
+          <NavTip show={folded} label={t('admin.nav.collapseMenu')}>
+            <button
+              type="button"
+              onClick={() => setCollapsed(c => !c)}
+              aria-label={t('admin.nav.collapseMenu')}
+              aria-pressed={folded}
+              className={cn('flex h-9 w-full items-center gap-3 rounded-lg text-sm text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground', folded ? 'justify-center' : 'px-3')}
+            >
+              <CollapseIcon className="h-4 w-4 shrink-0" />
+              {!folded && <span className="truncate">{t('admin.nav.collapseMenu')}</span>}
+            </button>
+          </NavTip>
+        )}
+        <DropdownMenu modal={false} dir={dir}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t('admin.nav.account')}
+              className={cn('flex w-full items-center gap-2.5 rounded-lg p-1.5 text-start hover:bg-sidebar-accent', folded && 'justify-center')}
+            >
+              <OperatorAvatar src={profile?.avatar_url} alt={name} className="h-8 w-8" tone="tint" />
+              {!folded && (
+                <>
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block truncate text-sm font-medium">{name}</span>
+                    <span className="block truncate text-[11px] text-sidebar-muted-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: isRtl ? 'right' : 'left' }}>{email}</span>
+                  </span>
+                  <MoreVertical className="h-4 w-4 shrink-0 text-sidebar-muted-foreground" />
+                </>
+              )}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align={folded ? 'start' : 'end'} className="w-60">
+            <DropdownMenuLabel className="font-normal">
+              <p className="truncate text-sm font-medium">{name}</p>
+              <p className="truncate text-xs text-muted-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: isRtl ? 'right' : 'left' }}>{email}</p>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="gap-2" asChild>
+              <Link to="/app"><BackIcon className="h-4 w-4" />{t('admin.nav.backToApp')}</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem className="gap-2 text-destructive focus:text-destructive" onSelect={() => { void signOut(); }}>
+              <LogOut className="h-4 w-4" />{t('auth.logout')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </aside>
   );
+
   return <>
-    <div className="hidden lg:block">{content}</div>
-    {mobileOpen && <button className="fixed inset-0 z-40 bg-black/55 backdrop-blur-sm lg:hidden" onClick={onMobileClose} aria-label={t('admin.nav.closeMenu')} />}
-    <div className={cn('fixed inset-y-0 start-0 z-50 transition-transform duration-300 lg:hidden', mobileOpen ? 'translate-x-0' : isRtl ? 'translate-x-full' : '-translate-x-full')}>{content}</div>
+    <div className="hidden lg:block">{render(collapsed, false)}</div>
+    {mobileOpen && <button className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden" onClick={onMobileClose} aria-label={t('admin.nav.closeMenu')} />}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('admin.nav.title')}
+      aria-hidden={!mobileOpen}
+      // Off screen it is out of the tab order and of the screen reader.
+      {...(mobileOpen ? {} : { inert: '' })}
+      className={cn('fixed inset-y-0 start-0 z-50 transition-transform duration-300 lg:hidden', mobileOpen ? 'translate-x-0' : isRtl ? 'translate-x-full' : '-translate-x-full')}
+    >
+      {render(false, true)}
+    </div>
   </>;
+}
+
+/** A tooltip with the name, only while the sidebar shows icons. */
+function NavTip({ show, label, children }: { show: boolean; label: string; children: ReactElement }) {
+  const { dir } = useTranslation();
+  if (!show) return children;
+  return (
+    <Tooltip delayDuration={150}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side={dir === 'rtl' ? 'left' : 'right'}>{label}</TooltipContent>
+    </Tooltip>
+  );
 }

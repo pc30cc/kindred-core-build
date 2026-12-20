@@ -1,65 +1,160 @@
-import { Outlet } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { AdminSidebar } from './AdminSidebar';
+import { AdminCommandPalette } from './AdminCommandPalette';
+import { ADMIN_NAV, currentAdminNavItem, adminNavLabelKey, isAdminNavActive } from './adminNav';
 import { useI18n, useTranslation } from '@/i18n';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { Locale } from '@/i18n/config';
 import { LOCALE_CONFIG } from '@/i18n/config';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
-import { useState } from 'react';
-import { Menu, ShieldCheck, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronRight, Globe, MoreHorizontal, Search } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 
+/**
+ * Super Admin's frame: the sidebar, a header with where you are (Super
+ * Admin › page), quick search (⌘K) and the panel's language when the
+ * Super Admin shows the switcher, and the page.
+ */
 export function AdminLayout() {
   const { locale, dir, setLocale } = useI18n();
   const { t } = useTranslation();
+  const { pathname } = useLocation();
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const page = currentAdminNavItem(pathname);
+
+  // A page opened from the drawer closes it, and so does Escape.
+  useEffect(() => { setMobileNavOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileNavOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
 
   return (
-    <div dir={dir} className="app-scope relative flex h-dvh overflow-hidden bg-background text-foreground">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        <div className="absolute -top-40 start-1/4 h-96 w-96 rounded-full bg-primary/10 blur-3xl" />
-        <div className="absolute -bottom-48 end-0 h-[30rem] w-[30rem] rounded-full bg-violet-500/10 blur-3xl" />
-      </div>
-      <AdminSidebar mobileOpen={mobileNavOpen} onMobileClose={() => setMobileNavOpen(false)} />
+    <div dir={dir} className="app-scope relative flex h-dvh overflow-hidden bg-muted/30 text-foreground">
+      <AdminSidebar
+        mobileOpen={mobileNavOpen}
+        onMobileClose={() => setMobileNavOpen(false)}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="z-20 flex h-16 shrink-0 items-center justify-between border-b border-border/70 bg-background/80 px-3 backdrop-blur-xl sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNavOpen(true)} aria-label={t('admin.nav.openMenu')}>
-              <Menu className="h-5 w-5" />
-            </Button>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-              <ShieldCheck className="h-4.5 w-4.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-semibold">{t('admin.nav.controlCenter')}</span>
-                <span className="hidden items-center gap-1 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary sm:inline-flex">
-                  <Sparkles className="h-3 w-3" />{t('admin.nav.superAdmin')}
-                </span>
-              </div>
-              <p className="hidden truncate text-xs text-muted-foreground sm:block">{t('admin.nav.controlCenterSubtitle')}</p>
-            </div>
+        <header className="z-20 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b bg-background/85 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <nav className="flex min-w-0 items-center gap-1.5 text-sm" aria-label={t('admin.nav.title')}>
+              <Link to="/admin" className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:inline">{t('admin.nav.title')}</Link>
+              {page && page.path !== '/admin' && (
+                <>
+                  <ChevronRight className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground/60 rtl:rotate-180 sm:block" />
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                    <page.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{t(adminNavLabelKey(page))}</span>
+                  </span>
+                </>
+              )}
+              {page?.path === '/admin' && (
+                <>
+                  <ChevronRight className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground/60 rtl:rotate-180 sm:block" />
+                  <span className="truncate font-medium">{t('admin.nav.dashboard')}</span>
+                </>
+              )}
+            </nav>
           </div>
-          {canSwitchLanguage && (
-          <Select value={locale} onValueChange={(v) => setLocale(v as Locale)}>
-            <SelectTrigger className="h-9 w-[7.5rem] border-border/70 bg-card/70 shadow-sm sm:w-36" aria-label={t('admin.nav.language')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {allowedLocales.map(l => (
-                <SelectItem key={l} value={l}>{LOCALE_CONFIG[l].nativeLabel}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          )}
+
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" size="sm" className="hidden h-9 gap-2 bg-background text-muted-foreground lg:inline-flex" onClick={() => setSearchOpen(true)} aria-label={t('admin.nav.search')}>
+              <Search className="h-4 w-4" />
+              <span>{t('admin.nav.search')}</span>
+              <kbd className="rounded border bg-muted px-1.5 font-mono text-[10px]" dir="ltr" data-latin-digits="">⌘K</kbd>
+            </Button>
+            {canSwitchLanguage && (
+              <Select value={locale} onValueChange={(v) => setLocale(v as Locale)}>
+                <SelectTrigger className="h-9 w-auto gap-2 bg-background" aria-label={t('admin.nav.language')}>
+                  <Globe className="h-4 w-4 text-muted-foreground" />
+                  <span className="hidden sm:inline"><SelectValue /></span>
+                </SelectTrigger>
+                <SelectContent>
+                  {allowedLocales.map(l => (
+                    <SelectItem key={l} value={l}>{LOCALE_CONFIG[l].nativeLabel}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
         </header>
         <main className="admin-main flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1600px] p-3 sm:p-6 lg:p-8">
+          <div className="mx-auto w-full max-w-[1600px] p-3 pb-6 sm:p-6 lg:p-8">
             <Outlet />
           </div>
         </main>
+        <AdminTabBar
+          pathname={pathname}
+          menuOpen={mobileNavOpen}
+          onSearch={() => setSearchOpen(true)}
+          onMenu={() => setMobileNavOpen(true)}
+        />
       </div>
+      <AdminCommandPalette open={searchOpen} onOpenChange={setSearchOpen} />
     </div>
+  );
+}
+
+const TAB_KEYS = ['dashboard', 'users', 'workspaces'] as const;
+
+/**
+ * Phones only: the pages used most, search and the full menu, within thumb's
+ * reach and above the home indicator.
+ */
+function AdminTabBar({ pathname, menuOpen, onSearch, onMenu }: {
+  pathname: string; menuOpen: boolean; onSearch: () => void; onMenu: () => void;
+}) {
+  const { t } = useTranslation();
+  const tabs = TAB_KEYS.map(key => ADMIN_NAV.find(item => item.key === key)!).filter(Boolean);
+  const onTab = tabs.some(item => isAdminNavActive(item, pathname));
+  const cell = 'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10.5px] font-medium transition-colors';
+  return (
+    <nav
+      className="z-20 shrink-0 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+      aria-label={t('admin.nav.title')}
+    >
+      <div className="mx-auto flex h-14 max-w-lg items-stretch px-1">
+        {tabs.map(item => {
+          const active = isAdminNavActive(item, pathname);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.key}
+              to={item.path}
+              aria-current={active ? 'page' : undefined}
+              className={cn(cell, active ? 'text-primary' : 'text-muted-foreground hover:text-foreground')}
+            >
+              <span className={cn('flex h-7 w-12 items-center justify-center rounded-full transition-colors', active && 'bg-primary/10')}>
+                <Icon className="h-[18px] w-[18px]" />
+              </span>
+              <span className="max-w-full truncate">{t(adminNavLabelKey(item))}</span>
+            </Link>
+          );
+        })}
+        <button type="button" onClick={onSearch} className={cn(cell, 'text-muted-foreground hover:text-foreground')}>
+          <span className="flex h-7 w-12 items-center justify-center rounded-full"><Search className="h-[18px] w-[18px]" /></span>
+          <span className="max-w-full truncate">{t('admin.nav.search')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onMenu}
+          aria-expanded={menuOpen}
+          className={cn(cell, !onTab || menuOpen ? 'text-primary' : 'text-muted-foreground hover:text-foreground')}
+        >
+          <span className={cn('flex h-7 w-12 items-center justify-center rounded-full', (!onTab || menuOpen) && 'bg-primary/10')}>
+            <MoreHorizontal className="h-[18px] w-[18px]" />
+          </span>
+          <span className="max-w-full truncate">{t('admin.nav.more')}</span>
+        </button>
+      </div>
+    </nav>
   );
 }

@@ -6762,6 +6762,7 @@ const tr: TranslationKeys = {
       hardening: { outOfRange: '{{min}} ile {{max}} arasında bir tam sayı girin. O zamana kadar hiçbir şey kaydedilmez.', realtime: { title: 'Gerçek zamanlı ve aktarım', description: 'İstemci kurtarma, bellek ve yinelenen olay korumalarını ayarlayın.', jitter: 'Yeniden bağlanma sapması', jitterHint: 'Yeniden bağlanma denemelerini gecikmelerinin çevresine rastgele dağıtır; böylece istemciler aynı anda denemez.', jitterValue: 'Sapma (%)', jitterRange: '%{{min}}–%{{max}}', tokenTtl: 'Gerçek zamanlı token ömrü', tokenTtlHint: 'Her gerçek zamanlı bağlantı ve abonelik tokenı, ziyaretçiler ve operatörler için, bu süre boyunca geçerlidir. Bağlantılar süre dolmadan yeni bir token ister.', tokenTtlValue: 'Ömür (saniye)', tokenRange: '{{min}}–{{max}} saniye', memory: 'Bellek korumaları', pendingCap: 'Bekleyen mesaj üst sınırı', pendingRange: '{{min}}–{{max}} mesaj', pendingHint: 'Bağlantı başına kuyrukta bekleyen en fazla mesaj.', dedupe: 'Olay tekilleştirme', dedupeBefore: 'Yapılandırılan aralıkta', dedupeAfter: 'ile yinelenen olayları kaldırın.', ringWindow: 'Halka arabellek penceresi', ringRange: '{{min}}–{{max}} kayıt', clamped: 'Aralığı dışındaki bir değer kaydedilmez; her alan izin verilen aralığı gösterir.' }, security: { enforced: 'Zorunlu', title: 'Güvenlik ve yalıtım', description: 'Her widget bağlantısında sıkı kanal ve veri doğrulaması uygulayın.', channelPolicy: 'Kanal erişim politikası', channelHint: 'Yalnızca çalışma alanı kapsamındaki kanallara izin verilir.', strictValidation: 'Sıkı veri doğrulaması', strictHint: 'Bozuk veya başka çalışma alanına ait olayları teslimden önce reddedin.' }, flood: { title: 'Akış koruması', description: 'Sohbetleri kesmeden gürültülü geçici olayları sınırlandırın.', typingLimit: 'Yazıyor olayı sınırı', typingBefore: 'Her sohbet için pencere başına', typingAfter: 'olayla sınırlandırın.', window: 'Pencere (milisaniye)', windowRange: '{{min}}–{{max}} ms', maxEvents: 'En fazla olay', eventsRange: '{{min}}–{{max}} olay', defaultBehavior: 'Fazla yazıyor olayları atılır; mesajlar hiçbir zaman silinmez.' } },
     },
     dashboard: {
+      rangeLabel: 'Rapor dönemi', kpi: { allTime: 'Tüm zamanlar', firstResponseP95: 'İlk yanıt p95' }, setup: { title: 'Platform kurulumu', description: 'Sağlayıcılar, özellik bayrakları ve en çok kullanılan araçlar.' },
       title: 'Platform yönetim paneli', subtitle: 'Büyüme, sohbetler, güvenilirlik ve operasyonel riskin canlı yönetici görünümü.', badge: 'Yönetici özeti', refresh: 'Yenile', updatedAt: 'Son güncelleme: {{date}}', loading: 'Canlı veriler yükleniyor…', viewDetails: 'Ayrıntıları gör', viewAll: 'Tümünü gör',
       ranges: { '24h': '24 saat', '7d': '7 gün', '30d': '30 gün' },
       platform: { healthy: 'Tüm sistemler sağlıklı', attention: 'İncelenmeli', critical: 'Kritik sorun', unavailable: 'Bazı verilere erişilemiyor' },
@@ -7002,8 +7003,10 @@ const tr: TranslationKeys = {
       platformManagement: 'Platform yönetimi',
       language: 'Arayüz dili',
       openMenu: 'Menüyü aç',
+      more: 'Daha fazla',
       closeMenu: 'Menüyü kapat',
       collapseMenu: 'Menüyü daralt',
+      search: 'Ara', searchPlaceholder: 'Sayfa bul…', noResults: 'Eşleşen sayfa yok.', account: 'Hesap',
       groups: {
         overview: 'Genel bakış',
         platform: 'Platform',

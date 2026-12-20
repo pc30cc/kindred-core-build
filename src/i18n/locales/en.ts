@@ -6775,6 +6775,7 @@ const en = {
       hardening: { outOfRange: 'Enter a whole number from {{min}} to {{max}}. Nothing is saved until then.', realtime: { title: 'Realtime and transport', description: 'Tune client recovery, memory and deduplication safeguards.', jitter: 'Reconnect jitter', jitterHint: 'Spreads reconnect attempts randomly around their delay, so clients do not all retry at the same moment.', jitterValue: 'Spread (%)', jitterRange: '{{min}}–{{max}} %', tokenTtl: 'Realtime token lifetime', tokenTtlHint: 'How long each realtime connection and subscription token stays valid, for visitors and operators alike. Connections ask for a new one before it expires.', tokenTtlValue: 'Lifetime (seconds)', tokenRange: '{{min}}–{{max}} seconds', memory: 'Memory safeguards', pendingCap: 'Pending-message cap', pendingRange: '{{min}}–{{max}} messages', pendingHint: 'Maximum queued messages per connection.', dedupe: 'Event deduplication', dedupeBefore: 'Deduplicate by', dedupeAfter: 'within the configured window.', ringWindow: 'Ring-buffer window', ringRange: '{{min}}–{{max}} entries', clamped: 'A value outside its range is not saved; the field says the allowed range.' }, security: { enforced: 'Enforced', title: 'Security and isolation', description: 'Apply strict channel and payload validation to every widget connection.', channelPolicy: 'Channel access policy', channelHint: 'Only workspace-scoped channels are permitted.', strictValidation: 'Strict payload validation', strictHint: 'Reject malformed or cross-workspace events before delivery.' }, flood: { title: 'Flood protection', description: 'Limit noisy ephemeral events without interrupting conversations.', typingLimit: 'Typing-event limit', typingBefore: 'Limit', typingAfter: 'events per window for each conversation.', window: 'Window (milliseconds)', windowRange: '{{min}}–{{max}} ms', maxEvents: 'Maximum events', eventsRange: '{{min}}–{{max}} events', defaultBehavior: 'Excess typing events are dropped; messages are never discarded.' } },
     },
     dashboard: {
+      rangeLabel: 'Reporting period', kpi: { allTime: 'All time', firstResponseP95: 'First response p95' }, setup: { title: 'Platform setup', description: 'Providers, feature flags and the tools you use most.' },
       title: 'Platform overview', subtitle: 'A live executive view of growth, conversations, reliability and operational risk.', badge: 'Executive overview', refresh: 'Refresh', updatedAt: 'Updated at {{date}}', loading: 'Loading live data…', viewDetails: 'View details', viewAll: 'View all',
       ranges: { '24h': '24 hours', '7d': '7 days', '30d': '30 days' },
       platform: { healthy: 'All systems healthy', attention: 'Needs attention', critical: 'Critical issue', unavailable: 'Some data unavailable' },
@@ -7018,8 +7019,10 @@ const en = {
       platformManagement: 'Platform management',
       language: 'Interface language',
       openMenu: 'Open navigation',
+      more: 'More',
       closeMenu: 'Close navigation',
       collapseMenu: 'Collapse navigation',
+      search: 'Search', searchPlaceholder: 'Find a page…', noResults: 'No page matches.', account: 'Account',
       groups: {
         overview: 'Overview',
         platform: 'Platform',

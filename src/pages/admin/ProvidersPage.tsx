@@ -18,6 +18,7 @@ import {
 } from '@/providers';
 import { PROVIDER_SCHEMAS, getSchemaForEdition } from '@/features/providers/schemas';
 import { useEdition } from '@/hooks/useEdition';
+import { useRevealInScrollArea } from '@/hooks/useRevealInScrollArea';
 import { ProviderIcon } from '@/features/providers/ProviderIcon';
 import { AdminProviderWorkspace, ProviderPanelHeader } from '@/features/providers/AdminProviderWorkspace';
 import { AdminSmsProviderPanel } from '@/features/providers/AdminSmsProviderCard';
@@ -110,7 +111,8 @@ function NavButton({
       )}
     >
       <span className="shrink-0">{icon}</span>
-      <span className="flex-1 truncate">{label}</span>
+      {/* A long name is cut; its title still gives it whole. */}
+      <span className="flex-1 truncate" title={label}>{label}</span>
       {dot && (
         <span title={dotTitle} className={cn('h-1.5 w-1.5 rounded-full shrink-0', STATE_DOT[dot])} />
       )}
@@ -231,6 +233,10 @@ export default function AdminProvidersPage() {
     if (el.getBoundingClientRect().top < edge) el.scrollIntoView?.({ block: 'start' });
   }, [panel]);
 
+  // The side list scrolls on short screens: a type opened from a link (?type=ai) is shown in it.
+  const navRef = useRef<HTMLDivElement>(null);
+  useRevealInScrollArea(navRef, '[aria-current="page"]', panel);
+
   const allGroups = GROUPS.map((g) => ({
     ...g,
     types: g.types.filter((type) => (PROVIDER_TYPE_KEYS as readonly string[]).includes(type)),
@@ -294,7 +300,10 @@ export default function AdminProvidersPage() {
               className="min-w-0 sm:min-w-0"
             />
 
-            <ScrollArea className="max-h-[calc(100vh-14rem)] pe-1 [&>[data-radix-scroll-area-viewport]]:max-h-[inherit]">
+            <ScrollArea
+              ref={navRef}
+              className="max-h-[calc(100vh-14rem)] pe-1 [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]]:max-h-[inherit]"
+            >
               <div className="space-y-4">
                 <div className="space-y-1">
                   <NavButton

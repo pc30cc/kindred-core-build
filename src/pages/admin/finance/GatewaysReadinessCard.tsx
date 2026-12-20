@@ -41,12 +41,13 @@ function ListingCell({ gateway, currency }: { gateway: GatewayReadiness; currenc
     );
   }
   return (
-    <div className="flex flex-col items-start gap-1">
+    // On a phone card the badge and its reasons end where every other value does.
+    <div className="flex flex-col items-end gap-1 md:items-start">
       <Badge variant="outline" className="gap-1 border-border text-muted-foreground">
         <XCircle className="h-3 w-3" aria-hidden />
         {sbLabel(t, 'gateways.notListed')}
       </Badge>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1 max-md:justify-end">
         {listing.reasons.map((reason) => {
           const label = sbLabel(t, `gateways.reason.${reason}`, reason);
           const href = fixHref(reason, gateway.provider_name);

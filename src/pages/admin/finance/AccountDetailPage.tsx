@@ -217,6 +217,8 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
             {data.items.map((e) => {
               const admin = adminReason(e);
               const plan = e.plan_id ? planLabel(e.plan_name ?? null, e.plan_localized, locale) : '';
+              // Who made the entry; a system entry has nobody, and its cell stays empty (hidden on a phone card).
+              const actor = e.actor_email ?? (admin ? e.actor_id ?? '' : '');
               return (
                 <TableRow key={e.id} data-testid={`ledger-row-${e.id}`}>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground" data-label={col('date')}>{billingMoment(e.created_at, locale)}</TableCell>
@@ -251,7 +253,7 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
                       </div>
                     ) : null}
                   </TableCell>
-                  <TableCell className="text-sm" data-label={(e.actor_email ?? (admin ? e.actor_id : null)) ? col('actor') : undefined}><bdi>{e.actor_email ?? (admin ? e.actor_id ?? '' : '')}</bdi></TableCell>
+                  <TableCell className="text-sm" data-label={actor ? col('actor') : undefined}>{actor ? <bdi>{actor}</bdi> : null}</TableCell>
                   <TableCell className="text-end">
                     {e.receipt_number && (
                       <Button variant="ghost" size="sm" onClick={() => onReceipt(e.id)}>
@@ -306,7 +308,8 @@ function PaymentRow({ p }: { p: AdminPaymentRow }) {
         </TableCell>
         <TableCell className="text-sm" data-label={col('source')}>{sbLabel(t, `revenue.source.${p.source}`, p.source)}</TableCell>
         <TableCell className="text-sm" data-label={col('purpose')}>
-          <div className="min-w-0">
+          {/* Like the status cell: the result sits under the purpose, at the line's end on a phone card. */}
+          <div className="flex min-w-0 flex-col items-end md:items-start">
             <div>{sbLabel(t, `revenue.purpose.${p.purpose}`, p.purpose)}</div>
             {resultText(p.purpose_result) && <div className="text-xs text-muted-foreground" dir="ltr">{resultText(p.purpose_result)}</div>}
           </div>

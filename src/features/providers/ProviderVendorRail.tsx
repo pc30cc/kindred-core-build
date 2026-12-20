@@ -9,12 +9,13 @@
  * the storage panel (several vendors run at once, one of them primary).
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
+import { useRevealInScrollArea } from '@/hooks/useRevealInScrollArea';
 import { useI18n } from '@/i18n';
 import type { ProviderVendor } from './schemas';
 
@@ -66,6 +67,10 @@ export function ProviderVendorRail({
 }: Props) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
+  // A vendor chosen from a link (?provider=apirone), or the one in use, is shown even far down a long list.
+  // Not on search: the list then stays where its results start.
+  const railRef = useRef<HTMLDivElement>(null);
+  useRevealInScrollArea(railRef, '[aria-selected="true"]', `${selected}|${vendors.length}`);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -115,7 +120,10 @@ export function ProviderVendorRail({
         </div>
       )}
 
-      <ScrollArea className="max-h-[32rem] pe-1 lg:max-h-[calc(100vh-22rem)] [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]]:max-h-[inherit]">
+      <ScrollArea
+        ref={railRef}
+        className="max-h-[32rem] pe-1 lg:max-h-[calc(100vh-22rem)] [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]]:max-h-[inherit]"
+      >
         <div className="space-y-3" role="tablist" aria-orientation="vertical">
           {groups.map((group) => (
             <div key={group.key} className="space-y-1">

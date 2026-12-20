@@ -376,7 +376,16 @@ one teaser card at the end. Not in the iPhone and Android apps for now
 their own; everyone has "Getting started guide" in the account menu. One
 switch per brand: the platform flag `onboarding_guide` (Super Admin →
 Feature flags). The tour finds its targets by their `data-tour` names
-(`nav-<key>` on the menus): renaming a menu item's key drops its step.
+(`nav-<key>` on the menus): a menu item whose key is renamed leaves its step
+lit on "More"/"Menu" or in the middle, so keep both shells' keys
+(`src/test/onboarding/tourAnchors.test.ts`). A Super Admin signed in as the
+person ("Login as user") opens no run by itself (the account menu's entry
+still opens one, to look at) and saves nothing. A call comes first: while
+a call surface (`data-call-surface`, on every call window and card: a new
+one gets it) or any other dialog of the panel is up, the guide steps aside
+and comes back where it was; a dialog kept in the page while closed must be
+`hidden`, `inert` or `data-state="closed"`, not only `aria-hidden`, or the
+guide waits for it.
 Design, rules and rollout: `docs/operations/ONBOARDING_GUIDE.md`.
 
 ## The iOS app in Xcode on the Mac

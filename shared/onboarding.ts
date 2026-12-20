@@ -16,11 +16,15 @@ export const ONBOARDING_FLAG_KEY = 'onboarding_guide';
  */
 export const ONBOARDING_TOUR_VERSION = 1;
 
-/** What a person picks on the welcome card: the checklist and tour lean on them. */
+/** What a person picks on the welcome card: the tour follows them (the checklist does not: it is the workspace's setup). */
 export const ONBOARDING_GOALS = ['chat', 'ai', 'calls', 'channels'] as const;
 export type OnboardingGoal = (typeof ONBOARDING_GOALS)[number];
 
-/** One-time tips: `ai_unlocked`, the AI section's one-step tour after an upgrade to a plan with AI. */
+/**
+ * One-time tips: `ai_unlocked`, the AI section's one-step tour the first time
+ * it is there for a person whose run did not show it (a plan upgraded, or a
+ * role or workspace that has it).
+ */
 export const ONBOARDING_TIPS = ['ai_unlocked'] as const;
 export type OnboardingTip = (typeof ONBOARDING_TIPS)[number];
 
@@ -44,6 +48,11 @@ export interface OnboardingView {
   available: boolean;
   /** The brand's switch (false also when unavailable): no guide opens and the menu entry is hidden. */
   enabled: boolean;
+  /**
+   * A Super Admin is signed in as this person ("Login as user"): no run
+   * starts by itself, and saves are answered without being kept.
+   */
+  impersonated: boolean;
   tour: { outcome: TourOutcome | null; version: number; finishedAt: string | null };
   goals: OnboardingGoal[];
   tipsSeen: OnboardingTip[];
@@ -52,8 +61,12 @@ export interface OnboardingView {
   /**
    * The workspace's setup checklist: only for its owner or an admin, while
    * the guide is enabled. `hidden`: the person closed it in this workspace.
+   * `steps`: its ticks, read only where it can show (the person's tour
+   * finished or skipped, not closed here); null where they were not read,
+   * which is not "nothing done": the panel draws the checklist only with
+   * ticks read.
    */
-  checklist: { hidden: boolean; steps: Record<ChecklistStep, boolean> } | null;
+  checklist: { hidden: boolean; steps: Record<ChecklistStep, boolean> | null } | null;
 }
 
 /** What PUT /api/onboarding takes. */

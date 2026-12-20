@@ -238,7 +238,9 @@
 .ob-brand-tagline {
   animation: ob-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.9s both;
 }
-.ob-intro-generic {
+/* A brand without the kit (RESPOK, or an uploaded logo): its own colours, dark mode included. */
+.ob-intro.ob-intro-generic,
+.dark .ob-intro.ob-intro-generic {
   background:
     radial-gradient(680px 520px at 85% 8%, hsl(var(--primary) / 0.14), transparent 62%),
     radial-gradient(620px 620px at 10% 92%, hsl(var(--primary) / 0.08), transparent 62%),
@@ -267,7 +269,8 @@
     box-shadow: 0 0 0 0 hsl(var(--primary) / 0);
   }
 }
-.ob-card {
+/* The card glides between steps, never into its first place (TourOverlay sets data-glides once it stands there). */
+.ob-card[data-glides] {
   transition:
     top 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
     left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);

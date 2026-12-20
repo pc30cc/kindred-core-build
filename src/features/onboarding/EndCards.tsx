@@ -10,6 +10,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Check, PartyPopper, Sparkles, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { dropHeldKeys } from './heldKeys';
 
 function CenterCard({ label, onClose, children, name }: { label: string; onClose: () => void; children: ReactNode; name: string }) {
   const { t, dir } = useTranslation();
@@ -19,8 +20,13 @@ function CenterCard({ label, onClose, children, name }: { label: string; onClose
         <DialogPrimitive.Overlay className="ob-intro-in fixed inset-0 z-[90] bg-[rgba(10,16,28,0.56)]" />
         <DialogPrimitive.Content
           dir={dir}
-          // Only the card's buttons, X or Esc close it, never a click beside it.
+          // Only the card's buttons, X or Esc close it, never a click beside it
+          // (nor a key held down since the tour).
           onInteractOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => {
+            if (e.repeat) e.preventDefault();
+          }}
+          onKeyDownCapture={dropHeldKeys}
           aria-label={label}
           data-onboarding={name}
           className="ob-pop fixed left-1/2 top-1/2 z-[91] max-h-[calc(100dvh-24px)] w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[20px] border border-border bg-card text-card-foreground shadow-2xl focus:outline-none"

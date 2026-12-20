@@ -35,6 +35,8 @@ function facts(over: Partial<GuideFacts> & { sections?: AppSection[] } = {}): Gu
     isOwner: true,
     hasChatStatus: true,
     teamChatPage: false,
+    // The plan's messengers come with the plugins unless a test says otherwise.
+    messengers: sections.has('plugins'),
     goals: [],
     ...over,
     visible: (s: AppSection) => sections.has(s),
@@ -45,6 +47,7 @@ function view(over: Partial<OnboardingView> = {}): OnboardingView {
   return {
     available: true,
     enabled: true,
+    impersonated: false,
     tour: { outcome: null, version: 1, finishedAt: null },
     goals: [],
     tipsSeen: [],
@@ -74,6 +77,12 @@ describe('the tour', () => {
     const steps = tourSteps(facts({ goals: ['calls', 'channels'], sections: ['inbox', 'widget'] }));
     expect(steps.map((s) => s.id)).not.toContain('calls');
     expect(steps.map((s) => s.id)).not.toContain('channels');
+  });
+
+  it('the messengers step needs a messenger the plan lets them connect, not only the plugins menu', () => {
+    const steps = tourSteps(facts({ goals: ['channels'], messengers: false }));
+    expect(steps.map((s) => s.id)).not.toContain('channels');
+    expect(tourSteps(facts({ goals: ['channels'] })).map((s) => s.id)).toContain('channels');
   });
 
   it('a member sees their inbox, search and the account menu; staff without an inbox see the team chat', () => {
@@ -112,6 +121,8 @@ describe('the welcome card', () => {
     expect(offeredGoals(facts())).toEqual(['chat', 'ai', 'calls', 'channels']);
     expect(offeredGoals(facts({ sections: ['inbox', 'widget'] }))).toEqual(['chat']);
     expect(offeredGoals(facts({ isAdmin: false }))).toEqual([]);
+    // Plugins in the menu, but no messenger in the plan: not offered.
+    expect(offeredGoals(facts({ messengers: false }))).toEqual(['chat', 'ai', 'calls']);
   });
 
   it('picks chat and AI by default, when offered', () => {
@@ -140,6 +151,8 @@ describe('the checklist', () => {
     expect(checklistItems(facts())).toEqual(['widget', 'channel', 'kb', 'ai', 'team']);
     expect(checklistItems(facts({ sections: ['inbox'] }))).toEqual(['kb', 'team']);
     expect(checklistItems(facts({ isAdmin: false }))).toEqual([]);
+    // No messenger in the plan: no item that could never be ticked.
+    expect(checklistItems(facts({ messengers: false }))).toEqual(['widget', 'kb', 'ai', 'team']);
   });
 
   it('shows after the first run, until closed in the workspace', () => {
@@ -170,6 +183,8 @@ describe('when the guide opens', () => {
     expect(autoStarts(view({ tour: { outcome: 'preexisting', version: 1, finishedAt: null } }), false)).toBe(false);
     expect(autoStarts(view({ tour: { outcome: 'skipped', version: 1, finishedAt: 'x' } }), false)).toBe(false);
     expect(autoStarts(undefined, false)).toBe(false);
+    // A Super Admin signed in as the person ("Login as user"): never by itself.
+    expect(autoStarts(view({ impersonated: true }), false)).toBe(false);
   });
 
   it('from the account menu: whenever the guide is on, accounts from before it included', () => {
@@ -199,6 +214,16 @@ describe('a save, before the server answers', () => {
     // The tour never reopens a checklist closed in the workspace.
     const closed = view({ checklist: { hidden: true, steps: view().checklist!.steps } });
     expect(applyUpdate(closed, { action: 'tour', outcome: 'skipped' }, 'ws1').checklist?.hidden).toBe(true);
+  });
+
+  it('a skip after the tour was finished (another tab, a replay) keeps it finished, with its goals', () => {
+    const finished = view({ tour: { outcome: 'completed', version: 1, finishedAt: 'x' }, goals: ['chat', 'calls'] });
+    const next = applyUpdate(finished, { action: 'tour', outcome: 'skipped', goals: ['chat'], tips: ['ai_unlocked'] }, 'ws1');
+    expect(next.tour).toEqual(finished.tour);
+    expect(next.goals).toEqual(['chat', 'calls']);
+    expect(next.tipsSeen).toEqual(['ai_unlocked']);
+    // A finished tour can be finished again, and a skipped one finished.
+    expect(applyUpdate(view({ tour: { outcome: 'skipped', version: 1, finishedAt: 'x' } }), { action: 'tour', outcome: 'completed' }, 'ws1').tour.outcome).toBe('completed');
   });
 
   it('a tip once; the checklist of this workspace only', () => {

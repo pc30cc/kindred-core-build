@@ -379,8 +379,12 @@ export function AppLayout() {
               <>
                 {showVerificationBanner && <EmailVerificationBar />}
                 <PhoneVerificationBar />
-                {/* Data the plan's limits lock (phase 4): owner and admins only. */}
-                <LockedDataBanner workspaceId={workspace?.id} />
+                {/* Data the plan's limits lock (phase 4): owner and admins only.
+                    At the bottom here: the getting-started checklist keeps
+                    above it (SetupChecklist; empty, it has no height). */}
+                <div data-bottom-bar>
+                  <LockedDataBanner workspaceId={workspace?.id} />
+                </div>
               </>
             }
           >

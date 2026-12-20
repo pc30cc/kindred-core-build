@@ -37,6 +37,8 @@ export function SaveBar({
   return (
     <div
       data-persona-savebar
+      // The getting-started checklist keeps above it (SetupChecklist).
+      data-bottom-bar
       data-dirty={dirty}
       className={cn(
         'sticky bottom-3 z-20 rounded-xl border border-border/70 bg-background/95 px-4 py-3 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/80',

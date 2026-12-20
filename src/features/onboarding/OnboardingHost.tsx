@@ -4,8 +4,12 @@
  * person's guide state and the same section facts as the menu, and loads the
  * guide's code (OnboardingExperience) only when there is something to show:
  *  - the first sign-in's run (never finished or skipped, the brand's switch
- *    on, a member of this workspace);
- *  - a replay asked for from the account menu or the checklist (bus.ts);
+ *    on, a member of this workspace), decided by the page's first read of
+ *    each workspace's state, its retries included, and started at most once
+ *    per page (a read that fails, or a switch turned on later, leaves it to
+ *    the next page load: never in the middle of work);
+ *  - a replay asked for from the account menu or the checklist (bus.ts),
+ *    never in place of an open first sign-in's run;
  *  - the setup checklist (owner and admins, after their first run);
  *  - the AI tip after an upgrade.
  *
@@ -18,6 +22,7 @@ import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { teamChatPageVisible } from '@/lib/planAccess';
 import { isRoutableChatRole } from '../../../shared/chatRoles';
+import { BOT_PROVIDER_IDS } from '../../../shared/channels/botProviders';
 import { useOnboardingState } from './api';
 import { onOnboardingGuideRequest } from './bus';
 import { aiTipDue, autoStarts, canReplay, checklistItems, showsChecklist, type GuideFacts, type PlanFacts } from './steps';
@@ -43,7 +48,7 @@ class QuietBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 export function OnboardingHost({ workspaceId }: { workspaceId: string | null | undefined }) {
   const native = isNativePlatform();
-  const { data: view } = useOnboardingState(workspaceId, !native);
+  const { data: view, status: readStatus } = useOnboardingState(workspaceId, !native);
   const sections = useWorkspaceSections();
   const { data: role, isSuccess: roleRead } = useWorkspaceRole(workspaceId ?? undefined);
 
@@ -54,6 +59,7 @@ export function OnboardingHost({ workspaceId }: { workspaceId: string | null | u
       hasChatStatus: isRoutableChatRole(role ?? null),
       visible: sections.visible,
       teamChatPage: teamChatPageVisible({ plan: sections.plan, inboxAllowed: sections.inboxAllowed, roleKnown: sections.roleKnown }),
+      messengers: sections.visible('plugins') && BOT_PROVIDER_IDS.some((id) => sections.plan.channel(id)),
       goals: view?.goals ?? [],
     }),
     [sections, role, view?.goals],
@@ -72,34 +78,49 @@ export function OnboardingHost({ workspaceId }: { workspaceId: string | null | u
   // ── Runs ───────────────────────────────────────────────────────────────
   const [run, setRun] = useState<GuideRun | null>(null);
   const nextId = useRef(1);
-  const autoTried = useRef(false);
-  const auto = autoStarts(view, native) && view?.role != null;
-  useEffect(() => {
-    if (!auto || autoTried.current) return;
-    // Once per page: a run put off without a save (offline) waits for the next sign-in.
-    autoTried.current = true;
-    setRun({ kind: 'auto', id: nextId.current++ });
-  }, [auto]);
-
-  const replayable = canReplay(view, native);
-  const replayableRef = useRef(replayable);
-  replayableRef.current = replayable;
-  useEffect(
-    () =>
-      onOnboardingGuideRequest(() => {
-        if (replayableRef.current) setRun({ kind: 'replay', id: nextId.current++ });
-      }),
-    [],
-  );
-
-  // Another workspace: whatever run was open there ends.
+  // Another workspace: whatever run was open there ends. (Before the
+  // decision below, which may start the new workspace's run in this render.)
   const lastWorkspace = useRef(workspaceId);
   useEffect(() => {
     if (lastWorkspace.current !== workspaceId) setRun(null);
     lastWorkspace.current = workspaceId;
   }, [workspaceId]);
 
+  // The first sign-in's run is decided by the first read of each workspace's
+  // state on this page (its retries included), and starts at most once per
+  // page: a run put off without a save (offline) waits for the next page load.
+  const autoStarted = useRef(false);
+  const decided = useRef(new Set<string>());
+  useEffect(() => {
+    if (!workspaceId || readStatus === 'pending' || autoStarted.current || decided.current.has(workspaceId)) return;
+    decided.current.add(workspaceId);
+    if (readStatus === 'success' && autoStarts(view, native) && view?.role != null) {
+      autoStarted.current = true;
+      setRun({ kind: 'auto', id: nextId.current++ });
+    }
+  }, [workspaceId, readStatus, view, native]);
+
+  const replayable = canReplay(view, native);
+  const replayableRef = useRef(replayable);
+  replayableRef.current = replayable;
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(
+    () =>
+      onOnboardingGuideRequest(() => {
+        // A replay restarts a replay, but never replaces the first sign-in's
+        // run (open, or aside for a call): its "Later" must still be saved.
+        if (replayableRef.current && runRef.current?.kind !== 'auto') setRun({ kind: 'replay', id: nextId.current++ });
+      }),
+    [],
+  );
+
   const endRun = useCallback(() => setRun(null), []);
+
+  // The AI tip shows once per page whatever its save does (a failed save
+  // would bring it back on every read): seen here, it is spent.
+  const [tipSpent, setTipSpent] = useState(false);
+  const spendTip = useCallback(() => setTipSpent(true), []);
 
   // ── The facts a run needs before its welcome card ──────────────────────
   const settled =
@@ -116,7 +137,8 @@ export function OnboardingHost({ workspaceId }: { workspaceId: string | null | u
   const factsReady = settled || graceOver;
 
   const items = view?.checklist ? checklistItems(facts) : [];
-  const wanted = !!view && (run !== null || showsChecklist(view, items, native) || aiTipDue(view, facts, native));
+  const tipWanted = !tipSpent && aiTipDue(view, facts, native);
+  const wanted = !!view && (run !== null || showsChecklist(view, items, native) || tipWanted);
   if (!wanted || !view || !workspaceId || native) return null;
 
   return (
@@ -130,6 +152,8 @@ export function OnboardingHost({ workspaceId }: { workspaceId: string | null | u
           factsReady={factsReady}
           run={run}
           onRunEnd={endRun}
+          tipSpent={tipSpent}
+          onTipSpent={spendTip}
         />
       </Suspense>
     </QuietBoundary>

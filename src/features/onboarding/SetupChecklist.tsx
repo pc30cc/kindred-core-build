@@ -8,9 +8,12 @@
  * It folds into a pill ("Setup · 2 of 4"), remembered per workspace on this
  * browser. It is never drawn over a conversation screen (the Inbox, email,
  * team chat, visitors: OnboardingExperience), where the corner is the
- * composer's. When everything is done it says so and can be closed for good.
+ * composer's, and it stands above the panel's own bars at the bottom (the
+ * e-mail and phone verification notices, a page's save bar marked
+ * `data-bottom-bar`), never over their buttons. When everything is done it
+ * says so and can be closed for good.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, ChevronDown, ListChecks, PartyPopper, PlayCircle, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -20,12 +23,46 @@ import type { ChecklistStep } from '../../../shared/onboarding';
 import { readFolded, writeFolded } from './checklistFold';
 
 const ITEM_PATH: Record<ChecklistStep, string> = {
-  widget: '/widget',
+  // Straight to the install code (WidgetPage reads `tab`).
+  widget: '/widget?tab=install',
   channel: '/plugins',
   kb: '/knowledge-base',
   ai: '/ai-agent',
   team: '/team',
 };
+
+/** The panel's bars along the bottom of the window, whose buttons the checklist must not cover. */
+const BOTTOM_BARS = '[data-shell="notice"], [data-bottom-bar]';
+/** A bar this close to the bottom (or closer) is along it (a phone's bars sit above its bottom menu). */
+const BOTTOM_REACH = 160;
+const GAP_ABOVE_BARS = 12;
+
+/** How far from the window's bottom the highest of those bars reaches (0: none shows). */
+function barsHeight(): number {
+  const h = window.innerHeight;
+  let top = h;
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(BOTTOM_BARS))) {
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.width > 0 && r.bottom >= h - BOTTOM_REACH && r.top < top) top = r.top;
+  }
+  return Math.max(0, Math.round(h - top));
+}
+
+/** The bars' height, followed while the checklist shows (they come and go with the page). */
+function useBottomBars(): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const measure = () => setHeight(barsHeight());
+    measure();
+    const id = window.setInterval(measure, 1000);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+  return height;
+}
 
 function ProgressRing({ done, total, size = 40 }: { done: number; total: number; size?: number }) {
   const stroke = 4;
@@ -75,6 +112,9 @@ export function SetupChecklist({
   const [open, setOpen] = useState<ChecklistStep | null>(firstOpen);
   const panelId = useId();
   const num = (n: number) => new Intl.NumberFormat(locale).format(n);
+  const bars = useBottomBars();
+  // Above the bars when they show; else the corner (above a phone's bottom menu).
+  const lift: CSSProperties | undefined = bars > 0 ? { bottom: bars + GAP_ABOVE_BARS } : undefined;
 
   // When the open item's tick arrives, the next one left opens instead.
   useEffect(() => {
@@ -96,6 +136,7 @@ export function SetupChecklist({
         onClick={() => fold(false)}
         aria-expanded={false}
         aria-label={t('onboarding.checklist.open')}
+        style={lift}
         className={cn(
           position,
           'ob-pop flex items-center gap-2.5 rounded-full border border-border bg-popover py-1.5 pe-4 ps-1.5 text-sm font-semibold text-foreground shadow-xl transition-colors hover:border-primary/40',
@@ -119,6 +160,7 @@ export function SetupChecklist({
     <section
       data-onboarding="checklist"
       aria-labelledby={`${panelId}-title`}
+      style={lift}
       className={cn(position, 'ob-pop w-[340px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl')}
     >
       <header className="flex items-center gap-3 border-b border-border/70 px-4 py-3">
@@ -164,7 +206,10 @@ export function SetupChecklist({
           </Button>
         </div>
       ) : (
-        <ol className="max-h-[min(420px,calc(100dvh-220px))] overflow-y-auto py-1.5">
+        <ol
+          className="max-h-[min(420px,calc(100dvh-220px))] overflow-y-auto py-1.5"
+          style={bars > 0 ? { maxHeight: `min(420px, calc(100dvh - ${220 + bars}px))` } : undefined}
+        >
           {items.map((item) => {
             const isDone = steps[item];
             const isOpen = open === item && !isDone;

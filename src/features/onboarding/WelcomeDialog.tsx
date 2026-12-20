@@ -1,13 +1,17 @@
 /**
  * The welcome card: the brand's greeting and, for the workspace's owner and
  * admins, "what would you like to do?" with the goals the plan offers (the
- * tour adds the messengers' and the call center's steps when picked, and the
- * checklist shows them back). A member gets the greeting and the tour only.
+ * tour adds the messengers' and the call center's steps when picked). A
+ * member gets the greeting and the tour only.
  *
- * "Start the tour" saves the goals and starts the tour; "Later", Esc or a
- * click outside end the guide as skipped (it stays in the account menu).
+ * "Start the tour" starts the tour (the guide saves the goals, quietly, and
+ * again with how the tour ends); "Later", X or Esc put it off: a first
+ * sign-in's run is then saved as skipped, a replay changes nothing (the
+ * guide stays in the account menu). While the brand intro still fades over
+ * it (`live` false) it takes no key and no focus: a second Esc or Enter
+ * meant for the intro never decides for the person.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ArrowLeft, ArrowRight, Check, Clock, MessagesSquare, PhoneCall, Send, Sparkles, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -15,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { cn } from '@/lib/utils';
 import type { OnboardingGoal } from '../../../shared/onboarding';
+import { dropHeldKeys } from './heldKeys';
 
 const GOAL_ICON: Record<OnboardingGoal, LucideIcon> = {
   chat: MessagesSquare,
@@ -29,7 +34,13 @@ export function WelcomeDialog({
   firstName,
   onStart,
   onLater,
+  onPick,
+  live = true,
 }: {
+  /** False while the intro still covers it: drawn, but no key or focus yet. */
+  live?: boolean;
+  /** The goals as picked, on every change (kept by the guide while the card steps aside for a call). */
+  onPick?: (goals: OnboardingGoal[]) => void;
   /** The goals offered (empty for a member: no question asked). */
   offered: readonly OnboardingGoal[];
   initial: readonly OnboardingGoal[];
@@ -38,9 +49,21 @@ export function WelcomeDialog({
   onLater: (goals: OnboardingGoal[]) => void;
 }) {
   const { t, dir } = useTranslation();
+  const startRef = useRef<HTMLButtonElement>(null);
+  // Live from the start: Radix and autoFocus place focus. Drawn under the
+  // intro: focus waits, and comes to "Start the tour" once the intro is gone.
+  const liveAtMount = useRef(live);
+  useEffect(() => {
+    if (live && !liveAtMount.current) startRef.current?.focus({ preventScroll: true });
+  }, [live]);
   const [picked, setPicked] = useState<Set<OnboardingGoal>>(() => new Set(initial.filter((g) => offered.includes(g))));
   const asks = offered.length > 0;
   const chosen = () => offered.filter((g) => picked.has(g));
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  useEffect(() => {
+    pickRef.current?.(offered.filter((g) => picked.has(g)));
+  }, [picked, offered]);
   const toggle = (goal: OnboardingGoal) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -61,6 +84,13 @@ export function WelcomeDialog({
           dir={dir}
           // A click beside the card is not "Later": only its buttons, X or Esc close it.
           onInteractOutside={(e) => e.preventDefault()}
+          onOpenAutoFocus={(e) => {
+            if (!liveAtMount.current) e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (!live || e.repeat) e.preventDefault();
+          }}
+          onKeyDownCapture={dropHeldKeys}
           data-onboarding="welcome"
           className="ob-pop fixed left-1/2 top-1/2 z-[91] max-h-[calc(100dvh-24px)] w-[min(640px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[20px] border border-border bg-card text-card-foreground shadow-2xl focus:outline-none"
         >
@@ -137,7 +167,14 @@ export function WelcomeDialog({
             <Button type="button" variant="ghost" className="rounded-xl" onClick={() => onLater(chosen())} data-onboarding-action="later">
               {t('onboarding.welcome.later')}
             </Button>
-            <Button type="button" className="gap-2 rounded-xl px-5" onClick={() => onStart(chosen())} data-onboarding-action="start" autoFocus>
+            <Button
+              ref={startRef}
+              type="button"
+              className="gap-2 rounded-xl px-5"
+              onClick={() => onStart(chosen())}
+              data-onboarding-action="start"
+              autoFocus={liveAtMount.current}
+            >
               {t('onboarding.welcome.start')}
               <Forward className="h-4 w-4" aria-hidden />
             </Button>

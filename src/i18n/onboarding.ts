@@ -2,7 +2,8 @@
  * Copy of the getting-started guide (src/features/onboarding; migration 309;
  * docs/operations/ONBOARDING_GUIDE.md): the brand intro, the welcome card,
  * the tour, the AI card for plans without AI, the setup checklist and the
- * AI tip after an upgrade. Mounted as `onboarding` in every locale.
+ * AI tip (the AI section there for the first time). Mounted as `onboarding`
+ * in every locale. The sections are called as the menu calls them (nav.*).
  *
  * Brand-neutral: the product's name is always the {{brand}} token, filled
  * per edition. Nothing here names a price or a currency, and nothing here is
@@ -10,6 +11,8 @@
  */
 export const onboardingEn = {
   menu: 'Getting started guide',
+  saveFailed: 'That was not saved. Check your connection and try again.',
+  asideForCall: 'The guide steps aside for the call and comes back when it ends.',
   intro: {
     skip: 'Skip',
     taglineLead: 'Online customer support, ',
@@ -20,7 +23,7 @@ export const onboardingEn = {
     titleNamed: 'Welcome to {{brand}}, {{name}}',
     subtitle: 'In two minutes we’ll show you around the panel. First, what would you like to do with {{brand}}?',
     subtitleMember: 'Your team talks with its customers in {{brand}}. In one minute we’ll show you where your conversations arrive.',
-    pickHint: 'Pick one or more. The tour and the setup checklist follow your choice.',
+    pickHint: 'Pick one or more: the tour follows your choice.',
     goals: {
       chat: { title: 'Chat with website visitors', body: 'A chat widget on your site and every conversation in one inbox' },
       ai: { title: 'Answer with AI', body: 'An assistant that learns your business and answers around the clock' },
@@ -47,12 +50,12 @@ export const onboardingEn = {
     steps: {
       inbox: { title: 'Inbox', body: 'Every conversation, from your website’s widget and your connected messengers, arrives here. Answer it, hand it to a colleague or resolve it.' },
       inboxMember: { title: 'Your inbox', body: 'The conversations given to you arrive here. A sound and a badge tell you when a new one comes in.' },
-      widget: { title: 'Chat widget', body: 'Design the chat box your visitors see, then put it on your website with its install code.' },
+      widget: { title: 'Widget', body: 'Design the chat box your visitors see, then put it on your website with its install code.' },
       channels: { title: 'Plugins and messengers', body: 'Connect Telegram, WhatsApp, Instagram and other channels: their messages arrive in the same inbox.' },
-      calls: { title: 'Call center', body: 'Take voice and video calls from your website and see the history of every call.' },
-      ai: { title: 'AI assistant', body: 'Teach it with your website and knowledge base. It answers visitors around the clock and hands over to your team when a person is needed.' },
-      kb: { title: 'Knowledge base', body: 'Write the answers to common questions once: visitors find them in the widget, and the AI answers from them.' },
-      kbNoAi: { title: 'Knowledge base', body: 'Write the answers to common questions once: visitors find them right in the chat widget.' },
+      calls: { title: 'Call Center', body: 'Take voice and video calls from your website and see the history of every call.' },
+      ai: { title: 'AI Agent', body: 'Teach it with your website and knowledge base. It answers visitors around the clock and hands over to your team when a person is needed.' },
+      kb: { title: 'Knowledge Base', body: 'Write the answers to common questions once: visitors find them in the widget, and the AI answers from them.' },
+      kbNoAi: { title: 'Knowledge Base', body: 'Write the answers to common questions once: visitors find them right in the chat widget.' },
       team: { title: 'Team', body: 'Invite your colleagues, give each one a role and group them into departments.' },
       teamChat: { title: 'Team chat', body: 'Talk with your colleagues without leaving the panel.' },
       search: { title: 'Quick search', body: 'Find any conversation, contact or page in a moment.' },
@@ -62,7 +65,7 @@ export const onboardingEn = {
   },
   teaser: {
     badge: 'On higher plans',
-    title: 'AI assistant',
+    title: 'AI Agent',
     body: 'Let AI answer your visitors while you are away.',
     p1: 'Answers around the clock from your website and knowledge base',
     p2: 'Hands the conversation to your team whenever a person is needed',
@@ -93,21 +96,23 @@ export const onboardingEn = {
       widget: { title: 'Put the chat widget on your website', body: 'Add the install code to your site. The tick appears with your first visitor.', cta: 'Get the install code' },
       channel: { title: 'Connect a messenger', body: 'Telegram, WhatsApp, Instagram and more: their messages arrive in the same inbox.', cta: 'Open plugins' },
       kb: { title: 'Publish your first article', body: 'Answer a common question once in the knowledge base.', cta: 'Write an article' },
-      ai: { title: 'Turn on the AI assistant', body: 'Teach it with your website, then switch it on.', cta: 'Set up AI' },
+      ai: { title: 'Turn on the AI Agent', body: 'Teach it with your website, then switch it on.', cta: 'Set up AI' },
       team: { title: 'Invite a colleague', body: 'Answer together and share the work.', cta: 'Invite' },
     },
   },
   aiTip: {
-    badge: 'New in your plan',
-    title: 'Your AI assistant is ready',
-    body: 'Your plan now includes AI. Teach it with your website and knowledge base, then switch it on.',
-    open: 'Open the AI assistant',
+    badge: 'New for you',
+    title: 'The AI Agent is ready',
+    body: 'The AI Agent is now in your menu. Teach it with your website and knowledge base, then switch it on.',
+    open: 'Open the AI Agent',
     dismiss: 'Got it',
   },
 };
 
 export const onboardingFa: typeof onboardingEn = {
   menu: 'راهنمای شروع',
+  saveFailed: 'ذخیره نشد. اتصالت را بررسی کن و دوباره امتحان کن.',
+  asideForCall: 'راهنما تا پایان تماس کنار می‌رود و بعد از آن برمی‌گردد.',
   intro: {
     skip: 'رد شدن',
     taglineLead: 'پشتیبانی آنلاین مشتریان، ',
@@ -118,12 +123,12 @@ export const onboardingFa: typeof onboardingEn = {
     titleNamed: '{{name}}، به {{brand}} خوش آمدی',
     subtitle: 'در دو دقیقه پنل را نشانت می‌دهیم. اول بگو می‌خواهی با {{brand}} چه کار کنی؟',
     subtitleMember: 'تیمت در {{brand}} با مشتری‌هایش گفتگو می‌کند. در یک دقیقه نشانت می‌دهیم گفتگوهایت کجا می‌رسند.',
-    pickHint: 'یک یا چند مورد را انتخاب کن. تور و فهرست راه‌اندازی بر اساس انتخابت چیده می‌شوند.',
+    pickHint: 'یک یا چند مورد را انتخاب کن؛ تور بر اساس انتخابت چیده می‌شود.',
     goals: {
-      chat: { title: 'گفتگو با بازدیدکنندگان سایت', body: 'ابزارک گفتگو روی سایت و همهٔ گفتگوها در یک صندوق' },
+      chat: { title: 'گفتگو با بازدیدکنندگان سایت', body: 'ویجت گفتگو روی سایت و همهٔ گفتگوها در یک صندوق ورودی' },
       ai: { title: 'پاسخ با هوش مصنوعی', body: 'دستیاری که کسب‌وکارت را یاد می‌گیرد و شبانه‌روز جواب می‌دهد' },
       calls: { title: 'تماس صوتی و تصویری', body: 'مشتری‌ها مستقیم از سایتت با تو تماس می‌گیرند' },
-      channels: { title: 'پیام‌رسان‌ها در یک جا', body: 'تلگرام، واتساپ، اینستاگرام و بیشتر، در همان صندوق' },
+      channels: { title: 'پیام‌رسان‌ها در یک جا', body: 'تلگرام، واتساپ، اینستاگرام و بیشتر، در همان صندوق ورودی' },
     },
     start: 'شروع تور',
     later: 'بعداً',
@@ -143,14 +148,14 @@ export const onboardingFa: typeof onboardingEn = {
     underMenu: 'در «{{menu}}» پیدایش می‌کنی.',
     shortcut: 'میان‌بر: {{shortcut}}',
     steps: {
-      inbox: { title: 'صندوق گفتگو', body: 'همهٔ گفتگوها، از ابزارک سایت و پیام‌رسان‌های وصل‌شده، اینجا می‌رسند. جواب بده، به همکار بسپار یا ببندش.' },
-      inboxMember: { title: 'صندوق گفتگوی تو', body: 'گفتگوهایی که به تو سپرده می‌شوند اینجا می‌آیند. با صدا و نشان از گفتگوی تازه باخبر می‌شوی.' },
-      widget: { title: 'ابزارک گفتگو', body: 'جعبهٔ گفتگویی را که بازدیدکننده‌ها می‌بینند طراحی کن و با کد نصبش روی سایتت بگذار.' },
-      channels: { title: 'افزونه‌ها و پیام‌رسان‌ها', body: 'تلگرام، واتساپ، اینستاگرام و کانال‌های دیگر را وصل کن تا پیام‌هایشان به همان صندوق بیاید.' },
+      inbox: { title: 'صندوق ورودی', body: 'همهٔ گفتگوها، از ویجت سایت و پیام‌رسان‌های وصل‌شده، اینجا می‌رسند. جواب بده، به همکار بسپار یا حلش کن.' },
+      inboxMember: { title: 'صندوق ورودی تو', body: 'گفتگوهایی که به تو سپرده می‌شوند اینجا می‌آیند. با صدا و نشان از گفتگوی تازه باخبر می‌شوی.' },
+      widget: { title: 'ویجت', body: 'جعبهٔ گفتگویی را که بازدیدکننده‌ها می‌بینند طراحی کن و با کد نصبش روی سایتت بگذار.' },
+      channels: { title: 'افزونه‌ها و پیام‌رسان‌ها', body: 'تلگرام، واتساپ، اینستاگرام و کانال‌های دیگر را وصل کن تا پیام‌هایشان به همان صندوق ورودی بیاید.' },
       calls: { title: 'مرکز تماس', body: 'تماس‌های صوتی و تصویری سایتت را جواب بده و تاریخچهٔ هر تماس را ببین.' },
-      ai: { title: 'دستیار هوش مصنوعی', body: 'با سایت و پایگاه دانشت آموزشش بده. شبانه‌روز جواب بازدیدکننده‌ها را می‌دهد و هر جا آدم لازم باشد، گفتگو را به تیمت می‌سپارد.' },
-      kb: { title: 'پایگاه دانش', body: 'جواب سؤال‌های پرتکرار را یک بار بنویس: بازدیدکننده‌ها در ابزارک پیدایشان می‌کنند و هوش مصنوعی از رویشان جواب می‌دهد.' },
-      kbNoAi: { title: 'پایگاه دانش', body: 'جواب سؤال‌های پرتکرار را یک بار بنویس: بازدیدکننده‌ها همان‌جا در ابزارک گفتگو پیدایشان می‌کنند.' },
+      ai: { title: 'دستیار هوشمند', body: 'با سایت و پایگاه دانشت آموزشش بده. شبانه‌روز جواب بازدیدکننده‌ها را می‌دهد و هر جا آدم لازم باشد، گفتگو را به تیمت می‌سپارد.' },
+      kb: { title: 'پایگاه دانش', body: 'جواب سؤال‌های پرتکرار را یک بار بنویس: بازدیدکننده‌ها در ویجت پیدایشان می‌کنند و هوش مصنوعی از رویشان جواب می‌دهد.' },
+      kbNoAi: { title: 'پایگاه دانش', body: 'جواب سؤال‌های پرتکرار را یک بار بنویس: بازدیدکننده‌ها همان‌جا در ویجت گفتگو پیدایشان می‌کنند.' },
       team: { title: 'تیم', body: 'همکارانت را دعوت کن، به هر کدام نقش بده و در دپارتمان‌ها دسته‌بندی‌شان کن.' },
       teamChat: { title: 'گفتگوی تیمی', body: 'بدون بیرون رفتن از پنل با همکارانت گفتگو کن.' },
       search: { title: 'جستجوی سریع', body: 'هر گفتگو، مخاطب یا صفحه‌ای را در یک لحظه پیدا کن.' },
@@ -160,7 +165,7 @@ export const onboardingFa: typeof onboardingEn = {
   },
   teaser: {
     badge: 'در پلن‌های بالاتر',
-    title: 'دستیار هوش مصنوعی',
+    title: 'دستیار هوشمند',
     body: 'بگذار وقتی نیستی، هوش مصنوعی جواب بازدیدکننده‌هایت را بدهد.',
     p1: 'شبانه‌روز از روی سایت و پایگاه دانشت جواب می‌دهد',
     p2: 'هر جا آدم لازم باشد، گفتگو را به تیمت می‌سپارد',
@@ -188,24 +193,26 @@ export const onboardingFa: typeof onboardingEn = {
     done: 'انجام شد',
     allDone: { title: 'همه‌چیز آماده است!', body: 'فضای کارت آماده است. شروع خیلی خوبی بود.' },
     items: {
-      widget: { title: 'ابزارک را روی سایتت نصب کن', body: 'کد نصب را در سایتت بگذار. با اولین بازدیدکننده تیکش زده می‌شود.', cta: 'دریافت کد نصب' },
-      channel: { title: 'یک پیام‌رسان وصل کن', body: 'تلگرام، واتساپ، اینستاگرام و بیشتر: پیام‌هایشان به همان صندوق می‌آید.', cta: 'رفتن به افزونه‌ها' },
+      widget: { title: 'ویجت را روی سایتت نصب کن', body: 'کد نصب را در سایتت بگذار. با اولین بازدیدکننده تیکش زده می‌شود.', cta: 'دریافت کد نصب' },
+      channel: { title: 'یک پیام‌رسان وصل کن', body: 'تلگرام، واتساپ، اینستاگرام و بیشتر: پیام‌هایشان به همان صندوق ورودی می‌آید.', cta: 'رفتن به افزونه‌ها' },
       kb: { title: 'اولین مقالهٔ پایگاه دانش را منتشر کن', body: 'جواب یک سؤال پرتکرار را یک بار در پایگاه دانش بنویس.', cta: 'نوشتن مقاله' },
-      ai: { title: 'دستیار هوش مصنوعی را روشن کن', body: 'با سایتت آموزشش بده و بعد روشنش کن.', cta: 'راه‌اندازی هوش مصنوعی' },
+      ai: { title: 'دستیار هوشمند را روشن کن', body: 'با سایتت آموزشش بده و بعد روشنش کن.', cta: 'راه‌اندازی هوش مصنوعی' },
       team: { title: 'یک همکار دعوت کن', body: 'با هم جواب بدهید و کارها را تقسیم کنید.', cta: 'دعوت همکار' },
     },
   },
   aiTip: {
-    badge: 'تازه در پلن تو',
-    title: 'دستیار هوش مصنوعی‌ات آماده است',
-    body: 'پلنت حالا هوش مصنوعی دارد. با سایت و پایگاه دانشت آموزشش بده و بعد روشنش کن.',
-    open: 'رفتن به دستیار هوش مصنوعی',
+    badge: 'تازه برای تو',
+    title: 'دستیار هوشمند آماده است',
+    body: 'دستیار هوشمند حالا در منوی توست. با سایت و پایگاه دانشت آموزشش بده و بعد روشنش کن.',
+    open: 'رفتن به دستیار هوشمند',
     dismiss: 'متوجه شدم',
   },
 };
 
 export const onboardingTr: typeof onboardingEn = {
   menu: 'Başlangıç rehberi',
+  saveFailed: 'Kaydedilemedi. Bağlantını kontrol edip yeniden dene.',
+  asideForCall: 'Rehber arama bitene kadar kenara çekilir, sonra geri gelir.',
   intro: {
     skip: 'Geç',
     taglineLead: 'Çevrimiçi müşteri desteği, ',
@@ -216,9 +223,9 @@ export const onboardingTr: typeof onboardingEn = {
     titleNamed: '{{name}}, {{brand}}’a hoş geldin',
     subtitle: 'İki dakikada sana paneli gösterelim. Önce söyle: {{brand}} ile ne yapmak istiyorsun?',
     subtitleMember: 'Ekibin müşterileriyle {{brand}} üzerinden konuşuyor. Bir dakikada konuşmalarının nereye geldiğini gösterelim.',
-    pickHint: 'Bir veya birkaçını seç. Tur ve kurulum listesi seçimine göre hazırlanır.',
+    pickHint: 'Bir veya birkaçını seç: tur seçimine göre hazırlanır.',
     goals: {
-      chat: { title: 'Site ziyaretçileriyle sohbet', body: 'Sitende bir sohbet aracı, tüm konuşmalar tek gelen kutusunda' },
+      chat: { title: 'Site ziyaretçileriyle sohbet', body: 'Sitende bir sohbet widget’ı, tüm konuşmalar tek gelen kutusunda' },
       ai: { title: 'Yapay zekâ ile yanıt', body: 'İşini öğrenen ve günün her saati yanıt veren bir asistan' },
       calls: { title: 'Sesli ve görüntülü arama', body: 'Müşterilerin seni doğrudan sitenden arar' },
       channels: { title: 'Mesajlaşma uygulamaları tek yerde', body: 'Telegram, WhatsApp, Instagram ve daha fazlası aynı gelen kutusunda' },
@@ -241,14 +248,14 @@ export const onboardingTr: typeof onboardingEn = {
     underMenu: '“{{menu}}” altında bulabilirsin.',
     shortcut: 'Kısayol: {{shortcut}}',
     steps: {
-      inbox: { title: 'Gelen kutusu', body: 'Sitendeki sohbet aracından ve bağlı mesajlaşma uygulamalarından gelen tüm konuşmalar buraya düşer. Yanıtla, bir iş arkadaşına ata veya çöz.' },
+      inbox: { title: 'Gelen Kutusu', body: 'Sitendeki widget’tan ve bağlı mesajlaşma uygulamalarından gelen tüm konuşmalar buraya düşer. Yanıtla, bir iş arkadaşına ata veya çöz.' },
       inboxMember: { title: 'Gelen kutun', body: 'Sana verilen konuşmalar buraya gelir. Yeni biri geldiğinde bir ses ve rozet seni haberdar eder.' },
-      widget: { title: 'Sohbet aracı', body: 'Ziyaretçilerinin gördüğü sohbet kutusunu tasarla, sonra kurulum koduyla sitene ekle.' },
+      widget: { title: 'Widget', body: 'Ziyaretçilerinin gördüğü sohbet kutusunu tasarla, sonra kurulum koduyla sitene ekle.' },
       channels: { title: 'Eklentiler ve mesajlaşma', body: 'Telegram, WhatsApp, Instagram ve diğer kanalları bağla: mesajları aynı gelen kutusuna gelir.' },
-      calls: { title: 'Çağrı merkezi', body: 'Sitenden gelen sesli ve görüntülü aramaları yanıtla, her aramanın geçmişini gör.' },
-      ai: { title: 'Yapay zekâ asistanı', body: 'Siten ve bilgi bankanla eğit. Ziyaretçilere günün her saati yanıt verir, bir insan gerektiğinde konuşmayı ekibine devreder.' },
-      kb: { title: 'Bilgi bankası', body: 'Sık sorulan soruların yanıtlarını bir kez yaz: ziyaretçiler sohbet aracında bulur, yapay zekâ da onlardan yanıt verir.' },
-      kbNoAi: { title: 'Bilgi bankası', body: 'Sık sorulan soruların yanıtlarını bir kez yaz: ziyaretçiler onları doğrudan sohbet aracında bulur.' },
+      calls: { title: 'Çağrı Merkezi', body: 'Sitenden gelen sesli ve görüntülü aramaları yanıtla, her aramanın geçmişini gör.' },
+      ai: { title: 'AI Asistanı', body: 'Siten ve bilgi bankanla eğit. Ziyaretçilere günün her saati yanıt verir, bir insan gerektiğinde konuşmayı ekibine devreder.' },
+      kb: { title: 'Bilgi Bankası', body: 'Sık sorulan soruların yanıtlarını bir kez yaz: ziyaretçiler widget’ta bulur, yapay zekâ da onlardan yanıt verir.' },
+      kbNoAi: { title: 'Bilgi Bankası', body: 'Sık sorulan soruların yanıtlarını bir kez yaz: ziyaretçiler onları doğrudan widget’ta bulur.' },
       team: { title: 'Ekip', body: 'İş arkadaşlarını davet et, her birine bir rol ver ve onları departmanlara ayır.' },
       teamChat: { title: 'Ekip sohbeti', body: 'Panelden çıkmadan iş arkadaşlarınla konuş.' },
       search: { title: 'Hızlı arama', body: 'Herhangi bir konuşmayı, kişiyi veya sayfayı anında bul.' },
@@ -258,7 +265,7 @@ export const onboardingTr: typeof onboardingEn = {
   },
   teaser: {
     badge: 'Üst planlarda',
-    title: 'Yapay zekâ asistanı',
+    title: 'AI Asistanı',
     body: 'Sen yokken ziyaretçilerine yapay zekâ yanıt versin.',
     p1: 'Siten ve bilgi bankandan günün her saati yanıt verir',
     p2: 'Bir insan gerektiğinde konuşmayı ekibine devreder',
@@ -286,18 +293,18 @@ export const onboardingTr: typeof onboardingEn = {
     done: 'Tamamlandı',
     allDone: { title: 'Her şey hazır!', body: 'Çalışma alanın hazır. Harika bir başlangıç.' },
     items: {
-      widget: { title: 'Sohbet aracını sitene ekle', body: 'Kurulum kodunu sitene ekle. İlk ziyaretçinle işaret konur.', cta: 'Kurulum kodunu al' },
+      widget: { title: 'Widget’ı sitene ekle', body: 'Kurulum kodunu sitene ekle. İlk ziyaretçinle işaret konur.', cta: 'Kurulum kodunu al' },
       channel: { title: 'Bir mesajlaşma uygulaması bağla', body: 'Telegram, WhatsApp, Instagram ve daha fazlası: mesajları aynı gelen kutusuna gelir.', cta: 'Eklentileri aç' },
       kb: { title: 'İlk makaleni yayınla', body: 'Sık sorulan bir soruyu bilgi bankasında bir kez yanıtla.', cta: 'Makale yaz' },
-      ai: { title: 'Yapay zekâ asistanını aç', body: 'Sitenle eğit, sonra aç.', cta: 'Yapay zekâyı kur' },
+      ai: { title: 'AI Asistanı’nı aç', body: 'Sitenle eğit, sonra aç.', cta: 'Yapay zekâyı kur' },
       team: { title: 'Bir iş arkadaşını davet et', body: 'Birlikte yanıtlayın, işi paylaşın.', cta: 'Davet et' },
     },
   },
   aiTip: {
-    badge: 'Planında yeni',
-    title: 'Yapay zekâ asistanın hazır',
-    body: 'Planın artık yapay zekâ içeriyor. Siten ve bilgi bankanla eğit, sonra aç.',
-    open: 'Yapay zekâ asistanını aç',
+    badge: 'Senin için yeni',
+    title: 'AI Asistanı hazır',
+    body: 'AI Asistanı artık menünde. Siten ve bilgi bankanla eğit, sonra aç.',
+    open: 'AI Asistanı’nı aç',
     dismiss: 'Anladım',
   },
 };

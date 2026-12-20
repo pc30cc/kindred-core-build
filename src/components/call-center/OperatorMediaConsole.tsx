@@ -691,7 +691,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     : quality === 'poor' ? 'text-warning' : 'text-call-stage-foreground/60';
 
   return (
-    <div className="rounded-lg overflow-hidden border bg-call-stage text-call-stage-foreground shadow-md">
+    <div className="rounded-lg overflow-hidden border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
         <div className="flex items-center gap-2 text-xs">

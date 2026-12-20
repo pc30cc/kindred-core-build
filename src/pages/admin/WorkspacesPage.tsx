@@ -1,39 +1,95 @@
-import { useState, useDeferredValue, useCallback } from 'react';
+/**
+ * Super Admin → Workspaces.
+ *
+ * The list: summary cards that are also the owner-phone filter, one search
+ * ("/" focuses it), the server's sorts, a table with each workspace's logo,
+ * its owner (photo, name, email), owner phone, activity and age, and real
+ * pagination. Its state lives in the address, so going back from a
+ * workspace or reloading keeps it.
+ *
+ * A workspace (?id=<uuid>, as Finance links it): one header (logo, name,
+ * slug, status, owner, the everyday actions, the rest in "More"), key
+ * figures, then tabs: Overview (owner, branding, widget, identifiers),
+ * Members (with their photos; a member opens their details), Billing and
+ * Owner phone. Deleting asks for the slug.
+ */
+import { useState, useDeferredValue, useCallback, useEffect, useRef } from 'react';
+import type { ElementType, ReactNode } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Separator } from '@/components/ui/separator';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   useAdminWorkspaces, useAdminWorkspaceCount,
   useAdminWorkspaceDetail, useAdminDeleteWorkspace, useAdminUserDetail,
 } from '@/hooks/useAdmin';
-
 import type { AdminPhoneStatusFilter, AdminWorkspaceRow } from '@/hooks/useAdmin';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+import { formatRelative } from '@/lib/date';
 import WorkspaceBillingSummary from '@/components/admin/WorkspaceBillingSummary';
+import { Field, HeaderFigure, Section, StatusPill, SummaryCard, type Tone } from '@/components/admin/AdminUi';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
 import {
   Building2, Users, MessageSquare, BookUser, Trash2,
-  Globe, Palette, Bot, Loader2, Shield, ArrowLeft,
-  Mail, Calendar, MapPin, MonitorSmartphone, Copy, Search,
+  Globe, Palette, Bot, Loader2, ArrowLeft, Mail, Calendar, MapPin, Copy, Search, X,
+  ChevronLeft, ChevronRight, ArrowUpDown, SearchX, MoreHorizontal, ShieldCheck, AlertTriangle,
+  PhoneOff, Fingerprint, ExternalLink, UserRound, Network, CheckCircle2, XCircle,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 
 type AdminWorkspaceDetail = NonNullable<ReturnType<typeof useAdminWorkspaceDetail>['data']>;
 type WorkspaceMember = AdminWorkspaceDetail['members'][number];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE_SIZES = [10, 20, 30, 50, 100];
+/** The sorts the server accepts (server/routes/adminManagement.ts). */
+const SORTS = ['newest', 'oldest', 'name_asc'] as const;
+const PHONE_FILTERS: { value: AdminPhoneStatusFilter; key: TranslationKey; icon: ElementType; tone: Tone }[] = [
+  { value: 'all', key: 'admin.workspacesPage.ui.statAll', icon: Building2, tone: 'info' },
+  { value: 'verified', key: 'admin.workspacesPage.ui.statOwnerVerified', icon: ShieldCheck, tone: 'success' },
+  { value: 'unverified', key: 'admin.workspacesPage.ui.statOwnerUnverified', icon: AlertTriangle, tone: 'warning' },
+  { value: 'no_phone', key: 'admin.workspacesPage.ui.statOwnerNoPhone', icon: PhoneOff, tone: 'neutral' },
+];
 
+/** The language's own name, as the panel's switcher shows it. */
+function localeName(loc: string | null | undefined): string | null {
+  if (!loc) return null;
+  return loc === 'fa' ? 'فارسی' : loc === 'tr' ? 'Türkçe' : loc === 'en' ? 'English' : loc;
+}
+
+/** A workspace role in the admin's language, or as stored when unknown. */
+function useRoleLabel() {
+  const { t } = useTranslation();
+  return (role: string | null | undefined) => {
+    if (!role) return '—';
+    const key = `invitations.roles.${role}`;
+    const label = t(key as TranslationKey);
+    return label && label !== key ? label : role;
+  };
+}
+
+function useCopy() {
+  const { t } = useTranslation();
+  return (text: string) => {
+    navigator.clipboard.writeText(text);
+    toast.success(t('admin.workspacesPage.member.copied'));
+  };
+}
+
+/** A date in the admin's language (Persian digits and calendar in fa). */
 function formatDate(value: string | Date, locale: string, includeTime = false) {
   const dateLocale = locale === 'fa' ? 'fa-IR' : locale === 'tr' ? 'tr-TR' : 'en-US';
   return new Intl.DateTimeFormat(dateLocale, includeTime
@@ -42,22 +98,38 @@ function formatDate(value: string | Date, locale: string, includeTime = false) {
 }
 
 export default function AdminWorkspacesPage() {
-  const { t, locale } = useTranslation();
-  const [page, setPage] = useState(0);
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState('newest');
-  const [phoneFilter, setPhoneFilter] = useState<AdminPhoneStatusFilter>('all');
+  const { t, dir } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // The list's state lives in the address (q, phone, sort, page, size).
+  const search = searchParams.get('q') ?? '';
+  const phoneParam = searchParams.get('phone');
+  const phoneFilter: AdminPhoneStatusFilter = PHONE_FILTERS.some(f => f.value === phoneParam)
+    ? (phoneParam as AdminPhoneStatusFilter) : 'all';
+  const sortParam = searchParams.get('sort');
+  const sort = (SORTS as readonly string[]).includes(sortParam ?? '') ? (sortParam as string) : 'newest';
+  const sizeParam = Number(searchParams.get('size'));
+  const limit = PAGE_SIZES.includes(sizeParam) ? sizeParam : 30;
+  const page = Math.max(0, Math.floor(Number(searchParams.get('page')) || 1) - 1);
   const deferredSearch = useDeferredValue(search);
-  const [limit, setLimit] = useState(30);
-  // Server-side filtering — filtering after pagination would silently drop rows.
-  const { data: workspaces, isLoading } = useAdminWorkspaces(
-    limit, page * limit, deferredSearch, sort, phoneFilter,
-  );
-  const { data: count } = useAdminWorkspaceCount(deferredSearch, phoneFilter);
+
+  /** Change the list's state; anything but the page goes back to page 1. */
+  const update = useCallback((patch: Record<string, string | null>) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === '') next.delete(k);
+        else next.set(k, v);
+      }
+      if (!('page' in patch)) next.delete('page');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+  const setPage = (n: number) => update({ page: n > 0 ? String(n + 1) : null });
 
   // Deep link: /admin/workspaces?id=<uuid> opens a workspace (Finance links
   // it). An invalid value is ignored and never triggers a fetch.
-  const [searchParams, setSearchParams] = useSearchParams();
   const rawIdParam = searchParams.get('id');
   const selectedId = rawIdParam && UUID_RE.test(rawIdParam) ? rawIdParam : null;
   const setSelectedId = useCallback((id: string | null) => {
@@ -66,188 +138,342 @@ export default function AdminWorkspacesPage() {
     else next.delete('id');
     setSearchParams(next);
   }, [searchParams, setSearchParams]);
-  const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState('');
 
+  // "/" jumps to the search.
+  useEffect(() => {
+    if (selectedId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedId]);
+
+  // Server-side filtering — filtering after pagination would silently drop rows.
+  const { data: workspaces, isLoading, isFetching } = useAdminWorkspaces(limit, page * limit, deferredSearch, sort, phoneFilter);
+  const { data: countAll } = useAdminWorkspaceCount(deferredSearch, 'all');
+  const { data: countVerified } = useAdminWorkspaceCount(deferredSearch, 'verified');
+  const { data: countUnverified } = useAdminWorkspaceCount(deferredSearch, 'unverified');
+  const { data: countNoPhone } = useAdminWorkspaceCount(deferredSearch, 'no_phone');
+  const counts: Record<AdminPhoneStatusFilter, number | undefined> = {
+    all: countAll, verified: countVerified, unverified: countUnverified, no_phone: countNoPhone,
+  };
+  const total = counts[phoneFilter] ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const hasNextPage = (page + 1) * limit < total;
+  const from = total === 0 ? 0 : page * limit + 1;
+  const to = Math.min(total, (page + 1) * limit);
+  const filtered = search.trim() !== '' || phoneFilter !== 'all';
+  const clearFilters = () => update({ q: null, phone: null });
+
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; slug: string } | null>(null);
   const { data: detail, isLoading: detailLoading } = useAdminWorkspaceDetail(selectedId);
   const deleteMutation = useAdminDeleteWorkspace();
 
-  const deleteWs = workspaces?.find(w => w.id === deleteId);
-
   const handleDelete = async () => {
-    if (!deleteId) return;
+    if (!deleteTarget) return;
     try {
-      await deleteMutation.mutateAsync(deleteId);
+      await deleteMutation.mutateAsync(deleteTarget.id);
       toast.success(t('admin.workspacesPage.deleted'));
-      setDeleteId(null);
-      setDeleteConfirm('');
-      if (selectedId === deleteId) setSelectedId(null);
+      if (selectedId === deleteTarget.id) setSelectedId(null);
+      setDeleteTarget(null);
     } catch (err) {
       toast.error((err instanceof Error && err.message) || t('admin.workspacesPage.deleteFailed'));
     }
   };
 
-  // Detail view (inline, not dialog)
+  const deleteDialog = (
+    <DeleteDialog
+      target={deleteTarget}
+      onClose={() => setDeleteTarget(null)}
+      onDelete={handleDelete}
+      isPending={deleteMutation.isPending}
+    />
+  );
+
   if (selectedId) {
     return (
-      <WorkspaceDetailView
-        detail={detail}
-        loading={detailLoading}
-        onBack={() => setSelectedId(null)}
-        onDelete={(id) => setDeleteId(id)}
-      />
+      <>
+        <WorkspaceDetailView
+          detail={detail}
+          loading={detailLoading}
+          onBack={() => setSelectedId(null)}
+          onDelete={(w) => setDeleteTarget(w)}
+        />
+        {deleteDialog}
+      </>
     );
   }
 
-  // List view
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-foreground">{t('admin.workspacesPage.title')}</h1>
-        <Button variant="outline" asChild><Link to="/admin/widget-bridge">{t('widgetBridge.title')}</Link></Button>
-        <span className="text-sm text-muted-foreground">{t('admin.workspacesPage.total', { count: count ?? 0 })}</span>
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder={t('admin.workspacesPage.search')}
-            value={search}
-            onChange={e => { setSearch(e.target.value); setPage(0); }}
-            className="ps-9"
-          />
+    <div className="space-y-6" dir={dir}>
+      {/* Page header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-sm shadow-primary/30">
+            <Building2 className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('admin.workspacesPage.title')}</h1>
+            <p className="text-sm text-muted-foreground">{t('admin.workspacesPage.ui.subtitle')}</p>
+          </div>
         </div>
-        <Select value={phoneFilter} onValueChange={v => { setPhoneFilter(v as AdminPhoneStatusFilter); setPage(0); }}>
-          <SelectTrigger className="w-full sm:w-[200px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('admin.users.phoneFilterAll')}</SelectItem>
-            <SelectItem value="verified">{t('admin.users.phoneFilterVerified')}</SelectItem>
-            <SelectItem value="unverified">{t('admin.users.phoneFilterUnverified')}</SelectItem>
-            <SelectItem value="no_phone">{t('admin.users.phoneFilterNoPhone')}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={sort} onValueChange={v => { setSort(v); setPage(0); }}>
-          <SelectTrigger className="w-full sm:w-[200px]">
-            <SelectValue placeholder={t('admin.workspacesPage.sort.label')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="newest">{t('admin.workspacesPage.sort.newest')}</SelectItem>
-            <SelectItem value="oldest">{t('admin.workspacesPage.sort.oldest')}</SelectItem>
-            <SelectItem value="most_members">{t('admin.workspacesPage.sort.mostMembers')}</SelectItem>
-            <SelectItem value="most_active">{t('admin.workspacesPage.sort.mostActive')}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={String(limit)} onValueChange={v => { setLimit(Number(v)); setPage(0); }}>
-          <SelectTrigger className="w-full sm:w-[120px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {[10, 20, 30, 50, 100].map((size) => <SelectItem key={size} value={String(size)}>{t('admin.workspacesPage.perPage', { count: size })}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <Button variant="outline" size="sm" className="gap-2 self-start sm:self-auto" asChild>
+          <Link to="/admin/widget-bridge"><Network className="h-4 w-4" />{t('widgetBridge.title')}</Link>
+        </Button>
       </div>
 
-      <Card>
+      {/* Summary: each card is also the owner-phone filter */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="radiogroup" aria-label={t('admin.users.phoneFilter')}>
+        {PHONE_FILTERS.map(f => (
+          <SummaryCard
+            key={f.value}
+            label={t(f.key)}
+            icon={f.icon}
+            tone={f.tone}
+            value={counts[f.value]}
+            share={f.value === 'all' || !countAll ? null : (counts[f.value] ?? 0) / countAll}
+            selected={phoneFilter === f.value}
+            onSelect={() => update({ phone: f.value === 'all' ? null : f.value })}
+          />
+        ))}
+      </div>
+
+      <Card className="overflow-hidden shadow-sm">
+        {/* Toolbar */}
+        <div className="flex flex-col gap-3 border-b bg-muted/20 p-4 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              ref={searchRef}
+              placeholder={t('admin.workspacesPage.search')}
+              aria-label={t('admin.workspacesPage.search')}
+              value={search}
+              onChange={e => update({ q: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Escape' && search) { e.preventDefault(); update({ q: null }); } }}
+              className="bg-background ps-9 pe-12"
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => { update({ q: null }); searchRef.current?.focus(); }}
+                aria-label={t('admin.workspacesPage.ui.clearSearch')}
+                title={t('admin.workspacesPage.ui.clearSearch')}
+                className="absolute end-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <kbd className="pointer-events-none absolute end-2.5 top-1/2 hidden h-5 -translate-y-1/2 items-center rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex">/</kbd>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />}
+            {filtered && (
+              <Button variant="ghost" size="sm" className="h-9 gap-1.5 text-muted-foreground" onClick={clearFilters}>
+                <X className="h-3.5 w-3.5" /> {t('admin.workspacesPage.ui.clearFilters')}
+              </Button>
+            )}
+            <Select value={sort} onValueChange={v => update({ sort: v === 'newest' ? null : v })}>
+              <SelectTrigger className="w-full bg-background sm:w-[170px]" aria-label={t('admin.workspacesPage.sort.label')}>
+                <ArrowUpDown className="me-1.5 h-3.5 w-3.5 text-muted-foreground" />
+                <SelectValue placeholder={t('admin.workspacesPage.sort.label')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="newest">{t('admin.workspacesPage.sort.newest')}</SelectItem>
+                <SelectItem value="oldest">{t('admin.workspacesPage.sort.oldest')}</SelectItem>
+                <SelectItem value="name_asc">{t('admin.workspacesPage.ui.sortName')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
         <CardContent className="p-0">
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead>{t('admin.workspacesPage.columns.name')}</TableHead>
-                <TableHead>{t('admin.workspacesPage.columns.slug')}</TableHead>
-                <TableHead>{t('admin.workspacesPage.columns.owner')}</TableHead>
-                <TableHead>{t('admin.users.colOwnerPhone')}</TableHead>
-                <TableHead>{t('admin.workspacesPage.columns.members')}</TableHead>
-                <TableHead>{t('admin.workspacesPage.columns.created')}</TableHead>
-                <TableHead className="w-[80px]" />
+              <TableRow className="bg-muted/30 hover:bg-muted/30">
+                <TableHead>{t('admin.workspacesPage.ui.colWorkspace')}</TableHead>
+                <TableHead className="hidden md:table-cell">{t('admin.workspacesPage.columns.owner')}</TableHead>
+                <TableHead className="hidden lg:table-cell">{t('admin.users.colOwnerPhone')}</TableHead>
+                <TableHead className="hidden sm:table-cell">{t('admin.workspacesPage.ui.colActivity')}</TableHead>
+                <TableHead className="hidden md:table-cell">{t('admin.workspacesPage.columns.created')}</TableHead>
+                <TableHead className="w-10" />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8">
-                    <Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" />
-                  </TableCell>
-                </TableRow>
-              )}
-              {!isLoading && (!workspaces || workspaces.length === 0) && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground py-8">{t('admin.workspacesPage.empty')}</TableCell>
-                </TableRow>
-              )}
-              {workspaces?.map(w => (
-                <TableRow
-                  key={w.id}
-                  className="cursor-pointer hover:bg-muted/50"
-                  onClick={() => setSelectedId(w.id)}
-                >
-                  <TableCell className="font-medium">
-                    <div className="flex items-center gap-2">
-                      <WorkspaceMark className="h-8 w-8 rounded-lg bg-primary/10 text-primary" />
-                      <span>{w.name}</span>
+              {isLoading && Array.from({ length: 6 }).map((_, i) => (
+                <TableRow key={`sk${i}`} className="hover:bg-transparent">
+                  <TableCell>
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-10 w-10 rounded-xl" />
+                      <div className="space-y-1.5"><Skeleton className="h-3.5 w-32" /><Skeleton className="h-3 w-20" /></div>
                     </div>
                   </TableCell>
-                  <TableCell>
-                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{w.slug}</code>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">{w.owner_email}</TableCell>
-                  <TableCell>
-                    <PhoneStatusCell
-                      masked={w.owner_phone_masked}
-                      verified={w.owner_phone_verified}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{w.member_count}</Badge>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {formatDate(w.created_at, locale)}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost" size="icon"
-                      className="text-destructive hover:text-destructive"
-                      onClick={(e) => { e.stopPropagation(); setDeleteId(w.id); }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                  <TableCell className="hidden md:table-cell"><Skeleton className="h-3.5 w-40" /></TableCell>
+                  <TableCell className="hidden lg:table-cell"><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
+                  <TableCell className="hidden sm:table-cell"><Skeleton className="h-3.5 w-28" /></TableCell>
+                  <TableCell className="hidden md:table-cell"><Skeleton className="h-3.5 w-20" /></TableCell>
+                  <TableCell />
+                </TableRow>
+              ))}
+              {!isLoading && (!workspaces || workspaces.length === 0) && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6}>
+                    <div className="flex flex-col items-center gap-2 py-12 text-center">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                        <SearchX className="h-5 w-5 text-muted-foreground" />
+                      </div>
+                      <p className="text-sm font-medium">{t('admin.workspacesPage.empty')}</p>
+                      {filtered && (
+                        <>
+                          <p className="text-xs text-muted-foreground">{t('admin.workspacesPage.ui.noResultsHint')}</p>
+                          <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
+                            {t('admin.workspacesPage.ui.clearFilters')}
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
+              )}
+              {!isLoading && workspaces?.map(w => (
+                <WorkspaceRow
+                  key={w.id}
+                  w={w}
+                  onOpen={() => setSelectedId(w.id)}
+                  onDelete={() => setDeleteTarget({ id: w.id, name: w.name, slug: w.slug })}
+                />
               ))}
             </TableBody>
           </Table>
         </CardContent>
+
+        {/* Pagination — driven by the server-side total, not the page length. */}
+        <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="tabular-nums">
+              {t('admin.workspacesPage.ui.showing', { from: String(from), to: String(to), total: String(total) })}
+            </span>
+            <Select value={String(limit)} onValueChange={v => update({ size: v === '30' ? null : v })}>
+              <SelectTrigger className="h-8 w-[120px] text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((size) => (
+                  <SelectItem key={size} value={String(size)}>{t('admin.workspacesPage.perPage', { count: size })}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={page === 0} onClick={() => setPage(page - 1)}>
+              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+              {t('admin.workspacesPage.previous')}
+            </Button>
+            <span className="min-w-[90px] text-center text-xs text-muted-foreground tabular-nums">
+              {t('admin.workspacesPage.page', { current: page + 1, total: totalPages })}
+            </span>
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={!hasNextPage} onClick={() => setPage(page + 1)}>
+              {t('admin.workspacesPage.next')}
+              <ChevronRight className="h-4 w-4 rtl:rotate-180" />
+            </Button>
+          </div>
+        </div>
       </Card>
 
-      {/* Pagination — driven by the server-side total, not the page length. */}
-      <div className="flex justify-between items-center">
-        <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>{t('admin.workspacesPage.previous')}</Button>
-        <span className="text-sm text-muted-foreground">
-          {t('admin.workspacesPage.page', { current: page + 1, total: typeof count === 'number' ? Math.max(1, Math.ceil(count / limit)) : '—' })}
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={typeof count === 'number' ? (page + 1) * limit >= count : !workspaces || workspaces.length < limit}
-          onClick={() => setPage(p => p + 1)}
-        >
-          {t('admin.workspacesPage.next')}
-        </Button>
-      </div>
-
-      {/* Delete Confirmation Dialog */}
-      <DeleteDialog
-        deleteWs={deleteWs}
-        deleteId={deleteId}
-        deleteConfirm={deleteConfirm}
-        setDeleteConfirm={setDeleteConfirm}
-        onClose={() => { setDeleteId(null); setDeleteConfirm(''); }}
-        onDelete={handleDelete}
-        isPending={deleteMutation.isPending}
-      />
+      {deleteDialog}
     </div>
+  );
+}
+
+/* ─── One row of the list ─── */
+function WorkspaceRow({ w, onOpen, onDelete }: { w: AdminWorkspaceRow; onOpen: () => void; onDelete: () => void }) {
+  const { t, dir, locale } = useTranslation();
+  const copy = useCopy();
+  return (
+    <TableRow
+      tabIndex={0}
+      className="group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
+      onClick={onOpen}
+      onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } }}
+    >
+      <TableCell className="py-3">
+        <div className="flex items-center gap-3">
+          <WorkspaceMark
+            logoUrl={w.logo_url}
+            className="h-10 w-10 rounded-xl bg-primary/10 text-primary ring-1 ring-border"
+            imageClassName="h-full w-full object-cover"
+          />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">{w.name}</p>
+            <code className="text-[11px] text-muted-foreground" dir="ltr" data-latin-digits="">{w.slug}</code>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="hidden md:table-cell">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <OperatorAvatar src={w.owner_avatar_url} alt={w.owner_full_name || w.owner_email || ''} className="h-7 w-7" tone="tint" />
+          <div className="min-w-0">
+            {w.owner_full_name && <p className="truncate text-sm">{w.owner_full_name}</p>}
+            <p className="truncate text-xs text-muted-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>
+              {w.owner_email || '—'}
+            </p>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="hidden lg:table-cell">
+        <PhoneStatusCell masked={w.owner_phone_masked} verified={w.owner_phone_verified} />
+      </TableCell>
+      <TableCell className="hidden sm:table-cell">
+        <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+          <Metric icon={Users} value={w.member_count} label={t('admin.workspacesPage.stats.members')} />
+          <Metric icon={BookUser} value={w.contact_count} label={t('admin.workspacesPage.stats.contacts')} />
+          <Metric icon={MessageSquare} value={w.conversation_count} label={t('admin.workspacesPage.stats.conversations')} />
+        </div>
+      </TableCell>
+      <TableCell className="hidden md:table-cell">
+        <div className="leading-tight" title={formatDate(w.created_at, locale, true)}>
+          <p className="text-sm">{formatRelative(w.created_at)}</p>
+          <p className="text-[11px] text-muted-foreground tabular-nums">{formatDate(w.created_at, locale)}</p>
+        </div>
+      </TableCell>
+      <TableCell className="w-10 pe-2" onClick={e => e.stopPropagation()}>
+        <DropdownMenu modal={false} dir={dir}>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label={t('admin.workspacesPage.ui.moreActions')}>
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem className="gap-2" onSelect={onOpen}>
+              <ExternalLink className="h-4 w-4" /> {t('admin.workspacesPage.ui.open')}
+            </DropdownMenuItem>
+            <DropdownMenuItem className="gap-2" asChild>
+              <Link to={`/admin/users?user=${w.owner_id}`}><UserRound className="h-4 w-4" /> {t('admin.workspacesPage.ui.openOwner')}</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem className="gap-2" onSelect={() => copy(w.id)}>
+              <Fingerprint className="h-4 w-4" /> {t('admin.workspacesPage.ui.copyId')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="gap-2 text-destructive focus:text-destructive" onSelect={onDelete}>
+              <Trash2 className="h-4 w-4" /> {t('admin.workspacesPage.delete')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function Metric({ icon: Icon, value, label }: { icon: ElementType; value: number | null | undefined; label: string }) {
+  const n = Number(value ?? 0);
+  return (
+    <span className={cn('inline-flex items-center gap-1', n === 0 && 'opacity-50')} title={label} aria-label={`${label}: ${n}`}>
+      <Icon className="h-3.5 w-3.5" />
+      <span className="text-foreground">{n.toLocaleString()}</span>
+    </span>
   );
 }
 
@@ -258,218 +484,371 @@ function WorkspaceDetailView({
   detail: AdminWorkspaceDetail | undefined;
   loading: boolean;
   onBack: () => void;
-  onDelete: (id: string) => void;
+  onDelete: (w: { id: string; name: string; slug: string }) => void;
 }) {
-  const { t, locale } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const roleLabel = useRoleLabel();
+  const copy = useCopy();
   const [selectedMember, setSelectedMember] = useState<WorkspaceMember | null>(null);
+
+  const ws = detail?.workspace;
+  const backButton = (
+    <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
+      <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 -ms-1.5 hover:bg-muted hover:text-foreground">
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+        {t('admin.workspacesPage.title')}
+      </button>
+      {ws?.name && (
+        <>
+          <ChevronRight className="h-3.5 w-3.5 opacity-50 rtl:rotate-180" />
+          <span className="truncate text-foreground">{ws.name}</span>
+        </>
+      )}
+    </nav>
+  );
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      <div className="space-y-6" dir={dir}>
+        {backButton}
+        <Card>
+          <CardContent className="flex items-center gap-4 p-6">
+            <Skeleton className="h-16 w-16 rounded-2xl" />
+            <div className="flex-1 space-y-2"><Skeleton className="h-5 w-48" /><Skeleton className="h-4 w-64" /></div>
+          </CardContent>
+        </Card>
+        <Skeleton className="h-10 w-full max-w-xl" />
+        <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
-  if (!detail) {
+  if (!detail || !ws) {
     return (
-      <div className="space-y-4">
-        <Button variant="ghost" onClick={onBack} className="gap-2">
-          <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('admin.workspacesPage.back')}
-        </Button>
-        <p className="text-center text-muted-foreground py-12">{t('admin.workspacesPage.notFound')}</p>
+      <div className="space-y-6" dir={dir}>
+        {backButton}
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+              <SearchX className="h-5 w-5 text-muted-foreground" />
+            </div>
+            <p className="text-sm font-medium">{t('admin.workspacesPage.notFound')}</p>
+            <Button variant="outline" size="sm" onClick={onBack}>{t('admin.workspacesPage.back')}</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
-  const ws = detail.workspace;
-  // The row's own URL when somebody pasted one (a stored logo has only a key here).
-  const pastedLogo = typeof detail.branding?.logo_url === 'string' && /^https?:\/\//i.test(detail.branding.logo_url)
-    ? detail.branding.logo_url
+  const members = detail.members ?? [];
+  const ownerMember = members.find(m => m.user_id === ws.owner_id);
+  const owner = ws.owner_id && (detail.owner || ownerMember)
+    ? {
+      id: ws.owner_id as string,
+      email: detail.owner?.email ?? ownerMember?.email ?? null,
+      full_name: detail.owner?.full_name ?? ownerMember?.full_name ?? null,
+      avatar_url: detail.owner?.avatar_url ?? ownerMember?.avatar_url ?? null,
+    }
     : null;
+  const deleting = ws.status === 'deleting';
+  const branding = detail.branding;
+  const widget = detail.widget_settings;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" dir={dir}>
+      {backButton}
+
       {/* Header */}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={onBack}>
-          <ArrowLeft className="h-5 w-5 rtl:rotate-180" />
-        </Button>
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          <WorkspaceMark logoUrl={pastedLogo} className="h-10 w-10 rounded-xl bg-primary/10 text-primary" />
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold truncate">{ws?.name}</h1>
-            <code className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">{ws?.slug}</code>
+      <Card className="overflow-hidden">
+        <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-4">
+            <WorkspaceMark
+              logoUrl={detail.logo_url}
+              className="h-16 w-16 rounded-2xl bg-primary/10 text-primary ring-4 ring-primary/10"
+              imageClassName="h-full w-full object-cover"
+              glyphClassName="h-8 w-8"
+            />
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-bold tracking-tight">{ws.name}</h1>
+                {deleting
+                  ? <StatusPill tone="danger" icon={Loader2}>{t('admin.workspacesPage.ui.deleting')}</StatusPill>
+                  : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.workspacesPage.ui.active')}</StatusPill>}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                <button type="button" onClick={() => copy(ws.slug)} className="inline-flex items-center gap-1.5 hover:text-foreground" title={t('admin.users.copy')}>
+                  <code className="text-xs" dir="ltr" data-latin-digits="">{ws.slug}</code>
+                  <Copy className="h-3 w-3" />
+                </button>
+                {ws.created_at && (
+                  <span className="inline-flex items-center gap-1.5" title={formatDate(ws.created_at, locale, true)}>
+                    <Calendar className="h-3.5 w-3.5" />
+                    {t('admin.workspacesPage.ui.createdOn', { date: formatDate(ws.created_at, locale) })}
+                  </span>
+                )}
+                {owner && (
+                  <Link to={`/admin/users?user=${owner.id}`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground">
+                    <OperatorAvatar src={owner.avatar_url} alt={owner.full_name || owner.email || ''} className="h-5 w-5" tone="tint" />
+                    <span className="truncate">{owner.full_name || owner.email}</span>
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {owner && (
+              <Button size="sm" variant="outline" className="gap-2" asChild>
+                <Link to={`/admin/users?user=${owner.id}`}><UserRound className="h-4 w-4" />{t('admin.workspacesPage.ui.openOwner')}</Link>
+              </Button>
+            )}
+            <DropdownMenu modal={false} dir={dir}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="h-9 w-9" aria-label={t('admin.workspacesPage.ui.moreActions')} title={t('admin.workspacesPage.ui.moreActions')}>
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem className="gap-2" onSelect={() => copy(ws.id)}>
+                  <Fingerprint className="h-4 w-4" /> {t('admin.workspacesPage.ui.copyId')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="gap-2 text-destructive focus:text-destructive"
+                  disabled={deleting}
+                  onSelect={() => onDelete({ id: ws.id, name: ws.name, slug: ws.slug })}
+                >
+                  <Trash2 className="h-4 w-4" /> {t('admin.workspacesPage.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
-        <Button
-          variant="destructive" size="sm"
-          onClick={() => onDelete(ws?.id)}
-          className="gap-2 shrink-0"
-        >
-          <Trash2 className="h-4 w-4" />
-          {t('admin.workspacesPage.delete')}
-        </Button>
-      </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard icon={Users} label={t('admin.workspacesPage.stats.members')} value={detail.members?.length ?? 0} />
-        <StatCard icon={BookUser} label={t('admin.workspacesPage.stats.contacts')} value={detail.contact_count} />
-        <StatCard icon={MessageSquare} label={t('admin.workspacesPage.stats.conversations')} value={detail.conversation_count} />
-        <StatCard icon={Globe} label={t('admin.workspacesPage.stats.locale')} value={ws?.default_locale || 'en'} />
-      </div>
+        {/* Key figures */}
+        <div className="grid grid-cols-2 divide-x divide-y border-t bg-muted/20 rtl:divide-x-reverse sm:grid-cols-4 sm:divide-y-0">
+          <HeaderFigure label={t('admin.workspacesPage.stats.members')} value={<span className="tabular-nums">{members.length.toLocaleString()}</span>} />
+          <HeaderFigure label={t('admin.workspacesPage.stats.contacts')} value={<span className="tabular-nums">{Number(detail.contact_count ?? 0).toLocaleString()}</span>} />
+          <HeaderFigure label={t('admin.workspacesPage.stats.conversations')} value={<span className="tabular-nums">{Number(detail.conversation_count ?? 0).toLocaleString()}</span>} />
+          <HeaderFigure label={t('admin.workspacesPage.stats.locale')} value={localeName(ws.default_locale) || '—'} />
+        </div>
+      </Card>
 
-      {/* The workspace's billing account (simple billing; read only, D25). */}
-      {ws?.id && <WorkspaceBillingSummary workspaceId={ws.id} />}
-
-      {/* Owner phone verification — the workspace has no own phone state. */}
-      {ws?.owner_id && (
-        <AdminPhoneVerificationCard
-          userId={ws.owner_id}
-          readOnly
-          ownerLink
-          title={t('admin.users.ownerPhoneVerification')}
-          note={t('admin.users.ownerPhoneNote')}
-        />
+      {deleting && (
+        <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-destructive" />
+          <p className="text-destructive">{t('admin.workspacesPage.ui.deletingBanner')}</p>
+        </div>
       )}
 
-      {/* Members */}
-      <Card>
-        <CardContent className="p-4 space-y-3">
-          <h3 className="text-sm font-semibold flex items-center gap-2">
-            <Users className="h-4 w-4 text-muted-foreground" />
-            {t('admin.workspacesPage.membersTitle', { count: detail.members?.length ?? 0 })}
-          </h3>
-          <div className="space-y-2">
-            {detail.members?.map((m) => (
-              <button
-                key={m.id}
-                onClick={() => setSelectedMember(m)}
-                className="flex items-center justify-between rounded-lg border px-3 py-2 w-full text-start hover:bg-muted/50 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <OperatorAvatar className="h-8 w-8" tone="tint" />
-                  <div>
-                    <p className="text-sm font-medium">{m.full_name || '—'}</p>
-                    <p className="text-xs text-muted-foreground">{m.email}</p>
-                  </div>
-                </div>
-                <Badge variant={m.role === 'owner' ? 'default' : 'secondary'}>{['owner', 'admin', 'member'].includes(m.role) ? t(`admin.workspacesPage.roles.${m.role}` as TranslationKey) : m.role}</Badge>
-              </button>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      <Tabs defaultValue="overview" dir={dir} className="space-y-4">
+        <TabsList className="h-auto w-full flex-wrap justify-start">
+          <TabsTrigger value="overview">{t('admin.workspacesPage.ui.tabOverview')}</TabsTrigger>
+          <TabsTrigger value="members" className="gap-1.5">
+            {t('admin.workspacesPage.stats.members')}
+            <span className="rounded-full bg-muted px-1.5 text-[10px] tabular-nums text-muted-foreground">{members.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="billing">{t('admin.workspacesPage.ui.tabBilling')}</TabsTrigger>
+          <TabsTrigger value="phone">{t('admin.users.ownerPhoneVerification')}</TabsTrigger>
+        </TabsList>
 
-      {/* Member Detail Dialog */}
+        {/* Overview */}
+        <TabsContent value="overview" className="mt-0">
+          <div className="grid items-start gap-4 lg:grid-cols-3">
+            <div className="space-y-4 lg:col-span-2">
+              <div className="grid items-start gap-4 md:grid-cols-2">
+                <Section icon={Palette} title={t('admin.workspacesPage.branding.title')}>
+                  {branding ? (
+                    <dl>
+                      <Field label={t('admin.workspacesPage.branding.platformName')} value={branding.platform_name} />
+                      <ColorField label={t('admin.workspacesPage.branding.primaryColor')} value={branding.primary_color} />
+                      <ColorField label={t('admin.workspacesPage.branding.accentColor')} value={branding.accent_color} />
+                      <Field label={t('admin.workspacesPage.branding.supportEmail')} value={branding.support_email} ltr />
+                      <Field label={t('admin.workspacesPage.branding.legalName')} value={branding.legal_name} />
+                    </dl>
+                  ) : <p className="text-sm text-muted-foreground">{t('admin.workspacesPage.ui.noBranding')}</p>}
+                </Section>
+
+                <Section icon={Bot} title={t('admin.workspacesPage.widget.title')}>
+                  {widget ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        <Toggle on={!!widget.enabled} label={t('admin.workspacesPage.widget.enabled')} />
+                        <Toggle on={!!widget.chat_enabled} label={t('admin.workspacesPage.widget.chat')} />
+                        <Toggle on={!!widget.kb_enabled} label={t('admin.workspacesPage.widget.knowledgeBase')} />
+                        <Toggle on={!!widget.visitor_tracking_enabled} label={t('admin.workspacesPage.widget.tracking')} />
+                      </div>
+                      <dl>
+                        <Field label={t('admin.workspacesPage.widget.position')} value={widget.position} />
+                        <ColorField label={t('admin.workspacesPage.widget.color')} value={widget.primary_color} />
+                      </dl>
+                    </div>
+                  ) : <p className="text-sm text-muted-foreground">{t('admin.workspacesPage.ui.noWidget')}</p>}
+                </Section>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {owner && (
+                <Section icon={UserRound} title={t('admin.workspacesPage.columns.owner')}>
+                  <Link to={`/admin/users?user=${owner.id}`} className="-m-2 flex items-center gap-3 rounded-lg p-2 hover:bg-muted/60">
+                    <OperatorAvatar src={owner.avatar_url} alt={owner.full_name || owner.email || ''} className="h-11 w-11" tone="tint" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{owner.full_name || '—'}</p>
+                      <p className="truncate text-xs text-muted-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>{owner.email}</p>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-muted-foreground rtl:rotate-180" />
+                  </Link>
+                </Section>
+              )}
+              <Section icon={Fingerprint} title={t('admin.workspacesPage.technical.title')}>
+                <dl>
+                  <Field label={t('admin.workspacesPage.technical.workspaceId')} value={ws.id} ltr mono onCopy={() => copy(ws.id)} />
+                  <Field label={t('admin.workspacesPage.technical.ownerId')} value={ws.owner_id} ltr mono onCopy={ws.owner_id ? () => copy(ws.owner_id) : undefined} />
+                  <Field label={t('admin.workspacesPage.technical.accountId')} value={ws.account_id} ltr mono onCopy={ws.account_id ? () => copy(ws.account_id) : undefined} />
+                  <Field icon={Calendar} label={t('admin.workspacesPage.columns.created')} value={ws.created_at ? formatDate(ws.created_at, locale, true) : null} />
+                </dl>
+              </Section>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* Members */}
+        <TabsContent value="members" className="mt-0">
+          <Card className="overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/30 hover:bg-muted/30">
+                  <TableHead>{t('admin.workspacesPage.ui.colMember')}</TableHead>
+                  <TableHead>{t('admin.workspacesPage.ui.colRole')}</TableHead>
+                  <TableHead className="hidden sm:table-cell">{t('admin.workspacesPage.member.memberSince')}</TableHead>
+                  <TableHead className="w-8" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {members.length === 0 && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">—</TableCell>
+                  </TableRow>
+                )}
+                {members.map((m) => (
+                  <TableRow
+                    key={m.id}
+                    tabIndex={0}
+                    className="group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
+                    onClick={() => setSelectedMember(m)}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedMember(m); } }}
+                  >
+                    <TableCell className="py-3">
+                      <div className="flex items-center gap-3">
+                        <OperatorAvatar src={m.avatar_url} alt={m.full_name || m.email || ''} className="h-9 w-9" tone="tint" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{m.full_name || '—'}</p>
+                          <p className="truncate text-xs text-muted-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>{m.email}</p>
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={m.role === 'owner' ? 'default' : 'secondary'} className="text-[11px]">{roleLabel(m.role)}</Badge>
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell text-sm text-muted-foreground tabular-nums">
+                      {m.created_at ? formatDate(m.created_at, locale) : '—'}
+                    </TableCell>
+                    <TableCell className="w-8 pe-3">
+                      <ChevronRight className="h-4 w-4 text-muted-foreground/50 group-hover:text-foreground rtl:rotate-180" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        </TabsContent>
+
+        {/* The workspace's billing account (simple billing; read only, D25). */}
+        <TabsContent value="billing" className="mt-0">
+          <WorkspaceBillingSummary workspaceId={ws.id} />
+        </TabsContent>
+
+        {/* Owner phone verification — the workspace has no own phone state. */}
+        <TabsContent value="phone" className="mt-0">
+          {ws.owner_id && (
+            <AdminPhoneVerificationCard
+              userId={ws.owner_id}
+              readOnly
+              ownerLink
+              title={t('admin.users.ownerPhoneVerification')}
+              note={t('admin.users.ownerPhoneNote')}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
+
       <MemberDetailDialog member={selectedMember} onClose={() => setSelectedMember(null)} />
-
-      {/* Branding & Widget side by side */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {detail.branding && (
-          <Card>
-            <CardContent className="p-4 space-y-3">
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Palette className="h-4 w-4 text-muted-foreground" />
-                {t('admin.workspacesPage.branding.title')}
-              </h3>
-              <div className="space-y-2 text-sm">
-                <InfoRow label={t('admin.workspacesPage.branding.platformName')} value={detail.branding.platform_name} />
-                <InfoRow label={t('admin.workspacesPage.branding.primaryColor')} value={detail.branding.primary_color} color />
-                <InfoRow label={t('admin.workspacesPage.branding.accentColor')} value={detail.branding.accent_color} color />
-                <InfoRow label={t('admin.workspacesPage.branding.supportEmail')} value={detail.branding.support_email} />
-                <InfoRow label={t('admin.workspacesPage.branding.legalName')} value={detail.branding.legal_name} />
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {detail.widget_settings && (
-          <Card>
-            <CardContent className="p-4 space-y-3">
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Bot className="h-4 w-4 text-muted-foreground" />
-                {t('admin.workspacesPage.widget.title')}
-              </h3>
-              <div className="space-y-2 text-sm">
-                <InfoRow label={t('admin.workspacesPage.widget.enabled')} value={detail.widget_settings.enabled ? t('admin.common.yes') : t('admin.common.no')} />
-                <InfoRow label={t('admin.workspacesPage.widget.chat')} value={detail.widget_settings.chat_enabled ? t('admin.common.yes') : t('admin.common.no')} />
-                <InfoRow label={t('admin.workspacesPage.widget.knowledgeBase')} value={detail.widget_settings.kb_enabled ? t('admin.common.yes') : t('admin.common.no')} />
-                <InfoRow label={t('admin.workspacesPage.widget.position')} value={detail.widget_settings.position} />
-                <InfoRow label={t('admin.workspacesPage.widget.tracking')} value={detail.widget_settings.visitor_tracking_enabled ? t('admin.common.yes') : t('admin.common.no')} />
-                <InfoRow label={t('admin.workspacesPage.widget.color')} value={detail.widget_settings.primary_color} color />
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
-
-      {/* Meta info */}
-      <Card>
-        <CardContent className="p-4 space-y-3">
-          <h3 className="text-sm font-semibold flex items-center gap-2">
-            <Shield className="h-4 w-4 text-muted-foreground" />
-            {t('admin.workspacesPage.technical.title')}
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-            <InfoRow label={t('admin.workspacesPage.technical.workspaceId')} value={ws?.id} />
-            <InfoRow label={t('admin.workspacesPage.technical.ownerId')} value={ws?.owner_id} />
-            <InfoRow label={t('admin.workspacesPage.technical.accountId')} value={ws?.account_id} />
-            <InfoRow label={t('admin.workspacesPage.columns.created')} value={ws?.created_at ? formatDate(ws.created_at, locale, true) : '—'} />
-          </div>
-        </CardContent>
-      </Card>
     </div>
+  );
+}
+
+function ColorField({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <div className="min-w-0 border-b py-2.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 flex items-center gap-2 text-sm font-medium">
+        {value && <span className="h-4 w-4 shrink-0 rounded-md border shadow-sm" style={{ backgroundColor: value }} />}
+        <span className={cn('font-mono text-xs', !value && 'font-sans font-normal text-muted-foreground')} dir="ltr" data-latin-digits="">{value || '—'}</span>
+      </dd>
+    </div>
+  );
+}
+
+function Toggle({ on, label }: { on: boolean; label: string }): ReactNode {
+  return (
+    <StatusPill tone={on ? 'success' : 'neutral'} icon={on ? CheckCircle2 : XCircle}>{label}</StatusPill>
   );
 }
 
 /* ─── Delete Confirmation Dialog ─── */
 function DeleteDialog({
-  deleteWs, deleteId, deleteConfirm, setDeleteConfirm, onClose, onDelete, isPending,
+  target, onClose, onDelete, isPending,
 }: {
-  deleteWs: AdminWorkspaceRow | undefined;
-  deleteId: string | null;
-  deleteConfirm: string;
-  setDeleteConfirm: (v: string) => void;
+  target: { id: string; name: string; slug: string } | null;
   onClose: () => void;
   onDelete: () => void;
   isPending: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
+  const [typed, setTyped] = useState('');
+  useEffect(() => { if (!target) setTyped(''); }, [target]);
   return (
-    <Dialog open={!!deleteId} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="text-destructive flex items-center gap-2">
+    <Dialog open={!!target} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="sm:max-w-md" dir={dir}>
+        <DialogHeader className={dir === 'rtl' ? 'text-right sm:text-right' : undefined}>
+          <DialogTitle className="flex items-center gap-2 text-destructive">
             <Trash2 className="h-5 w-5" />
             {t('admin.workspacesPage.deleteDialog.title')}
           </DialogTitle>
           <DialogDescription>
-            {t('admin.workspacesPage.deleteDialog.description', { name: deleteWs?.name ?? '' })}
+            {t('admin.workspacesPage.deleteDialog.description', { name: target?.name ?? '' })}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3 pt-2">
+        <div className="space-y-2 pt-1">
           <p className="text-sm text-muted-foreground">
-            {t('admin.workspacesPage.deleteDialog.typeBefore')} <code className="bg-muted px-1.5 py-0.5 rounded font-semibold text-destructive">{deleteWs?.slug}</code> {t('admin.workspacesPage.deleteDialog.typeAfter')}
+            {t('admin.workspacesPage.deleteDialog.typeBefore')} <code className="rounded bg-muted px-1.5 py-0.5 font-semibold text-destructive" dir="ltr">{target?.slug}</code> {t('admin.workspacesPage.deleteDialog.typeAfter')}
           </p>
-          <input
-            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            placeholder={deleteWs?.slug}
-            value={deleteConfirm}
-            onChange={e => setDeleteConfirm(e.target.value)}
+          <Input
+            dir="ltr"
+            placeholder={target?.slug}
+            value={typed}
+            onChange={e => setTyped(e.target.value)}
+            autoComplete="off"
             autoFocus
           />
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>{t('admin.workspacesPage.deleteDialog.cancel')}</Button>
-          <Button
-            variant="destructive"
-            disabled={deleteConfirm !== deleteWs?.slug || isPending}
-            onClick={onDelete}
-          >
-            {isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
+          <Button variant="destructive" disabled={!target || typed.trim() !== target.slug || isPending} onClick={onDelete}>
+            {isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {t('admin.workspacesPage.deleteDialog.confirm')}
           </Button>
         </DialogFooter>
@@ -478,49 +857,20 @@ function DeleteDialog({
   );
 }
 
-/* ─── Small helpers ─── */
-function StatCard({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string | number }) {
-  return (
-    <div className="rounded-lg border bg-card p-3 text-center">
-      <Icon className="h-4 w-4 text-muted-foreground mx-auto mb-1" />
-      <p className="text-lg font-bold">{value}</p>
-      <p className="text-xs text-muted-foreground">{label}</p>
-    </div>
-  );
-}
-
-function InfoRow({ label, value, color }: { label: string; value: string | null | undefined; color?: boolean }) {
-  return (
-    <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium flex items-center gap-1.5">
-        {color && value && (
-          <span className="w-3 h-3 rounded-full border" style={{ backgroundColor: value }} />
-        )}
-        <span className="truncate max-w-[180px]">{value || '—'}</span>
-      </span>
-    </div>
-  );
-}
-
 /* ─── Member Detail Dialog ─── */
 function MemberDetailDialog({ member, onClose }: { member: WorkspaceMember | null; onClose: () => void }) {
   // Admin profile reads go through the backend admin API (service-role only).
   // The admin_* RPCs are no longer callable from the browser.
   const { data: detail } = useAdminUserDetail(member?.user_id ?? null);
-  const { t, locale } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const roleLabel = useRoleLabel();
+  const copy = useCopy();
   const p = detail?.profile;
-
-
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(t('admin.workspacesPage.member.copied'));
-  };
 
   return (
     <Dialog open={!!member} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-md" dir={dir}>
+        <DialogHeader className={dir === 'rtl' ? 'text-right sm:text-right' : undefined}>
           <DialogTitle className="flex items-center gap-2">
             <Users className="h-5 w-5 text-primary" />
             {t('admin.workspacesPage.member.title')}
@@ -528,86 +878,45 @@ function MemberDetailDialog({ member, onClose }: { member: WorkspaceMember | nul
         </DialogHeader>
 
         {!p ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+          <div className="flex items-center gap-4 py-2">
+            <Skeleton className="h-14 w-14 rounded-full" />
+            <div className="flex-1 space-y-2"><Skeleton className="h-4 w-40" /><Skeleton className="h-3 w-52" /></div>
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Avatar & name header */}
-            <div className="flex items-center gap-4 pb-2">
+            <div className="flex items-center gap-4">
               <OperatorAvatar src={p.avatar_url} alt={p.full_name || p.email || ''} className="h-14 w-14" tone="tint" />
               <div className="min-w-0 flex-1">
-                <p className="text-lg font-semibold truncate">{p.full_name || '—'}</p>
-                <p className="text-sm text-muted-foreground truncate">{p.email}</p>
-                <Badge variant={member?.role === 'owner' ? 'default' : 'secondary'} className="mt-1">
-                  {member && ['owner', 'admin', 'member'].includes(member.role) ? t(`admin.workspacesPage.roles.${member.role}` as TranslationKey) : member?.role}
-                </Badge>
+                <p className="truncate text-lg font-semibold">{p.full_name || '—'}</p>
+                <p className="truncate text-sm text-muted-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>{p.email}</p>
+                <Badge variant={member?.role === 'owner' ? 'default' : 'secondary'} className="mt-1">{roleLabel(member?.role)}</Badge>
               </div>
             </div>
 
-            <Separator />
-
-            {/* Info rows */}
-            <div className="space-y-2 text-sm">
-              <DetailRow
-                icon={Mail}
-                label={t('admin.workspacesPage.member.email')}
-                value={p.email}
-                onCopy={() => copyToClipboard(p.email)}
-              />
-              <DetailRow icon={Building2} label={t('admin.workspacesPage.member.company')} value={p.company_name} />
-              <DetailRow icon={Globe} label={t('admin.workspacesPage.member.website')} value={p.website_domain} />
-              <DetailRow icon={Globe} label={t('admin.workspacesPage.member.preferredLocale')} value={p.preferred_locale} />
-              <DetailRow icon={Globe} label={t('admin.workspacesPage.member.signupLocale')} value={p.signup_locale} />
-              <DetailRow icon={Bot} label={t('admin.workspacesPage.member.aiMode')} value={p.ai_mode} />
-              <DetailRow icon={MapPin} label={t('admin.workspacesPage.member.signupIp')} value={p.signup_ip} />
-              <DetailRow
-                icon={Calendar}
-                label={t('admin.workspacesPage.member.joined')}
-                value={p.created_at ? formatDate(p.created_at, locale, true) : null}
-              />
-              <DetailRow
-                icon={Calendar}
-                label={t('admin.workspacesPage.member.memberSince')}
-                value={member?.created_at ? formatDate(member.created_at, locale, true) : null}
-              />
-            </div>
-
-            <Separator />
-
-            {/* User ID */}
-            <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-              <span className="text-xs text-muted-foreground">{t('admin.workspacesPage.member.userId')}</span>
-              <button
-                onClick={() => copyToClipboard(p.id)}
-                className="flex items-center gap-1.5 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <span className="truncate max-w-[200px]">{p.id}</span>
-                <Copy className="h-3 w-3 shrink-0" />
-              </button>
-            </div>
+            <dl className="grid gap-x-6 sm:grid-cols-2">
+              <Field icon={Mail} label={t('admin.workspacesPage.member.email')} value={p.email} ltr onCopy={() => copy(p.email)} />
+              <Field icon={Building2} label={t('admin.workspacesPage.member.company')} value={p.company_name} />
+              <Field icon={Globe} label={t('admin.workspacesPage.member.website')} value={p.website_domain} ltr />
+              <Field icon={Globe} label={t('admin.workspacesPage.member.preferredLocale')} value={localeName(p.preferred_locale)} />
+              <Field icon={Bot} label={t('admin.workspacesPage.member.aiMode')} value={p.ai_mode} />
+              <Field icon={MapPin} label={t('admin.workspacesPage.member.signupIp')} value={p.signup_ip} ltr mono />
+              <Field icon={Calendar} label={t('admin.workspacesPage.member.joined')} value={p.created_at ? formatDate(p.created_at, locale, true) : null} />
+              <Field icon={Calendar} label={t('admin.workspacesPage.member.memberSince')} value={member?.created_at ? formatDate(member.created_at, locale, true) : null} />
+            </dl>
+            <dl>
+              <Field label={t('admin.workspacesPage.member.userId')} value={p.id} ltr mono onCopy={() => copy(p.id)} />
+            </dl>
           </div>
         )}
+
+        <DialogFooter className="gap-2">
+          {member && (
+            <Button variant="outline" className="gap-2" asChild>
+              <Link to={`/admin/users?user=${member.user_id}`}><ExternalLink className="h-4 w-4" />{t('admin.workspacesPage.ui.openInUsers')}</Link>
+            </Button>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function DetailRow({ icon: Icon, label, value, onCopy }: { icon: LucideIcon; label: string; value: string | null | undefined; onCopy?: () => void }) {
-  return (
-    <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-      <span className="flex items-center gap-2 text-muted-foreground">
-        <Icon className="h-3.5 w-3.5" />
-        {label}
-      </span>
-      <span className="font-medium flex items-center gap-1.5">
-        <span className="truncate max-w-[200px]">{value || '—'}</span>
-        {onCopy && value && (
-          <button onClick={onCopy} className="text-muted-foreground hover:text-foreground transition-colors">
-            <Copy className="h-3 w-3" />
-          </button>
-        )}
-      </span>
-    </div>
   );
 }

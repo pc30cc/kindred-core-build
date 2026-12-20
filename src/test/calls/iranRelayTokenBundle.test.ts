@@ -292,7 +292,8 @@ describe('the token answer', () => {
     for (const req of [viaCloudflare('IR'), viaCloudflare('TR')]) {
       const text = JSON.stringify((await ask(req)).body);
       expect(text).not.toContain('countries');
-      expect(text).not.toContain('AF');
+      // As a JSON value: the TURN credential is random base64 and may hold the two letters.
+      expect(text).not.toContain('"AF"');
       expect(text).not.toContain('credential_ttl_seconds');
     }
   });

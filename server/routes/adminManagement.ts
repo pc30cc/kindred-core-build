@@ -36,7 +36,9 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
-import { attachUserDetailFaces, attachUserListFaces } from '../services/admin/userFaces.js';
+import {
+  attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
+} from '../services/admin/userFaces.js';
 import { reviveFailedWorkspaceDeletion } from '../services/workspaceDeletion/revive.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { readCustomBrandAssets } from '../services/platformBrandAssets.js';
@@ -334,7 +336,9 @@ adminManagementRouter.get('/workspaces', async (req, res) => {
     _phone_status: parsed.data.phoneStatus,
   });
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ workspaces: data ?? [] });
+  // Logos and the owners' names and photos are derived from storage keys.
+  const workspaces = await attachWorkspaceListFaces(config, sb, Array.isArray(data) ? (data as Record<string, unknown>[]) : []);
+  return res.json({ workspaces });
 });
 
 adminManagementRouter.get('/workspaces/count', async (req, res) => {
@@ -363,6 +367,10 @@ adminManagementRouter.get('/workspaces/:workspaceId', async (req, res) => {
     _workspace_id: req.params.workspaceId,
   });
   if (error) return res.status(500).json({ error: error.message });
+  // The logo and the people's photos are derived from storage keys.
+  if (data && typeof data === 'object') {
+    await attachWorkspaceDetailFaces(config, sb, req.params.workspaceId, data as Parameters<typeof attachWorkspaceDetailFaces>[3]);
+  }
   return res.json(data);
 });
 

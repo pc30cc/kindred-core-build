@@ -28,8 +28,9 @@ LiveKit       (own service; deploy/livekit/)
 Workspace invitations require a dedicated `WORKER_KIND=invitations` container.
 Configure distinct 32-byte `INVITATION_LINK_SECRET` and
 `INVITATION_OTP_PEPPER` values, `INVITATION_LINK_KEY_VERSION`, optional old
-keys in `INVITATION_LINK_SECRET_RING`, and an authoritative
-`SELF_HOST_SEAT_LIMIT` (unless billing mode is explicitly unlimited).
+keys in `INVITATION_LINK_SECRET_RING`. Seats come from each workspace's
+plan (`max_agents`); set `SELF_HOST_SEAT_LIMIT` only to replace every plan's
+seat count with one install-wide number (a self-hosted install without plans).
 
 Invitation schema rollout is intentionally two-phase: apply the normal
 `database/migrations/` chain first; after every API/UI replica uses v5.1, run

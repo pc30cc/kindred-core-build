@@ -45,10 +45,18 @@ export async function syncSeatEntitlementMode(config: ServerConfig): Promise<Sea
     }
 
     const row = (data || {}) as any;
+    // No SELF_HOST_SEAT_LIMIT is the normal hosted setup: wi_resolve_seat_capacity
+    // (migration 265) then takes each workspace's seats from its plan's
+    // max_agents. Only a workspace with no effective plan, or a plan with no
+    // max_agents, fails closed — so this is information, not a warning, and
+    // setting the variable would replace every plan's seat count with one
+    // install-wide number.
     if (mode === 'plan_authoritative' && seatLimit === null) {
-      console.warn(
-        '[invitations] plan_authoritative mode without SELF_HOST_SEAT_LIMIT — invitation acceptance will fail closed with ENTITLEMENT_UNAVAILABLE until it is configured.',
+      console.info(
+        '[invitations] seats come from each workspace plan (max_agents); SELF_HOST_SEAT_LIMIT is not set, so no install-wide limit overrides them.',
       );
+    } else if (mode === 'plan_authoritative' && seatLimit !== null) {
+      console.info(`[invitations] SELF_HOST_SEAT_LIMIT=${seatLimit} overrides every workspace plan's seat count.`);
     }
     return { mode, seatLimit, configVersion: row.config_version ?? null, ok: true };
   } catch (err: any) {

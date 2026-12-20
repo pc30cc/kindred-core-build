@@ -50,6 +50,8 @@ export interface AdminProfileRow {
   phone_verified: boolean;
   phone_verified_at: string | null;
   phone_verification_method: AdminVerificationMethod;
+  /** The logo of the oldest workspace the user owns, when it has one. */
+  workspace_logo_url?: string | null;
 }
 
 export interface AdminWorkspaceRow {
@@ -94,7 +96,7 @@ export function useAdminUserDetail(userId: string | null) {
     queryFn: () => adminFetch<{
       profile: any;
       roles: string[];
-      workspaces: Array<{ id: string; name: string; slug: string; role: string; created_at: string }>;
+      workspaces: Array<{ id: string; name: string; slug: string; role: string; created_at: string; logo_url?: string | null }>;
       account: { id: string; name: string; slug: string; role: string } | null;
     }>(`/api/admin/management/users/${userId}`),
     enabled: !!userId,

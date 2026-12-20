@@ -7747,6 +7747,11 @@ const fa: TranslationKeys = {
       loginLogsHint: '۵۰ تلاش آخر برای ورود با این ایمیل.',
       loginSummary: '{{total}} تلاش، {{failed}} ناموفق',
       colTime: 'زمان',
+      statAllUsers: 'همه کاربران',
+      statPhoneVerified: 'موبایل تأییدشده',
+      statPhoneUnverified: 'موبایل تأییدنشده',
+      statNoPhone: 'بدون شماره موبایل',
+      searchShortcut: 'برای جستجو / را بزنید',
       revokeConfirmTitle: 'این پلن لغو شود؟',
     },
     database: {

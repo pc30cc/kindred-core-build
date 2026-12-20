@@ -36,6 +36,7 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
+import { attachUserDetailFaces, attachUserListFaces } from '../services/admin/userFaces.js';
 import { reviveFailedWorkspaceDeletion } from '../services/workspaceDeletion/revive.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { readCustomBrandAssets } from '../services/platformBrandAssets.js';
@@ -105,7 +106,9 @@ adminManagementRouter.get('/users', async (req, res) => {
     _phone_status: parsed.data.phoneStatus,
   });
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ profiles: data ?? [] });
+  // Photos and workspace logos are derived from storage keys the RPC does not carry.
+  const profiles = await attachUserListFaces(config, sb, Array.isArray(data) ? (data as Record<string, unknown>[]) : []);
+  return res.json({ profiles });
 });
 
 adminManagementRouter.get('/users/count', async (req, res) => {
@@ -136,8 +139,9 @@ adminManagementRouter.get('/users/:userId', async (req, res) => {
   if (error) return res.status(500).json({ error: error.message });
   // `website_fixed`: the website is registered (services/ownerWebsite.ts),
   // so the profile edit offers no control to change it.
-  const detail = data as { profile?: { website_domain?: string | null } | null } | null;
+  const detail = data as { profile?: { website_domain?: string | null } | null; workspaces?: Record<string, unknown>[] | null } | null;
   if (!detail) return res.json(data);
+  await attachUserDetailFaces(config, sb, req.params.userId, detail as Parameters<typeof attachUserDetailFaces>[3]);
   const website = detail.profile?.website_domain;
   const fixed = !!website?.trim() && (await isWebsiteRegistered(config, req.params.userId, website));
   return res.json({ ...detail, website_fixed: fixed });

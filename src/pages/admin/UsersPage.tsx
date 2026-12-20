@@ -11,7 +11,7 @@
  * email, password, phone, platform roles, recent sign-ins), Messages and
  * Financial. Every destructive action asks first.
  */
-import { useState, useDeferredValue, useCallback } from 'react';
+import { useState, useDeferredValue, useCallback, useEffect, useRef } from 'react';
 import type { ElementType, ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -63,7 +63,7 @@ import {
   Globe, Bot, Building2, Copy, Search, Shield, Link2,
   KeyRound, Send, Ban, ScrollText, CheckCircle2, XCircle, Clock, LogIn, CreditCard,
   MessageSquare, Trash2, Pencil, X, ChevronRight, ChevronLeft, MoreHorizontal,
-  ShieldCheck, UserX, ImageOff, Fingerprint, Plus, SearchX, AlertTriangle,
+  ShieldCheck, UserX, ImageOff, Fingerprint, Plus, SearchX, AlertTriangle, ArrowUpDown, PhoneOff,
 } from 'lucide-react';
 
 type AppRole = 'admin' | 'moderator' | 'user';
@@ -78,11 +78,17 @@ interface LoginAttempt {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE_SIZES = [10, 20, 30, 50, 100];
-const PHONE_FILTERS: { value: AdminPhoneStatusFilter; key: TranslationKey }[] = [
-  { value: 'all', key: 'admin.users.filterAll' },
-  { value: 'verified', key: 'admin.users.filterPhoneVerifiedShort' },
-  { value: 'unverified', key: 'admin.users.filterPhoneUnverifiedShort' },
-  { value: 'no_phone', key: 'admin.users.filterNoPhoneShort' },
+const PHONE_FILTERS: {
+  value: AdminPhoneStatusFilter;
+  key: TranslationKey;
+  statKey: TranslationKey;
+  icon: ElementType;
+  tone: Tone;
+}[] = [
+  { value: 'all', key: 'admin.users.filterAll', statKey: 'admin.users.statAllUsers', icon: Users, tone: 'info' },
+  { value: 'verified', key: 'admin.users.filterPhoneVerifiedShort', statKey: 'admin.users.statPhoneVerified', icon: ShieldCheck, tone: 'success' },
+  { value: 'unverified', key: 'admin.users.filterPhoneUnverifiedShort', statKey: 'admin.users.statPhoneUnverified', icon: AlertTriangle, tone: 'warning' },
+  { value: 'no_phone', key: 'admin.users.filterNoPhoneShort', statKey: 'admin.users.statNoPhone', icon: PhoneOff, tone: 'neutral' },
 ];
 
 /** The language's own name, as the panel's switcher shows it. */
@@ -112,13 +118,35 @@ function usePlatformRoleLabel() {
 export default function AdminUsersPage() {
   const { t, dir } = useTranslation();
   const roleLabel = usePlatformRoleLabel();
-  const [page, setPage] = useState(0);
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState('newest');
-  const [limit, setLimit] = useState(30);
-  const [phoneStatus, setPhoneStatus] = useState<AdminPhoneStatusFilter>('all');
-  const deferredSearch = useDeferredValue(search);
   const [searchParams, setSearchParams] = useSearchParams();
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // The list's state lives in the address (q, phone, sort, page, size), so
+  // going back from a user or reloading keeps the same search and page.
+  const search = searchParams.get('q') ?? '';
+  const phoneParam = searchParams.get('phone');
+  const phoneStatus: AdminPhoneStatusFilter = PHONE_FILTERS.some(f => f.value === phoneParam)
+    ? (phoneParam as AdminPhoneStatusFilter) : 'all';
+  const sortParam = searchParams.get('sort');
+  const sort = sortParam === 'oldest' || sortParam === 'name_asc' ? sortParam : 'newest';
+  const sizeParam = Number(searchParams.get('size'));
+  const limit = PAGE_SIZES.includes(sizeParam) ? sizeParam : 30;
+  const page = Math.max(0, Math.floor(Number(searchParams.get('page')) || 1) - 1);
+  const deferredSearch = useDeferredValue(search);
+
+  /** Change the list's state; anything but the page goes back to page 1. */
+  const update = useCallback((patch: Record<string, string | null>) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === '') next.delete(k);
+        else next.set(k, v);
+      }
+      if (!('page' in patch)) next.delete('page');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+  const setPage = (n: number) => update({ page: n > 0 ? String(n + 1) : null });
 
   // Deep link: /admin/users?user=<uuid> (also ?id=<uuid>, as Finance links
   // it). An invalid value is ignored and never triggers a fetch.
@@ -138,17 +166,43 @@ export default function AdminUsersPage() {
     setSearchParams(next);
   }, [searchParams, setSearchParams]);
 
+  // "/" jumps to the search, as in most admin tools.
+  useEffect(() => {
+    if (selectedUserId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedUserId]);
+
   // Filtering happens server-side so the count and pagination stay truthful.
-  const { data: profiles, isLoading } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
-  const { data: count } = useAdminProfileCount(deferredSearch, phoneStatus);
-  const total = count ?? 0;
+  const { data: profiles, isLoading, isFetching } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
+  // One count per phone state, for the summary cards (they follow the search).
+  const { data: countAll } = useAdminProfileCount(deferredSearch, 'all');
+  const { data: countVerified } = useAdminProfileCount(deferredSearch, 'verified');
+  const { data: countUnverified } = useAdminProfileCount(deferredSearch, 'unverified');
+  const { data: countNoPhone } = useAdminProfileCount(deferredSearch, 'no_phone');
+  const counts: Record<AdminPhoneStatusFilter, number | undefined> = {
+    all: countAll, verified: countVerified, unverified: countUnverified, no_phone: countNoPhone,
+  };
+  const total = counts[phoneStatus] ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const hasNextPage = (page + 1) * limit < total;
   const from = total === 0 ? 0 : page * limit + 1;
   const to = Math.min(total, (page + 1) * limit);
   const filtered = search.trim() !== '' || phoneStatus !== 'all';
 
-  const clearFilters = () => { setSearch(''); setPhoneStatus('all'); setPage(0); };
+  const clearFilters = () => update({ q: null, phone: null });
+
+  const copyEmail = (email: string) => {
+    navigator.clipboard.writeText(email);
+    toast.success(t('admin.users.copied'));
+  };
 
   if (selectedUserId) {
     return (
@@ -162,47 +216,70 @@ export default function AdminUsersPage() {
   return (
     <div className="space-y-6" dir={dir}>
       {/* Page header */}
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Users className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('admin.users.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('admin.users.subtitle')}</p>
-          </div>
+      <div className="flex items-center gap-3">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-sm shadow-primary/30">
+          <Users className="h-5 w-5" />
         </div>
-        <span className="text-sm text-muted-foreground tabular-nums">
-          {t('admin.users.total', { count: String(count ?? 0) })}
-        </span>
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('admin.users.title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('admin.users.subtitle')}</p>
+        </div>
       </div>
 
-      <Card className="overflow-hidden">
+      {/* Summary: each card is also the phone filter */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="radiogroup" aria-label={t('admin.users.phoneFilter')}>
+        {PHONE_FILTERS.map(f => (
+          <SummaryCard
+            key={f.value}
+            label={t(f.statKey)}
+            icon={f.icon}
+            tone={f.tone}
+            value={counts[f.value]}
+            share={f.value === 'all' || !countAll ? null : (counts[f.value] ?? 0) / countAll}
+            selected={phoneStatus === f.value}
+            onSelect={() => update({ phone: f.value === 'all' ? null : f.value })}
+          />
+        ))}
+      </div>
+
+      <Card className="overflow-hidden shadow-sm">
         {/* Toolbar */}
-        <div className="flex flex-col gap-3 border-b p-4">
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder={t('admin.users.searchPlaceholder')}
-                value={search}
-                onChange={e => { setSearch(e.target.value); setPage(0); }}
-                className="ps-9 pe-9"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => { setSearch(''); setPage(0); }}
-                  aria-label={t('admin.users.clearSearch')}
-                  title={t('admin.users.clearSearch')}
-                  className="absolute end-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-            <Select value={sort} onValueChange={v => { setSort(v); setPage(0); }}>
-              <SelectTrigger className="w-full sm:w-[180px]" aria-label={t('admin.users.sortBy')}>
+        <div className="flex flex-col gap-3 border-b bg-muted/20 p-4 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              ref={searchRef}
+              placeholder={t('admin.users.searchPlaceholder')}
+              value={search}
+              onChange={e => update({ q: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Escape' && search) { e.preventDefault(); update({ q: null }); } }}
+              className="bg-background ps-9 pe-12"
+              aria-label={t('admin.users.searchPlaceholder')}
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => { update({ q: null }); searchRef.current?.focus(); }}
+                aria-label={t('admin.users.clearSearch')}
+                title={t('admin.users.clearSearch')}
+                className="absolute end-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <kbd className="pointer-events-none absolute end-2.5 top-1/2 hidden h-5 -translate-y-1/2 items-center rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex" title={t('admin.users.searchShortcut')}>/</kbd>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />}
+            {filtered && (
+              <Button variant="ghost" size="sm" className="h-9 gap-1.5 text-muted-foreground" onClick={clearFilters}>
+                <X className="h-3.5 w-3.5" /> {t('admin.users.clearFilters')}
+              </Button>
+            )}
+            <Select value={sort} onValueChange={v => update({ sort: v === 'newest' ? null : v })}>
+              <SelectTrigger className="w-full bg-background sm:w-[170px]" aria-label={t('admin.users.sortBy')}>
+                <ArrowUpDown className="me-1.5 h-3.5 w-3.5 text-muted-foreground" />
                 <SelectValue placeholder={t('admin.users.sortBy')} />
               </SelectTrigger>
               <SelectContent>
@@ -211,38 +288,6 @@ export default function AdminUsersPage() {
                 <SelectItem value="name_asc">{t('admin.users.sortNameAsc')}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t('admin.users.phoneFilter')}>
-            <span className="text-xs font-medium text-muted-foreground">{t('admin.users.phoneFilter')}:</span>
-            {PHONE_FILTERS.map(f => {
-              const on = phoneStatus === f.value;
-              return (
-                <button
-                  key={f.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => { setPhoneStatus(f.value); setPage(0); }}
-                  className={cn(
-                    'h-7 rounded-full border px-3 text-xs font-medium transition-colors',
-                    on
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                  )}
-                >
-                  {t(f.key)}
-                </button>
-              );
-            })}
-            {filtered && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="ms-auto text-xs font-medium text-primary hover:underline"
-              >
-                {t('admin.users.clearFilters')}
-              </button>
-            )}
           </div>
         </div>
 
@@ -309,10 +354,13 @@ export default function AdminUsersPage() {
                   >
                     <TableCell className="py-3">
                       <div className="flex items-center gap-3">
-                        <Avatar className="h-9 w-9 shrink-0">
-                          {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} /> : null}
-                          <OperatorAvatarFallback className="bg-primary/10 text-primary ring-0" />
-                        </Avatar>
+                        <div className="relative shrink-0">
+                          <Avatar className="h-9 w-9">
+                            {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} className="object-cover" /> : null}
+                            <OperatorAvatarFallback className="bg-primary/10 text-primary ring-0" />
+                          </Avatar>
+                          {p.workspace_logo_url && <WorkspaceBadge logoUrl={p.workspace_logo_url} className="h-4 w-4" />}
+                        </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <p className="truncate text-sm font-medium">{p.full_name || '—'}</p>
@@ -329,9 +377,20 @@ export default function AdminUsersPage() {
                               </Badge>
                             ))}
                           </div>
-                          <p className="truncate text-xs text-muted-foreground" dir="ltr" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>
-                            {p.email}
-                          </p>
+                          <div className="flex min-w-0 items-center gap-1">
+                            <p className="truncate text-xs text-muted-foreground" dir="ltr" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>
+                              {p.email}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={e => { e.stopPropagation(); copyEmail(p.email); }}
+                              aria-label={t('admin.users.copy')}
+                              title={t('admin.users.copy')}
+                              className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </TableCell>
@@ -368,7 +427,7 @@ export default function AdminUsersPage() {
             <span className="tabular-nums">
               {t('admin.users.showing', { from: String(from), to: String(to), total: String(total) })}
             </span>
-            <Select value={String(limit)} onValueChange={v => { setLimit(Number(v)); setPage(0); }}>
+            <Select value={String(limit)} onValueChange={v => update({ size: v === '30' ? null : v })}>
               <SelectTrigger className="h-8 w-[120px] text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -380,14 +439,14 @@ export default function AdminUsersPage() {
             </Select>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={page === 0} onClick={() => setPage(p => p - 1)}>
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={page === 0} onClick={() => setPage(page - 1)}>
               <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
               {t('admin.users.previous')}
             </Button>
             <span className="min-w-[90px] text-center text-xs text-muted-foreground tabular-nums">
               {t('admin.users.pageOf', { n: String(page + 1), total: String(totalPages) })}
             </span>
-            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={!hasNextPage} onClick={() => setPage(p => p + 1)}>
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={!hasNextPage} onClick={() => setPage(page + 1)}>
               {t('admin.users.next')}
               <ChevronRight className="h-4 w-4 rtl:rotate-180" />
             </Button>
@@ -698,6 +757,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   const currentRoles: string[] = roles?.map(r => r.role) ?? detail.roles ?? [];
   const staffRoles = currentRoles.filter(r => r !== 'user');
   const workspaces = detail.workspaces ?? [];
+  // The logo of the first workspace they own, on the photo's corner.
+  const ownedLogo = workspaces.find(w => w.role === 'owner' && w.logo_url)?.logo_url ?? null;
   const emailVerified = !!authStatus?.email_confirmed_at;
   const lastSignIn = authStatus?.last_sign_in_at ?? null;
 
@@ -709,10 +770,13 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       <Card className="overflow-hidden">
         <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center gap-4">
-            <Avatar className="h-16 w-16 shrink-0 ring-4 ring-primary/10">
-              {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} /> : null}
-              <OperatorAvatarFallback className="bg-primary/15 text-primary ring-0" iconClassName="h-8 w-8" />
-            </Avatar>
+            <div className="relative shrink-0">
+              <Avatar className="h-16 w-16 ring-4 ring-primary/10">
+                {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} className="object-cover" /> : null}
+                <OperatorAvatarFallback className="bg-primary/15 text-primary ring-0" iconClassName="h-8 w-8" />
+              </Avatar>
+              {ownedLogo && <WorkspaceBadge logoUrl={ownedLogo} className="h-6 w-6" />}
+            </div>
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="truncate text-xl font-bold tracking-tight">{p.full_name || p.email || '—'}</h1>
@@ -1344,7 +1408,7 @@ function LoginHistoryCard({ email, className }: { email: string; className?: str
 }
 
 /* ─── One workspace with its plan ─── */
-function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: string; slug: string; role: string } }) {
+function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: string; slug: string; role: string; logo_url?: string | null } }) {
   const { t, dir } = useTranslation();
   const label = useLabel();
   const { data: planData, isLoading } = useWorkspacePlan(workspace.id);
@@ -1406,7 +1470,11 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
       <CardContent className="p-0">
         <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            <WorkspaceMark className="h-10 w-10 shrink-0 rounded-lg bg-primary/10 text-primary" />
+            <WorkspaceMark
+              logoUrl={workspace.logo_url}
+              className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-primary/10 text-primary"
+              imageClassName="h-full w-full object-cover"
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="truncate text-sm font-semibold">{workspace.name}</p>
@@ -1522,6 +1590,70 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
 }
 
 /* ─── Small building blocks ─── */
+const SUMMARY_TONE: Record<Tone, { icon: string; bar: string; ring: string }> = {
+  info: { icon: 'bg-primary/10 text-primary', bar: 'bg-primary', ring: 'ring-primary' },
+  success: { icon: 'bg-success/10 text-success', bar: 'bg-success', ring: 'ring-success' },
+  warning: { icon: 'bg-warning/15 text-warning', bar: 'bg-warning', ring: 'ring-warning' },
+  danger: { icon: 'bg-destructive/10 text-destructive', bar: 'bg-destructive', ring: 'ring-destructive' },
+  neutral: { icon: 'bg-muted text-muted-foreground', bar: 'bg-muted-foreground/60', ring: 'ring-foreground/40' },
+};
+
+/** A count that is also a filter: click to show only those users. */
+function SummaryCard({
+  label, icon: Icon, tone, value, share, selected, onSelect,
+}: {
+  label: string;
+  icon: ElementType;
+  tone: Tone;
+  value: number | undefined;
+  share: number | null;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const c = SUMMARY_TONE[tone];
+  const pct = share == null ? null : Math.round(share * 100);
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onSelect}
+      className={cn(
+        'group/card relative flex flex-col gap-3 overflow-hidden rounded-xl border bg-card p-4 text-start shadow-sm transition-all',
+        'hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        selected && cn('ring-2', c.ring, 'border-transparent'),
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs font-medium text-muted-foreground">{label}</span>
+        <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', c.icon)}>
+          <Icon className="h-4 w-4" />
+        </span>
+      </div>
+      <div className="flex items-end justify-between gap-2">
+        {value === undefined
+          ? <Skeleton className="h-7 w-16" />
+          : <span className="text-2xl font-bold tabular-nums tracking-tight">{value.toLocaleString()}</span>}
+        {pct != null && <span className="text-xs font-medium tabular-nums text-muted-foreground">{pct}%</span>}
+      </div>
+      <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+        <div className={cn('h-full rounded-full transition-all duration-500', c.bar)} style={{ width: `${pct ?? 100}%` }} />
+      </div>
+    </button>
+  );
+}
+
+/** A workspace's logo on the corner of a user's photo (only when it has one). */
+function WorkspaceBadge({ logoUrl, className }: { logoUrl: string; className?: string }) {
+  return (
+    <WorkspaceMark
+      logoUrl={logoUrl}
+      className={cn('absolute -bottom-0.5 -end-0.5 overflow-hidden rounded-md bg-background ring-2 ring-background', className)}
+      imageClassName="h-full w-full object-cover"
+    />
+  );
+}
+
 type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 const TONE_CLASS: Record<Tone, string> = {
   success: 'border-success/30 bg-success/10 text-success',
@@ -1845,7 +1977,7 @@ function DetailDialog({
           {rows.filter(r => r.value).map(r => (
             <div key={r.label} className="flex items-start justify-between gap-3 rounded-md bg-muted/50 px-3 py-2">
               <span className="text-muted-foreground shrink-0">{r.label}</span>
-              <span className="font-medium break-all text-end">{r.value}</span>
+              <span className="font-medium break-all text-end"><bdi>{r.value}</bdi></span>
             </div>
           ))}
           <div>

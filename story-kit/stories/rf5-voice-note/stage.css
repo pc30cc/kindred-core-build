@@ -1,0 +1,242 @@
+/* rf5-voice-note: the RESPOK edition of f5-voice-note's stage (logo, a travel agency's site, the
+   title line, the live captions and the waveform, the flying mark, the cursor).
+   Every CSS animation here is paused and seeked per frame by capture.cjs on the same
+   virtual clock as the widget's own animations, so delays below are story seconds.
+   What moves with the voice (the pill's level bars, the waveform, the captions) is drawn per
+   frame by stage.js as a pure function of the story's time.
+   RESPOK's colours only (kit/respok.css): Ink #16142B, Signal #FF5A3C, Signal Deep #D3361A,
+   Slate #5E5C75, Mist #E4E3EC, Paper #F5F5F8; no turquoise. */
+
+/* English, left to right: kit.css's .story is RTL (WebYar's); RESPOK's stage is LTR */
+.story.theme-respok { direction: ltr; }
+
+/* ---------- slow drifting light, under everything ---------- */
+.orb { position: absolute; border-radius: 50%; pointer-events: none; z-index: 0; }
+.orb.o1 { width: 980px; height: 980px; left: 420px; top: -260px;
+  background: radial-gradient(closest-side, rgba(255,90,60,.10), transparent);
+  animation: drift1 28s ease-in-out both; }
+.orb.o2 { width: 1040px; height: 1040px; left: -480px; top: 1120px;
+  background: radial-gradient(closest-side, rgba(48,44,89,.10), transparent);
+  animation: drift2 28s ease-in-out both; }
+@keyframes drift1 { from { transform: translate(0,0); } to { transform: translate(-160px, 140px); } }
+@keyframes drift2 { from { transform: translate(0,0); } to { transform: translate(140px, -110px); } }
+
+/* ---------- the logo (0 – 3.62 s): RESPOK's horizontal Thread lockup, at rs1's place ----------
+   The box: 720 px wide (viewBox 804.8 x 184 → 164.6 px tall), its centre at y 805 (rs1).
+   f5's timing: the whole lockup (word, tagline, title, halo) leaves at 3.3 s and is gone by
+   3.62 s, when the website starts to rise; the mark alone flies on (3.4 → 4.28). */
+.logo { position: absolute; left: 0; right: 0; margin: 0 auto; top: 723px; width: 720px; z-index: 3; }
+.logo svg { display: block; width: 100%; height: auto; overflow: visible; }
+.halo {
+  position: absolute; left: -35%; width: 170%; aspect-ratio: 1; top: 50%; margin-top: -85%;
+  border-radius: 50%; pointer-events: none; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255,90,60,.16), rgba(255,90,60,.06) 45%, rgba(48,44,89,.03) 70%, transparent);
+  animation: haloIn 1.3s var(--ease-out) .05s both, haloRest 1.1s ease-in-out 1.4s forwards, out .32s ease-in 3.3s forwards;
+}
+@keyframes haloIn   { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes haloRest { from { opacity: 1; } to { opacity: .6; } }
+@keyframes out { to { opacity: 0; } }
+
+/* SVG parts. transform-box view-box + origin 0 0 = the lockup's own user units. */
+:where(.logo svg *) { transform-box: view-box; transform-origin: 0 0; }
+/* the symbol alone, 1.9x, centred on the lockup: its centre (96.2, 50) → the lockup's (402.4, 50);
+   it moves to its place at f5's 1 s (the mark's move) */
+.mk { animation: mkMove .8s var(--ease-out) 1s both; }
+@keyframes mkMove { from { transform: translate(219.62px, -45px) scale(1.9); } to { transform: translate(0,0) scale(1); } }
+/* the mark's build (f5's .1 → 1 s): the Question pill pops in, then the Answer pill slides in as
+   the launcher's own answer does (rpk-kit-answer) */
+.logo .mk-q { transform-box: fill-box; transform-origin: 0% 100%; animation: popQ .55s var(--ease-spring) .1s both; }
+@keyframes popQ { from { opacity: 0; transform: scale(.4); } 40% { opacity: 1; } to { opacity: 1; transform: none; } }
+.logo .mk-a { transform-box: fill-box; transform-origin: 100% 0%; animation: slideA .5s cubic-bezier(.3,1.4,.5,1) .5s both; }
+@keyframes slideA { 0% { opacity: 0; transform: translateX(34px); } 60% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.logo .mk-ring { fill: none; stroke: #FF5A3C; stroke-width: 2; transform-box: fill-box; transform-origin: 50% 50%;
+  animation: ringOnce 1.2s var(--ease-out) .82s both; }
+@keyframes ringOnce { 0% { opacity: 0; transform: scale(.85); } 15% { opacity: .7; } 100% { opacity: 0; transform: scale(2.1); } }
+/* the level bars' holes are shaped per frame by stage.js (no CSS transform on them) */
+.logo .hr { transform: none; }
+
+/* the word comes out from behind the symbol, left to right, at f5's 1.3 s; then it leaves with the line */
+.word { animation: out .32s ease-in 3.3s forwards; }
+.logo .wd { animation: wordOut 1s cubic-bezier(.22,1,.36,1) 1.3s both; }
+@keyframes wordOut { from { transform: translateX(-600px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(0); opacity: 1; } }
+/* while the mark flies, the lockup's own mark is hidden (stage.js) */
+.logo.flying .mk { visibility: hidden; }
+
+/* ---------- the tagline and the title line under the logo (SERIES-FIX §1) ---------- */
+.desc {
+  position: absolute; left: 72px; right: 72px; top: 968px; text-align: center; z-index: 3; white-space: nowrap;
+  font-size: 46px; line-height: 1.5; font-weight: 500; color: #3D3B55; letter-spacing: -.005em;
+  animation: rise .9s var(--ease-out) 1.95s both, leave .32s ease-in 3.3s forwards;
+}
+.desc b { font-weight: 700; }
+@keyframes leave { to { opacity: 0; transform: translateY(-16px); } }
+
+/* one centred row, no pill: the glyph disc at the start (the left, in LTR), then "X, Y".
+   Its top edge is 1062 px (the tagline's box ends at 968 + 69 = 1037, + 25). It rises in
+   after the tagline and leaves with the lockup. */
+.title {
+  position: absolute; left: 0; right: 0; margin: 0 auto; top: 1062px; z-index: 3; width: max-content;
+  display: flex; align-items: center; gap: 16px; white-space: nowrap;
+  font-size: 46px; line-height: 66px; font-weight: 700; color: #16142B; letter-spacing: -.005em;
+  animation: titleIn .85s var(--ease-out) 2.2s both, leave .32s ease-in 3.3s forwards;
+}
+.title .tt { display: block; }
+.title .disc {
+  flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+  background: #16142B; box-shadow: 0 8px 18px rgba(22,20,43,.24);
+}
+/* the microphone, a white line icon; one small wiggle of its own as the line lands */
+.title .disc svg { display: block; width: 28px; height: 28px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+  overflow: visible; transform-origin: 50% 70%; animation: micWiggle .75s var(--ease-out) 2.45s both; }
+@keyframes titleIn { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+@keyframes micWiggle { 0% { transform: scale(.55) rotate(-22deg); } 45% { transform: scale(1.06) rotate(12deg); } 72% { transform: scale(1) rotate(-6deg); } 100% { transform: none; } }
+
+/* ---------- the voice, seen ---------- */
+/* a soft glow behind the browser window, swelling with the voice: the visitor's in Ink's
+   violet, the team's in Signal (the Thread's own sides: the Question pill Ink, the Answer Signal) */
+.vglow {
+  position: absolute; left: -110px; top: 300px; width: 1300px; height: 1500px; z-index: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(closest-side, rgba(48,44,89,.34), rgba(48,44,89,.13) 50%, rgba(48,44,89,0) 100%);
+  will-change: transform, opacity;
+}
+.vglow.t { background: radial-gradient(closest-side, rgba(255,90,60,.40), rgba(255,90,60,.15) 50%, rgba(255,90,60,0) 100%); }
+/* above the window: the voice's badge, its waveform on both sides (the band's upper row) */
+.wave {
+  position: absolute; left: 0; right: 0; top: 262px; height: 128px; z-index: 2; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; gap: 12px; direction: ltr; opacity: 0;
+}
+/* the bars' colours: the visitor's Ink, the team's Signal (stage.js blends --wt/--wb from one
+   to the other as the team's note arrives) */
+.wave { --wt: #4B4680; --wb: #16142B; }
+.wave i { display: block; flex: none; width: 9px; height: 8px; border-radius: 5px; background: linear-gradient(180deg, var(--wt), var(--wb)); }
+.wave b { display: block; flex: none; width: 104px; }
+.vbadge {
+  position: absolute; left: 498px; top: 284px; width: 84px; height: 84px; z-index: 3; border-radius: 50%; opacity: 0;
+  display: grid; place-items: center; background: #fff; color: #16142B;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.12), 0 12px 28px rgba(22,20,43,.14);
+}
+.vbadge svg { grid-area: 1 / 1; width: 40px; height: 40px; }
+.vbadge .ic-t { opacity: 0; color: #D3361A; }   /* stage.js crossfades the microphone into the speaker */
+
+/* the live captions (the band's lower row): f5's 52 px; the English lines are 895 and 898 px
+   wide, inside the 72 px side margins (capture.cjs checks it on the first frame) */
+.cap { position: absolute; left: 30px; right: 30px; top: 394px; z-index: 4; text-align: center; opacity: 0; pointer-events: none; }
+.cap .line { font-size: 52px; line-height: 80px; font-weight: 700; color: #16142B; white-space: nowrap; letter-spacing: -.005em; }
+.cap .w { display: inline-block; opacity: 0; will-change: transform, opacity; }
+
+/* ---------- the ending: the opening in reverse (classes set by capture.cjs) ----------
+   .story.ending: the website sinks away while the mark flies back up.
+   .story.rebuild: the mark has landed in the centre (alone, 1.9x, as at 1 s); the
+   lockup builds again exactly as it did from 1 s on, the title line 0.25 s after the
+   tagline, and stays, breathing softly.
+   New keyframe names, so each one starts fresh at the moment its class is set. */
+/* quick enough that the site is faint wherever the returning mark passes over its words */
+.story.ending .site { animation: siteOut .55s cubic-bezier(.3, 0, .5, 1) both; }
+@keyframes siteOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(40px) scale(.965); } }
+
+.story.rebuild .halo { animation: haloInB 1.1s var(--ease-out) both, haloRestB 1.1s ease-in-out 1.2s forwards, haloBreath 2.6s ease-in-out 2.3s infinite alternate; }
+@keyframes haloInB    { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes haloRestB  { from { opacity: 1; } to { opacity: .6; } }
+@keyframes haloBreath { from { opacity: .6; transform: scale(1); } to { opacity: .78; transform: scale(1.04); } }
+.story.rebuild .mk { animation: mkMoveB .8s var(--ease-out) .1s both; }
+@keyframes mkMoveB { from { transform: translate(219.62px, -45px) scale(1.9); } to { transform: translate(0,0) scale(1); } }
+.story.rebuild .logo .mk-ring { animation: ringOnceB 1.2s var(--ease-out) both; }
+@keyframes ringOnceB { 0% { opacity: 0; transform: scale(.85); } 15% { opacity: .7; } 100% { opacity: 0; transform: scale(2.1); } }
+.story.rebuild .word { animation: none; }
+.story.rebuild .logo .wd { animation: wordOutB 1s cubic-bezier(.22,1,.36,1) .4s both; }
+@keyframes wordOutB { from { transform: translateX(-600px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(0); opacity: 1; } }
+.story.rebuild .desc { animation: riseB .9s var(--ease-out) 1.05s both; }
+@keyframes riseB { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+/* the title 0.25 s after the tagline, its microphone's wiggle as it lands: all still by 2.3 s */
+.story.rebuild .title { animation: titleInB .85s var(--ease-out) 1.3s both; }
+@keyframes titleInB { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+.story.rebuild .title .disc svg { animation: micWiggleB .75s var(--ease-out) 1.55s both; }
+@keyframes micWiggleB { 0% { transform: scale(.55) rotate(-22deg); } 45% { transform: scale(1.06) rotate(12deg); } 72% { transform: scale(1) rotate(-6deg); } 100% { transform: none; } }
+
+/* ---------- the website (from 3.62 s) ---------- */
+/* The browser window: 984 px wide, 48 px from each side, under the caption band. Its
+   page area (below the bar) is the viewport the real widget is pinned to (capture.cjs
+   places <gs-widget> exactly over .page and clips it there, as a browser window clips a page). */
+.site {
+  position: absolute; left: 48px; top: 490px; width: 984px; height: 1116px; z-index: 1;
+  border-radius: 36px; overflow: hidden; background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.06), 0 40px 100px rgba(22,20,43,.12), 0 10px 28px rgba(22,20,43,.07);
+  /* only once the lockup's word and line have faded (3.3 → 3.62 s): no ghost of them on the site */
+  animation: siteIn .8s var(--ease-out) 3.62s both;
+}
+@keyframes siteIn { from { opacity: 0; transform: translateY(40px) scale(.965); } to { opacity: 1; transform: none; } }
+.site .bar {
+  position: relative; height: 64px; display: flex; align-items: center; justify-content: center; direction: ltr;
+  background: linear-gradient(180deg, #FCFCFD, #F5F5F8); border-bottom: 1.5px solid rgba(22,20,43,.06);
+}
+.site .lights { position: absolute; left: 28px; top: 0; bottom: 0; display: flex; align-items: center; gap: 11px; }
+.site .lights i { width: 15px; height: 15px; border-radius: 50%; background: #E4E3EC; }
+.site .url {
+  display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 26px 0 22px; border-radius: 20px;
+  background: #fff; border: 1.5px solid rgba(22,20,43,.07); color: #5E5C75; font-size: 22px; font-weight: 500; direction: ltr;
+}
+.site .url svg { width: 19px; height: 19px; color: #5E5C75; }
+.site .page { position: relative; height: 1052px; padding: 28px 44px 0; background: #fff; color: #16142B; }
+
+/* skeleton pieces */
+.sk { display: block; height: 16px; border-radius: 8px; background: #ECEBF1; }
+.sk.faint { background: #F3F2F6; }
+.w64 { width: 64px; } .w76 { width: 76px; } .w88 { width: 88px; } .w90 { width: 90px; } .w140 { width: 140px; } .w320 { width: 320px; }
+.w45p { width: 45%; } .w50p { width: 50%; } .w60p { width: 60%; }
+.nav { display: flex; align-items: center; justify-content: space-between; height: 56px; }
+.nav .brand { display: flex; align-items: center; gap: 16px; }
+.nav .tile { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: linear-gradient(140deg, #FFF1EC, #FBE2DA); color: #D3361A; }
+.nav .tile svg { width: 28px; height: 28px; }
+.nav .menu { display: flex; align-items: center; gap: 26px; }
+.nav .pill { width: 120px; height: 46px; border-radius: 23px; background: linear-gradient(135deg, #4B4680, #2A2650); opacity: .85; }
+
+/* the hero: a full-width scene with the headline, and the search bar over its edge */
+.hero { position: relative; margin-top: 22px; height: 300px; border-radius: 30px; overflow: hidden; }
+.hero .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* the headline sits on the hero's left, and wholly behind the open panel (from x 172) */
+.hero-copy { position: absolute; left: 80px; top: 44px; display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
+.hero-copy b { font-size: 46px; line-height: 1.3; font-weight: 700; color: #16142B; }
+.hero-copy .sk { background: rgba(255,255,255,.75); height: 18px; border-radius: 9px; }
+.search {
+  position: relative; z-index: 1; display: flex; align-items: center; gap: 22px; height: 100px; margin: -50px 34px 0; padding: 0 18px 0 28px;
+  border-radius: 26px; background: #fff; box-shadow: 0 0 0 1.5px rgba(22,20,43,.05), 0 18px 40px rgba(22,20,43,.10);
+}
+.search .fld { flex: 1; display: flex; align-items: center; gap: 14px; min-width: 0; }
+.search .fld svg { width: 30px; height: 30px; flex: none; color: #E8452A; }
+.search .fld > span { display: flex; flex-direction: column; gap: 4px; }
+.search small { font-size: 18px; line-height: 1.3; color: #75738C; }
+.search em { font-style: normal; font-size: 24px; line-height: 1.3; font-weight: 700; color: #16142B; }
+.search .fld .sk { margin-top: 6px; }
+.search .div { width: 1.5px; height: 52px; background: #E4E3EC; flex: none; }
+.search .go {
+  flex: none; display: inline-flex; align-items: center; gap: 10px; height: 66px; padding: 0 30px 0 28px; border-radius: 20px;
+  background: linear-gradient(135deg, #3A3670, #16142B); color: #fff; font-size: 24px; font-weight: 700;
+}
+.search .go svg { width: 26px; height: 26px; }
+
+.row-title { display: flex; align-items: center; justify-content: space-between; margin-top: 40px; }
+.row-title b { font-size: 30px; font-weight: 700; color: #16142B; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 22px; }
+.card { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px 14px 20px; border-radius: 28px; background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.05), 0 12px 28px rgba(22,20,43,.05); }
+.card .img { display: block; width: 100%; height: 196px; border-radius: 18px; }
+.card b { font-size: 27px; line-height: 1.3; font-weight: 700; color: #16142B; padding: 0 4px; }
+.card .sk { margin: 0 4px; }
+.card .chip { margin: 2px 4px 0; height: 34px; padding: 0 16px; border-radius: 17px; background: #FFF1EC; color: #D3361A; font-size: 19px; line-height: 34px; font-weight: 600; }
+.card .img2 { display: block; width: 100%; height: 190px; border-radius: 18px; }
+.img2.c4 { background: linear-gradient(150deg, #EFEEF5, #E2E0EC); }
+.img2.c5 { background: linear-gradient(150deg, #F4F4F7, #E7E6EE); }
+.img2.c6 { background: linear-gradient(150deg, #FFF5F1, #F8E6E0); }
+.grid.g2 .card { padding-bottom: 14px; }
+
+/* ---------- the flying mark, the cursor, the click ripple ---------- */
+.flymark, .cursor, .ripple { position: fixed; left: 0; top: 0; pointer-events: none; visibility: hidden; }
+.flymark { z-index: 2147483647; overflow: visible; transform-origin: 0 0; will-change: transform; }
+.cursor {
+  z-index: 2147483647; width: 46px; height: 67px; transform-origin: 6.4% 5.9%; overflow: visible;
+  filter: drop-shadow(0 6px 10px rgba(22,20,43,.28)) drop-shadow(0 1px 2px rgba(22,20,43,.3));
+}
+.ripple {
+  z-index: 2147483646; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+  border: 4px solid rgba(255,90,60,.85); background: rgba(255,90,60,.12);
+}

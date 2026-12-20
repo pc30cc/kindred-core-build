@@ -29,8 +29,11 @@
 //   T (required)                     the timeline; T.end and T.poster are read here
 //   events (required)                [{ t, kind, data }], sorted
 //   types                            extra MIME types by extension
+//   launcherKit                      the loader's button kit: 'lk-kit' (WebYar, default) or 'rpk-kit' (RESPOK)
+//   glyphBox                         the chat glyph's box inside the 60x60 button (default by launcherKit)
 //   chromeArgs                       extra Chromium flags
-//   contextOptions                   extra browser-context options (e.g. permissions)
+//   contextOptions                   extra browser-context options (e.g. permissions; locale and timezoneId
+//                                    override the default fa-IR / Asia/Tehran)
 //   debugConsole                     true: STORY_DEBUG=1 echoes the page's console
 //   onPage(k)                        after the page exists (more listeners)
 //   markAt                           the stage time (ms) the built logo is measured at (default 3500)
@@ -100,6 +103,16 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
 const COVERED = '.launcher.lk-kit.s1-covered svg.chat-icon.lk-kit-glyph{opacity:0;transition:none}';
 const EXIT = '.launcher.lk-kit.s1-exit{animation:s1-fab-out .42s cubic-bezier(.5,0,.75,0) forwards;pointer-events:none}' +
   '@keyframes s1-fab-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(18px) scale(.6)}}';
+// The same two for RESPOK's button (the International edition's kit, class rpk-kit).
+const COVERED_RPK = '.launcher.rpk-kit.s1-covered svg.chat-icon.rpk-kit-glyph{opacity:0;transition:none}';
+const EXIT_RPK = '.launcher.rpk-kit.s1-exit{animation:s1-fab-out .42s cubic-bezier(.5,0,.75,0) forwards;pointer-events:none}' +
+  '@keyframes s1-fab-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(18px) scale(.6)}}';
+
+// Where the chat glyph's art sits inside the 60x60 button (button units).
+// WebYar's kit: the mark (17.40, 13.62)–(42.61, 46.76) (loader.js LOCAL_KIT_CHAT_GLYPH).
+const GLYPH_LK = { x: 17.40, y: 13.62, w: 25.21, h: 33.14 };
+// RESPOK's kit: svg.rpk-kit-glyph is centred at 50% x 44.23% (viewBox 0 0 104 92, the Thread pills).
+const GLYPH_RPK = { x: 15, y: (60 - 60 * 0.4423) / 2, w: 30, h: 60 * 0.4423 };
 
 function chromePath() {
   if (process.env.CHROME) return process.env.CHROME;
@@ -268,7 +281,8 @@ async function run(S) {
   await page.addInitScript(() => { window.__GS_WIDGET_TEST_HOOKS__ = true; });
   for (const s of S.initScripts || []) await (Array.isArray(s) ? page.addInitScript(s[0], s[1]) : page.addInitScript(s));
   await page.goto(`${ORIGIN}/${NAME}/index.html`, { waitUntil: 'load' });
-  await page.waitForFunction(() => !!document.querySelector('gs-widget')?.shadowRoot?.querySelector('.launcher.revealed.lk-kit'), undefined, { timeout: 30000, polling: 100 });
+  const KIT = S.launcherKit || 'lk-kit';
+  await page.waitForFunction((kit) => !!document.querySelector('gs-widget')?.shadowRoot?.querySelector('.launcher.revealed.' + kit), KIT, { timeout: 30000, polling: 100 });
   // The visitor's first intent (as a mouse resting on the launcher does): the
   // panel's files load and run, init waits for the click.
   await page.evaluate(() => document.querySelector('gs-widget').shadowRoot.querySelector('.launcher').dispatchEvent(new Event('focus')));
@@ -298,11 +312,11 @@ async function run(S) {
     if (!reset) return;
     // Back to the state before the first reveal: the story plays it.
     const l = sr.querySelector('.launcher');
-    l.classList.remove('revealed', 'pulse', 'lk-kit-enter', 'lk-kit-pinging', 'enter', 'lk-kit-nudge', 'lk-kit-typing');
+    l.classList.remove('revealed', 'pulse', 'lk-kit-enter', 'lk-kit-pinging', 'enter', 'lk-kit-nudge', 'lk-kit-typing', 'rpk-kit-arrive');
     l.classList.add('pending');
     for (const a of [...document.getAnimations(), ...sr.getAnimations()]) { try { a.finish(); } catch (_) { a.cancel(); } }
     window.__born = new Map();
-  }, { zoom: S.zoom, panelH: S.panelH, css: S.shadowCss != null ? S.shadowCss : COVERED + EXIT, reset: S.resetLauncher !== false });
+  }, { zoom: S.zoom, panelH: S.panelH, css: S.shadowCss != null ? S.shadowCss : (KIT === 'rpk-kit' ? COVERED_RPK + EXIT_RPK : COVERED + EXIT), reset: S.resetLauncher !== false });
 
   // ─── Geometry for the stage: the lockup's mark (logo fully built) and the launcher's glyph ───
   const stepAll = S.stepAll ? (t) => S.stepAll(t, k) : (t) => page.evaluate((t) => {
@@ -330,9 +344,10 @@ async function run(S) {
     return { mark, markAlone, launcher: { x: r.left, y: r.top, w: r.width, h: r.height } };
   }, S.markAt || 3500);
   if (S.geoExtra) Object.assign(geo, await S.geoExtra(k));
-  // The glyph's mark inside the 60x60 button: (17.40, 13.62)–(42.61, 46.76) (loader.js LOCAL_KIT_CHAT_GLYPH).
+  // The glyph's art inside the 60x60 button (GLYPH_LK for WebYar's kit, GLYPH_RPK for RESPOK's).
   const L = geo.launcher, u = L.w / 60;
-  geo.glyph = { x: L.x + 17.40 * u, y: L.y + 13.62 * u, w: 25.21 * u, h: 33.14 * u };
+  const G = S.glyphBox || (KIT === 'rpk-kit' ? GLYPH_RPK : GLYPH_LK);
+  geo.glyph = { x: L.x + G.x * u, y: L.y + G.y * u, w: G.w * u, h: G.h * u };
   geo.lc = { x: L.x + L.w / 2, y: L.y + L.h / 2 };
   // low on the button's right, so the arrow leaves the glyph in view
   geo.tipOnLauncher = { x: geo.lc.x + 16, y: geo.lc.y + 20 };
@@ -459,4 +474,4 @@ function main(S) {
   run(S).catch((e) => { console.error(e); process.exit(1); });
 }
 
-module.exports = { main, run, HELD, FAKE_DRIVER, TYPES, COVERED, EXIT, crossing, r2, opt, has, FPS, ONLY, REPO, STORIES };
+module.exports = { main, run, HELD, FAKE_DRIVER, TYPES, COVERED, EXIT, COVERED_RPK, EXIT_RPK, GLYPH_LK, GLYPH_RPK, crossing, r2, opt, has, FPS, ONLY, REPO, STORIES };

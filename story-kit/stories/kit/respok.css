@@ -1,0 +1,30 @@
+/* kit/respok.css: the RESPOK stage, over kit.css (link it after kit.css).
+   Put .theme-respok on .story together with .theme-light .bg-light .bg-grid .grain:
+   the backdrop, the type and the accent become RESPOK's (brand kit v1.0: Ink #16142B,
+   Signal #FF5A3C, Signal Deep #D3361A, Slate #5E5C75, Mist #E4E3EC, Paper #F5F5F8),
+   white as the owner wants, and no WebYar turquoise anywhere. */
+.theme-respok {
+  --white: #16142B;          /* primary text: Ink */
+  --mist: #5E5C75;           /* secondary text: Slate */
+  --muted: #8B89A0;
+  --hair: rgba(22,20,43,.08);
+  --surface-2: #F5F5F8;      /* Paper */
+  /* the accent: Signal into Signal Deep (large text only, as the kit's contrast note says) */
+  --text-grad: linear-gradient(90deg, #FF5A3C, #E8452A 55%, #D3361A);
+  --shadow-card: 0 30px 80px rgba(22,20,43,.12), 0 6px 18px rgba(22,20,43,.06);
+  color: #16142B;
+  font-family: 'Figtree', ui-sans-serif, system-ui, sans-serif;
+}
+.theme-respok.bg-light {
+  background:
+    radial-gradient(900px 700px at 88% 6%, rgba(255,90,60,.13), transparent 62%),
+    radial-gradient(820px 820px at 8% 94%, rgba(48,44,89,.11), transparent 62%),
+    radial-gradient(700px 500px at 50% 48%, rgba(255,255,255,.9), transparent 70%),
+    linear-gradient(180deg, #FFFFFF 0%, #FAFAFC 55%, #F5F5F8 100%);
+}
+.theme-respok.bg-grid::before {
+  background-image:
+    linear-gradient(rgba(22,20,43,.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(22,20,43,.045) 1px, transparent 1px);
+}
+.theme-respok .accent { background: var(--text-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }

@@ -44,7 +44,7 @@ export async function syncSeatEntitlementMode(config: ServerConfig): Promise<Sea
       return { mode, seatLimit, configVersion: null, ok: false };
     }
 
-    const row = (data || {}) as any;
+    const row = (data || {}) as { config_version?: number | null };
     // No SELF_HOST_SEAT_LIMIT is the normal hosted setup: wi_resolve_seat_capacity
     // (migration 265) then takes each workspace's seats from its plan's
     // max_agents. Only a workspace with no effective plan, or a plan with no
@@ -59,8 +59,8 @@ export async function syncSeatEntitlementMode(config: ServerConfig): Promise<Sea
       console.info(`[invitations] SELF_HOST_SEAT_LIMIT=${seatLimit} overrides every workspace plan's seat count.`);
     }
     return { mode, seatLimit, configVersion: row.config_version ?? null, ok: true };
-  } catch (err: any) {
-    console.warn('[invitations] seat entitlement sync error:', err?.message || err);
+  } catch (err: unknown) {
+    console.warn('[invitations] seat entitlement sync error:', (err as { message?: string } | null)?.message || err);
     return { mode, seatLimit, configVersion: null, ok: false };
   }
 }

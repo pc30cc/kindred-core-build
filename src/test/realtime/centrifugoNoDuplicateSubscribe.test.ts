@@ -28,7 +28,7 @@ class MockSocket {
   onclose: ((ev?: unknown) => void) | null = null;
   onerror: (() => void) | null = null;
   private listeners: Record<string, Array<() => void>> = {};
-  sent: any[] = [];
+  sent: Array<{ connect?: unknown; subscribe?: { channel: string }; unsubscribe?: unknown; id?: number }> = [];
   held = new Set<string>();
   alreadySubscribed = 0;
   constructor(public url: string) {
@@ -84,17 +84,17 @@ async function flush(times = 40): Promise<void> {
 describe('CentrifugoClientProvider — no duplicate subscribe frames', () => {
   beforeEach(() => {
     MockSocket.instances = [];
-    vi.stubGlobal('WebSocket', MockSocket as any);
-    vi.stubGlobal('fetch', vi.fn(async (url: any) => {
+    vi.stubGlobal('WebSocket', MockSocket as unknown as typeof WebSocket);
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
       const u = String(url);
       if (/operator-(inbox|presence|user|visitors)-subscribe/.test(u)) {
         return {
           ok: true,
           status: 200,
           json: async () => ({ vendor: 'centrifugo', channel: channelFor(u), token: 'sub-token', expires_at: Date.now() + 30 * 60_000 }),
-        } as any;
+        } as unknown as Response;
       }
-      return { ok: true, status: 200, json: async () => ({}) } as any;
+      return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
     }));
   });
 
@@ -111,10 +111,11 @@ describe('CentrifugoClientProvider — no duplicate subscribe frames', () => {
       token: 'initial-token',
       expires_at: Date.now() + 30 * 60_000,
       capabilities: {},
-    } as any);
+    } as ConstructorParameters<typeof CentrifugoClientProvider>[0]);
 
     const statuses: Record<string, string> = {};
-    const handlers = (name: string) => ({ onStatus: (s: string) => { statuses[name] = s; } }) as any;
+    type Handlers = Parameters<InstanceType<typeof CentrifugoClientProvider>['subscribe']>[1];
+    const handlers = (name: string): Handlers => ({ onStatus: (s: string) => { statuses[name] = s; } }) as Handlers;
 
     const pending = Promise.all([
       provider.subscribe(`ws:${WS}:inbox`, handlers('inboxA')),
@@ -132,7 +133,7 @@ describe('CentrifugoClientProvider — no duplicate subscribe frames', () => {
     await provider.subscribe(`ws:${WS}:inbox`, handlers('inboxC'));
     await flush();
 
-    const frames = socket.sent.filter((f) => f.subscribe).map((f) => f.subscribe.channel).sort();
+    const frames = socket.sent.filter((f) => f.subscribe).map((f) => f.subscribe!.channel).sort();
     expect(frames).toEqual([`ws:${WS}:inbox`, `ws:${WS}:operators`, `ws:${WS}:user:u1`].sort());
     expect(socket.alreadySubscribed).toBe(0);
     expect(statuses).toEqual({ inboxA: 'open', inboxB: 'open', operators: 'open', user: 'open', inboxC: 'open' });

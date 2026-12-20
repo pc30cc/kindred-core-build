@@ -101,8 +101,8 @@ Between runs:
   the first time the AI section appears for them (an upgrade, the platform
   turning AI on, a new role: its text names none): the AI item lit with "The
   AI Agent is ready", "Open the AI Agent" or "Got it". It waits until the
-  page is at rest (no field being typed in, no other dialog open, a call
-  ringing or on included); spent quietly if the person is already on the AI
+  page is at rest (no field or frame being typed in, no other dialog, menu
+  or page-wide layer open, a call ringing or on included); spent quietly if the person is already on the AI
   section (not a word, even if that save fails); not shown over a
   conversation screen. Seen on a page, it does not come back there even if its save
   failed (the save's failure says so). A run whose tour showed the AI (or was
@@ -115,18 +115,23 @@ Between runs:
 Every call surface carries `data-call-surface` (the colleague call's card and
 window, the operator's call window, minimized included, the call's cards in
 the Inbox's side panel, the Live Desk's console; a new one gets the mark),
-and any other dialog of the panel counts too. The intro ends, and the
+and any other dialog of the panel counts too. An operator's call is also
+known by its own state (`OperatorCallContext`'s surface: waiting, connecting
+or connected), so one docked in the Inbox with no conversation open, or
+still ringing at the visitor's, draws nothing and still counts. The intro ends, and the
 welcome card, the tour, its closing cards and a tip on screen go, so the
 page takes clicks and keys again. They come back where they were once it is
-over and the page is at rest (no field being typed in: a card that comes
-back takes focus): the welcome with the goals as picked, the tour at its
+over and the page is at rest (no field or frame being typed in, the widget
+preview's included, and no menu or modal layer holding the page: a card
+that comes back takes focus): the welcome with the goals as picked, the tour at its
 step. A call, not any dialog, is said once a run ("The guide steps aside for
 the call and comes back when it ends."). A run asked for from the account
 menu during a call opens after it, but never in place of the first sign-in's
 run, which comes back by itself (its "Later" still recorded). The tip comes
 back without a word. The checklist, which covers nothing, stays. (A surface
 or dialog counts unless it is the guide's own, closed
-(`data-state="closed"`), inside `[hidden]` or `[inert]`, or not drawn; never
+(`data-state="closed"`, unless it still holds focus while it closes), inside
+`[hidden]` or `[inert]`, or not drawn; never
 by `aria-hidden`, which the welcome card, a modal, puts on the rest of the
 page, a ringing call included.)
 
@@ -153,7 +158,8 @@ retries included), and opens at most once per page: a read that fails, or a
 switch turned on later, leaves it to the next page load, never in the middle
 of work. A run still at its intro or welcome card ends when the tour is
 finished or skipped in another tab or device (the panel reads again on every
-focus until then). It never opens over the plan's "seat paused" notice (no
+focus until then, the window's included: another window beside the
+browser's). It never opens over the plan's "seat paused" notice (no
 role, below).
 
 A Super Admin signed in as the person (Super Admin → "Login as user": the
@@ -165,7 +171,8 @@ run to look at. The server reads the cookie by the rule of the session's own
 banner (`resolveImpersonator`): a live session of another person, a platform
 admin. A cookie left over from an impersonation that lapsed (the admin
 signed in as themselves since) is not one, so the admin's own guide saves as
-usual; a lookup that fails counts as one. (Default chosen with the guide,
+usual; a lookup that fails, a read error of the session or of the admin role
+included, counts as one. (Default chosen with the guide,
 2026-12-20; the owner may change it.)
 
 ## The switch
@@ -173,7 +180,8 @@ usual; a lookup that fails counts as one. (Default chosen with the guide,
 One per brand: the platform feature flag `onboarding_guide` (Super Admin →
 Feature flags), on when 309 adds it. Off: nothing opens, the account menu has
 no entry, the checklist and the tip are gone; the server reads nothing else.
-A missing flag reads as off.
+A missing flag reads as off; a read of the flag that fails is a 500, never
+"off" (the panel keeps what it showed).
 
 ## Server
 
@@ -223,9 +231,11 @@ A missing flag reads as off.
   one runs only when no visitor session answered; no index covers
   `visitor_session_id`, so in a workspace whose conversations all came from
   messengers it reads through all of them (only while the checklist shows).
-  A read that fails counts as not done. While the checklist is on screen the
-  panel reads again on focus (once the last read is 30 seconds old) and
-  every 5 minutes; never while it is not drawn (a conversation screen, a
+  A read that fails counts as not done (a failed read of the person's seat
+  is a 500, never "no seat"). While the checklist is on screen the panel
+  reads again on focus, the window's included (once the last read is 30
+  seconds old), at once when it appears again with an old read, and every 5
+  minutes; never while it is not drawn (a conversation screen, a
   run). After a read that failed it reads again on focus and every 5
   minutes until one works (the checklist and the menu's entry come back; a
   late answer starts no run).
@@ -293,7 +303,9 @@ in code is the merge's revert; the table can stay.
 
 - `shared/onboarding.ts`: the names both sides share.
 - `server/routes/onboarding.ts`: GET/PUT; tests
-  `src/test/onboarding/onboardingRoutes.test.ts`, on a real database (the
+  `src/test/onboarding/onboardingRoutes.test.ts` and, for the strict
+  session and admin lookups the "Login as user" check uses,
+  `src/test/onboarding/strictLookups.test.ts`; on a real database (the
   whole chain: the guard, saves from several tabs, the probes)
   `src/test/integration/onboardingGuide309.pg.test.ts`, migration
   `src/test/database/onboardingGuide309.test.ts`.

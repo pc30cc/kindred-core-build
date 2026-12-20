@@ -44,8 +44,10 @@ const state = vi.hoisted(() => ({
   sessions: new Map<string, string>(),
   /** Platform admins (has_role admin). */
   admins: new Set<string>(),
-  /** The session lookup throws. */
+  /** The sessions table cannot be read (the real lookup answers null, or throws when asked to). */
   sessionsDown: false,
+  /** The platform-admin lookup (has_role) fails. */
+  adminsDown: false,
 }));
 
 /** A timestamp as PostgreSQL returns one, to the microsecond. */
@@ -139,15 +141,22 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
 
 vi.mock('../../../server/services/auth/sessions.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/auth/sessions.js')>()),
-  validateSessionToken: async (_config: unknown, token: string) => {
-    if (state.sessionsDown) throw new Error('auth_sessions unavailable');
+  validateSessionToken: async (_config: unknown, token: string, opts: { throwOnReadError?: boolean } = {}) => {
+    if (state.sessionsDown) {
+      if (opts.throwOnReadError) throw new Error('auth_sessions read failed');
+      return null;
+    }
     const userId = state.sessions.get(token);
     return userId ? { userId, email: `${userId}@test.local` } : null;
   },
 }));
 vi.mock('../../../server/middleware/adminBypass.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/middleware/adminBypass.js')>()),
-  isGlobalAdmin: async (_config: unknown, userId: string) => state.admins.has(userId),
+  isGlobalAdmin: async (_config: unknown, userId: string) => !state.adminsDown && state.admins.has(userId),
+  isGlobalAdminOrThrow: async (_config: unknown, userId: string) => {
+    if (state.adminsDown) throw new Error('has_role failed');
+    return state.admins.has(userId);
+  },
 }));
 
 const { onboardingRouter } = await import('../../../server/routes/onboarding.js');
@@ -197,6 +206,7 @@ beforeEach(() => {
   state.sessions = new Map([['parked-admin-token', 'u-platform-admin'], ['own-token', 'u-owner']]);
   state.admins = new Set(['u-platform-admin']);
   state.sessionsDown = false;
+  state.adminsDown = false;
 });
 
 const get = (q = `?workspaceId=${WS}`) => request(app).get(`/api/onboarding${q}`);
@@ -383,6 +393,23 @@ describe('GET /api/onboarding', () => {
     // Without the cookie nothing is looked up.
     expect((await get()).body.impersonated).toBe(false);
   });
+
+  it("a platform-admin lookup that fails counts as an impersonation too, never as \"not an admin\"", async () => {
+    state.adminsDown = true;
+    expect((await get().set('Cookie', IMPERSONATING)).body.impersonated).toBe(true);
+    expect((await get()).body.impersonated).toBe(false);
+  });
+
+  it("a failed read of the brand's switch or of the person's seat is a 500, never \"off\" or \"no seat\"", async () => {
+    seed('u-owner', { tour_outcome: 'completed' });
+    state.failing.add('feature_flags');
+    expect((await get()).status).toBe(500);
+    state.failing.delete('feature_flags');
+    state.failing.add('workspace_members');
+    expect((await get()).status).toBe(500);
+    state.failing.delete('workspace_members');
+    expect((await get()).status).toBe(200);
+  });
 });
 
 describe('PUT /api/onboarding', () => {
@@ -501,8 +528,11 @@ describe('PUT /api/onboarding', () => {
     expect(state.tables.user_onboarding).toHaveLength(0);
     // Still only a workspace the person belongs to.
     expect((await put({ action: 'checklist', workspaceId: OTHER_WS, hidden: true }).set('Cookie', IMPERSONATING)).status).toBe(403);
-    // A lookup that fails saves nothing either.
+    // A lookup that fails saves nothing either: the session's, or the platform admin's.
     state.sessionsDown = true;
+    expect((await put({ action: 'goals', goals: ['ai'] }).set('Cookie', IMPERSONATING)).body.saved).toBe(false);
+    state.sessionsDown = false;
+    state.adminsDown = true;
     expect((await put({ action: 'goals', goals: ['ai'] }).set('Cookie', IMPERSONATING)).body.saved).toBe(false);
     expect(state.tables.user_onboarding).toHaveLength(0);
   });

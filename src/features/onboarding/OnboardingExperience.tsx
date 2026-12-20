@@ -13,9 +13,10 @@
  * on the server (PUT /api/onboarding), so a person sees the first-sign-in run
  * once, on whichever device: one finished or put off elsewhere ends a
  * first-sign-in run still at its intro or welcome here. A call comes first:
- * while one rings or is on (any surface marked `data-call-surface`, or any
- * other dialog of the panel), the guide steps aside and comes back where it
- * was once the page is at rest again.
+ * while one rings or is on (any surface marked `data-call-surface`, an
+ * operator's call by its own state, or any other dialog of the panel), the
+ * guide steps aside and comes back where it was once the page is at rest
+ * again.
  */
 import './onboarding.css';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ import { useTranslation } from '@/i18n';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { useProfile } from '@/hooks/useProfile';
 import { Button } from '@/components/ui/button';
+import { useOperatorCallOptional } from '@/features/calls/OperatorCallContext';
 import { commandPaletteShortcut } from '@/themes/art/shell/commandPalette';
 import type { OnboardingGoal, OnboardingTip, OnboardingView } from '../../../shared/onboarding';
 import { ONBOARDING_REFRESH_MS, onboardingQueryKey, quietly, useOnboardingSave } from './api';
@@ -72,7 +74,8 @@ function isolated(text: string): string {
 function upOnPage(selector: string): boolean {
   for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
     if (el.closest('[data-onboarding]')) continue;
-    if (el.getAttribute('data-state') === 'closed') continue;
+    // Closed, unless it still holds focus (a layer closing gives it back as it goes).
+    if (el.getAttribute('data-state') === 'closed' && !el.contains(document.activeElement)) continue;
     // A drawer kept in the page while closed (the Super Admin's menu on a phone).
     if (el.closest('[hidden], [inert]')) continue;
     // Not drawn at all (display: none), where the browser can tell.
@@ -97,14 +100,34 @@ function otherDialogUp(): boolean {
 }
 
 /**
- * Nobody is typing in a field and no other dialog is up: a tip may appear
+ * Nobody is typing in a field (one inside a frame included, such as the
+ * widget's live preview), no menu or other modal layer holds the page (its
+ * lock on the page's pointer), and no other dialog is up: a card may appear
  * without taking a keystroke or a click from them.
  */
 function pageAtRest(): boolean {
   const el = document.activeElement;
-  if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return false;
+  if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el.tagName))) return false;
   if (document.body.style.pointerEvents === 'none') return false;
   return !otherDialogUp();
+}
+
+/** An operator's call that rings (at the visitor's) or is on: true while it lasts, drawn or not. */
+function operatorCallOn(phase: string | undefined): boolean {
+  return phase === 'waiting' || phase === 'connecting' || phase === 'connected';
+}
+
+/**
+ * Tells the guide when an operator's call starts and ends, from the call
+ * itself: docked in the Inbox with no conversation open, or still ringing
+ * at the visitor's, it draws nothing the guide could see. Its own little
+ * component, so the call's frequent updates re-render nothing else; told
+ * before the guide's own first look (a child's layout effect runs first).
+ */
+function OperatorCallWatch({ onChange }: { onChange: (on: boolean) => void }) {
+  const on = operatorCallOn(useOperatorCallOptional()?.surface.phase);
+  useLayoutEffect(() => onChange(on), [on, onChange]);
+  return null;
 }
 
 /**
@@ -216,11 +239,23 @@ export default function OnboardingExperience({
   }, [onRunEnd]);
 
   // The tour was finished or put off elsewhere (another tab or device): a
-  // first-sign-in run still at its intro or welcome card ends here too.
+  // first-sign-in run still at its intro or welcome card ends here too. The
+  // query reads again when the tab comes back (visibility); a window that
+  // stayed visible (another window beside it, another device) gets focus
+  // instead, so that is read here.
+  const qc = useQueryClient();
   const outcome = view.tour.outcome;
   useEffect(() => {
     if (runKind === 'auto' && (phase === 'intro' || phase === 'welcome') && outcome !== null) endRun();
   }, [runKind, phase, outcome, endRun]);
+  const firstRunWaits = runKind === 'auto' && (phase === 'intro' || phase === 'welcome');
+  useEffect(() => {
+    if (!firstRunWaits) return;
+    const queryKey = onboardingQueryKey(workspaceId);
+    const onFocus = () => void qc.refetchQueries({ queryKey });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [firstRunWaits, qc, workspaceId]);
 
   const tipsFor = (): { tips?: OnboardingTip[] } => (aiSeen.current ? { tips: ['ai_unlocked'] } : {});
   const goalsFor = (picked: OnboardingGoal[]): { goals?: OnboardingGoal[] } => (facts.isAdmin ? { goals: picked } : {});
@@ -321,20 +356,24 @@ export default function OnboardingExperience({
   const checklistOn = idle && !onConversationScreen && showsChecklist(view, items, false);
 
   // While the checklist is drawn its ticks follow what happens elsewhere in
-  // the panel: read again on focus (once 30 s old) and every few minutes.
+  // the panel: read again as it appears, on focus (the tab's or the
+  // window's), each once the last read is 30 s old, and every few minutes.
   // Never while it is not drawn (a conversation screen, a run on screen).
-  const qc = useQueryClient();
   useEffect(() => {
     if (!checklistOn) return;
     const queryKey = onboardingQueryKey(workspaceId);
+    const readIfStale = () => void qc.refetchQueries({ queryKey, stale: true });
+    if (focusManager.isFocused()) readIfStale();
     const offFocus = focusManager.subscribe((focused) => {
-      if (focused) void qc.refetchQueries({ queryKey, stale: true });
+      if (focused) readIfStale();
     });
+    window.addEventListener('focus', readIfStale);
     const id = window.setInterval(() => {
       if (focusManager.isFocused()) void qc.refetchQueries({ queryKey });
     }, ONBOARDING_REFRESH_MS);
     return () => {
       offFocus();
+      window.removeEventListener('focus', readIfStale);
       window.clearInterval(id);
     };
   }, [checklistOn, qc, workspaceId]);
@@ -357,9 +396,15 @@ export default function OnboardingExperience({
     saveRef.current(quietly({ action: 'tip', tip: 'ai_unlocked' }));
   }, [tipDue, onAiPage, onTipSpent]);
   const tipWaits = idle && tipDue && !onAiPage && !onConversationScreen;
+  // An operator's call, known from the call itself (OperatorCallWatch).
+  const operatorCall = useRef(false);
+  const onOperatorCall = useCallback((on: boolean) => {
+    operatorCall.current = on;
+  }, []);
   // It appears when the page is at rest, then stays until answered.
   const [tipShown, setTipShown] = useState(false);
-  const atRest = useWatched(pageAtRest, tipWaits && !tipShown);
+  const restNow = useCallback(() => !operatorCall.current && pageAtRest(), []);
+  const atRest = useWatched(restNow, tipWaits && !tipShown);
   const tipOn = tipWaits && (tipShown || atRest);
   useEffect(() => {
     if (tipOn && !tipShown) setTipShown(true);
@@ -376,7 +421,7 @@ export default function OnboardingExperience({
   const watchAside = running || tipOn;
   const steppedAside = useRef(false);
   const lookAside = useCallback(() => {
-    if (otherDialogUp()) {
+    if (operatorCall.current || otherDialogUp()) {
       steppedAside.current = true;
       return true;
     }
@@ -391,7 +436,8 @@ export default function OnboardingExperience({
   useEffect(() => {
     if (aside && phase === 'intro') setPhase('welcome');
   }, [aside, phase]);
-  const onCall = useWatched(callUp, running && aside);
+  const callNow = useCallback(() => operatorCall.current || callUp(), []);
+  const onCall = useWatched(callNow, running && aside);
   const toldAside = useRef<number | null>(null);
   useEffect(() => {
     if (!onCall || runId === null || toldAside.current === runId) return;
@@ -415,6 +461,8 @@ export default function OnboardingExperience({
 
   return (
     <>
+      <OperatorCallWatch onChange={onOperatorCall} />
+
       {phase === 'intro' && (
         <BrandIntro onLeave={() => setIntroLeaving(true)} onDone={() => setPhase((p) => (p === 'intro' ? 'welcome' : p))} />
       )}

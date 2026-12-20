@@ -41,7 +41,7 @@ import { getServiceClient } from '../supabase.js';
 import { authorizeWorkspaceAccessFor, isSeatLocked, requireUser, serverConfigOf } from '../lib/workspaceAuth.js';
 import { isRelationMissing } from '../services/billing/entitlementParse.js';
 import { IMPERSONATOR_COOKIE_NAME, validateSessionToken } from '../services/auth/sessions.js';
-import { isGlobalAdmin } from '../middleware/adminBypass.js';
+import { isGlobalAdminOrThrow } from '../middleware/adminBypass.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
 import {
   ONBOARDING_FLAG_KEY,
@@ -87,16 +87,17 @@ function schemaMissing(error: unknown): boolean {
  * session's own banner (auth.ts, resolveImpersonator): a live session of
  * another person, a platform admin. A cookie left over from a lapsed
  * impersonation (the admin signed in as themselves since) is not one. Read
- * only when the cookie is there; a lookup that throws counts as one (nothing
+ * only when the cookie is there; a lookup that fails (a read error
+ * included: both lookups are asked to throw then) counts as one (nothing
  * saved, no run by itself).
  */
 export async function isImpersonated(req: Request, config: ServerConfig, userId: string): Promise<boolean> {
   const raw = (req as Request & { cookies?: Record<string, unknown> }).cookies?.[IMPERSONATOR_COOKIE_NAME];
   if (typeof raw !== 'string' || raw.length === 0) return false;
   try {
-    const parked = await validateSessionToken(config, raw);
+    const parked = await validateSessionToken(config, raw, { throwOnReadError: true });
     if (!parked || parked.userId === userId) return false;
-    return await isGlobalAdmin(config, parked.userId);
+    return await isGlobalAdminOrThrow(config, parked.userId);
   } catch {
     return true;
   }
@@ -116,7 +117,11 @@ export async function readOnboardingRow(config: ServerConfig, userId: string): P
   return { status: 'ok', row: (data as StoredRow | null) ?? null };
 }
 
-/** The brand's switch: the platform flag, off when missing or unreadable. */
+/**
+ * The brand's switch: the platform flag, off when missing. A read that fails
+ * throws (the GET answers 500 and the panel keeps what it has, reading
+ * again), never "off", which would take the guide away until a reload.
+ */
 export async function onboardingEnabled(config: ServerConfig): Promise<boolean> {
   const { data, error } = await getServiceClient(config)
     .from('feature_flags')
@@ -124,7 +129,8 @@ export async function onboardingEnabled(config: ServerConfig): Promise<boolean> 
     .is('workspace_id', null)
     .eq('key', ONBOARDING_FLAG_KEY)
     .limit(1);
-  if (error || !Array.isArray(data) || data.length === 0) return false;
+  if (error) throw new Error(`feature_flags read failed: ${error.message}`);
+  if (!Array.isArray(data) || data.length === 0) return false;
   return (data[0] as { enabled?: boolean | null }).enabled === true;
 }
 
@@ -132,7 +138,8 @@ export async function onboardingEnabled(config: ServerConfig): Promise<boolean> 
  * The person's role in a workspace from their own membership row (a platform
  * admin is not a member by being one). A suspended member, or one whose seat
  * the plan has paused (the panel shows them its "seat paused" notice), has
- * none here: no run opens over that notice and no checklist shows.
+ * none here: no run opens over that notice and no checklist shows. A read
+ * that fails throws (500), never "no member".
  */
 async function memberRole(config: ServerConfig, workspaceId: string, userId: string): Promise<string | null> {
   const { data, error } = await getServiceClient(config)
@@ -141,7 +148,8 @@ async function memberRole(config: ServerConfig, workspaceId: string, userId: str
     .eq('workspace_id', workspaceId)
     .eq('user_id', userId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) throw new Error(`workspace_members read failed: ${error.message}`);
+  if (!data) return null;
   const row = data as { role?: string | null; suspended_at?: string | null };
   if (row.suspended_at) return null;
   if (typeof row.role !== 'string') return null;

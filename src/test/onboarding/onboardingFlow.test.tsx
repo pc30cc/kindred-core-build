@@ -21,20 +21,24 @@
  *    panel's shortcuts and the browser's Ctrl K wait through the whole run;
  *    the card takes focus only once it shows, and a step never keeps the
  *    light of the one before;
- *  - a call (any `data-call-surface`, dialog or not) comes first, and so does
- *    any other dialog: the intro ends, the welcome, the tour, its closing
- *    card and the tip step aside, and come back where they were when it is
- *    over and nobody types (a call, not any dialog, is said once a run); the
- *    menu's request never replaces the first sign-in's run;
+ *  - a call (any `data-call-surface`, dialog or not, and an operator's call
+ *    by its own state, drawn or not) comes first, and so does any other
+ *    dialog or a layer holding the page: the intro ends, the welcome, the
+ *    tour, its closing card and the tip step aside, and come back where they
+ *    were when it is over and nobody types (in a frame included; a call, not
+ *    any dialog, is said once a run); the menu's request never replaces the
+ *    first sign-in's run;
  *  - reads: a workspace where the person has no seat starts nothing, the next
  *    one does; a failed first read is read again when the window comes back;
- *    an open first run on every focus; the checklist only while it is drawn;
+ *    an open first run on every focus, the window's included; the checklist
+ *    only while it is drawn, at once when it reappears; a read on its way is
+ *    dropped before a save;
  *  - a replay skipped after the AI counts the AI as seen.
  */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AppSection } from '@/lib/planAccess';
 import type { OnboardingUpdate, OnboardingView } from '../../../shared/onboarding';
@@ -61,6 +65,11 @@ const state = vi.hoisted(() => ({
   failPuts: 0,
   /** While set, PUTs wait for it (a save still on its way). */
   hold: null as null | Promise<void>,
+  /** While set, GETs wait for it, their answer taken when asked (a read still on its way). */
+  getHold: null as null | Promise<void>,
+  /** The operator's call, as OperatorCallContext would tell it. */
+  operatorPhase: 'idle' as string,
+  operatorListeners: new Set<() => void>(),
   /** Workspaces where the person has no seat (read as the server answers them: no role, no checklist). */
   seatless: [] as string[],
 }));
@@ -95,7 +104,9 @@ vi.mock('@/lib/authFetch', () => ({
     const v = state.view;
     const readable = !!v.checklist && !v.checklist.hidden && (v.tour.outcome === 'completed' || v.tour.outcome === 'skipped');
     const body = v.checklist ? { ...v, checklist: { ...v.checklist, steps: readable ? v.checklist.steps : null } } : v;
-    return new Response(JSON.stringify(body), { status: 200 });
+    const answer = JSON.stringify(body);
+    if (state.getHold) await state.getHold;
+    return new Response(answer, { status: 200 });
   },
 }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
@@ -142,6 +153,19 @@ vi.mock('@/components/brand/BrandLogo', () => ({
   BrandLogo: ({ alt }: { alt?: string }) => <span data-brand-logo>{alt}</span>,
   BrandImage: ({ alt }: { alt?: string }) => <span data-brand-image>{alt}</span>,
 }));
+vi.mock('@/features/calls/OperatorCallContext', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (listener: () => void) => {
+    state.operatorListeners.add(listener);
+    return () => state.operatorListeners.delete(listener);
+  };
+  return {
+    useOperatorCallOptional: () => {
+      const phase = useSyncExternalStore(subscribe, () => state.operatorPhase);
+      return { surface: { phase } };
+    },
+  };
+});
 vi.mock('sonner', () => ({
   toast: Object.assign((message: string) => { state.toasts.push(message); }, {
     error: (message: string) => { state.toasts.push(`error: ${message}`); },
@@ -182,6 +206,24 @@ function freshView(over: Partial<OnboardingView> = {}): OnboardingView {
 function Where() {
   const { pathname } = useLocation();
   return <output data-testid="where">{pathname}</output>;
+}
+
+/** A link on the page: the person moves elsewhere in the panel. */
+function GoTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      Go to {to}
+    </button>
+  );
+}
+
+/** The operator's call moves on (OperatorCallContext's surface phase). */
+function operatorCall(phase: string) {
+  act(() => {
+    state.operatorPhase = phase;
+    for (const listener of state.operatorListeners) listener();
+  });
 }
 
 function mount(path = '/acme', page?: ReactNode, workspaceId = 'ws1') {
@@ -270,12 +312,15 @@ beforeEach(() => {
   state.failGets = 0;
   state.failPuts = 0;
   state.hold = null;
+  state.getHold = null;
+  state.operatorPhase = 'idle';
   state.seatless = [];
   window.localStorage.clear();
 });
 afterEach(() => {
   cleanup();
   for (const el of pageNodes.splice(0)) el.remove();
+  document.body.style.pointerEvents = '';
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -686,6 +731,111 @@ describe('the first sign-in', () => {
     }
   });
 
+  it("an operator's call docked in the Inbox (nothing drawn) or still ringing at the visitor's puts the guide aside too", async () => {
+    state.view = freshView({ tour: { outcome: 'preexisting', version: 1, finishedAt: null } });
+    operatorCall('connected');
+    mount();
+    await waitFor(() => expect(state.gets).toBeGreaterThan(0));
+    await pause(50);
+    act(() => requestOnboardingGuide());
+    await waitFor(() => expect(state.toasts).toEqual(['The guide steps aside for the call and comes back when it ends.']));
+    await pause(600);
+    expect(screen.queryByText(/Welcome to .*Sam$/)).toBeNull();
+    operatorCall('idle');
+    expect(await screen.findByText(/Welcome to .*Sam$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Start the tour/ }));
+    await onStep(1, 7);
+    // An invitation ringing at the visitor's: the tour steps aside too.
+    operatorCall('waiting');
+    await waitFor(() => expect(document.querySelector('[data-onboarding="spotlight"]')).toBeNull());
+    operatorCall('terminal');
+    await onStep(1, 7);
+    expect(state.toasts).toHaveLength(1);
+  });
+
+  it('after a call the welcome waits while the person types inside a frame (the widget preview)', async () => {
+    mount('/acme/widget', <iframe title="Widget preview" />);
+    await passIntro();
+    await screen.findByText(/Welcome to .*Sam$/);
+    const call = pageNode('div', { role: 'dialog', 'aria-modal': 'false', 'data-call-surface': '' });
+    await waitFor(() => expect(screen.queryByText(/Welcome to .*Sam$/)).toBeNull());
+    const frame = screen.getByTitle('Widget preview');
+    frame.focus();
+    expect(document.activeElement).toBe(frame);
+    call.remove();
+    await pause(700);
+    expect(screen.queryByText(/Welcome to .*Sam$/)).toBeNull();
+    frame.blur();
+    expect(await screen.findByText(/Welcome to .*Sam$/, undefined, { timeout: 2000 })).toBeInTheDocument();
+  });
+
+  it('a layer still closing with focus inside keeps the tour aside until it is gone', async () => {
+    mount();
+    await passIntro();
+    fireEvent.click(await screen.findByRole('button', { name: /Start the tour/ }));
+    await onStep(1, 7);
+    const picker = pageNode('div', { role: 'dialog', 'data-state': 'open' });
+    const pick = picker.appendChild(document.createElement('button'));
+    await waitFor(() => expect(document.querySelector('[data-onboarding="spotlight"]')).toBeNull());
+    pick.focus();
+    // Closing: its exit runs while it still holds focus.
+    picker.setAttribute('data-state', 'closed');
+    await pause(700);
+    expect(document.querySelector('[data-onboarding="spotlight"]')).toBeNull();
+    picker.remove();
+    await onStep(1, 7);
+  });
+
+  it('a first run waiting at its welcome reads again when the window gets focus (another window beside it)', async () => {
+    mount();
+    await passIntro();
+    await screen.findByText(/Welcome to .*Sam$/);
+    const before = state.gets;
+    state.view = { ...state.view, tour: { outcome: 'completed', version: 1, finishedAt: 'x' }, tipsSeen: ['ai_unlocked'] };
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(screen.queryByText(/Welcome to .*Sam$/)).toBeNull());
+    expect(state.gets).toBe(before + 1);
+    expect(puts()).toEqual([]);
+  });
+
+  it('a key held down decides nothing on the closing cards either', async () => {
+    mount();
+    await passIntro();
+    fireEvent.click(await screen.findByRole('button', { name: /Start the tour/ }));
+    await walkTour(7);
+    const cta = await screen.findByRole('button', { name: 'Show the checklist' });
+    await waitFor(() => expect(document.activeElement).toBe(cta));
+    expect(fireEvent.keyDown(cta, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(cta, { key: ' ', repeat: true })).toBe(false);
+    fireEvent.keyDown(cta, { key: 'Escape', repeat: true });
+    await pause(50);
+    expect(screen.getByText('You’ve seen it all')).toBeInTheDocument();
+  });
+
+  it('a key held down decides nothing on the AI card (plan without AI)', async () => {
+    state.planHasAi = false;
+    state.sections = ['inbox', 'widget', 'plugins', 'billing'];
+    mount();
+    await passIntro();
+    fireEvent.click(await screen.findByRole('button', { name: /Start the tour/ }));
+    await walkTour(6);
+    expect(await screen.findByText('On higher plans')).toBeInTheDocument();
+    const focused = await waitFor(() => {
+      const el = document.activeElement as HTMLElement | null;
+      expect(el?.closest('[role="dialog"]')).not.toBeNull();
+      return el as HTMLElement;
+    });
+    expect(fireEvent.keyDown(focused, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(focused, { key: ' ', repeat: true })).toBe(false);
+    fireEvent.keyDown(focused, { key: 'Escape', repeat: true });
+    await pause(50);
+    expect(screen.getByText('On higher plans')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/acme');
+    expect(screen.getByTestId('where')).not.toHaveTextContent('/acme/billing');
+  });
+
   it('a first run still open reads again on every focus: one finished in another tab ends it at once', async () => {
     mount();
     await passIntro();
@@ -998,6 +1148,67 @@ describe('afterwards', () => {
     });
     expect(await screen.findByText('1 of 5 done')).toBeInTheDocument();
     expect(state.gets).toBe(3);
+  });
+
+  it('the AI tip waits while a menu or another modal layer holds the page', async () => {
+    state.view = freshView({
+      tour: { outcome: 'completed', version: 1, finishedAt: '2026-12-01T00:00:00Z' },
+      checklist: { hidden: true, steps: { widget: true, channel: false, kb: false, ai: false, team: false } },
+    });
+    // A menu open in modal mode: no dialog role, but the page is held.
+    const menu = pageNode('div', { role: 'menu', 'data-state': 'open' });
+    document.body.style.pointerEvents = 'none';
+    mount();
+    await waitFor(() => expect(state.gets).toBeGreaterThan(0));
+    await pause(1200);
+    expect(screen.queryByText('The AI Agent is ready')).toBeNull();
+    menu.remove();
+    document.body.style.pointerEvents = '';
+    expect(await screen.findByText('The AI Agent is ready', undefined, { timeout: 2000 })).toBeInTheDocument();
+  });
+
+  it('the checklist reads at once when it comes back after a while away (a conversation screen)', async () => {
+    state.view = freshView({ tour: { outcome: 'completed', version: 1, finishedAt: 'x' }, tipsSeen: ['ai_unlocked'] });
+    const { qc } = mount('/acme/inbox', <GoTo to="/acme" />);
+    await waitFor(() => expect(state.gets).toBe(1));
+    await pause(50);
+    // The widget goes live meanwhile, and the last read grows old.
+    state.view = { ...state.view, checklist: { hidden: false, steps: { widget: true, channel: false, kb: false, ai: false, team: false } } };
+    await act(() => qc.invalidateQueries({ queryKey: onboardingQueryKey('ws1'), refetchType: 'none' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Go to /acme' }));
+    expect(await screen.findByText('1 of 5 done')).toBeInTheDocument();
+    expect(state.gets).toBe(2);
+    // A window's focus reads again too, once the last read is old.
+    state.view = { ...state.view, checklist: { hidden: false, steps: { widget: true, channel: false, kb: true, ai: false, team: false } } };
+    await act(() => qc.invalidateQueries({ queryKey: onboardingQueryKey('ws1'), refetchType: 'none' }));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(await screen.findByText('2 of 5 done')).toBeInTheDocument();
+    expect(state.gets).toBe(3);
+  });
+
+  it('a read on its way when the checklist is closed never brings it back', async () => {
+    state.view = freshView({ tour: { outcome: 'completed', version: 1, finishedAt: 'x' }, tipsSeen: ['ai_unlocked'] });
+    const { qc } = mount();
+    expect(await screen.findByText('0 of 5 done')).toBeInTheDocument();
+    let releaseGet = () => {};
+    state.getHold = new Promise<void>((resolve) => { releaseGet = resolve; });
+    let releasePut = () => {};
+    state.hold = new Promise<void>((resolve) => { releasePut = resolve; });
+    // A read is on its way (its answer, the checklist open, already taken)...
+    void qc.refetchQueries({ queryKey: onboardingQueryKey('ws1') });
+    await waitFor(() => expect(state.gets).toBe(2));
+    // ...when the person closes the checklist.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the checklist' }));
+    await waitFor(() => expect(puts()).toEqual([{ action: 'checklist', workspaceId: 'ws1', hidden: true }]));
+    state.getHold = null;
+    releaseGet();
+    await pause(100);
+    expect(screen.queryByText('Set up your workspace')).toBeNull();
+    releasePut();
+    await pause(50);
+    expect(screen.queryByText('Set up your workspace')).toBeNull();
   });
 
   it('a tip whose save fails says so and does not come back on this page', async () => {

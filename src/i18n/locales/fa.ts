@@ -2,11 +2,13 @@ import type { TranslationKeys } from './en';
 import { widgetBridgeFa } from '../widgetBridge';
 import { widgetCatalogFa } from '../widgetCatalog';
 import { adminAiModelsFa } from '../adminAiModels';
+import { onboardingFa } from '../onboarding';
 
 const fa: TranslationKeys = {
   widgetBridge: widgetBridgeFa,
   widgetCatalog: widgetCatalogFa,
   adminAiModels: adminAiModelsFa,
+  onboarding: onboardingFa,
     billing: {
     locks: {
       report: {

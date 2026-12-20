@@ -281,12 +281,14 @@ export default function VisitorsPage() {
           className="relative flex flex-col border-e border-border min-h-0 max-h-[60vh] lg:max-h-none w-full lg:w-auto shrink-0"
           style={isDesktop ? { width: listWidth } : undefined}
         >
-          {/* Resize handle (desktop) */}
+          {/* Resize handle (desktop). Above the map, which is its own layer
+              (isolate z-0), and below the panel's overlays (the
+              getting-started guide's tour at z-90 and up). */}
           <div
             onMouseDown={() => setIsResizing(true)}
             onDoubleClick={() => setListWidth(380)}
             className={cn(
-              'hidden lg:block absolute inset-y-0 w-1.5 cursor-col-resize z-[500] hover:bg-primary/30 transition-colors',
+              'hidden lg:block absolute inset-y-0 w-1.5 cursor-col-resize z-30 hover:bg-primary/30 transition-colors',
               isResizing && 'bg-primary/40'
             )}
             style={{ insetInlineEnd: -3 }}

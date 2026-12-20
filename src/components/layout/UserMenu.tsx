@@ -3,7 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Bell, Check, Clock, UserCog, Building2,
-  UserPlus, HelpCircle, Sparkles, LogOut, ChevronDown, ShieldCheck,
+  UserPlus, HelpCircle, Sparkles, LogOut, ChevronDown, ShieldCheck, Compass,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -22,6 +22,10 @@ import {
 } from '@/lib/myOperatorStatus';
 import { isRoutableChatRole } from '../../../shared/chatRoles';
 import { toast } from '@/hooks/use-toast';
+import { isNativePlatform } from '@/lib/native';
+import { useOnboardingState } from '@/features/onboarding/api';
+import { requestOnboardingGuide } from '@/features/onboarding/bus';
+import { canReplay } from '@/features/onboarding/steps';
 
 /** A translation, or '' when the key is missing (the translator answers with the key). */
 function word(t: (key: string) => string, key: string): string {
@@ -42,6 +46,10 @@ export function UserMenu() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // "Getting started guide": opens the guide again (OnboardingHost listens).
+  const native = isNativePlatform();
+  const { data: onboarding } = useOnboardingState(currentWorkspace?.id, !native);
+  const guideOffered = canReplay(onboarding, native);
 
   const { data: availability } = useQuery({
     queryKey: ['availability', 'me'],
@@ -103,6 +111,7 @@ export function UserMenu() {
     <div className="relative" ref={ref}>
       <button
         onClick={() => setOpen(!open)}
+        data-tour="account"
         className="flex items-center gap-2.5 rounded-2xl px-1 py-1 transition-colors"
       >
         <div className="relative">
@@ -213,6 +222,17 @@ export function UserMenu() {
             <HelpCircle className="h-5 w-5 text-primary" />
             <span className="font-medium text-primary">{t('nav.getHelp') || `Get help using ${platformName}`}</span>
           </RouterLink>
+          {guideOffered && (
+            <button
+              type="button"
+              data-onboarding-replay
+              onClick={() => { setOpen(false); requestOnboardingGuide(); }}
+              className={itemCls}
+            >
+              <Compass className="h-5 w-5 text-muted-foreground" />
+              <span>{t('onboarding.menu')}</span>
+            </button>
+          )}
           <button className={itemCls}>
             <Sparkles className="h-5 w-5 text-muted-foreground" />
             <span>{t('nav.whatsNew') || "What's new?"}</span>

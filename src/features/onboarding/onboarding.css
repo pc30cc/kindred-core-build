@@ -1,0 +1,311 @@
+/*
+ * The getting-started guide (src/features/onboarding): the brand intro, the
+ * spotlight and the cards. Loaded with the guide's own lazy chunk, so a
+ * person who never sees the guide never downloads it. Every motion stops
+ * under prefers-reduced-motion.
+ */
+
+/* ── Intro: the brand kit's logo build (the stories' animation) ───────── */
+.ob-intro {
+  --ob-ink: #12141f;
+  --ob-tagline: #2a3140;
+  --ob-accent: #0b8a78;
+  background:
+    radial-gradient(700px 520px at 88% 6%, rgba(45, 222, 191, 0.2), transparent 62%),
+    radial-gradient(640px 640px at 8% 94%, rgba(11, 138, 120, 0.12), transparent 62%),
+    linear-gradient(180deg, #ffffff 0%, #f6fbfa 55%, #eef8f5 100%);
+}
+.dark .ob-intro {
+  --ob-ink: #f2f6f7;
+  --ob-tagline: #d5dde3;
+  --ob-accent: #2ddebf;
+  background:
+    radial-gradient(700px 520px at 88% 6%, rgba(45, 222, 191, 0.16), transparent 62%),
+    radial-gradient(640px 640px at 8% 94%, rgba(11, 138, 120, 0.2), transparent 62%),
+    linear-gradient(180deg, #0e1419 0%, #0b1115 100%);
+}
+.ob-intro[data-leaving] {
+  /* The welcome card is already under it: clicks go nowhere until it is gone. */
+  pointer-events: none;
+  animation: ob-intro-out 0.45s ease-in forwards;
+}
+@keyframes ob-intro-out {
+  to {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+.ob-intro-in {
+  animation: ob-fade-in 0.35s ease-out both;
+}
+@keyframes ob-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+:where(.ob-logo svg *) {
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+.ob-halo {
+  position: absolute;
+  left: -45%;
+  width: 190%;
+  aspect-ratio: 1;
+  top: 50%;
+  margin-top: -95%;
+  border-radius: 50%;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(closest-side, rgba(45, 222, 191, 0.26), rgba(22, 199, 168, 0.1) 45%, rgba(11, 125, 108, 0.03) 70%, transparent);
+  animation: ob-halo-in 1.3s cubic-bezier(0.16, 1, 0.3, 1) 0.05s both;
+}
+@keyframes ob-halo-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+.ob-logo .mk {
+  animation: ob-mk-move 0.8s cubic-bezier(0.16, 1, 0.3, 1) 1s both;
+}
+@keyframes ob-mk-move {
+  from {
+    transform: translate(-589.87px, 6.37px) scale(1.9);
+  }
+}
+.ob-logo .mk-line {
+  fill: none;
+  stroke: #16c7a8;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 0;
+  opacity: 0;
+  animation:
+    ob-draw-mk 0.75s cubic-bezier(0.5, 0, 0.2, 1) 0.1s both,
+    ob-line-out 0.4s ease 0.7s both;
+}
+@keyframes ob-draw-mk {
+  0% {
+    stroke-dashoffset: 1.02;
+    stroke-opacity: 0;
+    opacity: 1;
+  }
+  4% {
+    stroke-opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+@keyframes ob-line-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.ob-logo .mk-fill {
+  animation: ob-flood 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.5s both;
+}
+@keyframes ob-flood {
+  from {
+    opacity: 0;
+  }
+}
+.ob-logo .hole {
+  transform-box: fill-box !important;
+  transform-origin: 50% 50% !important;
+  animation: ob-punch 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.ob-logo .hole.h1 {
+  animation-delay: 0.72s;
+}
+.ob-logo .hole.h2 {
+  animation-delay: 0.82s;
+}
+.ob-logo .hole.h3 {
+  animation-delay: 0.92s;
+}
+@keyframes ob-punch {
+  from {
+    transform: scale(0);
+  }
+}
+.ob-logo .mk-ring {
+  fill: none;
+  stroke: #2ddebf;
+  stroke-width: 2;
+  opacity: 0;
+  transform-box: fill-box !important;
+  transform-origin: 50% 50% !important;
+  animation: ob-ring-once 1.2s cubic-bezier(0.16, 1, 0.3, 1) 0.82s both;
+}
+@keyframes ob-ring-once {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  15% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.3);
+  }
+}
+.ob-logo .mk-sweep {
+  transform: translateX(-180px) skewX(-18deg);
+  animation: ob-shine 0.75s cubic-bezier(0.45, 0, 0.25, 1) 0.88s both;
+}
+@keyframes ob-shine {
+  from {
+    transform: translateX(0) skewX(-18deg);
+  }
+}
+.ob-logo .gl {
+  fill: var(--ob-ink);
+  animation: ob-word-out 1s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ob-logo .gl.g-r {
+  animation-delay: 1.3s;
+}
+.ob-logo .gl.g-ya {
+  animation-delay: 1.325s;
+}
+.ob-logo .gl.g-b {
+  animation-delay: 1.35s;
+}
+@keyframes ob-word-out {
+  from {
+    transform: translateX(395px);
+    opacity: 0.4;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+.ob-logo .wd-dot {
+  fill: var(--ob-ink);
+  transform-box: fill-box !important;
+  transform-origin: 50% 50% !important;
+  animation: ob-dot-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.ob-logo .wd-dot.d3 {
+  animation-delay: 1.82s;
+}
+.ob-logo .wd-dot.d2 {
+  animation-delay: 1.9s;
+}
+.ob-logo .wd-dot.d1 {
+  animation-delay: 1.98s;
+}
+@keyframes ob-dot-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.2);
+  }
+}
+.ob-tagline {
+  color: var(--ob-tagline);
+  animation: ob-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 1.95s both;
+}
+.ob-tagline b {
+  color: var(--ob-accent);
+}
+@keyframes ob-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+/* ── Intro: any other brand (its logo, then the tagline) ──────────────── */
+.ob-brand-in {
+  animation: ob-brand-in 1s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
+}
+@keyframes ob-brand-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+    filter: blur(4px);
+  }
+}
+.ob-brand-tagline {
+  animation: ob-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.9s both;
+}
+/* A brand without the kit (RESPOK, or an uploaded logo): its own colours, dark mode included. */
+.ob-intro.ob-intro-generic,
+.dark .ob-intro.ob-intro-generic {
+  background:
+    radial-gradient(680px 520px at 85% 8%, hsl(var(--primary) / 0.14), transparent 62%),
+    radial-gradient(620px 620px at 10% 92%, hsl(var(--primary) / 0.08), transparent 62%),
+    hsl(var(--background));
+}
+
+/* ── Spotlight and cards ──────────────────────────────────────────────── */
+.ob-hole {
+  transition:
+    top 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ob-ring {
+  animation: ob-pulse 1.8s ease-out infinite;
+}
+@keyframes ob-pulse {
+  0% {
+    box-shadow: 0 0 0 0 hsl(var(--primary) / 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 12px hsl(var(--primary) / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 hsl(var(--primary) / 0);
+  }
+}
+/* The card glides between steps, never into its first place (TourOverlay sets data-glides once it stands there). */
+.ob-card[data-glides] {
+  transition:
+    top 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ob-pop {
+  animation: ob-pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes ob-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+.ob-check-in {
+  animation: ob-check-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@keyframes ob-check-in {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-intro,
+  .ob-intro *,
+  .ob-intro-in,
+  .ob-brand-in,
+  .ob-brand-tagline,
+  .ob-hole,
+  .ob-ring,
+  .ob-card,
+  .ob-pop,
+  .ob-check-in {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,10 +1,12 @@
 import { widgetBridgeEn } from '../widgetBridge';
 import { widgetCatalogEn } from '../widgetCatalog';
 import { adminAiModelsEn } from '../adminAiModels';
+import { onboardingEn } from '../onboarding';
 const en = {
   widgetBridge: widgetBridgeEn,
   widgetCatalog: widgetCatalogEn,
   adminAiModels: adminAiModelsEn,
+  onboarding: onboardingEn,
     billing: {
     locks: {
       report: {

@@ -77,6 +77,7 @@ export function AppTopBar() {
         <button
           type="button"
           data-shell="search"
+          data-tour="search"
           onClick={() =>
             document.dispatchEvent(
               new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }),

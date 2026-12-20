@@ -319,14 +319,21 @@ export interface ValidatedSession {
 /**
  * Pure read: looks up the session by token hash, returns null for
  * anything other than "exists, not revoked, not expired". Never throws for
- * a missing/invalid token — callers treat null as "not authenticated".
+ * a missing/invalid token — callers treat null as "not authenticated". A
+ * read that fails is null too, unless `throwOnReadError` asks for an error
+ * (a caller that must fail closed, e.g. the onboarding route's check for a
+ * Super Admin signed in as someone).
  *
  * Mobile sessions are additionally bounded by `absolute_expires_at`: even
  * a session whose sliding idle window is still open dies at its absolute
  * cap. Renewal of the sliding window is deliberately NOT done here (this
  * stays side-effect free); see `renewMobileSessionIfDue`.
  */
-export async function validateSessionToken(config: ServerConfig, token: string | null | undefined): Promise<ValidatedSession | null> {
+export async function validateSessionToken(
+  config: ServerConfig,
+  token: string | null | undefined,
+  opts: { throwOnReadError?: boolean } = {},
+): Promise<ValidatedSession | null> {
   if (!token || typeof token !== 'string') return null;
   const sb = getServiceClient(config);
   const tokenHash = hashToken(token);
@@ -354,6 +361,9 @@ export async function validateSessionToken(config: ServerConfig, token: string |
     res = await read(BASE);
   }
 
+  if (res.error && opts.throwOnReadError) {
+    throw new Error(`auth_sessions read failed: ${(res.error as { message?: string }).message ?? 'unknown error'}`);
+  }
   const data = res.data as unknown as Record<string, unknown> | null;
   if (res.error || !data) return null;
 

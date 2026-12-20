@@ -306,6 +306,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
           className={cn('border-border/70 shadow-sm overflow-hidden ring-1 ring-inset', accentRing)}
           role="region"
           aria-label={surfaceTitle}
+          data-call-surface=""
         >
           <CardHeader className={cn('pb-2 border-b border-border', accentBg)}>
             <div className="flex items-center justify-between gap-2">
@@ -462,7 +463,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   //    out — show a "return" button so the inbox slot is not empty.
   if (surfaceMatches && floatingMode !== 'docked') {
     return (
-      <Card className="border-border/70 shadow-sm">
+      <Card className="border-border/70 shadow-sm" data-call-surface="">
         <CardContent className="p-3 flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
           <span className="text-[11px] font-medium text-foreground flex-1 truncate">
@@ -493,7 +494,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   // ── Active call is for ANOTHER conversation ────────────────────────
   if (otherActive) {
     return (
-      <Card className="border-border/70 shadow-sm">
+      <Card className="border-border/70 shadow-sm" data-call-surface="">
         <CardContent className="p-3 flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-warning animate-pulse" aria-hidden="true" />
           <div className="flex-1 min-w-0">

@@ -79,7 +79,7 @@ export default async function globalSetup() {
   // 2. Full self-host migration chain (000..100) + minimal auth-schema stub
   //    (ensureAuthChainInstalled also stubs `public.call_center_settings`,
   //    a genuine self-host/hosted parity gap — see authStubSchema.ts).
-  await ensureAuthChainInstalled(db as any);
+  await ensureAuthChainInstalled(db);
 
   // 2b. `public.is_ip_blocked(_ip)` — server/middleware/security.ts's
   // ipBlockMiddleware (mounted on every /api/* route) fails CLOSED (503)
@@ -163,6 +163,16 @@ export default async function globalSetup() {
   await db.query(
     `INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`,
     [WORKSPACE_ID, WORKSPACE_ADMIN_ID],
+  );
+  // Neither is a first sign-in: without a row, the getting-started guide
+  // (migration 309, docs/operations/ONBOARDING_GUIDE.md) opens over the
+  // panel on the specs' first page and catches their clicks. 'preexisting'
+  // is what 309 gives every account older than the guide: it never opens by
+  // itself, and no checklist or tip shows.
+  await db.query(
+    `INSERT INTO public.user_onboarding (user_id, tour_outcome) VALUES ($1, 'preexisting'), ($2, 'preexisting')
+     ON CONFLICT (user_id) DO NOTHING`,
+    [SUPER_ADMIN_ID, WORKSPACE_ADMIN_ID],
   );
 
   // 4. Real opaque session tokens, hashed exactly like server/services/auth/sessions.ts.
@@ -308,6 +318,5 @@ export default async function globalSetup() {
     ),
   );
 
-  // eslint-disable-next-line no-console
   console.log(`[e2e-harness] ready: proxy=:${PROXY_PORT} express=:${EXPRESS_PORT} postgrest=:${POSTGREST_PORT}`);
 }

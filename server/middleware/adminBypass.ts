@@ -22,25 +22,37 @@ export async function isGlobalAdmin(
   config: ServerConfig,
   userId: string,
 ): Promise<boolean> {
-  if (!userId) return false;
-  // Only "not an admin" is remembered, briefly (lib/globalAdminCache).
-  if (isKnownNotGlobalAdmin(userId)) return false;
   try {
-    const sb = getServiceClient(config);
-    // Concurrent requests from the same user share one lookup (lib/inflight).
-    const { data, error } = await coalesce(`global_admin:${userId}`, () =>
-      sb.rpc('has_role', {
-        _user_id: userId,
-        _role: 'admin',
-      }),
-    );
-    if (error) return false;
-    if (data) return true;
-    rememberNotGlobalAdmin(userId);
-    return false;
+    return await isGlobalAdminOrThrow(config, userId);
   } catch {
     return false;
   }
+}
+
+/**
+ * The same lookup, but one that fails (the `has_role` call answering an
+ * error, or throwing) throws instead of answering "not an admin": for a
+ * caller that must fail closed.
+ */
+export async function isGlobalAdminOrThrow(
+  config: ServerConfig,
+  userId: string,
+): Promise<boolean> {
+  if (!userId) return false;
+  // Only "not an admin" is remembered, briefly (lib/globalAdminCache).
+  if (isKnownNotGlobalAdmin(userId)) return false;
+  const sb = getServiceClient(config);
+  // Concurrent requests from the same user share one lookup (lib/inflight).
+  const { data, error } = await coalesce(`global_admin:${userId}`, () =>
+    sb.rpc('has_role', {
+      _user_id: userId,
+      _role: 'admin',
+    }),
+  );
+  if (error) throw new Error(`has_role failed: ${(error as { message?: string }).message ?? 'unknown error'}`);
+  if (data) return true;
+  rememberNotGlobalAdmin(userId);
+  return false;
 }
 
 export async function logGateBypass(

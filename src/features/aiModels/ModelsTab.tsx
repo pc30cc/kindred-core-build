@@ -221,7 +221,7 @@ function ModelRow({ row, overview, onEditPrice }: { row: AiModelRow; overview: A
     <tr className="border-t border-border/50 align-top max-md:first:border-t-0" data-model={`${row.provider}/${row.model}`}>
       <td className="p-2" data-primary="">
         <div className="min-w-0">
-          <div className="text-sm text-foreground [overflow-wrap:anywhere]"><Latin>{row.model}</Latin></div>
+          <div className="text-sm text-foreground max-md:[overflow-wrap:anywhere]"><Latin>{row.model}</Latin></div>
           <div className="text-[11px] text-muted-foreground"><Latin className="font-sans">{providerLabel}</Latin>{row.displayName ? <> · <Latin className="font-sans">{row.displayName}</Latin></> : null}</div>
         </div>
       </td>

@@ -96,7 +96,7 @@ function KpiRow({ title, sums, currency }: { title: string; sums: RevenueSums | 
   return (
     <div className="space-y-2.5">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi icon={Banknote} tone="info" label={sbLabel(t, 'revenue.gross')} value={sums ? m(sums.gross_minor) : '—'} sub={sums ? `${sbLabel(t, 'revenue.payments')}: ${sums.payments}` : undefined} />
         <Kpi icon={Percent} tone="neutral" label={sbLabel(t, 'revenue.tax')} value={sums ? m(sums.tax_minor) : '—'} />
         <Kpi icon={Undo2} tone="danger" label={sbLabel(t, 'revenue.refunds')} value={sums ? m(sums.refund_gross_minor) : '—'} sub={sums && sums.refunds ? String(sums.refunds) : undefined} />
@@ -448,12 +448,12 @@ export default function RevenueTab() {
   return (
     <div className="space-y-6">
       <Card className="shadow-sm">
-        <CardContent className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 lg:flex-1">
+        <CardContent className="flex flex-col gap-4 p-4 sm:p-5 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 xl:flex-1">
             <h2 className="text-lg font-semibold">{sbLabel(t, 'revenue.title')}</h2>
             <p className="mt-0.5 max-w-3xl text-sm text-muted-foreground">{sbLabel(t, 'revenue.subtitle')}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:flex-nowrap">
+          <div className="flex flex-wrap items-center gap-3 xl:shrink-0 xl:flex-nowrap">
             <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto">
               <Label htmlFor="revenue-months" className="shrink-0 text-sm text-muted-foreground">{sbLabel(t, 'revenue.months')}</Label>
               <Select value={String(months)} onValueChange={(v) => setMonths(Number(v))}>

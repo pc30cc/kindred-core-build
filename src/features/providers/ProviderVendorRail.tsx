@@ -115,7 +115,7 @@ export function ProviderVendorRail({
         </div>
       )}
 
-      <ScrollArea className="max-h-[32rem] pe-1 lg:max-h-[calc(100vh-22rem)] [&>[data-radix-scroll-area-viewport]>div]:!block">
+      <ScrollArea className="max-h-[32rem] pe-1 lg:max-h-[calc(100vh-22rem)] [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]]:max-h-[inherit]">
         <div className="space-y-3" role="tablist" aria-orientation="vertical">
           {groups.map((group) => (
             <div key={group.key} className="space-y-1">

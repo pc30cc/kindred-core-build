@@ -2094,6 +2094,9 @@ export default function AdminPlansPage() {
   const [showCreate, setShowCreate] = useState(false);
   /** The action waiting for the admin's confirmation: a plan to deactivate or a subscription to revoke. */
   const [pending, setPending] = useState<{ kind: 'deactivate'; plan: AdminPlan } | { kind: 'revoke'; sub: AdminSubscription } | null>(null);
+  // What the dialog shows: the last action, kept while it animates closed (pending is cleared at once).
+  const [shownPending, setShownPending] = useState(pending);
+  if (pending && pending !== shownPending) setShownPending(pending);
   const [subQuery, setSubQuery] = useState('');
   const [subStatus, setSubStatus] = useState('all');
 
@@ -2152,7 +2155,12 @@ export default function AdminPlansPage() {
     const plan = sub.plan_id ? planById.get(sub.plan_id) : undefined;
     return plan ? planName(plan, locale) : sub.billing_plans?.name || (sub.plan_id ? `${sub.plan_id.slice(0, 8)}…` : '—');
   };
-  const subStatuses = useMemo(() => [...new Set(subList.map((s) => s.status || 'none'))], [subList]);
+  const subStatuses = useMemo(() => {
+    const statuses = new Set(subList.map((s) => s.status || 'none'));
+    // The chosen status stays offered, and shown, after its last subscription leaves the list.
+    if (subStatus !== 'all') statuses.add(subStatus);
+    return [...statuses];
+  }, [subList, subStatus]);
   const shownSubs = useMemo(() => {
     const q = subQuery.trim().toLowerCase();
     return subList.filter((sub) => {
@@ -2237,6 +2245,7 @@ export default function AdminPlansPage() {
     if (action?.kind === 'revoke') void handleRevoke(action.sub.workspace_id);
   }
 
+  const confirmShown = pending ?? shownPending;
   const activePlans = planList.filter((p) => p.is_active).length;
   const hiddenPlans = planList.filter((p) => p.is_hidden).length;
   const paidPlans = planList.filter((p) => !p.is_free).length;
@@ -2581,12 +2590,12 @@ export default function AdminPlansPage() {
       <ConfirmDialog
         open={pending !== null}
         onOpenChange={(v) => !v && setPending(null)}
-        title={pending?.kind === 'revoke' ? t('admin.plans.confirmRevoke') : t('admin.plans.confirmDeactivate')}
+        title={confirmShown?.kind === 'revoke' ? t('admin.plans.confirmRevoke') : t('admin.plans.confirmDeactivate')}
         description={
-          pending?.kind === 'revoke'
-            ? `${subWorkspace(pending.sub).name || pending.sub.workspace_id} · ${subPlanName(pending.sub)}`
-            : pending?.kind === 'deactivate'
-              ? planName(pending.plan, locale)
+          confirmShown?.kind === 'revoke'
+            ? `${subWorkspace(confirmShown.sub).name || confirmShown.sub.workspace_id} · ${subPlanName(confirmShown.sub)}`
+            : confirmShown?.kind === 'deactivate'
+              ? planName(confirmShown.plan, locale)
               : ''
         }
         destructive

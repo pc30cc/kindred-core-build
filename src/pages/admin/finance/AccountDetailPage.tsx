@@ -221,14 +221,16 @@ function LedgerTab({ account, onReceipt }: { account: AdminAccountDetail; onRece
                 <TableRow key={e.id} data-testid={`ledger-row-${e.id}`}>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground" data-label={col('date')}>{billingMoment(e.created_at, locale)}</TableCell>
                   <TableCell className="text-sm" data-primary="">
-                    <div>{kindLabel(t, e.kind)}</div>
-                    {(plan || e.period_end) && (
-                      <div className="text-xs text-muted-foreground">
-                        {plan}
-                        {e.billing_interval ? ` · ${intervalLabel(t, e.billing_interval)}` : ''}
-                        {e.period_start && e.period_end ? ` · ${billingDate(e.period_start, locale)} – ${billingDate(e.period_end, locale)}` : ''}
-                      </div>
-                    )}
+                    <div className="min-w-0">
+                      <div>{kindLabel(t, e.kind)}</div>
+                      {(plan || e.period_end) && (
+                        <div className="text-xs text-muted-foreground">
+                          {plan}
+                          {e.billing_interval ? ` · ${intervalLabel(t, e.billing_interval)}` : ''}
+                          {e.period_start && e.period_end ? ` · ${billingDate(e.period_start, locale)} – ${billingDate(e.period_end, locale)}` : ''}
+                        </div>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell
                     className={`text-end font-semibold tabular-nums ${e.amount_minor < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}
@@ -297,24 +299,31 @@ function PaymentRow({ p }: { p: AdminPaymentRow }) {
       <TableRow data-testid={`payment-row-${p.id}`}>
         <TableCell className="whitespace-nowrap text-sm" data-primary="">{billingMoment(p.completed_at ?? p.created_at, locale)}</TableCell>
         <TableCell className="text-sm" data-label={col('provider')}>
-          <span dir="ltr">{p.provider}</span>
-          {p.is_test && <Badge variant="secondary" className="ms-1 px-1 py-0 text-[10px]">{sbLabel(t, 'common.test')}</Badge>}
+          <span className="inline-flex items-center gap-1">
+            <span dir="ltr">{p.provider}</span>
+            {p.is_test && <Badge variant="secondary" className="px-1 py-0 text-[10px]">{sbLabel(t, 'common.test')}</Badge>}
+          </span>
         </TableCell>
         <TableCell className="text-sm" data-label={col('source')}>{sbLabel(t, `revenue.source.${p.source}`, p.source)}</TableCell>
         <TableCell className="text-sm" data-label={col('purpose')}>
-          <div>{sbLabel(t, `revenue.purpose.${p.purpose}`, p.purpose)}</div>
-          {resultText(p.purpose_result) && <div className="text-xs text-muted-foreground" dir="ltr">{resultText(p.purpose_result)}</div>}
+          <div className="min-w-0">
+            <div>{sbLabel(t, `revenue.purpose.${p.purpose}`, p.purpose)}</div>
+            {resultText(p.purpose_result) && <div className="text-xs text-muted-foreground" dir="ltr">{resultText(p.purpose_result)}</div>}
+          </div>
         </TableCell>
         <TableCell data-label={col('status')}>
-          <div className="flex flex-wrap items-center gap-1">
-            <TxStatusBadge status={p.status} label={sbLabel(t, `paymentStatus.${p.status}`, p.status)} />
-            {p.review && (
-              <Badge variant="outline" className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400" title={p.review}>
-                {sbLabel(t, 'detail.review')}
-              </Badge>
-            )}
+          {/* One element: on a phone card the badges sit above the reason, at the line's end. */}
+          <div className="flex min-w-0 flex-col items-end gap-0.5 md:items-start">
+            <div className="flex flex-wrap items-center gap-1">
+              <TxStatusBadge status={p.status} label={sbLabel(t, `paymentStatus.${p.status}`, p.status)} />
+              {p.review && (
+                <Badge variant="outline" className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400" title={p.review}>
+                  {sbLabel(t, 'detail.review')}
+                </Badge>
+              )}
+            </div>
+            {p.failure_reason && <div className="text-xs text-muted-foreground" dir="ltr">{p.failure_reason}</div>}
           </div>
-          {p.failure_reason && <div className="mt-0.5 text-xs text-muted-foreground" dir="ltr">{p.failure_reason}</div>}
         </TableCell>
         <TableCell className="text-end font-semibold tabular-nums" data-label={col('gross')}>{m(p.amount_minor)}</TableCell>
         <TableCell className="text-end tabular-nums" data-label={col('net')}>{m(p.net_minor)}</TableCell>

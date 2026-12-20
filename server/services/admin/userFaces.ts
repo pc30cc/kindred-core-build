@@ -30,11 +30,14 @@ export async function workspaceLogoMap(
     .select('workspace_id, logo_url, logo_storage_key')
     .in('workspace_id', workspaceIds);
   if (error || !Array.isArray(data)) return out;
-  if (data.some((r) => (r as Row).logo_storage_key)) await resolver.prewarmWorkspaces(workspaceIds);
+  const pastedOf = (row: Row) => (typeof row.logo_url === 'string' && row.logo_url.trim() ? row.logo_url.trim() : null);
+  // Only a stored logo needs its workspace's storage provider (two reads
+  // each): look those up together, and nothing for the rest.
+  const stored = (data as Row[]).filter((row) => row.logo_storage_key && !pastedOf(row)).map((row) => String(row.workspace_id));
+  if (stored.length > 0) await resolver.prewarmWorkspaces(stored);
   for (const row of data as Row[]) {
     const id = String(row.workspace_id);
-    const pasted = typeof row.logo_url === 'string' && row.logo_url.trim() ? row.logo_url.trim() : null;
-    const url = pasted || (await resolver.workspace(id, (row.logo_storage_key as string | null) ?? null));
+    const url = pastedOf(row) || (await resolver.workspace(id, (row.logo_storage_key as string | null) ?? null));
     if (url) out.set(id, url);
   }
   return out;

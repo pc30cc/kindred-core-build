@@ -33,7 +33,7 @@ function HealthLine({ row, label }: { row: AiHealthRow; label: string }) {
     <tr className="border-t border-border/50 align-top max-md:first:border-t-0" data-health={`${row.provider}/${row.model}`}>
       <td className="p-2 text-xs" data-label={col('provider')}><Latin className="font-sans">{label}</Latin></td>
       <td className="p-2 text-xs max-md:text-sm max-md:font-medium" data-primary="">
-        <span className="[overflow-wrap:anywhere]">{row.model === '*' ? t('adminAiModels.health.wholeProvider') : <Latin>{row.model}</Latin>}</span>
+        <span className="max-md:[overflow-wrap:anywhere]">{row.model === '*' ? t('adminAiModels.health.wholeProvider') : <Latin>{row.model}</Latin>}</span>
       </td>
       <td className="p-2" data-label={col('state')}><Badge variant="outline" className={`h-5 whitespace-nowrap text-[10px] ${tone}`} data-state={state}>
         {state === 'expired' ? t('adminAiModels.health.expired') : t(`adminAiModels.health.states.${state}` as never)}

@@ -79,6 +79,49 @@ const STATE_TILE: Record<TypeState, string> = {
   none: 'bg-muted text-muted-foreground',
 };
 
+/**
+ * One entry of the desktop sidebar. Declared outside the page so a re-render
+ * keeps its buttons, and with them the keyboard focus.
+ */
+function NavButton({
+  active, onClick, icon, label, badge, dot, dotTitle, rtl,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  badge?: string;
+  /** Configuration state of a provider type, shown as a status dot. */
+  dot?: TypeState;
+  /** The dot's tooltip: the state in words. */
+  dotTitle?: string;
+  rtl: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors text-start',
+        active
+          ? 'bg-primary/10 text-primary font-medium'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+      )}
+    >
+      <span className="shrink-0">{icon}</span>
+      <span className="flex-1 truncate">{label}</span>
+      {dot && (
+        <span title={dotTitle} className={cn('h-1.5 w-1.5 rounded-full shrink-0', STATE_DOT[dot])} />
+      )}
+      {badge && (
+        <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal">{badge}</Badge>
+      )}
+      <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 opacity-40', rtl && 'rotate-180')} />
+    </button>
+  );
+}
+
 export default function AdminProvidersPage() {
   const { t, dir } = useI18n();
   const rtl = dir === 'rtl';
@@ -182,47 +225,16 @@ export default function AdminProvidersPage() {
     if (shownPanel.current === panel) return;
     shownPanel.current = panel;
     const el = panelRef.current;
-    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView?.({ block: 'start' });
+    if (!el) return;
+    // The page scrolls inside .admin-main, under the top bar: a top above its edge is out of sight.
+    const edge = el.closest('.admin-main')?.getBoundingClientRect().top ?? 0;
+    if (el.getBoundingClientRect().top < edge) el.scrollIntoView?.({ block: 'start' });
   }, [panel]);
 
   const allGroups = GROUPS.map((g) => ({
     ...g,
     types: g.types.filter((type) => (PROVIDER_TYPE_KEYS as readonly string[]).includes(type)),
   })).filter((g) => g.types.length > 0);
-
-  const NavButton = ({
-    active, onClick, icon, label, badge, dot,
-  }: {
-    active: boolean;
-    onClick: () => void;
-    icon: React.ReactNode;
-    label: string;
-    badge?: string;
-    /** Configuration state of a provider type, shown as a status dot. */
-    dot?: TypeState;
-  }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        'w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors text-start',
-        active
-          ? 'bg-primary/10 text-primary font-medium'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-      )}
-    >
-      <span className="shrink-0">{icon}</span>
-      <span className="flex-1 truncate">{label}</span>
-      {dot && (
-        <span title={stateLabel(dot)} className={cn('h-1.5 w-1.5 rounded-full shrink-0', STATE_DOT[dot])} />
-      )}
-      {badge && (
-        <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal">{badge}</Badge>
-      )}
-      <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 opacity-40', rtl && 'rotate-180')} />
-    </button>
-  );
 
   const activeType = (PROVIDER_TYPE_KEYS as readonly string[]).includes(panel as string)
     ? (panel as ProviderTypeKey)
@@ -282,7 +294,7 @@ export default function AdminProvidersPage() {
               className="min-w-0 sm:min-w-0"
             />
 
-            <ScrollArea className="max-h-[calc(100vh-14rem)] pe-1">
+            <ScrollArea className="max-h-[calc(100vh-14rem)] pe-1 [&>[data-radix-scroll-area-viewport]]:max-h-[inherit]">
               <div className="space-y-4">
                 <div className="space-y-1">
                   <NavButton
@@ -290,12 +302,14 @@ export default function AdminProvidersPage() {
                     onClick={() => setPanel('overview')}
                     icon={<LayoutGrid className="h-4 w-4" />}
                     label={t('adminProviders.tabs.overview')}
+                    rtl={rtl}
                   />
                   <NavButton
                     active={panel === 'calls'}
                     onClick={() => setPanel('calls')}
                     icon={<Video className="h-4 w-4" />}
                     label={t('adminProviders.tabs.calls')}
+                    rtl={rtl}
                   />
                   {fallbackLog.length > 0 && (
                     <NavButton
@@ -304,6 +318,7 @@ export default function AdminProvidersPage() {
                       icon={<History className="h-4 w-4" />}
                       label={t('adminProviders.tabs.fallback')}
                       badge={String(fallbackLog.length)}
+                      rtl={rtl}
                     />
                   )}
                 </div>
@@ -321,6 +336,8 @@ export default function AdminProvidersPage() {
                         icon={<ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-4 w-4" />}
                         label={typeLabel(type)}
                         dot={stateOf(type)}
+                        dotTitle={stateLabel(stateOf(type))}
+                        rtl={rtl}
                       />
                     ))}
                   </div>
@@ -342,7 +359,7 @@ export default function AdminProvidersPage() {
             <SelectTrigger className="h-11 bg-card text-sm font-medium shadow-sm" aria-label={t('adminProviders.title')}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="max-h-[65vh]">
+            <SelectContent className="max-h-[min(65vh,var(--radix-select-content-available-height))]">
               <SelectItem value="overview">
                 <span className="flex items-center gap-2"><LayoutGrid className="h-4 w-4 shrink-0" />{t('adminProviders.tabs.overview')}</span>
               </SelectItem>

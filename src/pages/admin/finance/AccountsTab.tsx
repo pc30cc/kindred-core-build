@@ -139,7 +139,7 @@ function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
       <TableCell className="text-center" data-label={a.has_account ? col('autoRenew') : undefined}>
         {a.has_account ? (
           a.auto_renew
-            ? <RefreshCw className="mx-auto h-4 w-4 text-emerald-600 md:mx-auto" aria-label={sbLabel(t, 'common.yes')} />
+            ? <RefreshCw className="h-4 w-4 text-emerald-600 md:mx-auto" aria-label={sbLabel(t, 'common.yes')} />
             : <span className="text-muted-foreground" aria-label={sbLabel(t, 'common.no')}>—</span>
         ) : null}
       </TableCell>

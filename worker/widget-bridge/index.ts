@@ -27,6 +27,26 @@ const safeError = (err: unknown, contactId?: string) => {
   return 'widget_connection_failed';
 };
 
+/**
+ * One site may take at most this long, whatever step it is on. A site whose
+ * page or widget never answers used to keep its lease alive through the
+ * heartbeat for ever, and with one site at a time the whole campaign waited
+ * behind it (belishop.ir, 2026-12-19: 26 hours). Past it the site fails and
+ * the next one starts.
+ */
+export const SITE_BUDGET_MS = 3 * 60_000;
+
+/** Settles with `work`, or rejects with `site_timeout` after `ms` and calls `onTimeout` once. */
+export function withSiteDeadline<T>(work: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The abandoned work may still settle later: never as an unhandled rejection.
+  work.catch(() => {});
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { onTimeout(); reject(new Error(`site_timeout after ${Math.round(ms / 1000)}s`)); }, ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 /** The irreversible step is fenced and marked before touching the widget. */
 export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}) {
   const message = await store.next(contact);
@@ -92,64 +112,66 @@ export async function startWidgetBridgeWorker() {
       let error: string | null = null;
       let live: LiveView | undefined;
       try {
-        assertBridgeTarget(contact.url);
-        await store.recover(contact);
-        // A slow navigation must still renew its lease. Failure closes the
-        // context, so a partitioned worker cannot keep sending indefinitely.
-        heartbeat = setInterval(() => {
-          if (heartbeatBusy) return;
-          heartbeatBusy = true;
-          void store.alive(contact).then(alive => {
-            if (!alive) { stopped = true; void context?.close().catch(() => {}); }
-          }).catch(() => { stopped = true; void context?.close().catch(() => {}); }).finally(() => { heartbeatBusy = false; });
-        }, 5000);
-        const storageState = contact.session_envelope
-          ? JSON.parse(decryptPluginSecret(contact.session_envelope, config.encryptionKey)) : undefined;
-        context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [], userAgent: bridgeUserAgent(browser!.version()) });
-        // Do not let popups create unbounded new pages. Network egress is
-        // enforced below Chromium, including WebSockets and redirected frames.
-        const page = await context.newPage();
-        context.on('page', extra => { if (extra !== page) void extra.close(); });
-        page.setDefaultTimeout(10000);
-        const guard = await guardBridgePage(page);
-        live = new LiveView(store, contact, page);
-        live.start();
-        // Many Iranian pages stall on a script from a host that does not answer
-        // abroad, so their DOMContentLoaded comes late or never (abbasrafiee.com,
-        // 2026-12-18) while the chat widget is already there. Go on once the
-        // page has started; the adapter waits for the widget itself.
-        try {
-          await page.goto(contact.url, { waitUntil: 'commit', timeout: 30000 });
-          await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
-        }
-        catch (err) { guard(); throw err; }
-        guard();
-        live.mark('connecting');
-        const adapter = new SessionRelay(await makeAdapter(page, contact.provider, contact.selectors, contact.allowed_providers), guard);
-        guard();
-        await adapter.prepare(contact.identity);
-        const persist = async () => {
-          guard();
-          if (stopped || stopping) throw new Error('connection_stopped');
-          const state = JSON.stringify(await context!.storageState({ indexedDB: true }));
-          if (state.length > 1000000) throw new Error('widget_connection_failed');
-          const hash = createHash('sha256').update(state).digest('hex');
-          if (hash !== lastStateHash) {
-            await store.saveSession(contact, encryptPluginSecret(state, config.encryptionKey));
-            lastStateHash = hash;
+        await withSiteDeadline((async () => {
+          assertBridgeTarget(contact.url);
+          await store.recover(contact);
+          // A slow navigation must still renew its lease. Failure closes the
+          // context, so a partitioned worker cannot keep sending indefinitely.
+          heartbeat = setInterval(() => {
+            if (heartbeatBusy) return;
+            heartbeatBusy = true;
+            void store.alive(contact).then(alive => {
+              if (!alive) { stopped = true; void context?.close().catch(() => {}); }
+            }).catch(() => { stopped = true; void context?.close().catch(() => {}); }).finally(() => { heartbeatBusy = false; });
+          }, 5000);
+          const storageState = contact.session_envelope
+            ? JSON.parse(decryptPluginSecret(contact.session_envelope, config.encryptionKey)) : undefined;
+          context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [], userAgent: bridgeUserAgent(browser!.version()) });
+          // Do not let popups create unbounded new pages. Network egress is
+          // enforced below Chromium, including WebSockets and redirected frames.
+          const page = await context.newPage();
+          context.on('page', extra => { if (extra !== page) void extra.close(); });
+          page.setDefaultTimeout(10000);
+          const guard = await guardBridgePage(page);
+          live = new LiveView(store, contact, page);
+          live.start();
+          // Many Iranian pages stall on a script from a host that does not answer
+          // abroad, so their DOMContentLoaded comes late or never (abbasrafiee.com,
+          // 2026-12-18) while the chat widget is already there. Go on once the
+          // page has started; the adapter waits for the widget itself.
+          try {
+            await page.goto(contact.url, { waitUntil: 'commit', timeout: 30000 });
+            await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
           }
-        };
-        await persist();
-        // One visit per piece of work, then on to the next site: no staying
-        // on a site to listen. A reply check reads the widget's message list
-        // (history included) once; a due message is sent.
-        const received = new Map<string, string>();
-        if (replyCheckPending(contact)) {
-          live.mark('reading');
-          await syncReplies(store, contact, adapter, received);
-        }
-        await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
-        if (!stopped && !stopping && await store.alive(contact)) await persist();
+          catch (err) { guard(); throw err; }
+          guard();
+          live.mark('connecting');
+          const adapter = new SessionRelay(await makeAdapter(page, contact.provider, contact.selectors, contact.allowed_providers), guard);
+          guard();
+          await adapter.prepare(contact.identity);
+          const persist = async () => {
+            guard();
+            if (stopped || stopping) throw new Error('connection_stopped');
+            const state = JSON.stringify(await context!.storageState({ indexedDB: true }));
+            if (state.length > 1000000) throw new Error('widget_connection_failed');
+            const hash = createHash('sha256').update(state).digest('hex');
+            if (hash !== lastStateHash) {
+              await store.saveSession(contact, encryptPluginSecret(state, config.encryptionKey));
+              lastStateHash = hash;
+            }
+          };
+          await persist();
+          // One visit per piece of work, then on to the next site: no staying
+          // on a site to listen. A reply check reads the widget's message list
+          // (history included) once; a due message is sent.
+          const received = new Map<string, string>();
+          if (replyCheckPending(contact)) {
+            live.mark('reading');
+            await syncReplies(store, contact, adapter, received);
+          }
+          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
+          if (!stopped && !stopping && await store.alive(contact)) await persist();
+        })(), SITE_BUDGET_MS, () => { stopped = true; void context?.close().catch(() => {}); });
       } catch (err) { error = safeError(err, contact.id); live?.mark('failed'); await live?.capture(true); }
       finally {
         if (heartbeat) clearInterval(heartbeat);

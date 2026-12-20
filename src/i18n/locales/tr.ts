@@ -7749,6 +7749,11 @@ const tr: TranslationKeys = {
       loginLogsHint: 'Bu e-posta ile yapılan son 50 giriş denemesi.',
       loginSummary: '{{total}} deneme · {{failed}} başarısız',
       colTime: 'Zaman',
+      statAllUsers: 'Tüm kullanıcılar',
+      statPhoneVerified: 'Telefon doğrulandı',
+      statPhoneUnverified: 'Telefon doğrulanmadı',
+      statNoPhone: 'Telefon numarası yok',
+      searchShortcut: 'Aramak için / tuşuna basın',
       revokeConfirmTitle: 'Bu plan iptal edilsin mi?',
     },
     database: {

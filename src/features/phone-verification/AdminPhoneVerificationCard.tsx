@@ -148,9 +148,11 @@ export function AdminPhoneVerificationCard({
   const verifiedAt = formatMoment(data?.verifiedAt, locale);
   const lastSentAt = formatMoment(data?.lastSentAt, locale);
 
-  const rows: Array<{ label: string; value: string }> = [];
+  // `ltr`: a number, an address or an id, kept left to right inside a
+  // right-to-left row (else "+98…" reads "…98+").
+  const rows: Array<{ label: string; value: string; ltr?: boolean }> = [];
   // Admin-only: the full number is shown here and nowhere else.
-  if (data?.phone) rows.push({ label: t('admin.users.phoneFull'), value: data.phone });
+  if (data?.phone) rows.push({ label: t('admin.users.phoneFull'), value: data.phone, ltr: true });
   if (data?.country) rows.push({ label: t('admin.users.phoneCountry'), value: data.country });
   if (data?.verified) {
     if (verifiedAt) rows.push({ label: t('admin.users.phoneVerifiedAt'), value: verifiedAt });
@@ -162,10 +164,10 @@ export function AdminPhoneVerificationCard({
           : t('admin.users.phoneMethodSms'),
     });
     if (data.verifiedByAdminEmail) {
-      rows.push({ label: t('admin.users.phoneVerifiedBy'), value: data.verifiedByAdminEmail });
+      rows.push({ label: t('admin.users.phoneVerifiedBy'), value: data.verifiedByAdminEmail, ltr: true });
     }
     if (data.verifiedByAdminId) {
-      rows.push({ label: t('admin.users.phoneVerifiedById'), value: data.verifiedByAdminId });
+      rows.push({ label: t('admin.users.phoneVerifiedById'), value: data.verifiedByAdminId, ltr: true });
     }
     if (data.manualVerificationReason) {
       rows.push({
@@ -213,7 +215,9 @@ export function AdminPhoneVerificationCard({
                 {rows.map((row) => (
                   <div key={row.label} className="contents">
                     <dt className="text-muted-foreground">{row.label}</dt>
-                    <dd className="break-words">{row.value}</dd>
+                    <dd className="break-words">
+                      {row.ltr ? <bdi dir="ltr" className="font-mono">{row.value}</bdi> : row.value}
+                    </dd>
                   </div>
                 ))}
               </dl>

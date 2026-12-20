@@ -50,6 +50,8 @@ export interface AdminProfileRow {
   phone_verified: boolean;
   phone_verified_at: string | null;
   phone_verification_method: AdminVerificationMethod;
+  /** The logo of the oldest workspace the user owns, when it has one. */
+  workspace_logo_url?: string | null;
 }
 
 export interface AdminWorkspaceRow {
@@ -88,13 +90,29 @@ export function useAdminProfiles(
   });
 }
 
+/** The profile a user page shows (admin_get_user_detail). */
+export interface AdminUserProfile {
+  id: string;
+  email: string;
+  full_name: string | null;
+  avatar_url: string | null;
+  company_name: string | null;
+  website_domain: string | null;
+  preferred_locale: string | null;
+  signup_locale: string | null;
+  ai_mode: string | null;
+  signup_ip: string | null;
+  created_at: string;
+  [column: string]: unknown;
+}
+
 export function useAdminUserDetail(userId: string | null) {
   return useQuery({
     queryKey: ['admin-user-detail', userId],
     queryFn: () => adminFetch<{
-      profile: any;
+      profile: AdminUserProfile;
       roles: string[];
-      workspaces: Array<{ id: string; name: string; slug: string; role: string; created_at: string }>;
+      workspaces: Array<{ id: string; name: string; slug: string; role: string; created_at: string; logo_url?: string | null }>;
       account: { id: string; name: string; slug: string; role: string } | null;
     }>(`/api/admin/management/users/${userId}`),
     enabled: !!userId,
@@ -142,14 +160,47 @@ export function useAdminWorkspaceCount(search = '', phoneStatus: AdminPhoneStatu
   });
 }
 
+/** The workspace a Workspaces page shows (admin_get_workspace_detail). */
+export interface AdminWorkspaceRecord {
+  id: string;
+  name: string;
+  slug: string;
+  owner_id: string | null;
+  account_id: string | null;
+  default_locale: string | null;
+  status?: string | null;
+  created_at: string;
+  [column: string]: unknown;
+}
+
+export interface AdminWorkspaceBranding {
+  platform_name: string | null;
+  primary_color: string | null;
+  accent_color: string | null;
+  support_email: string | null;
+  legal_name: string | null;
+  logo_url?: string | null;
+  [column: string]: unknown;
+}
+
+export interface AdminWorkspaceWidgetSettings {
+  enabled: boolean | null;
+  chat_enabled: boolean | null;
+  kb_enabled: boolean | null;
+  visitor_tracking_enabled: boolean | null;
+  position: string | null;
+  primary_color: string | null;
+  [column: string]: unknown;
+}
+
 export function useAdminWorkspaceDetail(workspaceId: string | null) {
   return useQuery({
     queryKey: ['admin-workspace-detail', workspaceId],
     queryFn: () => adminFetch<{
-      workspace: any;
+      workspace: AdminWorkspaceRecord;
       members: Array<{ id: string; user_id: string; role: string; created_at: string; email: string; full_name: string | null }>;
-      branding: any;
-      widget_settings: any;
+      branding: AdminWorkspaceBranding | null;
+      widget_settings: AdminWorkspaceWidgetSettings | null;
       contact_count: number;
       conversation_count: number;
     }>(`/api/admin/management/workspaces/${workspaceId}`),
@@ -174,7 +225,7 @@ export function useAdminUserRoles(userId: string) {
   return useQuery({
     queryKey: ['admin-user-roles', userId],
     queryFn: async () => {
-      const { roles } = await adminFetch<{ roles: any[] }>(`/api/admin/management/users/${userId}/roles`);
+      const { roles } = await adminFetch<{ roles: Array<{ role: string; [column: string]: unknown }> }>(`/api/admin/management/users/${userId}/roles`);
       return roles;
     },
     enabled: !!userId,
@@ -224,7 +275,7 @@ export function useAdminFeatureFlags() {
   return useQuery({
     queryKey: ['admin-feature-flags'],
     queryFn: async () => {
-      const { flags } = await adminFetch<{ flags: any[] }>('/api/admin/management/feature-flags');
+      const { flags } = await adminFetch<{ flags: Array<{ id: string; key: string; description: string | null; enabled: boolean | null; [column: string]: unknown }> }>('/api/admin/management/feature-flags');
       return flags;
     },
   });
@@ -237,8 +288,8 @@ export interface AdminAuditLogRow {
   action: string;
   entity_type: string;
   entity_id: string | null;
-  old_value: any;
-  new_value: any;
+  old_value: unknown;
+  new_value: unknown;
   ip_address: string | null;
   created_at: string;
   actor_email: string | null;
@@ -282,7 +333,7 @@ export function useAdminProviderConfigs() {
   return useQuery({
     queryKey: ['admin-provider-configs'],
     queryFn: async () => {
-      const { configs } = await adminFetch<{ configs: any[] }>('/api/admin/management/provider-configs');
+      const { configs } = await adminFetch<{ configs: Array<{ is_active?: boolean | null; [column: string]: unknown }> }>('/api/admin/management/provider-configs');
       return configs;
     },
   });
@@ -292,7 +343,7 @@ export function useAdminRuntimeConfig() {
   return useQuery({
     queryKey: ['admin-runtime-config'],
     queryFn: async () => {
-      const { config } = await adminFetch<{ config: any[] }>('/api/admin/management/runtime-config');
+      const { config } = await adminFetch<{ config: Array<{ key: string; value: unknown; [column: string]: unknown }> }>('/api/admin/management/runtime-config');
       return config;
     },
   });

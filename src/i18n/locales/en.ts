@@ -7766,6 +7766,11 @@ const en = {
       loginLogsHint: 'The last 50 sign-in attempts with this email.',
       loginSummary: '{{total}} attempts · {{failed}} failed',
       colTime: 'Time',
+      statAllUsers: 'All users',
+      statPhoneVerified: 'Phone verified',
+      statPhoneUnverified: 'Phone not verified',
+      statNoPhone: 'No phone number',
+      searchShortcut: 'Press / to search',
       revokeConfirmTitle: 'Revoke this plan?',
     },
     database: {

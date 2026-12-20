@@ -12,7 +12,8 @@
  *     the actual stored values. Sending an empty string explicitly clears.
  */
 import { useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -21,7 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   fetchAgoraConfig,
   updateAgoraConfig,
@@ -46,10 +47,10 @@ export function AgoraExternalProviderPanel() {
     try {
       const r = await fetchAgoraConfig();
       setCfg(r.agora);
-    } catch (e: any) {
+    } catch (e: unknown) {
       toast({
-        title: t('admin.voiceVideo.agora.loadFailed' as any),
-        description: e.message,
+        title: t('admin.voiceVideo.agora.loadFailed' as TranslationKey),
+        description: e instanceof Error ? e.message : String(e),
         variant: 'destructive',
       });
     } finally {
@@ -59,6 +60,8 @@ export function AgoraExternalProviderPanel() {
 
   useEffect(() => {
     void load();
+    // Mount-only: load() reads t/toast, and a language switch must not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function save(patch: AgoraConfigPatch) {
@@ -69,9 +72,9 @@ export function AgoraExternalProviderPanel() {
       // Clear secret edit buffers after a successful save.
       if ('app_certificate' in patch) setAppCertEdit('');
       if ('token_secret' in patch) setTokenSecretEdit('');
-      toast({ title: t('admin.voiceVideo.agora.saved' as any) });
-    } catch (e: any) {
-      toast({ title: t('admin.voiceVideo.agora.saveFailed' as any), description: e.message, variant: 'destructive' });
+      toast({ title: t('admin.voiceVideo.agora.saved' as TranslationKey) });
+    } catch (e: unknown) {
+      toast({ title: t('admin.voiceVideo.agora.saveFailed' as TranslationKey), description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     } finally {
       setSaving(false);
     }
@@ -90,25 +93,29 @@ export function AgoraExternalProviderPanel() {
   const fullySetUp = cfg.enabled && !!cfg.app_id && (cfg.app_certificate_present || cfg.token_secret_present);
 
   return (
-    <Card className="border-dashed">
-      <CardHeader>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Cloud className="h-5 w-5" /> Agora
-              <Badge variant="outline" className="gap-1">
-                <ExternalLink className="h-3 w-3" /> {t('admin.voiceVideo.agora.externalCloud' as any)}
-              </Badge>
-              <Badge variant="secondary">{t('admin.voiceVideo.agora.notSelfHosted' as any)}</Badge>
-            </CardTitle>
-            <CardDescription>
-              {t('admin.voiceVideo.agora.descriptionBefore' as any)} <code>agora_cloud</code>{' '}
-              {t('admin.voiceVideo.agora.descriptionAfter' as any)}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
+    <AdminPanel
+      icon={Cloud}
+      tone="neutral"
+      className="border-dashed"
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          Agora
+          <Badge variant="outline" className="gap-1 font-normal">
+            <ExternalLink className="h-3 w-3" /> {t('admin.voiceVideo.agora.externalCloud' as TranslationKey)}
+          </Badge>
+          <Badge variant="secondary" className="font-normal">{t('admin.voiceVideo.agora.notSelfHosted' as TranslationKey)}</Badge>
+        </span>
+      }
+      description={
+        <>
+          {t('admin.voiceVideo.agora.descriptionBefore' as TranslationKey)} <code dir="ltr">agora_cloud</code>{' '}
+          {t('admin.voiceVideo.agora.descriptionAfter' as TranslationKey)}
+        </>
+      }
+      action={
+          <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-1.5">
             <Label htmlFor="agora-enabled" className="text-sm">
-              {t('admin.voiceVideo.agora.enabled' as any)}
+              {t('admin.voiceVideo.agora.enabled' as TranslationKey)}
             </Label>
             <Switch
               id="agora-enabled"
@@ -117,21 +124,20 @@ export function AgoraExternalProviderPanel() {
               disabled={saving}
             />
           </div>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-4">
+      }
+    >
+      <div className="space-y-4">
         {cfg.enabled && (
           <Alert>
             <ShieldAlert className="h-4 w-4" />
-            <AlertTitle>{t('admin.voiceVideo.agora.externalActive' as any)}</AlertTitle>
-            <AlertDescription>{t('admin.voiceVideo.agora.externalWarning' as any)}</AlertDescription>
+            <AlertTitle>{t('admin.voiceVideo.agora.externalActive' as TranslationKey)}</AlertTitle>
+            <AlertDescription>{t('admin.voiceVideo.agora.externalWarning' as TranslationKey)}</AlertDescription>
           </Alert>
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <Label>{t('admin.voiceVideo.agora.appId' as any)}</Label>
+            <Label>{t('admin.voiceVideo.agora.appId' as TranslationKey)}</Label>
             <Input
               value={cfg.app_id ?? ''}
               onChange={(e) => setCfg({ ...cfg, app_id: e.target.value })}
@@ -139,11 +145,11 @@ export function AgoraExternalProviderPanel() {
                 const v = e.target.value.trim();
                 if (v !== (cfg.app_id ?? '')) save({ app_id: v || null });
               }}
-              placeholder={t('admin.voiceVideo.agora.appIdPlaceholder' as any)}
+              placeholder={t('admin.voiceVideo.agora.appIdPlaceholder' as TranslationKey)}
             />
           </div>
           <div>
-            <Label>{t('admin.voiceVideo.agora.region' as any)}</Label>
+            <Label>{t('admin.voiceVideo.agora.region' as TranslationKey)}</Label>
             <Input
               value={cfg.region ?? ''}
               onChange={(e) => setCfg({ ...cfg, region: e.target.value })}
@@ -151,7 +157,7 @@ export function AgoraExternalProviderPanel() {
                 const v = e.target.value.trim();
                 if (v !== (cfg.region ?? '')) save({ region: v || null });
               }}
-              placeholder={t('admin.voiceVideo.agora.regionPlaceholder' as any)}
+              placeholder={t('admin.voiceVideo.agora.regionPlaceholder' as TranslationKey)}
             />
           </div>
         </div>
@@ -161,11 +167,11 @@ export function AgoraExternalProviderPanel() {
         <div className="space-y-3">
           <div>
             <div className="flex items-center justify-between">
-              <Label>{t('admin.voiceVideo.agora.appCertificate' as any)}</Label>
+              <Label>{t('admin.voiceVideo.agora.appCertificate' as TranslationKey)}</Label>
               <Badge variant={cfg.app_certificate_present ? 'default' : 'secondary'}>
                 {cfg.app_certificate_present
-                  ? t('admin.voiceVideo.agora.configured' as any)
-                  : t('admin.voiceVideo.agora.notSet' as any)}
+                  ? t('admin.voiceVideo.agora.configured' as TranslationKey)
+                  : t('admin.voiceVideo.agora.notSet' as TranslationKey)}
               </Badge>
             </div>
             <div className="flex gap-2 mt-1">
@@ -175,8 +181,8 @@ export function AgoraExternalProviderPanel() {
                 onChange={(e) => setAppCertEdit(e.target.value)}
                 placeholder={
                   cfg.app_certificate_present
-                    ? t('admin.voiceVideo.agora.keepCurrent' as any)
-                    : t('admin.voiceVideo.agora.pasteCertificate' as any)
+                    ? t('admin.voiceVideo.agora.keepCurrent' as TranslationKey)
+                    : t('admin.voiceVideo.agora.pasteCertificate' as TranslationKey)
                 }
               />
               <Button
@@ -184,11 +190,11 @@ export function AgoraExternalProviderPanel() {
                 disabled={saving || appCertEdit === ''}
                 onClick={() => save({ app_certificate: appCertEdit })}
               >
-                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.agora.save' as any)}
+                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.agora.save' as TranslationKey)}
               </Button>
               {cfg.app_certificate_present && (
                 <Button variant="ghost" disabled={saving} onClick={() => save({ app_certificate: '' })}>
-                  {t('admin.voiceVideo.agora.clear' as any)}
+                  {t('admin.voiceVideo.agora.clear' as TranslationKey)}
                 </Button>
               )}
             </div>
@@ -196,11 +202,11 @@ export function AgoraExternalProviderPanel() {
 
           <div>
             <div className="flex items-center justify-between">
-              <Label>{t('admin.voiceVideo.agora.tokenSecret' as any)}</Label>
+              <Label>{t('admin.voiceVideo.agora.tokenSecret' as TranslationKey)}</Label>
               <Badge variant={cfg.token_secret_present ? 'default' : 'secondary'}>
                 {cfg.token_secret_present
-                  ? t('admin.voiceVideo.agora.configured' as any)
-                  : t('admin.voiceVideo.agora.notSet' as any)}
+                  ? t('admin.voiceVideo.agora.configured' as TranslationKey)
+                  : t('admin.voiceVideo.agora.notSet' as TranslationKey)}
               </Badge>
             </div>
             <div className="flex gap-2 mt-1">
@@ -210,8 +216,8 @@ export function AgoraExternalProviderPanel() {
                 onChange={(e) => setTokenSecretEdit(e.target.value)}
                 placeholder={
                   cfg.token_secret_present
-                    ? t('admin.voiceVideo.agora.keepCurrent' as any)
-                    : t('admin.voiceVideo.agora.tokenSecretPlaceholder' as any)
+                    ? t('admin.voiceVideo.agora.keepCurrent' as TranslationKey)
+                    : t('admin.voiceVideo.agora.tokenSecretPlaceholder' as TranslationKey)
                 }
               />
               <Button
@@ -219,11 +225,11 @@ export function AgoraExternalProviderPanel() {
                 disabled={saving || tokenSecretEdit === ''}
                 onClick={() => save({ token_secret: tokenSecretEdit })}
               >
-                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.agora.save' as any)}
+                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.agora.save' as TranslationKey)}
               </Button>
               {cfg.token_secret_present && (
                 <Button variant="ghost" disabled={saving} onClick={() => save({ token_secret: '' })}>
-                  {t('admin.voiceVideo.agora.clear' as any)}
+                  {t('admin.voiceVideo.agora.clear' as TranslationKey)}
                 </Button>
               )}
             </div>
@@ -233,7 +239,7 @@ export function AgoraExternalProviderPanel() {
         <Separator />
 
         <div>
-          <Label>{t('admin.voiceVideo.agora.webhookUrl' as any)}</Label>
+          <Label>{t('admin.voiceVideo.agora.webhookUrl' as TranslationKey)}</Label>
           <Input
             value={cfg.webhook_url ?? ''}
             onChange={(e) => setCfg({ ...cfg, webhook_url: e.target.value })}
@@ -243,15 +249,15 @@ export function AgoraExternalProviderPanel() {
             }}
             placeholder="https://your-host/api/calls/agora/webhook"
           />
-          <p className="text-xs text-muted-foreground mt-1">{t('admin.voiceVideo.agora.webhookHint' as any)}</p>
+          <p className="text-xs text-muted-foreground mt-1">{t('admin.voiceVideo.agora.webhookHint' as TranslationKey)}</p>
         </div>
 
         <Separator />
 
         <div className="flex items-center justify-between">
           <div>
-            <Label>{t('admin.voiceVideo.agora.cloudRecording' as any)}</Label>
-            <p className="text-xs text-muted-foreground">{t('admin.voiceVideo.agora.cloudRecordingHint' as any)}</p>
+            <Label>{t('admin.voiceVideo.agora.cloudRecording' as TranslationKey)}</Label>
+            <p className="text-xs text-muted-foreground">{t('admin.voiceVideo.agora.cloudRecordingHint' as TranslationKey)}</p>
           </div>
           <Switch
             checked={cfg.recording_config.enabled}
@@ -263,7 +269,7 @@ export function AgoraExternalProviderPanel() {
         {cfg.recording_config.enabled && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <Label>{t('admin.voiceVideo.agora.storageVendor' as any)}</Label>
+              <Label>{t('admin.voiceVideo.agora.storageVendor' as TranslationKey)}</Label>
               <Input
                 value={cfg.recording_config.storage_vendor ?? ''}
                 onChange={(e) =>
@@ -280,11 +286,11 @@ export function AgoraExternalProviderPanel() {
                     });
                   }
                 }}
-                placeholder={t('admin.voiceVideo.agora.storageVendorPlaceholder' as any)}
+                placeholder={t('admin.voiceVideo.agora.storageVendorPlaceholder' as TranslationKey)}
               />
             </div>
             <div>
-              <Label>{t('admin.voiceVideo.agora.storageBucket' as any)}</Label>
+              <Label>{t('admin.voiceVideo.agora.storageBucket' as TranslationKey)}</Label>
               <Input
                 value={cfg.recording_config.storage_bucket ?? ''}
                 onChange={(e) =>
@@ -309,13 +315,13 @@ export function AgoraExternalProviderPanel() {
 
         <div className="flex flex-wrap gap-2 pt-2">
           <Badge variant={fullySetUp ? 'default' : 'secondary'}>
-            {t('admin.voiceVideo.agora.status' as any)}:{' '}
-            {fullySetUp ? t('admin.voiceVideo.agora.readyOptIn' as any) : t('admin.voiceVideo.agora.notReady' as any)}
+            {t('admin.voiceVideo.agora.status' as TranslationKey)}:{' '}
+            {fullySetUp ? t('admin.voiceVideo.agora.readyOptIn' as TranslationKey) : t('admin.voiceVideo.agora.notReady' as TranslationKey)}
           </Badge>
-          <Badge variant="outline">{t('admin.voiceVideo.agora.selfHostedNo' as any)}</Badge>
-          <Badge variant="outline">{t('admin.voiceVideo.agora.autoSelectedNever' as any)}</Badge>
+          <Badge variant="outline">{t('admin.voiceVideo.agora.selfHostedNo' as TranslationKey)}</Badge>
+          <Badge variant="outline">{t('admin.voiceVideo.agora.autoSelectedNever' as TranslationKey)}</Badge>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }

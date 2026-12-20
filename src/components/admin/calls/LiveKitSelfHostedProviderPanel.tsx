@@ -15,7 +15,8 @@
  *   PUT  /api/admin/calls/livekit
  */
 import { useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,7 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   fetchLiveKitConfig,
   updateLiveKitConfig,
@@ -77,10 +78,10 @@ export function LiveKitSelfHostedProviderPanel() {
       const r = await fetchLiveKitConfig();
       setCfg(r.livekit);
       setSaved(r.livekit);
-    } catch (e: any) {
+    } catch (e: unknown) {
       toast({
-        title: t('admin.voiceVideo.livekit.loadFailed' as any),
-        description: e.message,
+        title: t('admin.voiceVideo.livekit.loadFailed' as TranslationKey),
+        description: e instanceof Error ? e.message : String(e),
         variant: 'destructive',
       });
     } finally {
@@ -90,6 +91,8 @@ export function LiveKitSelfHostedProviderPanel() {
 
   useEffect(() => {
     void load();
+    // Mount-only: load() reads t/toast, and a language switch must not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function save(patch: LiveKitConfigPatch) {
@@ -105,9 +108,9 @@ export function LiveKitSelfHostedProviderPanel() {
       if (patch.recording_storage && 'secret_key' in patch.recording_storage) setS3SecretEdit('');
       // Stale once config changes — force a fresh probe.
       setTestResult(null);
-      toast({ title: t('admin.voiceVideo.livekit.saved' as any) });
-    } catch (e: any) {
-      toast({ title: t('admin.voiceVideo.livekit.saveFailed' as any), description: e.message, variant: 'destructive' });
+      toast({ title: t('admin.voiceVideo.livekit.saved' as TranslationKey) });
+    } catch (e: unknown) {
+      toast({ title: t('admin.voiceVideo.livekit.saveFailed' as TranslationKey), description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
       throw e;
     } finally {
       setSaving(false);
@@ -140,8 +143,8 @@ export function LiveKitSelfHostedProviderPanel() {
     }
     if (!currentRtc) {
       toast({
-        title: t('admin.voiceVideo.livekit.rtcRequired' as any),
-        description: t('admin.voiceVideo.livekit.rtcRequiredHint' as any),
+        title: t('admin.voiceVideo.livekit.rtcRequired' as TranslationKey),
+        description: t('admin.voiceVideo.livekit.rtcRequiredHint' as TranslationKey),
         variant: 'destructive',
       });
       return;
@@ -152,15 +155,15 @@ export function LiveKitSelfHostedProviderPanel() {
       const r = await testLiveKitConnection();
       setTestResult(r);
       toast({
-        title: r.ok ? t('admin.voiceVideo.livekit.testOk' as any) : t('admin.voiceVideo.livekit.testFailed' as any),
+        title: r.ok ? t('admin.voiceVideo.livekit.testOk' as TranslationKey) : t('admin.voiceVideo.livekit.testFailed' as TranslationKey),
         description: r.ok
-          ? t('admin.voiceVideo.livekit.reached' as any, { url: r.rtc_url, latency: r.latency_ms })
-          : r.error || t('admin.voiceVideo.livekit.unknownError' as any),
+          ? t('admin.voiceVideo.livekit.reached' as TranslationKey, { url: r.rtc_url, latency: r.latency_ms })
+          : r.error || t('admin.voiceVideo.livekit.unknownError' as TranslationKey),
         variant: r.ok ? 'default' : 'destructive',
       });
-    } catch (e: any) {
-      setTestResult({ ok: false, error: e.message });
-      toast({ title: t('admin.voiceVideo.livekit.testFailed' as any), description: e.message, variant: 'destructive' });
+    } catch (e: unknown) {
+      setTestResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      toast({ title: t('admin.voiceVideo.livekit.testFailed' as TranslationKey), description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     } finally {
       setTesting(false);
     }
@@ -182,25 +185,26 @@ export function LiveKitSelfHostedProviderPanel() {
   const canTest = cfg.enabled && cfg.api_key_present && cfg.api_secret_present && !!(cfg.rtc_url ?? '').trim();
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Server className="h-5 w-5" /> LiveKit
-              <Badge variant="outline" className="gap-1">
-                <ShieldCheck className="h-3 w-3" /> {t('admin.voiceVideo.livekit.selfHosted' as any)}
+    <AdminPanel
+      icon={Server}
+      tone={ready ? 'success' : 'warning'}
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          LiveKit
+              <Badge variant="outline" className="gap-1 font-normal">
+                <ShieldCheck className="h-3 w-3" /> {t('admin.voiceVideo.livekit.selfHosted' as TranslationKey)}
               </Badge>
-              <Badge variant={ready ? 'default' : 'secondary'} className="gap-1">
+              <Badge variant={ready ? 'default' : 'secondary'} className="gap-1 font-normal">
                 {ready ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
-                {ready ? t('admin.voiceVideo.livekit.ready' as any) : t('admin.voiceVideo.livekit.notReady' as any)}
+                {ready ? t('admin.voiceVideo.livekit.ready' as TranslationKey) : t('admin.voiceVideo.livekit.notReady' as TranslationKey)}
               </Badge>
-            </CardTitle>
-            <CardDescription>{t('admin.voiceVideo.livekit.description' as any)}</CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
+        </span>
+      }
+      description={t('admin.voiceVideo.livekit.description' as TranslationKey)}
+      action={
+          <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-1.5">
             <Label htmlFor="livekit-enabled" className="text-sm">
-              {t('admin.voiceVideo.livekit.enabled' as any)}
+              {t('admin.voiceVideo.livekit.enabled' as TranslationKey)}
             </Label>
             <Switch
               id="livekit-enabled"
@@ -209,15 +213,14 @@ export function LiveKitSelfHostedProviderPanel() {
               disabled={saving}
             />
           </div>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-4">
+      }
+    >
+      <div className="space-y-4">
         {/* Readiness summary — mirrors backend livekitProvider.isReady() */}
         <div className="rounded-md border border-border p-3 space-y-2 bg-muted/20">
           <div className="flex items-center justify-between">
             <div className="text-xs font-semibold text-foreground">
-              {t('admin.voiceVideo.livekit.readiness' as any)}
+              {t('admin.voiceVideo.livekit.readiness' as TranslationKey)}
             </div>
             <Button
               size="sm"
@@ -226,8 +229,8 @@ export function LiveKitSelfHostedProviderPanel() {
               disabled={testing || saving || !canTest}
               title={
                 !canTest
-                  ? t('admin.voiceVideo.livekit.testDisabledHint' as any)
-                  : t('admin.voiceVideo.livekit.testHint' as any)
+                  ? t('admin.voiceVideo.livekit.testDisabledHint' as TranslationKey)
+                  : t('admin.voiceVideo.livekit.testHint' as TranslationKey)
               }
             >
               {testing ? (
@@ -235,17 +238,17 @@ export function LiveKitSelfHostedProviderPanel() {
               ) : (
                 <Plug className="h-3.5 w-3.5 me-1.5" />
               )}
-              {t('admin.voiceVideo.livekit.testConnection' as any)}
+              {t('admin.voiceVideo.livekit.testConnection' as TranslationKey)}
             </Button>
           </div>
           <div className="flex flex-wrap gap-2">
-            <ReadinessBadge ok={cfg.enabled} label={t('admin.voiceVideo.livekit.enabled' as any)} />
-            <ReadinessBadge ok={cfg.api_key_present} label={t('admin.voiceVideo.livekit.apiKey' as any)} />
-            <ReadinessBadge ok={cfg.api_secret_present} label={t('admin.voiceVideo.livekit.apiSecret' as any)} />
-            <ReadinessBadge ok={!!cfg.rtc_url} label={t('admin.voiceVideo.livekit.rtcUrl' as any)} />
+            <ReadinessBadge ok={cfg.enabled} label={t('admin.voiceVideo.livekit.enabled' as TranslationKey)} />
+            <ReadinessBadge ok={cfg.api_key_present} label={t('admin.voiceVideo.livekit.apiKey' as TranslationKey)} />
+            <ReadinessBadge ok={cfg.api_secret_present} label={t('admin.voiceVideo.livekit.apiSecret' as TranslationKey)} />
+            <ReadinessBadge ok={!!cfg.rtc_url} label={t('admin.voiceVideo.livekit.rtcUrl' as TranslationKey)} />
           </div>
           {!ready && (
-            <p className="text-[11px] text-muted-foreground">{t('admin.voiceVideo.livekit.readinessHint' as any)}</p>
+            <p className="text-[11px] text-muted-foreground">{t('admin.voiceVideo.livekit.readinessHint' as TranslationKey)}</p>
           )}
           {testResult && (
             <div
@@ -260,7 +263,7 @@ export function LiveKitSelfHostedProviderPanel() {
                 <div className="flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   <span>
-                    {t('admin.voiceVideo.livekit.reached' as any, {
+                    {t('admin.voiceVideo.livekit.reached' as TranslationKey, {
                       url: testResult.rtc_url,
                       latency: testResult.latency_ms,
                     })}
@@ -279,7 +282,7 @@ export function LiveKitSelfHostedProviderPanel() {
         {/* URLs */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <Label>{t('admin.voiceVideo.livekit.rtcUrl' as any)}</Label>
+            <Label>{t('admin.voiceVideo.livekit.rtcUrl' as TranslationKey)}</Label>
             <Input
               value={cfg.rtc_url ?? ''}
               onChange={(e) => setCfg({ ...cfg, rtc_url: e.target.value })}
@@ -289,10 +292,10 @@ export function LiveKitSelfHostedProviderPanel() {
               }}
               placeholder="wss://livekit.example.com"
             />
-            <p className="text-[11px] text-muted-foreground mt-1">{t('admin.voiceVideo.livekit.rtcHint' as any)}</p>
+            <p className="text-[11px] text-muted-foreground mt-1">{t('admin.voiceVideo.livekit.rtcHint' as TranslationKey)}</p>
           </div>
           <div>
-            <Label>{t('admin.voiceVideo.livekit.websocketUrl' as any)}</Label>
+            <Label>{t('admin.voiceVideo.livekit.websocketUrl' as TranslationKey)}</Label>
             <Input
               value={cfg.ws_url ?? ''}
               onChange={(e) => setCfg({ ...cfg, ws_url: e.target.value })}
@@ -303,11 +306,11 @@ export function LiveKitSelfHostedProviderPanel() {
               placeholder="wss://livekit.example.com"
             />
             <p className="text-[11px] text-muted-foreground mt-1">
-              {t('admin.voiceVideo.livekit.websocketHint' as any)}
+              {t('admin.voiceVideo.livekit.websocketHint' as TranslationKey)}
             </p>
           </div>
           <div>
-            <Label>{t('admin.voiceVideo.livekit.region' as any)}</Label>
+            <Label>{t('admin.voiceVideo.livekit.region' as TranslationKey)}</Label>
             <Input
               value={cfg.region ?? ''}
               onChange={(e) => setCfg({ ...cfg, region: e.target.value })}
@@ -319,7 +322,7 @@ export function LiveKitSelfHostedProviderPanel() {
             />
           </div>
           <div>
-            <Label>{t('admin.voiceVideo.livekit.turnDomain' as any)}</Label>
+            <Label>{t('admin.voiceVideo.livekit.turnDomain' as TranslationKey)}</Label>
             <Input
               value={cfg.turn_domain ?? ''}
               onChange={(e) => setCfg({ ...cfg, turn_domain: e.target.value })}
@@ -330,7 +333,7 @@ export function LiveKitSelfHostedProviderPanel() {
               placeholder="e.g. turn.example.com"
             />
             <p className="text-[11px] text-muted-foreground mt-1">
-              {t('admin.voiceVideo.livekit.turnDomainHint' as any)}
+              {t('admin.voiceVideo.livekit.turnDomainHint' as TranslationKey)}
             </p>
           </div>
         </div>
@@ -341,11 +344,11 @@ export function LiveKitSelfHostedProviderPanel() {
         <div className="space-y-3">
           <div>
             <div className="flex items-center justify-between">
-              <Label>{t('admin.voiceVideo.livekit.apiKey' as any)}</Label>
+              <Label>{t('admin.voiceVideo.livekit.apiKey' as TranslationKey)}</Label>
               <Badge variant={cfg.api_key_present ? 'default' : 'secondary'}>
                 {cfg.api_key_present
-                  ? t('admin.voiceVideo.livekit.configured' as any)
-                  : t('admin.voiceVideo.livekit.notSet' as any)}
+                  ? t('admin.voiceVideo.livekit.configured' as TranslationKey)
+                  : t('admin.voiceVideo.livekit.notSet' as TranslationKey)}
               </Badge>
             </div>
             <div className="flex gap-2 mt-1">
@@ -355,8 +358,8 @@ export function LiveKitSelfHostedProviderPanel() {
                 onChange={(e) => setApiKeyEdit(e.target.value)}
                 placeholder={
                   cfg.api_key_present
-                    ? t('admin.voiceVideo.livekit.keepCurrent' as any)
-                    : t('admin.voiceVideo.livekit.pasteApiKey' as any)
+                    ? t('admin.voiceVideo.livekit.keepCurrent' as TranslationKey)
+                    : t('admin.voiceVideo.livekit.pasteApiKey' as TranslationKey)
                 }
               />
               <Button
@@ -364,11 +367,11 @@ export function LiveKitSelfHostedProviderPanel() {
                 disabled={saving || apiKeyEdit === ''}
                 onClick={() => save({ api_key: apiKeyEdit })}
               >
-                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as any)}
+                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as TranslationKey)}
               </Button>
               {cfg.api_key_present && (
                 <Button variant="ghost" disabled={saving} onClick={() => save({ api_key: '' })}>
-                  {t('admin.voiceVideo.livekit.clear' as any)}
+                  {t('admin.voiceVideo.livekit.clear' as TranslationKey)}
                 </Button>
               )}
             </div>
@@ -376,11 +379,11 @@ export function LiveKitSelfHostedProviderPanel() {
 
           <div>
             <div className="flex items-center justify-between">
-              <Label>{t('admin.voiceVideo.livekit.apiSecret' as any)}</Label>
+              <Label>{t('admin.voiceVideo.livekit.apiSecret' as TranslationKey)}</Label>
               <Badge variant={cfg.api_secret_present ? 'default' : 'secondary'}>
                 {cfg.api_secret_present
-                  ? t('admin.voiceVideo.livekit.configured' as any)
-                  : t('admin.voiceVideo.livekit.notSet' as any)}
+                  ? t('admin.voiceVideo.livekit.configured' as TranslationKey)
+                  : t('admin.voiceVideo.livekit.notSet' as TranslationKey)}
               </Badge>
             </div>
             <div className="flex gap-2 mt-1">
@@ -390,8 +393,8 @@ export function LiveKitSelfHostedProviderPanel() {
                 onChange={(e) => setApiSecretEdit(e.target.value)}
                 placeholder={
                   cfg.api_secret_present
-                    ? t('admin.voiceVideo.livekit.keepCurrent' as any)
-                    : t('admin.voiceVideo.livekit.pasteApiSecret' as any)
+                    ? t('admin.voiceVideo.livekit.keepCurrent' as TranslationKey)
+                    : t('admin.voiceVideo.livekit.pasteApiSecret' as TranslationKey)
                 }
               />
               <Button
@@ -399,11 +402,11 @@ export function LiveKitSelfHostedProviderPanel() {
                 disabled={saving || apiSecretEdit === ''}
                 onClick={() => save({ api_secret: apiSecretEdit })}
               >
-                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as any)}
+                <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as TranslationKey)}
               </Button>
               {cfg.api_secret_present && (
                 <Button variant="ghost" disabled={saving} onClick={() => save({ api_secret: '' })}>
-                  {t('admin.voiceVideo.livekit.clear' as any)}
+                  {t('admin.voiceVideo.livekit.clear' as TranslationKey)}
                 </Button>
               )}
             </div>
@@ -416,15 +419,15 @@ export function LiveKitSelfHostedProviderPanel() {
         <div>
           <div className="flex items-center justify-between">
             <div>
-              <Label>{t('admin.voiceVideo.livekit.webhookSecret' as any)}</Label>
+              <Label>{t('admin.voiceVideo.livekit.webhookSecret' as TranslationKey)}</Label>
               <p className="text-[11px] text-muted-foreground">
-                {t('admin.voiceVideo.livekit.webhookSecretHint' as any)}
+                {t('admin.voiceVideo.livekit.webhookSecretHint' as TranslationKey)}
               </p>
             </div>
             <Badge variant={cfg.webhook_secret_present ? 'default' : 'secondary'}>
               {cfg.webhook_secret_present
-                ? t('admin.voiceVideo.livekit.configured' as any)
-                : t('admin.voiceVideo.livekit.notSet' as any)}
+                ? t('admin.voiceVideo.livekit.configured' as TranslationKey)
+                : t('admin.voiceVideo.livekit.notSet' as TranslationKey)}
             </Badge>
           </div>
           <div className="flex gap-2 mt-1">
@@ -434,8 +437,8 @@ export function LiveKitSelfHostedProviderPanel() {
               onChange={(e) => setWebhookSecretEdit(e.target.value)}
               placeholder={
                 cfg.webhook_secret_present
-                  ? t('admin.voiceVideo.livekit.keepCurrent' as any)
-                  : t('admin.voiceVideo.livekit.webhookSecretPlaceholder' as any)
+                  ? t('admin.voiceVideo.livekit.keepCurrent' as TranslationKey)
+                  : t('admin.voiceVideo.livekit.webhookSecretPlaceholder' as TranslationKey)
               }
             />
             <Button
@@ -443,11 +446,11 @@ export function LiveKitSelfHostedProviderPanel() {
               disabled={saving || webhookSecretEdit === ''}
               onClick={() => save({ webhook_secret: webhookSecretEdit })}
             >
-              <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as any)}
+              <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as TranslationKey)}
             </Button>
             {cfg.webhook_secret_present && (
               <Button variant="ghost" disabled={saving} onClick={() => save({ webhook_secret: '' })}>
-                {t('admin.voiceVideo.livekit.clear' as any)}
+                {t('admin.voiceVideo.livekit.clear' as TranslationKey)}
               </Button>
             )}
           </div>
@@ -458,14 +461,14 @@ export function LiveKitSelfHostedProviderPanel() {
         {/* Egress */}
         <div className="flex items-center justify-between">
           <div>
-            <Label>{t('admin.voiceVideo.livekit.egress' as any)}</Label>
-            <p className="text-[11px] text-muted-foreground">{t('admin.voiceVideo.livekit.egressHint' as any)}</p>
+            <Label>{t('admin.voiceVideo.livekit.egress' as TranslationKey)}</Label>
+            <p className="text-[11px] text-muted-foreground">{t('admin.voiceVideo.livekit.egressHint' as TranslationKey)}</p>
           </div>
           <Switch checked={cfg.egress_enabled} onCheckedChange={(v) => save({ egress_enabled: v })} disabled={saving} />
         </div>
         {cfg.egress_enabled && (
           <div>
-            <Label>{t('admin.voiceVideo.livekit.egressUrl' as any)}</Label>
+            <Label>{t('admin.voiceVideo.livekit.egressUrl' as TranslationKey)}</Label>
             <Input
               value={cfg.egress_url ?? ''}
               onChange={(e) => setCfg({ ...cfg, egress_url: e.target.value })}
@@ -484,11 +487,11 @@ export function LiveKitSelfHostedProviderPanel() {
             <Separator />
             <div className="space-y-3">
               <div className="text-xs font-semibold text-foreground">
-                {t('admin.voiceVideo.livekit.storageTitle' as any)}
+                {t('admin.voiceVideo.livekit.storageTitle' as TranslationKey)}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <Label>{t('admin.voiceVideo.livekit.vendor' as any)}</Label>
+                  <Label>{t('admin.voiceVideo.livekit.vendor' as TranslationKey)}</Label>
                   <select
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     value={cfg.recording_storage.vendor ?? ''}
@@ -499,13 +502,13 @@ export function LiveKitSelfHostedProviderPanel() {
                     }}
                     disabled={saving}
                   >
-                    <option value="">— {t('admin.voiceVideo.livekit.none' as any)} —</option>
+                    <option value="">— {t('admin.voiceVideo.livekit.none' as TranslationKey)} —</option>
                     <option value="s3">AWS S3</option>
-                    <option value="s3_compatible">{t('admin.voiceVideo.livekit.s3Compatible' as any)}</option>
+                    <option value="s3_compatible">{t('admin.voiceVideo.livekit.s3Compatible' as TranslationKey)}</option>
                   </select>
                 </div>
                 <div>
-                  <Label>{t('admin.voiceVideo.livekit.bucket' as any)}</Label>
+                  <Label>{t('admin.voiceVideo.livekit.bucket' as TranslationKey)}</Label>
                   <Input
                     value={cfg.recording_storage.bucket ?? ''}
                     onChange={(e) =>
@@ -524,7 +527,7 @@ export function LiveKitSelfHostedProviderPanel() {
                   />
                 </div>
                 <div>
-                  <Label>{t('admin.voiceVideo.livekit.storageRegion' as any)}</Label>
+                  <Label>{t('admin.voiceVideo.livekit.storageRegion' as TranslationKey)}</Label>
                   <Input
                     value={cfg.recording_storage.region ?? ''}
                     onChange={(e) =>
@@ -543,7 +546,7 @@ export function LiveKitSelfHostedProviderPanel() {
                   />
                 </div>
                 <div>
-                  <Label>{t('admin.voiceVideo.livekit.endpoint' as any)}</Label>
+                  <Label>{t('admin.voiceVideo.livekit.endpoint' as TranslationKey)}</Label>
                   <Input
                     value={cfg.recording_storage.endpoint ?? ''}
                     onChange={(e) =>
@@ -564,7 +567,7 @@ export function LiveKitSelfHostedProviderPanel() {
               </div>
               <div className="flex items-center justify-between">
                 <Label htmlFor="lk-fps" className="text-sm">
-                  {t('admin.voiceVideo.livekit.forcePathStyle' as any)}
+                  {t('admin.voiceVideo.livekit.forcePathStyle' as TranslationKey)}
                 </Label>
                 <Switch
                   id="lk-fps"
@@ -576,11 +579,11 @@ export function LiveKitSelfHostedProviderPanel() {
 
               <div>
                 <div className="flex items-center justify-between">
-                  <Label>{t('admin.voiceVideo.livekit.accessKey' as any)}</Label>
+                  <Label>{t('admin.voiceVideo.livekit.accessKey' as TranslationKey)}</Label>
                   <Badge variant={cfg.recording_storage.access_key_present ? 'default' : 'secondary'}>
                     {cfg.recording_storage.access_key_present
-                      ? t('admin.voiceVideo.livekit.configured' as any)
-                      : t('admin.voiceVideo.livekit.notSet' as any)}
+                      ? t('admin.voiceVideo.livekit.configured' as TranslationKey)
+                      : t('admin.voiceVideo.livekit.notSet' as TranslationKey)}
                   </Badge>
                 </div>
                 <div className="flex gap-2 mt-1">
@@ -590,8 +593,8 @@ export function LiveKitSelfHostedProviderPanel() {
                     onChange={(e) => setS3AccessEdit(e.target.value)}
                     placeholder={
                       cfg.recording_storage.access_key_present
-                        ? t('admin.voiceVideo.livekit.keep' as any)
-                        : t('admin.voiceVideo.livekit.s3AccessKey' as any)
+                        ? t('admin.voiceVideo.livekit.keep' as TranslationKey)
+                        : t('admin.voiceVideo.livekit.s3AccessKey' as TranslationKey)
                     }
                   />
                   <Button
@@ -599,7 +602,7 @@ export function LiveKitSelfHostedProviderPanel() {
                     disabled={saving || s3AccessEdit === ''}
                     onClick={() => save({ recording_storage: { access_key: s3AccessEdit } })}
                   >
-                    <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as any)}
+                    <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as TranslationKey)}
                   </Button>
                   {cfg.recording_storage.access_key_present && (
                     <Button
@@ -607,7 +610,7 @@ export function LiveKitSelfHostedProviderPanel() {
                       disabled={saving}
                       onClick={() => save({ recording_storage: { access_key: '' } })}
                     >
-                      {t('admin.voiceVideo.livekit.clear' as any)}
+                      {t('admin.voiceVideo.livekit.clear' as TranslationKey)}
                     </Button>
                   )}
                 </div>
@@ -615,11 +618,11 @@ export function LiveKitSelfHostedProviderPanel() {
 
               <div>
                 <div className="flex items-center justify-between">
-                  <Label>{t('admin.voiceVideo.livekit.secretKey' as any)}</Label>
+                  <Label>{t('admin.voiceVideo.livekit.secretKey' as TranslationKey)}</Label>
                   <Badge variant={cfg.recording_storage.secret_key_present ? 'default' : 'secondary'}>
                     {cfg.recording_storage.secret_key_present
-                      ? t('admin.voiceVideo.livekit.configured' as any)
-                      : t('admin.voiceVideo.livekit.notSet' as any)}
+                      ? t('admin.voiceVideo.livekit.configured' as TranslationKey)
+                      : t('admin.voiceVideo.livekit.notSet' as TranslationKey)}
                   </Badge>
                 </div>
                 <div className="flex gap-2 mt-1">
@@ -629,8 +632,8 @@ export function LiveKitSelfHostedProviderPanel() {
                     onChange={(e) => setS3SecretEdit(e.target.value)}
                     placeholder={
                       cfg.recording_storage.secret_key_present
-                        ? t('admin.voiceVideo.livekit.keep' as any)
-                        : t('admin.voiceVideo.livekit.s3SecretKey' as any)
+                        ? t('admin.voiceVideo.livekit.keep' as TranslationKey)
+                        : t('admin.voiceVideo.livekit.s3SecretKey' as TranslationKey)
                     }
                   />
                   <Button
@@ -638,7 +641,7 @@ export function LiveKitSelfHostedProviderPanel() {
                     disabled={saving || s3SecretEdit === ''}
                     onClick={() => save({ recording_storage: { secret_key: s3SecretEdit } })}
                   >
-                    <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as any)}
+                    <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.livekit.save' as TranslationKey)}
                   </Button>
                   {cfg.recording_storage.secret_key_present && (
                     <Button
@@ -646,7 +649,7 @@ export function LiveKitSelfHostedProviderPanel() {
                       disabled={saving}
                       onClick={() => save({ recording_storage: { secret_key: '' } })}
                     >
-                      {t('admin.voiceVideo.livekit.clear' as any)}
+                      {t('admin.voiceVideo.livekit.clear' as TranslationKey)}
                     </Button>
                   )}
                 </div>
@@ -659,10 +662,10 @@ export function LiveKitSelfHostedProviderPanel() {
 
         <Alert>
           <Info className="h-4 w-4" />
-          <AlertTitle>{t('admin.voiceVideo.livekit.networkTitle' as any)}</AlertTitle>
-          <AlertDescription>{t('admin.voiceVideo.livekit.networkHint' as any)}</AlertDescription>
+          <AlertTitle>{t('admin.voiceVideo.livekit.networkTitle' as TranslationKey)}</AlertTitle>
+          <AlertDescription>{t('admin.voiceVideo.livekit.networkHint' as TranslationKey)}</AlertDescription>
         </Alert>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }

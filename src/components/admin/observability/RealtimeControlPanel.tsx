@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -16,10 +16,10 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { ArrowDown, ArrowUp, Lock, RotateCcw, Save } from 'lucide-react';
+import { ArrowDown, ArrowUp, History, ListOrdered, Lock, Radio, RotateCcw, Save, SlidersHorizontal, TrendingDown } from 'lucide-react';
 import { realtimeControlApi, type RealtimeControlSettings, type RealtimeProviderId } from '@/lib/realtime-control-api';
 import FailoverStatePanel from './FailoverStatePanel';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 const PROVIDER_LABEL: Record<RealtimeProviderId, string> = {
   centrifugo: 'Centrifugo',
@@ -133,21 +133,21 @@ export default function RealtimeControlPanel() {
       setDraft(settings);
       qc.invalidateQueries({ queryKey: ['admin-realtime-control'] });
       qc.invalidateQueries({ queryKey: ['admin-realtime-control-audit'] });
-      toast({ title: t('admin.observability.realtimeControl.saved' as any) });
+      toast({ title: t('admin.observability.realtimeControl.saved' as TranslationKey) });
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.realtimeControl.saveFailed' as any),
+        title: t('admin.observability.realtimeControl.saveFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
   });
 
   if (q.isLoading || !draft) {
-    return <p className="text-muted-foreground text-sm">{t('admin.observability.realtimeControl.loading' as any)}</p>;
+    return <p className="text-muted-foreground text-sm">{t('admin.observability.realtimeControl.loading' as TranslationKey)}</p>;
   }
   if (q.error || !q.data) {
-    return <p className="text-destructive text-sm">{t('admin.observability.realtimeControl.loadFailed' as any)}</p>;
+    return <p className="text-destructive text-sm">{t('admin.observability.realtimeControl.loadFailed' as TranslationKey)}</p>;
   }
 
   const set = <K extends keyof RealtimeControlSettings>(k: K, v: RealtimeControlSettings[K]) =>
@@ -174,101 +174,85 @@ export default function RealtimeControlPanel() {
   return (
     <div className="space-y-6">
       {/* Active provider snapshot */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.realtimeControl.activeProvider' as any)}
-          </CardTitle>
-          <CardDescription>
-            {t('admin.observability.realtimeControl.activeDescriptionBefore' as any)}
+      <AdminPanel icon={Radio} title={t('admin.observability.realtimeControl.activeProvider' as TranslationKey)} description={<>{t('admin.observability.realtimeControl.activeDescriptionBefore' as TranslationKey)}
             <span className="font-mono"> realtime_provider_lock</span>.
-            {t('admin.observability.realtimeControl.activeDescriptionAfter' as any)}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+            {t('admin.observability.realtimeControl.activeDescriptionAfter' as TranslationKey)}</>}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.configured' as any)}
+                {t('admin.observability.realtimeControl.configured' as TranslationKey)}
               </p>
               <p className="font-mono text-sm text-foreground">{active.configured_vendor}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.effective' as any)}
+                {t('admin.observability.realtimeControl.effective' as TranslationKey)}
               </p>
               <p className="font-mono text-sm text-foreground">{active.effective_vendor}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">{t('admin.observability.realtimeControl.source' as any)}</p>
+              <p className="text-xs text-muted-foreground">{t('admin.observability.realtimeControl.source' as TranslationKey)}</p>
               <p className="font-mono text-sm text-foreground">{active.source}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">{t('admin.observability.realtimeControl.health' as any)}</p>
+              <p className="text-xs text-muted-foreground">{t('admin.observability.realtimeControl.health' as TranslationKey)}</p>
               <div>
                 {healthBadge(
                   active.health.status,
-                  t(`admin.observability.realtimeControl.status.${active.health.status}` as any),
+                  t(`admin.observability.realtimeControl.status.${active.health.status}` as TranslationKey),
                 )}
               </div>
             </div>
           </div>
           {active.health.message && <p className="mt-2 text-xs text-muted-foreground">{active.health.message}</p>}
-        </CardContent>
-      </Card>
+              </AdminPanel>
 
       {/* Phase 6B — Failover engine state */}
       <FailoverStatePanel />
 
       {/* Degradation policy */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.realtimeControl.degradation.title' as any)}
-          </CardTitle>
-          <CardDescription>{t('admin.observability.realtimeControl.degradation.description' as any)}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel icon={TrendingDown} tone="warning" title={t('admin.observability.realtimeControl.degradation.title' as TranslationKey)} description={t('admin.observability.realtimeControl.degradation.description' as TranslationKey)}>
+        <div className="space-y-3">
           <BoolRow
             id="deg-enabled"
-            label={t('admin.observability.realtimeControl.degradation.enable' as any)}
-            hint={t('admin.observability.realtimeControl.degradation.enableHint' as any)}
+            label={t('admin.observability.realtimeControl.degradation.enable' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.degradation.enableHint' as TranslationKey)}
             checked={draft.realtime_degraded_mode_enabled}
             onChange={(v) => set('realtime_degraded_mode_enabled', v)}
           />
           <BoolRow
             id="deg-typing"
-            label={t('admin.observability.realtimeControl.degradation.disableTyping' as any)}
-            hint={t('admin.observability.realtimeControl.degradation.disableTypingHint' as any)}
+            label={t('admin.observability.realtimeControl.degradation.disableTyping' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.degradation.disableTypingHint' as TranslationKey)}
             checked={draft.realtime_disable_typing_on_overload}
             onChange={(v) => set('realtime_disable_typing_on_overload', v)}
           />
           <BoolRow
             id="deg-polling"
-            label={t('admin.observability.realtimeControl.degradation.forcePolling' as any)}
-            hint={t('admin.observability.realtimeControl.degradation.forcePollingHint' as any)}
+            label={t('admin.observability.realtimeControl.degradation.forcePolling' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.degradation.forcePollingHint' as TranslationKey)}
             checked={draft.realtime_force_polling_on_critical_degradation}
             onChange={(v) => set('realtime_force_polling_on_critical_degradation', v)}
           />
           <BoolRow
             id="deg-auto-recover"
-            label={t('admin.observability.realtimeControl.degradation.autoRecover' as any)}
-            hint={t('admin.observability.realtimeControl.degradation.autoRecoverHint' as any)}
+            label={t('admin.observability.realtimeControl.degradation.autoRecover' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.degradation.autoRecoverHint' as TranslationKey)}
             checked={draft.realtime_degraded_mode_auto_recover}
             onChange={(v) => set('realtime_degraded_mode_auto_recover', v)}
           />
           <BoolRow
             id="deg-fail-open"
-            label={t('admin.observability.realtimeControl.degradation.failOpen' as any)}
-            hint={t('admin.observability.realtimeControl.degradation.failOpenHint' as any)}
+            label={t('admin.observability.realtimeControl.degradation.failOpen' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.degradation.failOpenHint' as TranslationKey)}
             checked={draft.realtime_fail_open_if_control_plane_stale}
             onChange={(v) => set('realtime_fail_open_if_control_plane_stale', v)}
           />
           <div className="grid gap-4 sm:grid-cols-2">
             <NumberField
               id="deg-backoff"
-              label={t('admin.observability.realtimeControl.degradation.backoff' as any)}
-              hint={t('admin.observability.realtimeControl.degradation.backoffHint' as any)}
+              label={t('admin.observability.realtimeControl.degradation.backoff' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.degradation.backoffHint' as TranslationKey)}
               value={draft.realtime_reconnect_backoff_multiplier_on_overload}
               onChange={(n) => set('realtime_reconnect_backoff_multiplier_on_overload', n)}
               step={0.1}
@@ -277,26 +261,20 @@ export default function RealtimeControlPanel() {
             />
             <NumberField
               id="deg-ttl"
-              label={t('admin.observability.realtimeControl.degradation.ttl' as any)}
-              hint={t('admin.observability.realtimeControl.degradation.ttlHint' as any)}
+              label={t('admin.observability.realtimeControl.degradation.ttl' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.degradation.ttlHint' as TranslationKey)}
               value={draft.realtime_degraded_mode_ttl_seconds}
               onChange={(n) => set('realtime_degraded_mode_ttl_seconds', n)}
               min={30}
               max={86_400}
             />
           </div>
-        </CardContent>
-      </Card>
+                </div>
+      </AdminPanel>
 
       {/* Provider priority */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.realtimeControl.priority.title' as any)}
-          </CardTitle>
-          <CardDescription>{t('admin.observability.realtimeControl.priority.description' as any)}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel icon={ListOrdered} tone="sky" title={t('admin.observability.realtimeControl.priority.title' as TranslationKey)} description={t('admin.observability.realtimeControl.priority.description' as TranslationKey)}>
+        <div className="space-y-3">
           <div className="space-y-2">
             {draft.realtime_provider_order.map((p, idx) => (
               <div key={p} className="flex items-center justify-between rounded-md border border-border px-3 py-2">
@@ -306,7 +284,7 @@ export default function RealtimeControlPanel() {
                   </Badge>
                   <span className="text-sm text-foreground">
                     {p === 'polling_builtin'
-                      ? t('admin.observability.realtimeControl.pollingBuiltin' as any)
+                      ? t('admin.observability.realtimeControl.pollingBuiltin' as TranslationKey)
                       : PROVIDER_LABEL[p]}
                   </span>
                   <span className="text-xs text-muted-foreground font-mono">{p}</span>
@@ -317,7 +295,7 @@ export default function RealtimeControlPanel() {
                     variant="ghost"
                     onClick={() => moveProvider(idx, -1)}
                     disabled={idx === 0}
-                    aria-label={t('admin.observability.realtimeControl.priority.moveUp' as any)}
+                    aria-label={t('admin.observability.realtimeControl.priority.moveUp' as TranslationKey)}
                   >
                     <ArrowUp className="h-4 w-4" />
                   </Button>
@@ -326,7 +304,7 @@ export default function RealtimeControlPanel() {
                     variant="ghost"
                     onClick={() => moveProvider(idx, 1)}
                     disabled={idx === draft.realtime_provider_order.length - 1}
-                    aria-label={t('admin.observability.realtimeControl.priority.moveDown' as any)}
+                    aria-label={t('admin.observability.realtimeControl.priority.moveDown' as TranslationKey)}
                   >
                     <ArrowDown className="h-4 w-4" />
                   </Button>
@@ -338,7 +316,7 @@ export default function RealtimeControlPanel() {
           <div className="space-y-1">
             <Label className="text-foreground flex items-center gap-2">
               <Lock className="h-3.5 w-3.5" />
-              {t('admin.observability.realtimeControl.priority.manualLock' as any)}
+              {t('admin.observability.realtimeControl.priority.manualLock' as TranslationKey)}
             </Label>
             <Select
               value={draft.realtime_provider_lock ?? '__none'}
@@ -349,52 +327,46 @@ export default function RealtimeControlPanel() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none">
-                  {t('admin.observability.realtimeControl.priority.noneAuto' as any)}
+                  {t('admin.observability.realtimeControl.priority.noneAuto' as TranslationKey)}
                 </SelectItem>
                 {ALL_PROVIDERS.map((p) => (
                   <SelectItem key={p} value={p}>
                     {p === 'polling_builtin'
-                      ? t('admin.observability.realtimeControl.pollingBuiltin' as any)
+                      ? t('admin.observability.realtimeControl.pollingBuiltin' as TranslationKey)
                       : PROVIDER_LABEL[p]}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              {t('admin.observability.realtimeControl.priority.lockHint' as any)}
+              {t('admin.observability.realtimeControl.priority.lockHint' as TranslationKey)}
             </p>
           </div>
-        </CardContent>
-      </Card>
+                </div>
+      </AdminPanel>
 
       {/* Failover thresholds */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.realtimeControl.thresholds.title' as any)}
-          </CardTitle>
-          <CardDescription>{t('admin.observability.realtimeControl.thresholds.description' as any)}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel icon={SlidersHorizontal} tone="violet" title={t('admin.observability.realtimeControl.thresholds.title' as TranslationKey)} description={t('admin.observability.realtimeControl.thresholds.description' as TranslationKey)}>
+        <div className="space-y-3">
           <BoolRow
             id="fo-enabled"
-            label={t('admin.observability.realtimeControl.thresholds.enableFailover' as any)}
-            hint={t('admin.observability.realtimeControl.thresholds.enableFailoverHint' as any)}
+            label={t('admin.observability.realtimeControl.thresholds.enableFailover' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.thresholds.enableFailoverHint' as TranslationKey)}
             checked={draft.realtime_failover_enabled}
             onChange={(v) => set('realtime_failover_enabled', v)}
           />
           <BoolRow
             id="fb-enabled"
-            label={t('admin.observability.realtimeControl.thresholds.enableFailback' as any)}
-            hint={t('admin.observability.realtimeControl.thresholds.enableFailbackHint' as any)}
+            label={t('admin.observability.realtimeControl.thresholds.enableFailback' as TranslationKey)}
+            hint={t('admin.observability.realtimeControl.thresholds.enableFailbackHint' as TranslationKey)}
             checked={draft.realtime_failback_enabled}
             onChange={(v) => set('realtime_failback_enabled', v)}
           />
           <div className="grid gap-4 sm:grid-cols-2">
             <NumberField
               id="fo-cooldown"
-              label={t('admin.observability.realtimeControl.thresholds.cooldown' as any)}
-              hint={t('admin.observability.realtimeControl.thresholds.cooldownHint' as any)}
+              label={t('admin.observability.realtimeControl.thresholds.cooldown' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.thresholds.cooldownHint' as TranslationKey)}
               value={draft.realtime_failover_cooldown_seconds}
               onChange={(n) => set('realtime_failover_cooldown_seconds', n)}
               min={30}
@@ -402,8 +374,8 @@ export default function RealtimeControlPanel() {
             />
             <NumberField
               id="fb-stable"
-              label={t('admin.observability.realtimeControl.thresholds.stableWindow' as any)}
-              hint={t('admin.observability.realtimeControl.thresholds.stableWindowHint' as any)}
+              label={t('admin.observability.realtimeControl.thresholds.stableWindow' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.thresholds.stableWindowHint' as TranslationKey)}
               value={draft.realtime_failback_stable_window_seconds}
               onChange={(n) => set('realtime_failback_stable_window_seconds', n)}
               min={30}
@@ -411,8 +383,8 @@ export default function RealtimeControlPanel() {
             />
             <NumberField
               id="fo-error"
-              label={t('admin.observability.realtimeControl.thresholds.errorRate' as any)}
-              hint={t('admin.observability.realtimeControl.thresholds.errorRateHint' as any)}
+              label={t('admin.observability.realtimeControl.thresholds.errorRate' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.thresholds.errorRateHint' as TranslationKey)}
               value={draft.realtime_failover_error_threshold}
               onChange={(n) => set('realtime_failover_error_threshold', n)}
               step={0.005}
@@ -421,8 +393,8 @@ export default function RealtimeControlPanel() {
             />
             <NumberField
               id="fo-latency"
-              label={t('admin.observability.realtimeControl.thresholds.latency' as any)}
-              hint={t('admin.observability.realtimeControl.thresholds.latencyHint' as any)}
+              label={t('admin.observability.realtimeControl.thresholds.latency' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.thresholds.latencyHint' as TranslationKey)}
               value={draft.realtime_failover_latency_threshold_ms}
               onChange={(n) => set('realtime_failover_latency_threshold_ms', n)}
               min={50}
@@ -430,59 +402,53 @@ export default function RealtimeControlPanel() {
             />
             <NumberField
               id="fo-window"
-              label={t('admin.observability.realtimeControl.thresholds.healthWindow' as any)}
-              hint={t('admin.observability.realtimeControl.thresholds.healthWindowHint' as any)}
+              label={t('admin.observability.realtimeControl.thresholds.healthWindow' as TranslationKey)}
+              hint={t('admin.observability.realtimeControl.thresholds.healthWindowHint' as TranslationKey)}
               value={draft.realtime_failover_health_window_seconds}
               onChange={(n) => set('realtime_failover_health_window_seconds', n)}
               min={30}
               max={86_400}
             />
           </div>
-        </CardContent>
-      </Card>
+                </div>
+      </AdminPanel>
 
       {/* Save bar */}
       <div className="flex items-center justify-end gap-2">
         <Button variant="outline" onClick={resetDefaults} disabled={save.isPending}>
           <RotateCcw className="h-4 w-4 me-2" />
-          {t('admin.observability.realtimeControl.resetDefaults' as any)}
+          {t('admin.observability.realtimeControl.resetDefaults' as TranslationKey)}
         </Button>
         <Button onClick={() => draft && save.mutate(draft)} disabled={!dirty || save.isPending}>
           <Save className="h-4 w-4 me-2" />
           {save.isPending
-            ? t('admin.observability.realtimeControl.saving' as any)
+            ? t('admin.observability.realtimeControl.saving' as TranslationKey)
             : dirty
-              ? t('admin.observability.realtimeControl.saveChanges' as any)
-              : t('admin.observability.realtimeControl.noChanges' as any)}
+              ? t('admin.observability.realtimeControl.saveChanges' as TranslationKey)
+              : t('admin.observability.realtimeControl.noChanges' as TranslationKey)}
         </Button>
       </div>
 
       {/* Audit */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.realtimeControl.audit.title' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
+      <AdminPanel icon={History} tone="neutral" title={t('admin.observability.realtimeControl.audit.title' as TranslationKey)} flush>
+          <Table className="admin-table-cards">
             <TableHeader>
               <TableRow>
-                <TableHead>{t('admin.observability.realtimeControl.audit.time' as any)}</TableHead>
-                <TableHead>{t('admin.observability.realtimeControl.audit.action' as any)}</TableHead>
-                <TableHead>{t('admin.observability.realtimeControl.audit.result' as any)}</TableHead>
-                <TableHead>{t('admin.observability.realtimeControl.audit.diff' as any)}</TableHead>
+                <TableHead>{t('admin.observability.realtimeControl.audit.time' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.realtimeControl.audit.action' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.realtimeControl.audit.result' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.realtimeControl.audit.diff' as TranslationKey)}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {(auditQ.data ?? []).map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+                  <TableCell data-label={t('admin.observability.realtimeControl.audit.time' as TranslationKey)} className="text-muted-foreground text-xs whitespace-nowrap">
                     {new Date(e.created_at).toLocaleString(locale)}
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{e.action}</TableCell>
-                  <TableCell className="text-xs">{e.result ?? '—'}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground max-w-[420px] truncate">
+                  <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{e.action}</TableCell>
+                  <TableCell data-label={t('admin.observability.realtimeControl.audit.result' as TranslationKey)} className="text-xs">{e.result ?? '—'}</TableCell>
+                  <TableCell data-label={t('admin.observability.realtimeControl.audit.diff' as TranslationKey)} className="text-xs text-muted-foreground max-w-[420px] truncate">
                     {e.config_diff && Object.keys(e.config_diff).length ? JSON.stringify(e.config_diff) : '—'}
                   </TableCell>
                 </TableRow>
@@ -490,14 +456,13 @@ export default function RealtimeControlPanel() {
               {!auditQ.isLoading && (auditQ.data?.length ?? 0) === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="text-center text-muted-foreground text-sm">
-                    {t('admin.observability.realtimeControl.audit.empty' as any)}
+                    {t('admin.observability.realtimeControl.audit.empty' as TranslationKey)}
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+              </AdminPanel>
     </div>
   );
 }

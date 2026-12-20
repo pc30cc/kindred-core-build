@@ -1,7 +1,12 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { useAdminRuntimeConfig } from '@/hooks/useAdmin';
-import { CheckCircle, Activity, AlertTriangle, AlertOctagon, Gauge, Shield } from 'lucide-react';
+import {
+  CheckCircle, Activity, AlertTriangle, AlertOctagon, Gauge, Shield, Server, ArrowUpRight, Clock,
+  Repeat, Siren, HeartPulse, Settings2, Radio,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchMetricsSummary } from '@/lib/admin-metrics-api';
@@ -14,7 +19,7 @@ import {
 import SystemDegradedBanner from '@/components/admin/observability/SystemDegradedBanner';
 import EffectivePolicyPanel from '@/components/admin/observability/EffectivePolicyPanel';
 import { fetchSla, fetchWorkspaceHealth } from '@/lib/admin-reliability-api';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 export default function AdminSystemPage() {
   const { t } = useTranslation();
@@ -80,214 +85,221 @@ export default function AdminSystemPage() {
     return `${v.toFixed(1)} ${u[i]}`;
   };
 
+  const k = (key: string) => t(`adminPages.systemMonitor.system.${key}` as TranslationKey);
+  const sla = slaQ.data?.summary;
+
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-foreground">{t('admin.system.title')}</h1>
+      <AdminPageHeader
+        icon={Server}
+        title={t('admin.system.title')}
+        description={k('description')}
+        actions={(
+          <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <Link to="/admin/observability">
+              <Activity className="h-4 w-4" />
+              {k('openMonitoring')}
+            </Link>
+          </Button>
+        )}
+      />
       <SystemDegradedBanner />
-      <EffectivePolicyPanel />
 
       {activeAlerts.length > 0 && (
-        <Card
-          className={
-            hasCritical
-              ? 'bg-destructive/10 border-destructive/40'
-              : 'bg-warning/10 border-warning/40'
-          }
+        <AdminPanel
+          icon={hasCritical ? AlertOctagon : AlertTriangle}
+          tone={hasCritical ? 'danger' : 'warning'}
+          className={hasCritical ? 'border-destructive/40' : 'border-warning/40'}
+          title={t('admin.system.activeAlerts', { count: activeAlertsQ.data?.active.length ?? 0 })}
+          action={<PanelLink to="/admin/observability">{t('admin.system.viewAll')}</PanelLink>}
         >
-          <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle
-              className={`text-sm flex items-center gap-2 ${
-                hasCritical ? 'text-destructive' : 'text-warning'
-              }`}
-            >
-              {hasCritical ? (
-                <AlertOctagon className="h-4 w-4" />
-              ) : (
-                <AlertTriangle className="h-4 w-4" />
-              )}
-              {t('admin.system.activeAlerts', { count: activeAlertsQ.data?.active.length ?? 0 })}
-            </CardTitle>
-            <Link
-              to="/admin/observability"
-              className="text-xs text-primary hover:underline"
-            >
-              {t('admin.system.viewAll')} →
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-2">
+          <ul className="space-y-2">
             {activeAlerts.map((a: ActiveAlert) => (
-              <div
+              <li
                 key={a.id}
-                className="flex items-center justify-between rounded-md border border-border bg-background/50 px-3 py-2"
+                className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Badge
-                    className={
-                      a.severity === 'critical'
-                        ? 'bg-destructive/20 text-destructive'
-                        : 'bg-warning/20 text-warning'
-                    }
-                  >
-                    {a.severity}
-                  </Badge>
-                  <span className="font-mono text-xs text-foreground truncate">
-                    {a.rule_slug}
-                  </span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <StatusPill tone={a.severity === 'critical' ? 'danger' : 'warning'}>{a.severity}</StatusPill>
+                  <bdi className="min-w-0 truncate font-mono text-xs text-foreground">{a.rule_slug}</bdi>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-muted-foreground whitespace-nowrap">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   {a.metric_value != null && a.threshold_value != null && (
-                    <span>
+                    <span dir="ltr" className="tabular-nums">
                       {a.metric_value} / {a.threshold_value}
                     </span>
                   )}
-                  <span>{new Date(a.fired_at).toLocaleTimeString()}</span>
+                  <span className="tabular-nums">{new Date(a.fired_at).toLocaleTimeString()}</span>
                 </div>
-              </div>
+              </li>
             ))}
-          </CardContent>
-        </Card>
+          </ul>
+        </AdminPanel>
       )}
 
       {activeActions.length > 0 && (
-        <Card className="bg-warning/10 border-warning/40">
-          <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm flex items-center gap-2 text-warning">
-              <Shield className="h-4 w-4" />
-              {t('admin.system.activeActions', { count: activeActionsQ.data?.active.length ?? 0 })}
-            </CardTitle>
-            <Link
-              to="/admin/observability"
-              className="text-xs text-primary hover:underline"
-            >
-              {t('admin.system.manage')} →
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-2">
+        <AdminPanel
+          icon={Shield}
+          tone="warning"
+          className="border-warning/40"
+          title={t('admin.system.activeActions', { count: activeActionsQ.data?.active.length ?? 0 })}
+          action={<PanelLink to="/admin/observability">{t('admin.system.manage')}</PanelLink>}
+        >
+          <ul className="space-y-2">
             {activeActions.map((a: ActiveAutoAction) => (
-              <div
+              <li
                 key={a.id}
-                className="flex items-center justify-between rounded-md border border-border bg-background/50 px-3 py-2"
+                className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Badge className="bg-warning/20 text-warning">{a.action_type}</Badge>
-                  <span className="font-mono text-xs text-foreground truncate">
-                    {a.action_slug}
-                  </span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <StatusPill tone="warning">{a.action_type}</StatusPill>
+                  <bdi className="min-w-0 truncate font-mono text-xs text-foreground">{a.action_slug}</bdi>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-muted-foreground whitespace-nowrap">
-                  <span>{t('admin.system.trigger')}: {a.trigger_rule_slug || 'any-critical'}</span>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                  <span>{t('admin.system.trigger')}: <bdi className="font-mono">{a.trigger_rule_slug || 'any-critical'}</bdi></span>
                   <span>{t('admin.system.expires')} {new Date(a.expires_at).toLocaleTimeString()}</span>
                 </div>
-              </div>
+              </li>
             ))}
-          </CardContent>
-        </Card>
+          </ul>
+        </AdminPanel>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="text-foreground text-sm">{t('admin.system.health.title')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile
+          icon={HeartPulse}
+          tone="success"
+          label={t('admin.system.uptime')}
+          value={sla?.uptime_pct != null ? <bdi>{`${sla.uptime_pct.toFixed(2)}%`}</bdi> : '—'}
+          hint={k('reliabilityHint')}
+          loading={slaQ.isLoading}
+        />
+        <StatTile
+          icon={Clock}
+          tone="warning"
+          label={t('admin.system.degradedMinutes')}
+          value={sla?.degraded_minutes?.toFixed(1) ?? '—'}
+          hint={k('reliabilityHint')}
+          loading={slaQ.isLoading}
+        />
+        <StatTile
+          icon={Repeat}
+          tone="sky"
+          label={t('admin.system.failovers')}
+          value={sla?.failover_count ?? '—'}
+          hint={k('reliabilityHint')}
+          loading={slaQ.isLoading}
+        />
+        <StatTile
+          icon={Siren}
+          tone="danger"
+          label={t('admin.system.criticalAlerts')}
+          value={sla?.critical_alert_count ?? '—'}
+          hint={k('reliabilityHint')}
+          loading={slaQ.isLoading}
+        />
+      </div>
+
+      <AdminPanel
+        icon={Activity}
+        tone="violet"
+        title={t('admin.system.workspaceHealth')}
+        description={k('workspaceHealthHint')}
+        action={<PanelLink to="/admin/observability">{t('admin.system.drillDown')}</PanelLink>}
+      >
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <HealthCount tone="success" label={t('admin.common.healthy')} value={healthQ.data?.counts.healthy ?? 0} />
+          <HealthCount tone="warning" label={t('admin.system.warning')} value={healthQ.data?.counts.warning ?? 0} />
+          <HealthCount tone="danger" label={t('admin.system.atRisk')} value={healthQ.data?.counts.at_risk ?? 0} />
+        </div>
+      </AdminPanel>
+
+      <EffectivePolicyPanel />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <AdminPanel icon={CheckCircle} tone="success" title={t('admin.system.health.title')} description={k('healthHint')}>
+          <ul className="divide-y">
             {(['database', 'auth', 'realtime', 'storage', 'edge'] as const).map(s => (
-              <div key={s} className="flex items-center justify-between">
-                <span className="text-muted-foreground text-sm">{t(`admin.system.health.${s}` as const)}</span>
-                <Badge className="bg-success/20 text-success gap-1">
-                  <CheckCircle className="h-3 w-3" /> {t('admin.common.healthy')}
-                </Badge>
-              </div>
+              <li key={s} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                <span className="text-sm text-foreground">{t(`admin.system.health.${s}` as const)}</span>
+                <StatusPill tone="success" icon={CheckCircle}>{t('admin.common.healthy')}</StatusPill>
+              </li>
             ))}
-          </CardContent>
-        </Card>
+          </ul>
+        </AdminPanel>
 
-        <Card className="bg-card border-border">
-          <CardHeader className="flex-row items-center justify-between">
-            <CardTitle className="text-foreground text-sm flex items-center gap-2">
-              <Activity className="h-4 w-4" /> {t('admin.system.realtimeHour')}
-            </CardTitle>
-            <Link
-              to="/admin/observability"
-              className="text-xs text-primary hover:underline"
-            >
-              {t('admin.system.drillDown')} →
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {summary.isLoading && (
-              <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
-            )}
-            {summary.error && !summary.isLoading && (
-              <p className="text-destructive text-sm">{t('admin.system.metricsUnavailable')}</p>
-            )}
-            {!summary.isLoading && !summary.error && summaryRows.map((r) => (
-              <div key={r.metric} className="flex items-center justify-between">
-                <span className="text-muted-foreground text-sm">{r.label}</span>
-                <Badge variant="outline">{counts[r.metric]?.total ?? 0}</Badge>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+        <AdminPanel
+          icon={Radio}
+          title={t('admin.system.realtimeHour')}
+          description={k('realtimeHint')}
+          action={<PanelLink to="/admin/observability">{t('admin.system.drillDown')}</PanelLink>}
+        >
+          {summary.isLoading && (
+            <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
+          )}
+          {summary.error && !summary.isLoading && (
+            <p className="text-destructive text-sm">{t('admin.system.metricsUnavailable')}</p>
+          )}
+          {!summary.isLoading && !summary.error && (
+            <ul className="divide-y">
+              {summaryRows.map((r) => (
+                <li key={r.metric} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                  <span className="min-w-0 text-sm text-foreground">{r.label}</span>
+                  <Badge variant="secondary" className="shrink-0 tabular-nums">{counts[r.metric]?.total ?? 0}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </AdminPanel>
 
-        <Card className="bg-card border-border">
-          <CardHeader className="flex-row items-center justify-between">
-            <CardTitle className="text-foreground text-sm flex items-center gap-2">
-              <Gauge className="h-4 w-4" /> {t('admin.system.performanceHour')}
-            </CardTitle>
-            <Link
-              to="/admin/observability"
-              className="text-xs text-primary hover:underline"
-            >
-              {t('admin.system.drillDown')} →
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {perfSummaryQ.isLoading && (
-              <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
-            )}
-            {(perfSummaryQ.error || perfProcessQ.error) && !perfSummaryQ.isLoading && (
-              <p className="text-destructive text-sm">{t('admin.system.performanceUnavailable')}</p>
-            )}
-            {!perfSummaryQ.isLoading && !perfSummaryQ.error && !perfProcessQ.error && perfRows.length === 0 && (
-              <p className="text-muted-foreground text-sm">{t('admin.system.noPerformance')}</p>
-            )}
-            {!perfSummaryQ.error && !perfProcessQ.error && perfRows.map((r) => (
-              <div
-                key={`${r.route_group}|${r.method}`}
-                className="flex items-center justify-between"
-              >
-                <span className="text-muted-foreground font-mono text-xs truncate max-w-[55%]">
-                  {r.route_group}
-                </span>
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="text-xs">{r.count}</Badge>
-                  <Badge variant="outline" className="text-xs">p95 {r.p95}ms</Badge>
-                </div>
-              </div>
-            ))}
-            {perfLatest && (
-              <div className="pt-2 mt-2 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
-                <span>{t('admin.system.eventLoopLag')} {perfLatest.event_loop_lag_ms.toFixed(2)}ms</span>
-                <span>RSS {fmtBytes(perfLatest.rss_bytes)}</span>
-                <span>{t('admin.system.heap')} {fmtBytes(perfLatest.heap_used_bytes)}</span>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <AdminPanel
+          icon={Gauge}
+          tone="sky"
+          title={t('admin.system.performanceHour')}
+          description={k('performanceHint')}
+          action={<PanelLink to="/admin/observability">{t('admin.system.drillDown')}</PanelLink>}
+          footer={perfLatest ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>{t('admin.system.eventLoopLag')} <bdi className="font-medium text-foreground tabular-nums">{perfLatest.event_loop_lag_ms.toFixed(2)}ms</bdi></span>
+              <span>RSS <bdi className="font-medium text-foreground tabular-nums">{fmtBytes(perfLatest.rss_bytes)}</bdi></span>
+              <span>{t('admin.system.heap')} <bdi className="font-medium text-foreground tabular-nums">{fmtBytes(perfLatest.heap_used_bytes)}</bdi></span>
+            </div>
+          ) : undefined}
+        >
+          {perfSummaryQ.isLoading && (
+            <p className="text-muted-foreground text-sm">{t('admin.common.loading')}</p>
+          )}
+          {(perfSummaryQ.error || perfProcessQ.error) && !perfSummaryQ.isLoading && (
+            <p className="text-destructive text-sm">{t('admin.system.performanceUnavailable')}</p>
+          )}
+          {!perfSummaryQ.isLoading && !perfSummaryQ.error && !perfProcessQ.error && perfRows.length === 0 && (
+            <p className="text-muted-foreground text-sm">{t('admin.system.noPerformance')}</p>
+          )}
+          {!perfSummaryQ.error && !perfProcessQ.error && perfRows.length > 0 && (
+            <ul className="divide-y">
+              {perfRows.map((r) => (
+                <li key={`${r.route_group}|${r.method}`} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                  <bdi className="min-w-0 truncate font-mono text-xs text-foreground" dir="ltr">{r.route_group}</bdi>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Badge variant="secondary" className="text-xs tabular-nums" title={k('requests')}>{r.count}</Badge>
+                    <Badge variant="outline" className="text-xs tabular-nums" dir="ltr">p95 {r.p95}ms</Badge>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </AdminPanel>
 
-        <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="text-foreground text-sm">{t('admin.system.runtimeConfig')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {config?.length === 0 && <p className="text-muted-foreground text-sm">{t('admin.system.noRuntimeConfig')}</p>}
-            {/* The server leaves every credential out of these values and
-                lists it in secretKeysSet: what is set shows, never its value. */}
+        <AdminPanel icon={Settings2} tone="neutral" title={t('admin.system.runtimeConfig')} description={k('runtimeHint')}>
+          {config?.length === 0 && <p className="text-muted-foreground text-sm">{t('admin.system.noRuntimeConfig')}</p>}
+          {/* The server leaves every credential out of these values and
+              lists it in secretKeysSet: what is set shows, never its value. */}
+          <ul className="divide-y">
             {config?.map(c => (
-              <div key={c.key} className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground font-mono text-sm">{c.key}</span>
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-muted-foreground text-xs truncate max-w-[200px]">
+              <li key={c.key} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <bdi className="min-w-0 font-mono text-sm text-foreground [overflow-wrap:anywhere]">{c.key}</bdi>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span dir="ltr" className="min-w-0 truncate font-mono text-xs text-muted-foreground sm:max-w-[220px]">
                     {JSON.stringify(c.value)}
                   </span>
                   {Array.isArray(c.secretKeysSet) && c.secretKeysSet.length > 0 && (
@@ -296,64 +308,34 @@ export default function AdminSystemPage() {
                     </Badge>
                   )}
                 </span>
-              </div>
+              </li>
             ))}
-          </CardContent>
-        </Card>
+          </ul>
+        </AdminPanel>
       </div>
+    </div>
+  );
+}
 
-      <Card className="bg-card border-border">
-        <CardHeader className="flex-row items-center justify-between">
-          <CardTitle className="text-foreground text-sm flex items-center gap-2">
-            <Activity className="h-4 w-4" /> {t('admin.system.reliabilityDay')}
-          </CardTitle>
-          <Link to="/admin/observability" className="text-xs text-primary hover:underline">
-            {t('admin.system.drillDown')} →
-          </Link>
-        </CardHeader>
-        <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="rounded-md border border-border px-3 py-2">
-            <div className="text-xs text-muted-foreground">{t('admin.system.uptime')}</div>
-            <div className="text-foreground font-medium">
-              {slaQ.data?.summary.uptime_pct != null
-                ? `${slaQ.data.summary.uptime_pct.toFixed(2)}%`
-                : '—'}
-            </div>
-          </div>
-          <div className="rounded-md border border-border px-3 py-2">
-            <div className="text-xs text-muted-foreground">{t('admin.system.degradedMinutes')}</div>
-            <div className="text-foreground font-medium">
-              {slaQ.data?.summary.degraded_minutes?.toFixed(1) ?? '—'}
-            </div>
-          </div>
-          <div className="rounded-md border border-border px-3 py-2">
-            <div className="text-xs text-muted-foreground">{t('admin.system.failovers')}</div>
-            <div className="text-foreground font-medium">
-              {slaQ.data?.summary.failover_count ?? '—'}
-            </div>
-          </div>
-          <div className="rounded-md border border-border px-3 py-2">
-            <div className="text-xs text-muted-foreground">{t('admin.system.criticalAlerts')}</div>
-            <div className="text-foreground font-medium">
-              {slaQ.data?.summary.critical_alert_count ?? '—'}
-            </div>
-          </div>
-          <div className="rounded-md border border-border px-3 py-2 col-span-2 md:col-span-4">
-            <div className="text-xs text-muted-foreground mb-1">{t('admin.system.workspaceHealth')}</div>
-            <div className="flex items-center gap-2">
-              <Badge className="bg-success/20 text-success">
-                {t('admin.common.healthy')} {healthQ.data?.counts.healthy ?? 0}
-              </Badge>
-              <Badge className="bg-warning/20 text-warning">
-                {t('admin.system.warning')} {healthQ.data?.counts.warning ?? 0}
-              </Badge>
-              <Badge className="bg-destructive/20 text-destructive">
-                {t('admin.system.atRisk')} {healthQ.data?.counts.at_risk ?? 0}
-              </Badge>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+function PanelLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link to={to} className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+      {children}<ArrowUpRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
+    </Link>
+  );
+}
+
+const HEALTH_TONE = {
+  success: 'border-success/30 bg-success/5 text-success',
+  warning: 'border-warning/30 bg-warning/5 text-warning',
+  danger: 'border-destructive/30 bg-destructive/5 text-destructive',
+} as const;
+
+function HealthCount({ tone, label, value }: { tone: keyof typeof HEALTH_TONE; label: string; value: number }) {
+  return (
+    <div className={`min-w-0 rounded-xl border px-3 py-2.5 ${HEALTH_TONE[tone]}`}>
+      <div className="truncate text-xs font-medium">{label}</div>
+      <div className="text-xl font-bold tabular-nums text-foreground">{value}</div>
     </div>
   );
 }

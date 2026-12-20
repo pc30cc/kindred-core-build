@@ -1,10 +1,24 @@
 import { widgetBridgeEn } from '../widgetBridge';
 import { widgetCatalogEn } from '../widgetCatalog';
 import { adminAiModelsEn } from '../adminAiModels';
+import { adminCallsEn } from '../adminPages/calls';
+import { adminWidgetsEn } from '../adminPages/widgets';
+import { adminAiMapSeoEn } from '../adminPages/aiMapSeo';
+import { adminSystemMonitorEn } from '../adminPages/systemMonitor';
+import { adminDataStorageEn } from '../adminPages/dataStorage';
+import { adminSecurityVerifyEn } from '../adminPages/securityVerify';
 const en = {
   widgetBridge: widgetBridgeEn,
   widgetCatalog: widgetCatalogEn,
   adminAiModels: adminAiModelsEn,
+  adminPages: {
+    calls: adminCallsEn,
+    widgets: adminWidgetsEn,
+    aiMapSeo: adminAiMapSeoEn,
+    systemMonitor: adminSystemMonitorEn,
+    dataStorage: adminDataStorageEn,
+    securityVerify: adminSecurityVerifyEn,
+  },
     billing: {
     locks: {
       report: {

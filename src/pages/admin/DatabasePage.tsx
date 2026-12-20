@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import type { ReactNode } from 'react';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -9,7 +11,7 @@ import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 import {
   Database, Download, Server, FolderSync, ArrowRightLeft, GitCompare,
-  AlertCircle, CheckCircle, Loader2, Trash2, ShieldAlert, Upload, DatabaseBackup,
+  AlertCircle, CheckCircle, Loader2, Trash2, ShieldAlert, Upload, DatabaseBackup, History,
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -19,9 +21,27 @@ import { downloadDatabaseBackup, restoreDatabaseBackup, purgeDatabase, testSelfh
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : '');
 
+/** One action of a panel: what it does on the start, its button on the end (under it on a phone). */
+function ActionRow({ title, hint, tone, children }: { title: string; hint: string; tone?: 'warning' | 'danger'; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between',
+        tone === 'warning' && 'border-warning/30 bg-warning/5',
+        tone === 'danger' && 'border-destructive/40 bg-destructive/5',
+      )}
+    >
+      <div className="min-w-0 text-start">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </div>
+      <div className="flex shrink-0 [&>button]:w-full sm:[&>button]:w-auto">{children}</div>
+    </div>
+  );
+}
+
 function MaintenanceCard() {
   const { t, dir } = useTranslation();
-  const isRtl = dir === 'rtl';
   const fileRef = useRef<HTMLInputElement>(null);
   const fullFileRef = useRef<HTMLInputElement>(null);
 
@@ -79,42 +99,26 @@ function MaintenanceCard() {
 
   return (
     <>
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-            <ShieldAlert className="h-4 w-4" />
-            {t('admin.database.maintenance')}
-          </CardTitle>
-          <CardDescription className="text-muted-foreground text-start">{t('admin.database.maintenanceDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className={cn('flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-center sm:justify-between', isRtl && 'sm:flex-row-reverse')}>
-            <div className="text-start">
-              <p className="text-sm text-foreground">{t('admin.database.downloadBackup')}</p>
-              <p className="text-xs text-muted-foreground">{t('admin.database.downloadBackupDesc')}</p>
-            </div>
-            <Button onClick={() => void handleBackup(false)} disabled={busy !== null} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+      <div className="grid gap-6 xl:grid-cols-2">
+        <AdminPanel icon={Download} title={t('adminPages.dataStorage.database.downloads')} description={t('adminPages.dataStorage.database.downloadsDesc')}>
+          <div className="space-y-3">
+          <ActionRow title={t('admin.database.downloadBackup')} hint={t('admin.database.downloadBackupDesc')}>
+            <Button onClick={() => void handleBackup(false)} disabled={busy !== null} className="gap-2">
               {busy === 'backup' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {busy === 'backup' ? t('admin.database.working') : t('admin.database.downloadBackup')}
             </Button>
-          </div>
-
-          <div className={cn('flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-center sm:justify-between', isRtl && 'sm:flex-row-reverse')}>
-            <div className="text-start">
-              <p className="text-sm text-foreground">{t('admin.database.downloadFullBackup')}</p>
-              <p className="text-xs text-muted-foreground">{t('admin.database.downloadFullBackupDesc')}</p>
-            </div>
-            <Button onClick={() => void handleBackup(true)} disabled={busy !== null} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+          </ActionRow>
+          <ActionRow title={t('admin.database.downloadFullBackup')} hint={t('admin.database.downloadFullBackupDesc')}>
+            <Button onClick={() => void handleBackup(true)} disabled={busy !== null} className="gap-2">
               {busy === 'fullBackup' ? <Loader2 className="h-4 w-4 animate-spin" /> : <DatabaseBackup className="h-4 w-4" />}
               {busy === 'fullBackup' ? t('admin.database.working') : t('admin.database.downloadFullBackup')}
             </Button>
+          </ActionRow>
           </div>
-
-          <div className={cn('flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-center sm:justify-between', isRtl && 'sm:flex-row-reverse')}>
-            <div className="text-start">
-              <p className="text-sm text-foreground">{t('admin.database.restoreBackup')}</p>
-              <p className="text-xs text-muted-foreground">{t('admin.database.restoreBackupDesc')}</p>
-            </div>
+        </AdminPanel>
+        <AdminPanel icon={Upload} tone="sky" title={t('adminPages.dataStorage.database.restore')} description={t('adminPages.dataStorage.database.restoreDesc')}>
+          <div className="space-y-3">
+          <ActionRow title={t('admin.database.restoreBackup')} hint={t('admin.database.restoreBackupDesc')}>
             <input
               ref={fileRef}
               type="file"
@@ -126,18 +130,13 @@ function MaintenanceCard() {
               variant="outline"
               disabled={busy !== null}
               onClick={() => fileRef.current?.click()}
-              className={cn('gap-2', isRtl && 'flex-row-reverse')}
+              className="gap-2"
             >
               {busy === 'restore' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
               {busy === 'restore' ? t('admin.database.working') : t('admin.database.selectBackupFile')}
             </Button>
-          </div>
-
-          <div className={cn('flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-center sm:justify-between', isRtl && 'sm:flex-row-reverse')}>
-            <div className="text-start">
-              <p className="text-sm text-foreground">{t('admin.database.restoreFullBackup')}</p>
-              <p className="text-xs text-muted-foreground">{t('admin.database.restoreFullBackupDesc')}</p>
-            </div>
+          </ActionRow>
+          <ActionRow title={t('admin.database.restoreFullBackup')} hint={t('admin.database.restoreFullBackupDesc')}>
             <input
               ref={fullFileRef}
               type="file"
@@ -149,47 +148,48 @@ function MaintenanceCard() {
               variant="outline"
               disabled={busy !== null}
               onClick={() => fullFileRef.current?.click()}
-              className={cn('gap-2', isRtl && 'flex-row-reverse')}
+              className="gap-2"
             >
               {busy === 'fullRestore' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
               {busy === 'fullRestore' ? t('admin.database.working') : t('admin.database.selectBackupFile')}
             </Button>
+          </ActionRow>
           </div>
+        </AdminPanel>
+      </div>
 
-
-          <div className={cn('flex flex-col gap-3 rounded-md border border-warning/30 bg-warning/5 p-4 sm:flex-row sm:items-center sm:justify-between', isRtl && 'sm:flex-row-reverse')}>
-            <div className="text-start">
-              <p className="text-sm text-foreground">{t('admin.database.purgeData')}</p>
-              <p className="text-xs text-muted-foreground">{t('admin.database.purgeDataDesc')}</p>
-            </div>
+      <AdminPanel
+        icon={ShieldAlert}
+        tone="danger"
+        title={t('adminPages.dataStorage.database.danger')}
+        description={`${t('admin.database.maintenanceDesc')} ${t('adminPages.dataStorage.database.dangerDesc')}`}
+        className="border-destructive/30"
+      >
+        <div className="space-y-3">
+          <ActionRow title={t('admin.database.purgeData')} hint={t('admin.database.purgeDataDesc')} tone="warning">
             <Button
               variant="outline"
               disabled={busy !== null}
               onClick={() => { setConfirmScope('data'); setConfirmText(''); }}
-              className={cn('gap-2 border-warning/50 text-warning hover:bg-warning/10', isRtl && 'flex-row-reverse')}
+              className="gap-2 border-warning/50 text-warning hover:bg-warning/10"
             >
               <Trash2 className="h-4 w-4" />
               {t('admin.database.purgeData')}
             </Button>
-          </div>
-
-          <div className={cn('flex flex-col gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between', isRtl && 'sm:flex-row-reverse')}>
-            <div className="text-start">
-              <p className="text-sm text-foreground">{t('admin.database.purgeAll')}</p>
-              <p className="text-xs text-muted-foreground">{t('admin.database.purgeAllDesc')}</p>
-            </div>
+          </ActionRow>
+          <ActionRow title={t('admin.database.purgeAll')} hint={t('admin.database.purgeAllDesc')} tone="danger">
             <Button
               variant="destructive"
               disabled={busy !== null}
               onClick={() => { setConfirmScope('full'); setConfirmText(''); }}
-              className={cn('gap-2', isRtl && 'flex-row-reverse')}
+              className="gap-2"
             >
               <Trash2 className="h-4 w-4" />
               {t('admin.database.purgeAll')}
             </Button>
-          </div>
-        </CardContent>
-      </Card>
+          </ActionRow>
+        </div>
+      </AdminPanel>
 
       <Dialog open={confirmScope !== null} onOpenChange={open => { if (!open && busy === null) { setConfirmScope(null); setConfirmText(''); } }}>
         <DialogContent dir={dir} className="sm:max-w-md">
@@ -208,7 +208,7 @@ function MaintenanceCard() {
               className="bg-input border-border text-foreground text-start"
             />
           </div>
-          <DialogFooter className={cn('gap-2', isRtl && 'sm:flex-row-reverse')}>
+          <DialogFooter className="gap-2">
             <Button variant="ghost" disabled={busy !== null} onClick={() => { setConfirmScope(null); setConfirmText(''); }}>
               {t('admin.database.cancel')}
             </Button>
@@ -216,7 +216,7 @@ function MaintenanceCard() {
               variant="destructive"
               disabled={confirmText.trim() !== 'DELETE' || busy !== null}
               onClick={runPurge}
-              className={cn('gap-2', isRtl && 'flex-row-reverse')}
+              className="gap-2"
             >
               {busy === 'data' || busy === 'full' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               {busy === 'data' || busy === 'full' ? t('admin.database.working') : t('admin.database.confirm')}
@@ -240,7 +240,6 @@ function BackupTab() {
 
 function MigrationTab() {
   const { t, dir } = useTranslation();
-  const isRtl = dir === 'rtl';
 
   const [connectionString, setConnectionString] = useState('');
   const [includeSchema, setIncludeSchema] = useState(true);
@@ -310,15 +309,8 @@ function MigrationTab() {
 
   return (
     <div dir={dir} className="space-y-6 text-start">
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-            <ArrowRightLeft className="h-4 w-4" />
-            {t('admin.database.migrationTitle')}
-          </CardTitle>
-          <CardDescription className="text-muted-foreground text-start">{t('admin.database.migrationDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
+      <AdminPanel icon={ArrowRightLeft} tone="info" title={t('admin.database.migrationTitle')} description={t('admin.database.migrationDesc')}>
+        <div className="space-y-5">
           <div className="space-y-2 text-start">
             <Label className="text-xs text-muted-foreground">{t('admin.database.migrationConnLabel')}</Label>
             <Input
@@ -333,19 +325,19 @@ function MigrationTab() {
           </div>
 
           <div className="space-y-3 rounded-md border border-border p-4">
-            <div className={cn('flex items-center justify-between gap-3', isRtl && 'flex-row-reverse')}>
+            <div className="flex items-center justify-between gap-3">
               <Label className="text-xs text-foreground">{t('admin.database.migrationIncludeSchema')}</Label>
               <Switch checked={includeSchema} onCheckedChange={setIncludeSchema} disabled={running} />
             </div>
             <Separator />
-            <div className={cn('flex items-center justify-between gap-3', isRtl && 'flex-row-reverse')}>
+            <div className="flex items-center justify-between gap-3">
               <Label className="text-xs text-foreground">{t('admin.database.migrationTruncate')}</Label>
               <Switch checked={truncateTarget} onCheckedChange={setTruncateTarget} disabled={running} />
             </div>
           </div>
 
           {targetInfo && (
-            <div className={cn('flex items-center gap-3 rounded-md border border-success/30 bg-success/5 p-3', isRtl && 'flex-row-reverse')}>
+            <div className="flex items-center gap-3 rounded-md border border-success/30 bg-success/5 p-3">
               <CheckCircle className="h-4 w-4 text-success shrink-0" />
               <p className="text-xs text-success">
                 {t('admin.database.migrationConnected', { db: targetInfo.database, tables: targetInfo.tableCount })}
@@ -353,22 +345,22 @@ function MigrationTab() {
             </div>
           )}
 
-          <div className={cn('flex items-center gap-3 rounded-md border border-warning/30 bg-warning/5 p-3 text-start', isRtl && 'flex-row-reverse')}>
+          <div className="flex items-center gap-3 rounded-md border border-warning/30 bg-warning/5 p-3 text-start">
             <AlertCircle className="h-5 w-5 text-warning shrink-0" />
             <p className="text-xs text-warning">{t('admin.database.migrationPending')}</p>
           </div>
 
-          <div className={cn('flex flex-wrap gap-3', isRtl && 'flex-row-reverse')}>
+          <div className="flex flex-wrap gap-3">
             <Button
               variant="outline"
               onClick={() => void handleTest()}
               disabled={!canRun}
-              className={cn('gap-2', isRtl && 'flex-row-reverse')}
+              className="gap-2"
             >
               {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Server className="h-4 w-4" />}
               {testing ? t('admin.database.migrationTesting') : t('admin.database.migrationTest')}
             </Button>
-            <Button onClick={() => void handleRun()} disabled={!canRun} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+            <Button onClick={() => void handleRun()} disabled={!canRun} className="gap-2">
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderSync className="h-4 w-4" />}
               {running ? t('admin.database.migrationRunning') : t('admin.database.startMigration')}
             </Button>
@@ -382,8 +374,8 @@ function MigrationTab() {
               </pre>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       <SqlDumpSection />
 
@@ -394,7 +386,6 @@ function MigrationTab() {
 
 function SqlDumpSection() {
   const { t, dir } = useTranslation();
-  const isRtl = dir === 'rtl';
   const [busy, setBusy] = useState(false);
 
   const run = async () => {
@@ -410,24 +401,17 @@ function SqlDumpSection() {
   };
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader>
-        <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-          <DatabaseBackup className="h-4 w-4" />
-          {t('admin.database.dumpTitle')}
-        </CardTitle>
-        <CardDescription className="text-muted-foreground text-start">{t('admin.database.dumpDesc')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <Button onClick={() => void run()} disabled={busy} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+    <AdminPanel icon={DatabaseBackup} tone="violet" title={t('admin.database.dumpTitle')} description={t('admin.database.dumpDesc')}>
+      <div className="space-y-3">
+        <Button onClick={() => void run()} disabled={busy} className="gap-2">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
           {busy ? t('admin.database.dumpPreparing') : t('admin.database.dumpButton')}
         </Button>
         <pre dir="ltr" className="overflow-auto rounded-md border border-border bg-muted/40 p-3 text-left text-[11px] leading-5 text-muted-foreground">
           {t('admin.database.dumpHint')}
         </pre>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -443,9 +427,21 @@ function DiffList({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+function CompareRow({ label, source, target, missing, extra }: { label: string; source: ReactNode; target: ReactNode; missing: ReactNode; extra: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <TableRow>
+      <TableCell data-primary data-label={t('admin.database.compareSection')} className="font-medium">{label}</TableCell>
+      <TableCell data-label={t('admin.database.sourceDb')} className="tabular-nums">{source}</TableCell>
+      <TableCell data-label={t('admin.database.targetDb')} className="tabular-nums">{target}</TableCell>
+      <TableCell data-label={t('admin.database.compareMissing')} className="tabular-nums">{missing}</TableCell>
+      <TableCell data-label={t('admin.database.compareExtra')} className="tabular-nums">{extra}</TableCell>
+    </TableRow>
+  );
+}
+
 function CompareSection({ connectionString }: { connectionString: string }) {
   const { t, dir } = useTranslation();
-  const isRtl = dir === 'rtl';
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<DbCompareResult | null>(null);
 
@@ -465,20 +461,13 @@ function CompareSection({ connectionString }: { connectionString: string }) {
   };
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader>
-        <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-          <GitCompare className="h-4 w-4" />
-          {t('admin.database.compareTitle')}
-        </CardTitle>
-        <CardDescription className="text-muted-foreground text-start">{t('admin.database.compareDesc')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <AdminPanel icon={GitCompare} tone="sky" title={t('admin.database.compareTitle')} description={t('admin.database.compareDesc')}>
+      <div className="space-y-4">
         <Button
           variant="outline"
           onClick={() => void run()}
           disabled={loading || connectionString.trim().length < 10}
-          className={cn('gap-2', isRtl && 'flex-row-reverse')}
+          className="gap-2"
         >
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitCompare className="h-4 w-4" />}
           {loading ? t('admin.database.comparing') : t('admin.database.compareRun')}
@@ -490,7 +479,6 @@ function CompareSection({ connectionString }: { connectionString: string }) {
               className={cn(
                 'flex items-center gap-3 rounded-md border p-3',
                 result.identical ? 'border-success/30 bg-success/5' : 'border-warning/30 bg-warning/5',
-                isRtl && 'flex-row-reverse',
               )}
             >
               {result.identical ? <CheckCircle className="h-4 w-4 text-success shrink-0" /> : <AlertCircle className="h-4 w-4 text-warning shrink-0" />}
@@ -499,43 +487,44 @@ function CompareSection({ connectionString }: { connectionString: string }) {
               </p>
             </div>
 
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-xs">
-                <thead className="bg-muted/50 text-muted-foreground">
-                  <tr>
-                    <th className="p-2 text-start">{t('admin.database.compareSection')}</th>
-                    <th className="p-2 text-start">{t('admin.database.sourceDb')}</th>
-                    <th className="p-2 text-start">{t('admin.database.targetDb')}</th>
-                    <th className="p-2 text-start">{t('admin.database.compareMissing')}</th>
-                    <th className="p-2 text-start">{t('admin.database.compareExtra')}</th>
-                  </tr>
-                </thead>
-                <tbody className="text-foreground">
-                  <tr className="border-t border-border">
-                    <td className="p-2">{t('admin.database.compareTables')}</td>
-                    <td className="p-2">{result.sourceTables}</td>
-                    <td className="p-2">{result.targetTables}</td>
-                    <td className="p-2">{result.tables.missingOnTarget.length}</td>
-                    <td className="p-2">{result.tables.extraOnTarget.length}</td>
-                  </tr>
+            <div className="overflow-hidden rounded-lg border">
+              <Table className="admin-table-cards text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('admin.database.compareSection')}</TableHead>
+                    <TableHead>{t('admin.database.sourceDb')}</TableHead>
+                    <TableHead>{t('admin.database.targetDb')}</TableHead>
+                    <TableHead>{t('admin.database.compareMissing')}</TableHead>
+                    <TableHead>{t('admin.database.compareExtra')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <CompareRow
+                    label={t('admin.database.compareTables')}
+                    source={result.sourceTables}
+                    target={result.targetTables}
+                    missing={result.tables.missingOnTarget.length}
+                    extra={result.tables.extraOnTarget.length}
+                  />
                   {result.sections.map(s => (
-                    <tr key={s.key} className="border-t border-border">
-                      <td className="p-2">{t(`admin.database.compareKey_${s.key}` as TranslationKey)}</td>
-                      <td className="p-2">{s.source}</td>
-                      <td className="p-2">{s.target}</td>
-                      <td className="p-2">{s.missingOnTarget.length}</td>
-                      <td className="p-2">{s.extraOnTarget.length}</td>
-                    </tr>
+                    <CompareRow
+                      key={s.key}
+                      label={t(`admin.database.compareKey_${s.key}` as TranslationKey)}
+                      source={s.source}
+                      target={s.target}
+                      missing={s.missingOnTarget.length}
+                      extra={s.extraOnTarget.length}
+                    />
                   ))}
-                  <tr className="border-t border-border">
-                    <td className="p-2">{t('admin.database.compareRows')}</td>
-                    <td className="p-2">{result.tables.sourceRows.toLocaleString()}</td>
-                    <td className="p-2">{result.tables.targetRows.toLocaleString()}</td>
-                    <td className="p-2">—</td>
-                    <td className="p-2">—</td>
-                  </tr>
-                </tbody>
-              </table>
+                  <CompareRow
+                    label={t('admin.database.compareRows')}
+                    source={result.tables.sourceRows.toLocaleString()}
+                    target={result.tables.targetRows.toLocaleString()}
+                    missing="—"
+                    extra="—"
+                  />
+                </TableBody>
+              </Table>
             </div>
 
             <DiffList title={t('admin.database.compareMissingTables')} items={result.tables.missingOnTarget} />
@@ -564,40 +553,36 @@ function CompareSection({ connectionString }: { connectionString: string }) {
             />
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
 
 export default function AdminDatabasePage() {
   const { t, dir } = useTranslation();
-  const isRtl = dir === 'rtl';
 
   return (
     <div dir={dir} className="space-y-6 text-start">
-      <div className={cn('flex items-center gap-3', isRtl && 'flex-row-reverse justify-end')}>
-        <Database className="h-6 w-6 text-admin-accent" />
-        <h1 className="text-2xl font-bold text-foreground">{t('admin.database.title')}</h1>
-      </div>
+      <AdminPageHeader icon={Database} title={t('admin.database.title')} description={t('adminPages.dataStorage.database.description')} />
 
       <Tabs defaultValue="backup" dir={dir}>
-        <TabsList className={cn('bg-muted', isRtl && 'flex-row-reverse')}>
-          <TabsTrigger value="backup" className={cn('gap-1.5 data-[state=active]:bg-sidebar-accent data-[state=active]:text-foreground', isRtl && 'flex-row-reverse')}>
-            <Download className="h-3.5 w-3.5" />
+        <AdminTabsList>
+          <AdminTabsTrigger value="backup">
+            <History className="h-4 w-4" />
             {t('admin.database.backupTab')}
-          </TabsTrigger>
-          <TabsTrigger value="migration" className={cn('gap-1.5 data-[state=active]:bg-sidebar-accent data-[state=active]:text-foreground', isRtl && 'flex-row-reverse')}>
-            <ArrowRightLeft className="h-3.5 w-3.5" />
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="migration">
+            <ArrowRightLeft className="h-4 w-4" />
             {t('admin.database.migrationTab')}
-          </TabsTrigger>
-        </TabsList>
+          </AdminTabsTrigger>
+        </AdminTabsList>
 
-        <TabsContent value="backup">
+        <TabsContent value="backup" className="mt-4">
           <BackupTab />
         </TabsContent>
 
-        <TabsContent value="migration">
+        <TabsContent value="migration" className="mt-4">
           <MigrationTab />
         </TabsContent>
       </Tabs>

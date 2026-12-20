@@ -2,12 +2,13 @@ import { Link } from 'react-router-dom';
 import { useWidgetPlatformSettings, useUpdateWidgetPlatformSettings, type PreChatPolicy, type WidgetPlatformSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useWidgetPlatformSettingsDraft } from '@/hooks/useWidgetPlatformSettingsDraft';
 import { WidgetSaveStatus } from '@/components/app/widget/WidgetSaveStatus';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { Badge } from '@/components/ui/badge';
 import { MessageSquare, Mail, Phone, Settings, Lock, Info, Rocket, Activity, Zap, Video, ArrowRight, Sparkles, LayoutTemplate, NotebookPen, Crown } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
@@ -90,28 +91,27 @@ export default function AdminWidgetSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('admin.widgetSettingsPage.title')}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{t('admin.widgetSettingsPage.subtitle')}</p>
-        </div>
-        <WidgetSaveStatus status={draft.status} errorMessage={draft.errorMessage} className="mt-1" />
-      </div>
+    <div className="max-w-6xl space-y-6">
+      <AdminPageHeader
+        icon={MessageSquare}
+        title={t('admin.widgetSettingsPage.title')}
+        description={t('admin.widgetSettingsPage.subtitle')}
+        actions={<WidgetSaveStatus status={draft.status} errorMessage={draft.errorMessage} />}
+      />
 
       <Tabs defaultValue="urls" className="space-y-4">
-        <TabsList className="bg-secondary/50 border border-border flex-wrap h-auto">
-          <TabsTrigger value="urls" className="gap-1.5 text-xs"><Rocket className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.urls')}</TabsTrigger>
-          <TabsTrigger value="templates" className="gap-1.5 text-xs"><LayoutTemplate className="h-3.5 w-3.5" />{t('widgetCatalog.admin.tab')}</TabsTrigger>
-          <TabsTrigger value="prechat" className="gap-1.5 text-xs"><MessageSquare className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.prechat')}</TabsTrigger>
-          <TabsTrigger value="features" className="gap-1.5 text-xs"><Settings className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.features')}</TabsTrigger>
-          <TabsTrigger value="poweredby" className="gap-1.5 text-xs"><Sparkles className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.poweredBy')}</TabsTrigger>
-          <TabsTrigger value="notes" className="gap-1.5 text-xs"><NotebookPen className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.notes')}</TabsTrigger>
-          <TabsTrigger value="realtime" className="gap-1.5 text-xs"><Activity className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.realtime')}</TabsTrigger>
-          <TabsTrigger value="security" className="gap-1.5 text-xs"><Lock className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.security')}</TabsTrigger>
-          <TabsTrigger value="flood" className="gap-1.5 text-xs"><Zap className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.flood')}</TabsTrigger>
-          <TabsTrigger value="routing" className="gap-1.5 text-xs"><Activity className="h-3.5 w-3.5" />{t('admin.widgetSettingsPage.tabs.routing')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="urls"><Rocket className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.urls')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="templates"><LayoutTemplate className="h-4 w-4" />{t('widgetCatalog.admin.tab')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="prechat"><MessageSquare className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.prechat')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="features"><Settings className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.features')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="poweredby"><Sparkles className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.poweredBy')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="notes"><NotebookPen className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.notes')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="realtime"><Activity className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.realtime')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="security"><Lock className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.security')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="flood"><Zap className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.flood')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="routing"><Activity className="h-4 w-4" />{t('admin.widgetSettingsPage.tabs.routing')}</AdminTabsTrigger>
+        </AdminTabsList>
 
         {/* Deployment URLs (single source of truth) */}
         <TabsContent value="urls">
@@ -134,13 +134,9 @@ export default function AdminWidgetSettingsPage() {
 
         {/* Pre-chat */}
         <TabsContent value="prechat">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('admin.widgetSettingsPage.prechat.title')}</CardTitle>
-              <CardDescription>{t('admin.widgetSettingsPage.prechat.description')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="rounded-lg border border-border p-4 space-y-2 bg-muted/20">
+          <AdminPanel icon={MessageSquare} title={t('admin.widgetSettingsPage.prechat.title')} description={t('admin.widgetSettingsPage.prechat.description')}>
+            <div className="space-y-4">
+              <div className="space-y-2 rounded-xl border bg-muted/20 p-3 sm:p-4">
                 <div className="flex items-center gap-2">
                   <MessageSquare className="h-4 w-4 text-primary" />
                   <Label className="text-sm font-medium">{t('admin.widgetSettingsPage.prechat.welcome')}</Label>
@@ -158,6 +154,7 @@ export default function AdminWidgetSettingsPage() {
                 />
               </div>
 
+              <div className="grid gap-3 lg:grid-cols-3">
               {[
                 { key: 'prechat_name_policy', labelKey: 'name', icon: MessageSquare },
                 { key: 'prechat_email_policy', labelKey: 'email', icon: Mail },
@@ -165,9 +162,9 @@ export default function AdminWidgetSettingsPage() {
               ].map((field) => {
                 const value = settings[field.key as keyof typeof settings] as PreChatPolicy;
                 return (
-                  <div key={field.key} className="rounded-lg border border-border p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
+                  <div key={field.key} className="min-w-0 space-y-3 rounded-xl border p-3 sm:p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
                         <field.icon className="h-4 w-4 text-primary" />
                         <Label className="text-sm font-medium">{t(`admin.widgetSettingsPage.prechat.fields.${field.labelKey}` as TranslationKey)}</Label>
                       </div>
@@ -189,24 +186,21 @@ export default function AdminWidgetSettingsPage() {
                   </div>
                 );
               })}
-            </CardContent>
-          </Card>
+              </div>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* Feature locks */}
         <TabsContent value="features">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('admin.widgetSettingsPage.features.title')}</CardTitle>
-              <CardDescription>{t('admin.widgetSettingsPage.features.description')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
+          <AdminPanel icon={Settings} title={t('admin.widgetSettingsPage.features.title')} description={t('admin.widgetSettingsPage.features.description')}>
+            <div className="grid gap-3 md:grid-cols-2">
               {/* No platform locks here: chat, the knowledge base and visitor
                   tracking are plan capabilities (Plans) under each
                   workspace's own switches (Widget → Behavior). The old
                   "Always enabled / Always disabled" locks were stored and
                   read by nothing. */}
-              <div className="rounded-lg border border-border bg-muted/30 p-4 flex items-start gap-3" data-features-plans>
+              <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-4" data-features-plans>
                 <Crown className="h-4 w-4 text-primary mt-0.5 shrink-0" />
                 <div className="flex-1 text-xs">
                   <div className="text-sm font-medium text-foreground">{t('admin.widgetSettingsPage.features.plansTitle')}</div>
@@ -218,7 +212,7 @@ export default function AdminWidgetSettingsPage() {
               </div>
 
           {/* Voice / Video gates moved to the Voice & Video Center to avoid duplicated admin surfaces. */}
-          <div className="rounded-lg border border-border bg-muted/30 p-4 flex items-start gap-3">
+          <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-4">
             <Video className="h-4 w-4 text-primary mt-0.5 shrink-0" />
             <div className="flex-1 text-xs">
               <div className="text-sm font-medium text-foreground">{t('admin.widgetSettingsPage.features.voiceVideo')}</div>
@@ -230,8 +224,8 @@ export default function AdminWidgetSettingsPage() {
               </Link>
             </div>
           </div>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* Administrator notes. The domain policy and message limits that
@@ -239,13 +233,9 @@ export default function AdminWidgetSettingsPage() {
             widget's sites are its own Widget → Domains list under the plan,
             and a visitor message is at most 5000 characters, 15 a minute. */}
         <TabsContent value="notes">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('admin.widgetSettingsPage.notes.title')}</CardTitle>
-              <CardDescription>{t('admin.widgetSettingsPage.notes.description')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="space-y-2 rounded-lg border border-border p-4">
+          <AdminPanel icon={NotebookPen} title={t('admin.widgetSettingsPage.notes.title')} description={t('admin.widgetSettingsPage.notes.description')}>
+            <div className="space-y-4">
+              <div className="space-y-2">
                 <Label htmlFor="widget-admin-notes" className="text-sm font-medium">{t('admin.widgetSettingsPage.notes.adminNotes')}</Label>
                 <Textarea
                   id="widget-admin-notes"
@@ -257,7 +247,7 @@ export default function AdminWidgetSettingsPage() {
                 />
               </div>
 
-              <div className="flex items-start gap-2 bg-muted/40 rounded-lg p-3 text-xs text-muted-foreground">
+              <div className="flex items-start gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                 <Info className="h-4 w-4 mt-0.5 shrink-0" />
                 <p>
                   {t('admin.widgetSettingsPage.notes.lastUpdated', {
@@ -265,8 +255,8 @@ export default function AdminWidgetSettingsPage() {
                   })}
                 </p>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* Phase 1 hardening — Realtime / Transport */}

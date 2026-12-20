@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { AlertTriangle, RefreshCw, Webhook } from 'lucide-react';
+import { AlertTriangle, History, ListChecks, RefreshCw, Webhook } from 'lucide-react';
 import {
   fetchAlertRules,
   fetchAlertEvents,
@@ -18,12 +18,12 @@ import {
   updateAlertWebhookConfig,
   type AlertRule,
 } from '@/lib/admin-alerts-api';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 function severityBadge(severity: 'warn' | 'critical' | 'resolved', t: Translate) {
-  const label = t(`admin.observability.alerts.severity.${severity}` as any);
+  const label = t(`admin.observability.alerts.severity.${severity}` as TranslationKey);
   if (severity === 'critical') return <Badge className="bg-destructive/15 text-destructive">{label}</Badge>;
   if (severity === 'warn') return <Badge className="bg-warning/15 text-warning">{label}</Badge>;
   return <Badge variant="outline">{label}</Badge>;
@@ -41,11 +41,11 @@ function RuleRow({ rule }: { rule: AlertRule }) {
     mutationFn: (patch: Parameters<typeof updateAlertRule>[1]) => updateAlertRule(rule.id, patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-alert-rules'] });
-      toast({ title: t('admin.observability.alerts.ruleUpdated' as any) });
+      toast({ title: t('admin.observability.alerts.ruleUpdated' as TranslationKey) });
     },
     onError: (err: Error) => {
       toast({
-        title: t('admin.observability.alerts.updateFailed' as any),
+        title: t('admin.observability.alerts.updateFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       });
@@ -71,7 +71,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             {(rule.kind === 'process_avg' || rule.kind === 'process_ratio') &&
               `${rule.metric} · ${rule.aggregation || rule.kind}`}
             {rule.kind === 'combined' &&
-              t('admin.observability.alerts.combinedRules' as any, {
+              t('admin.observability.alerts.combinedRules' as TranslationKey, {
                 count: (rule.subrules || []).length,
               })}
           </p>
@@ -81,7 +81,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
       <div className="grid grid-cols-3 gap-2">
         <div>
           <Label className="text-[11px] text-muted-foreground">
-            {t('admin.observability.alerts.warnThreshold' as any)}
+            {t('admin.observability.alerts.warnThreshold' as TranslationKey)}
           </Label>
           <Input
             type="number"
@@ -98,7 +98,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
         </div>
         <div>
           <Label className="text-[11px] text-muted-foreground">
-            {t('admin.observability.alerts.criticalThreshold' as any)}
+            {t('admin.observability.alerts.criticalThreshold' as TranslationKey)}
           </Label>
           <Input
             type="number"
@@ -115,7 +115,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
         </div>
         <div>
           <Label className="text-[11px] text-muted-foreground">
-            {t('admin.observability.alerts.windowSeconds' as any)}
+            {t('admin.observability.alerts.windowSeconds' as TranslationKey)}
           </Label>
           <Input
             type="number"
@@ -158,11 +158,11 @@ function WebhookConfigCard() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-alert-webhook'] });
       setSecret('');
-      toast({ title: t('admin.observability.alerts.webhookSaved' as any) });
+      toast({ title: t('admin.observability.alerts.webhookSaved' as TranslationKey) });
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.alerts.saveFailed' as any),
+        title: t('admin.observability.alerts.saveFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
@@ -178,21 +178,15 @@ function WebhookConfigCard() {
   });
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle className="text-foreground text-sm flex items-center gap-2">
-          <Webhook className="h-4 w-4" /> {t('admin.observability.alerts.webhookTitle' as any)}
-        </CardTitle>
-        <Switch checked={cfgQ.data?.alerting_enabled !== false} onCheckedChange={(v) => toggleMut.mutate(v)} />
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={cfgQ.data?.alerting_enabled !== false} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
+      <div className="space-y-3">
         <p className="text-xs text-muted-foreground">
-          {t('admin.observability.alerts.webhookDescriptionBefore' as any)}{' '}
+          {t('admin.observability.alerts.webhookDescriptionBefore' as TranslationKey)}{' '}
           <code className="font-mono">X-Alert-Signature</code>{' '}
-          {t('admin.observability.alerts.webhookDescriptionAfter' as any)}
+          {t('admin.observability.alerts.webhookDescriptionAfter' as TranslationKey)}
         </p>
         <div>
-          <Label className="text-xs">{t('admin.observability.alerts.webhookUrl' as any)}</Label>
+          <Label className="text-xs">{t('admin.observability.alerts.webhookUrl' as TranslationKey)}</Label>
           <Input
             type="url"
             placeholder="https://hooks.example.com/alerts"
@@ -202,12 +196,12 @@ function WebhookConfigCard() {
         </div>
         <div>
           <Label className="text-xs">
-            {t('admin.observability.alerts.signingSecret' as any)}{' '}
-            {cfgQ.data?.webhook_secret_set && t('admin.observability.alerts.secretIsSet' as any)}
+            {t('admin.observability.alerts.signingSecret' as TranslationKey)}{' '}
+            {cfgQ.data?.webhook_secret_set && t('admin.observability.alerts.secretIsSet' as TranslationKey)}
           </Label>
           <Input
             type="password"
-            placeholder={cfgQ.data?.webhook_secret_set ? '••••••••' : t('admin.observability.alerts.optional' as any)}
+            placeholder={cfgQ.data?.webhook_secret_set ? '••••••••' : t('admin.observability.alerts.optional' as TranslationKey)}
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
             autoComplete="new-password"
@@ -224,11 +218,11 @@ function WebhookConfigCard() {
               })
             }
           >
-            {t('admin.observability.alerts.saveWebhook' as any)}
+            {t('admin.observability.alerts.saveWebhook' as TranslationKey)}
           </Button>
         </div>
-      </CardContent>
-    </Card>
+            </div>
+    </AdminPanel>
   );
 }
 
@@ -251,8 +245,8 @@ export default function AlertsPanel() {
       qc.invalidateQueries({ queryKey: ['admin-alert-events'] });
       qc.invalidateQueries({ queryKey: ['admin-alert-active'] });
       toast({
-        title: t('admin.observability.alerts.evaluationComplete' as any),
-        description: t('admin.observability.alerts.evaluationSummary' as any, {
+        title: t('admin.observability.alerts.evaluationComplete' as TranslationKey),
+        description: t('admin.observability.alerts.evaluationSummary' as TranslationKey, {
           evaluated: data.result.evaluated,
           changes: data.result.state_changes,
         }),
@@ -260,7 +254,7 @@ export default function AlertsPanel() {
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.alerts.evaluationFailed' as any),
+        title: t('admin.observability.alerts.evaluationFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
@@ -268,70 +262,61 @@ export default function AlertsPanel() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <AlertTriangle className="h-4 w-4 text-warning" />
-          <h2 className="text-lg font-semibold text-foreground">{t('admin.observability.alerts.title' as any)}</h2>
+          <h2 className="text-base font-semibold text-foreground sm:text-lg">{t('admin.observability.alerts.title' as TranslationKey)}</h2>
         </div>
         <Button size="sm" variant="outline" onClick={() => evalMut.mutate()} disabled={evalMut.isPending}>
           <RefreshCw className={`h-4 w-4 me-1 ${evalMut.isPending ? 'animate-spin' : ''}`} />
-          {t('admin.observability.alerts.evaluateNow' as any)}
+          {t('admin.observability.alerts.evaluateNow' as TranslationKey)}
         </Button>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="text-foreground text-sm">{t('admin.observability.alerts.rules' as any)}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
+        <AdminPanel icon={ListChecks} title={t('admin.observability.alerts.rules' as TranslationKey)}>
+          <div className="space-y-3">
             {rulesQ.isLoading && (
-              <p className="text-muted-foreground text-sm">{t('admin.observability.alerts.loadingRules' as any)}</p>
+              <p className="text-muted-foreground text-sm">{t('admin.observability.alerts.loadingRules' as TranslationKey)}</p>
             )}
             {(rulesQ.data?.rules || []).map((r) => (
               <RuleRow key={r.id} rule={r} />
             ))}
-          </CardContent>
-        </Card>
+                    </div>
+        </AdminPanel>
 
         <WebhookConfigCard />
       </div>
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.alerts.recentEvents' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
+      <AdminPanel icon={History} tone="violet" title={t('admin.observability.alerts.recentEvents' as TranslationKey)} flush>
+          <Table className="admin-table-cards">
             <TableHeader>
               <TableRow>
-                <TableHead>{t('admin.observability.alerts.time' as any)}</TableHead>
-                <TableHead>{t('admin.observability.alerts.rule' as any)}</TableHead>
-                <TableHead>{t('admin.observability.alerts.severityLabel' as any)}</TableHead>
-                <TableHead>{t('admin.observability.alerts.state' as any)}</TableHead>
-                <TableHead>{t('admin.observability.alerts.value' as any)}</TableHead>
-                <TableHead>{t('admin.observability.alerts.threshold' as any)}</TableHead>
-                <TableHead>{t('admin.observability.alerts.webhook' as any)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.time' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.rule' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.severityLabel' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.state' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.value' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.threshold' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.alerts.webhook' as TranslationKey)}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {(eventsQ.data?.events || []).map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+                  <TableCell data-label={t('admin.observability.alerts.time' as TranslationKey)} className="text-muted-foreground text-xs whitespace-nowrap">
                     {new Date(e.fired_at).toLocaleString(locale)}
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{e.rule_slug}</TableCell>
-                  <TableCell>{severityBadge(e.severity, t)}</TableCell>
-                  <TableCell className="text-xs">{t(`admin.observability.alerts.states.${e.state}` as any)}</TableCell>
-                  <TableCell className="text-xs">
+                  <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{e.rule_slug}</TableCell>
+                  <TableCell data-label={t('admin.observability.alerts.severityLabel' as TranslationKey)}>{severityBadge(e.severity, t)}</TableCell>
+                  <TableCell data-label={t('admin.observability.alerts.state' as TranslationKey)} className="text-xs">{t(`admin.observability.alerts.states.${e.state}` as TranslationKey)}</TableCell>
+                  <TableCell data-label={t('admin.observability.alerts.value' as TranslationKey)} className="text-xs">
                     {e.metric_value != null ? Number(e.metric_value).toLocaleString(locale) : '—'}
                   </TableCell>
-                  <TableCell className="text-xs">
+                  <TableCell data-label={t('admin.observability.alerts.threshold' as TranslationKey)} className="text-xs">
                     {e.threshold_value != null ? Number(e.threshold_value).toLocaleString(locale) : '—'}
                   </TableCell>
-                  <TableCell className="text-xs">
+                  <TableCell data-label={t('admin.observability.alerts.webhook' as TranslationKey)} className="text-xs">
                     <Badge variant="outline" className="text-[10px]">
                       {e.webhook_status || '—'}
                     </Badge>
@@ -341,14 +326,13 @@ export default function AlertsPanel() {
               {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center text-muted-foreground text-sm">
-                    {t('admin.observability.alerts.noEvents' as any)}
+                    {t('admin.observability.alerts.noEvents' as TranslationKey)}
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+              </AdminPanel>
     </div>
   );
 }

@@ -7,8 +7,11 @@
  * of defence here, never the only one.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile,
+} from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -18,9 +21,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { ShieldCheck, Play, FlaskConical, Pencil, RefreshCw, Database, Archive } from 'lucide-react';
+import {
+  ShieldCheck, Play, FlaskConical, Pencil, RefreshCw, Database, Archive, ListChecks, History, Layers, Lock, ToggleRight, FolderTree,
+} from 'lucide-react';
 import { toast } from '@/lib/toast';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   listRetentionPolicies, listRetentionRuns, runRetentionPolicy, updateRetentionPolicy,
   getSeoStorageMetrics, runSeoStorageBackfill,
@@ -50,7 +55,7 @@ export default function RetentionPage() {
       setArchiveAdapter(adapter);
     } catch (err) {
       const msg = (err as Error).message;
-      toast.error(msg === 'retention_backend_not_deployed' ? t('admin.retention.notDeployed' as any) : t('admin.retention.loadFailed' as any));
+      toast.error(msg === 'retention_backend_not_deployed' ? t('admin.retention.notDeployed' as TranslationKey) : t('admin.retention.loadFailed' as TranslationKey));
     } finally {
       setLoading(false);
     }
@@ -70,11 +75,11 @@ export default function RetentionPage() {
     setBusy(policy.policy_key);
     try {
       const { outcome } = await runRetentionPolicy(policy.policy_key, dryRun);
-      if (dryRun) toast.success(t('admin.retention.dryRunDone' as any, { matched: outcome.rowsMatched }));
-      else toast.success(t('admin.retention.runDone' as any, { deleted: outcome.rowsDeleted }));
+      if (dryRun) toast.success(t('admin.retention.dryRunDone' as TranslationKey, { matched: outcome.rowsMatched }));
+      else toast.success(t('admin.retention.runDone' as TranslationKey, { deleted: outcome.rowsDeleted }));
       await Promise.all([load(), loadRuns()]);
     } catch {
-      toast.error(t('admin.retention.runFailed' as any));
+      toast.error(t('admin.retention.runFailed' as TranslationKey));
     } finally {
       setBusy(null);
       setConfirming(null);
@@ -83,9 +88,9 @@ export default function RetentionPage() {
 
   const windowLabel = (p: RetentionPolicyDto) => {
     if (p.retention_mode === 'permanent') return '—';
-    if (p.retention_mode === 'latest_n_runs') return t('admin.retention.keepRuns' as any, { count: p.keep_last_n ?? 0 });
+    if (p.retention_mode === 'latest_n_runs') return t('admin.retention.keepRuns' as TranslationKey, { count: p.keep_last_n ?? 0 });
     const days = p.retention_mode === 'archive_then_delete' ? p.archive_after_days : p.hot_retention_days;
-    return t('admin.retention.days' as any, { count: days ?? 0 });
+    return t('admin.retention.days' as TranslationKey, { count: days ?? 0 });
   };
 
   const grouped = useMemo(() => {
@@ -98,183 +103,205 @@ export default function RetentionPage() {
     return Array.from(map.entries());
   }, [policies]);
 
+  const protectedCount = policies.filter(isProtected).length;
+  const enabledCount = policies.filter((p) => !isProtected(p) && p.enabled).length;
+  const col = (k: string) => t(`admin.retention.columns.${k}` as TranslationKey) as string;
+
   return (
-    <div className="space-y-6 p-4 md:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold"><ShieldCheck className="h-6 w-6 text-primary" />{t('admin.retention.title' as any)}</h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t('admin.retention.description' as any)}</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="me-2 h-4 w-4" />{t('admin.retention.actions.history' as any)}</Button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-sm">
-        <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="font-medium">{t('admin.retention.archiveAdapter' as any)}:</span>
-        {archiveAdapter === 'unavailable' ? (
-          <span className="text-muted-foreground">{t('admin.retention.archiveUnavailable' as any)}</span>
-        ) : (
-          <code className="rounded bg-background px-1.5 py-0.5 text-xs">{archiveAdapter}</code>
+    <div className="space-y-6">
+      <AdminPageHeader
+        icon={ShieldCheck}
+        title={t('admin.retention.title' as TranslationKey)}
+        description={t('admin.retention.description' as TranslationKey)}
+        actions={(
+          <Button variant="outline" size="sm" className="gap-2" onClick={() => void load()}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />{t('admin.retention.actions.history' as TranslationKey)}
+          </Button>
         )}
-      </div>
+      />
 
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile icon={ListChecks} label={t('adminPages.dataStorage.retention.policies')} value={policies.length} loading={loading} />
+        <StatTile icon={ToggleRight} tone="success" label={t('adminPages.dataStorage.retention.enabled')} value={enabledCount} loading={loading} />
+        <StatTile icon={Lock} tone="violet" label={t('adminPages.dataStorage.retention.protected')} value={protectedCount} loading={loading} />
+        <StatTile
+          icon={Archive}
+          tone={archiveAdapter === 'unavailable' ? 'neutral' : 'sky'}
+          label={t('admin.retention.archiveAdapter' as TranslationKey)}
+          value={archiveAdapter === 'unavailable'
+            ? <span className="text-sm font-medium text-muted-foreground">{t('admin.retention.archiveUnavailable' as TranslationKey)}</span>
+            : <bdi dir="ltr" className="font-mono text-base">{archiveAdapter}</bdi>}
+          loading={loading}
+        />
+      </div>
 
       <Tabs defaultValue="policies" onValueChange={(v) => { if (v === 'runs') void loadRuns(); if (v === 'seo') void loadMetrics(); }}>
-        <TabsList>
-          <TabsTrigger value="policies">{t('admin.retention.tabs.policies' as any)}</TabsTrigger>
-          <TabsTrigger value="runs">{t('admin.retention.tabs.runs' as any)}</TabsTrigger>
-          <TabsTrigger value="partitions">{t('admin.retention.tabs.partitions' as any)}</TabsTrigger>
-          <TabsTrigger value="seo">{t('admin.retention.tabs.seoStorage' as any)}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="policies"><ListChecks className="h-4 w-4" />{t('admin.retention.tabs.policies' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="runs"><History className="h-4 w-4" />{t('admin.retention.tabs.runs' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="partitions"><Layers className="h-4 w-4" />{t('admin.retention.tabs.partitions' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="seo"><Database className="h-4 w-4" />{t('admin.retention.tabs.seoStorage' as TranslationKey)}</AdminTabsTrigger>
+        </AdminTabsList>
 
-        <TabsContent value="partitions">
+        <TabsContent value="partitions" className="mt-4">
           <PartitionsPanel policies={policies} />
         </TabsContent>
 
-        <TabsContent value="policies" className="space-y-4">
+        <TabsContent value="policies" className="mt-4 space-y-4">
           {loading && <Skeleton className="h-64 w-full rounded-xl" />}
           {!loading && grouped.map(([category, items]) => (
-            <Card key={category}>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">{t(`admin.retention.categories.${category}` as any)}</CardTitle>
-              </CardHeader>
-              <CardContent className="overflow-x-auto p-0">
-                <table className="w-full text-sm">
-                  <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
-                    <tr>
-                      <th className="p-3 text-start">{t('admin.retention.columns.policy' as any)}</th>
-                      <th className="p-3 text-start">{t('admin.retention.columns.table' as any)}</th>
-                      <th className="p-3 text-start">{t('admin.retention.columns.mode' as any)}</th>
-                      <th className="p-3 text-start">{t('admin.retention.columns.window' as any)}</th>
-                      <th className="p-3 text-start">{t('admin.retention.columns.enabled' as any)}</th>
-                      <th className="p-3 text-start">{t('admin.retention.columns.lastRun' as any)}</th>
-                      <th className="p-3 text-start">{t('admin.retention.columns.lastRows' as any)}</th>
-                      <th className="p-3 text-end">{t('admin.retention.columns.actions' as any)}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((p) => (
-                      <tr key={p.id} className="border-b last:border-0">
-                        <td className="p-3 font-medium">{p.policy_key}</td>
-                        <td className="p-3"><code className="text-xs">{p.table_name}</code></td>
-                        <td className="p-3">{t(`admin.retention.modes.${p.retention_mode}` as any)}</td>
-                        <td className="p-3">{windowLabel(p)}</td>
-                        <td className="p-3">
-                          {isProtected(p)
-                            ? <Badge variant="secondary" title={t('admin.retention.protectedHint' as any)}>{t('admin.retention.protected' as any)}</Badge>
-                            : <Badge variant={p.enabled ? 'default' : 'outline'}>{p.enabled ? '✓' : '—'}</Badge>}
-                        </td>
-                        <td className="p-3 text-xs text-muted-foreground">
-                          {p.last_run_at ? new Date(p.last_run_at).toLocaleString() : t('admin.retention.never' as any)}
-                          {p.last_error && <div className="text-destructive">{p.last_error}</div>}
-                        </td>
-                        <td className="p-3">{p.last_rows_deleted ?? 0}</td>
-                        <td className="p-3">
-                          {!isProtected(p) && (
-                            <div className="flex justify-end gap-1">
-                              <Button size="sm" variant="ghost" onClick={() => setEditing(p)}><Pencil className="h-4 w-4" /></Button>
-                              <Button size="sm" variant="ghost" disabled={busy === p.policy_key} onClick={() => void doRun(p, true)}>
-                                <FlaskConical className="h-4 w-4" />
-                              </Button>
-                              <Button size="sm" variant="ghost" disabled={busy === p.policy_key || !p.enabled} onClick={() => setConfirming(p)}>
-                                <Play className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </CardContent>
-            </Card>
+            <AdminPanel
+              key={category}
+              icon={PROTECTED_CATEGORIES.has(category) ? Lock : FolderTree}
+              tone={PROTECTED_CATEGORIES.has(category) ? 'violet' : 'info'}
+              title={t(`admin.retention.categories.${category}` as TranslationKey)}
+              action={<Badge variant="outline" className="tabular-nums">{items.length}</Badge>}
+              flush
+            >
+              <Table className="admin-table-cards">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{col('policy')}</TableHead>
+                    <TableHead>{col('table')}</TableHead>
+                    <TableHead>{col('mode')}</TableHead>
+                    <TableHead>{col('window')}</TableHead>
+                    <TableHead>{col('enabled')}</TableHead>
+                    <TableHead>{col('lastRun')}</TableHead>
+                    <TableHead>{col('lastRows')}</TableHead>
+                    <TableHead className="text-end">{col('actions')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {items.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell data-primary data-label={col('policy')} className="font-medium">
+                        <bdi dir="ltr" className="max-md:[overflow-wrap:anywhere]">{p.policy_key}</bdi>
+                      </TableCell>
+                      <TableCell data-label={col('table')}><code dir="ltr" className="rounded bg-muted px-1.5 py-0.5 text-xs max-md:[overflow-wrap:anywhere]">{p.table_name}</code></TableCell>
+                      <TableCell data-label={col('mode')}>{t(`admin.retention.modes.${p.retention_mode}` as TranslationKey)}</TableCell>
+                      <TableCell data-label={col('window')} className="tabular-nums">{windowLabel(p)}</TableCell>
+                      <TableCell data-label={col('enabled')}>
+                        {isProtected(p)
+                          ? <Badge variant="secondary" className="gap-1" title={t('admin.retention.protectedHint' as TranslationKey)}><Lock className="h-3 w-3" />{t('admin.retention.protected' as TranslationKey)}</Badge>
+                          : <Badge variant={p.enabled ? 'default' : 'outline'}>{p.enabled ? '✓' : '—'}</Badge>}
+                      </TableCell>
+                      <TableCell data-label={col('lastRun')} className="text-xs text-muted-foreground">
+                        <div className="flex flex-col items-end md:items-start">
+                          <span>{p.last_run_at ? new Date(p.last_run_at).toLocaleString() : t('admin.retention.never' as TranslationKey)}</span>
+                          {p.last_error && <span className="text-destructive [overflow-wrap:anywhere]">{p.last_error}</span>}
+                        </div>
+                      </TableCell>
+                      <TableCell data-label={col('lastRows')} className="tabular-nums">{p.last_rows_deleted ?? 0}</TableCell>
+                      <TableCell data-label={col('actions')} data-card-hidden={isProtected(p) ? true : undefined}>
+                        {!isProtected(p) && (
+                          <div className="flex justify-end gap-1">
+                            <Button size="icon" variant="ghost" className="h-8 w-8" title={t('adminPages.dataStorage.edit')} aria-label={t('adminPages.dataStorage.edit')} onClick={() => setEditing(p)}><Pencil className="h-4 w-4" /></Button>
+                            <Button size="icon" variant="ghost" className="h-8 w-8" title={t('adminPages.dataStorage.dryRun')} aria-label={t('adminPages.dataStorage.dryRun')} disabled={busy === p.policy_key} onClick={() => void doRun(p, true)}>
+                              <FlaskConical className="h-4 w-4" />
+                            </Button>
+                            <Button size="icon" variant="ghost" className="h-8 w-8 hover:text-destructive" title={t('adminPages.dataStorage.runNow')} aria-label={t('adminPages.dataStorage.runNow')} disabled={busy === p.policy_key || !p.enabled} onClick={() => setConfirming(p)}>
+                              <Play className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </AdminPanel>
           ))}
         </TabsContent>
 
-        <TabsContent value="runs">
-          <Card>
-            <CardContent className="overflow-x-auto p-0">
-              <table className="w-full text-sm">
-                <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
-                  <tr>
-                    <th className="p-3 text-start">{t('admin.retention.columns.policy' as any)}</th>
-                    <th className="p-3 text-start">{t('admin.retention.columns.started' as any)}</th>
-                    <th className="p-3 text-start">{t('admin.retention.columns.status' as any)}</th>
-                    <th className="p-3 text-start">{t('admin.retention.columns.matched' as any)}</th>
-                    <th className="p-3 text-start">{t('admin.retention.columns.deleted' as any)}</th>
-                    <th className="p-3 text-start">{t('admin.retention.columns.archived' as any)}</th>
-                    <th className="p-3 text-start">{t('admin.retention.columns.trigger' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {runs.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">{t('admin.retention.noRuns' as any)}</td></tr>}
-                  {runs.map((r) => (
-                    <tr key={r.id} className="border-b last:border-0">
-                      <td className="p-3 font-medium">{r.policy_key}</td>
-                      <td className="p-3 text-xs">{new Date(r.started_at).toLocaleString()}</td>
-                      <td className="p-3">
-                        <Badge variant={r.status === 'failed' ? 'destructive' : r.status === 'completed' ? 'default' : 'secondary'}>
-                          {t(`admin.retention.statuses.${r.status}` as any)}
-                        </Badge>
-                        {r.dry_run && <span className="ms-2 text-xs text-muted-foreground">dry-run</span>}
-                      </td>
-                      <td className="p-3">{r.rows_matched}</td>
-                      <td className="p-3">{r.rows_deleted}</td>
-                      <td className="p-3">{r.rows_archived}</td>
-                      <td className="p-3 text-xs text-muted-foreground">{r.triggered_by}{r.error ? ` — ${r.error}` : ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </CardContent>
-          </Card>
+        <TabsContent value="runs" className="mt-4">
+          <AdminPanel icon={History} title={t('admin.retention.tabs.runs' as TranslationKey)} flush>
+            {runs.length === 0
+              ? <p className="p-6 text-center text-sm text-muted-foreground">{t('admin.retention.noRuns' as TranslationKey)}</p>
+              : (
+                <Table className="admin-table-cards">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{col('policy')}</TableHead>
+                      <TableHead>{col('started')}</TableHead>
+                      <TableHead>{col('status')}</TableHead>
+                      <TableHead>{col('matched')}</TableHead>
+                      <TableHead>{col('deleted')}</TableHead>
+                      <TableHead>{col('archived')}</TableHead>
+                      <TableHead>{col('trigger')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {runs.map((r) => (
+                      <TableRow key={r.id}>
+                        <TableCell data-primary data-label={col('policy')} className="font-medium"><bdi dir="ltr" className="max-md:[overflow-wrap:anywhere]">{r.policy_key}</bdi></TableCell>
+                        <TableCell data-label={col('started')} className="whitespace-nowrap text-xs">{new Date(r.started_at).toLocaleString()}</TableCell>
+                        <TableCell data-label={col('status')}>
+                          <div className="flex flex-wrap items-center justify-end gap-2 md:justify-start">
+                            <Badge variant={r.status === 'failed' ? 'destructive' : r.status === 'completed' ? 'default' : 'secondary'}>
+                              {t(`admin.retention.statuses.${r.status}` as TranslationKey)}
+                            </Badge>
+                            {r.dry_run && <span className="text-xs text-muted-foreground">dry-run</span>}
+                          </div>
+                        </TableCell>
+                        <TableCell data-label={col('matched')} className="tabular-nums">{r.rows_matched}</TableCell>
+                        <TableCell data-label={col('deleted')} className="tabular-nums">{r.rows_deleted}</TableCell>
+                        <TableCell data-label={col('archived')} className="tabular-nums">{r.rows_archived}</TableCell>
+                        <TableCell data-label={col('trigger')} className="text-xs text-muted-foreground max-md:[overflow-wrap:anywhere]">{r.triggered_by}{r.error ? ` — ${r.error}` : ''}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+          </AdminPanel>
         </TabsContent>
 
-        <TabsContent value="seo">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base"><Database className="h-4 w-4" />{t('admin.retention.seo.title' as any)}</CardTitle>
-              <CardDescription>{t('admin.retention.seo.description' as any)}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {([
-                  ['seo.uniqueUrls', 'unique_urls'],
-                  ['seo.memberships', 'crawl_memberships'],
-                  ['seo.observations', 'full_observations'],
-                  ['seo.changed', 'changed_observations'],
-                  ['seo.unchanged', 'unchanged_memberships'],
-                  ['seo.rowsAvoided', 'rows_avoided'],
-                  ['seo.legacyPages', 'legacy_seo_pages'],
-                  ['seo.legacyLinks', 'legacy_seo_links'],
-                ] as const).map(([key, metric]) => (
-                  <div key={metric} className="rounded-lg border border-border/60 p-3">
-                    <p className="text-xs text-muted-foreground">{t(`admin.retention.${key}` as any)}</p>
-                    <p className="text-xl font-semibold">{metrics ? Number(metrics[metric] ?? 0).toLocaleString() : '—'}</p>
-                  </div>
-                ))}
-                <div className="rounded-lg border border-border/60 p-3">
-                  <p className="text-xs text-muted-foreground">{t('admin.retention.seo.dedupRatio' as any)}</p>
-                  <p className="text-xl font-semibold">{metrics ? `${Math.round(Number(metrics.deduplication_ratio ?? 0) * 100)}%` : '—'}</p>
-                </div>
-              </div>
+        <TabsContent value="seo" className="mt-4">
+          <AdminPanel
+            icon={Database}
+            tone="sky"
+            title={t('admin.retention.seo.title' as TranslationKey)}
+            description={t('admin.retention.seo.description' as TranslationKey)}
+            action={(
               <Button
                 variant="outline"
+                size="sm"
                 disabled={busy === 'backfill'}
                 onClick={async () => {
                   setBusy('backfill');
                   try {
                     const { result } = await runSeoStorageBackfill(25);
-                    toast.success(t('admin.retention.seo.backfillDone' as any, { crawls: result.crawlsProcessed, urls: result.urlsCreated }));
+                    toast.success(t('admin.retention.seo.backfillDone' as TranslationKey, { crawls: result.crawlsProcessed, urls: result.urlsCreated }));
                     await loadMetrics();
-                  } catch { toast.error(t('admin.retention.seo.backfillFailed' as any)); }
+                  } catch { toast.error(t('admin.retention.seo.backfillFailed' as TranslationKey)); }
                   finally { setBusy(null); }
                 }}
               >
-                {t('admin.retention.seo.backfill' as any)}
+                {t('admin.retention.seo.backfill' as TranslationKey)}
               </Button>
-            </CardContent>
-          </Card>
+            )}
+          >
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
+              {([
+                ['seo.uniqueUrls', 'unique_urls'],
+                ['seo.memberships', 'crawl_memberships'],
+                ['seo.observations', 'full_observations'],
+                ['seo.changed', 'changed_observations'],
+                ['seo.unchanged', 'unchanged_memberships'],
+                ['seo.rowsAvoided', 'rows_avoided'],
+                ['seo.legacyPages', 'legacy_seo_pages'],
+                ['seo.legacyLinks', 'legacy_seo_links'],
+              ] as const).map(([key, metric]) => (
+                <div key={metric} className="min-w-0 rounded-lg border bg-muted/20 p-3">
+                  <p className="text-xs text-muted-foreground">{t(`admin.retention.${key}` as TranslationKey)}</p>
+                  <p className="mt-1 text-xl font-bold tabular-nums [overflow-wrap:anywhere]">{metrics ? Number(metrics[metric] ?? 0).toLocaleString() : '—'}</p>
+                </div>
+              ))}
+              <div className="min-w-0 rounded-lg border border-primary/30 bg-primary/5 p-3">
+                <p className="text-xs text-muted-foreground">{t('admin.retention.seo.dedupRatio' as TranslationKey)}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-primary">{metrics ? `${Math.round(Number(metrics.deduplication_ratio ?? 0) * 100)}%` : '—'}</p>
+              </div>
+            </div>
+          </AdminPanel>
         </TabsContent>
       </Tabs>
 
@@ -282,7 +309,7 @@ export default function RetentionPage() {
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('admin.retention.edit.title' as any)}</DialogTitle>
+            <DialogTitle>{t('admin.retention.edit.title' as TranslationKey)}</DialogTitle>
             <DialogDescription>{editing?.policy_key}</DialogDescription>
           </DialogHeader>
           {editing && <EditForm policy={editing} onDone={async () => { setEditing(null); await load(); }} />}
@@ -293,13 +320,13 @@ export default function RetentionPage() {
       <Dialog open={!!confirming} onOpenChange={(o) => !o && setConfirming(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('admin.retention.confirm.title' as any)}</DialogTitle>
-            <DialogDescription>{t('admin.retention.confirm.body' as any, { table: confirming?.table_name || '' })}</DialogDescription>
+            <DialogTitle>{t('admin.retention.confirm.title' as TranslationKey)}</DialogTitle>
+            <DialogDescription>{t('admin.retention.confirm.body' as TranslationKey, { table: confirming?.table_name || '' })}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirming(null)}>{t('admin.retention.actions.cancel' as any)}</Button>
+            <Button variant="outline" onClick={() => setConfirming(null)}>{t('admin.retention.actions.cancel' as TranslationKey)}</Button>
             <Button variant="destructive" onClick={() => confirming && void doRun(confirming, false)}>
-              {t('admin.retention.confirm.confirm' as any)}
+              {t('admin.retention.confirm.confirm' as TranslationKey)}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -324,10 +351,10 @@ function EditForm({ policy, onDone }: { policy: RetentionPolicyDto; onDone: () =
       if (policy.retention_mode === 'latest_n_runs') patch.keep_last_n = Number(keepN);
       if (policy.retention_mode === 'archive_then_delete') patch.archive_after_days = Number(days);
       await updateRetentionPolicy(policy.policy_key, patch);
-      toast.success(t('admin.retention.edit.saved' as any));
+      toast.success(t('admin.retention.edit.saved' as TranslationKey));
       await onDone();
     } catch {
-      toast.error(t('admin.retention.edit.saveFailed' as any));
+      toast.error(t('admin.retention.edit.saveFailed' as TranslationKey));
     } finally {
       setSaving(false);
     }
@@ -335,28 +362,28 @@ function EditForm({ policy, onDone }: { policy: RetentionPolicyDto; onDone: () =
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <Label>{t('admin.retention.edit.enabled' as any)}</Label>
+      <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+        <Label>{t('admin.retention.edit.enabled' as TranslationKey)}</Label>
         <Switch checked={enabled} onCheckedChange={setEnabled} />
       </div>
       {policy.retention_mode !== 'latest_n_runs' && (
         <div className="space-y-1">
-          <Label>{t('admin.retention.edit.hotRetentionDays' as any)}</Label>
+          <Label>{t('admin.retention.edit.hotRetentionDays' as TranslationKey)}</Label>
           <Input type="number" min={1} value={days} onChange={(e) => setDays(e.target.value)} dir="ltr" />
         </div>
       )}
       {policy.retention_mode === 'latest_n_runs' && (
         <div className="space-y-1">
-          <Label>{t('admin.retention.edit.keepLastN' as any)}</Label>
+          <Label>{t('admin.retention.edit.keepLastN' as TranslationKey)}</Label>
           <Input type="number" min={1} value={keepN} onChange={(e) => setKeepN(e.target.value)} dir="ltr" />
         </div>
       )}
       <div className="space-y-1">
-        <Label>{t('admin.retention.edit.batchSize' as any)}</Label>
+        <Label>{t('admin.retention.edit.batchSize' as TranslationKey)}</Label>
         <Input type="number" min={100} max={50000} value={batch} onChange={(e) => setBatch(e.target.value)} dir="ltr" />
       </div>
       <DialogFooter>
-        <Button disabled={saving} onClick={() => void save()}>{t('admin.retention.actions.save' as any)}</Button>
+        <Button disabled={saving} onClick={() => void save()}>{t('admin.retention.actions.save' as TranslationKey)}</Button>
       </DialogFooter>
     </div>
   );

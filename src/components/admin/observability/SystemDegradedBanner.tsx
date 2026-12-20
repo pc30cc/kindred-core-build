@@ -2,7 +2,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ShieldAlert } from 'lucide-react';
 import { useSystemDegraded } from '@/hooks/useSystemDegraded';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 /**
  * Phase 5C.1 — Surface the mark_system_degraded auto-action.
@@ -18,15 +18,15 @@ export default function SystemDegradedBanner() {
         <div className="flex items-center gap-2 min-w-0">
           <ShieldAlert className="h-4 w-4 text-warning shrink-0" />
           <div className="min-w-0">
-            <p className="text-sm font-medium text-warning">{t('admin.system.degraded.title' as any)}</p>
+            <p className="text-sm font-medium text-warning">{t('admin.system.degraded.title' as TranslationKey)}</p>
             <p className="text-xs text-muted-foreground">
-              {t('admin.system.degraded.description' as any, { trigger: triggerRule || t('admin.system.degraded.criticalAlert' as any) })}
+              {t('admin.system.degraded.description' as TranslationKey, { trigger: triggerRule || t('admin.system.degraded.criticalAlert' as TranslationKey) })}
             </p>
           </div>
         </div>
         {expiresAt && (
           <Badge variant="outline" className="whitespace-nowrap">
-            {t('admin.system.degraded.until' as any)} {new Date(expiresAt).toLocaleTimeString()}
+            {t('admin.system.degraded.until' as TranslationKey)} {new Date(expiresAt).toLocaleTimeString()}
           </Badge>
         )}
       </CardContent>

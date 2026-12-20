@@ -8,13 +8,14 @@
  * lifecycle surface in this phase.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { CalendarPlus, ShieldCheck, FlaskConical, RefreshCw } from 'lucide-react';
+import { CalendarPlus, ShieldCheck, FlaskConical, RefreshCw, Layers } from 'lucide-react';
 import { toast } from '@/lib/toast';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   getPartitionDiagnostics, ensurePartitions, validatePartitionLayout, previewPartitionRetention,
   type PartitionHealthDto, type PartitionInventoryDto, type PartitionRetentionCandidateDto,
@@ -58,7 +59,7 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
     try {
       const { created } = await ensurePartitions(table);
       const names = created.flatMap((c) => c.partitions);
-      toast.success(t('admin.retention.partitions.ensured' as any, { count: names.length }));
+      toast.success(t('admin.retention.partitions.ensured' as TranslationKey, { count: names.length }));
       await load();
     } catch {
       toast.error(t('admin.retention.partitions.ensureFailed'));
@@ -71,7 +72,7 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
       const result = await validatePartitionLayout();
       setTables(result.tables);
       if (result.ok) toast.success(t('admin.retention.partitions.layoutOk'));
-      else toast.error(t('admin.retention.partitions.layoutIssues' as any, { count: result.alerts.length }));
+      else toast.error(t('admin.retention.partitions.layoutIssues' as TranslationKey, { count: result.alerts.length }));
     } catch {
       toast.error(t('admin.retention.partitions.loadFailed'));
     } finally { setBusy(null); }
@@ -94,11 +95,9 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
 
   if (tables.length === 0) {
     return (
-      <Card>
-        <CardContent className="py-8 text-center text-sm text-muted-foreground">
-          {t('admin.retention.partitions.none')}
-        </CardContent>
-      </Card>
+      <div className="rounded-xl border border-dashed bg-card p-8 text-center text-sm text-muted-foreground">
+        {t('admin.retention.partitions.none')}
+      </div>
     );
   }
 
@@ -120,45 +119,46 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
         const rows = partitions.filter((p) => p.parent_table === tbl.parent_table);
         const candidates = preview[tbl.parent_table];
         const policy = policies.find((p) => p.table_name === tbl.parent_table);
+        const healthTone = tbl.health === 'ok' ? 'success' : tbl.health === 'attention' ? 'warning' : 'danger';
         return (
-          <Card key={tbl.parent_table}>
-            <CardHeader className="pb-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <code className="text-sm">{tbl.parent_table}</code>
-                    <Badge variant={healthVariant(tbl.health)}>
-                      {t(`admin.retention.partitions.health.${tbl.health}` as any)}
-                    </Badge>
-                  </CardTitle>
-                  <CardDescription>
-                    {t('admin.retention.partitions.summary' as any, {
-                      key: tbl.partition_key,
-                      count: tbl.partition_count,
-                      rows: tbl.total_rows,
-                      size: formatBytes(tbl.total_bytes),
-                    })}
-                  </CardDescription>
-                </div>
-                <div className="flex gap-1">
-                  <Button size="sm" variant="ghost" disabled={busy === tbl.parent_table}
-                    onClick={() => void doEnsure(tbl.parent_table)}>
-                    <CalendarPlus className="me-2 h-4 w-4" />{t('admin.retention.partitions.ensureOne')}
+          <AdminPanel
+            key={tbl.parent_table}
+            icon={Layers}
+            tone={healthTone}
+            title={(
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <code dir="ltr" className="text-sm [overflow-wrap:anywhere]">{tbl.parent_table}</code>
+                <Badge variant={healthVariant(tbl.health)}>
+                  {t(`admin.retention.partitions.health.${tbl.health}` as TranslationKey)}
+                </Badge>
+              </span>
+            )}
+            description={t('admin.retention.partitions.summary' as TranslationKey, {
+              key: tbl.partition_key,
+              count: tbl.partition_count,
+              rows: tbl.total_rows,
+              size: formatBytes(tbl.total_bytes),
+            })}
+            action={(
+              <>
+                <Button size="sm" variant="outline" disabled={busy === tbl.parent_table}
+                  onClick={() => void doEnsure(tbl.parent_table)}>
+                  <CalendarPlus className="me-2 h-4 w-4" />{t('admin.retention.partitions.ensureOne')}
+                </Button>
+                {policy && (
+                  <Button size="sm" variant="outline" disabled={busy === `preview:${tbl.parent_table}`}
+                    onClick={() => void doPreview(tbl.parent_table)}>
+                    <FlaskConical className="me-2 h-4 w-4" />{t('admin.retention.partitions.dryRun')}
                   </Button>
-                  {policy && (
-                    <Button size="sm" variant="ghost" disabled={busy === `preview:${tbl.parent_table}`}
-                      onClick={() => void doPreview(tbl.parent_table)}>
-                      <FlaskConical className="me-2 h-4 w-4" />{t('admin.retention.partitions.dryRun')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+                )}
+              </>
+            )}
+          >
+            <div className="space-y-4">
+              <dl className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.current')}</dt>
-                  <dd className="font-mono text-xs">{tbl.current_partition || '—'}</dd>
+                  <dd dir="ltr" className="text-start font-mono text-xs [overflow-wrap:anywhere] rtl:text-end">{tbl.current_partition || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.next')}</dt>
@@ -172,15 +172,15 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.oldest')}</dt>
-                  <dd className="font-mono text-xs">{tbl.oldest_partition || '—'}</dd>
+                  <dd dir="ltr" className="text-start font-mono text-xs [overflow-wrap:anywhere] rtl:text-end">{tbl.oldest_partition || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.newest')}</dt>
-                  <dd className="font-mono text-xs">{tbl.newest_partition || '—'}</dd>
+                  <dd dir="ltr" className="text-start font-mono text-xs [overflow-wrap:anywhere] rtl:text-end">{tbl.newest_partition || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.largest')}</dt>
-                  <dd className="font-mono text-xs">{tbl.largest_partition || '—'} ({formatBytes(tbl.largest_bytes)})</dd>
+                  <dd dir="ltr" className="text-start font-mono text-xs [overflow-wrap:anywhere] rtl:text-end">{tbl.largest_partition || '—'} ({formatBytes(tbl.largest_bytes)})</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.defaultRows')}</dt>
@@ -188,7 +188,7 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.policy')}</dt>
-                  <dd className="text-xs">{policy ? policy.policy_key : '—'}</dd>
+                  <dd className="text-xs [overflow-wrap:anywhere]">{policy ? policy.policy_key : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">{t('admin.retention.partitions.cleanup')}</dt>
@@ -203,7 +203,7 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
               {tbl.issues.length > 0 && (
                 <ul className="list-inside list-disc rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
                   {tbl.issues.map((code) => (
-                    <li key={code}>{t(`admin.retention.partitions.issues.${code}` as any)}</li>
+                    <li key={code}>{t(`admin.retention.partitions.issues.${code}` as TranslationKey)}</li>
                   ))}
                 </ul>
               )}
@@ -213,7 +213,7 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
                   <div className="mb-2 font-medium">{t('admin.retention.partitions.previewTitle')}</div>
                   <ul className="space-y-1">
                     {candidates.map((c) => (
-                      <li key={c.partition_name} className="font-mono">
+                      <li key={c.partition_name} dir="ltr" className="text-start font-mono [overflow-wrap:anywhere]">
                         {c.partition_name} — {c.est_rows} · {formatBytes(c.est_bytes)}
                       </li>
                     ))}
@@ -222,37 +222,39 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
                 </div>
               )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
-                    <tr>
-                      <th className="p-2 text-start">{t('admin.retention.partitions.columns.partition')}</th>
-                      <th className="p-2 text-start">{t('admin.retention.partitions.columns.range')}</th>
-                      <th className="p-2 text-start">{t('admin.retention.partitions.columns.rows')}</th>
-                      <th className="p-2 text-start">{t('admin.retention.partitions.columns.size')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <div className="-mx-4 border-t sm:-mx-5">
+                <Table className="admin-table-cards">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('admin.retention.partitions.columns.partition')}</TableHead>
+                      <TableHead>{t('admin.retention.partitions.columns.range')}</TableHead>
+                      <TableHead>{t('admin.retention.partitions.columns.rows')}</TableHead>
+                      <TableHead>{t('admin.retention.partitions.columns.size')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {rows.map((p) => (
-                      <tr key={p.partition_name} className="border-b last:border-0">
-                        <td className="p-2 font-mono text-xs">
-                          {p.partition_name}
-                          {p.is_default && <Badge variant="outline" className="ms-2">DEFAULT</Badge>}
-                        </td>
-                        <td className="p-2 text-xs text-muted-foreground">
+                      <TableRow key={p.partition_name}>
+                        <TableCell data-primary data-label={t('admin.retention.partitions.columns.partition')}>
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <bdi dir="ltr" className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{p.partition_name}</bdi>
+                            {p.is_default && <Badge variant="outline">DEFAULT</Badge>}
+                          </span>
+                        </TableCell>
+                        <TableCell data-label={t('admin.retention.partitions.columns.range')} className="text-xs text-muted-foreground">
                           {p.is_default
                             ? t('admin.retention.partitions.catchAll')
-                            : `${p.range_start?.slice(0, 10)} → ${p.range_end?.slice(0, 10)}`}
-                        </td>
-                        <td className="p-2">{p.est_rows}</td>
-                        <td className="p-2">{formatBytes(p.total_bytes)}</td>
-                      </tr>
+                            : <bdi dir="ltr">{`${p.range_start?.slice(0, 10)} → ${p.range_end?.slice(0, 10)}`}</bdi>}
+                        </TableCell>
+                        <TableCell data-label={t('admin.retention.partitions.columns.rows')} className="tabular-nums">{p.est_rows}</TableCell>
+                        <TableCell data-label={t('admin.retention.partitions.columns.size')} className="tabular-nums">{formatBytes(p.total_bytes)}</TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         );
       })}
     </div>

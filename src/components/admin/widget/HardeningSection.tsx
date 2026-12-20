@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -97,17 +97,8 @@ export function TuningNumberField({
 export function RealtimeTransportSection({ settings, onSave, onDraft }: Props) {
   const { t } = useTranslation();
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <Activity className="h-4 w-4 text-primary" />
-          {t('admin.widgetSettingsPage.hardening.realtime.title')}
-        </CardTitle>
-        <CardDescription>
-          {t('admin.widgetSettingsPage.hardening.realtime.description')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <AdminPanel icon={Activity} title={t('admin.widgetSettingsPage.hardening.realtime.title')} description={t('admin.widgetSettingsPage.hardening.realtime.description')}>
+      <div className="space-y-4">
         {/* Phase 2 — reconnect jitter */}
         <div className="rounded-lg border border-border p-4 space-y-2">
           <p className="text-sm font-medium">{t('admin.widgetSettingsPage.hardening.realtime.jitter')}</p>
@@ -185,8 +176,8 @@ export function RealtimeTransportSection({ settings, onSave, onDraft }: Props) {
             {t('admin.widgetSettingsPage.hardening.realtime.clamped')}
           </p>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -204,17 +195,8 @@ export function SecurityIsolationSection() {
     </Badge>
   );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <Shield className="h-4 w-4 text-primary" />
-          {t('admin.widgetSettingsPage.hardening.security.title')}
-        </CardTitle>
-        <CardDescription>
-          {t('admin.widgetSettingsPage.hardening.security.description')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <AdminPanel icon={Shield} title={t('admin.widgetSettingsPage.hardening.security.title')} description={t('admin.widgetSettingsPage.hardening.security.description')}>
+      <div className="space-y-3">
         <div className="rounded-lg border border-border p-4 space-y-2">
           <div className="flex items-center justify-between">
             <Label className="text-sm font-medium">{t('admin.widgetSettingsPage.hardening.security.channelPolicy')}</Label>
@@ -239,8 +221,8 @@ export function SecurityIsolationSection() {
             {t('admin.widgetSettingsPage.hardening.security.strictHint')}
           </p>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -252,17 +234,8 @@ export function SecurityIsolationSection() {
 export function FloodProtectionSection({ settings, onSave, onDraft }: Props) {
   const { t } = useTranslation();
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <MessageSquare className="h-4 w-4 text-primary" />
-          {t('admin.widgetSettingsPage.hardening.flood.title')}
-        </CardTitle>
-        <CardDescription>
-          {t('admin.widgetSettingsPage.hardening.flood.description')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <AdminPanel icon={MessageSquare} title={t('admin.widgetSettingsPage.hardening.flood.title')} description={t('admin.widgetSettingsPage.hardening.flood.description')}>
+      <div className="space-y-4">
         <div className="rounded-lg border border-border p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="space-y-0.5 max-w-xl">
@@ -305,7 +278,7 @@ export function FloodProtectionSection({ settings, onSave, onDraft }: Props) {
             </p>
           </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }

@@ -5,17 +5,17 @@
  * button per scope).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
-import { Lock, RefreshCw } from 'lucide-react';
+import { Lock, RefreshCw, Repeat } from 'lucide-react';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import {
   realtimeControlApi,
   type RealtimeFailoverProviderHealth,
   type RealtimeProviderId,
 } from '@/lib/realtime-control-api';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 const PROVIDER_LABEL: Record<RealtimeProviderId, string> = {
   centrifugo: 'Centrifugo',
@@ -64,15 +64,15 @@ export default function FailoverStatePanel() {
       qc.invalidateQueries({ queryKey: ['admin-realtime-control'] });
       qc.invalidateQueries({ queryKey: ['admin-realtime-control-audit'] });
       toast({
-        title: t('admin.observability.realtimeControl.failover.evaluated' as any),
-        description: t('admin.observability.realtimeControl.failover.effectiveSummary' as any, {
+        title: t('admin.observability.realtimeControl.failover.evaluated' as TranslationKey),
+        description: t('admin.observability.realtimeControl.failover.effectiveSummary' as TranslationKey, {
           provider: effective_provider,
         }),
       });
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.realtimeControl.failover.evaluateFailed' as any),
+        title: t('admin.observability.realtimeControl.failover.evaluateFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
@@ -81,13 +81,13 @@ export default function FailoverStatePanel() {
   if (q.isLoading) {
     return (
       <p className="text-muted-foreground text-sm">
-        {t('admin.observability.realtimeControl.failover.loading' as any)}
+        {t('admin.observability.realtimeControl.failover.loading' as TranslationKey)}
       </p>
     );
   }
   if (q.error || !q.data) {
     return (
-      <p className="text-destructive text-sm">{t('admin.observability.realtimeControl.failover.loadFailed' as any)}</p>
+      <p className="text-destructive text-sm">{t('admin.observability.realtimeControl.failover.loadFailed' as TranslationKey)}</p>
     );
   }
 
@@ -98,31 +98,30 @@ export default function FailoverStatePanel() {
 
   return (
     <div className="space-y-4">
-      <Card className="bg-card border-border">
-        <CardHeader className="flex-row items-start justify-between">
-          <div>
-            <CardTitle className="text-foreground text-sm">
-              {t('admin.observability.realtimeControl.failover.title' as any)}
-            </CardTitle>
-            <CardDescription>{t('admin.observability.realtimeControl.failover.description' as any)}</CardDescription>
-          </div>
+      <AdminPanel
+        icon={Repeat}
+        tone="sky"
+        title={t('admin.observability.realtimeControl.failover.title' as TranslationKey)}
+        description={t('admin.observability.realtimeControl.failover.description' as TranslationKey)}
+        action={(
           <Button size="sm" variant="outline" onClick={() => evalMut.mutate()} disabled={evalMut.isPending}>
             <RefreshCw className={`h-3.5 w-3.5 me-2 ${evalMut.isPending ? 'animate-spin' : ''}`} />
-            {t('admin.observability.realtimeControl.failover.reevaluate' as any)}
+            {t('admin.observability.realtimeControl.failover.reevaluate' as TranslationKey)}
           </Button>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        )}
+      >
+        <div className="space-y-4">
           {s.provider_lock && (
             <div className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
               <Lock className="h-4 w-4 text-warning mt-0.5" />
               <div>
                 <p className="text-sm text-foreground font-medium">
-                  {t('admin.observability.realtimeControl.failover.lockActive' as any)}
+                  {t('admin.observability.realtimeControl.failover.lockActive' as TranslationKey)}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {t('admin.observability.realtimeControl.failover.lockedTo' as any)}{' '}
+                  {t('admin.observability.realtimeControl.failover.lockedTo' as TranslationKey)}{' '}
                   <span className="font-mono">{s.provider_lock}</span>.{' '}
-                  {t('admin.observability.realtimeControl.failover.clearLockHint' as any)}
+                  {t('admin.observability.realtimeControl.failover.clearLockHint' as TranslationKey)}
                 </p>
               </div>
             </div>
@@ -131,35 +130,35 @@ export default function FailoverStatePanel() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.effective' as any)}
+                {t('admin.observability.realtimeControl.effective' as TranslationKey)}
               </p>
               <p className="font-mono text-sm text-foreground">{s.effective_provider}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.failover.enabled' as any)}
+                {t('admin.observability.realtimeControl.failover.enabled' as TranslationKey)}
               </p>
               <p className="text-sm text-foreground">
                 {s.failover_enabled
-                  ? t('admin.observability.realtimeControl.yes' as any)
-                  : t('admin.observability.realtimeControl.no' as any)}
+                  ? t('admin.observability.realtimeControl.yes' as TranslationKey)
+                  : t('admin.observability.realtimeControl.no' as TranslationKey)}
               </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.failover.cooldownRemaining' as any)}
+                {t('admin.observability.realtimeControl.failover.cooldownRemaining' as TranslationKey)}
               </p>
               <p className="font-mono text-sm text-foreground">
-                {fmtMs(s.cooldown_remaining_ms, t('admin.observability.realtimeControl.failover.ready' as any))}
+                {fmtMs(s.cooldown_remaining_ms, t('admin.observability.realtimeControl.failover.ready' as TranslationKey))}
               </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.failover.failbackIn' as any)}
+                {t('admin.observability.realtimeControl.failover.failbackIn' as TranslationKey)}
               </p>
               <p className="font-mono text-sm text-foreground">
                 {s.candidate_recovery_provider
-                  ? fmtMs(s.failback_remaining_ms, t('admin.observability.realtimeControl.failover.ready' as any))
+                  ? fmtMs(s.failback_remaining_ms, t('admin.observability.realtimeControl.failover.ready' as TranslationKey))
                   : '—'}
               </p>
             </div>
@@ -167,7 +166,7 @@ export default function FailoverStatePanel() {
 
           <div>
             <p className="text-xs text-muted-foreground mb-2">
-              {t('admin.observability.realtimeControl.failover.providerHealth' as any)}
+              {t('admin.observability.realtimeControl.failover.providerHealth' as TranslationKey)}
             </p>
             <div className="space-y-2">
               {healthEntries.map(([p, h]) => (
@@ -175,25 +174,25 @@ export default function FailoverStatePanel() {
                   <div className="flex items-center gap-3">
                     <span className="text-sm text-foreground">
                       {p === 'polling_builtin'
-                        ? t('admin.observability.realtimeControl.pollingBuiltin' as any)
+                        ? t('admin.observability.realtimeControl.pollingBuiltin' as TranslationKey)
                         : PROVIDER_LABEL[p]}
                     </span>
                     <span className="font-mono text-xs text-muted-foreground">{p}</span>
                     {p === s.effective_provider && (
                       <Badge variant="outline" className="text-xs">
-                        {t('admin.observability.realtimeControl.failover.active' as any)}
+                        {t('admin.observability.realtimeControl.failover.active' as TranslationKey)}
                       </Badge>
                     )}
                     {p === s.candidate_recovery_provider && (
                       <Badge variant="outline" className="text-xs">
-                        {t('admin.observability.realtimeControl.failover.recoveryCandidate' as any)}
+                        {t('admin.observability.realtimeControl.failover.recoveryCandidate' as TranslationKey)}
                       </Badge>
                     )}
                   </div>
                   <div className="flex items-center gap-3">
                     {h?.error_rate !== null && h?.error_rate !== undefined && (
                       <span className="text-xs text-muted-foreground font-mono">
-                        {t('admin.observability.realtimeControl.failover.errorRateShort' as any)}{' '}
+                        {t('admin.observability.realtimeControl.failover.errorRateShort' as TranslationKey)}{' '}
                         {(h.error_rate * 100).toLocaleString(locale, { maximumFractionDigits: 1 })}%
                       </span>
                     )}
@@ -202,7 +201,7 @@ export default function FailoverStatePanel() {
                     )}
                     {statusBadge(
                       h?.status ?? 'unknown',
-                      t(`admin.observability.realtimeControl.status.${h?.status ?? 'unknown'}` as any),
+                      t(`admin.observability.realtimeControl.status.${h?.status ?? 'unknown'}` as TranslationKey),
                     )}
                   </div>
                 </div>
@@ -213,7 +212,7 @@ export default function FailoverStatePanel() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.failover.lastSwitch' as any)}
+                {t('admin.observability.realtimeControl.failover.lastSwitch' as TranslationKey)}
               </p>
               <p className="text-sm text-foreground">{fmtTime(s.last_failover_at, locale)}</p>
               {s.last_failover_reason && (
@@ -222,13 +221,13 @@ export default function FailoverStatePanel() {
             </div>
             <div>
               <p className="text-xs text-muted-foreground">
-                {t('admin.observability.realtimeControl.failover.lastEvaluated' as any)}
+                {t('admin.observability.realtimeControl.failover.lastEvaluated' as TranslationKey)}
               </p>
               <p className="text-sm text-foreground">{fmtTime(s.last_evaluated_at, locale)}</p>
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
     </div>
   );
 }

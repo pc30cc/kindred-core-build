@@ -4,7 +4,8 @@
  * history. API: src/lib/admin-database-backups-api.ts.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -120,7 +121,6 @@ function apiError(err: unknown): { code: string; detail?: string } {
 
 export function DatabaseBackupsSection() {
   const { t, dir } = useTranslation();
-  const isRtl = dir === 'rtl';
   const [status, setStatus] = useState<DatabaseBackupStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
@@ -301,7 +301,7 @@ export function DatabaseBackupsSection() {
   if (!status || !form) {
     return (
       <Card className="bg-card border-border">
-        <CardContent className={cn('flex items-center gap-3 py-6 text-sm text-muted-foreground', isRtl && 'flex-row-reverse')}>
+        <CardContent className="flex flex-wrap items-center gap-3 py-6 text-sm text-muted-foreground">
           {loadError ? (
             <>
               <AlertCircle className="h-4 w-4 text-destructive" />
@@ -369,34 +369,25 @@ export function DatabaseBackupsSection() {
   return (
     <>
       {(warnings.length > 0 || notes.length > 0) && (
-        <Card className={cn('border', warnings.length ? 'border-warning/50 bg-warning/5' : 'bg-card border-border')}>
-          <CardContent className="space-y-2 py-4">
+        <div className={cn('space-y-2 rounded-xl border p-4 shadow-sm', warnings.length ? 'border-warning/50 bg-warning/5' : 'bg-card')}>
             {warnings.map((w) => (
-              <p key={w} className={cn('flex items-start gap-2 text-sm text-foreground text-start', isRtl && 'flex-row-reverse')}>
+              <p key={w} className="flex items-start gap-2 text-sm text-foreground text-start">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 <span>{w}</span>
               </p>
             ))}
             {notes.map((n) => (
-              <p key={n} className={cn('flex items-start gap-2 text-xs text-muted-foreground text-start', isRtl && 'flex-row-reverse')}>
+              <p key={n} className="flex items-start gap-2 text-xs text-muted-foreground text-start">
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{n}</span>
               </p>
             ))}
-          </CardContent>
-        </Card>
+        </div>
       )}
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-            <Download className="h-4 w-4" />
-            {t('admin.database.manualBackup')}
-          </CardTitle>
-          <CardDescription className="text-muted-foreground text-start">{t('admin.database.manualBackupDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className={cn('flex gap-4', isRtl ? 'flex-col sm:flex-row-reverse sm:items-center' : 'flex-col sm:flex-row sm:items-center')}>
+      <AdminPanel icon={Download} tone="info" title={t('admin.database.manualBackup')} description={t('admin.database.manualBackupDesc')}>
+        <div className="space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <Select value={manualDest} onValueChange={(v) => setManualDest(v as BackupDestination)}>
               <SelectTrigger className="w-full sm:w-48 bg-input border-border text-foreground [&>span]:text-start">
                 <SelectValue placeholder={t('admin.database.destination')} />
@@ -408,7 +399,7 @@ export function DatabaseBackupsSection() {
               </SelectContent>
             </Select>
             {manualDest === 'storage' && vendorSelect(manualVendor, setManualVendor, 'w-full sm:w-56')}
-            <Button onClick={() => void handleManualBackup()} disabled={manualBlocked} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+            <Button onClick={() => void handleManualBackup()} disabled={manualBlocked} className="gap-2">
               {running || starting ? (
                 <><Loader2 className="h-4 w-4 animate-spin" /> {t('admin.database.backingUp')}</>
               ) : (
@@ -422,7 +413,7 @@ export function DatabaseBackupsSection() {
             </p>
           )}
           {manualDest !== 'local' && (
-            <p className={cn('flex items-center gap-1.5 text-xs text-muted-foreground text-start', isRtl && 'flex-row-reverse justify-end')}>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground text-start">
               <Lock className="h-3 w-3" />
               {t('admin.database.backups.encryptedNote')}
             </p>
@@ -432,19 +423,12 @@ export function DatabaseBackupsSection() {
               {t('admin.database.backups.localDir', { dir: status.local.dir, free: formatBytes(status.local.freeBytes) })}
             </p>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-            <Clock className="h-4 w-4" />
-            {t('admin.database.autoBackup')}
-          </CardTitle>
-          <CardDescription className="text-muted-foreground text-start">{t('admin.database.autoBackupDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className={cn('flex items-center justify-between gap-4', isRtl && 'flex-row-reverse')}>
+      <AdminPanel icon={Clock} tone="violet" title={t('admin.database.autoBackup')} description={t('admin.database.autoBackupDesc')}>
+        <div className="space-y-6">
+          <div className="flex items-center justify-between gap-4">
             <div className="text-start">
               <p className="text-sm text-foreground">{t('admin.database.enableAutoBackup')}</p>
               <p className="text-xs text-muted-foreground">{t('admin.database.autoBackupHint')}</p>
@@ -453,17 +437,17 @@ export function DatabaseBackupsSection() {
           </div>
 
           {status.settings.enabled && status.nextRunAt && (
-            <p className={cn('flex items-center gap-1.5 text-xs text-muted-foreground text-start', isRtl && 'flex-row-reverse justify-end')}>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground text-start">
               <CalendarDays className="h-3.5 w-3.5" />
               {t('admin.database.backups.nextRun', { time: new Date(status.nextRunAt).toLocaleString() })}
             </p>
           )}
 
           {form.enabled && (
-            <div className={cn('flex flex-col gap-4 sm:flex-row sm:items-end', isRtl && 'sm:flex-row-reverse')}>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <div className="space-y-2">
                 <Label className="text-muted-foreground text-start">{t('admin.database.schedule')}</Label>
-                <div className={cn('flex flex-wrap gap-2', isRtl && 'flex-row-reverse')}>
+                <div className="flex flex-wrap gap-2">
                   {([
                     { value: 'daily', label: t('admin.database.daily'), icon: CalendarDays },
                     { value: 'weekly', label: t('admin.database.weekly'), icon: CalendarRange },
@@ -474,7 +458,7 @@ export function DatabaseBackupsSection() {
                       variant={form.schedule === s.value ? 'default' : 'outline'}
                       size="sm"
                       onClick={() => patch({ schedule: s.value })}
-                      className={cn('gap-1.5', isRtl && 'flex-row-reverse')}
+                      className="gap-1.5"
                     >
                       <s.icon className="h-3.5 w-3.5" />
                       {s.label}
@@ -498,7 +482,7 @@ export function DatabaseBackupsSection() {
             </div>
           )}
 
-          <Separator className="bg-background-border" />
+          <Separator />
 
           <div className="space-y-2">
             <Label className="text-muted-foreground text-start">{t('admin.database.destination')}</Label>
@@ -508,13 +492,13 @@ export function DatabaseBackupsSection() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="local">
-                  <span className={cn('flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}><HardDrive className="h-3.5 w-3.5" /> {t('admin.database.local')}</span>
+                  <span className="flex items-center gap-2"><HardDrive className="h-3.5 w-3.5" /> {t('admin.database.local')}</span>
                 </SelectItem>
                 <SelectItem value="storage">
-                  <span className={cn('flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}><Cloud className="h-3.5 w-3.5" /> {t('admin.database.cdnProvider')}</span>
+                  <span className="flex items-center gap-2"><Cloud className="h-3.5 w-3.5" /> {t('admin.database.cdnProvider')}</span>
                 </SelectItem>
                 <SelectItem value="ftp">
-                  <span className={cn('flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}><Server className="h-3.5 w-3.5" /> {t('admin.database.privateFtp')}</span>
+                  <span className="flex items-center gap-2"><Server className="h-3.5 w-3.5" /> {t('admin.database.privateFtp')}</span>
                 </SelectItem>
               </SelectContent>
             </Select>
@@ -561,12 +545,12 @@ export function DatabaseBackupsSection() {
                 <Label className="text-xs text-muted-foreground text-start">{t('admin.database.savePath')}</Label>
                 <Input value={form.ftpPath} onChange={(e) => patch({ ftpPath: e.target.value })} placeholder={ftpPathPlaceholder()} dir="ltr" className="bg-input border-border text-foreground text-start" />
               </div>
-              <div className={cn('flex items-center justify-between gap-4', isRtl && 'flex-row-reverse')}>
+              <div className="flex items-center justify-between gap-4">
                 <span className="text-sm text-foreground">{t('admin.database.backups.secure')}</span>
                 <Switch checked={form.ftpSecure} onCheckedChange={(v) => patch({ ftpSecure: v })} />
               </div>
               {form.ftpSecure && (
-                <div className={cn('flex items-center justify-between gap-4', isRtl && 'flex-row-reverse')}>
+                <div className="flex items-center justify-between gap-4">
                   <span className="text-sm text-foreground">{t('admin.database.backups.verifyTls')}</span>
                   <Switch checked={form.ftpVerify} onCheckedChange={(v) => patch({ ftpVerify: v })} />
                 </div>
@@ -575,7 +559,7 @@ export function DatabaseBackupsSection() {
           )}
 
           {form.destination !== 'local' && (
-            <p className={cn('flex items-center gap-1.5 text-xs text-muted-foreground text-start', isRtl && 'flex-row-reverse justify-end')}>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground text-start">
               <Lock className="h-3 w-3" />
               {t('admin.database.backups.encryptedNote')}
             </p>
@@ -594,44 +578,36 @@ export function DatabaseBackupsSection() {
             <p className="text-xs text-muted-foreground text-start">{t('admin.database.backups.retentionHint')}</p>
           </div>
 
-          <div className={cn('flex flex-wrap gap-2', isRtl && 'flex-row-reverse')}>
-            <Button onClick={() => void handleSave()} disabled={saving} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => void handleSave()} disabled={saving} className="gap-2">
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
               {t('admin.database.saveSettings')}
             </Button>
-            <Button variant="outline" onClick={() => void handleTest()} disabled={testing} className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+            <Button variant="outline" onClick={() => void handleTest()} disabled={testing} className="gap-2">
               {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
               {testing ? t('admin.database.backups.testing') : t('admin.database.backups.testConnection')}
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className={cn('text-foreground text-sm flex items-center gap-2', isRtl && 'flex-row-reverse justify-end')}>
-            <HardDrive className="h-4 w-4" />
-            {t('admin.database.backupHistory')}
-          </CardTitle>
-          <CardDescription className="text-muted-foreground text-start">{t('admin.database.backups.restoreHint')}</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <AdminPanel icon={HardDrive} tone="sky" title={t('admin.database.backupHistory')} description={t('admin.database.backups.restoreHint')} flush>
+        <div className="">
           {status.runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-start">{t('admin.database.backups.empty')}</p>
+            <p className="p-6 text-center text-sm text-muted-foreground">{t('admin.database.backups.empty')}</p>
           ) : (
-            <div className="space-y-2">
+            <div className="divide-y">
               {status.runs.map((r) => (
                 <div
                   key={r.id}
                   className={cn(
-                    'flex flex-col gap-3 rounded-md border border-border px-4 py-3 lg:flex-row lg:items-center lg:justify-between',
-                    isRtl && 'lg:flex-row-reverse',
+                    'flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:px-5 lg:flex-row lg:items-center lg:justify-between',
                   )}
                 >
-                  <div className={cn('flex min-w-0 items-start gap-3 text-start', isRtl && 'flex-row-reverse')}>
-                    <Database className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div className="flex min-w-0 items-start gap-3 text-start">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Database className="h-4 w-4" /></span>
                     <div className="min-w-0">
-                      <p className="truncate font-mono text-sm text-foreground" dir="ltr" data-latin-digits>{r.backupId}</p>
+                      <p className="font-mono text-sm text-foreground [overflow-wrap:anywhere] rtl:text-end" dir="ltr" data-latin-digits>{r.backupId}</p>
                       <p className="text-xs text-muted-foreground">
                         {formatBytes(r.bytes)} • {new Date(r.startedAt).toLocaleString()} • {destLabel(r.destinationType, r.storageProvider)}
                       </p>
@@ -640,19 +616,19 @@ export function DatabaseBackupsSection() {
                       )}
                     </div>
                   </div>
-                  <div className={cn('flex flex-wrap items-center gap-2', isRtl && 'flex-row-reverse')}>
+                  <div className="flex flex-wrap items-center gap-2">
                     {statusBadge(r)}
                     <Badge variant="outline" className="text-muted-foreground border-border">
                       {r.trigger === 'schedule' ? t('admin.database.scheduled') : t('admin.database.manual')}
                     </Badge>
                     {r.encrypted && r.status === 'succeeded' && (
-                      <Badge variant="outline" className={cn('gap-1 text-muted-foreground border-border', isRtl && 'flex-row-reverse')}>
+                      <Badge variant="outline" className="gap-1 text-muted-foreground border-border">
                         <Lock className="h-3 w-3" />
                         {t('admin.database.backups.encrypted')}
                       </Badge>
                     )}
                     {r.verified && !r.prunedAt && (
-                      <Badge variant="outline" className={cn('gap-1 text-success border-success/40', isRtl && 'flex-row-reverse')}>
+                      <Badge variant="outline" className="gap-1 text-success border-success/40">
                         <ShieldCheck className="h-3 w-3" />
                         {t('admin.database.backups.verified')}
                       </Badge>
@@ -684,8 +660,8 @@ export function DatabaseBackupsSection() {
               ))}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       <Dialog open={confirmDelete !== null} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }}>
         <DialogContent dir={dir} className="text-start">
@@ -700,7 +676,7 @@ export function DatabaseBackupsSection() {
             </DialogDescription>
           </DialogHeader>
           {confirmDelete && <p className="font-mono text-xs text-muted-foreground" dir="ltr" data-latin-digits>{confirmDelete.run.backupId}</p>}
-          <DialogFooter className={cn('gap-2', isRtl && 'flex-row-reverse')}>
+          <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setConfirmDelete(null)}>{t('admin.database.cancel')}</Button>
             <Button variant="destructive" disabled={busyId !== null} onClick={() => void handleDelete()} className="gap-2">
               {busyId !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}

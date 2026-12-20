@@ -2,12 +2,12 @@
  * Phase 6C — Admin-visible snapshot of what handshake clients are receiving.
  * Read-only. Polls the operator handshake every 15s.
  */
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Badge } from '@/components/ui/badge';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useEffectivePolicy } from '@/hooks/useEffectivePolicy';
 import { Activity, Lock } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 function bool(v: boolean, on = 'on', off = 'off') {
   return v ? (
@@ -22,50 +22,52 @@ export default function EffectivePolicyPanel() {
   const { workspace } = useActiveWorkspace();
   const policy = useEffectivePolicy(workspace?.id);
   return (
-    <Card className="bg-card border-border">
-      <CardHeader>
-        <CardTitle className="text-foreground text-sm flex items-center gap-2">
-          <Activity className="h-4 w-4" /> {t('admin.system.policy.title' as any)}
-        </CardTitle>
-        <CardDescription>
-          {t('admin.system.policy.description' as any)} <span className="font-mono">failover_epoch</span>.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.system.policy.provider' as any)}</p>
-            <p className="font-mono text-sm text-foreground">{policy.effective_provider}</p>
+    <AdminPanel
+      icon={Activity}
+      title={t('admin.system.policy.title' as TranslationKey)}
+      description={<>{t('admin.system.policy.description' as TranslationKey)} <span className="font-mono">failover_epoch</span>.</>}
+      action={policy.provider_locked ? (
+        <Badge variant="outline" className="gap-1">
+          <Lock className="h-3 w-3" /> {t('admin.system.policy.locked' as TranslationKey)}
+        </Badge>
+      ) : undefined}
+    >
+      <div className="space-y-4">
+        <dl className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+          <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">{t('admin.system.policy.provider' as TranslationKey)}</dt>
+            <dd className="font-mono text-sm text-foreground [overflow-wrap:anywhere]">{policy.effective_provider}</dd>
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.system.policy.epoch' as any)}</p>
-            <p className="font-mono text-xs text-foreground">{policy.failover_epoch}</p>
+          <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">{t('admin.system.policy.epoch' as TranslationKey)}</dt>
+            <dd className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">{policy.failover_epoch}</dd>
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.system.policy.version' as any)}</p>
-            <p className="font-mono text-xs text-foreground">{policy.policy_version}</p>
+          <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">{t('admin.system.policy.version' as TranslationKey)}</dt>
+            <dd className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">{policy.policy_version}</dd>
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.system.policy.backoff' as any)}</p>
-            <p className="font-mono text-sm text-foreground">
+          <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">{t('admin.system.policy.backoff' as TranslationKey)}</dt>
+            <dd className="font-mono text-sm text-foreground" dir="ltr">
               ×{policy.reconnect_backoff_multiplier}
-            </p>
+            </dd>
           </div>
+        </dl>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="flex items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">{t('admin.system.policy.forcePolling' as TranslationKey)}:</span>
+            {bool(policy.force_polling, t('admin.system.policy.forced' as TranslationKey), t('admin.system.policy.auto' as TranslationKey))}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">{t('admin.system.policy.typing' as TranslationKey)}:</span>
+            {bool(policy.typing_suppressed, t('admin.system.policy.suppressed' as TranslationKey), t('admin.system.policy.allowed' as TranslationKey))}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">{t('admin.system.policy.degradedLabel' as TranslationKey)}:</span>
+            {bool(policy.degraded_mode, t('admin.common.yes' as TranslationKey), t('admin.common.no' as TranslationKey))}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">{t('admin.system.policy.forcePolling' as any)}:</span>
-          {bool(policy.force_polling, t('admin.system.policy.forced' as any), t('admin.system.policy.auto' as any))}
-          <span className="text-xs text-muted-foreground ms-3">{t('admin.system.policy.typing' as any)}:</span>
-          {bool(policy.typing_suppressed, t('admin.system.policy.suppressed' as any), t('admin.system.policy.allowed' as any))}
-          <span className="text-xs text-muted-foreground ms-3">{t('admin.system.policy.degradedLabel' as any)}:</span>
-          {bool(policy.degraded_mode, t('admin.common.yes' as any), t('admin.common.no' as any))}
-          {policy.provider_locked && (
-            <Badge variant="outline" className="ml-3 gap-1">
-              <Lock className="h-3 w-3" /> {t('admin.system.policy.locked' as any)}
-            </Badge>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }

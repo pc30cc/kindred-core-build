@@ -13,7 +13,7 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,7 +47,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { CalendarClock } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 const PAGE_SIZE = 25;
 
@@ -57,26 +57,26 @@ export function RetentionStatusBadge({ status }: { status: RecordingRetentionSta
     case 'on_hold':
       return (
         <Badge variant="secondary" className="gap-1 text-[10px]" data-testid="status-on_hold">
-          <ShieldAlert className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusOnHold' as any)}
+          <ShieldAlert className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusOnHold' as TranslationKey)}
         </Badge>
       );
     case 'expired':
       return (
         <Badge variant="destructive" className="gap-1 text-[10px]" data-testid="status-expired">
-          <AlertTriangle className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusExpired' as any)}
+          <AlertTriangle className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusExpired' as TranslationKey)}
         </Badge>
       );
     case 'legacy_unmanaged':
       return (
         <Badge variant="outline" className="gap-1 text-[10px]" data-testid="status-legacy_unmanaged">
-          <Archive className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusLegacy' as any)}
+          <Archive className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusLegacy' as TranslationKey)}
         </Badge>
       );
     case 'expires_at':
     default:
       return (
         <Badge variant="default" className="gap-1 text-[10px]" data-testid="status-expires_at">
-          <Clock className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusRetained' as any)}
+          <Clock className="h-3 w-3" /> {t('admin.voiceVideo.recordings.statusRetained' as TranslationKey)}
         </Badge>
       );
   }
@@ -161,7 +161,7 @@ function LegalHoldToggle({ row }: { row: AdminRecordingRow }) {
         <Switch
           checked={!!row.legal_hold}
           disabled={pending}
-          aria-label={t('admin.voiceVideo.recordings.toggleLegalHold' as any, { id: row.id })}
+          aria-label={t('admin.voiceVideo.recordings.toggleLegalHold' as TranslationKey, { id: row.id })}
           data-testid={`legal-hold-toggle-${row.id}`}
           onCheckedChange={(next) => mut.mutate(next)}
         />
@@ -170,7 +170,7 @@ function LegalHoldToggle({ row }: { row: AdminRecordingRow }) {
         <Input
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder={t('admin.voiceVideo.recordings.reasonOptional' as any)}
+          placeholder={t('admin.voiceVideo.recordings.reasonOptional' as TranslationKey)}
           className="h-7 text-[11px] w-44"
           disabled={pending}
           maxLength={500}
@@ -178,7 +178,7 @@ function LegalHoldToggle({ row }: { row: AdminRecordingRow }) {
       )}
       {mut.isError && (
         <span className="text-[10px] text-destructive max-w-[180px] text-right">
-          {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.failed' as any)}
+          {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.failed' as TranslationKey)}
         </span>
       )}
     </div>
@@ -216,10 +216,10 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
       } else if (mode === 'days_from_now') {
         const n = Number(days);
         if (!Number.isFinite(n) || n < 0 || n > 3650)
-          throw new Error(t('admin.voiceVideo.recordings.daysValidation' as any));
+          throw new Error(t('admin.voiceVideo.recordings.daysValidation' as TranslationKey));
         input = { mode: 'days_from_now', days: Math.floor(n), reason: reason.trim() || undefined };
       } else {
-        if (!exact) throw new Error(t('admin.voiceVideo.recordings.pickDateTime' as any));
+        if (!exact) throw new Error(t('admin.voiceVideo.recordings.pickDateTime' as TranslationKey));
         const iso = new Date(exact).toISOString();
         input = { mode: 'exact', expires_at: iso, reason: reason.trim() || undefined };
       }
@@ -246,35 +246,35 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
           variant="outline"
           className="h-6 px-2 text-[10px] gap-1"
           data-testid={`retention-override-open-${row.id}`}
-          aria-label={t('admin.voiceVideo.recordings.editOverrideAria' as any, { id: row.id })}
+          aria-label={t('admin.voiceVideo.recordings.editOverrideAria' as TranslationKey, { id: row.id })}
         >
-          <CalendarClock className="h-3 w-3" /> {t('admin.voiceVideo.recordings.override' as any)}
+          <CalendarClock className="h-3 w-3" /> {t('admin.voiceVideo.recordings.override' as TranslationKey)}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-md" data-testid={`retention-override-dialog-${row.id}`}>
         <DialogHeader>
-          <DialogTitle className="text-sm">{t('admin.voiceVideo.recordings.overrideTitle' as any)}</DialogTitle>
+          <DialogTitle className="text-sm">{t('admin.voiceVideo.recordings.overrideTitle' as TranslationKey)}</DialogTitle>
           <DialogDescription className="text-xs">
-            {t('admin.voiceVideo.recordings.overrideDescription' as any)}
+            {t('admin.voiceVideo.recordings.overrideDescription' as TranslationKey)}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1">
-            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.mode' as any)}</Label>
-            <Select value={mode} onValueChange={(v) => setMode(v as any)}>
+            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.mode' as TranslationKey)}</Label>
+            <Select value={mode} onValueChange={(v) => setMode(v as typeof mode)}>
               <SelectTrigger className="h-8 text-xs" data-testid={`retention-override-mode-${row.id}`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="days_from_now">{t('admin.voiceVideo.recordings.daysFromNow' as any)}</SelectItem>
-                <SelectItem value="exact">{t('admin.voiceVideo.recordings.exactDateTime' as any)}</SelectItem>
-                <SelectItem value="unlimited">{t('admin.voiceVideo.recordings.unlimited' as any)}</SelectItem>
+                <SelectItem value="days_from_now">{t('admin.voiceVideo.recordings.daysFromNow' as TranslationKey)}</SelectItem>
+                <SelectItem value="exact">{t('admin.voiceVideo.recordings.exactDateTime' as TranslationKey)}</SelectItem>
+                <SelectItem value="unlimited">{t('admin.voiceVideo.recordings.unlimited' as TranslationKey)}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           {mode === 'days_from_now' && (
             <div className="space-y-1">
-              <Label className="text-[11px]">{t('admin.voiceVideo.recordings.days' as any)}</Label>
+              <Label className="text-[11px]">{t('admin.voiceVideo.recordings.days' as TranslationKey)}</Label>
               <Input
                 type="number"
                 min={0}
@@ -288,7 +288,7 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
           )}
           {mode === 'exact' && (
             <div className="space-y-1">
-              <Label className="text-[11px]">{t('admin.voiceVideo.recordings.expiresAt' as any)}</Label>
+              <Label className="text-[11px]">{t('admin.voiceVideo.recordings.expiresAt' as TranslationKey)}</Label>
               <Input
                 type="datetime-local"
                 value={exact}
@@ -299,26 +299,26 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
             </div>
           )}
           <div className="space-y-1">
-            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.reasonOptional' as any)}</Label>
+            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.reasonOptional' as TranslationKey)}</Label>
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder={t('admin.voiceVideo.recordings.overrideReasonPlaceholder' as any)}
+              placeholder={t('admin.voiceVideo.recordings.overrideReasonPlaceholder' as TranslationKey)}
               maxLength={500}
               className="h-8 text-xs"
             />
           </div>
           <div className="text-[10px] text-muted-foreground">
-            {t('admin.voiceVideo.recordings.current' as any)}:{' '}
+            {t('admin.voiceVideo.recordings.current' as TranslationKey)}:{' '}
             {row.retention_expires_at
               ? fmtDate(row.retention_expires_at)
-              : t('admin.voiceVideo.recordings.noExpiry' as any)}
-            {row.retention_policy ? ` · ${t('admin.voiceVideo.recordings.policy' as any)} ${row.retention_policy}` : ''}
-            {row.legal_hold ? ` · ${t('admin.voiceVideo.recordings.legalHoldActive' as any)}` : ''}
+              : t('admin.voiceVideo.recordings.noExpiry' as TranslationKey)}
+            {row.retention_policy ? ` · ${t('admin.voiceVideo.recordings.policy' as TranslationKey)} ${row.retention_policy}` : ''}
+            {row.legal_hold ? ` · ${t('admin.voiceVideo.recordings.legalHoldActive' as TranslationKey)}` : ''}
           </div>
           {mut.isError && (
             <div className="text-[11px] text-destructive" data-testid={`retention-override-error-${row.id}`}>
-              {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.overrideFailed' as any)}
+              {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.overrideFailed' as TranslationKey)}
             </div>
           )}
         </div>
@@ -330,7 +330,7 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
             disabled={mut.isPending}
             onClick={() => setOpen(false)}
           >
-            {t('admin.voiceVideo.recordings.cancel' as any)}
+            {t('admin.voiceVideo.recordings.cancel' as TranslationKey)}
           </Button>
           <Button
             size="sm"
@@ -340,7 +340,7 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
             data-testid={`retention-override-submit-${row.id}`}
           >
             {mut.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
-            {t('admin.voiceVideo.recordings.applyOverride' as any)}
+            {t('admin.voiceVideo.recordings.applyOverride' as TranslationKey)}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -386,40 +386,40 @@ function RetentionRestoreButton({ row }: { row: AdminRecordingRow }) {
           variant="ghost"
           className="h-6 px-2 text-[10px]"
           data-testid={`retention-restore-open-${row.id}`}
-          aria-label={t('admin.voiceVideo.recordings.restoreAria' as any, { id: row.id })}
+          aria-label={t('admin.voiceVideo.recordings.restoreAria' as TranslationKey, { id: row.id })}
         >
-          {t('admin.voiceVideo.recordings.restoreInherited' as any)}
+          {t('admin.voiceVideo.recordings.restoreInherited' as TranslationKey)}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-md" data-testid={`retention-restore-dialog-${row.id}`}>
         <DialogHeader>
-          <DialogTitle className="text-sm">{t('admin.voiceVideo.recordings.restoreInherited' as any)}</DialogTitle>
+          <DialogTitle className="text-sm">{t('admin.voiceVideo.recordings.restoreInherited' as TranslationKey)}</DialogTitle>
           <DialogDescription className="text-xs">
-            {t('admin.voiceVideo.recordings.restoreDescription' as any)}
+            {t('admin.voiceVideo.recordings.restoreDescription' as TranslationKey)}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="text-[10px] text-muted-foreground">
-            {t('admin.voiceVideo.recordings.current' as any)}:{' '}
+            {t('admin.voiceVideo.recordings.current' as TranslationKey)}:{' '}
             {row.retention_expires_at
               ? fmtDate(row.retention_expires_at)
-              : t('admin.voiceVideo.recordings.noExpiry' as any)}
-            {row.retention_policy ? ` · ${t('admin.voiceVideo.recordings.policy' as any)} ${row.retention_policy}` : ''}
-            {row.legal_hold ? ` · ${t('admin.voiceVideo.recordings.legalHoldActive' as any)}` : ''}
+              : t('admin.voiceVideo.recordings.noExpiry' as TranslationKey)}
+            {row.retention_policy ? ` · ${t('admin.voiceVideo.recordings.policy' as TranslationKey)} ${row.retention_policy}` : ''}
+            {row.legal_hold ? ` · ${t('admin.voiceVideo.recordings.legalHoldActive' as TranslationKey)}` : ''}
           </div>
           <div className="space-y-1">
-            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.reasonOptional' as any)}</Label>
+            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.reasonOptional' as TranslationKey)}</Label>
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder={t('admin.voiceVideo.recordings.restoreReasonPlaceholder' as any)}
+              placeholder={t('admin.voiceVideo.recordings.restoreReasonPlaceholder' as TranslationKey)}
               maxLength={500}
               className="h-8 text-xs"
             />
           </div>
           {mut.isError && (
             <div className="text-[11px] text-destructive" data-testid={`retention-restore-error-${row.id}`}>
-              {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.restoreFailed' as any)}
+              {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.restoreFailed' as TranslationKey)}
             </div>
           )}
         </div>
@@ -431,7 +431,7 @@ function RetentionRestoreButton({ row }: { row: AdminRecordingRow }) {
             disabled={mut.isPending}
             onClick={() => setOpen(false)}
           >
-            {t('admin.voiceVideo.recordings.cancel' as any)}
+            {t('admin.voiceVideo.recordings.cancel' as TranslationKey)}
           </Button>
           <Button
             size="sm"
@@ -441,7 +441,7 @@ function RetentionRestoreButton({ row }: { row: AdminRecordingRow }) {
             data-testid={`retention-restore-submit-${row.id}`}
           >
             {mut.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
-            {t('admin.voiceVideo.recordings.restoreInherited' as any)}
+            {t('admin.voiceVideo.recordings.restoreInherited' as TranslationKey)}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -489,36 +489,36 @@ function RetentionAdoptButton({ row }: { row: AdminRecordingRow }) {
           variant="ghost"
           className="h-6 px-2 text-[10px]"
           data-testid={`retention-adopt-open-${row.id}`}
-          aria-label={t('admin.voiceVideo.recordings.adoptAria' as any, { id: row.id })}
+          aria-label={t('admin.voiceVideo.recordings.adoptAria' as TranslationKey, { id: row.id })}
         >
-          {t('admin.voiceVideo.recordings.adoptRetention' as any)}
+          {t('admin.voiceVideo.recordings.adoptRetention' as TranslationKey)}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-md" data-testid={`retention-adopt-dialog-${row.id}`}>
         <DialogHeader>
-          <DialogTitle className="text-sm">{t('admin.voiceVideo.recordings.adoptTitle' as any)}</DialogTitle>
+          <DialogTitle className="text-sm">{t('admin.voiceVideo.recordings.adoptTitle' as TranslationKey)}</DialogTitle>
           <DialogDescription className="text-xs">
-            {t('admin.voiceVideo.recordings.adoptDescription' as any)}
+            {t('admin.voiceVideo.recordings.adoptDescription' as TranslationKey)}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="text-[10px] text-muted-foreground">
-            {t('admin.voiceVideo.recordings.currentlyLegacy' as any)}
-            {row.legal_hold ? ` · ${t('admin.voiceVideo.recordings.legalHoldActive' as any)}` : ''}
+            {t('admin.voiceVideo.recordings.currentlyLegacy' as TranslationKey)}
+            {row.legal_hold ? ` · ${t('admin.voiceVideo.recordings.legalHoldActive' as TranslationKey)}` : ''}
           </div>
           <div className="space-y-1">
-            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.reasonOptional' as any)}</Label>
+            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.reasonOptional' as TranslationKey)}</Label>
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder={t('admin.voiceVideo.recordings.adoptReasonPlaceholder' as any)}
+              placeholder={t('admin.voiceVideo.recordings.adoptReasonPlaceholder' as TranslationKey)}
               maxLength={500}
               className="h-8 text-xs"
             />
           </div>
           {mut.isError && (
             <div className="text-[11px] text-destructive" data-testid={`retention-adopt-error-${row.id}`}>
-              {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.adoptionFailed' as any)}
+              {(mut.error as Error)?.message || t('admin.voiceVideo.recordings.adoptionFailed' as TranslationKey)}
             </div>
           )}
         </div>
@@ -530,7 +530,7 @@ function RetentionAdoptButton({ row }: { row: AdminRecordingRow }) {
             disabled={mut.isPending}
             onClick={() => setOpen(false)}
           >
-            {t('admin.voiceVideo.recordings.cancel' as any)}
+            {t('admin.voiceVideo.recordings.cancel' as TranslationKey)}
           </Button>
           <Button
             size="sm"
@@ -540,7 +540,7 @@ function RetentionAdoptButton({ row }: { row: AdminRecordingRow }) {
             data-testid={`retention-adopt-submit-${row.id}`}
           >
             {mut.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
-            {t('admin.voiceVideo.recordings.adoptRetention' as any)}
+            {t('admin.voiceVideo.recordings.adoptRetention' as TranslationKey)}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -609,7 +609,7 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
             setStreamExpiresAt(tok.expires_at);
             setKind(hint);
           })
-          .catch((tokErr: any) => {
+          .catch((tokErr: Error | undefined) => {
             // Tokenized mint failed (network, expired session, etc.) —
             // fall back to the bearer-protected Blob path so playback
             // still works.
@@ -626,9 +626,9 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
                 const url = URL.createObjectURL(blob);
                 setObjectUrl(url);
               })
-              .catch((e: any) => {
+              .catch((e: Error | undefined) => {
                 if (cancelled) return;
-                setError(e?.message || tokErr?.message || t('admin.voiceVideo.recordings.loadRecordingFailed' as any));
+                setError(e?.message || tokErr?.message || t('admin.voiceVideo.recordings.loadRecordingFailed' as TranslationKey));
               });
           })
       : fetchAdminRecordingBlob(row.id, 'inline').then(({ blob, contentType }) => {
@@ -643,9 +643,9 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
           setObjectUrl(url);
         });
     Promise.resolve(start)
-      .catch((e: any) => {
+      .catch((e: Error | undefined) => {
         if (cancelled) return;
-        setError(e?.message || t('admin.voiceVideo.recordings.loadRecordingFailed' as any));
+        setError(e?.message || t('admin.voiceVideo.recordings.loadRecordingFailed' as TranslationKey));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -653,6 +653,8 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
     return () => {
       cancelled = true;
     };
+    // Keyed on the recording id only: a new row object or language must not refetch the media.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.id]);
 
   if (loading) {
@@ -661,7 +663,7 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
         className="flex items-center gap-2 text-[11px] text-muted-foreground"
         data-testid={`recording-preview-loading-${row.id}`}
       >
-        <Loader2 className="h-3 w-3 animate-spin" /> {t('admin.voiceVideo.recordings.loadingPreview' as any)}
+        <Loader2 className="h-3 w-3 animate-spin" /> {t('admin.voiceVideo.recordings.loadingPreview' as TranslationKey)}
       </div>
     );
   }
@@ -688,7 +690,7 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
           />
           {streamExpiresAt && (
             <div className="text-[10px] text-muted-foreground">
-              {t('admin.voiceVideo.recordings.playbackExpires' as any, {
+              {t('admin.voiceVideo.recordings.playbackExpires' as TranslationKey, {
                 time: new Date(streamExpiresAt).toLocaleTimeString(),
               })}
             </div>
@@ -698,7 +700,7 @@ function InlinePreview({ row }: { row: AdminRecordingRow }) {
     }
     return (
       <div className="text-[11px] text-muted-foreground" data-testid={`recording-preview-unsupported-${row.id}`}>
-        {t('admin.voiceVideo.recordings.previewUnsupported' as any)}
+        {t('admin.voiceVideo.recordings.previewUnsupported' as TranslationKey)}
       </div>
     );
   }
@@ -761,8 +763,8 @@ function ArtifactActions({
       }
       // Revoke after a short delay so the new tab / download has time to read it.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (e: any) {
-      setError(e?.message || t('admin.voiceVideo.recordings.loadRecordingFailed' as any));
+    } catch (e: unknown) {
+      setError((e instanceof Error ? e.message : '') || t('admin.voiceVideo.recordings.loadRecordingFailed' as TranslationKey));
     } finally {
       setBusy(null);
     }
@@ -781,15 +783,15 @@ function ArtifactActions({
           aria-pressed={previewOpen}
           aria-label={
             previewOpen
-              ? t('admin.voiceVideo.recordings.hidePreviewAria' as any, { id: row.id })
-              : t('admin.voiceVideo.recordings.previewAria' as any, { id: row.id })
+              ? t('admin.voiceVideo.recordings.hidePreviewAria' as TranslationKey, { id: row.id })
+              : t('admin.voiceVideo.recordings.previewAria' as TranslationKey, { id: row.id })
           }
         >
           {previewOpen ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
           <span className="ms-1">
             {previewOpen
-              ? t('admin.voiceVideo.recordings.hide' as any)
-              : t('admin.voiceVideo.recordings.preview' as any)}
+              ? t('admin.voiceVideo.recordings.hide' as TranslationKey)
+              : t('admin.voiceVideo.recordings.preview' as TranslationKey)}
           </span>
         </Button>
         <Button
@@ -799,10 +801,10 @@ function ArtifactActions({
           disabled={disabled || busy !== null}
           onClick={() => run('inline')}
           data-testid={`recording-open-${row.id}`}
-          aria-label={t('admin.voiceVideo.recordings.openAria' as any, { id: row.id })}
+          aria-label={t('admin.voiceVideo.recordings.openAria' as TranslationKey, { id: row.id })}
         >
           {busy === 'inline' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-          <span className="ms-1">{t('admin.voiceVideo.recordings.open' as any)}</span>
+          <span className="ms-1">{t('admin.voiceVideo.recordings.open' as TranslationKey)}</span>
         </Button>
         <Button
           size="sm"
@@ -811,14 +813,14 @@ function ArtifactActions({
           disabled={disabled || busy !== null}
           onClick={() => run('attachment')}
           data-testid={`recording-download-${row.id}`}
-          aria-label={t('admin.voiceVideo.recordings.downloadAria' as any, { id: row.id })}
+          aria-label={t('admin.voiceVideo.recordings.downloadAria' as TranslationKey, { id: row.id })}
         >
           {busy === 'attachment' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-          <span className="ms-1">{t('admin.voiceVideo.recordings.download' as any)}</span>
+          <span className="ms-1">{t('admin.voiceVideo.recordings.download' as TranslationKey)}</span>
         </Button>
       </div>
       {disabled && (
-        <span className="text-[10px] text-muted-foreground">{t('admin.voiceVideo.recordings.noArtifact' as any)}</span>
+        <span className="text-[10px] text-muted-foreground">{t('admin.voiceVideo.recordings.noArtifact' as TranslationKey)}</span>
       )}
       {error && (
         <span className="text-[10px] text-destructive max-w-[180px]" data-testid={`recording-error-${row.id}`}>
@@ -859,7 +861,7 @@ export function RecordingRetentionPanel() {
     queryFn: () => fetchAdminRecordings(params),
   });
 
-  const items = q.data?.items ?? [];
+  const items = useMemo(() => q.data?.items ?? [], [q.data]);
   const total = q.data?.total ?? 0;
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const qc = useQueryClient();
@@ -912,26 +914,27 @@ export function RecordingRetentionPanel() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm flex items-center gap-2">
-          <Archive className="h-4 w-4" /> {t('admin.voiceVideo.recordings.title' as any)}
-        </CardTitle>
-        <CardDescription className="text-xs">
-          {t('admin.voiceVideo.recordings.descriptionBefore' as any)} <code>legal_hold</code>.{' '}
-          {t('admin.voiceVideo.recordings.descriptionAfter' as any)}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <AdminPanel
+      icon={Archive}
+      tone="violet"
+      title={t('admin.voiceVideo.recordings.title' as TranslationKey)}
+      description={
+        <>
+          {t('admin.voiceVideo.recordings.descriptionBefore' as TranslationKey)} <code dir="ltr">legal_hold</code>.{' '}
+          {t('admin.voiceVideo.recordings.descriptionAfter' as TranslationKey)}
+        </>
+      }
+    >
+      <div className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1">
-            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.workspaceId' as any)}</Label>
+          <div className="w-full space-y-1 sm:w-auto">
+            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.workspaceId' as TranslationKey)}</Label>
             <div className="flex gap-2">
               <Input
                 value={workspaceId}
                 onChange={(e) => setWorkspaceId(e.target.value)}
-                placeholder={t('admin.voiceVideo.recordings.uuidOptional' as any)}
-                className="h-8 w-72 text-xs"
+                placeholder={t('admin.voiceVideo.recordings.uuidOptional' as TranslationKey)}
+                className="h-8 min-w-0 flex-1 text-xs sm:w-72 sm:flex-none"
                 data-testid="workspace-filter-input"
               />
               <Button
@@ -942,7 +945,7 @@ export function RecordingRetentionPanel() {
                   setWorkspaceFilter(workspaceId.trim());
                 }}
               >
-                {t('admin.voiceVideo.recordings.apply' as any)}
+                {t('admin.voiceVideo.recordings.apply' as TranslationKey)}
               </Button>
               {workspaceFilter && (
                 <Button
@@ -954,36 +957,36 @@ export function RecordingRetentionPanel() {
                     setPage(0);
                   }}
                 >
-                  {t('admin.voiceVideo.recordings.clear' as any)}
+                  {t('admin.voiceVideo.recordings.clear' as TranslationKey)}
                 </Button>
               )}
             </div>
           </div>
-          <div className="space-y-1">
-            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.status' as any)}</Label>
+          <div className="w-full space-y-1 sm:w-auto">
+            <Label className="text-[11px]">{t('admin.voiceVideo.recordings.status' as TranslationKey)}</Label>
             <Select
               value={status}
               onValueChange={(v) => {
-                setStatus(v as any);
+                setStatus(v as typeof status);
                 setPage(0);
               }}
             >
-              <SelectTrigger className="h-8 w-48 text-xs" data-testid="status-filter">
+              <SelectTrigger className="h-8 w-full text-xs sm:w-48" data-testid="status-filter">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">{t('admin.voiceVideo.recordings.all' as any)}</SelectItem>
-                <SelectItem value="expires_at">{t('admin.voiceVideo.recordings.statusRetained' as any)}</SelectItem>
-                <SelectItem value="on_hold">{t('admin.voiceVideo.recordings.statusOnHold' as any)}</SelectItem>
-                <SelectItem value="expired">{t('admin.voiceVideo.recordings.statusExpired' as any)}</SelectItem>
-                <SelectItem value="legacy_unmanaged">{t('admin.voiceVideo.recordings.statusLegacy' as any)}</SelectItem>
+                <SelectItem value="all">{t('admin.voiceVideo.recordings.all' as TranslationKey)}</SelectItem>
+                <SelectItem value="expires_at">{t('admin.voiceVideo.recordings.statusRetained' as TranslationKey)}</SelectItem>
+                <SelectItem value="on_hold">{t('admin.voiceVideo.recordings.statusOnHold' as TranslationKey)}</SelectItem>
+                <SelectItem value="expired">{t('admin.voiceVideo.recordings.statusExpired' as TranslationKey)}</SelectItem>
+                <SelectItem value="legacy_unmanaged">{t('admin.voiceVideo.recordings.statusLegacy' as TranslationKey)}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           <div className="ms-auto text-[11px] text-muted-foreground">
             {q.isFetching
-              ? t('admin.voiceVideo.recordings.loading' as any)
-              : t('admin.voiceVideo.recordings.total' as any, { count: String(total) })}
+              ? t('admin.voiceVideo.recordings.loading' as TranslationKey)
+              : t('admin.voiceVideo.recordings.total' as TranslationKey, { count: String(total) })}
           </div>
         </div>
 
@@ -993,12 +996,12 @@ export function RecordingRetentionPanel() {
             data-testid="bulk-action-bar"
           >
             <span className="text-[11px] font-medium">
-              {t('admin.voiceVideo.recordings.selected' as any, { count: String(selectedIds.size) })}
+              {t('admin.voiceVideo.recordings.selected' as TranslationKey, { count: String(selectedIds.size) })}
             </span>
             <Input
               value={bulkReason}
               onChange={(e) => setBulkReason(e.target.value)}
-              placeholder={t('admin.voiceVideo.recordings.reasonOptional' as any)}
+              placeholder={t('admin.voiceVideo.recordings.reasonOptional' as TranslationKey)}
               className="h-7 text-[11px] w-56"
               maxLength={500}
               disabled={bulkMut.isPending}
@@ -1013,7 +1016,7 @@ export function RecordingRetentionPanel() {
               data-testid="bulk-hold-on"
             >
               {bulkMut.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
-              {t('admin.voiceVideo.recordings.setHoldOn' as any)}
+              {t('admin.voiceVideo.recordings.setHoldOn' as TranslationKey)}
             </Button>
             <Button
               size="sm"
@@ -1024,7 +1027,7 @@ export function RecordingRetentionPanel() {
               data-testid="bulk-hold-off"
             >
               {bulkMut.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldOff className="h-3 w-3" />}
-              {t('admin.voiceVideo.recordings.setHoldOff' as any)}
+              {t('admin.voiceVideo.recordings.setHoldOff' as TranslationKey)}
             </Button>
             <Button
               size="sm"
@@ -1034,27 +1037,27 @@ export function RecordingRetentionPanel() {
               onClick={() => setSelectedIds(new Set())}
               data-testid="bulk-clear"
             >
-              {t('admin.voiceVideo.recordings.clear' as any)}
+              {t('admin.voiceVideo.recordings.clear' as TranslationKey)}
             </Button>
             {bulkMut.isError && (
               <span className="text-[10px] text-destructive">
-                {(bulkMut.error as Error)?.message || t('admin.voiceVideo.recordings.bulkFailed' as any)}
+                {(bulkMut.error as Error)?.message || t('admin.voiceVideo.recordings.bulkFailed' as TranslationKey)}
               </span>
             )}
           </div>
         )}
         {bulkResult && (
           <div className="text-[11px] text-muted-foreground" data-testid="bulk-result">
-            {t('admin.voiceVideo.recordings.bulkApplied' as any, {
+            {t('admin.voiceVideo.recordings.bulkApplied' as TranslationKey, {
               state: bulkResult.enabled
-                ? t('admin.voiceVideo.recordings.on' as any)
-                : t('admin.voiceVideo.recordings.off' as any),
+                ? t('admin.voiceVideo.recordings.on' as TranslationKey)
+                : t('admin.voiceVideo.recordings.off' as TranslationKey),
               count: String(bulkResult.succeeded),
             })}
             {bulkResult.failures.length > 0 && (
               <span className="text-destructive">
                 {' '}
-                {t('admin.voiceVideo.recordings.failedCount' as any, { count: String(bulkResult.failures.length) })}
+                {t('admin.voiceVideo.recordings.failedCount' as TranslationKey, { count: String(bulkResult.failures.length) })}
               </span>
             )}
           </div>
@@ -1062,71 +1065,73 @@ export function RecordingRetentionPanel() {
 
         {q.isLoading ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground py-8 justify-center">
-            <Loader2 className="h-4 w-4 animate-spin" /> {t('admin.voiceVideo.recordings.loadingRecordings' as any)}
+            <Loader2 className="h-4 w-4 animate-spin" /> {t('admin.voiceVideo.recordings.loadingRecordings' as TranslationKey)}
           </div>
         ) : q.isError ? (
           <div className="text-xs text-destructive py-4" data-testid="recordings-error">
-            {(q.error as Error)?.message || t('admin.voiceVideo.recordings.loadFailed' as any)}
+            {(q.error as Error)?.message || t('admin.voiceVideo.recordings.loadFailed' as TranslationKey)}
           </div>
         ) : items.length === 0 ? (
           <div className="text-xs text-muted-foreground py-8 text-center" data-testid="recordings-empty">
-            {t('admin.voiceVideo.recordings.empty' as any)}
+            {t('admin.voiceVideo.recordings.empty' as TranslationKey)}
           </div>
         ) : (
-          <div className="overflow-x-auto border border-border rounded-md">
-            <table className="w-full text-xs">
+          <div className="rounded-lg border border-border md:overflow-x-auto max-md:border-0">
+            <table className="admin-table-cards w-full text-xs">
               <thead className="bg-secondary/40 text-muted-foreground">
                 <tr>
                   <th className="p-2 w-8">
                     <Checkbox
                       checked={allVisibleSelected}
                       onCheckedChange={toggleAllVisible}
-                      aria-label={t('admin.voiceVideo.recordings.selectAll' as any)}
+                      aria-label={t('admin.voiceVideo.recordings.selectAll' as TranslationKey)}
                       data-testid="bulk-select-all"
                     />
                   </th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.recording' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.workspace' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.created' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.duration' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.size' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.expires' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.status' as any)}</th>
-                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.artifact' as any)}</th>
-                  <th className="text-end p-2 font-medium">{t('admin.voiceVideo.recordings.legalHold' as any)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.recording' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.workspace' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.created' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.duration' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.size' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.expires' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.status' as TranslationKey)}</th>
+                  <th className="text-start p-2 font-medium">{t('admin.voiceVideo.recordings.artifact' as TranslationKey)}</th>
+                  <th className="text-end p-2 font-medium">{t('admin.voiceVideo.recordings.legalHold' as TranslationKey)}</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((r) => (
                   <Fragment key={r.id}>
                     <tr className="border-t border-border align-top" data-testid={`recording-row-${r.id}`}>
-                      <td className="p-2 align-top">
+                      <td className="p-2 align-top" data-label={t('adminPages.calls.select')}>
                         <Checkbox
                           checked={selectedIds.has(r.id)}
                           onCheckedChange={() => toggleRow(r.id)}
-                          aria-label={t('admin.voiceVideo.recordings.selectRecording' as any, { id: r.id })}
+                          aria-label={t('admin.voiceVideo.recordings.selectRecording' as TranslationKey, { id: r.id })}
                           data-testid={`bulk-select-${r.id}`}
                         />
                       </td>
-                      <td className="p-2 font-mono text-[10px] break-all max-w-[180px]">
+                      <td data-primary className="p-2 font-mono text-[10px] break-all md:max-w-[180px]">
+                        <div className="flex min-w-0 flex-col">
                         <div>{r.id}</div>
                         <div className="text-muted-foreground">
                           {r.provider || '—'} · {r.recording_type || '—'}
                         </div>
+                        </div>
                       </td>
-                      <td className="p-2 font-mono text-[10px] break-all max-w-[180px]">{r.workspace_id || '—'}</td>
-                      <td className="p-2 whitespace-nowrap">{fmtDate(r.created_at)}</td>
-                      <td className="p-2 whitespace-nowrap">{fmtDuration(r.duration_seconds)}</td>
-                      <td className="p-2 whitespace-nowrap">{fmtBytes(r.size_bytes)}</td>
-                      <td className="p-2 whitespace-nowrap">
-                        <div className="flex flex-col items-start gap-1">
+                      <td data-label={t('admin.voiceVideo.recordings.workspace')} className="p-2 font-mono text-[10px] break-all md:max-w-[180px]"><span className="min-w-0 max-md:text-end">{r.workspace_id || '—'}</span></td>
+                      <td data-label={t('admin.voiceVideo.recordings.created')} className="p-2 whitespace-nowrap">{fmtDate(r.created_at)}</td>
+                      <td data-label={t('admin.voiceVideo.recordings.duration')} className="p-2 whitespace-nowrap">{fmtDuration(r.duration_seconds)}</td>
+                      <td data-label={t('admin.voiceVideo.recordings.size')} className="p-2 whitespace-nowrap">{fmtBytes(r.size_bytes)}</td>
+                      <td data-label={t('admin.voiceVideo.recordings.expires')} className="p-2 md:whitespace-nowrap">
+                        <div className="flex flex-col items-end gap-1 md:items-start">
                           <span>{fmtDate(r.retention_expires_at)}</span>
                           {r.retention_policy?.startsWith('override:') && (
                             <span
                               className="text-[10px] text-muted-foreground"
                               data-testid={`retention-overridden-${r.id}`}
                             >
-                              {t('admin.voiceVideo.recordings.overridden' as any, {
+                              {t('admin.voiceVideo.recordings.overridden' as TranslationKey, {
                                 policy: r.retention_policy.replace(/^override:/, ''),
                               })}
                             </span>
@@ -1138,17 +1143,17 @@ export function RecordingRetentionPanel() {
                           </div>
                         </div>
                       </td>
-                      <td className="p-2">
+                      <td data-label={t('admin.voiceVideo.recordings.status')} className="p-2">
                         <RetentionStatusBadge status={r.status} />
                       </td>
-                      <td className="p-2">
+                      <td data-label={t('admin.voiceVideo.recordings.artifact')} className="p-2">
                         <ArtifactActions
                           row={r}
                           previewOpen={previewId === r.id}
                           onTogglePreview={() => setPreviewId((cur) => (cur === r.id ? null : r.id))}
                         />
                       </td>
-                      <td className="p-2">
+                      <td data-label={t('admin.voiceVideo.recordings.legalHold')} className="p-2">
                         <LegalHoldToggle row={r} />
                       </td>
                     </tr>
@@ -1169,9 +1174,9 @@ export function RecordingRetentionPanel() {
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <div className="text-[11px] text-muted-foreground">
-            {t('admin.voiceVideo.recordings.pageOf' as any, { page: String(page + 1), total: String(maxPage + 1) })}
+            {t('admin.voiceVideo.recordings.pageOf' as TranslationKey, { page: String(page + 1), total: String(maxPage + 1) })}
           </div>
           <div className="flex gap-2">
             <Button
@@ -1180,7 +1185,7 @@ export function RecordingRetentionPanel() {
               disabled={page === 0 || q.isFetching}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
-              {t('admin.voiceVideo.recordings.previous' as any)}
+              {t('admin.voiceVideo.recordings.previous' as TranslationKey)}
             </Button>
             <Button
               size="sm"
@@ -1188,12 +1193,12 @@ export function RecordingRetentionPanel() {
               disabled={page >= maxPage || q.isFetching}
               onClick={() => setPage((p) => Math.min(maxPage, p + 1))}
             >
-              {t('admin.voiceVideo.recordings.next' as any)}
+              {t('admin.voiceVideo.recordings.next' as TranslationKey)}
             </Button>
           </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 

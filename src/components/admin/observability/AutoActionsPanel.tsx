@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { Activity, RefreshCw, Shield, X } from 'lucide-react';
+import { Activity, History, ListChecks, RefreshCw, Shield, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   fetchAutoActionDefinitions,
@@ -20,12 +20,12 @@ import {
   type AutoActionDefinition,
   type AutoActionEvent,
 } from '@/lib/admin-auto-actions-api';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 function stateBadge(state: AutoActionEvent['state'], t: Translate) {
-  const label = t(`admin.observability.autoActions.states.${state}` as any);
+  const label = t(`admin.observability.autoActions.states.${state}` as TranslationKey);
   if (state === 'active') return <Badge className="bg-warning/15 text-warning">{label}</Badge>;
   if (state === 'expired') return <Badge variant="outline">{label}</Badge>;
   if (state === 'resolved') return <Badge className="bg-success/15 text-success">{label}</Badge>;
@@ -44,12 +44,12 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-auto-action-defs'] });
       toast({
-        title: t('admin.observability.autoActions.actionUpdated' as any),
+        title: t('admin.observability.autoActions.actionUpdated' as TranslationKey),
       });
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.autoActions.updateFailed' as any),
+        title: t('admin.observability.autoActions.updateFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
@@ -67,9 +67,9 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
           </div>
           {def.description && <p className="text-xs text-muted-foreground mt-0.5">{def.description}</p>}
           <p className="text-[11px] font-mono text-muted-foreground mt-0.5 truncate">
-            {t('admin.observability.autoActions.triggerSummary' as any, {
-              trigger: def.trigger_rule_slug || t('admin.observability.autoActions.anyCritical' as any),
-              severity: t(`admin.observability.autoActions.severity.${def.min_severity}` as any),
+            {t('admin.observability.autoActions.triggerSummary' as TranslationKey, {
+              trigger: def.trigger_rule_slug || t('admin.observability.autoActions.anyCritical' as TranslationKey),
+              severity: t(`admin.observability.autoActions.severity.${def.min_severity}` as TranslationKey),
             })}
           </p>
         </div>
@@ -78,7 +78,7 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
       <div className="grid grid-cols-3 gap-2">
         <div>
           <Label className="text-[11px] text-muted-foreground">
-            {t('admin.observability.autoActions.cooldownSeconds' as any)}
+            {t('admin.observability.autoActions.cooldownSeconds' as TranslationKey)}
           </Label>
           <Input
             type="number"
@@ -96,7 +96,7 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
         </div>
         <div>
           <Label className="text-[11px] text-muted-foreground">
-            {t('admin.observability.autoActions.maxDurationSeconds' as any)}
+            {t('admin.observability.autoActions.maxDurationSeconds' as TranslationKey)}
           </Label>
           <Input
             type="number"
@@ -114,7 +114,7 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
         </div>
         <div>
           <Label className="text-[11px] text-muted-foreground">
-            {t('admin.observability.autoActions.minSeverity' as any)}
+            {t('admin.observability.autoActions.minSeverity' as TranslationKey)}
           </Label>
           <Select
             value={def.min_severity}
@@ -124,8 +124,8 @@ function DefinitionRow({ def }: { def: AutoActionDefinition }) {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="warn">{t('admin.observability.autoActions.severity.warn' as any)}</SelectItem>
-              <SelectItem value="critical">{t('admin.observability.autoActions.severity.critical' as any)}</SelectItem>
+              <SelectItem value="warn">{t('admin.observability.autoActions.severity.warn' as TranslationKey)}</SelectItem>
+              <SelectItem value="critical">{t('admin.observability.autoActions.severity.critical' as TranslationKey)}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -159,8 +159,8 @@ export default function AutoActionsPanel() {
       qc.invalidateQueries({ queryKey: ['admin-auto-action-active'] });
       qc.invalidateQueries({ queryKey: ['admin-auto-action-events'] });
       toast({
-        title: t('admin.observability.autoActions.cycleComplete' as any),
-        description: t('admin.observability.autoActions.cycleSummary' as any, {
+        title: t('admin.observability.autoActions.cycleComplete' as TranslationKey),
+        description: t('admin.observability.autoActions.cycleSummary' as TranslationKey, {
           activated: data.result.activated,
           resolved: data.result.resolved,
           expired: data.result.expired,
@@ -169,7 +169,7 @@ export default function AutoActionsPanel() {
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.autoActions.evaluationFailed' as any),
+        title: t('admin.observability.autoActions.evaluationFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
@@ -181,12 +181,12 @@ export default function AutoActionsPanel() {
       qc.invalidateQueries({ queryKey: ['admin-auto-action-active'] });
       qc.invalidateQueries({ queryKey: ['admin-auto-action-events'] });
       toast({
-        title: t('admin.observability.autoActions.actionOverridden' as any),
+        title: t('admin.observability.autoActions.actionOverridden' as TranslationKey),
       });
     },
     onError: (err: Error) =>
       toast({
-        title: t('admin.observability.autoActions.overrideFailed' as any),
+        title: t('admin.observability.autoActions.overrideFailed' as TranslationKey),
         description: err.message,
         variant: 'destructive',
       }),
@@ -196,29 +196,20 @@ export default function AutoActionsPanel() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Shield className="h-4 w-4 text-primary" />
-          <h2 className="text-lg font-semibold text-foreground">{t('admin.observability.autoActions.title' as any)}</h2>
+          <h2 className="text-base font-semibold text-foreground sm:text-lg">{t('admin.observability.autoActions.title' as TranslationKey)}</h2>
         </div>
         <Button size="sm" variant="outline" onClick={() => evalMut.mutate()} disabled={evalMut.isPending}>
           <RefreshCw className={`h-4 w-4 me-1 ${evalMut.isPending ? 'animate-spin' : ''}`} />
-          {t('admin.observability.autoActions.evaluateNow' as any)}
+          {t('admin.observability.autoActions.evaluateNow' as TranslationKey)}
         </Button>
       </div>
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm flex items-center gap-2">
-            <Activity className="h-4 w-4" />{' '}
-            {t('admin.observability.autoActions.activeActions' as any, {
-              count: active.length,
-            })}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
+      <AdminPanel icon={Shield} tone="warning" title={t('admin.observability.autoActions.activeActions' as TranslationKey, { count: active.length })}>
           {active.length === 0 && (
-            <p className="text-muted-foreground text-sm">{t('admin.observability.autoActions.noActive' as any)}</p>
+            <p className="text-muted-foreground text-sm">{t('admin.observability.autoActions.noActive' as TranslationKey)}</p>
           )}
           {active.length > 0 && (
             <div className="space-y-2">
@@ -233,8 +224,8 @@ export default function AutoActionsPanel() {
                       <span className="font-mono text-xs text-foreground">{a.action_slug}</span>
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {t('admin.observability.autoActions.activeSummary' as any, {
-                        trigger: a.trigger_rule_slug || t('admin.observability.autoActions.anyCritical' as any),
+                      {t('admin.observability.autoActions.activeSummary' as TranslationKey, {
+                        trigger: a.trigger_rule_slug || t('admin.observability.autoActions.anyCritical' as TranslationKey),
                         expires: new Date(a.expires_at).toLocaleTimeString(locale),
                       })}
                     </p>
@@ -246,81 +237,68 @@ export default function AutoActionsPanel() {
                     disabled={overrideMut.isPending}
                   >
                     <X className="h-3 w-3 me-1" />
-                    {t('admin.observability.autoActions.end' as any)}
+                    {t('admin.observability.autoActions.end' as TranslationKey)}
                   </Button>
                 </div>
               ))}
             </div>
           )}
-        </CardContent>
-      </Card>
+              </AdminPanel>
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.autoActions.definitions' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel icon={ListChecks} title={t('admin.observability.autoActions.definitions' as TranslationKey)}>
+        <div className="space-y-3">
           {defsQ.isLoading && (
             <p className="text-muted-foreground text-sm">
-              {t('admin.observability.autoActions.loadingDefinitions' as any)}
+              {t('admin.observability.autoActions.loadingDefinitions' as TranslationKey)}
             </p>
           )}
           {(defsQ.data?.definitions || []).map((d) => (
             <DefinitionRow key={d.id} def={d} />
           ))}
-        </CardContent>
-      </Card>
+                </div>
+      </AdminPanel>
 
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.autoActions.recentEvents' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
+      <AdminPanel icon={History} tone="violet" title={t('admin.observability.autoActions.recentEvents' as TranslationKey)} flush>
+          <Table className="admin-table-cards">
             <TableHeader>
               <TableRow>
-                <TableHead>{t('admin.observability.autoActions.started' as any)}</TableHead>
-                <TableHead>{t('admin.observability.autoActions.action' as any)}</TableHead>
-                <TableHead>{t('admin.observability.autoActions.trigger' as any)}</TableHead>
-                <TableHead>{t('admin.observability.autoActions.severityLabel' as any)}</TableHead>
-                <TableHead>{t('admin.observability.autoActions.state' as any)}</TableHead>
-                <TableHead>{t('admin.observability.autoActions.ended' as any)}</TableHead>
+                <TableHead>{t('admin.observability.autoActions.started' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.autoActions.action' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.autoActions.trigger' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.autoActions.severityLabel' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.autoActions.state' as TranslationKey)}</TableHead>
+                <TableHead>{t('admin.observability.autoActions.ended' as TranslationKey)}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {(eventsQ.data?.events || []).map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+                  <TableCell data-label={t('admin.observability.autoActions.started' as TranslationKey)} className="text-muted-foreground text-xs whitespace-nowrap">
                     {new Date(e.started_at).toLocaleString(locale)}
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{e.action_slug}</TableCell>
-                  <TableCell className="font-mono text-xs">{e.trigger_rule_slug || '—'}</TableCell>
-                  <TableCell className="text-xs">
+                  <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{e.action_slug}</TableCell>
+                  <TableCell data-label={t('admin.observability.autoActions.trigger' as TranslationKey)} className="font-mono text-xs">{e.trigger_rule_slug || '—'}</TableCell>
+                  <TableCell data-label={t('admin.observability.autoActions.severityLabel' as TranslationKey)} className="text-xs">
                     {e.trigger_severity
-                      ? t(`admin.observability.autoActions.severity.${e.trigger_severity}` as any)
+                      ? t(`admin.observability.autoActions.severity.${e.trigger_severity}` as TranslationKey)
                       : '—'}
                   </TableCell>
-                  <TableCell className="text-xs">{stateBadge(e.state, t)}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {e.ended_at ? e.ended_reason || t('admin.observability.autoActions.endedFallback' as any) : '—'}
+                  <TableCell data-label={t('admin.observability.autoActions.state' as TranslationKey)} className="text-xs">{stateBadge(e.state, t)}</TableCell>
+                  <TableCell data-label={t('admin.observability.autoActions.ended' as TranslationKey)} className="text-xs text-muted-foreground">
+                    {e.ended_at ? e.ended_reason || t('admin.observability.autoActions.endedFallback' as TranslationKey) : '—'}
                   </TableCell>
                 </TableRow>
               ))}
               {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center text-muted-foreground text-sm">
-                    {t('admin.observability.autoActions.noEvents' as any)}
+                    {t('admin.observability.autoActions.noEvents' as TranslationKey)}
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+              </AdminPanel>
     </div>
   );
 }

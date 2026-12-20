@@ -363,6 +363,22 @@ word, never the address) to the site in the app's language. Contract:
 `docs/operations/MOBILE_APP_PLAN.md`; cross-area guard
 `src/test/mobileApp/crossAreaContract.test.ts`.
 
+## The getting-started guide (owner, 2026-12-20)
+
+On a person's first sign-in to the web panel, on both brands: the brand's
+intro (WebYar's kit logo builds itself as in its stories), a welcome card
+with a goal question (owners and admins), a spotlight tour that follows the
+person's role and plan (classic and Art shells, the phone's bottom bar
+included) and a setup checklist whose ticks are read live from the
+workspace. A plan without AI never shows the AI in the tour; its owner gets
+one teaser card at the end. Not in the iPhone and Android apps for now
+(owner, 2026-12-20). Only accounts created after migration 309 get it on
+their own; everyone has "Getting started guide" in the account menu. One
+switch per brand: the platform flag `onboarding_guide` (Super Admin →
+Feature flags). The tour finds its targets by their `data-tour` names
+(`nav-<key>` on the menus): renaming a menu item's key drops its step.
+Design, rules and rollout: `docs/operations/ONBOARDING_GUIDE.md`.
+
 ## The iOS app in Xcode on the Mac
 
 `~/dev/kcb-ios-preview` is the copy of the iOS app (`ios/Webyar`)
@@ -851,6 +867,23 @@ over unchanged. A full disk stops Postgres too.
     the models offered with "Workspaces may choose": `gpt-6-luna`,
     `gpt-5.4-nano`, `gpt-5.4-mini` (`docs/operations/AI_MODELS.md`,
     "Workspace model choice", Rollout).
+    Then `309_onboarding_guide.sql` (the getting-started guide: one row per
+    person in `user_onboarding`, server-only; every profile that existed is
+    marked `preexisting`, so only people who sign up after it see the guide
+    on their own; the platform flag `onboarding_guide`, on; Super Admin's
+    purges keep the table: `admin_reset_identity_tables` gets it), applied by
+    hand before the guide's merge, 2026-12-20 18:24:01 UTC (ledger
+    18:24:01.58544; WebYar's ledger 317 → 318 files), after a dry run inside
+    `BEGIN … ROLLBACK` on both databases at 18:23:16 (RLS on, `service_role`
+    only through the policy `service_role_only`; 20 rows for WebYar's 20
+    profiles and 1 for RESPOK's 1, all `preexisting`; the flag row once; the
+    purge list 9 → 10, the old list plus `user_onboarding`, with its grants
+    and `search_path` kept; bad writes refused; a second run a no-op; nothing
+    left after the rollback). The file applied is sha256 `1b3a4589…`, fetched
+    on the host from the branch's pushed commit and checked. A schema dump of
+    `profiles` and `feature_flags`, the function before, the dry run and the
+    run's log: `/root/webyar-migrate-309/` (RESPOK's dry run:
+    `/root/respok-migrate-309/`). RESPOK by its migrator on push.
   - Since 269, deleted payments and ledger rows are copied to the append-only
     `billing_revenue_archive` and `billing_ledger_archive` (revenue reports
     include them). Never drop, empty or untrigger them; a CI rule forbids it.

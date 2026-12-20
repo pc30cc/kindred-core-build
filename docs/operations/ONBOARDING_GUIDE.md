@@ -80,7 +80,7 @@ Between runs:
   (accounts from before it included): starts a run without the intro.
 
 Never in the iPhone/Android apps (`isNativePlatform()`: no read, nothing
-drawn), and never in the way: a failed read, a missing migration or a guide
+drawn; owner, 2026-12-20: not needed there for now), and never in the way: a failed read, a missing migration or a guide
 whose code fails to load shows nothing (`OnboardingHost`'s boundary).
 
 ## Who gets it on their own
@@ -174,7 +174,9 @@ its own.
    110's plus `user_onboarding`, `proconfig` `search_path=public`, a second
    run a no-op, nothing left after the rollback), then apply it with
    `scripts/migrate-database.sh`. Keep the schema dump and the logs in
-   `/root/webyar-migrate-309/`.
+   `/root/webyar-migrate-309/`. Done: dry runs on both databases at
+   2026-12-20 18:23:16 UTC (WebYar 20 profiles, RESPOK 1, all
+   `preexisting`), applied on WebYar at 18:24:01 UTC (CLAUDE.md, the ledger).
 2. Merge. RESPOK's migrator applies 309 on the push; the backend and the
    frontend of both brands deploy as usual. Before the code is live the old
    panel simply has no guide; before 309 the new code shows none.

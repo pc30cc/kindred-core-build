@@ -51,6 +51,7 @@ import { afterAdminAssignment } from '../services/billing/account/plans.js';
 import type { PlanDefinitionLike } from '../services/billing/entitlementFanout.js';
 import { lockSummary } from '../services/billing/locks/state.js';
 import { aiWalletRate } from '../services/billing/account/aiPacks.js';
+import { attachSubscriptionWorkspaces } from '../services/admin/userFaces.js';
 
 
 export const plansRouter = Router();
@@ -894,12 +895,13 @@ plansRouter.get('/admin/subscriptions', async (req, res) => {
   if (plansError) return res.status(500).json({ error: 'Request failed' });
 
   const plansById = new Map(((plans || []) as Array<{ id: string; name: string; slug: string }>).map((plan) => [plan.id, plan]));
-  res.json({
-    subscriptions: rows.map((sub) => ({
-      ...sub,
-      billing_plans: (sub.plan_id && plansById.get(sub.plan_id)) || null,
-    })),
-  });
+  const subscriptions = rows.map((sub) => ({
+    ...sub,
+    billing_plans: (sub.plan_id && plansById.get(sub.plan_id)) || null,
+  }));
+  // The list names each workspace (name, slug, logo), best effort.
+  await attachSubscriptionWorkspaces(serverConfigOf(req), supabase, subscriptions);
+  res.json({ subscriptions });
 });
 
 // ═══════════════════════════════════════════════════════════

@@ -603,6 +603,64 @@ html[lang="en"] * {
 .admin-main table {
   font-variant-numeric: tabular-nums;
 }
+/* Phones: a table marked `admin-table-cards` shows each row as a card of
+   label/value lines; the labels come from each cell's `data-label`, the
+   cell marked `data-primary` heads the card and one marked
+   `data-card-hidden` is left out (src/components/admin/AdminUi.tsx). */
+@media (max-width: 767px) {
+  .admin-main table.admin-table-cards,
+  .admin-main table.admin-table-cards > tbody,
+  .admin-main table.admin-table-cards > tfoot {
+    display: block;
+    width: 100%;
+  }
+  .admin-main table.admin-table-cards > thead {
+    display: none;
+  }
+  .admin-main table.admin-table-cards > tbody > tr,
+  .admin-main table.admin-table-cards > tfoot > tr {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.875rem 1rem;
+  }
+  .admin-main table.admin-table-cards > tbody > tr > td,
+  .admin-main table.admin-table-cards > tfoot > tr > td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    text-align: end;
+    white-space: normal;
+  }
+  .admin-main table.admin-table-cards > tbody > tr > td[data-label]::before,
+  .admin-main table.admin-table-cards > tfoot > tr > td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    font-weight: 400;
+    color: hsl(var(--muted-foreground));
+    text-align: start;
+  }
+  .admin-main table.admin-table-cards > tbody > tr > td[data-primary] {
+    order: -1;
+    justify-content: flex-start;
+    text-align: start;
+  }
+  .admin-main table.admin-table-cards > tbody > tr > td:empty,
+  .admin-main table.admin-table-cards > tfoot > tr > td:empty,
+  .admin-main table.admin-table-cards > tbody > tr > td[data-card-hidden] {
+    display: none;
+  }
+  .admin-main table.admin-table-cards > tbody > tr > td[colspan] {
+    display: block;
+    text-align: start;
+  }
+}
 /* Phones: a row of tabs wider than the screen scrolls sideways instead of
    pushing the page wider than the phone. */
 @media (max-width: 767px) {

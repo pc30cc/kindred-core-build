@@ -1,11 +1,22 @@
 /**
- * The building blocks Super Admin's Users and Workspaces pages share, so the
- * two read as one product: summary cards that are also filters, sections,
- * label/value fields, status pills, key figures and a confirm dialog.
+ * The building blocks Super Admin's pages share, so they read as one
+ * product: a page header, figure tiles, panels, tabs, summary cards that are
+ * also filters, sections, label/value fields, status pills, key figures and
+ * a confirm dialog.
+ *
+ * Tables: give a `<Table>` the class `admin-table-cards` and each cell a
+ * `data-label` (its column's name) and on a phone every row becomes a card
+ * of label/value lines (index.css). A cell with `data-primary` is the row's
+ * title line (shown first), one with `data-card-hidden` is left out of the
+ * card (a desktop-only chevron) and a cell without a label shows its
+ * content alone.
  */
-import type { ElementType, ReactNode } from 'react';
+import type * as React from 'react';
+import { useEffect, useRef, type ElementType, type ReactNode } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Input } from '@/components/ui/input';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -227,3 +238,161 @@ export function ConfirmDialog({
   );
 }
 
+
+// ─── Page frame ────────────────────────────────────────────────────────────
+
+/** The title of a Super Admin page: its icon, name, one line on what it is for, and its actions. */
+export function AdminPageHeader({
+  icon: Icon, title, description, meta, actions,
+}: {
+  icon: ElementType;
+  title: ReactNode;
+  description?: ReactNode;
+  /** Beside the title: a status pill, a count. */
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-sm shadow-primary/30">
+          <Icon className="h-5 w-5" />
+        </div>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+            {meta}
+          </div>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </header>
+  );
+}
+
+export type TileTone = Tone | 'violet' | 'sky';
+const TILE_TONE: Record<TileTone, string> = {
+  info: 'bg-primary/10 text-primary',
+  success: 'bg-success/10 text-success',
+  warning: 'bg-warning/15 text-warning',
+  danger: 'bg-destructive/10 text-destructive',
+  neutral: 'bg-muted text-muted-foreground',
+  violet: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+  sky: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
+};
+
+/** One figure: what it is, its value, an icon in its colour and an optional line under it. */
+export function StatTile({
+  icon: Icon, label, value, hint, tone = 'info', loading, className, testId,
+}: {
+  icon: ElementType;
+  label: ReactNode;
+  value: ReactNode;
+  hint?: ReactNode;
+  tone?: TileTone;
+  loading?: boolean;
+  className?: string;
+  testId?: string;
+}) {
+  return (
+    <div className={cn('flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card p-3.5 shadow-sm sm:p-4', className)} data-testid={testId}>
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 text-xs font-medium text-muted-foreground">{label}</span>
+        <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', TILE_TONE[tone])}>
+          <Icon className="h-4 w-4" />
+        </span>
+      </div>
+      {loading
+        ? <Skeleton className="h-7 w-24" />
+        : <div className="min-w-0 text-lg font-bold leading-tight tabular-nums tracking-tight [overflow-wrap:anywhere] sm:text-xl">{value}</div>}
+      {hint && <div className="min-w-0 text-xs text-muted-foreground">{hint}</div>}
+    </div>
+  );
+}
+
+/** A card with a titled head (icon in its colour, title, description, action) and its content. */
+export function AdminPanel({
+  icon: Icon, tone = 'info', title, description, action, footer, flush, className, children, testId,
+}: {
+  icon: ElementType;
+  tone?: TileTone;
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  footer?: ReactNode;
+  /** Content runs edge to edge (a table, a list). */
+  flush?: boolean;
+  className?: string;
+  children: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <Card className={cn('flex min-w-0 flex-col overflow-hidden shadow-sm', className)} data-testid={testId}>
+      <div className="flex flex-wrap items-start justify-between gap-3 p-4 pb-3 sm:p-5 sm:pb-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', TILE_TONE[tone])}><Icon className="h-4 w-4" /></span>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-semibold leading-tight">{title}</h2>
+            {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
+          </div>
+        </div>
+        {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+      </div>
+      <div className={cn('flex-1', flush ? 'border-t' : 'px-4 pb-4 sm:px-5 sm:pb-5')}>{children}</div>
+      {footer && <div className="border-t bg-muted/30 px-4 py-3 sm:px-5">{footer}</div>}
+    </Card>
+  );
+}
+
+/**
+ * Tabs that look like the rest of Super Admin: a bar of pills that scrolls
+ * sideways on a phone, with the open tab scrolled into sight (a link to a
+ * later tab opens with that tab visible).
+ */
+export function AdminTabsList({ className, ...props }: React.ComponentPropsWithoutRef<typeof TabsList>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = useRef<Element | null>(null);
+  useEffect(() => {
+    const list = ref.current;
+    const active = list?.querySelector('[role="tab"][data-state="active"]');
+    if (!list || !active || active === shown.current) return;
+    shown.current = active;
+    if (list.scrollWidth <= list.clientWidth) return;
+    const a = active.getBoundingClientRect();
+    const l = list.getBoundingClientRect();
+    if (a.left >= l.left && a.right <= l.right) return;
+    // Sideways only: the page itself never moves.
+    list.scrollBy({ left: a.left + a.width / 2 - (l.left + l.width / 2) });
+  });
+  return (
+    <TabsList
+      ref={ref}
+      className={cn('h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border bg-card p-1 shadow-sm sm:w-auto', className)}
+      {...props}
+    />
+  );
+}
+
+export function AdminTabsTrigger({ className, ...props }: React.ComponentPropsWithoutRef<typeof TabsTrigger>) {
+  return (
+    <TabsTrigger
+      className={cn(
+        'shrink-0 gap-2 rounded-lg px-3 py-2 text-muted-foreground hover:text-foreground',
+        'data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** The search box of a list's toolbar. */
+export function ToolbarSearch({ icon: Icon, className, ...props }: { icon: ElementType } & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div className={cn('relative min-w-0 flex-1 sm:min-w-[220px]', className)}>
+      <Icon className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <Input className="ps-9" {...props} />
+    </div>
+  );
+}

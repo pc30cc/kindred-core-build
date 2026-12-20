@@ -6,8 +6,7 @@
  * /api/admin/billing/gateways; nothing here decides money.
  */
 import { useEffect, useState } from 'react';
-import { Pencil } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { CreditCard, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -25,6 +24,7 @@ import {
   type GatewayNameLocale, type GatewayNameProblem,
 } from '../../../../shared/simpleBillingAdmin';
 import GatewaysReadinessCard from './GatewaysReadinessCard';
+import { AdminPanel } from '@/components/admin/AdminUi';
 
 const DICT = {
   fa: {
@@ -164,7 +164,11 @@ export function GatewaysTab() {
     catch { toast.error(d.failed); }
     finally { setLoading(false); }
   };
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => {
+    void load();
+    // Loads once, on mount; every change below reloads by itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const patch = async (provider_name: string, changes: Partial<AdminGateway>) => {
     try {
@@ -178,14 +182,9 @@ export function GatewaysTab() {
     <div className="space-y-6">
     {/* Phase 6: whether each gateway is offered per account currency, refreshed after every change below. */}
     <GatewaysReadinessCard refreshKey={gateways.map((g) => `${g.provider_name}:${g.is_active}:${g.currencies.join('|')}:${JSON.stringify(g.display_name ?? {})}`).join(',')} />
-    <Card>
-      <CardHeader>
-        <CardTitle>{d.gateways}</CardTitle>
-        <CardDescription>{d.allowedCurrencies}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {loading ? <TableSkeleton rows={6} /> : (
-          <Table>
+    <AdminPanel icon={CreditCard} title={d.gateways} description={d.allowedCurrencies} flush>
+        {loading ? <div className="p-4"><TableSkeleton rows={6} /></div> : (
+          <Table className="admin-table-cards">
             <TableHeader><TableRow>
               <TableHead>{d.provider}</TableHead>
               <TableHead>{d.allowedCurrencies}</TableHead>
@@ -194,7 +193,8 @@ export function GatewaysTab() {
             <TableBody>
               {gateways.map((g) => (
                 <TableRow key={g.provider_name}>
-                  <TableCell>
+                  <TableCell data-primary="">
+                    <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium">{gatewayLabel(g.display_name, g.provider_name, locale)}</span>
                       <Button
@@ -211,9 +211,10 @@ export function GatewaysTab() {
                       {g.is_test && <Badge variant="secondary">{d.test}</Badge>}
                       {!g.implemented && <Badge variant="outline">{d.notImplemented}</Badge>}
                     </div>
-                    <span className="text-xs text-muted-foreground font-mono">{g.provider_name}</span>
+                    <span className="text-xs text-muted-foreground font-mono" dir="ltr" data-latin-digits="">{g.provider_name}</span>
+                    </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell data-label={d.allowedCurrencies}>
                     <Input
                       defaultValue={g.currencies.join(', ')}
                       className="max-w-[220px]"
@@ -223,7 +224,7 @@ export function GatewaysTab() {
                       }}
                     />
                   </TableCell>
-                  <TableCell>
+                  <TableCell data-label={d.active}>
                     <Switch
                       checked={g.is_active}
                       disabled={!g.implemented}
@@ -235,8 +236,7 @@ export function GatewaysTab() {
             </TableBody>
           </Table>
         )}
-      </CardContent>
-    </Card>
+    </AdminPanel>
     <GatewayNameDialog gateway={naming} d={d} onClose={() => setNaming(null)} onSaved={() => void load()} />
     </div>
   );

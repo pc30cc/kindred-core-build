@@ -1,13 +1,16 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import {
   Activity, CheckCircle, AlertTriangle, XCircle, RefreshCw, Search,
-  BarChart3, Video, ArrowRight, LayoutGrid, History, ChevronRight,
+  BarChart3, Video, ArrowRight, LayoutGrid, History, ChevronRight, Plug, Boxes,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
+import { AdminPageHeader, AdminPanel, StatTile, StatusPill, ToolbarSearch, type Tone } from '@/components/admin/AdminUi';
 import { cn } from '@/lib/utils';
 import {
   useProviderSummary, PROVIDER_TYPE_KEYS, providerRegistry, getFallbackLog,
@@ -65,6 +68,16 @@ function ProviderExtras({ type }: { type: ProviderTypeKey }) {
   if (type === 'geo_enrichment' || type === 'map_tiles') return <VisitorIntelligenceSection />;
   return null;
 }
+
+/** How far a provider type is set up: its own vendor, the built-in fallback, or nothing. */
+type TypeState = 'configured' | 'fallback' | 'none';
+const STATE_TONE: Record<TypeState, Tone> = { configured: 'success', fallback: 'warning', none: 'neutral' };
+const STATE_DOT: Record<TypeState, string> = { configured: 'bg-emerald-500', fallback: 'bg-amber-400', none: 'bg-border' };
+const STATE_TILE: Record<TypeState, string> = {
+  configured: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+  fallback: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  none: 'bg-muted text-muted-foreground',
+};
 
 export default function AdminProvidersPage() {
   const { t, dir } = useI18n();
@@ -145,12 +158,37 @@ export default function AdminProvidersPage() {
     for (const h of Object.values(typeHealth)) healthCounts[h]++;
   }
 
-  const stats = [
-    { icon: Activity, tone: 'text-primary bg-primary/10', value: `${configured}/${PROVIDER_TYPE_KEYS.length}`, label: t('adminProviders.stats.configured') },
-    { icon: CheckCircle, tone: 'text-emerald-500 bg-emerald-500/10', value: String(withEffective), label: t('adminProviders.stats.active') },
-    { icon: BarChart3, tone: 'text-muted-foreground bg-muted', value: String(totalRegistered), label: t('adminProviders.stats.registered') },
-    { icon: Search, tone: 'text-muted-foreground bg-muted', value: String(totalVendors), label: t('adminProviders.stats.vendors') },
-  ];
+  const stateOf = useCallback((type: ProviderTypeKey): TypeState => (
+    summary[type]?.active ? 'configured' : summary[type]?.effective ? 'fallback' : 'none'
+  ), [summary]);
+  const stateLabel = (state: TypeState) => t(`adminProviders.status.${state}` as never);
+
+  /** The worst health of a type's vendors after "Check all health", as a pill. */
+  const healthPill = (type: ProviderTypeKey) => {
+    const marks = Object.values(healthOverview[type] ?? {});
+    if (marks.length === 0) return null;
+    const count = (h: ProviderHealth) => marks.filter((m) => m === h).length;
+    if (count('down') > 0) return <StatusPill tone="danger" icon={XCircle}>{count('down')} {t('adminProviders.health.down')}</StatusPill>;
+    if (count('degraded') > 0) return <StatusPill tone="warning" icon={AlertTriangle}>{count('degraded')} {t('adminProviders.health.degraded')}</StatusPill>;
+    if (count('healthy') > 0) return <StatusPill tone="success" icon={CheckCircle}>{count('healthy')} {t('adminProviders.health.healthy')}</StatusPill>;
+    return null;
+  };
+
+  // Opening another panel from far down the page (an overview card, the
+  // phone's picker) brings its top into sight.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const shownPanel = useRef(panel);
+  useEffect(() => {
+    if (shownPanel.current === panel) return;
+    shownPanel.current = panel;
+    const el = panelRef.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView?.({ block: 'start' });
+  }, [panel]);
+
+  const allGroups = GROUPS.map((g) => ({
+    ...g,
+    types: g.types.filter((type) => (PROVIDER_TYPE_KEYS as readonly string[]).includes(type)),
+  })).filter((g) => g.types.length > 0);
 
   const NavButton = ({
     active, onClick, icon, label, badge, dot,
@@ -161,28 +199,23 @@ export default function AdminProvidersPage() {
     label: string;
     badge?: string;
     /** Configuration state of a provider type, shown as a status dot. */
-    dot?: 'configured' | 'fallback' | 'none';
+    dot?: TypeState;
   }) => (
     <button
       type="button"
       onClick={onClick}
+      aria-current={active ? 'page' : undefined}
       className={cn(
         'w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors text-start',
         active
-          ? 'bg-primary/10 text-primary font-medium ring-1 ring-primary/20'
+          ? 'bg-primary/10 text-primary font-medium'
           : 'text-muted-foreground hover:bg-muted hover:text-foreground',
       )}
     >
       <span className="shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
       {dot && (
-        <span
-          title={t(`adminProviders.status.${dot === 'configured' ? 'configured' : dot === 'fallback' ? 'fallback' : 'none'}` as never)}
-          className={cn(
-            'h-1.5 w-1.5 rounded-full shrink-0',
-            dot === 'configured' ? 'bg-emerald-400' : dot === 'fallback' ? 'bg-amber-400' : 'bg-border',
-          )}
-        />
+        <span title={stateLabel(dot)} className={cn('h-1.5 w-1.5 rounded-full shrink-0', STATE_DOT[dot])} />
       )}
       {badge && (
         <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal">{badge}</Badge>
@@ -197,79 +230,59 @@ export default function AdminProvidersPage() {
 
   return (
     <div className="space-y-6" dir={dir}>
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{t('adminProviders.title')}</h1>
-          <p className="text-muted-foreground text-sm mt-1">{t('adminProviders.subtitle')}</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={checkAllProviders} disabled={checkingAll}>
-          <RefreshCw className={cn('h-3.5 w-3.5 me-1.5', checkingAll && 'animate-spin')} />
-          {checkingAll ? t('adminProviders.checking') : t('adminProviders.checkAll')}
-        </Button>
+      <AdminPageHeader
+        icon={Plug}
+        title={t('adminProviders.title')}
+        description={t('adminProviders.subtitle')}
+        actions={
+          <Button variant="outline" onClick={checkAllProviders} disabled={checkingAll} className="w-full sm:w-auto">
+            <RefreshCw className={cn('h-4 w-4 me-2', checkingAll && 'animate-spin')} />
+            {checkingAll ? t('adminProviders.checking') : t('adminProviders.checkAll')}
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile icon={Activity} tone="info" label={t('adminProviders.stats.configured')} value={`${configured}/${PROVIDER_TYPE_KEYS.length}`} />
+        <StatTile icon={CheckCircle} tone="success" label={t('adminProviders.stats.active')} value={String(withEffective)} />
+        <StatTile icon={BarChart3} tone="violet" label={t('adminProviders.stats.registered')} value={String(totalRegistered)} />
+        <StatTile icon={Boxes} tone="sky" label={t('adminProviders.stats.vendors')} value={String(totalVendors)} />
       </div>
 
-      {/* Stats */}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        {stats.map((s) => (
-          <Card key={s.label} className="border-border/60">
-            <CardContent className="py-3 flex items-center gap-3">
-              <div className={cn('p-2 rounded-lg', s.tone.split(' ')[1])}>
-                <s.icon className={cn('h-4 w-4', s.tone.split(' ')[0])} />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xl font-bold text-foreground leading-tight">{s.value}</p>
-                <p className="text-[11px] text-muted-foreground truncate">{s.label}</p>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {/* Health summary */}
       {Object.keys(healthOverview).length > 0 && (
-        <Card className="border-border/60">
-          <CardContent className="py-3 flex flex-wrap items-center gap-4">
-            <span className="text-xs font-medium text-muted-foreground">{t('adminProviders.health.summary')}</span>
+        <Card className="shadow-sm">
+          <CardContent className="flex flex-wrap items-center gap-2 p-3 sm:px-4">
+            <span className="me-1 text-xs font-medium text-muted-foreground">{t('adminProviders.health.summary')}</span>
             {healthCounts.healthy > 0 && (
-              <span className="flex items-center gap-1 text-xs text-emerald-500">
-                <CheckCircle className="h-3 w-3" /> {healthCounts.healthy} {t('adminProviders.health.healthy')}
-              </span>
+              <StatusPill tone="success" icon={CheckCircle}>{healthCounts.healthy} {t('adminProviders.health.healthy')}</StatusPill>
             )}
             {healthCounts.degraded > 0 && (
-              <span className="flex items-center gap-1 text-xs text-amber-500">
-                <AlertTriangle className="h-3 w-3" /> {healthCounts.degraded} {t('adminProviders.health.degraded')}
-              </span>
+              <StatusPill tone="warning" icon={AlertTriangle}>{healthCounts.degraded} {t('adminProviders.health.degraded')}</StatusPill>
             )}
             {healthCounts.down > 0 && (
-              <span className="flex items-center gap-1 text-xs text-destructive">
-                <XCircle className="h-3 w-3" /> {healthCounts.down} {t('adminProviders.health.down')}
-              </span>
+              <StatusPill tone="danger" icon={XCircle}>{healthCounts.down} {t('adminProviders.health.down')}</StatusPill>
             )}
             {healthCounts.unknown > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {healthCounts.unknown} {t('adminProviders.health.unknown')}
-              </span>
+              <StatusPill tone="neutral">{healthCounts.unknown} {t('adminProviders.health.unknown')}</StatusPill>
             )}
           </CardContent>
         </Card>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
-        {/* Sidebar tabs */}
-        <Card className="border-border/60 h-fit lg:sticky lg:top-4">
+      <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
+        {/* Sidebar (desktop) */}
+        <Card className="hidden h-fit shadow-sm lg:sticky lg:top-4 lg:block">
           <CardContent className="p-3 space-y-3">
-            <div className="relative">
-              <Search className="absolute top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground start-2.5" />
-              <Input
-                placeholder={t('adminProviders.search')}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-9 text-xs ps-8"
-              />
-            </div>
+            <ToolbarSearch
+              icon={Search}
+              placeholder={t('adminProviders.search')}
+              aria-label={t('adminProviders.search')}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="min-w-0 sm:min-w-0"
+            />
 
-            <ScrollArea className="max-h-[60vh] lg:max-h-[calc(100vh-14rem)] pe-1">
+            <ScrollArea className="max-h-[calc(100vh-14rem)] pe-1">
               <div className="space-y-4">
                 <div className="space-y-1">
                   <NavButton
@@ -307,13 +320,7 @@ export default function AdminProvidersPage() {
                         onClick={() => setPanel(type)}
                         icon={<ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-4 w-4" />}
                         label={typeLabel(type)}
-                        dot={
-                          summary[type]?.active
-                            ? 'configured'
-                            : summary[type]?.effective
-                              ? 'fallback'
-                              : 'none'
-                        }
+                        dot={stateOf(type)}
                       />
                     ))}
                   </div>
@@ -329,72 +336,112 @@ export default function AdminProvidersPage() {
           </CardContent>
         </Card>
 
-        {/* Panel */}
-        <div className="min-w-0 space-y-4">
-          {panel === 'overview' && (
-            <div className="space-y-5">
-              <div>
-                <h2 className="text-base font-semibold text-foreground">{t('adminProviders.overview.title')}</h2>
-                <p className="text-xs text-muted-foreground mt-0.5">{t('adminProviders.overview.subtitle')}</p>
-              </div>
-              {visibleGroups.map((group) => (
-                <div key={group.key} className="space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        {/* Phone and tablet: one picker in place of the sidebar's long list */}
+        <div className="lg:hidden">
+          <Select value={panel} onValueChange={(v) => setPanel(v as PanelKey)}>
+            <SelectTrigger className="h-11 bg-card text-sm font-medium shadow-sm" aria-label={t('adminProviders.title')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-[65vh]">
+              <SelectItem value="overview">
+                <span className="flex items-center gap-2"><LayoutGrid className="h-4 w-4 shrink-0" />{t('adminProviders.tabs.overview')}</span>
+              </SelectItem>
+              <SelectItem value="calls">
+                <span className="flex items-center gap-2"><Video className="h-4 w-4 shrink-0" />{t('adminProviders.tabs.calls')}</span>
+              </SelectItem>
+              {fallbackLog.length > 0 && (
+                <SelectItem value="fallback">
+                  <span className="flex items-center gap-2"><History className="h-4 w-4 shrink-0" />{t('adminProviders.tabs.fallback')}</span>
+                </SelectItem>
+              )}
+              {allGroups.map((group) => (
+                <SelectGroup key={group.key}>
+                  <SelectLabel className="text-[11px] font-semibold text-muted-foreground">
                     {t(`adminProviders.groups.${group.key}` as never)}
+                  </SelectLabel>
+                  {group.types.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      <span className="flex items-center gap-2">
+                        <ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-4 w-4 shrink-0" />
+                        {typeLabel(type)}
+                        <span title={stateLabel(stateOf(type))} className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STATE_DOT[stateOf(type)])} />
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Panel */}
+        <div ref={panelRef} className="min-w-0 scroll-mt-24 space-y-4">
+          {panel === 'overview' && (
+            <div className="space-y-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold text-foreground">{t('adminProviders.overview.title')}</h2>
+                  <p className="mt-0.5 text-sm text-muted-foreground">{t('adminProviders.overview.subtitle')}</p>
+                </div>
+                {/* The sidebar's search, on phones and tablets: it filters the cards. */}
+                <ToolbarSearch
+                  icon={Search}
+                  placeholder={t('adminProviders.search')}
+                  aria-label={t('adminProviders.search')}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="sm:max-w-xs lg:hidden"
+                />
+              </div>
+              {visibleGroups.length === 0 && (
+                <p className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
+                  {t('adminProviders.noResults')}
+                </p>
+              )}
+              {visibleGroups.map((group) => (
+                <section key={group.key} className="space-y-2.5">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t(`adminProviders.groups.${group.key}` as never)}
+                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium normal-case tracking-normal">{group.types.length}</span>
                   </h3>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {group.types.map((type) => {
-                      const s = summary[type];
-                      const effective = s?.effective ?? null;
-                      const explicit = s?.active !== null;
+                      const effective = summary[type]?.effective ?? null;
+                      const state = stateOf(type);
                       return (
                         <button
                           key={type}
                           type="button"
                           onClick={() => setPanel(type)}
-                          className="text-start rounded-xl border border-border/60 bg-card p-4 hover:border-primary/40 hover:shadow-sm transition-all"
+                          className="group flex min-w-0 flex-col rounded-xl border bg-card p-4 text-start shadow-sm transition-all hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          <div className="flex items-center gap-2.5">
-                            <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                              <ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-4 w-4" />
+                          <div className="flex w-full items-center gap-3">
+                            <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', STATE_TILE[state])}>
+                              <ProviderIcon iconName={PROVIDER_SCHEMAS[type]?.icon ?? 'Shield'} className="h-5 w-5" />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <p className="text-sm font-medium text-foreground truncate">{typeLabel(type)}</p>
-                              <p className="text-[11px] text-muted-foreground truncate">
-                                {effective ?? t('adminProviders.status.none')}
+                              <p className="truncate text-sm font-semibold text-foreground">{typeLabel(type)}</p>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {effective ? <span dir="ltr">{effective}</span> : t('adminProviders.status.none')}
                               </p>
                             </div>
+                            <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary', rtl && 'rotate-180')} />
                           </div>
-                          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground line-clamp-2">
+                          <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                             {typeDesc(type)}
                           </p>
-                          <div className="mt-3 flex items-center gap-1.5">
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                'text-[10px]',
-                                explicit
-                                  ? 'border-emerald-500/40 text-emerald-500'
-                                  : effective
-                                    ? 'border-amber-500/40 text-amber-500'
-                                    : 'border-border text-muted-foreground',
-                              )}
-                            >
-                              {explicit
-                                ? t('adminProviders.status.configured')
-                                : effective
-                                  ? t('adminProviders.status.fallback')
-                                  : t('adminProviders.status.none')}
-                            </Badge>
-                            <Badge variant="secondary" className="text-[10px] font-normal">
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                            <StatusPill tone={STATE_TONE[state]}>{stateLabel(state)}</StatusPill>
+                            <Badge variant="secondary" className="h-6 rounded-full text-[11px] font-normal">
                               {getSchemaForEdition(type, edition)?.vendors.length ?? 0} {t('adminProviders.status.vendorsShort')}
                             </Badge>
+                            {healthPill(type)}
                           </div>
                         </button>
                       );
                     })}
                   </div>
-                </div>
+                </section>
               ))}
             </div>
           )}
@@ -421,51 +468,38 @@ export default function AdminProvidersPage() {
           })()}
 
           {panel === 'calls' && (
-            <Card className="border-border/60">
-              <CardHeader>
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <Video className="h-4 w-4 text-primary" /> {t('adminProviders.calls.title')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <p className="text-xs text-muted-foreground leading-relaxed">{t('adminProviders.calls.desc')}</p>
-                <Button asChild size="sm">
-                  <Link to="/admin/voice-video" className="gap-1.5">
-                    {t('adminProviders.calls.cta')}
-                    <ArrowRight className={cn('h-3.5 w-3.5', rtl && 'rotate-180')} />
-                  </Link>
-                </Button>
-              </CardContent>
-            </Card>
+            <AdminPanel icon={Video} title={t('adminProviders.calls.title')} description={t('adminProviders.calls.desc')}>
+              <Button asChild>
+                <Link to="/admin/voice-video" className="gap-1.5">
+                  {t('adminProviders.calls.cta')}
+                  <ArrowRight className={cn('h-4 w-4', rtl && 'rotate-180')} />
+                </Link>
+              </Button>
+            </AdminPanel>
           )}
 
           {panel === 'fallback' && (
-            <Card className="border-border/60">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm text-foreground">{t('adminProviders.fallback.title')}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {fallbackLog.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-4 text-center">{t('adminProviders.fallback.empty')}</p>
-                ) : (
-                  <div className="space-y-2 max-h-96 overflow-y-auto">
-                    {fallbackLog.slice().reverse().map((entry, i) => (
-                      <div key={i} className="flex items-center justify-between gap-2 p-2 rounded-md border border-border text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Badge variant="outline" className="text-[9px]">{entry.type}</Badge>
-                          <span className="text-destructive line-through truncate">{entry.failedProvider}</span>
-                          <span className="text-muted-foreground">→</span>
-                          <span className="text-foreground font-medium truncate">{entry.fallbackProvider}</span>
-                        </div>
-                        <span className="text-muted-foreground shrink-0">
-                          {new Date(entry.timestamp).toLocaleTimeString()}
-                        </span>
+            <AdminPanel icon={History} tone="warning" title={t('adminProviders.fallback.title')}>
+              {fallbackLog.length === 0 ? (
+                <p className="py-4 text-center text-xs text-muted-foreground">{t('adminProviders.fallback.empty')}</p>
+              ) : (
+                <div className="max-h-96 space-y-2 overflow-y-auto">
+                  {fallbackLog.slice().reverse().map((entry, i) => (
+                    <div key={i} className="flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Badge variant="outline" className="text-[10px]">{entry.type}</Badge>
+                        <span className="truncate text-destructive line-through">{entry.failedProvider}</span>
+                        <span className="text-muted-foreground">→</span>
+                        <span className="truncate font-medium text-foreground">{entry.fallbackProvider}</span>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                      <span className="shrink-0 text-muted-foreground">
+                        {new Date(entry.timestamp).toLocaleTimeString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </AdminPanel>
           )}
         </div>
       </div>

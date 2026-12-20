@@ -19,10 +19,11 @@
  * Runbook: docs/operations/AI_MODELS.md.
  */
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { AlertTriangle, Info, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Cpu, HeartPulse, Info, KeyRound, Loader2, RefreshCw, Route } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useI18n } from '@/i18n';
 import { AI_MODELS_QUERY_KEY, AiModelsApiError, aiModelsApi, type AiModelsOverview } from '@/lib/aiModelsApi';
@@ -125,12 +126,12 @@ export default function AdminAiModelsPanel() {
         </Banner>
       ))}
       <Tabs defaultValue="providers" className="space-y-3">
-        <TabsList>
-          <TabsTrigger value="providers">{t('adminAiModels.tabs.providers')}</TabsTrigger>
-          <TabsTrigger value="models">{t('adminAiModels.tabs.models')}</TabsTrigger>
-          <TabsTrigger value="routing">{t('adminAiModels.tabs.routing')}</TabsTrigger>
-          <TabsTrigger value="health">{t('adminAiModels.tabs.health')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="providers"><KeyRound className="h-4 w-4" aria-hidden />{t('adminAiModels.tabs.providers')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="models"><Cpu className="h-4 w-4" aria-hidden />{t('adminAiModels.tabs.models')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="routing"><Route className="h-4 w-4" aria-hidden />{t('adminAiModels.tabs.routing')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="health"><HeartPulse className="h-4 w-4" aria-hidden />{t('adminAiModels.tabs.health')}</AdminTabsTrigger>
+        </AdminTabsList>
         <TabsContent value="providers"><ProvidersTab overview={o} /></TabsContent>
         <TabsContent value="models"><ModelsTab overview={o} /></TabsContent>
         <TabsContent value="routing"><RoutingTab overview={o} /></TabsContent>

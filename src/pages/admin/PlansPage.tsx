@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -10,9 +10,23 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { WorkspaceMark } from '@/components/ui/workspace-mark';
+import {
+  AdminPageHeader,
+  AdminPanel,
+  AdminTabsList,
+  AdminTabsTrigger,
+  ConfirmDialog,
+  StatTile,
+  StatusPill,
+  ToolbarSearch,
+  type Tone,
+} from '@/components/admin/AdminUi';
+import { cn } from '@/lib/utils';
 import {
   useAdminPlans,
   useCreatePlan,
@@ -47,7 +61,6 @@ import {
 import {
   Plus,
   Edit2,
-  Trash2,
   Shield,
   CreditCard,
   Users,
@@ -61,9 +74,14 @@ import {
   SlidersHorizontal,
   Settings2,
   RefreshCw,
-  Info,
   RotateCcw,
   Star,
+  ChevronDown,
+  ListChecks,
+  Search,
+  TrendingUp,
+  Wallet,
+  PowerOff,
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useQuery } from '@tanstack/react-query';
@@ -79,6 +97,7 @@ import {
   capabilityDescription,
   capabilityGroupLabel,
   capabilityUnitLabel,
+  capabilityTypeLabel,
 } from '@/lib/capability-i18n';
 import {
   PLAN_PRICE_CURRENCIES,
@@ -1388,7 +1407,7 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex gap-2 items-end flex-wrap">
-          <div className="min-w-[280px]">
+          <div className="w-full sm:w-auto sm:min-w-[280px]">
             <Label>{t('admin.plans.workspace')}</Label>
             <Select value={workspaceId} onValueChange={setWorkspaceId}>
               <SelectTrigger>
@@ -1703,6 +1722,347 @@ function DiagnosticsPanel() {
 }
 
 // ─── Main Page ───
+// ─── Plan cards ───
+
+/** The limits a plan card shows among its figures, when the plan sets them. */
+const HEADLINE_LIMITS = ['max_agents', 'max_conversations', 'storage_mb'] as const;
+/** Units a plan card does not repeat after a limit: its name already says them («گفتگو در ماه»). */
+const UNITS_IN_NAME = new Set(['count', 'per_month', 'per_day', 'boolean']);
+/** The switch types of a plan, in the order its card lists them, with their headings. */
+const CAPABILITY_TYPES = [
+  { type: 'module', heading: 'admin.plans.modules' },
+  { type: 'channel', heading: 'admin.plans.channels' },
+  { type: 'feature', heading: 'admin.plans.features' },
+] as const;
+
+/** A subscription status's colour in the list. */
+function subscriptionTone(status: string | null | undefined): Tone {
+  switch (status) {
+    case 'active':
+      return 'success';
+    case 'trialing':
+      return 'info';
+    case 'past_due':
+    case 'pending':
+    case 'paused':
+      return 'warning';
+    case 'canceled':
+    case 'cancelled':
+    case 'expired':
+    case 'inactive':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
+}
+
+/** One figure of a plan card: what it is and its value. */
+function CardFigure({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">
+      <div className="line-clamp-2 text-[11px] leading-snug text-muted-foreground" title={label}>{label}</div>
+      <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">{value}</div>
+    </div>
+  );
+}
+
+/**
+ * One plan: its name, badges and actions, its prices, its main figures
+ * (subscriptions, capabilities, the headline limits, the AI credit) and,
+ * folded, every capability and limit it sets.
+ */
+function PlanCard({
+  plan, caps, capByKey, limitDefs, shownCurrencies, aiCardCurrencies, subscriptions, editDialog,
+  onTogglePopular, popularBusy, onDeactivate, deactivateBusy,
+}: {
+  plan: AdminPlan;
+  caps: CapabilityDefinition[];
+  capByKey: Map<string, CapabilityDefinition>;
+  limitDefs: CapabilityDefinition[];
+  shownCurrencies: readonly string[];
+  aiCardCurrencies: string[];
+  subscriptions: number;
+  /** The edit dialog, whose trigger is the card's icon-only edit button. */
+  editDialog: React.ReactNode;
+  onTogglePopular: () => void;
+  popularBusy: boolean;
+  onDeactivate: () => void;
+  deactivateBusy: boolean;
+}) {
+  const { t, locale } = useTranslation();
+  const { isIran } = useEdition();
+  const [open, setOpen] = useState(false);
+  const name = planName(plan, locale);
+  const localized = (plan.localized || {}) as Record<string, LocalizedPlan>;
+  const entitlements = (plan.entitlements || {}) as Record<string, boolean>;
+  const limits = (plan.limits || {}) as Record<string, number>;
+
+  const enabled = CAPABILITY_TYPES.map(({ type, heading }) => ({
+    type,
+    heading,
+    caps: caps.filter((c) => c.type === type && entitlements[c.key]),
+  }));
+  const totalBool = caps.filter((c) => c.type === 'module' || c.type === 'channel' || c.type === 'feature').length;
+  const enabledTotal = enabled.reduce((n, g) => n + g.caps.length, 0);
+  const legacyCount = [...new Set([...Object.keys(entitlements), ...Object.keys(limits)])].filter((k) => !capByKey.has(k)).length;
+
+  /** A limit as people read it: ∞ as Unlimited, the AI credit in Toman, a unit after other amounts (not one its name says). */
+  const limitText = (cap: CapabilityDefinition, raw: unknown): string => {
+    if (raw == null) return '—';
+    const value = Number(raw);
+    if (value === -1) return t('admin.plans.unlimited');
+    const text = limitValueText(cap.key, value, locale, isIran);
+    return cap.unit && !UNITS_IN_NAME.has(cap.unit) && !isTomanLimit(cap.key, isIran) ? `${text} ${capabilityUnitLabel(cap.unit, locale)}` : text;
+  };
+
+  // The monthly AI credit the grant reads (IRR) replaces the limit's row when
+  // set; the card names it as the limit does (the plan form's field has its own label).
+  const aiLabel = capabilityLabel(AI_ALLOWANCE_LIMIT_KEY, locale, capByKey.get(AI_ALLOWANCE_LIMIT_KEY)?.label);
+  const aiCredit = aiCardCurrencies.flatMap((cur) => {
+    const v = plan.ai_allowance?.[cur];
+    return typeof v === 'number' && v > 0 ? [{ key: `ai-${cur}`, label: aiLabel, value: formatPlanPrice(v, cur, locale) }] : [];
+  });
+  const hideAiLimit = aiCardCurrencies.includes('IRR') && (plan.ai_allowance?.IRR ?? 0) > 0;
+  const shownLimits = limitDefs.filter((cap) => (cap.key !== AI_ALLOWANCE_LIMIT_KEY || !hideAiLimit) && limits[cap.key] !== undefined);
+  const limitByKey = new Map(shownLimits.map((cap) => [cap.key, cap]));
+
+  const figures: Array<{ key: string; label: string; value: string }> = [
+    { key: 'subscriptions', label: t('admin.plans.overview.onPlan'), value: subscriptions.toLocaleString(locale) },
+    { key: 'capabilities', label: t('admin.plans.overview.capabilities'), value: `${enabledTotal.toLocaleString(locale)}/${totalBool.toLocaleString(locale)}` },
+  ];
+  for (const key of HEADLINE_LIMITS) {
+    const cap = limitByKey.get(key);
+    if (cap) figures.push({ key, label: capName(cap, locale), value: limitText(cap, limits[key]) });
+  }
+  figures.push(...aiCredit);
+  const aiLimit = limitByKey.get(AI_ALLOWANCE_LIMIT_KEY);
+  if (!aiCredit.length && aiLimit && Number(limits[AI_ALLOWANCE_LIMIT_KEY]) !== 0) {
+    figures.push({ key: 'ai-limit', label: capName(aiLimit, locale), value: limitText(aiLimit, limits[AI_ALLOWANCE_LIMIT_KEY]) });
+  }
+  if (typeof plan.locked_data_retention_days === 'number' && plan.locked_data_retention_days > 0) {
+    figures.push({ key: 'retention', label: t('admin.simpleBilling.plans.retentionDays'), value: plan.locked_data_retention_days.toLocaleString(locale) });
+  }
+
+  const prices = shownCurrencies.flatMap((cur) => {
+    const p = plan.prices?.[cur];
+    return p && (p.monthly || p.yearly) ? [{ cur, p }] : [];
+  });
+
+  const limitGroups = new Map<string, CapabilityDefinition[]>();
+  for (const cap of shownLimits) limitGroups.set(cap.group, [...(limitGroups.get(cap.group) ?? []), cap]);
+  const names = Object.entries(localized).filter(([, d]) => d?.name);
+
+  return (
+    <Card
+      className={cn(
+        'flex min-w-0 flex-col overflow-hidden shadow-sm transition-shadow hover:shadow-md',
+        !plan.is_active && 'opacity-60',
+        plan.is_popular === true && 'border-amber-400/60',
+      )}
+    >
+      <div className="flex items-start gap-3 p-4 pb-3 sm:p-5 sm:pb-3">
+        <div
+          className={cn(
+            'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
+            plan.is_free ? 'bg-muted text-muted-foreground' : 'bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-sm shadow-primary/30',
+          )}
+        >
+          <Crown className="h-5 w-5" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="min-w-0 truncate text-lg font-semibold leading-tight text-foreground">{name}</h3>
+            <Badge variant="outline" className="font-mono text-[10px] font-normal" dir="ltr">
+              {plan.slug}
+            </Badge>
+          </div>
+          <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{plan.description || t('admin.plans.noDescription')}</p>
+        </div>
+        <div className="-me-1.5 -mt-1 flex shrink-0 items-center">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            aria-pressed={plan.is_popular === true}
+            aria-label={`${t('admin.plans.popular.label')}: ${name}`}
+            title={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
+            onClick={onTogglePopular}
+            disabled={popularBusy}
+            data-testid={`plan-popular-toggle-${plan.slug}`}
+          >
+            <Star
+              className={cn('h-4 w-4', plan.is_popular === true ? 'fill-amber-400 text-amber-500' : 'text-muted-foreground')}
+              aria-hidden
+            />
+          </Button>
+          {editDialog}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-destructive"
+            aria-label={`${t('admin.plans.overview.deactivate')}: ${name}`}
+            title={t('admin.plans.overview.deactivate')}
+            onClick={onDeactivate}
+            disabled={deactivateBusy || !plan.is_active}
+          >
+            <PowerOff className="h-4 w-4" aria-hidden />
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 px-4 sm:px-5">
+        <StatusPill tone={plan.is_active ? 'success' : 'danger'}>
+          {plan.is_active ? t('admin.plans.active') : t('admin.plans.inactive')}
+        </StatusPill>
+        <Badge
+          variant="outline"
+          className="h-6 rounded-full text-[11px] font-normal"
+          title={t('admin.plans.pricingGroup.label')}
+          data-testid={`plan-group-${plan.slug}`}
+        >
+          {t(`admin.plans.pricingGroup.${pricingGroupOf(plan.pricing_group)}` as TranslationKey)}
+        </Badge>
+        {plan.trial_days > 0 && (
+          <Badge variant="outline" className="h-6 rounded-full text-[11px] font-normal">
+            {t('admin.plans.trialDays', { count: plan.trial_days })}
+          </Badge>
+        )}
+        {plan.is_hidden && (
+          <Badge variant="outline" className="h-6 rounded-full border-purple-500/40 text-[11px] font-normal text-purple-600 dark:text-purple-400">
+            {t('admin.plans.hidden')}
+          </Badge>
+        )}
+        {plan.is_popular === true && (
+          <Badge variant="outline" className="h-6 gap-1 rounded-full border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+            <Star className="h-3 w-3 fill-current" aria-hidden />
+            {t('admin.plans.popular.on')}
+          </Badge>
+        )}
+        {legacyCount > 0 && (
+          <Badge variant="outline" className="h-6 rounded-full border-amber-500/40 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+            {t('admin.plans.legacyCount', { count: legacyCount })}
+          </Badge>
+        )}
+      </div>
+
+      <div className="grid gap-2 px-4 pt-4 sm:grid-cols-2 sm:px-5">
+        {plan.is_free ? (
+          <div className="rounded-xl border bg-muted/30 px-3.5 py-3">
+            <div className="text-xl font-bold tracking-tight text-foreground">{t('admin.plans.free')}</div>
+          </div>
+        ) : prices.length === 0 ? (
+          <div className="rounded-xl border border-dashed px-3.5 py-3 text-sm text-muted-foreground sm:col-span-2">
+            {t('admin.plans.overview.noPrice')}
+          </div>
+        ) : (
+          prices.map(({ cur, p }) => (
+            <div key={cur} className="min-w-0 rounded-xl border bg-muted/30 px-3.5 py-3">
+              <div className="truncate text-[11px] font-medium text-muted-foreground">
+                {currencyName(cur, locale, t('admin.simpleBilling.vatFor.IRR'))}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1">
+                <span className="text-xl font-bold tabular-nums tracking-tight text-foreground">{formatPlanPrice(p.monthly, cur, locale)}</span>
+                <span className="text-xs text-muted-foreground">/{t('admin.plans.monthShort')}</span>
+              </div>
+              {p.yearly > 0 && (
+                <div className="mt-0.5 text-xs tabular-nums text-muted-foreground">
+                  {formatPlanPrice(p.yearly, cur, locale)}/{t('admin.plans.yearShort')}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 px-4 pt-2 sm:grid-cols-3 sm:px-5">
+        {figures.map((f) => (
+          <CardFigure key={f.key} label={f.label} value={f.value} />
+        ))}
+      </div>
+
+      <Collapsible open={open} onOpenChange={setOpen} className="mt-4">
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex w-full items-center justify-between gap-2 border-t px-4 py-3 text-start text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground sm:px-5"
+          >
+            <span className="flex items-center gap-2">
+              <ListChecks className="h-4 w-4" aria-hidden />
+              {t(open ? 'admin.plans.overview.hideDetails' : 'admin.plans.overview.details')}
+            </span>
+            <ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} aria-hidden />
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-5 border-t bg-muted/20 px-4 py-4 sm:px-5">
+          <p className="text-xs font-medium text-muted-foreground">
+            {t('admin.plans.capabilitySummary', {
+              enabled: enabledTotal,
+              total: totalBool,
+              modules: enabled[0].caps.length,
+              channels: enabled[1].caps.length,
+              features: enabled[2].caps.length,
+            })}
+          </p>
+          {enabled.map((group) =>
+            group.caps.length > 0 ? (
+              <section key={group.type} className="space-y-2">
+                <h4 className="text-xs font-semibold text-foreground">
+                  {t(group.heading)} · {group.caps.length.toLocaleString(locale)}
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {group.caps.map((c) => (
+                    <Badge key={c.key} variant="outline" className="gap-1 border-primary/20 bg-primary/5 text-[11px] font-normal text-primary">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden />
+                      {capName(c, locale)}
+                    </Badge>
+                  ))}
+                </div>
+              </section>
+            ) : null,
+          )}
+          <section className="space-y-2">
+            <h4 className="text-xs font-semibold text-foreground">{t('admin.plans.limits')}</h4>
+            {limitGroups.size === 0 ? (
+              <p className="text-xs text-muted-foreground">{t('admin.plans.overview.noLimits')}</p>
+            ) : (
+              <div className="space-y-2.5">
+                {[...limitGroups].map(([group, list]) => (
+                  <div key={group} className="overflow-hidden rounded-lg border bg-card">
+                    <div className="border-b bg-muted/40 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
+                      {capabilityGroupLabel(group, locale)}
+                    </div>
+                    <dl className="divide-y">
+                      {list.map((cap) => (
+                        <div key={cap.key} className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs">
+                          <dt className="min-w-0 text-muted-foreground">{capName(cap, locale)}</dt>
+                          <dd className="shrink-0 font-medium tabular-nums text-foreground">{limitText(cap, limits[cap.key])}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          {names.length > 0 && (
+            <section className="space-y-2">
+              <h4 className="text-xs font-semibold text-foreground">{t('admin.plans.overview.names')}</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {names.map(([loc, d]) => (
+                  <Badge key={loc} variant="outline" className="gap-1 text-[11px] font-normal">
+                    <Globe className="h-3 w-3" aria-hidden />
+                    {LOCALE_FLAGS[loc] || loc} {d.name}
+                  </Badge>
+                ))}
+              </div>
+            </section>
+          )}
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
+  );
+}
+
 export default function AdminPlansPage() {
   const { t, locale } = useTranslation();
   // The Rial (Toman) price is shown and edited in the Iranian edition only.
@@ -1732,6 +2092,10 @@ export default function AdminPlansPage() {
 
   const [editPlan, setEditPlan] = useState<AdminPlan | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  /** The action waiting for the admin's confirmation: a plan to deactivate or a subscription to revoke. */
+  const [pending, setPending] = useState<{ kind: 'deactivate'; plan: AdminPlan } | { kind: 'revoke'; sub: AdminSubscription } | null>(null);
+  const [subQuery, setSubQuery] = useState('');
+  const [subStatus, setSubStatus] = useState('all');
 
   // Deep links: ?tab=<tab> opens a tab; ?tab=assign&workspace=<uuid> preselects
   // the workspace (Finance → account detail links here). An unknown tab or a
@@ -1762,12 +2126,46 @@ export default function AdminPlansPage() {
   };
 
   // Derived per-card view, registry-aware
-  const moduleKeys = useMemo(() => new Set(caps.filter((c) => c.type === 'module').map((c) => c.key)), [caps]);
-  const channelKeys = useMemo(() => new Set(caps.filter((c) => c.type === 'channel').map((c) => c.key)), [caps]);
-  const featureKeys = useMemo(() => new Set(caps.filter((c) => c.type === 'feature').map((c) => c.key)), [caps]);
   const limitDefs = useMemo(() => caps.filter((c) => c.type === 'limit' && !c.deprecated), [caps]);
   const aiCardCurrencies = aiAllowanceCurrencies(edition.edition, undefined);
   const capByKey = useMemo(() => new Map(caps.map((c) => [c.key, c])), [caps]);
+
+  // Subscriptions: per plan, the figures above the tabs, and the list's search.
+  const planList = useMemo(() => (plans || []) as AdminPlan[], [plans]);
+  const subList = useMemo(() => (subscriptions || []) as AdminSubscription[], [subscriptions]);
+  const planById = useMemo(() => new Map(planList.map((p) => [p.id, p])), [planList]);
+  const listedWorkspaces = useMemo(() => new Map((workspaces || []).map((w) => [w.id, w])), [workspaces]);
+  const subsByPlan = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sub of subList) if (sub.plan_id) counts.set(sub.plan_id, (counts.get(sub.plan_id) ?? 0) + 1);
+    return counts;
+  }, [subList]);
+  const subWorkspace = (sub: AdminSubscription) => {
+    const listed = listedWorkspaces.get(sub.workspace_id);
+    return {
+      name: sub.workspace?.name || listed?.name || null,
+      slug: sub.workspace?.slug || listed?.slug || null,
+      logoUrl: sub.workspace?.logo_url ?? null,
+    };
+  };
+  const subPlanName = (sub: AdminSubscription) => {
+    const plan = sub.plan_id ? planById.get(sub.plan_id) : undefined;
+    return plan ? planName(plan, locale) : sub.billing_plans?.name || (sub.plan_id ? `${sub.plan_id.slice(0, 8)}…` : '—');
+  };
+  const subStatuses = useMemo(() => [...new Set(subList.map((s) => s.status || 'none'))], [subList]);
+  const shownSubs = useMemo(() => {
+    const q = subQuery.trim().toLowerCase();
+    return subList.filter((sub) => {
+      if (subStatus !== 'all' && (sub.status || 'none') !== subStatus) return false;
+      if (!q) return true;
+      const ws = subWorkspace(sub);
+      const plan = sub.plan_id ? planById.get(sub.plan_id) : undefined;
+      return [ws.name, ws.slug, sub.workspace_id, plan ? planName(plan, locale) : null, plan?.name, plan?.slug, sub.billing_plans?.name]
+        .some((v) => typeof v === 'string' && v.toLowerCase().includes(q));
+    });
+    // subWorkspace reads listedWorkspaces, which is in the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subList, subQuery, subStatus, listedWorkspaces, planById, locale]);
 
   if (isLoading || catLoading) {
     return (
@@ -1799,7 +2197,6 @@ export default function AdminPlansPage() {
   }
 
   async function handleDelete(planId: string) {
-    if (!confirm(t('admin.plans.confirmDeactivate'))) return;
     try {
       await deletePlan.mutateAsync(planId);
       toast.success(t('admin.plans.messages.deactivated'));
@@ -1825,7 +2222,6 @@ export default function AdminPlansPage() {
   }
 
   async function handleRevoke(wsId: string) {
-    if (!confirm(t('admin.plans.confirmRevoke'))) return;
     try {
       await revokePlan.mutateAsync(wsId);
       toast.success(t('admin.plans.messages.revoked'));
@@ -1834,59 +2230,107 @@ export default function AdminPlansPage() {
     }
   }
 
+  function confirmPending() {
+    const action = pending;
+    setPending(null);
+    if (action?.kind === 'deactivate') void handleDelete(action.plan.id);
+    if (action?.kind === 'revoke') void handleRevoke(action.sub.workspace_id);
+  }
+
+  const activePlans = planList.filter((p) => p.is_active).length;
+  const hiddenPlans = planList.filter((p) => p.is_hidden).length;
+  const paidPlans = planList.filter((p) => !p.is_free).length;
+  const trialing = subList.filter((s) => s.status === 'trialing').length;
+  const pastDue = subList.filter((s) => s.status === 'past_due').length;
+  const top = [...subsByPlan].sort((a, b) => b[1] - a[1])[0];
+  const topPlan = top ? planById.get(top[0]) : undefined;
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{t('admin.plans.title')}</h1>
-          <p className="text-muted-foreground text-sm flex items-center gap-1.5">
-            <Info className="w-3.5 h-3.5" />
-            {t('admin.plans.capabilitiesLoaded', { count: caps.length })}
-          </p>
-        </div>
-        <Dialog open={showCreate} onOpenChange={setShowCreate}>
-          <DialogTrigger asChild>
-            <Button>
-              <Plus className="w-4 h-4 me-2" /> {t('admin.plans.createPlan')}
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-5xl w-[95vw] p-0 gap-0 max-h-[90vh] flex flex-col overflow-hidden">
-            <DialogHeader className="px-5 py-4 border-b border-border shrink-0">
-              <DialogTitle>{t('admin.plans.createNewPlan')}</DialogTitle>
-            </DialogHeader>
-            <PlanFormDialog
-              onClose={() => setShowCreate(false)}
-              locales={locales}
-              capabilities={caps}
-              onOpenBillingSettings={openBillingSettings}
-            />
-          </DialogContent>
-        </Dialog>
+      <AdminPageHeader
+        icon={Crown}
+        title={t('admin.plans.title')}
+        description={t('admin.plans.overview.subtitle')}
+        actions={
+          <Dialog open={showCreate} onOpenChange={setShowCreate}>
+            <DialogTrigger asChild>
+              <Button className="w-full sm:w-auto">
+                <Plus className="w-4 h-4 me-2" /> {t('admin.plans.createPlan')}
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-5xl w-[95vw] p-0 gap-0 max-h-[90vh] flex flex-col overflow-hidden">
+              <DialogHeader className="px-5 py-4 border-b border-border shrink-0">
+                <DialogTitle>{t('admin.plans.createNewPlan')}</DialogTitle>
+              </DialogHeader>
+              <PlanFormDialog
+                onClose={() => setShowCreate(false)}
+                locales={locales}
+                capabilities={caps}
+                onOpenBillingSettings={openBillingSettings}
+              />
+            </DialogContent>
+          </Dialog>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile
+          icon={Crown}
+          tone="info"
+          label={t('admin.plans.overview.plans')}
+          value={planList.length.toLocaleString(locale)}
+          hint={t('admin.plans.overview.plansHint', { active: activePlans, hidden: hiddenPlans })}
+        />
+        <StatTile
+          icon={Wallet}
+          tone="success"
+          label={t('admin.plans.overview.paid')}
+          value={paidPlans.toLocaleString(locale)}
+          hint={t('admin.plans.overview.paidHint', { count: planList.length - paidPlans })}
+        />
+        <StatTile
+          icon={Users}
+          tone="violet"
+          label={t('admin.plans.overview.subscriptions')}
+          value={subList.length.toLocaleString(locale)}
+          hint={t('admin.plans.overview.subscriptionsHint', { trialing, pastDue })}
+        />
+        <StatTile
+          icon={TrendingUp}
+          tone="sky"
+          label={t('admin.plans.overview.top')}
+          value={topPlan ? planName(topPlan, locale) : '—'}
+          hint={top ? t('admin.plans.overview.topHint', { count: top[1] }) : undefined}
+        />
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="bg-muted">
-          <TabsTrigger value="plans">
-            <CreditCard className="w-3.5 h-3.5 me-1.5" />{' '}
-            {t('admin.plans.tabs.plans', { count: plans?.length || 0 })}
-          </TabsTrigger>
-          <TabsTrigger value="subscriptions">
-            <Users className="w-3.5 h-3.5 me-1.5" />{' '}
-            {t('admin.plans.tabs.subscriptions', { count: subscriptions?.length || 0 })}
-          </TabsTrigger>
-          <TabsTrigger value="assign">
-            <Shield className="w-3.5 h-3.5 me-1.5" /> {t('admin.plans.tabs.assign')}
-          </TabsTrigger>
-          <TabsTrigger value="effective">
-            <Activity className="w-3.5 h-3.5 me-1.5" /> {t('admin.plans.tabs.console')}
-          </TabsTrigger>
-          <TabsTrigger value="diagnostics">
-            <SlidersHorizontal className="w-3.5 h-3.5 me-1.5" /> {t('admin.plans.tabs.diagnostics')}
-          </TabsTrigger>
-          <TabsTrigger value="billing-settings">
-            <CreditCard className="w-3.5 h-3.5 me-1.5" /> {t('admin.simpleBilling.tab')}
-          </TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        <AdminTabsList>
+          <AdminTabsTrigger value="plans">
+            <CreditCard className="h-4 w-4" aria-hidden />
+            {t('admin.plans.tabs.plans', { count: planList.length })}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="subscriptions">
+            <Users className="h-4 w-4" aria-hidden />
+            {t('admin.plans.tabs.subscriptions', { count: subList.length })}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="assign">
+            <Shield className="h-4 w-4" aria-hidden />
+            {t('admin.plans.tabs.assign')}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="effective">
+            <Activity className="h-4 w-4" aria-hidden />
+            {t('admin.plans.tabs.console')}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="diagnostics">
+            <SlidersHorizontal className="h-4 w-4" aria-hidden />
+            {t('admin.plans.tabs.diagnostics')}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="billing-settings">
+            <Settings2 className="h-4 w-4" aria-hidden />
+            {t('admin.simpleBilling.tab')}
+          </AdminTabsTrigger>
+        </AdminTabsList>
 
         <TabsContent value="billing-settings" className="space-y-4">
           <BillingSettingsPanel />
@@ -1895,364 +2339,234 @@ export default function AdminPlansPage() {
 
         {/* ─── Plans Tab (registry-aware cards) ─── */}
         <TabsContent value="plans" className="space-y-4">
-          {!plans || plans.length === 0 ? (
-            <Card className="bg-card border-border">
+          {planList.length === 0 ? (
+            <Card className="border-dashed shadow-none">
               <CardContent className="py-16 text-center text-muted-foreground">
                 <CreditCard className="w-10 h-10 mx-auto mb-3 opacity-30" />
                 <p className="text-lg font-medium">{t('admin.plans.empty')}</p>
               </CardContent>
             </Card>
           ) : (
-            <div className="grid gap-4">
-              {(plans as AdminPlan[]).map((plan) => {
-                const localized = (plan.localized || {}) as Record<string, LocalizedPlan>;
-                const entitlements = (plan.entitlements || {}) as Record<string, boolean>;
-                const limits = (plan.limits || {}) as Record<string, number>;
-
-                const enabledModules = [...moduleKeys].filter((k) => entitlements[k]);
-                const enabledChannels = [...channelKeys].filter((k) => entitlements[k]);
-                const enabledFeatures = [...featureKeys].filter((k) => entitlements[k]);
-                const totalBool = moduleKeys.size + channelKeys.size + featureKeys.size;
-                const enabledTotal = enabledModules.length + enabledChannels.length + enabledFeatures.length;
-
-                const allKeysInPlan = new Set([...Object.keys(entitlements), ...Object.keys(limits)]);
-                const legacyCount = [...allKeysInPlan].filter((k) => !capByKey.has(k)).length;
-
-                return (
-                  <Card key={plan.id} className={`bg-card border-border ${!plan.is_active ? 'opacity-50' : ''}`}>
-                    <CardHeader className="pb-2">
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-10 h-10 rounded-xl flex items-center justify-center ${plan.is_free ? 'bg-muted' : 'bg-primary/10'}`}
-                          >
-                            <Crown className={`w-5 h-5 ${plan.is_free ? 'text-muted-foreground' : 'text-primary'}`} />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <CardTitle className="text-lg">{planName(plan, locale)}</CardTitle>
-                              <Badge variant="outline" className="text-[10px] font-mono">
-                                {plan.slug}
-                              </Badge>
-                              {plan.is_free && (
-                                <Badge variant="secondary" className="text-[10px]">
-                                  {t('admin.plans.free')}
-                                </Badge>
-                              )}
-                              {plan.trial_days > 0 && (
-                                <Badge variant="outline" className="text-[10px]">
-                                  {t('admin.plans.trialDays', { count: plan.trial_days })}
-                                </Badge>
-                              )}
-                              {plan.is_hidden && (
-                                <Badge variant="outline" className="text-[10px] border-purple-500/40 text-purple-600">
-                                  {t('admin.plans.hidden')}
-                                </Badge>
-                              )}
-                              <Badge
-                                variant="outline"
-                                className="text-[10px] font-normal"
-                                title={t('admin.plans.pricingGroup.label')}
-                                data-testid={`plan-group-${plan.slug}`}
-                              >
-                                {t(`admin.plans.pricingGroup.${pricingGroupOf(plan.pricing_group)}` as TranslationKey)}
-                              </Badge>
-                              {plan.is_popular === true && (
-                                <Badge variant="secondary" className="text-[10px] gap-1">
-                                  <Star className="w-3 h-3 fill-current" aria-hidden />
-                                  {t('admin.plans.popular.on')}
-                                </Badge>
-                              )}
-                              {legacyCount > 0 && (
-                                <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-600">
-                                  {t('admin.plans.legacyCount', { count: legacyCount })}
-                                </Badge>
-                              )}
-                            </div>
-                            <CardDescription className="text-xs mt-0.5">
-                              {plan.description || t('admin.plans.noDescription')}
-                            </CardDescription>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <Badge variant={plan.is_active ? 'default' : 'destructive'} className="text-[10px]">
-                            {plan.is_active ? t('admin.plans.active') : t('admin.plans.inactive')}
-                          </Badge>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            aria-pressed={plan.is_popular === true}
-                            aria-label={`${t('admin.plans.popular.label')}: ${planName(plan, locale)}`}
-                            title={t(plan.is_popular === true ? 'admin.plans.popular.unmark' : 'admin.plans.popular.mark')}
-                            onClick={() => handleTogglePopular(plan)}
-                            disabled={updatePlan.isPending}
-                            data-testid={`plan-popular-toggle-${plan.slug}`}
-                          >
-                            <Star
-                              className={`w-3.5 h-3.5 ${plan.is_popular === true ? 'fill-amber-400 text-amber-500' : 'text-muted-foreground'}`}
-                              aria-hidden
-                            />
-                          </Button>
-                          <Dialog open={editPlan?.id === plan.id} onOpenChange={(v) => !v && setEditPlan(null)}>
-                            <DialogTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditPlan(plan)}>
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </Button>
-                            </DialogTrigger>
-                            <DialogContent className="max-w-5xl w-[95vw] p-0 gap-0 max-h-[90vh] flex flex-col overflow-hidden">
-                              <DialogHeader className="px-5 py-4 border-b border-border shrink-0">
-                                <DialogTitle>
-                                  {t('admin.plans.editPlan')}: {planName(plan, locale)}
-                                </DialogTitle>
-                              </DialogHeader>
-                              <PlanFormDialog
-                                plan={plan}
-                                onClose={() => setEditPlan(null)}
-                                locales={locales}
-                                capabilities={caps}
-                                onOpenBillingSettings={openBillingSettings}
-                              />
-                            </DialogContent>
-                          </Dialog>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            onClick={() => handleDelete(plan.id)}
-                            disabled={deletePlan.isPending}
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-destructive" />
-                          </Button>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                      {Object.keys(localized).some((l) => localized[l]?.name) && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {Object.entries(localized).map(([loc, d]) =>
-                            d.name ? (
-                              <Badge key={loc} variant="outline" className="text-[11px] gap-1 font-normal">
-                                <Globe className="w-3 h-3" />
-                                {LOCALE_FLAGS[loc] || loc} {d.name}
-                              </Badge>
-                            ) : null,
-                          )}
-                        </div>
-                      )}
-
-                      {!plan.is_free && (
-                        <div className="flex flex-wrap gap-3">
-                          {shownCurrencies.map((cur) => {
-                            const p = plan.prices?.[cur];
-                            if (!p?.monthly && !p?.yearly) return null;
-                            return (
-                              <div key={cur} className="bg-muted/40 rounded-lg px-3 py-1.5 text-sm">
-                                {/* An IRR price already reads «… تومان»: no Rial code before it. */}
-                                {cur !== 'IRR' && <span className="font-bold text-foreground me-1.5">{cur}</span>}
-                                <span className="text-muted-foreground">
-                                  {formatPlanPrice(p.monthly, cur, locale)}/{t('admin.plans.monthShort')}
-                                </span>
-                                {p.yearly > 0 && (
-                                  <span className="text-muted-foreground">
-                                    {' '}
-                                    · {formatPlanPrice(p.yearly, cur, locale)}/{t('admin.plans.yearShort')}
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      <div className="space-y-2">
-                        <p className="text-[11px] text-muted-foreground font-medium">
-                          {t('admin.plans.capabilitySummary', {
-                            enabled: enabledTotal,
-                            total: totalBool,
-                            modules: enabledModules.length,
-                            channels: enabledChannels.length,
-                            features: enabledFeatures.length,
-                          })}
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {[...enabledModules, ...enabledChannels, ...enabledFeatures].map((k) => {
-                            const c = capByKey.get(k);
-                            if (!c) return null;
-                            return (
-                              <Badge
-                                key={k}
-                                variant="outline"
-                                className="text-[10px] gap-1 bg-primary/5 text-primary border-primary/20"
-                              >
-                                <CheckCircle2 className="w-3 h-3" />
-                                {capName(c, locale)}
-                              </Badge>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {limitDefs.filter((cap) => cap.key !== AI_ALLOWANCE_LIMIT_KEY || !(aiCardCurrencies.includes('IRR') && (plan.ai_allowance?.IRR ?? 0) > 0)).map((cap) => {
-                          const val = limits[cap.key];
-                          if (val === undefined) return null;
-                          return (
-                            <Badge key={cap.key} variant="secondary" className="text-[11px] font-normal">
-                              {capName(cap, locale)}: {val == null ? '—' : limitValueText(cap.key, Number(val), locale, edition.isIran)}
-                              {cap.unit && !isTomanLimit(cap.key, edition.isIran) ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
-                            </Badge>
-                          );
-                        })}
-                        {typeof plan.locked_data_retention_days === 'number' && plan.locked_data_retention_days > 0 && (
-                          <Badge variant="secondary" className="text-[11px] font-normal">
-                            {t('admin.simpleBilling.plans.retentionDays')}: {plan.locked_data_retention_days.toLocaleString(locale)}
-                          </Badge>
-                        )}
-                        {aiCardCurrencies.map((cur) => {
-                          const v = plan.ai_allowance?.[cur];
-                          if (typeof v !== 'number' || v <= 0) return null;
-                          return (
-                            <Badge key={`ai-${cur}`} variant="secondary" className="text-[11px] font-normal">
-                              {t('admin.simpleBilling.plans.aiAllowance')}: {formatPlanPrice(v, cur, locale)}
-                            </Badge>
-                          );
-                        })}
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
+            <div className="grid items-start gap-4 xl:grid-cols-2">
+              {planList.map((plan) => (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  caps={caps}
+                  capByKey={capByKey}
+                  limitDefs={limitDefs}
+                  shownCurrencies={shownCurrencies}
+                  aiCardCurrencies={aiCardCurrencies}
+                  subscriptions={subsByPlan.get(plan.id) ?? 0}
+                  onTogglePopular={() => void handleTogglePopular(plan)}
+                  popularBusy={updatePlan.isPending}
+                  onDeactivate={() => setPending({ kind: 'deactivate', plan })}
+                  deactivateBusy={deletePlan.isPending}
+                  editDialog={
+                    <Dialog open={editPlan?.id === plan.id} onOpenChange={(v) => !v && setEditPlan(null)}>
+                      <DialogTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          aria-label={`${t('admin.plans.editPlan')}: ${planName(plan, locale)}`}
+                          onClick={() => setEditPlan(plan)}
+                        >
+                          <Edit2 className="h-4 w-4" aria-hidden />
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent className="max-w-5xl w-[95vw] p-0 gap-0 max-h-[90vh] flex flex-col overflow-hidden">
+                        <DialogHeader className="px-5 py-4 border-b border-border shrink-0">
+                          <DialogTitle>
+                            {t('admin.plans.editPlan')}: {planName(plan, locale)}
+                          </DialogTitle>
+                        </DialogHeader>
+                        <PlanFormDialog
+                          plan={plan}
+                          onClose={() => setEditPlan(null)}
+                          locales={locales}
+                          capabilities={caps}
+                          onOpenBillingSettings={openBillingSettings}
+                        />
+                      </DialogContent>
+                    </Dialog>
+                  }
+                />
+              ))}
             </div>
           )}
         </TabsContent>
 
         <TabsContent value="subscriptions">
-          <Card className="bg-card border-border">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-border">
-                  <TableHead>{t('admin.plans.workspace')}</TableHead>
-                  <TableHead>{t('admin.plans.plan')}</TableHead>
-                  <TableHead>{t('admin.plans.status')}</TableHead>
-                  <TableHead>{t('admin.plans.provider')}</TableHead>
-                  <TableHead>{t('admin.plans.periodEnd')}</TableHead>
-                  <TableHead>{t('admin.plans.actions')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {!subscriptions || subscriptions.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                      {t('admin.plans.noSubscriptions')}
-                    </TableCell>
+          <AdminPanel
+            icon={Users}
+            tone="violet"
+            title={t('admin.plans.overview.subscriptions')}
+            description={t('admin.plans.overview.count', { count: shownSubs.length })}
+            flush
+          >
+            <div className="flex flex-col gap-2 border-b bg-muted/20 p-3 sm:flex-row sm:items-center sm:p-4">
+              <ToolbarSearch
+                icon={Search}
+                value={subQuery}
+                onChange={(e) => setSubQuery(e.target.value)}
+                placeholder={t('admin.plans.overview.search')}
+                aria-label={t('admin.plans.overview.search')}
+              />
+              <Select value={subStatus} onValueChange={setSubStatus}>
+                <SelectTrigger className="w-full sm:w-48" aria-label={t('admin.plans.status')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('admin.plans.overview.allStatuses')}</SelectItem>
+                  {subStatuses.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {statusLabel(t, status === 'none' ? null : status)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {shownSubs.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-14 text-center text-sm text-muted-foreground">
+                <Users className="h-8 w-8 opacity-30" aria-hidden />
+                {subList.length === 0 ? t('admin.plans.noSubscriptions') : t('admin.plans.overview.noMatch')}
+              </div>
+            ) : (
+              <Table className="admin-table-cards">
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead>{t('admin.plans.workspace')}</TableHead>
+                    <TableHead>{t('admin.plans.plan')}</TableHead>
+                    <TableHead>{t('admin.plans.status')}</TableHead>
+                    <TableHead>{t('admin.plans.provider')}</TableHead>
+                    <TableHead>{t('admin.plans.periodEnd')}</TableHead>
+                    <TableHead className="text-end">{t('admin.plans.actions')}</TableHead>
                   </TableRow>
-                ) : (
-                  (subscriptions as AdminSubscription[]).map((sub) => (
-                    <TableRow key={sub.id} className="border-border hover:bg-muted/50">
-                      <TableCell className="font-mono text-xs">{sub.workspace_id?.slice(0, 8)}...</TableCell>
-                      <TableCell>{sub.billing_plans?.name || sub.plan_id?.slice(0, 8)}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            sub.status === 'active'
-                              ? 'default'
-                              : sub.status === 'trialing'
-                                ? 'secondary'
-                                : 'destructive'
-                          }
-                        >
-                          {statusLabel(t, sub.status)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{sub.provider_name}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString(locale) : '—'}
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRevoke(sub.workspace_id)}
-                          className="text-destructive text-xs"
-                        >
-                          {t('admin.plans.revoke')}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </Card>
+                </TableHeader>
+                <TableBody>
+                  {shownSubs.map((sub) => {
+                    const ws = subWorkspace(sub);
+                    return (
+                      <TableRow key={sub.id}>
+                        <TableCell data-primary="">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <WorkspaceMark
+                              logoUrl={ws.logoUrl}
+                              className="h-9 w-9 shrink-0 rounded-xl bg-primary/10 text-primary"
+                              imageClassName="h-full w-full rounded-xl object-cover"
+                              glyphClassName="h-4 w-4"
+                            />
+                            <div className="min-w-0">
+                              <Link
+                                to={`/admin/workspaces?id=${encodeURIComponent(sub.workspace_id)}`}
+                                className="block truncate font-medium text-foreground hover:underline"
+                              >
+                                {ws.name || `${sub.workspace_id.slice(0, 8)}…`}
+                              </Link>
+                              {ws.slug && (
+                                <div className="truncate text-xs text-muted-foreground" dir="ltr" data-latin-digits="">
+                                  {ws.slug}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell data-label={t('admin.plans.plan')} className="font-medium">
+                          {subPlanName(sub)}
+                        </TableCell>
+                        <TableCell data-label={t('admin.plans.status')}>
+                          <StatusPill tone={subscriptionTone(sub.status)}>{statusLabel(t, sub.status)}</StatusPill>
+                        </TableCell>
+                        <TableCell data-label={t('admin.plans.provider')} className="text-muted-foreground">
+                          {sub.provider_name ? (
+                            <span className="font-mono text-xs" dir="ltr">
+                              {sub.provider_name}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </TableCell>
+                        <TableCell data-label={t('admin.plans.periodEnd')} className="text-sm text-muted-foreground">
+                          {sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString(locale) : '—'}
+                        </TableCell>
+                        <TableCell className="text-end">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setPending({ kind: 'revoke', sub })}
+                            disabled={revokePlan.isPending}
+                            className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            {t('admin.plans.revoke')}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </AdminPanel>
         </TabsContent>
 
         <TabsContent value="assign">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Shield className="w-4 h-4" /> {t('admin.plans.assign.title')}
-              </CardTitle>
-              <CardDescription>{t('admin.plans.assign.description')}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <Label>{t('admin.plans.workspace')}</Label>
-                  <Select
-                    value={assignForm.workspaceId}
-                    onValueChange={(v) => setAssignForm((f) => ({ ...f, workspaceId: v }))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {!linkedListed && (
-                        <SelectItem value={linkedWorkspaceId}>
-                          {linkedAccount ? `${linkedAccount.workspace.name} (${linkedAccount.workspace.slug})` : linkedWorkspaceId}
-                        </SelectItem>
-                      )}
-                      {(workspaces || []).map((w) => (
-                        <SelectItem key={w.id} value={w.id}>
-                          {w.name} ({w.slug})
+          <AdminPanel icon={Shield} title={t('admin.plans.assign.title')} description={t('admin.plans.assign.description')}>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+              <div className="min-w-0 space-y-1.5">
+                <Label>{t('admin.plans.workspace')}</Label>
+                <Select
+                  value={assignForm.workspaceId}
+                  onValueChange={(v) => setAssignForm((f) => ({ ...f, workspaceId: v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!linkedListed && (
+                      <SelectItem value={linkedWorkspaceId}>
+                        {linkedAccount ? `${linkedAccount.workspace.name} (${linkedAccount.workspace.slug})` : linkedWorkspaceId}
+                      </SelectItem>
+                    )}
+                    {(workspaces || []).map((w) => (
+                      <SelectItem key={w.id} value={w.id}>
+                        {w.name} ({w.slug})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label>{t('admin.plans.plan')}</Label>
+                <Select value={assignForm.planId} onValueChange={(v) => setAssignForm((f) => ({ ...f, planId: v }))}>
+                  <SelectTrigger>
+                    <SelectValue placeholder={t('admin.plans.selectPlan')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {planList
+                      .filter((p) => p.is_active)
+                      .map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {planName(p, locale)}
                         </SelectItem>
                       ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <Label>{t('admin.plans.plan')}</Label>
-                  <Select value={assignForm.planId} onValueChange={(v) => setAssignForm((f) => ({ ...f, planId: v }))}>
-                    <SelectTrigger>
-                      <SelectValue placeholder={t('admin.plans.selectPlan')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(plans || [])
-                        .filter((p: AdminPlan) => p.is_active)
-                        .map((p: AdminPlan) => (
-                          <SelectItem key={p.id} value={p.id}>
-                            {planName(p, locale)}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex items-end">
-                  <Button
-                    onClick={handleAssign}
-                    disabled={!assignForm.workspaceId || !assignForm.planId || assignPlan.isPending}
-                  >
-                    {assignPlan.isPending ? (
-                      <Loader2 className="w-4 h-4 animate-spin me-2" />
-                    ) : (
-                      <Users className="w-4 h-4 me-2" />
-                    )}
-                    {t('admin.plans.assign.button')}
-                  </Button>
-                </div>
+                  </SelectContent>
+                </Select>
               </div>
-            </CardContent>
-          </Card>
+              <Button
+                className="w-full sm:w-auto"
+                onClick={handleAssign}
+                disabled={!assignForm.workspaceId || !assignForm.planId || assignPlan.isPending}
+              >
+                {assignPlan.isPending ? (
+                  <Loader2 className="w-4 h-4 animate-spin me-2" />
+                ) : (
+                  <Users className="w-4 h-4 me-2" />
+                )}
+                {t('admin.plans.assign.button')}
+              </Button>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         <TabsContent value="effective">
@@ -2263,6 +2577,21 @@ export default function AdminPlansPage() {
           <DiagnosticsPanel />
         </TabsContent>
       </Tabs>
+
+      <ConfirmDialog
+        open={pending !== null}
+        onOpenChange={(v) => !v && setPending(null)}
+        title={pending?.kind === 'revoke' ? t('admin.plans.confirmRevoke') : t('admin.plans.confirmDeactivate')}
+        description={
+          pending?.kind === 'revoke'
+            ? `${subWorkspace(pending.sub).name || pending.sub.workspace_id} · ${subPlanName(pending.sub)}`
+            : pending?.kind === 'deactivate'
+              ? planName(pending.plan, locale)
+              : ''
+        }
+        destructive
+        onConfirm={confirmPending}
+      />
     </div>
   );
 }

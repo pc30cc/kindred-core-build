@@ -576,7 +576,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
 
         {/* ── Vendors ──────────────────────────────────────────────── */}
         <TabsContent value="vendors" className="mt-4">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
             {/* Vendor rail — one row per vendor, acts as the tab list */}
             <Card className="border-border/60 h-fit">
               <CardContent className="p-2.5">

@@ -161,6 +161,80 @@ export async function attachWorkspaceListFaces(
 }
 
 /**
+ * Finance → Accounts: each listed workspace's logo (`logo_url`), so the
+ * accounts read like the Workspaces page. Best effort, as above.
+ */
+export async function attachAccountListLogos(
+  config: ServerConfig,
+  sb: SupabaseClient,
+  rows: Row[],
+): Promise<Row[]> {
+  try {
+    if (rows.length === 0) return rows;
+    const ids = [...new Set(rows.map((r) => String(r.workspace_id ?? '')).filter(Boolean))];
+    const logos = await workspaceLogoMap(createStorageUrlResolver(config), sb, ids);
+    for (const row of rows) row.logo_url = logos.get(String(row.workspace_id)) ?? null;
+  } catch {
+    // Best effort (see the header).
+  }
+  return rows;
+}
+
+/**
+ * Plans → Subscriptions: each row gets `workspace` (`id`, `name`, `slug`,
+ * `logo_url`), so the list names the workspace instead of its id. Read in
+ * batches of 200 ids; a workspace that is gone leaves `workspace` null. Best
+ * effort: on any error the rows go out as they came.
+ */
+export async function attachSubscriptionWorkspaces(
+  config: ServerConfig,
+  sb: SupabaseClient,
+  rows: Row[],
+): Promise<Row[]> {
+  try {
+    const ids = [...new Set(rows.map((r) => String(r.workspace_id ?? '')).filter(Boolean))];
+    if (ids.length === 0) return rows;
+    const named = new Map<string, { name: string | null; slug: string | null }>();
+    const logos = new Map<string, string>();
+    const resolver = createStorageUrlResolver(config);
+    for (let i = 0; i < ids.length; i += 200) {
+      const batch = ids.slice(i, i + 200);
+      const { data, error } = await sb.from('workspaces').select('id, name, slug').in('id', batch);
+      if (error) throw error;
+      for (const w of (data ?? []) as Row[]) {
+        named.set(String(w.id), {
+          name: typeof w.name === 'string' ? w.name : null,
+          slug: typeof w.slug === 'string' ? w.slug : null,
+        });
+      }
+      for (const [id, url] of await workspaceLogoMap(resolver, sb, batch)) logos.set(id, url);
+    }
+    for (const row of rows) {
+      const id = String(row.workspace_id ?? '');
+      const w = named.get(id);
+      row.workspace = w ? { id, name: w.name, slug: w.slug, logo_url: logos.get(id) ?? null } : null;
+    }
+  } catch {
+    // Best effort (see the header).
+  }
+  return rows;
+}
+
+/** Finance → one account: its workspace's logo (`workspace.logo_url`). Best effort. */
+export async function attachAccountDetailLogo(
+  config: ServerConfig,
+  sb: SupabaseClient,
+  workspace: { id: string; logo_url?: string | null },
+): Promise<void> {
+  try {
+    const logos = await workspaceLogoMap(createStorageUrlResolver(config), sb, [workspace.id]);
+    workspace.logo_url = logos.get(workspace.id) ?? null;
+  } catch {
+    // Best effort (see the header).
+  }
+}
+
+/**
  * One workspace: its logo (`logo_url`, whether pasted or stored), every
  * member's photo (`members[].avatar_url`) and the owner's photo.
  */

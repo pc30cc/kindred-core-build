@@ -9,9 +9,9 @@
  */
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CreditCard, Download, RefreshCw, Search } from 'lucide-react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { ChevronRight, CreditCard, Download, Landmark, RefreshCw, Search, Wallet } from 'lucide-react';
+import { AdminPanel, ToolbarSearch } from '@/components/admin/AdminUi';
+import { WorkspaceMark } from '@/components/ui/workspace-mark';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -69,9 +69,10 @@ export function CardStatusBadge({ status }: { status: 'active' | 'past_due' | nu
 function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
   const { t, locale } = useTranslation();
   const plan = a.plan_id ? planLabel(a.plan_name, a.plan_localized, locale) : '';
+  const col = (key: string) => sbLabel(t, `accounts.col.${key}`);
   return (
     <TableRow
-      className="cursor-pointer"
+      className="group cursor-pointer"
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={(e) => {
@@ -82,15 +83,25 @@ function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
       }}
       data-testid={`account-row-${a.workspace_id}`}
     >
-      <TableCell>
-        <div className="font-medium">{a.name}</div>
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span dir="ltr">{a.slug}</span>
-          {a.workspace_status === 'deleting' && <Badge variant="outline" className="px-1 py-0 text-[10px] text-destructive">{sbLabel(t, 'accounts.deleting')}</Badge>}
+      <TableCell data-primary="">
+        <div className="flex min-w-0 items-center gap-3">
+          <WorkspaceMark
+            logoUrl={a.logo_url ?? null}
+            className="h-9 w-9 shrink-0 rounded-xl bg-primary/10 text-primary"
+            imageClassName="h-full w-full rounded-xl object-cover"
+            glyphClassName="h-4 w-4"
+          />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{a.name}</div>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span dir="ltr" data-latin-digits="">{a.slug}</span>
+              {a.workspace_status === 'deleting' && <Badge variant="outline" className="px-1 py-0 text-[10px] text-destructive">{sbLabel(t, 'accounts.deleting')}</Badge>}
+            </div>
+          </div>
         </div>
       </TableCell>
-      <TableCell className="text-sm"><bdi>{a.owner_email || '—'}</bdi></TableCell>
-      <TableCell>
+      <TableCell className="text-sm" data-label={col('owner')}><bdi>{a.owner_email || '—'}</bdi></TableCell>
+      <TableCell data-label={col('plan')}>
         {plan ? (
           <div className="text-sm">
             {plan}
@@ -102,8 +113,8 @@ function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
           </div>
         ) : <span className="text-muted-foreground">—</span>}
       </TableCell>
-      <TableCell><PlanStatusBadge status={a.status} /></TableCell>
-      <TableCell className="whitespace-nowrap text-sm">
+      <TableCell data-label={col('status')}><PlanStatusBadge status={a.status} /></TableCell>
+      <TableCell className="whitespace-nowrap text-sm" data-label={col('periodEnd')}>
         {a.current_period_end && !a.is_free ? (
           <span
             className={periodEndSoon(a.current_period_end) ? 'font-medium text-destructive' : undefined}
@@ -113,10 +124,10 @@ function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
           </span>
         ) : '—'}
       </TableCell>
-      <TableCell className="text-end">
+      <TableCell className="text-end" data-label={col('balance')}>
         {a.has_account && a.currency ? (
           <div className="flex flex-col items-end gap-0.5">
-            <span className="font-medium tabular-nums">{money(a.balance_minor, locale, a.currency)}</span>
+            <span className="font-semibold tabular-nums">{money(a.balance_minor, locale, a.currency)}</span>
             {(a.next_period_prepaid_minor ?? 0) > 0 && (
               <Badge variant="secondary" className="px-1 py-0 text-[10px]">{sbLabel(t, 'accounts.prepaid')}</Badge>
             )}
@@ -125,16 +136,19 @@ function AccountRow({ a, onOpen }: { a: AdminAccountRow; onOpen: () => void }) {
           <span className="text-xs text-muted-foreground">{sbLabel(t, 'accounts.noAccount')}</span>
         )}
       </TableCell>
-      <TableCell className="text-center">
+      <TableCell className="text-center" data-label={a.has_account ? col('autoRenew') : undefined}>
         {a.has_account ? (
           a.auto_renew
-            ? <RefreshCw className="mx-auto h-4 w-4 text-emerald-600" aria-label={sbLabel(t, 'common.yes')} />
+            ? <RefreshCw className="mx-auto h-4 w-4 text-emerald-600 md:mx-auto" aria-label={sbLabel(t, 'common.yes')} />
             : <span className="text-muted-foreground" aria-label={sbLabel(t, 'common.no')}>—</span>
         ) : null}
       </TableCell>
-      <TableCell><CardStatusBadge status={a.card_status} /></TableCell>
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+      <TableCell data-label={col('card')}><CardStatusBadge status={a.card_status} /></TableCell>
+      <TableCell className="whitespace-nowrap text-sm text-muted-foreground" data-label={col('lastPayment')}>
         {a.last_payment_at ? billingDate(a.last_payment_at, locale) : '—'}
+      </TableCell>
+      <TableCell className="w-8 text-muted-foreground/50 group-hover:text-foreground" data-card-hidden="">
+        <ChevronRight className="h-4 w-4 rtl:rotate-180" aria-hidden />
       </TableCell>
     </TableRow>
   );
@@ -182,119 +196,27 @@ export default function AccountsTab() {
   return (
     <div className="space-y-6">
       {liability.data && (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className={liability.data.currencies.length > 1 ? 'grid gap-4 xl:grid-cols-2' : 'grid gap-4'}>
           {liability.data.currencies.map((c) => (
-              <Card key={c} className="border-border/70">
-                <CardHeader className="pb-2">
-                  <CardDescription>{t('admin.simpleBilling.accounts.liability.title', { currency: currencyCodeLabel(c, locale) })}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <LiabilityTiles row={liability.data.liability.find((l) => l.currency === c)} currency={c} />
-                </CardContent>
-              </Card>
-            ))}
+            <AdminPanel
+              key={c}
+              icon={Landmark}
+              tone="violet"
+              title={t('admin.simpleBilling.accounts.liability.title', { currency: currencyCodeLabel(c, locale) })}
+            >
+              <LiabilityTiles row={liability.data.liability.find((l) => l.currency === c)} currency={c} />
+            </AdminPanel>
+          ))}
         </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{sbLabel(t, 'accounts.title')}</CardTitle>
-          <CardDescription>{sbLabel(t, 'accounts.subtitle')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative min-w-[220px] flex-1">
-              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={sbLabel(t, 'accounts.search')}
-                aria-label={sbLabel(t, 'accounts.search')}
-                className="ps-9"
-                maxLength={100}
-              />
-            </div>
-            <Select value={filter} onValueChange={(v) => { setFilter(v); setPage(1); }}>
-              <SelectTrigger className="w-52" aria-label={sbLabel(t, 'accounts.filterLabel')}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {ACCOUNT_FILTERS.map((f) => (
-                  <SelectItem key={f} value={f}>{sbLabel(t, `accounts.filter.${f}`, f)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {currencies.length > 1 && (
-              <Select value={currency} onValueChange={(v) => { setCurrency(v); setPage(1); }}>
-                <SelectTrigger className="w-40" aria-label={sbLabel(t, 'accounts.currencyLabel')}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{sbLabel(t, 'accounts.currencyAll')}</SelectItem>
-                  {currencies.map((c) => <SelectItem key={c} value={c}>{currencyCodeLabel(c, locale)}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-            <Select value={sort} onValueChange={(v) => { setSort(v as AccountSort); setPage(1); }}>
-              <SelectTrigger className="w-52" aria-label={sbLabel(t, 'accounts.sortLabel')}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {ACCOUNT_SORTS.map((s) => (
-                  <SelectItem key={s} value={s}>{sbLabel(t, `accounts.sort.${s}`, s)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!data || data.items.length === 0 || exporting}
-              onClick={() => void exportCsv()}
-            >
-              <Download className="me-2 h-4 w-4" aria-hidden />
-              {exporting ? sbLabel(t, 'accounts.csvExporting') : sbLabel(t, 'accounts.csv')}
-            </Button>
-          </div>
-
-          {data && (
-            <div className="text-xs text-muted-foreground" aria-live="polite">
-              {t('admin.simpleBilling.accounts.total', { count: data.total })}
-              {isFetching && ' …'}
-            </div>
-          )}
-
-          {isLoading ? (
-            <div className="space-y-2">
-              {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}
-            </div>
-          ) : isError || !data ? (
-            <ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={() => void refetch()} retryLabel={sbLabel(t, 'common.retry')} />
-          ) : data.items.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">{sbLabel(t, 'accounts.empty')}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{sbLabel(t, 'accounts.col.workspace')}</TableHead>
-                    <TableHead>{sbLabel(t, 'accounts.col.owner')}</TableHead>
-                    <TableHead>{sbLabel(t, 'accounts.col.plan')}</TableHead>
-                    <TableHead>{sbLabel(t, 'accounts.col.status')}</TableHead>
-                    <TableHead>{sbLabel(t, 'accounts.col.periodEnd')}</TableHead>
-                    <TableHead className="text-end">{sbLabel(t, 'accounts.col.balance')}</TableHead>
-                    <TableHead className="text-center">{sbLabel(t, 'accounts.col.autoRenew')}</TableHead>
-                    <TableHead>{sbLabel(t, 'accounts.col.card')}</TableHead>
-                    <TableHead>{sbLabel(t, 'accounts.col.lastPayment')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.items.map((a) => (
-                    <AccountRow
-                      key={a.workspace_id}
-                      a={a}
-                      onOpen={() => navigate(`/admin/finance/accounts/${a.workspace_id}`)}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-
-          {data && (
+      <AdminPanel
+        icon={Wallet}
+        title={sbLabel(t, 'accounts.title')}
+        description={sbLabel(t, 'accounts.subtitle')}
+        flush
+        footer={data && data.total > data.pageSize ? (
+          <div className="[&>div]:pt-0">
             <Pager
               page={page}
               pageSize={data.pageSize}
@@ -306,9 +228,103 @@ export default function AccountsTab() {
                 next: sbLabel(t, 'common.next'),
               }}
             />
+          </div>
+        ) : undefined}
+      >
+        <div className="space-y-3 border-b bg-muted/20 p-4 sm:px-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+            <ToolbarSearch
+              icon={Search}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={sbLabel(t, 'accounts.search')}
+              aria-label={sbLabel(t, 'accounts.search')}
+              maxLength={100}
+            />
+            <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
+              <Select value={filter} onValueChange={(v) => { setFilter(v); setPage(1); }}>
+                <SelectTrigger className="w-full bg-background sm:w-52" aria-label={sbLabel(t, 'accounts.filterLabel')}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ACCOUNT_FILTERS.map((f) => (
+                    <SelectItem key={f} value={f}>{sbLabel(t, `accounts.filter.${f}`, f)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {currencies.length > 1 && (
+                <Select value={currency} onValueChange={(v) => { setCurrency(v); setPage(1); }}>
+                  <SelectTrigger className="w-full bg-background sm:w-40" aria-label={sbLabel(t, 'accounts.currencyLabel')}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{sbLabel(t, 'accounts.currencyAll')}</SelectItem>
+                    {currencies.map((c) => <SelectItem key={c} value={c}>{currencyCodeLabel(c, locale)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
+              <Select value={sort} onValueChange={(v) => { setSort(v as AccountSort); setPage(1); }}>
+                <SelectTrigger className="w-full bg-background sm:w-52" aria-label={sbLabel(t, 'accounts.sortLabel')}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ACCOUNT_SORTS.map((s) => (
+                    <SelectItem key={s} value={s}>{sbLabel(t, `accounts.sort.${s}`, s)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                className="h-10 bg-background"
+                disabled={!data || data.items.length === 0 || exporting}
+                onClick={() => void exportCsv()}
+              >
+                <Download className="me-2 h-4 w-4" aria-hidden />
+                {exporting ? sbLabel(t, 'accounts.csvExporting') : sbLabel(t, 'accounts.csv')}
+              </Button>
+            </div>
+          </div>
+          {data && (
+            <div className="text-xs text-muted-foreground" aria-live="polite">
+              {t('admin.simpleBilling.accounts.total', { count: data.total })}
+              {isFetching && ' …'}
+            </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+
+        {isLoading ? (
+          <div className="space-y-2 p-4">
+            {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-14 w-full rounded-xl" />)}
+          </div>
+        ) : isError || !data ? (
+          <div className="p-4"><ErrorState message={sbLabel(t, 'common.loadFailed')} onRetry={() => void refetch()} retryLabel={sbLabel(t, 'common.retry')} /></div>
+        ) : data.items.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-14 text-center text-sm text-muted-foreground">
+            <Wallet className="h-8 w-8 opacity-30" aria-hidden />
+            {sbLabel(t, 'accounts.empty')}
+          </div>
+        ) : (
+          <Table className="admin-table-cards">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{sbLabel(t, 'accounts.col.workspace')}</TableHead>
+                <TableHead>{sbLabel(t, 'accounts.col.owner')}</TableHead>
+                <TableHead>{sbLabel(t, 'accounts.col.plan')}</TableHead>
+                <TableHead>{sbLabel(t, 'accounts.col.status')}</TableHead>
+                <TableHead>{sbLabel(t, 'accounts.col.periodEnd')}</TableHead>
+                <TableHead className="text-end">{sbLabel(t, 'accounts.col.balance')}</TableHead>
+                <TableHead className="text-center">{sbLabel(t, 'accounts.col.autoRenew')}</TableHead>
+                <TableHead>{sbLabel(t, 'accounts.col.card')}</TableHead>
+                <TableHead>{sbLabel(t, 'accounts.col.lastPayment')}</TableHead>
+                <TableHead className="w-8" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.items.map((a) => (
+                <AccountRow
+                  key={a.workspace_id}
+                  a={a}
+                  onOpen={() => navigate(`/admin/finance/accounts/${a.workspace_id}`)}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </AdminPanel>
     </div>
   );
 }

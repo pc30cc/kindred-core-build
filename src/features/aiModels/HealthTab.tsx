@@ -27,18 +27,23 @@ function HealthLine({ row, label }: { row: AiHealthRow; label: string }) {
   });
   const when = (v: string | null) => (v ? formatDateTime(v, undefined, locale) : '—');
   const state = effectiveHealthState(row);
+  const col = (c: string) => t(`adminAiModels.health.${c}` as never);
   const tone = state === 'dead' ? 'text-destructive' : state === 'cooling' ? 'text-amber-500' : 'text-emerald-500';
   return (
-    <tr className="border-t border-border/50 align-top" data-health={`${row.provider}/${row.model}`}>
-      <td className="p-2 text-xs"><Latin className="font-sans">{label}</Latin></td>
-      <td className="p-2 text-xs">{row.model === '*' ? t('adminAiModels.health.wholeProvider') : <Latin>{row.model}</Latin>}</td>
-      <td className="p-2"><Badge variant="outline" className={`h-5 text-[10px] ${tone}`} data-state={state}>
+    <tr className="border-t border-border/50 align-top max-md:first:border-t-0" data-health={`${row.provider}/${row.model}`}>
+      <td className="p-2 text-xs" data-label={col('provider')}><Latin className="font-sans">{label}</Latin></td>
+      <td className="p-2 text-xs max-md:text-sm max-md:font-medium" data-primary="">
+        <span className="[overflow-wrap:anywhere]">{row.model === '*' ? t('adminAiModels.health.wholeProvider') : <Latin>{row.model}</Latin>}</span>
+      </td>
+      <td className="p-2" data-label={col('state')}><Badge variant="outline" className={`h-5 whitespace-nowrap text-[10px] ${tone}`} data-state={state}>
         {state === 'expired' ? t('adminAiModels.health.expired') : t(`adminAiModels.health.states.${state}` as never)}
       </Badge></td>
-      <td className="p-2 text-xs">{when(row.cooldownUntil)}</td>
-      <td className="max-w-xs p-2 text-xs text-muted-foreground"><span dir="ltr" data-latin-digits className="break-words">{row.lastError ?? '—'}</span></td>
-      <td className="p-2 text-xs">{when(row.lastSuccessAt)}</td>
-      <td className="p-2">
+      <td className="p-2 text-xs" data-label={col('until')}>{when(row.cooldownUntil)}</td>
+      <td className="max-w-xs p-2 text-xs text-muted-foreground" data-label={col('lastError')}>
+        <span dir="ltr" data-latin-digits className="min-w-0 break-words">{row.lastError ?? '—'}</span>
+      </td>
+      <td className="p-2 text-xs" data-label={col('lastSuccess')}>{when(row.lastSuccessAt)}</td>
+      <td className="p-2 max-md:pt-1">
         {(state === 'dead' || state === 'cooling') && (
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => clear.mutate()} disabled={clear.isPending}>
             {clear.isPending && <Loader2 className="me-1 h-3 w-3 animate-spin" />}
@@ -63,7 +68,7 @@ export function HealthTab({ overview }: { overview: AiModelsOverview }) {
     <div className="space-y-2">
       {!unhealthy.length && <p className="text-sm text-muted-foreground">{t('adminAiModels.health.empty')}</p>}
       <div className="overflow-x-auto rounded-md border border-border/60">
-        <table className="w-full min-w-[720px] text-start">
+        <table className="admin-table-cards w-full text-start md:min-w-[720px]">
           <thead className="bg-muted/40 text-[11px] text-muted-foreground">
             <tr>
               {(['provider', 'model', 'state', 'until', 'lastError', 'lastSuccess'] as const).map((c) => (

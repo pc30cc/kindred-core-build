@@ -1,5 +1,18 @@
+/**
+ * Super Admin → Users.
+ *
+ * The list: one search, the phone filter as chips, a calm table (user,
+ * company, workspaces, phone, joined) and real pagination ("1–30 of 230").
+ * A row opens the user (deep link /admin/users?user=<uuid>, also ?id=).
+ *
+ * The user: one header (photo, name, status, email, the two everyday
+ * actions, everything else in "More"), then tabs: Overview, Workspaces &
+ * plans (one card per workspace with its plan), Sign-in & security (status,
+ * email, password, phone, platform roles, recent sign-ins), Messages and
+ * Financial. Every destructive action asks first.
+ */
 import { useState, useDeferredValue, useCallback } from 'react';
-import type { ElementType } from 'react';
+import type { ElementType, ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
@@ -9,9 +22,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Separator } from '@/components/ui/separator';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -34,19 +50,20 @@ import { PHONE_COUNTRIES, countryFromE164, defaultPhoneCountry, phoneCountryLabe
 import { useEdition } from '@/hooks/useEdition';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback';
-import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { formatPattern as format } from '@/lib/date';
+import { formatPattern as format, formatRelative } from '@/lib/date';
 import { toast } from '@/lib/toast';
-import { useTranslation } from '@/i18n';
+import { cn } from '@/lib/utils';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
 import { assignExpiresAt, assignExpiryPrefill, type ExpiryPrefill } from './assignPlanExpiry';
 import {
   Users, Loader2, ArrowLeft, Mail, Calendar, MapPin,
-  Globe, Bot, Building2, Copy, Search, Shield, Briefcase, Link2,
+  Globe, Bot, Building2, Copy, Search, Shield, Link2,
   KeyRound, Send, Ban, ScrollText, CheckCircle2, XCircle, Clock, LogIn, CreditCard,
-  MessageSquare, Trash2, Pencil,
+  MessageSquare, Trash2, Pencil, X, ChevronRight, ChevronLeft, MoreHorizontal,
+  ShieldCheck, UserX, ImageOff, Fingerprint, Plus, SearchX, AlertTriangle,
 } from 'lucide-react';
 
 type AppRole = 'admin' | 'moderator' | 'user';
@@ -60,9 +77,41 @@ interface LoginAttempt {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE_SIZES = [10, 20, 30, 50, 100];
+const PHONE_FILTERS: { value: AdminPhoneStatusFilter; key: TranslationKey }[] = [
+  { value: 'all', key: 'admin.users.filterAll' },
+  { value: 'verified', key: 'admin.users.filterPhoneVerifiedShort' },
+  { value: 'unverified', key: 'admin.users.filterPhoneUnverifiedShort' },
+  { value: 'no_phone', key: 'admin.users.filterNoPhoneShort' },
+];
+
+/** The language's own name, as the panel's switcher shows it. */
+function localeName(loc: string | null | undefined): string | null {
+  if (!loc) return null;
+  return loc === 'fa' ? 'فارسی' : loc === 'tr' ? 'Türkçe' : loc === 'en' ? 'English' : loc;
+}
+
+/** A translated label, or the raw value when the catalog has none. */
+function useLabel() {
+  const { t } = useTranslation();
+  return (key: string, raw: string) => {
+    const label = t(key as TranslationKey);
+    return label && label !== key ? label : raw;
+  };
+}
+
+function usePlatformRoleLabel() {
+  const { t } = useTranslation();
+  return (role: string) =>
+    role === 'admin' ? t('admin.users.roleAdminLabel')
+      : role === 'moderator' ? t('admin.users.roleModeratorLabel')
+        : role === 'user' ? t('admin.users.roleUserLabel')
+          : role;
+}
 
 export default function AdminUsersPage() {
   const { t, dir } = useTranslation();
+  const roleLabel = usePlatformRoleLabel();
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('newest');
@@ -93,7 +142,13 @@ export default function AdminUsersPage() {
   const { data: profiles, isLoading } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
   const { data: count } = useAdminProfileCount(deferredSearch, phoneStatus);
   const total = count ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
   const hasNextPage = (page + 1) * limit < total;
+  const from = total === 0 ? 0 : page * limit + 1;
+  const to = Math.min(total, (page + 1) * limit);
+  const filtered = search.trim() !== '' || phoneStatus !== 'all';
+
+  const clearFilters = () => { setSearch(''); setPhoneStatus('all'); setPage(0); };
 
   if (selectedUserId) {
     return (
@@ -106,126 +161,239 @@ export default function AdminUsersPage() {
 
   return (
     <div className="space-y-6" dir={dir}>
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-foreground">{t('admin.users.title')}</h1>
-        <span className="text-sm text-muted-foreground">{t('admin.users.total', { count: String(count ?? 0) })}</span>
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className={`absolute ${dir === 'rtl' ? 'right-3' : 'left-3'} top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground`} />
-          <Input
-            placeholder={t('admin.users.searchPlaceholder')}
-            value={search}
-            onChange={e => { setSearch(e.target.value); setPage(0); }}
-            className={dir === 'rtl' ? 'pr-9' : 'pl-9'}
-          />
+      {/* Page header */}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Users className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('admin.users.title')}</h1>
+            <p className="text-sm text-muted-foreground">{t('admin.users.subtitle')}</p>
+          </div>
         </div>
-        <Select value={sort} onValueChange={v => { setSort(v); setPage(0); }}>
-          <SelectTrigger className="w-full sm:w-[180px]">
-            <SelectValue placeholder={t('admin.users.sortBy')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="newest">{t('admin.users.sortNewest')}</SelectItem>
-            <SelectItem value="oldest">{t('admin.users.sortOldest')}</SelectItem>
-            <SelectItem value="name_asc">{t('admin.users.sortNameAsc')}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={phoneStatus} onValueChange={v => { setPhoneStatus(v as AdminPhoneStatusFilter); setPage(0); }}>
-          <SelectTrigger className="w-full sm:w-[180px]">
-            <SelectValue placeholder={t('admin.users.phoneFilter')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('admin.users.phoneFilterAll')}</SelectItem>
-            <SelectItem value="verified">{t('admin.users.phoneFilterVerified')}</SelectItem>
-            <SelectItem value="unverified">{t('admin.users.phoneFilterUnverified')}</SelectItem>
-            <SelectItem value="no_phone">{t('admin.users.phoneFilterNoPhone')}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={String(limit)} onValueChange={v => { setLimit(Number(v)); setPage(0); }}>
-          <SelectTrigger className="w-full sm:w-[120px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {[10, 20, 30, 50, 100].map(n => (
-              <SelectItem key={n} value={String(n)}>{t('admin.users.perPage', { n: String(n) })}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {t('admin.users.total', { count: String(count ?? 0) })}
+        </span>
       </div>
 
-      <Card>
+      <Card className="overflow-hidden">
+        {/* Toolbar */}
+        <div className="flex flex-col gap-3 border-b p-4">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder={t('admin.users.searchPlaceholder')}
+                value={search}
+                onChange={e => { setSearch(e.target.value); setPage(0); }}
+                className="ps-9 pe-9"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => { setSearch(''); setPage(0); }}
+                  aria-label={t('admin.users.clearSearch')}
+                  title={t('admin.users.clearSearch')}
+                  className="absolute end-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <Select value={sort} onValueChange={v => { setSort(v); setPage(0); }}>
+              <SelectTrigger className="w-full sm:w-[180px]" aria-label={t('admin.users.sortBy')}>
+                <SelectValue placeholder={t('admin.users.sortBy')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="newest">{t('admin.users.sortNewest')}</SelectItem>
+                <SelectItem value="oldest">{t('admin.users.sortOldest')}</SelectItem>
+                <SelectItem value="name_asc">{t('admin.users.sortNameAsc')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t('admin.users.phoneFilter')}>
+            <span className="text-xs font-medium text-muted-foreground">{t('admin.users.phoneFilter')}:</span>
+            {PHONE_FILTERS.map(f => {
+              const on = phoneStatus === f.value;
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => { setPhoneStatus(f.value); setPage(0); }}
+                  className={cn(
+                    'h-7 rounded-full border px-3 text-xs font-medium transition-colors',
+                    on
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  )}
+                >
+                  {t(f.key)}
+                </button>
+              );
+            })}
+            {filtered && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="ms-auto text-xs font-medium text-primary hover:underline"
+              >
+                {t('admin.users.clearFilters')}
+              </button>
+            )}
+          </div>
+        </div>
+
         <CardContent className="p-0">
           <Table>
             <TableHeader>
-              <TableRow>
+              <TableRow className="bg-muted/30 hover:bg-muted/30">
                 <TableHead>{t('admin.users.colUser')}</TableHead>
-                <TableHead>{t('admin.users.colCompany')}</TableHead>
-                <TableHead>{t('admin.users.colRoles')}</TableHead>
-                <TableHead>{t('admin.users.colWorkspaces')}</TableHead>
-                <TableHead>{t('admin.users.colPhone')}</TableHead>
-                <TableHead>{t('admin.users.colJoined')}</TableHead>
+                <TableHead className="hidden md:table-cell">{t('admin.users.colCompany')}</TableHead>
+                <TableHead className="hidden lg:table-cell text-center">{t('admin.users.colWorkspaces')}</TableHead>
+                <TableHead className="hidden sm:table-cell">{t('admin.users.colPhone')}</TableHead>
+                <TableHead className="hidden md:table-cell">{t('admin.users.colJoined')}</TableHead>
+                <TableHead className="w-8" />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8">
-                    <Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" />
-                  </TableCell>
-                </TableRow>
-              )}
-              {!isLoading && (!profiles || profiles.length === 0) && (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">{t('admin.users.noUsers')}</TableCell>
-                </TableRow>
-              )}
-              {profiles?.map(p => (
-                <TableRow
-                  key={p.id}
-                  className="cursor-pointer hover:bg-muted/50"
-                  onClick={() => openUser(p.id)}
-                >
+              {isLoading && Array.from({ length: 6 }).map((_, i) => (
+                <TableRow key={`sk${i}`} className="hover:bg-transparent">
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      <Avatar className="w-8 h-8 shrink-0">
-                        {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} /> : null}
-                        <OperatorAvatarFallback className="bg-primary/10 text-primary ring-0" />
-                      </Avatar>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium truncate">{p.full_name || '—'}</p>
-                        <p className="text-xs text-muted-foreground truncate">{p.email}</p>
+                      <Skeleton className="h-9 w-9 rounded-full" />
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-3.5 w-32" />
+                        <Skeleton className="h-3 w-44" />
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">{p.company_name || '—'}</TableCell>
-                  <TableCell>
-                    <div className="flex gap-1 flex-wrap">
-                      {(!p.roles || p.roles.length === 0) && <span className="text-xs text-muted-foreground">—</span>}
-                      {p.roles?.map((r: string) => (
-                        <Badge key={r} variant={r === 'admin' ? 'destructive' : 'secondary'} className="text-xs">{r}</Badge>
-                      ))}
-                    </div>
-                  </TableCell>
-                  <TableCell><Badge variant="secondary">{p.workspace_count}</Badge></TableCell>
-                  <TableCell>
-                    <PhoneStatusCell masked={p.phone_masked} verified={p.phone_verified} />
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {p.created_at ? format(new Date(p.created_at), 'yyyy-MM-dd') : '—'}
-                  </TableCell>
+                  <TableCell className="hidden md:table-cell"><Skeleton className="h-3.5 w-24" /></TableCell>
+                  <TableCell className="hidden lg:table-cell"><Skeleton className="mx-auto h-3.5 w-6" /></TableCell>
+                  <TableCell className="hidden sm:table-cell"><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
+                  <TableCell className="hidden md:table-cell"><Skeleton className="h-3.5 w-20" /></TableCell>
+                  <TableCell />
                 </TableRow>
               ))}
+              {!isLoading && (!profiles || profiles.length === 0) && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6}>
+                    <div className="flex flex-col items-center gap-2 py-12 text-center">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                        <SearchX className="h-5 w-5 text-muted-foreground" />
+                      </div>
+                      <p className="text-sm font-medium">{t('admin.users.noUsers')}</p>
+                      {filtered && (
+                        <>
+                          <p className="text-xs text-muted-foreground">{t('admin.users.noUsersHint')}</p>
+                          <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
+                            {t('admin.users.clearFilters')}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+              {!isLoading && profiles?.map(p => {
+                const staffRoles = (p.roles ?? []).filter((r: string) => r !== 'user');
+                return (
+                  <TableRow
+                    key={p.id}
+                    tabIndex={0}
+                    className="group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
+                    onClick={() => openUser(p.id)}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openUser(p.id); } }}
+                  >
+                    <TableCell className="py-3">
+                      <div className="flex items-center gap-3">
+                        <Avatar className="h-9 w-9 shrink-0">
+                          {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} /> : null}
+                          <OperatorAvatarFallback className="bg-primary/10 text-primary ring-0" />
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-medium">{p.full_name || '—'}</p>
+                            {staffRoles.map((r: string) => (
+                              <Badge
+                                key={r}
+                                variant="outline"
+                                className={cn(
+                                  'h-5 shrink-0 px-1.5 text-[10px] font-medium',
+                                  r === 'admin' ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-primary/30 bg-primary/10 text-primary',
+                                )}
+                              >
+                                {roleLabel(r)}
+                              </Badge>
+                            ))}
+                          </div>
+                          <p className="truncate text-xs text-muted-foreground" dir="ltr" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>
+                            {p.email}
+                          </p>
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
+                      <span className="block max-w-[200px] truncate">{p.company_name || '—'}</span>
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell text-center text-sm tabular-nums">
+                      {p.workspace_count > 0 ? p.workspace_count : <span className="text-muted-foreground">0</span>}
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">
+                      <PhoneStatusCell masked={p.phone_masked} verified={p.phone_verified} />
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      {p.created_at ? (
+                        <div className="leading-tight" title={format(new Date(p.created_at), 'yyyy-MM-dd HH:mm')}>
+                          <p className="text-sm">{formatRelative(p.created_at)}</p>
+                          <p className="text-[11px] text-muted-foreground tabular-nums">{format(new Date(p.created_at), 'yyyy-MM-dd')}</p>
+                        </div>
+                      ) : <span className="text-sm text-muted-foreground">—</span>}
+                    </TableCell>
+                    <TableCell className="w-8 pe-3">
+                      <ChevronRight className="h-4 w-4 text-muted-foreground/50 transition-colors group-hover:text-foreground rtl:rotate-180" />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </CardContent>
-      </Card>
 
-      <div className="flex justify-between items-center">
-        <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>{t('admin.users.previous')}</Button>
-        <span className="text-sm text-muted-foreground">{t('admin.users.page', { n: String(page + 1) })}</span>
-        <Button variant="outline" size="sm" disabled={!hasNextPage} onClick={() => setPage(p => p + 1)}>{t('admin.users.next')}</Button>
-      </div>
+        {/* Pagination */}
+        <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="tabular-nums">
+              {t('admin.users.showing', { from: String(from), to: String(to), total: String(total) })}
+            </span>
+            <Select value={String(limit)} onValueChange={v => { setLimit(Number(v)); setPage(0); }}>
+              <SelectTrigger className="h-8 w-[120px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map(n => (
+                  <SelectItem key={n} value={String(n)}>{t('admin.users.perPage', { n: String(n) })}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={page === 0} onClick={() => setPage(p => p - 1)}>
+              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+              {t('admin.users.previous')}
+            </Button>
+            <span className="min-w-[90px] text-center text-xs text-muted-foreground tabular-nums">
+              {t('admin.users.pageOf', { n: String(page + 1), total: String(totalPages) })}
+            </span>
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={!hasNextPage} onClick={() => setPage(p => p + 1)}>
+              {t('admin.users.next')}
+              <ChevronRight className="h-4 w-4 rtl:rotate-180" />
+            </Button>
+          </div>
+        </div>
+      </Card>
     </div>
   );
 }
@@ -233,23 +401,26 @@ export default function AdminUsersPage() {
 /* ─── User Detail View ─── */
 function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void }) {
   const { t, dir } = useTranslation();
+  const roleLabel = usePlatformRoleLabel();
+  const label = useLabel();
   // A member's preferred language is a panel language (shared/panelLanguages.ts).
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const { data: detail, isLoading, refetch } = useAdminUserDetail(userId);
   // The website is registered (server/services/ownerWebsite.ts): fixed for good.
   const websiteFixed = !!(detail as { website_fixed?: boolean } | undefined)?.website_fixed;
-  const { data: roles, refetch: refetchRoles } = useAdminUserRoles(userId);
+  const { data: roles } = useAdminUserRoles(userId);
   const assignRole = useAssignRole();
   const removeRole = useRemoveRole();
 
+  const [tab, setTab] = useState('overview');
   const [roleDialog, setRoleDialog] = useState(false);
   const [selectedRole, setSelectedRole] = useState('');
+  const [roleToRemove, setRoleToRemove] = useState<string | null>(null);
   const [passwordDialog, setPasswordDialog] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [resetLinkLoading, setResetLinkLoading] = useState(false);
   const [blockLoading, setBlockLoading] = useState(false);
-  const [loginLogsDialog, setLoginLogsDialog] = useState(false);
   const [impersonateLoading, setImpersonateLoading] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [blockConfirm, setBlockConfirm] = useState(false);
@@ -306,7 +477,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
     retry: false,
   });
 
-  const isBanned = authStatus?.banned_until && new Date(authStatus.banned_until) > new Date();
+  const isBanned = !!(authStatus?.banned_until && new Date(authStatus.banned_until) > new Date());
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -370,6 +541,20 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       toast.error(err.message || t('admin.users.avatarRemoveFailed'));
     } finally {
       setAvatarLoading(false);
+    }
+  };
+
+  const handleImpersonate = async () => {
+    try {
+      setImpersonateLoading(true);
+      const { url } = await adminImpersonateUser(userId);
+      // Same tab: the browser has one sign-in, which becomes the
+      // user's; the banner on top brings the admin back.
+      window.location.assign(url);
+    } catch (err) {
+      toast.error(err.message || t('admin.users.impersonateFailed'));
+    } finally {
+      setImpersonateLoading(false);
     }
   };
 
@@ -446,141 +631,406 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
     }
   };
 
+  const handleRemoveRole = async () => {
+    const role = roleToRemove;
+    setRoleToRemove(null);
+    if (!role) return;
+    try {
+      await removeRole.mutateAsync({ userId, role: role as AppRole });
+      toast.success(t('admin.users.roleRemoved'));
+    } catch (err) {
+      toast.error(err.message || t('admin.users.blockFailed'));
+    }
+  };
+
+  const backButton = (
+    <nav className="flex items-center gap-1.5 text-sm text-muted-foreground" aria-label={t('admin.users.title')}>
+      <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 -ms-1.5 hover:bg-muted hover:text-foreground">
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+        {t('admin.users.title')}
+      </button>
+      {detail?.profile && (
+        <>
+          <ChevronRight className="h-3.5 w-3.5 opacity-50 rtl:rotate-180" />
+          <span className="truncate text-foreground">{detail.profile.full_name || detail.profile.email}</span>
+        </>
+      )}
+    </nav>
+  );
+
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      <div className="space-y-6" dir={dir}>
+        {backButton}
+        <Card>
+          <CardContent className="flex items-center gap-4 p-6">
+            <Skeleton className="h-16 w-16 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-4 w-64" />
+            </div>
+          </CardContent>
+        </Card>
+        <Skeleton className="h-10 w-full max-w-xl" />
+        <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
   if (!detail) {
     return (
-      <div className="space-y-4" dir={dir}>
-        <Button variant="ghost" onClick={onBack} className="gap-2">
-          <ArrowLeft className="h-4 w-4" /> {t('admin.users.backToList')}
-        </Button>
-        <p className="text-center text-muted-foreground py-12">{t('admin.users.userNotFound')}</p>
+      <div className="space-y-6" dir={dir}>
+        {backButton}
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+              <UserX className="h-5 w-5 text-muted-foreground" />
+            </div>
+            <p className="text-sm font-medium">{t('admin.users.userNotFound')}</p>
+            <Button variant="outline" size="sm" onClick={onBack}>{t('admin.users.backToList')}</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
   const p = detail.profile;
-  const currentRoles = roles?.map(r => r.role) ?? detail.roles ?? [];
+  const currentRoles: string[] = roles?.map(r => r.role) ?? detail.roles ?? [];
+  const staffRoles = currentRoles.filter(r => r !== 'user');
+  const workspaces = detail.workspaces ?? [];
+  const emailVerified = !!authStatus?.email_confirmed_at;
+  const lastSignIn = authStatus?.last_sign_in_at ?? null;
 
   return (
     <div className="space-y-6" dir={dir}>
-      {/* Header */}
-      <Button variant="ghost" size="sm" onClick={onBack} className="gap-2 -ms-2">
-        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('admin.users.backToList')}
-      </Button>
+      {backButton}
 
-      <Card className="overflow-hidden border-primary/10">
-        <div className="bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-5">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="relative shrink-0">
-              <Avatar className="w-16 h-16 ring-2 ring-background shadow-sm">
-                {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} /> : null}
-                <OperatorAvatarFallback className="bg-primary/15 text-primary ring-0" />
-              </Avatar>
-              {p.avatar_url && (
-                <button
-                  type="button"
-                  title={t('admin.users.removeAvatar')}
-                  aria-label={t('admin.users.removeAvatar')}
-                  disabled={avatarLoading}
-                  onClick={() => setAvatarConfirm(true)}
-                  className="absolute -top-1 -end-1 h-6 w-6 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center shadow hover:opacity-90 disabled:opacity-50"
-                >
-                  {avatarLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-                </button>
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-bold truncate">{p.full_name || '—'}</h1>
-                {isBanned
-                  ? <Badge variant="destructive">{t('admin.users.blocked')}</Badge>
-                  : <Badge variant="secondary">{t('admin.users.active')}</Badge>}
-                {currentRoles.map((role: string) => (
-                  <Badge key={role} variant={role === 'admin' ? 'destructive' : 'outline'}>{role}</Badge>
+      {/* Header */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-4">
+            <Avatar className="h-16 w-16 shrink-0 ring-4 ring-primary/10">
+              {p.avatar_url ? <AvatarImage src={p.avatar_url} alt={p.full_name || p.email || ''} /> : null}
+              <OperatorAvatarFallback className="bg-primary/15 text-primary ring-0" iconClassName="h-8 w-8" />
+            </Avatar>
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-bold tracking-tight">{p.full_name || p.email || '—'}</h1>
+                {authStatus && (
+                  isBanned
+                    ? <StatusPill tone="danger" icon={Ban}>{t('admin.users.blocked')}</StatusPill>
+                    : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.active')}</StatusPill>
+                )}
+                {staffRoles.map(role => (
+                  <StatusPill key={role} tone={role === 'admin' ? 'danger' : 'info'} icon={Shield}>{roleLabel(role)}</StatusPill>
                 ))}
               </div>
-              <button
-                onClick={() => copyToClipboard(p.email)}
-                className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <Mail className="h-3.5 w-3.5" />
-                <span className="truncate">{p.email}</span>
-                <Copy className="h-3 w-3 shrink-0" />
-              </button>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(p.email)}
+                  className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"
+                  title={t('admin.users.copy')}
+                >
+                  <Mail className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate" dir="ltr">{p.email}</span>
+                  {authStatus && (
+                    emailVerified
+                      ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" aria-label={t('admin.users.emailVerifiedBadge')} />
+                      : <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-label={t('admin.users.emailUnverifiedBadge')} />
+                  )}
+                </button>
+                {p.created_at && (
+                  <span className="inline-flex items-center gap-1.5" title={format(new Date(p.created_at), 'yyyy-MM-dd HH:mm')}>
+                    <Calendar className="h-3.5 w-3.5" />
+                    {t('admin.users.joinedOn', { date: format(new Date(p.created_at), 'yyyy-MM-dd') })}
+                  </span>
+                )}
+                {authStatus && (
+                  <span className="inline-flex items-center gap-1.5" title={lastSignIn ? format(new Date(lastSignIn), 'yyyy-MM-dd HH:mm') : undefined}>
+                    <Clock className="h-3.5 w-3.5" />
+                    {lastSignIn
+                      ? t('admin.users.lastSeen', { date: formatRelative(lastSignIn) })
+                      : t('admin.users.neverSignedIn')}
+                  </span>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" className="gap-2" onClick={openEditDialog}>
+              <Pencil className="h-4 w-4" />
+              {t('admin.users.editUser')}
+            </Button>
+            <Button size="sm" className="gap-2" disabled={impersonateLoading || isBanned} onClick={handleImpersonate}>
+              {impersonateLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+              {t('admin.users.loginAsUser')}
+            </Button>
+            <DropdownMenu modal={false} dir={dir}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="h-9 w-9" aria-label={t('admin.users.moreActions')} title={t('admin.users.moreActions')}>
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem className="gap-2" disabled={resetLinkLoading} onSelect={() => setResetConfirm(true)}>
+                  <Send className="h-4 w-4" /> {t('admin.users.sendResetLink')}
+                </DropdownMenuItem>
+                <DropdownMenuItem className="gap-2" onSelect={() => setPasswordDialog(true)}>
+                  <KeyRound className="h-4 w-4" /> {t('admin.users.changePassword')}
+                </DropdownMenuItem>
+                <DropdownMenuItem className="gap-2" onSelect={() => setTab('security')}>
+                  <ScrollText className="h-4 w-4" /> {t('admin.users.loginLogs')}
+                </DropdownMenuItem>
+                <DropdownMenuItem className="gap-2" onSelect={() => copyToClipboard(p.id)}>
+                  <Fingerprint className="h-4 w-4" /> {t('admin.users.copyUserId')}
+                </DropdownMenuItem>
+                {p.avatar_url && (
+                  <DropdownMenuItem className="gap-2" disabled={avatarLoading} onSelect={() => setAvatarConfirm(true)}>
+                    <ImageOff className="h-4 w-4" /> {t('admin.users.removeAvatar')}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className={cn('gap-2', !isBanned && 'text-destructive focus:text-destructive')}
+                  disabled={blockLoading}
+                  onSelect={() => setBlockConfirm(true)}
+                >
+                  <Ban className="h-4 w-4" /> {isBanned ? t('admin.users.unblockUser') : t('admin.users.blockUser')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="gap-2 text-destructive focus:text-destructive"
+                  disabled={deleteLoading}
+                  onSelect={() => { setDeleteTyped(''); setDeleteDialog(true); }}
+                >
+                  <Trash2 className="h-4 w-4" /> {t('admin.users.deleteUser')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
-      {/* Action Buttons */}
-      <div className="flex flex-wrap gap-2 border-t bg-card/60 p-4">
-        <Button variant="default" size="sm" className="gap-2" onClick={openEditDialog}>
-          <Pencil className="h-4 w-4" />
-          {t('admin.users.editUser')}
-        </Button>
-        <Button variant="outline" size="sm" className="gap-2" onClick={() => setResetConfirm(true)} disabled={resetLinkLoading}>
-          {resetLinkLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          {t('admin.users.sendResetLink')}
-        </Button>
-        <Button variant="outline" size="sm" className="gap-2" onClick={() => setPasswordDialog(true)}>
-          <KeyRound className="h-4 w-4" />
-          {t('admin.users.changePassword')}
-        </Button>
-        <Button
-          variant={isBanned ? 'outline' : 'destructive'}
-          size="sm"
-          className="gap-2"
-          onClick={() => setBlockConfirm(true)}
-          disabled={blockLoading}
-        >
-          {blockLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
-          {isBanned ? t('admin.users.unblockUser') : t('admin.users.blockUser')}
-        </Button>
-        <Button variant="outline" size="sm" className="gap-2" onClick={() => setLoginLogsDialog(true)}>
-          <ScrollText className="h-4 w-4" />
-          {t('admin.users.loginLogs')}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-2"
-          disabled={impersonateLoading}
-          onClick={async () => {
-            try {
-              setImpersonateLoading(true);
-              const { url } = await adminImpersonateUser(userId);
-              // Same tab: the browser has one sign-in, which becomes the
-              // user's; the banner on top brings the admin back.
-              window.location.assign(url);
-            } catch (err) {
-              toast.error(err.message || t('admin.users.impersonateFailed'));
-            } finally {
-              setImpersonateLoading(false);
-            }
-          }}
-        >
-          {impersonateLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-          {t('admin.users.loginAsUser')}
-        </Button>
-        <Button
-          variant="destructive"
-          size="sm"
-          className="gap-2 ms-auto"
-          onClick={() => { setDeleteTyped(''); setDeleteDialog(true); }}
-          disabled={deleteLoading}
-        >
-          {deleteLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-          {t('admin.users.deleteUser')}
-        </Button>
-      </div>
+        {/* Key figures */}
+        <div className="grid grid-cols-2 divide-x divide-y border-t bg-muted/20 rtl:divide-x-reverse sm:grid-cols-4 sm:divide-y-0">
+          <HeaderFigure label={t('admin.users.statWorkspaces')} value={String(workspaces.length)} />
+          <HeaderFigure label={t('admin.users.colPhone')} value={<PhoneStatusCell masked={phoneState?.phoneMasked ?? null} verified={phoneState?.verified ?? null} />} />
+          <HeaderFigure label={t('admin.users.preferredLocale')} value={localeName(p.preferred_locale) || '—'} />
+          <HeaderFigure label={t('admin.users.company')} value={p.company_name || '—'} />
+        </div>
       </Card>
 
+      {isBanned && (
+        <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
+          <Ban className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <div className="flex-1">
+            <p className="font-medium text-destructive">{t('admin.users.blockedBannerTitle')}</p>
+            <p className="text-muted-foreground">{t('admin.users.blockedBannerDesc')}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => setBlockConfirm(true)} disabled={blockLoading}>
+            {t('admin.users.unblockUser')}
+          </Button>
+        </div>
+      )}
+
+      <Tabs value={tab} onValueChange={setTab} dir={dir} className="space-y-4">
+        <TabsList className="h-auto w-full flex-wrap justify-start">
+          <TabsTrigger value="overview">{t('admin.users.tabOverview')}</TabsTrigger>
+          <TabsTrigger value="workspaces" className="gap-1.5">
+            {t('admin.users.tabWorkspaces')}
+            <span className="rounded-full bg-muted px-1.5 text-[10px] tabular-nums text-muted-foreground">{workspaces.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="security">{t('admin.users.tabSecurity')}</TabsTrigger>
+          <TabsTrigger value="messages">{t('admin.users.tabMessages')}</TabsTrigger>
+          <TabsTrigger value="finance">{t('admin.users.tabFinance')}</TabsTrigger>
+        </TabsList>
+
+        {/* Overview */}
+        <TabsContent value="overview" className="mt-0">
+          <div className="grid items-start gap-4 lg:grid-cols-3">
+            <Section
+              className="lg:col-span-2"
+              icon={Users}
+              title={t('admin.users.profileInfo')}
+              action={(
+                <Button size="sm" variant="ghost" className="h-8 gap-1.5" onClick={openEditDialog}>
+                  <Pencil className="h-3.5 w-3.5" /> {t('admin.users.edit')}
+                </Button>
+              )}
+            >
+              <dl className="grid gap-x-6 sm:grid-cols-2">
+                <Field icon={Users} label={t('admin.users.fullNameLabel')} value={p.full_name} />
+                <Field icon={Mail} label={t('admin.users.email')} value={p.email} ltr onCopy={() => copyToClipboard(p.email)} />
+                <Field icon={Building2} label={t('admin.users.company')} value={p.company_name} />
+                <Field icon={Link2} label={t('admin.users.website')} value={p.website_domain} ltr />
+                <Field icon={Globe} label={t('admin.users.preferredLocale')} value={localeName(p.preferred_locale)} />
+                <Field icon={Globe} label={t('admin.users.signupLocale')} value={localeName(p.signup_locale)} />
+                <Field icon={Bot} label={t('admin.users.aiMode')} value={p.ai_mode} />
+                <Field icon={Calendar} label={t('admin.users.joined')} value={p.created_at ? format(new Date(p.created_at), 'yyyy-MM-dd HH:mm') : null} ltr />
+              </dl>
+            </Section>
+
+            <div className="space-y-4">
+              {detail.account && (
+                <Section icon={Building2} title={t('admin.users.account')}>
+                  <dl>
+                    <Field label={t('admin.users.accountName')} value={detail.account.name} />
+                    <Field label={t('admin.users.accountSlug')} value={detail.account.slug} ltr mono />
+                    <Field label={t('admin.users.accountRole')} value={label(`invitations.roles.${detail.account.role}`, detail.account.role)} />
+                  </dl>
+                </Section>
+              )}
+              <Section icon={Fingerprint} title={t('admin.users.technicalDetails')}>
+                <dl>
+                  <Field label={t('admin.users.userId')} value={p.id} ltr mono onCopy={() => copyToClipboard(p.id)} />
+                  {detail.account && (
+                    <Field label={t('admin.users.accountId')} value={detail.account.id} ltr mono onCopy={() => copyToClipboard(detail.account!.id)} />
+                  )}
+                  <Field icon={MapPin} label={t('admin.users.signupIp')} value={p.signup_ip} ltr mono />
+                  {authStatus?.created_at && (
+                    <Field icon={Calendar} label={t('admin.users.authCreated')} value={format(new Date(authStatus.created_at), 'yyyy-MM-dd HH:mm')} ltr />
+                  )}
+                </dl>
+              </Section>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* Workspaces & plans */}
+        <TabsContent value="workspaces" className="mt-0 space-y-3">
+          {workspaces.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                  <WorkspaceMark className="h-5 w-5 text-muted-foreground" />
+                </div>
+                <p className="text-sm text-muted-foreground">{t('admin.users.noWorkspaces')}</p>
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">{t('admin.users.plansHint')}</p>
+              {workspaces.map(ws => <WorkspacePlanCard key={ws.id} workspace={ws} />)}
+            </>
+          )}
+        </TabsContent>
+
+        {/* Sign-in & security */}
+        <TabsContent value="security" className="mt-0">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Section icon={ShieldCheck} title={t('admin.users.authStatus')}>
+              <div className="divide-y">
+                <SettingRow
+                  label={t('admin.users.status')}
+                  hint={isBanned ? t('admin.users.blockConfirmDesc') : t('admin.users.activeHint')}
+                  value={isBanned
+                    ? <StatusPill tone="danger" icon={Ban}>{t('admin.users.blocked')}</StatusPill>
+                    : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.active')}</StatusPill>}
+                  action={(
+                    <Button
+                      size="sm"
+                      variant={isBanned ? 'outline' : 'ghost'}
+                      className={cn('h-8', !isBanned && 'text-destructive hover:bg-destructive/10 hover:text-destructive')}
+                      disabled={blockLoading || !authStatus}
+                      onClick={() => setBlockConfirm(true)}
+                    >
+                      {blockLoading && <Loader2 className="me-1 h-3 w-3 animate-spin" />}
+                      {isBanned ? t('admin.users.unblockUser') : t('admin.users.blockUser')}
+                    </Button>
+                  )}
+                />
+                <SettingRow
+                  label={t('admin.users.emailVerified')}
+                  value={emailVerified
+                    ? <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.yes')}</StatusPill>
+                    : <StatusPill tone="warning" icon={XCircle}>{t('admin.users.no')}</StatusPill>}
+                  action={(
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8"
+                      disabled={emailVerifyLoading || !authStatus}
+                      onClick={() => handleToggleEmailVerified(!emailVerified)}
+                    >
+                      {emailVerifyLoading && <Loader2 className="me-1 h-3 w-3 animate-spin" />}
+                      {emailVerified ? t('admin.users.markEmailUnverified') : t('admin.users.markEmailVerified')}
+                    </Button>
+                  )}
+                />
+                <SettingRow
+                  label={t('admin.users.lastSignIn')}
+                  value={<span className="text-sm tabular-nums">{lastSignIn ? format(new Date(lastSignIn), 'yyyy-MM-dd HH:mm') : '—'}</span>}
+                />
+              </div>
+            </Section>
+
+            <Section icon={KeyRound} title={t('admin.users.passwordSection')} description={t('admin.users.passwordSectionHint')}>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" className="gap-2" onClick={() => setResetConfirm(true)} disabled={resetLinkLoading}>
+                  {resetLinkLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  {t('admin.users.sendResetLink')}
+                </Button>
+                <Button variant="outline" size="sm" className="gap-2" onClick={() => setPasswordDialog(true)}>
+                  <KeyRound className="h-4 w-4" />
+                  {t('admin.users.changePassword')}
+                </Button>
+              </div>
+            </Section>
+
+            <Section
+              icon={Shield}
+              title={t('admin.users.platformRoles')}
+              description={t('admin.users.platformRolesHint')}
+              action={(
+                <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={() => { setSelectedRole(''); setRoleDialog(true); }}>
+                  <Plus className="h-3.5 w-3.5" /> {t('admin.users.assignRole')}
+                </Button>
+              )}
+            >
+              {currentRoles.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('admin.users.noPlatformRoles')}</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {currentRoles.map(role => (
+                    <span
+                      key={role}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border py-1 pe-1 ps-3 text-xs font-medium',
+                        role === 'admin' ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-border bg-muted/50',
+                      )}
+                    >
+                      {roleLabel(role)}
+                      <button
+                        type="button"
+                        onClick={() => setRoleToRemove(role)}
+                        aria-label={t('admin.users.removeRole')}
+                        title={t('admin.users.removeRole')}
+                        className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-background/80"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </Section>
+
+            <AdminPhoneVerificationCard userId={userId} />
+
+            <LoginHistoryCard email={p.email} className="lg:col-span-2" />
+          </div>
+        </TabsContent>
+
+        <TabsContent value="messages" className="mt-0">
+          <UserMessagesCard userId={userId} />
+        </TabsContent>
+
+        <TabsContent value="finance" className="mt-0">
+          <UserBillingAccountsCard userId={userId} />
+        </TabsContent>
+      </Tabs>
+
+      {/* ── Dialogs ── */}
       <AlertDialog open={deleteDialog} onOpenChange={(v) => { setDeleteDialog(v); if (!v) setDeleteTyped(''); }}>
         <AlertDialogContent dir={dir} className={dir === 'rtl' ? 'text-right' : undefined}>
           <AlertDialogHeader>
@@ -616,297 +1066,66 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={resetConfirm} onOpenChange={setResetConfirm}>
-        <AlertDialogContent dir={dir} className={dir === 'rtl' ? 'text-right' : undefined}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('admin.users.resetLinkConfirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('admin.users.resetLinkConfirmDesc').replace('{email}', p.email || '')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
-            <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleSendResetLink}>{t('admin.users.confirmAction')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={resetConfirm}
+        onOpenChange={setResetConfirm}
+        title={t('admin.users.resetLinkConfirmTitle')}
+        description={t('admin.users.resetLinkConfirmDesc').replace('{email}', p.email || '')}
+        onConfirm={handleSendResetLink}
+      />
 
-      <AlertDialog open={blockConfirm} onOpenChange={setBlockConfirm}>
-        <AlertDialogContent dir={dir} className={dir === 'rtl' ? 'text-right' : undefined}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {isBanned ? t('admin.users.unblockConfirmTitle') : t('admin.users.blockConfirmTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {isBanned ? t('admin.users.unblockConfirmDesc') : t('admin.users.blockConfirmDesc')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
-            <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleToggleBlock}>{t('admin.users.confirmAction')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={blockConfirm}
+        onOpenChange={setBlockConfirm}
+        title={isBanned ? t('admin.users.unblockConfirmTitle') : t('admin.users.blockConfirmTitle')}
+        description={isBanned ? t('admin.users.unblockConfirmDesc') : t('admin.users.blockConfirmDesc')}
+        destructive={!isBanned}
+        onConfirm={handleToggleBlock}
+      />
 
-      <AlertDialog open={avatarConfirm} onOpenChange={setAvatarConfirm}>
-        <AlertDialogContent dir={dir} className={dir === 'rtl' ? 'text-right' : undefined}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('admin.users.removeAvatarConfirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('admin.users.removeAvatarConfirmDesc')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
-            <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleRemoveAvatar}>{t('admin.users.confirmAction')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={avatarConfirm}
+        onOpenChange={setAvatarConfirm}
+        title={t('admin.users.removeAvatarConfirmTitle')}
+        description={t('admin.users.removeAvatarConfirmDesc')}
+        destructive
+        onConfirm={handleRemoveAvatar}
+      />
 
-      <Tabs defaultValue="overview" dir={dir} className="space-y-4">
-        <TabsList className="w-full flex-wrap justify-start h-auto">
-          <TabsTrigger value="overview">{t('admin.users.tabOverview')}</TabsTrigger>
-          <TabsTrigger value="access">{t('admin.users.tabAccess')}</TabsTrigger>
-          <TabsTrigger value="workspaces">{t('admin.users.tabWorkspaces')}</TabsTrigger>
-          <TabsTrigger value="messages">{t('admin.users.tabMessages')}</TabsTrigger>
-          <TabsTrigger value="finance">{t('admin.users.tabFinance')}</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="overview" className="space-y-4 mt-0">
-      {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard icon={Briefcase} label={t('admin.users.statWorkspaces')} value={detail.workspaces?.length ?? 0} />
-        <StatCard icon={Shield} label={t('admin.users.statRoles')} value={currentRoles.length} />
-        <StatCard icon={Globe} label={t('admin.users.statLocale')} value={p.preferred_locale || 'en'} />
-        <StatCard icon={Bot} label={t('admin.users.statAiMode')} value={p.ai_mode || '—'} />
-      </div>
-
-      {/* Auth Status */}
-      {authStatus && (
-        <Card>
-          <CardContent className="p-4 space-y-3">
-            <h3 className="text-sm font-semibold flex items-center gap-2">
-              <Shield className="h-4 w-4 text-muted-foreground" />
-              {t('admin.users.authStatus')}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-              <div className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2">
-                <span className="text-muted-foreground">{t('admin.users.emailVerified')}</span>
-                <span className="flex items-center gap-2">
-                  <span className="flex items-center gap-1.5">
-                    {authStatus.email_confirmed_at
-                      ? <><CheckCircle2 className="h-3.5 w-3.5 text-green-500" /> {t('admin.users.yes')}</>
-                      : <><XCircle className="h-3.5 w-3.5 text-destructive" /> {t('admin.users.no')}</>}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={emailVerifyLoading}
-                    onClick={() => handleToggleEmailVerified(!authStatus.email_confirmed_at)}
-                  >
-                    {emailVerifyLoading && <Loader2 className="h-3 w-3 animate-spin me-1" />}
-                    {authStatus.email_confirmed_at
-                      ? t('admin.users.markEmailUnverified')
-                      : t('admin.users.markEmailVerified')}
-                  </Button>
-                </span>
-              </div>
-              <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-                <span className="text-muted-foreground">{t('admin.users.status')}</span>
-                <Badge variant={isBanned ? 'destructive' : 'secondary'}>
-                  {isBanned ? t('admin.users.blocked') : t('admin.users.active')}
-                </Badge>
-              </div>
-              <DetailRow
-                icon={Clock}
-                label={t('admin.users.lastSignIn')}
-                value={authStatus.last_sign_in_at ? format(new Date(authStatus.last_sign_in_at), 'yyyy-MM-dd HH:mm') : null}
-              />
-              <DetailRow
-                icon={Calendar}
-                label={t('admin.users.authCreated')}
-                value={authStatus.created_at ? format(new Date(authStatus.created_at), 'yyyy-MM-dd HH:mm') : null}
-              />
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardContent className="p-4 space-y-3">
-          <h3 className="text-sm font-semibold flex items-center gap-2">
-            <Users className="h-4 w-4 text-muted-foreground" />
-            {t('admin.users.profileInfo')}
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-            <DetailRow icon={Mail} label={t('admin.users.email')} value={p.email} onCopy={() => copyToClipboard(p.email)} />
-            <DetailRow icon={Building2} label={t('admin.users.company')} value={p.company_name} />
-            <DetailRow icon={Link2} label={t('admin.users.website')} value={p.website_domain} />
-            <DetailRow icon={Globe} label={t('admin.users.preferredLocale')} value={p.preferred_locale} />
-            <DetailRow icon={Globe} label={t('admin.users.signupLocale')} value={p.signup_locale} />
-            <DetailRow icon={Bot} label={t('admin.users.aiMode')} value={p.ai_mode} />
-            <DetailRow icon={MapPin} label={t('admin.users.signupIp')} value={p.signup_ip} />
-            <DetailRow icon={Calendar} label={t('admin.users.joined')} value={p.created_at ? format(new Date(p.created_at), 'yyyy-MM-dd HH:mm') : null} />
-          </div>
-        </CardContent>
-      </Card>
-
-      {detail.account && (
-        <Card>
-          <CardContent className="p-4 space-y-3">
-            <h3 className="text-sm font-semibold flex items-center gap-2">
-              <Briefcase className="h-4 w-4 text-muted-foreground" />
-              {t('admin.users.account')}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-              <InfoRow label={t('admin.users.accountName')} value={detail.account.name} />
-              <InfoRow label={t('admin.users.accountSlug')} value={detail.account.slug} />
-              <InfoRow label={t('admin.users.accountRole')} value={detail.account.role} />
-              <InfoRow label={t('admin.users.accountId')} value={detail.account.id} />
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardContent className="p-4 space-y-3">
-          <h3 className="text-sm font-semibold flex items-center gap-2">
-            <Shield className="h-4 w-4 text-muted-foreground" />
-            {t('admin.users.technicalDetails')}
-          </h3>
-          <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-            <span className="text-xs text-muted-foreground">{t('admin.users.userId')}</span>
-            <button
-              onClick={() => copyToClipboard(p.id)}
-              className="flex items-center gap-1.5 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <span className="truncate max-w-[250px]">{p.id}</span>
-              <Copy className="h-3 w-3 shrink-0" />
-            </button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <AdminPhoneVerificationCard userId={userId} />
-
-        </TabsContent>
-
-        <TabsContent value="access" className="space-y-4 mt-0">
-      <Card>
-        <CardContent className="p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Shield className="h-4 w-4 text-muted-foreground" />
-                {t('admin.users.platformRoles')}
-              </h3>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {t('admin.users.platformRolesHint')}
-              </p>
-            </div>
-            <Button size="sm" variant="outline" onClick={() => setRoleDialog(true)}>{t('admin.users.assignRole')}</Button>
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            {currentRoles.length === 0 && <span className="text-sm text-muted-foreground">{t('admin.users.noPlatformRoles')}</span>}
-            {currentRoles.map((role: string) => (
-              <Badge
-                key={role}
-                variant={role === 'admin' ? 'destructive' : 'secondary'}
-                className="cursor-pointer gap-1"
-                onClick={() => removeRole.mutate({ userId, role: role as AppRole })}
-              >
-                {role} ×
-              </Badge>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-        </TabsContent>
-
-        <TabsContent value="workspaces" className="space-y-4 mt-0">
-      {detail.workspaces && detail.workspaces.length > 0 && (
-        <Card>
-          <CardContent className="p-4 space-y-3">
-            <div>
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-muted-foreground" />
-                {t('admin.users.plansHeader')}
-              </h3>
-              <p className="text-xs text-muted-foreground mt-0.5">{t('admin.users.plansHint')}</p>
-            </div>
-            <div className="space-y-2">
-              {detail.workspaces.map((ws) => (
-                <WorkspacePlanCard key={ws.id} workspace={ws} />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardContent className="p-4 space-y-3">
-          <h3 className="text-sm font-semibold flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-muted-foreground" />
-            {t('admin.users.workspaces')} ({detail.workspaces?.length ?? 0})
-          </h3>
-          <div className="space-y-2">
-            {(!detail.workspaces || detail.workspaces.length === 0) && (
-              <p className="text-sm text-muted-foreground">{t('admin.users.noWorkspaces')}</p>
-            )}
-            {detail.workspaces?.map((ws) => (
-              <div key={ws.id} className="flex items-center justify-between rounded-lg border px-3 py-2">
-                <div className="flex items-center gap-3">
-                  <WorkspaceMark className="h-8 w-8 rounded-lg bg-primary/10 text-primary" />
-                  <div>
-                    <p className="text-sm font-medium">{ws.name}</p>
-                    <code className="text-xs text-muted-foreground bg-muted px-1 py-0.5 rounded">{ws.slug}</code>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant={ws.role === 'owner' ? 'default' : 'secondary'}>{ws.role}</Badge>
-                  <span className="text-[10px] text-muted-foreground">{t('admin.users.workspaceRole')}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-        </TabsContent>
-
-        <TabsContent value="messages" className="mt-0">
-          <UserMessagesCard userId={userId} />
-        </TabsContent>
-
-        <TabsContent value="finance" className="mt-0">
-          <UserBillingAccountsCard userId={userId} />
-        </TabsContent>
-      </Tabs>
+      <ConfirmDialog
+        open={!!roleToRemove}
+        onOpenChange={o => { if (!o) setRoleToRemove(null); }}
+        title={t('admin.users.removeRoleConfirmTitle', { role: roleToRemove ? roleLabel(roleToRemove) : '' })}
+        description={t('admin.users.removeRoleConfirmDesc')}
+        destructive
+        onConfirm={handleRemoveRole}
+      />
 
       {/* Edit User Dialog */}
       <Dialog open={editDialog} onOpenChange={setEditDialog}>
-        <DialogContent className="sm:max-w-md" dir={dir}>
-          <DialogHeader>
+        <DialogContent className="sm:max-w-lg" dir={dir}>
+          <DialogHeader className={dir === 'rtl' ? 'text-right sm:text-right' : undefined}>
             <DialogTitle className="flex items-center gap-2">
               <Pencil className="h-5 w-5" />
               {t('admin.users.editUser')}
             </DialogTitle>
             <DialogDescription>{t('admin.users.editUserDesc')}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">{t('admin.users.fullNameLabel')}</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.fullNameLabel')}</label>
               <Input value={editForm.full_name} onChange={e => setEditForm(f => ({ ...f, full_name: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">{t('admin.users.email')}</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.email')}</label>
               <Input dir="ltr" value={editForm.email} onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">{t('admin.users.company')}</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.company')}</label>
               <Input value={editForm.company_name} onChange={e => setEditForm(f => ({ ...f, company_name: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">{t('admin.users.website')}</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.website')}</label>
               {/* Fixed once registered (owner, 2026-10-28); the server refuses a change too. */}
               <Input
                 dir="ltr"
@@ -914,9 +1133,10 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 disabled={websiteFixed}
                 onChange={e => setEditForm(f => ({ ...f, website_domain: e.target.value }))}
               />
+              {websiteFixed && <p className="text-[11px] text-muted-foreground">{t('admin.users.websiteFixedHint')}</p>}
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">{t('admin.users.phoneNumber')}</label>
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.phoneNumber')}</label>
               <div className="flex gap-2">
                 <Select value={editForm.phone_country} onValueChange={v => setEditForm(f => ({ ...f, phone_country: v }))}>
                   <SelectTrigger className="w-[170px]"><SelectValue /></SelectTrigger>
@@ -937,22 +1157,20 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
               <p className="text-[11px] text-muted-foreground">{t('admin.users.phoneEditHint')}</p>
             </div>
             {canSwitchLanguage && (
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">{t('admin.users.preferredLocale')}</label>
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.preferredLocale')}</label>
               <Select value={editForm.preferred_locale || allowedLocales[0] || 'en'} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {allowedLocales.map((loc) => (
-                    <SelectItem key={loc} value={loc}>
-                      {loc === 'fa' ? 'فارسی' : loc === 'tr' ? 'Türkçe' : 'English'}
-                    </SelectItem>
+                    <SelectItem key={loc} value={loc}>{localeName(loc)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             )}
           </div>
-          <DialogFooter>
+          <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setEditDialog(false)}>{t('admin.users.cancel')}</Button>
             <Button onClick={handleSaveProfile} disabled={editLoading}>
               {editLoading && <Loader2 className="h-4 w-4 animate-spin me-2" />}
@@ -963,25 +1181,28 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       </Dialog>
 
       {/* Change Password Dialog */}
-      <Dialog open={passwordDialog} onOpenChange={setPasswordDialog}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
+      <Dialog open={passwordDialog} onOpenChange={o => { setPasswordDialog(o); if (!o) setNewPassword(''); }}>
+        <DialogContent className="sm:max-w-sm" dir={dir}>
+          <DialogHeader className={dir === 'rtl' ? 'text-right sm:text-right' : undefined}>
             <DialogTitle className="flex items-center gap-2">
               <KeyRound className="h-5 w-5" />
               {t('admin.users.changePassword')}
             </DialogTitle>
             <DialogDescription>
-              {t('admin.users.changePasswordFor')} <strong>{p.email}</strong>
+              {t('admin.users.changePasswordFor')} <strong dir="ltr">{p.email}</strong>
             </DialogDescription>
           </DialogHeader>
           <Input
             type="password"
+            dir="ltr"
             placeholder={t('admin.users.newPasswordPlaceholder')}
             value={newPassword}
             onChange={e => setNewPassword(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && newPassword.length >= 8) handleChangePassword(); }}
             autoFocus
+            autoComplete="new-password"
           />
-          <DialogFooter>
+          <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => { setPasswordDialog(false); setNewPassword(''); }}>{t('admin.users.cancel')}</Button>
             <Button onClick={handleChangePassword} disabled={passwordLoading || newPassword.length < 8}>
               {passwordLoading && <Loader2 className="h-4 w-4 animate-spin me-2" />}
@@ -993,69 +1214,72 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
 
       {/* Assign Platform Role Dialog */}
       <Dialog open={roleDialog} onOpenChange={setRoleDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-md" dir={dir}>
+          <DialogHeader className={dir === 'rtl' ? 'text-right sm:text-right' : undefined}>
             <DialogTitle>{t('admin.users.assignPlatformRole')}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="space-y-2" role="radiogroup">
             {[
               { value: 'admin', label: t('admin.users.roleAdminLabel'), desc: t('admin.users.roleAdminDesc') },
               { value: 'moderator', label: t('admin.users.roleModeratorLabel'), desc: t('admin.users.roleModeratorDesc') },
               { value: 'user', label: t('admin.users.roleUserLabel'), desc: t('admin.users.roleUserDesc') },
             ].map(r => {
               const alreadyAssigned = currentRoles.includes(r.value);
+              const on = selectedRole === r.value;
               return (
                 <button
                   key={r.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
                   disabled={alreadyAssigned}
                   onClick={() => setSelectedRole(r.value)}
-                  className={`w-full text-left rounded-lg border p-3 transition-colors ${
-                    selectedRole === r.value
-                      ? 'border-primary bg-primary/5'
+                  className={cn(
+                    'w-full rounded-lg border p-3 text-start transition-colors',
+                    on
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
                       : alreadyAssigned
-                        ? 'opacity-50 cursor-not-allowed border-border bg-muted/30'
-                        : 'border-border hover:border-primary/40 hover:bg-muted/50'
-                  }`}
+                        ? 'cursor-not-allowed border-border bg-muted/30 opacity-50'
+                        : 'border-border hover:border-primary/40 hover:bg-muted/50',
+                  )}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-medium">{r.label}</span>
                     {alreadyAssigned && <Badge variant="outline" className="text-[10px]">{t('admin.users.assigned')}</Badge>}
                   </div>
-                  <p className="text-xs text-muted-foreground mt-0.5">{r.desc}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{r.desc}</p>
                 </button>
               );
             })}
           </div>
-          <DialogFooter>
+          <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setRoleDialog(false)}>{t('admin.users.cancel')}</Button>
             <Button
-              disabled={!selectedRole || currentRoles.includes(selectedRole)}
-              onClick={() => {
-                if (selectedRole) {
-                  assignRole.mutate({ userId, role: selectedRole as AppRole });
+              disabled={!selectedRole || currentRoles.includes(selectedRole) || assignRole.isPending}
+              onClick={async () => {
+                if (!selectedRole) return;
+                try {
+                  await assignRole.mutateAsync({ userId, role: selectedRole as AppRole });
+                  toast.success(t('admin.users.roleAssigned'));
                   setSelectedRole('');
                   setRoleDialog(false);
+                } catch (err) {
+                  toast.error(err.message || t('admin.users.blockFailed'));
                 }
               }}
             >
+              {assignRole.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
               {t('admin.users.assign')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Login Logs Dialog */}
-      <LoginLogsDialog
-        open={loginLogsDialog}
-        onClose={() => setLoginLogsDialog(false)}
-        email={p.email}
-      />
     </div>
   );
 }
 
-/* ─── Login Logs Dialog ─── */
-function LoginLogsDialog({ open, onClose, email }: { open: boolean; onClose: () => void; email: string }) {
+/* ─── Recent sign-ins ─── */
+function LoginHistoryCard({ email, className }: { email: string; className?: string }) {
   const { t } = useTranslation();
   const { data: logs, isLoading } = useQuery({
     queryKey: ['admin-login-logs', email],
@@ -1065,65 +1289,71 @@ function LoginLogsDialog({ open, onClose, email }: { open: boolean; onClose: () 
       );
       return body.attempts;
     },
-    enabled: open && !!email,
+    enabled: !!email,
   });
+  const failed = logs?.filter(l => !l.success).length ?? 0;
 
   return (
-    <Dialog open={open} onOpenChange={o => { if (!o) onClose(); }}>
-      <DialogContent className="sm:max-w-lg max-h-[80vh]">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ScrollText className="h-5 w-5" />
-            {t('admin.users.loginLogs')}
-          </DialogTitle>
-          <DialogDescription>
-            {t('admin.users.loginLogsFor')} <strong>{email}</strong>
-          </DialogDescription>
-        </DialogHeader>
-
-        {isLoading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-5 w-5 animate-spin text-primary" />
-          </div>
-        ) : !logs || logs.length === 0 ? (
-          <p className="text-center text-muted-foreground py-8">{t('admin.users.noLoginAttempts')}</p>
-        ) : (
-          <div className="max-h-[50vh] overflow-y-auto space-y-2">
-            {logs.map((log) => (
-              <div
-                key={log.id}
-                className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
-              >
-                <div className="flex items-center gap-3">
-                  {log.success
-                    ? <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-                    : <XCircle className="h-4 w-4 text-destructive shrink-0" />}
-                  <div>
-                    <p className="font-medium">{log.success ? t('admin.users.successful') : t('admin.users.failedAttempt')}</p>
-                    <p className="text-xs text-muted-foreground">{t('admin.users.ip')}: {log.ip_address}</p>
-                  </div>
-                </div>
-                <span className="text-xs text-muted-foreground whitespace-nowrap">
-                  {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm:ss')}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+    <Section
+      className={className}
+      icon={ScrollText}
+      title={t('admin.users.loginLogs')}
+      description={t('admin.users.loginLogsHint')}
+      action={logs && logs.length > 0 ? (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {t('admin.users.loginSummary', { total: String(logs.length), failed: String(failed) })}
+        </span>
+      ) : undefined}
+    >
+      {isLoading ? (
+        <div className="space-y-2">
+          {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+        </div>
+      ) : !logs || logs.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.noLoginAttempts')}</p>
+      ) : (
+        <div className="max-h-[360px] overflow-y-auto rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/30 hover:bg-muted/30">
+                <TableHead>{t('admin.users.colStatus')}</TableHead>
+                <TableHead>{t('admin.users.ip')}</TableHead>
+                <TableHead>{t('admin.users.colTime')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {logs.map((log) => (
+                <TableRow key={log.id}>
+                  <TableCell>
+                    {log.success
+                      ? <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.successful')}</StatusPill>
+                      : <StatusPill tone="danger" icon={XCircle}>{t('admin.users.failedAttempt')}</StatusPill>}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground" dir="ltr">{log.ip_address || '—'}</TableCell>
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                    {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm:ss')}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </Section>
   );
 }
 
-/* ─── Workspace Plan Card ─── */
+/* ─── One workspace with its plan ─── */
 function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: string; slug: string; role: string } }) {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
+  const label = useLabel();
   const { data: planData, isLoading } = useWorkspacePlan(workspace.id);
   const { data: allPlans } = useAdminPlans();
   const assignPlan = useAssignPlan();
   const revokePlan = useRevokePlan();
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [revokeOpen, setRevokeOpen] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [expiryPrefill, setExpiryPrefill] = useState<ExpiryPrefill | null>(null);
@@ -1159,7 +1389,7 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
   };
 
   const handleRevoke = async () => {
-    if (!confirm(t('admin.users.revokeConfirm'))) return;
+    setRevokeOpen(false);
     try {
       await revokePlan.mutateAsync(workspace.id);
       toast.success(t('admin.users.planRevoked'));
@@ -1168,83 +1398,102 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
     }
   };
 
-  const fmt = (s: string | null | undefined) => s ? format(new Date(s), 'yyyy-MM-dd HH:mm') : '—';
+  const fmt = (s: string | null | undefined) => s ? format(new Date(s), 'yyyy-MM-dd') : '—';
+  const statusText = sub?.status ? label(`admin.plans.statuses.${sub.status}`, sub.status) : '—';
 
   return (
-    <div className="rounded-lg border p-3 space-y-2">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <WorkspaceGlyph className="h-4 w-4 text-primary" />
-          <span className="text-sm font-medium truncate">{workspace.name}</span>
-          <code className="text-[10px] text-muted-foreground bg-muted px-1 py-0.5 rounded">{workspace.slug}</code>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={openDialog} disabled={isLoading}>
-            {t('admin.users.changePlan')}
-          </Button>
-          {hasActiveSub && (
-            <Button size="sm" variant="ghost" onClick={handleRevoke} disabled={revokePlan.isPending}>
-              {t('admin.users.revokePlan')}
+    <Card>
+      <CardContent className="p-0">
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <WorkspaceMark className="h-10 w-10 shrink-0 rounded-lg bg-primary/10 text-primary" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="truncate text-sm font-semibold">{workspace.name}</p>
+                <Badge variant={workspace.role === 'owner' ? 'default' : 'secondary'} className="h-5 px-1.5 text-[10px]">
+                  {label(`invitations.roles.${workspace.role}`, workspace.role)}
+                </Badge>
+              </div>
+              <code className="text-xs text-muted-foreground" dir="ltr">{workspace.slug}</code>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {hasActiveSub && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setRevokeOpen(true)}
+                disabled={revokePlan.isPending}
+              >
+                {t('admin.users.revokePlan')}
+              </Button>
+            )}
+            <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={openDialog} disabled={isLoading}>
+              <CreditCard className="h-3.5 w-3.5" />
+              {t('admin.users.changePlan')}
             </Button>
-          )}
+          </div>
         </div>
-      </div>
 
-      {isLoading ? (
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-          <div className="flex items-center justify-between rounded bg-muted/40 px-2 py-1.5">
-            <span className="text-muted-foreground">{t('admin.users.currentPlan')}</span>
-            <Badge variant={hasActiveSub ? 'default' : 'secondary'}>
-              {plan?.name || t('admin.users.noActiveSub')}
-            </Badge>
-          </div>
-          <div className="flex items-center justify-between rounded bg-muted/40 px-2 py-1.5">
-            <span className="text-muted-foreground">{t('admin.users.planStatus')}</span>
-            <span className="font-medium">{sub?.status || '—'}</span>
-          </div>
-          {sub && (
+        <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
+          {isLoading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="bg-card p-3"><Skeleton className="h-8 w-full" /></div>
+            ))
+          ) : (
             <>
-              <div className="flex items-center justify-between rounded bg-muted/40 px-2 py-1.5">
-                <span className="text-muted-foreground">{t('admin.users.provider')}</span>
-                <span className="font-medium">{sub.provider_name || '—'}</span>
-              </div>
-              <div className="flex items-center justify-between rounded bg-muted/40 px-2 py-1.5">
-                <span className="text-muted-foreground">{t('admin.users.periodStart')}</span>
-                <span className="font-medium">{fmt(sub.current_period_start)}</span>
-              </div>
-              <div className="flex items-center justify-between rounded bg-muted/40 px-2 py-1.5">
-                <span className="text-muted-foreground">{t('admin.users.periodEnd')}</span>
-                <span className="font-medium">{fmt(sub.current_period_end)}</span>
-              </div>
-              {sub.trial_end && (
-                <div className="flex items-center justify-between rounded bg-muted/40 px-2 py-1.5">
-                  <span className="text-muted-foreground">{t('admin.users.trialEnd')}</span>
-                  <span className="font-medium">{fmt(sub.trial_end)}</span>
-                </div>
-              )}
-              {sub.cancel_at_period_end && (
-                <div className="sm:col-span-2 text-amber-600 dark:text-amber-400 text-[11px]">
-                  ⚠ {t('admin.users.cancelAtPeriodEnd')}
-                </div>
-              )}
+              <PlanFigure
+                label={t('admin.users.currentPlan')}
+                value={(
+                  <span className={cn('font-semibold', !hasActiveSub && 'text-muted-foreground')}>
+                    {plan?.name || t('admin.users.noActiveSub')}
+                  </span>
+                )}
+              />
+              <PlanFigure
+                label={t('admin.users.planStatus')}
+                value={sub?.status
+                  ? <StatusPill tone={hasActiveSub ? 'success' : 'neutral'}>{statusText}</StatusPill>
+                  : '—'}
+              />
+              <PlanFigure label={sub?.trial_end ? t('admin.users.trialEnd') : t('admin.users.periodStart')} value={<span className="tabular-nums">{fmt(sub?.trial_end || sub?.current_period_start)}</span>} />
+              <PlanFigure label={t('admin.users.periodEnd')} value={<span className="tabular-nums">{fmt(sub?.current_period_end)}</span>} />
             </>
           )}
         </div>
-      )}
+        {sub && (sub.provider_name || sub.cancel_at_period_end) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-xs text-muted-foreground">
+            {sub.provider_name && <span>{t('admin.users.provider')}: <span className="text-foreground">{sub.provider_name}</span></span>}
+            {sub.cancel_at_period_end && (
+              <span className="inline-flex items-center gap-1 text-warning">
+                <AlertTriangle className="h-3 w-3" /> {t('admin.users.cancelAtPeriodEnd')}
+              </span>
+            )}
+          </div>
+        )}
+      </CardContent>
+
+      <ConfirmDialog
+        open={revokeOpen}
+        onOpenChange={setRevokeOpen}
+        title={t('admin.users.revokeConfirmTitle')}
+        description={t('admin.users.revokeConfirm')}
+        destructive
+        onConfirm={handleRevoke}
+      />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-md" dir={dir}>
+          <DialogHeader className={dir === 'rtl' ? 'text-right sm:text-right' : undefined}>
             <DialogTitle className="flex items-center gap-2">
               <CreditCard className="h-5 w-5" /> {t('admin.users.assignPlan')}
             </DialogTitle>
             <DialogDescription>{workspace.name}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <label className="text-xs text-muted-foreground">{t('admin.users.selectPlan')}</label>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.selectPlan')}</label>
               <Select value={selectedPlanId} onValueChange={setSelectedPlanId}>
                 <SelectTrigger><SelectValue placeholder={t('admin.users.selectPlan')} /></SelectTrigger>
                 <SelectContent>
@@ -1254,12 +1503,12 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
                 </SelectContent>
               </Select>
             </div>
-            <div>
-              <label className="text-xs text-muted-foreground">{t('admin.users.expiresAt')}</label>
-              <Input type="date" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} />
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">{t('admin.users.expiresAt')}</label>
+              <Input type="date" dir="ltr" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} />
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('admin.users.cancel')}</Button>
             <Button onClick={handleSave} disabled={!selectedPlanId || assignPlan.isPending}>
               {assignPlan.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
@@ -1268,49 +1517,158 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Card>
   );
 }
 
-/* ─── Small helpers ─── */
-function StatCard({ icon: Icon, label, value }: { icon: ElementType; label: string; value: string | number }) {
+/* ─── Small building blocks ─── */
+type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
+const TONE_CLASS: Record<Tone, string> = {
+  success: 'border-success/30 bg-success/10 text-success',
+  warning: 'border-warning/40 bg-warning/10 text-warning',
+  danger: 'border-destructive/30 bg-destructive/10 text-destructive',
+  info: 'border-primary/30 bg-primary/10 text-primary',
+  neutral: 'border-border bg-muted text-muted-foreground',
+};
+
+function StatusPill({ tone, icon: Icon, children }: { tone: Tone; icon?: ElementType; children: ReactNode }) {
   return (
-    <div className="rounded-lg border bg-card p-3 text-center">
-      <Icon className="h-4 w-4 text-muted-foreground mx-auto mb-1" />
-      <p className="text-lg font-bold">{value}</p>
-      <p className="text-xs text-muted-foreground">{label}</p>
-    </div>
+    <span className={cn('inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-medium', TONE_CLASS[tone])}>
+      {Icon && <Icon className="h-3 w-3" />}
+      {children}
+    </span>
   );
 }
 
-function InfoRow({ label, value }: { label: string; value: string | null | undefined }) {
+function Section({
+  icon: Icon, title, description, action, className, children,
+}: {
+  icon: ElementType;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium truncate max-w-[180px]">{value || '—'}</span>
-    </div>
+    <Card className={className}>
+      <div className="flex items-start justify-between gap-3 px-5 pt-5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold">{title}</h3>
+            {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+          </div>
+        </div>
+        {action}
+      </div>
+      {/* A list of fields ends without a divider under its last row. */}
+      <CardContent className="px-5 pb-5 pt-4"><div className="has-[>dl]:overflow-hidden [&>dl]:-mb-px">{children}</div></CardContent>
+    </Card>
   );
 }
 
-function DetailRow({ icon: Icon, label, value, onCopy }: { icon: ElementType; label: string; value: string | null | undefined; onCopy?: () => void }) {
+function Field({
+  icon: Icon, label, value, onCopy, ltr, mono,
+}: {
+  icon?: ElementType;
+  label: string;
+  value: string | null | undefined;
+  onCopy?: () => void;
+  ltr?: boolean;
+  mono?: boolean;
+}) {
+  const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2">
-      <span className="flex items-center gap-2 text-muted-foreground">
-        <Icon className="h-3.5 w-3.5" />
+    <div className="min-w-0 border-b py-2.5">
+      <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {Icon && <Icon className="h-3 w-3" />}
         {label}
-      </span>
-      <span className="font-medium flex items-center gap-1.5">
-        <span className="truncate max-w-[200px]">{value || '—'}</span>
+      </dt>
+      <dd className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm font-medium">
+        <span className={cn('truncate', mono && 'font-mono text-xs', !value && 'font-normal text-muted-foreground')} dir={ltr && value ? 'ltr' : undefined}>
+          {value || '—'}
+        </span>
         {onCopy && value && (
-          <button onClick={onCopy} className="text-muted-foreground hover:text-foreground transition-colors">
+          <button
+            type="button"
+            onClick={onCopy}
+            aria-label={t('admin.users.copy')}
+            title={t('admin.users.copy')}
+            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
             <Copy className="h-3 w-3" />
           </button>
         )}
-      </span>
+      </dd>
     </div>
   );
 }
 
+function SettingRow({ label, hint, value, action }: { label: string; hint?: string; value: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{label}</p>
+        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      </div>
+      <div className="flex items-center gap-2">
+        {value}
+        {action}
+      </div>
+    </div>
+  );
+}
+
+function HeaderFigure({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="min-w-0 px-5 py-3">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <div className="mt-1 truncate text-sm font-medium">{value}</div>
+    </div>
+  );
+}
+
+function PlanFigure({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="min-w-0 bg-card px-4 py-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <div className="mt-1 truncate text-sm">{value}</div>
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  open, onOpenChange, title, description, destructive, onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+}) {
+  const { t, dir } = useTranslation();
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent dir={dir} className={dir === 'rtl' ? 'text-right' : undefined}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
+          <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={onConfirm}
+            className={destructive ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : undefined}
+          >
+            {t('admin.users.confirmAction')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
 
 /* ─── Sent messages (emails + SMS) ─── */
 function UserMessagesCard({ userId }: { userId: string }) {
@@ -1336,14 +1694,13 @@ function UserMessagesCard({ userId }: { userId: string }) {
   };
 
   return (
-    <Card>
-      <CardContent className="p-4 space-y-3" dir={dir}>
-        <h3 className="text-sm font-semibold flex items-center gap-2">
-          <MessageSquare className="h-4 w-4 text-muted-foreground" />
-          {t('admin.users.messagesTitle')}
-        </h3>
-
-        {isLoading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
+    <Section icon={MessageSquare} title={t('admin.users.messagesTitle')}>
+      <div dir={dir}>
+        {isLoading && (
+          <div className="space-y-2">
+            {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+          </div>
+        )}
         {isError && <p className="text-sm text-destructive">{t('admin.users.messagesLoadFailed')}</p>}
 
         {data && (
@@ -1359,12 +1716,12 @@ function UserMessagesCard({ userId }: { userId: string }) {
 
             <TabsContent value="emails" className="mt-3">
               {data.emails.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-4">{t('admin.users.messagesNoEmails')}</p>
+                <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.messagesNoEmails')}</p>
               ) : (
-                <div className="rounded-md border overflow-x-auto">
+                <div className="overflow-x-auto rounded-md border">
                   <Table>
                     <TableHeader>
-                      <TableRow>
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
                         <TableHead>{t('admin.users.colSubject')}</TableHead>
                         <TableHead>{t('admin.users.colTemplate')}</TableHead>
                         <TableHead>{t('admin.users.colStatus')}</TableHead>
@@ -1392,13 +1749,13 @@ function UserMessagesCard({ userId }: { userId: string }) {
                             json: m.metadata,
                           })}
                         >
-                          <TableCell className="text-sm max-w-[260px] truncate">{m.subject || '—'}</TableCell>
+                          <TableCell className="max-w-[260px] truncate text-sm">{m.subject || '—'}</TableCell>
                           <TableCell className="text-xs text-muted-foreground">{m.template_slug || '—'}</TableCell>
                           <TableCell>
                             <Badge variant={statusVariant(m.status)} className="text-xs">{m.status || '—'}</Badge>
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">{m.provider_name || '—'}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{fmt(m.sent_at || m.created_at)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmt(m.sent_at || m.created_at)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -1409,12 +1766,12 @@ function UserMessagesCard({ userId }: { userId: string }) {
 
             <TabsContent value="sms" className="mt-3">
               {data.sms.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-4">{t('admin.users.messagesNoSms')}</p>
+                <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.messagesNoSms')}</p>
               ) : (
-                <div className="rounded-md border overflow-x-auto">
+                <div className="overflow-x-auto rounded-md border">
                   <Table>
                     <TableHeader>
-                      <TableRow>
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
                         <TableHead>{t('admin.users.colRecipient')}</TableHead>
                         <TableHead>{t('admin.users.colPurpose')}</TableHead>
                         <TableHead>{t('admin.users.colStatus')}</TableHead>
@@ -1438,13 +1795,13 @@ function UserMessagesCard({ userId }: { userId: string }) {
                             ],
                           })}
                         >
-                          <TableCell className="text-sm whitespace-nowrap" dir="ltr">{m.phone_masked || '—'}</TableCell>
+                          <TableCell className="whitespace-nowrap text-sm" dir="ltr">{m.phone_masked || '—'}</TableCell>
                           <TableCell className="text-xs text-muted-foreground">{m.purpose || '—'}</TableCell>
                           <TableCell>
                             <Badge variant={statusVariant(m.delivery_status)} className="text-xs">{m.delivery_status || '—'}</Badge>
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">{m.provider_name || '—'}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{fmt(m.sent_at || m.created_at)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmt(m.sent_at || m.created_at)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -1461,12 +1818,12 @@ function UserMessagesCard({ userId }: { userId: string }) {
           rows={detail?.rows || []}
           json={detail?.json}
         />
-      </CardContent>
-    </Card>
+      </div>
+    </Section>
   );
 }
 
-/* ─── Financial overview (payments, events, subscriptions, plan changes) ─── */
+/* ─── One message's details ─── */
 function DetailDialog({
   open, onClose, title, rows, json,
 }: {

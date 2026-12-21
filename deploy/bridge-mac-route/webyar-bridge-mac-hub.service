@@ -6,10 +6,14 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# A transient user; the key, certificate and tokens stay root's (0600) and
+# reach it only as systemd credentials, readable by this service alone.
 DynamicUser=yes
-User=webyar-bridge-mac-hub-run
-SupplementaryGroups=webyar-bridge-mac-hub
-Environment=HUB_DIR=/etc/webyar-bridge-mac-hub
+User=webyar-bridge-mac-hub
+LoadCredential=key.pem:/etc/webyar-bridge-mac-hub/key.pem
+LoadCredential=cert.pem:/etc/webyar-bridge-mac-hub/cert.pem
+LoadCredential=worker-token:/etc/webyar-bridge-mac-hub/worker-token
+LoadCredential=agent.sha256:/etc/webyar-bridge-mac-hub/agent.sha256
 Environment=HUB_AGENT_PORT=8791
 Environment=HUB_WORKER_HOST=10.0.1.1
 Environment=HUB_WORKER_PORT=8792

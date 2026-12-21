@@ -33,7 +33,8 @@ error and tried again once the Mac is back.
 
 - `hub.mjs` (host.respok.app, systemd `webyar-bridge-mac-hub`, files in
   `/opt/webyar-bridge-mac-hub/` and `/etc/webyar-bridge-mac-hub/`: `key.pem`,
-  `cert.pem`, `worker-token`, `agent.sha256`). The worker side answers only the
+  `cert.pem`, `worker-token`, `agent.sha256`, root 0600, handed to the
+  service by `LoadCredential`). The worker side answers only the
   coolify network, with the worker's token; the Mac side is public, TLS with
   the same certificate, and takes only the agent's token, of which the hub
   keeps only the SHA-256.
@@ -55,17 +56,15 @@ sees more than the host name.
 On host.respok.app:
 
 ```sh
-groupadd -f webyar-bridge-mac-hub
 install -d -m 0755 /opt/webyar-bridge-mac-hub
 install -m 0644 hub.mjs /opt/webyar-bridge-mac-hub/hub.mjs
-install -d -m 0750 -g webyar-bridge-mac-hub /etc/webyar-bridge-mac-hub
+install -d -m 0700 /etc/webyar-bridge-mac-hub
 cd /etc/webyar-bridge-mac-hub
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -keyout key.pem -out cert.pem -days 3650 -subj /CN=webyar-bridge-mac-hub
 openssl rand -hex 32 > worker-token
 # agent.sha256: the SHA-256 of the Mac's token, computed on the Mac (below)
-chgrp webyar-bridge-mac-hub key.pem cert.pem worker-token agent.sha256
-chmod 0640 key.pem cert.pem worker-token agent.sha256
+chmod 0600 key.pem cert.pem worker-token agent.sha256   # root only; systemd passes them as credentials
 install -m 0644 webyar-bridge-mac-hub.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now webyar-bridge-mac-hub
 openssl x509 -in cert.pem -noout -fingerprint -sha256   # → the pin, for the Mac and the worker

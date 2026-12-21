@@ -34,7 +34,8 @@ import tls from 'node:tls';
 import net from 'node:net';
 
 const env = process.env;
-const dir = env.HUB_DIR || '/etc/webyar-bridge-mac-hub';
+// systemd hands the files over as credentials (LoadCredential); HUB_DIR for tests.
+const dir = env.HUB_DIR || env.CREDENTIALS_DIRECTORY || '/etc/webyar-bridge-mac-hub';
 const workerHost = env.HUB_WORKER_HOST || '10.0.1.1';
 const workerPort = Number(env.HUB_WORKER_PORT || 8792);
 const agentPort = Number(env.HUB_AGENT_PORT || 8791);

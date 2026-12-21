@@ -1,4 +1,4 @@
-import { bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
+import { bridgeEgressRoutes, type BridgeRouteState, bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createBridgeBatch, MAX_BATCH_SITES } from '../services/widgetBridge/batches.js';
 import { Router, type Request, type Response } from 'express';
@@ -84,6 +84,31 @@ adminWidgetBridgeRouter.put('/settings', handle(async (req, res) => {
     error='settings_changed' WHERE contact_id IN (SELECT id FROM fenced)
     AND delivery IN ('queued','preparing','dispatching')`, [...params(res), enabled, JSON.stringify(identity), JSON.stringify(allowedProviders),roundSize,intervalSeconds]);
   res.json({ settings: apiBridgeSettings({ enabled, identity, allowedProviders, roundSize, intervalSeconds }) });
+}));
+
+/**
+ * The sending route. Unlike the other settings, changing it stops nothing: a
+ * running campaign goes on through the new route from its next site.
+ */
+adminWidgetBridgeRouter.get('/route', handle(async (_req, res) => {
+  const [scope, routes] = await Promise.all([
+    bridgePool().query<{ egress_route: BridgeRouteState['route'] }>(`SELECT egress_route FROM widget_bridge_settings WHERE ${scoped}`, params(res)),
+    // A worker that has not reported for a minute is not carrying anything.
+    bridgePool().query<{ route: 'iran' | 'mac'; available: boolean }>(`SELECT route,available AND checked_at>now()-interval '1 minute' AS available
+      FROM widget_bridge_routes WHERE app_id=$1`, [params(res)[0]]),
+  ]);
+  const available = { iran: false, mac: false };
+  for (const row of routes.rows) available[row.route] = row.available === true;
+  res.json({ route: scope.rows[0]?.egress_route ?? 'auto', available } satisfies BridgeRouteState);
+}));
+
+adminWidgetBridgeRouter.put('/route', handle(async (req, res) => {
+  const parsed = z.object({ route: z.enum(bridgeEgressRoutes) }).strict().safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'invalid_settings' }); return; }
+  const { rowCount } = await bridgePool().query(`UPDATE widget_bridge_settings SET egress_route=$4,updated_at=now() WHERE ${scoped}`,
+    [...params(res), parsed.data.route]);
+  if (!rowCount) { res.status(409).json({ error: 'invalid_settings' }); return; }
+  res.json({ route: parsed.data.route });
 }));
 
 adminWidgetBridgeRouter.delete('/settings', handle(async (_req, res) => {

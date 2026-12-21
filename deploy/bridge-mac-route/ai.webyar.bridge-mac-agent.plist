@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Mac route's agent (README.md). __HOME__, __NODE__ and __PIN__ are
+     filled in on install; the token stays in ~/.webyar-bridge-mac/token. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.webyar.bridge-mac-agent</string>
+  <key>ProgramArguments</key>
+  <array><string>__NODE__</string><string>__HOME__/.webyar-bridge-mac/agent.mjs</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AGENT_HUB_URL</key><string>https://5.39.70.213:8791</string>
+    <key>AGENT_HUB_SHA256</key><string>__PIN__</string>
+    <key>AGENT_TOKEN_FILE</key><string>__HOME__/.webyar-bridge-mac/token</string>
+    <key>AGENT_IDLE</key><string>12</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>__HOME__/.webyar-bridge-mac/agent.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.webyar-bridge-mac/agent.log</string>
+</dict>
+</plist>

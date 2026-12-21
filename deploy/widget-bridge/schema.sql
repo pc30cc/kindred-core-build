@@ -237,3 +237,23 @@ COMMIT;
 BEGIN;
 ALTER TABLE widget_bridge_batches ADD COLUMN IF NOT EXISTS auto boolean NOT NULL DEFAULT false;
 COMMIT;
+
+-- The sending route (owner, 2026-12-21): a workspace's visits leave from this
+-- server (Iran as a fallback, as before), only through the Iran relay, or only
+-- through the owner's Mac (deploy/bridge-mac-route/). The worker writes which
+-- forced route can carry a visit now; a workspace whose route is down waits.
+BEGIN;
+ALTER TABLE widget_bridge_settings ADD COLUMN IF NOT EXISTS egress_route text NOT NULL DEFAULT 'auto';
+ALTER TABLE widget_bridge_settings DROP CONSTRAINT IF EXISTS widget_bridge_settings_egress_route_check;
+ALTER TABLE widget_bridge_settings ADD CONSTRAINT widget_bridge_settings_egress_route_check
+  CHECK (egress_route IN ('auto','iran','mac'));
+CREATE TABLE IF NOT EXISTS widget_bridge_routes (
+  app_id text NOT NULL,
+  route text NOT NULL CHECK (route IN ('iran','mac')),
+  available boolean NOT NULL,
+  checked_at timestamptz NOT NULL,
+  PRIMARY KEY (app_id, route)
+);
+ALTER TABLE widget_bridge_routes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON widget_bridge_routes FROM PUBLIC;
+COMMIT;

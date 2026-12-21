@@ -1,14 +1,13 @@
 import { useState } from 'react';
-import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { adminFetch } from '@/hooks/useAdmin';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
-import { Check, Pencil, Star, X } from 'lucide-react';
+import { Check, Clock, Globe, Pencil, ShieldCheck, Star, X } from 'lucide-react';
+import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 
 /** A row of GET /api/admin/management/domains. */
 interface AdminDomainRow {
@@ -57,91 +56,107 @@ export default function AdminDomainsPage() {
   // flag (the server refuses both too). Other rows edit as before.
   const primaryFixed = new Set((domains ?? []).filter((d) => d.is_primary && d.fixed).map((d) => d.workspace_id));
 
+  const list = domains ?? [];
+  const verifiedCount = list.filter((d) => d.verified).length;
+  const primaryCount = list.filter((d) => d.is_primary).length;
+
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-foreground">{t('admin.domains.title')}</h1>
-      <p className="text-muted-foreground text-sm">{t('admin.domains.subtitle')}</p>
+      <AdminPageHeader icon={Globe} title={t('admin.domains.title')} description={t('admin.domains.subtitle')} />
 
-      <Card className="bg-card border-border">
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow className="border-border">
-                <TableHead className="text-muted-foreground">{t('admin.domains.domain')}</TableHead>
-                <TableHead className="text-muted-foreground">{t('admin.common.workspace')}</TableHead>
-                <TableHead className="text-muted-foreground">{t('admin.domains.verified')}</TableHead>
-                <TableHead className="text-muted-foreground">{t('admin.domains.primary')}</TableHead>
-                <TableHead className="text-muted-foreground text-end">{t('admin.domains.actions')}</TableHead>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile icon={Globe} label={t('adminPages.lookSettings.domains.total')} value={list.length} loading={isLoading} />
+        <StatTile icon={ShieldCheck} tone="success" label={t('adminPages.lookSettings.domains.verified')} value={verifiedCount} loading={isLoading} />
+        <StatTile icon={Clock} tone="warning" label={t('adminPages.lookSettings.domains.pending')} value={list.length - verifiedCount} loading={isLoading} />
+        <StatTile icon={Star} tone="violet" label={t('adminPages.lookSettings.domains.primary')} value={primaryCount} loading={isLoading} />
+      </div>
+
+      <AdminPanel icon={Globe} title={t('adminPages.lookSettings.domains.listTitle')} description={t('adminPages.lookSettings.domains.listHint')} flush>
+        <Table className="admin-table-cards">
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('admin.domains.domain')}</TableHead>
+              <TableHead>{t('admin.common.workspace')}</TableHead>
+              <TableHead>{t('admin.domains.verified')}</TableHead>
+              <TableHead>{t('admin.domains.primary')}</TableHead>
+              <TableHead className="text-end">{t('admin.domains.actions')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading && (
+              <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
+            )}
+            {(!isLoading && list.length === 0) && (
+              <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('admin.domains.empty')}</TableCell></TableRow>
+            )}
+            {list.map((d) => (
+              <TableRow key={d.id}>
+                <TableCell data-primary data-label={t('admin.domains.domain')}>
+                  {editingId === d.id ? (
+                    <Input
+                      value={draft}
+                      autoFocus
+                      onChange={e => setDraft(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && draft.trim()) patch.mutate({ id: d.id, domain: draft.trim() });
+                        if (e.key === 'Escape') setEditingId(null);
+                      }}
+                      className="h-8 min-w-0 font-mono text-sm"
+                      dir="ltr"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-end gap-0.5 md:items-start">
+                      <bdi dir="ltr" className="font-mono text-sm font-medium text-foreground max-md:[overflow-wrap:anywhere]">{d.domain}</bdi>
+                      {d.fixed && <span className="text-xs text-muted-foreground">{t('adminPages.lookSettings.domains.fixed')}</span>}
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell data-label={t('admin.common.workspace')} className="text-sm text-foreground/80">{d.workspaces?.name ?? '—'}</TableCell>
+                <TableCell data-label={t('admin.domains.verified')}>
+                  <StatusPill tone={d.verified ? 'success' : 'warning'} icon={d.verified ? ShieldCheck : Clock}>
+                    {d.verified ? t('admin.domains.verified') : t('admin.common.pending')}
+                  </StatusPill>
+                </TableCell>
+                <TableCell data-label={t('admin.domains.primary')} className="text-sm">
+                  {d.is_primary
+                    ? <StatusPill tone="info" icon={Star}>{t('admin.common.yes')}</StatusPill>
+                    : <span className="text-muted-foreground">{t('admin.common.no')}</span>}
+                </TableCell>
+                <TableCell data-label={t('admin.domains.actions')} className="md:text-end">
+                  {editingId === d.id ? (
+                    <div className="flex justify-end gap-1">
+                      <Button size="icon" variant="ghost" disabled={!draft.trim() || patch.isPending}
+                        onClick={() => patch.mutate({ id: d.id, domain: draft.trim() })}>
+                        <Check className="h-4 w-4 text-success" />
+                      </Button>
+                      <Button size="icon" variant="ghost" onClick={() => setEditingId(null)}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end gap-1">
+                      {!d.is_primary && !primaryFixed.has(d.workspace_id) && (
+                        <Button size="sm" variant="outline" disabled={patch.isPending}
+                          onClick={() => patch.mutate({ id: d.id, is_primary: true })}>
+                          <Star className="h-4 w-4 me-1" />
+                          {t('admin.domains.setPrimary')}
+                        </Button>
+                      )}
+                      {!d.fixed && (
+                        <Button size="icon" variant="ghost" className="h-9 w-9"
+                          onClick={() => { setEditingId(d.id); setDraft(d.domain ?? ''); }}>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                      )}
+                      {d.fixed && <span className="text-muted-foreground">—</span>}
+                    </div>
+                  )}
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading && (
-                <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
-              )}
-              {(!isLoading && (!domains || domains.length === 0)) && (
-                <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('admin.domains.empty')}</TableCell></TableRow>
-              )}
-              {domains?.map((d) => (
-                <TableRow key={d.id} className="border-border hover:bg-muted/50">
-                  <TableCell className="text-foreground font-mono text-sm">
-                    {editingId === d.id ? (
-                      <Input
-                        value={draft}
-                        autoFocus
-                        onChange={e => setDraft(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter' && draft.trim()) patch.mutate({ id: d.id, domain: draft.trim() });
-                          if (e.key === 'Escape') setEditingId(null);
-                        }}
-                        className="h-8 font-mono text-sm"
-                        dir="ltr"
-                      />
-                    ) : (
-                      d.domain
-                    )}
-                  </TableCell>
-                  <TableCell className="text-foreground/80 text-sm">{d.workspaces?.name ?? '—'}</TableCell>
-                  <TableCell>
-                    <Badge className={d.verified ? 'bg-green-900/50 text-green-400 border-green-500/30' : 'bg-yellow-900/50 text-yellow-400 border-yellow-500/30'}>
-                      {d.verified ? t('admin.domains.verified') : t('admin.common.pending')}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-sm">{d.is_primary ? t('admin.common.yes') : t('admin.common.no')}</TableCell>
-                  <TableCell className="text-end">
-                    {editingId === d.id ? (
-                      <div className="flex justify-end gap-1">
-                        <Button size="icon" variant="ghost" disabled={!draft.trim() || patch.isPending}
-                          onClick={() => patch.mutate({ id: d.id, domain: draft.trim() })}>
-                          <Check className="h-4 w-4 text-green-500" />
-                        </Button>
-                        <Button size="icon" variant="ghost" onClick={() => setEditingId(null)}>
-                          <X className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="flex justify-end gap-1">
-                        {!d.is_primary && !primaryFixed.has(d.workspace_id) && (
-                          <Button size="sm" variant="ghost" disabled={patch.isPending}
-                            onClick={() => patch.mutate({ id: d.id, is_primary: true })}>
-                            <Star className="h-4 w-4 me-1" />
-                            {t('admin.domains.setPrimary')}
-                          </Button>
-                        )}
-                        {!d.fixed && (
-                          <Button size="icon" variant="ghost"
-                            onClick={() => { setEditingId(d.id); setDraft(d.domain ?? ''); }}>
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+            ))}
+          </TableBody>
+        </Table>
+      </AdminPanel>
     </div>
   );
 }

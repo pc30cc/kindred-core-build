@@ -1,10 +1,11 @@
-import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Switch } from '@/components/ui/switch';
 import { useAdminFeatureFlags, adminFetch } from '@/hooks/useAdmin';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
+import { Flag, ToggleLeft, ToggleRight, Layers } from 'lucide-react';
+import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 
 export default function AdminFeatureFlagsPage() {
   const { t } = useTranslation();
@@ -18,48 +19,62 @@ export default function AdminFeatureFlagsPage() {
         body: JSON.stringify({ enabled }),
       });
     } catch {
-      toast.error(t('admin.featureFlags.updateFailed' as any));
+      toast.error(t('admin.featureFlags.updateFailed'));
       return;
     }
-    toast.success(t('admin.featureFlags.updated' as any));
+    toast.success(t('admin.featureFlags.updated'));
     qc.invalidateQueries({ queryKey: ['admin-feature-flags'] });
   };
 
+  const total = flags?.length ?? 0;
+  const on = flags?.filter((f) => f.enabled).length ?? 0;
+
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-foreground">{t('admin.featureFlags.title' as any)}</h1>
-      <p className="text-muted-foreground text-sm">{t('admin.featureFlags.subtitle' as any)}</p>
+      <AdminPageHeader icon={Flag} title={t('admin.featureFlags.title')} description={t('admin.featureFlags.subtitle')} />
 
-      <Card className="bg-card border-border">
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow className="border-border">
-                <TableHead className="text-muted-foreground">{t('admin.featureFlags.key' as any)}</TableHead>
-                <TableHead className="text-muted-foreground">{t('admin.common.description' as any)}</TableHead>
-                <TableHead className="text-muted-foreground">{t('admin.common.enabled' as any)}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading && (
-                <TableRow><TableCell colSpan={3} className="text-center text-muted-foreground">{t('admin.common.loading' as any)}</TableCell></TableRow>
-              )}
-              {flags?.map(f => (
-                <TableRow key={f.id} className="border-border hover:bg-muted/50">
-                  <TableCell className="text-foreground font-mono text-sm">{f.key}</TableCell>
-                  <TableCell className="text-muted-foreground text-sm">{f.description || '—'}</TableCell>
-                  <TableCell>
+      <div className="grid grid-cols-3 gap-3">
+        <StatTile icon={Layers} label={t('adminPages.lookSettings.flags.total')} value={total} loading={isLoading} />
+        <StatTile icon={ToggleRight} tone="success" label={t('adminPages.lookSettings.flags.on')} value={on} loading={isLoading} />
+        <StatTile icon={ToggleLeft} tone="neutral" label={t('adminPages.lookSettings.flags.off')} value={total - on} loading={isLoading} />
+      </div>
+
+      <AdminPanel icon={Flag} title={t('adminPages.lookSettings.flags.listTitle')} description={t('adminPages.lookSettings.flags.listHint')} flush>
+        <Table className="admin-table-cards">
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('admin.featureFlags.key')}</TableHead>
+              <TableHead>{t('admin.common.description')}</TableHead>
+              <TableHead className="text-end">{t('admin.common.enabled')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading && (
+              <TableRow><TableCell colSpan={3} className="text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
+            )}
+            {flags?.map(f => (
+              <TableRow key={f.id}>
+                <TableCell data-primary data-label={t('admin.featureFlags.key')}>
+                  <bdi dir="ltr" className="font-mono text-sm font-medium text-foreground max-md:[overflow-wrap:anywhere]">{f.key}</bdi>
+                </TableCell>
+                <TableCell data-label={t('admin.common.description')} className="text-sm text-muted-foreground">{f.description || '—'}</TableCell>
+                <TableCell data-label={t('admin.common.enabled')} className="md:text-end">
+                  <div className="inline-flex items-center gap-2">
+                    <StatusPill tone={f.enabled ? 'success' : 'neutral'}>
+                      {f.enabled ? t('adminPages.lookSettings.flags.on') : t('adminPages.lookSettings.flags.off')}
+                    </StatusPill>
                     <Switch
                       checked={f.enabled ?? false}
                       onCheckedChange={(v) => toggleFlag(f.id, v)}
+                      aria-label={f.key}
                     />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </AdminPanel>
     </div>
   );
 }

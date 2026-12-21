@@ -24,9 +24,9 @@ import {
   Loader2, AlertCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
+import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -97,18 +97,16 @@ export default function MacosAppPage() {
 
   if (error && !data) {
     return (
-      <div className="p-6">
-        <p className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
-          {t('admin.macosApp.common.loadFailed')}
-        </p>
-      </div>
+      <p className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+        {t('admin.macosApp.common.loadFailed')}
+      </p>
     );
   }
 
   if (isLoading || !draft || !data) {
     return (
-      <div className="space-y-6 p-6">
-        <Skeleton className="h-12 w-72" />
+      <div className="space-y-6">
+        <Skeleton className="h-12 w-72 max-w-full" />
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -119,71 +117,67 @@ export default function MacosAppPage() {
   const firstProblem = problems[0];
 
   return (
-    <div className="space-y-6 p-6 pb-28">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Apple className="h-5 w-5" />
-          </span>
-          <div>
-            <h1 className="text-xl font-bold">{t('admin.macosApp.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('admin.macosApp.subtitle')}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {maintenanceShowing(saved) && (
-            <Badge variant="destructive" className="gap-1.5">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-              {t('admin.macosApp.common.maintenanceOn')}
-            </Badge>
-          )}
-          <Badge variant="secondary">
-            {saved.update_channel === 'beta'
-              ? t('admin.macosApp.updates.channelBeta')
-              : t('admin.macosApp.updates.channelStable')}
-          </Badge>
-          {saved.latest_version && (
-            <Badge variant="outline" dir="ltr">
-              {t('admin.macosApp.common.versionBadge', { version: saved.latest_version })}
-            </Badge>
-          )}
-        </div>
-      </header>
+    <div className="space-y-6">
+      <AdminPageHeader
+        icon={Apple}
+        title={t('admin.macosApp.title')}
+        description={t('admin.macosApp.subtitle')}
+        meta={
+          <>
+            {maintenanceShowing(saved) && (
+              <StatusPill tone="danger">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                {t('admin.macosApp.common.maintenanceOn')}
+              </StatusPill>
+            )}
+            <StatusPill tone={saved.update_channel === 'beta' ? 'warning' : 'success'}>
+              {saved.update_channel === 'beta'
+                ? t('admin.macosApp.updates.channelBeta')
+                : t('admin.macosApp.updates.channelStable')}
+            </StatusPill>
+            {saved.latest_version && (
+              <StatusPill tone="neutral">
+                <bdi dir="ltr">{t('admin.macosApp.common.versionBadge', { version: saved.latest_version })}</bdi>
+              </StatusPill>
+            )}
+          </>
+        }
+      />
 
-      <Tabs value={tab} onValueChange={(value) => setTab(value as MacosTab)}>
-        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as MacosTab)} className="space-y-4">
+        <AdminTabsList>
           {TABS.map((entry) => (
-            <TabsTrigger key={entry.value} value={entry.value} className="gap-1.5">
+            <AdminTabsTrigger key={entry.value} value={entry.value}>
               <entry.icon className="h-4 w-4" />
               {t(`admin.macosApp.tabs.${entry.value}` as TranslationKey)}
               {/* A tab holding an invalid field is marked, so the reason Save is off is findable. */}
               {tabsWithProblems.has(entry.value) && (
                 <span className="h-1.5 w-1.5 rounded-full bg-destructive" aria-hidden="true" />
               )}
-            </TabsTrigger>
+            </AdminTabsTrigger>
           ))}
-        </TabsList>
+        </AdminTabsList>
 
-        <TabsContent value="overview" className="space-y-4">
+        <TabsContent value="overview" className="mt-0 space-y-4">
           <MacosOverviewTab settings={saved} onNavigate={setTab} />
         </TabsContent>
-        <TabsContent value="updates" className="space-y-4">
+        <TabsContent value="updates" className="mt-0 space-y-4">
           <MacosUpdatesTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="behaviour" className="space-y-4">
+        <TabsContent value="behaviour" className="mt-0 space-y-4">
           <MacosBehaviourTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="integration" className="space-y-4">
+        <TabsContent value="integration" className="mt-0 space-y-4">
           <MacosIntegrationTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="maintenance" className="space-y-4">
+        <TabsContent value="maintenance" className="mt-0 space-y-4">
           <MacosMaintenanceTab draft={draft} set={set} />
         </TabsContent>
         {/* These two save on their own (each row / each broadcast), not through the draft bar. */}
-        <TabsContent value="campaigns" className="space-y-4">
+        <TabsContent value="campaigns" className="mt-0 space-y-4">
           <DesktopCampaignsTab platform="macos" />
         </TabsContent>
-        <TabsContent value="live" className="space-y-4">
+        <TabsContent value="live" className="mt-0 space-y-4">
           <DesktopLiveTab platform="macos" />
         </TabsContent>
       </Tabs>
@@ -192,8 +186,8 @@ export default function MacosAppPage() {
           operator always sees whether the draft differs from what is stored —
           and, when Save is off, which field is holding it back. */}
       {dirty && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-card/95 px-6 py-3 backdrop-blur-xl lg:start-72">
-          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
+        <div className="sticky bottom-0 z-30 -mx-3 -mb-6 border-t border-border/70 bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-8px_rgb(0_0_0/0.15)] backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:-mb-8 lg:px-8">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
             {firstProblem ? (
               <div className="flex min-w-0 items-center gap-2 text-sm text-destructive">
                 <AlertCircle className="h-4 w-4 shrink-0" />
@@ -212,9 +206,12 @@ export default function MacosAppPage() {
                 )}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">{t('admin.macosApp.common.unsaved')}</p>
+              <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+                {t('admin.macosApp.common.unsaved')}
+              </p>
             )}
-            <div className="flex items-center gap-2">
+            <div className="ms-auto flex items-center gap-2">
               <Button variant="ghost" size="sm" onClick={() => setDraft(saved)}>
                 {t('admin.macosApp.common.discard')}
               </Button>

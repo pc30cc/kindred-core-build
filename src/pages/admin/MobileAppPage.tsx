@@ -23,12 +23,12 @@ import { useEffect, useMemo, useState, type SVGProps } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Smartphone, Fingerprint, Hammer, ToggleRight, ShieldCheck, ClipboardCheck,
-  UserCheck, Rocket, Terminal, Loader2, AlertTriangle, Megaphone, Apple, Settings2,
+  UserCheck, Rocket, Terminal, Loader2, AlertTriangle, Megaphone, Apple, Settings2, CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
+import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -152,8 +152,8 @@ export default function MobileAppPage() {
 
   if (isLoading || !draft || !data) {
     return (
-      <div className="space-y-6 p-6">
-        <Skeleton className="h-12 w-72" />
+      <div className="space-y-6">
+        <Skeleton className="h-12 w-full max-w-72" />
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -166,22 +166,34 @@ export default function MobileAppPage() {
   const androidTotal = android.length;
 
   return (
-    <div className="space-y-6 p-6 pb-28">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Smartphone className="h-5 w-5" />
+    <div className="space-y-6">
+      <AdminPageHeader
+        icon={Smartphone}
+        title={t('admin.mobileApp.title')}
+        description={t('admin.mobileApp.subtitle')}
+        meta={platform === 'ios' ? (
+          <>
+            <StatusPill tone={data.summary.submittable ? 'success' : 'neutral'} icon={data.summary.submittable ? CheckCircle2 : undefined}>
+              {t('admin.mobileApp.overview.scoreBadge', { score: data.summary.score })}
+            </StatusPill>
+            {data.summary.blockers > 0 && (
+              <StatusPill tone="danger" icon={AlertTriangle}>
+                {t('admin.mobileApp.overview.blockersBadge', { count: data.summary.blockers })}
+              </StatusPill>
+            )}
+          </>
+        ) : (
+          <span className="tabular-nums">
+            <StatusPill tone={androidPassed === androidTotal ? 'success' : 'neutral'} icon={androidPassed === androidTotal ? CheckCircle2 : undefined}>
+              {t('admin.mobileApp.android.overview.passed', { passed: androidPassed, total: androidTotal })}
+            </StatusPill>
           </span>
-          <div>
-            <h1 className="text-xl font-bold">{t('admin.mobileApp.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('admin.mobileApp.subtitle')}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+        )}
+        actions={(
           <div
             role="radiogroup"
             aria-label={t('admin.mobileApp.platform.label')}
-            className="inline-flex rounded-xl border border-border/70 bg-muted/40 p-1"
+            className="grid w-full grid-cols-2 rounded-xl border bg-card p-1 shadow-sm sm:inline-flex sm:w-auto"
           >
             {PLATFORMS.map((entry) => (
               <button
@@ -191,9 +203,9 @@ export default function MobileAppPage() {
                 aria-checked={platform === entry.value}
                 onClick={() => choosePlatform(entry.value)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+                  'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
                   platform === entry.value
-                    ? 'bg-background text-foreground shadow-sm'
+                    ? 'bg-primary/10 text-primary'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -202,113 +214,100 @@ export default function MobileAppPage() {
               </button>
             ))}
           </div>
-          {platform === 'ios' ? (
-            <>
-              <Badge variant={data.summary.submittable ? 'default' : 'secondary'}>
-                {t('admin.mobileApp.overview.scoreBadge', { score: data.summary.score })}
-              </Badge>
-              {data.summary.blockers > 0 && (
-                <Badge variant="destructive" className="gap-1">
-                  <AlertTriangle className="h-3 w-3" />
-                  {t('admin.mobileApp.overview.blockersBadge', { count: data.summary.blockers })}
-                </Badge>
-              )}
-            </>
-          ) : (
-            <Badge variant={androidPassed === androidTotal ? 'default' : 'secondary'} className="tabular-nums">
-              {t('admin.mobileApp.android.overview.passed', { passed: androidPassed, total: androidTotal })}
-            </Badge>
-          )}
-        </div>
-      </header>
+        )}
+      />
 
       {error && (
-        <p className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+        <p className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
           {t('admin.mobileApp.common.loadFailed')}
         </p>
       )}
 
       {platform === 'ios' ? (
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
+        <Tabs value={tab} onValueChange={setTab} className="space-y-5">
+          <AdminTabsList>
             {IOS_TABS.map((entry) => (
-              <TabsTrigger key={entry.value} value={entry.value} className="gap-1.5">
+              <AdminTabsTrigger key={entry.value} value={entry.value}>
                 <entry.icon className="h-4 w-4" />
                 {t(`admin.mobileApp.tabs.${entry.value}` as TranslationKey)}
-              </TabsTrigger>
+              </AdminTabsTrigger>
             ))}
-          </TabsList>
+          </AdminTabsList>
 
-          <TabsContent value="overview" className="space-y-4">
+          <TabsContent value="overview" className="mt-0 space-y-4">
             <MobileOverviewTab data={data} onGoToTab={setTab} />
           </TabsContent>
-          <TabsContent value="identity" className="space-y-4">
+          <TabsContent value="identity" className="mt-0 space-y-4">
             <MobileIdentityTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="build" className="space-y-4">
+          <TabsContent value="build" className="mt-0 space-y-4">
             <MobileBuildTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="capabilities" className="space-y-4">
+          <TabsContent value="capabilities" className="mt-0 space-y-4">
             <MobileCapabilitiesTab draft={draft} set={set} environment={data.environment} />
           </TabsContent>
-          <TabsContent value="privacy" className="space-y-4">
+          <TabsContent value="privacy" className="mt-0 space-y-4">
             <MobilePrivacyTab draft={draft} set={set} nativeProject={data.environment.nativeProject} />
           </TabsContent>
-          <TabsContent value="inApp" className="space-y-4">
+          <TabsContent value="inApp" className="mt-0 space-y-4">
             <IosInAppTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="promotions" className="space-y-4">
+          <TabsContent value="promotions" className="mt-0 space-y-4">
             <MobilePromotionsTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="appStore" className="space-y-4">
+          <TabsContent value="appStore" className="mt-0 space-y-4">
             <MobileAppStoreTab checks={data.checks} summary={data.summary} settings={data.settings} />
           </TabsContent>
-          <TabsContent value="review" className="space-y-4">
+          <TabsContent value="review" className="mt-0 space-y-4">
             <MobileReviewTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="release" className="space-y-4">
+          <TabsContent value="release" className="mt-0 space-y-4">
             <MobileReleaseTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="buildGuide" className="space-y-4">
+          <TabsContent value="buildGuide" className="mt-0 space-y-4">
             <MobileBuildGuideTab settings={data.settings} />
           </TabsContent>
         </Tabs>
       ) : (
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
+        <Tabs value={tab} onValueChange={setTab} className="space-y-5">
+          <AdminTabsList>
             {ANDROID_TABS.map((entry) => (
-              <TabsTrigger key={entry.value} value={entry.value} className="gap-1.5">
+              <AdminTabsTrigger key={entry.value} value={entry.value}>
                 <entry.icon className="h-4 w-4" />
                 {t(`admin.mobileApp.androidTabs.${entry.value}` as TranslationKey)}
-              </TabsTrigger>
+              </AdminTabsTrigger>
             ))}
-          </TabsList>
+          </AdminTabsList>
 
-          <TabsContent value="overview" className="space-y-4">
+          <TabsContent value="overview" className="mt-0 space-y-4">
             <AndroidOverviewTab data={{ ...data, settings: draft }} onGoToTab={setTab} />
           </TabsContent>
-          <TabsContent value="identity" className="space-y-4">
+          <TabsContent value="identity" className="mt-0 space-y-4">
             <AndroidIdentityTab draft={draft} set={set} pushConfigured={data.environment.pushConfigured} />
           </TabsContent>
-          <TabsContent value="release" className="space-y-4">
+          <TabsContent value="release" className="mt-0 space-y-4">
             <AndroidReleaseTab draft={draft} set={set} shipped={data.environment.androidRelease ?? null} />
           </TabsContent>
-          <TabsContent value="inApp" className="space-y-4">
+          <TabsContent value="inApp" className="mt-0 space-y-4">
             <AndroidInAppTab draft={draft} set={set} />
           </TabsContent>
-          <TabsContent value="promotions" className="space-y-4">
+          <TabsContent value="promotions" className="mt-0 space-y-4">
             <MobilePromotionsTab draft={draft} set={set} />
           </TabsContent>
         </Tabs>
       )}
 
-      {/* Sticky save bar: an edit is never lost behind a tab switch, and the
+      {/* Save bar, stuck to the bottom of the scrolling panel: an edit is never lost behind a tab switch, and the
           operator always sees whether the draft differs from what is stored. */}
       {dirty && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-card/95 px-6 py-3 backdrop-blur-xl lg:start-72">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
-            <p className="text-sm text-muted-foreground">{t('admin.mobileApp.common.unsaved')}</p>
-            <div className="flex items-center gap-2">
+        <div className="sticky bottom-0 z-30 -mx-3 -mb-6 border-t border-border/70 bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-8px_rgb(0_0_0/0.15)] backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:-mb-8 lg:px-8">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden />
+              {t('admin.mobileApp.common.unsaved')}
+            </p>
+            <div className="ms-auto flex items-center gap-2">
               <Button variant="ghost" size="sm" onClick={() => setDraft(data.settings)}>
                 {t('admin.mobileApp.common.discard')}
               </Button>

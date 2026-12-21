@@ -6,23 +6,39 @@
  * entitlement, device token — actually rings a phone, so it sits right next to
  * the status rather than hidden in a diagnostics corner.
  */
-import { useState } from 'react';
+import { useState, type ElementType, type ReactNode } from 'react';
 import {
-  CheckCircle2, Loader2, Send, Smartphone, XCircle, Power,
+  CheckCircle2, Loader2, Send, Smartphone, XCircle, Power, Server, TabletSmartphone, Activity, BellOff, BellRing,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
+import { StatTile, StatusPill, type TileTone } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
-  SettingsSection, FieldGrid, SelectField, SwitchField,
+  FieldGrid, SelectField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
+import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import {
   TEMPLATE_EVENT_TYPES, useDeviceFleet, useSendTestNotification,
   type PushEventType, type PushPlatformSettings, type TransportStatus,
 } from '@/hooks/useAdminNotifications';
-import { cn } from '@/lib/utils';
+
+type FleetKey = 'enabled' | 'ios' | 'android' | 'activeLast7d' | 'denied';
+const FLEET_ICON: Record<FleetKey, ElementType> = {
+  enabled: BellRing, ios: Smartphone, android: TabletSmartphone, activeLast7d: Activity, denied: BellOff,
+};
+const FLEET_TONE: Record<FleetKey, TileTone> = {
+  enabled: 'info', ios: 'neutral', android: 'success', activeLast7d: 'violet', denied: 'neutral',
+};
+
+function TransportRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="min-w-0 max-w-full">{children}</span>
+    </div>
+  );
+}
 
 export function NotificationStatusTab({
   transport,
@@ -85,8 +101,9 @@ export function NotificationStatusTab({
 
   return (
     <div className="space-y-4">
-      <SettingsSection
+      <NotificationPanel
         icon={Power}
+        tone={draft.push_enabled ? 'info' : 'warning'}
         heading={t('admin.notifications.status.masterSwitch')}
         caption={t('admin.notifications.status.masterSwitchHint')}
       >
@@ -96,93 +113,58 @@ export function NotificationStatusTab({
           checked={draft.push_enabled}
           onChange={(push_enabled) => set({ push_enabled })}
         />
-      </SettingsSection>
+      </NotificationPanel>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">{t('admin.notifications.status.transport')}</CardTitle>
-          <p className="text-xs text-muted-foreground">
-            {t('admin.notifications.status.transportHint')}
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-muted-foreground">
-              {t('admin.notifications.status.credentials')}
-            </span>
+      <NotificationPanel
+        icon={Server}
+        tone={transport.configured ? 'success' : 'danger'}
+        heading={t('admin.notifications.status.transport')}
+        caption={t('admin.notifications.status.transportHint')}
+      >
+        <div className="divide-y rounded-xl border">
+          <TransportRow label={t('admin.notifications.status.credentials')}>
             {transport.configured ? (
-              <span className="flex items-center gap-1 text-xs font-medium text-emerald-600">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {t('admin.notifications.status.loaded')}
-              </span>
+              <StatusPill tone="success" icon={CheckCircle2}>{t('admin.notifications.status.loaded')}</StatusPill>
             ) : (
-              <span className="flex items-center gap-1 text-xs font-medium text-destructive">
-                <XCircle className="h-3.5 w-3.5" />
-                {t('admin.notifications.status.notLoaded')}
-              </span>
+              <StatusPill tone="danger" icon={XCircle}>{t('admin.notifications.status.notLoaded')}</StatusPill>
             )}
-          </div>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-muted-foreground">
-              {t('admin.notifications.status.firebaseProject')}
-            </span>
-            <span dir="ltr" className="font-mono text-[12.5px]">
-              {transport.projectId ?? '—'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-muted-foreground">
-              {t('admin.notifications.status.serviceAccount')}
-            </span>
-            <span dir="ltr" className="truncate font-mono text-[12.5px]">
-              {transport.clientEmailMasked ?? '—'}
-            </span>
-          </div>
-          {!transport.configured && (
-            <p className="rounded-xl bg-destructive/10 p-3 text-xs text-destructive">
-              {t('admin.notifications.status.transportMissingHint')}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+          </TransportRow>
+          <TransportRow label={t('admin.notifications.status.firebaseProject')}>
+            <bdi dir="ltr" data-latin-digits="" className="font-mono text-[12.5px] [overflow-wrap:anywhere]">{transport.projectId ?? '—'}</bdi>
+          </TransportRow>
+          <TransportRow label={t('admin.notifications.status.serviceAccount')}>
+            <bdi dir="ltr" data-latin-digits="" className="font-mono text-[12.5px] [overflow-wrap:anywhere]">{transport.clientEmailMasked ?? '—'}</bdi>
+          </TransportRow>
+        </div>
+        {!transport.configured && (
+          <NotificationNote tone="danger">{t('admin.notifications.status.transportMissingHint')}</NotificationNote>
+        )}
+      </NotificationPanel>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center gap-2">
-            <Smartphone className="h-4 w-4 text-primary" />
-            <CardTitle className="text-base">{t('admin.notifications.status.fleet')}</CardTitle>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t('admin.notifications.status.fleetHint')}
-          </p>
-        </CardHeader>
-        <CardContent>
-          {fleet.isLoading ? (
-            <Skeleton className="h-20 w-full" />
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              {stats.map((stat) => (
-                <div key={stat.key} className="rounded-xl border border-border/70 p-3">
-                  <p className="text-xs text-muted-foreground">
-                    {t(`admin.notifications.status.fleetStat.${stat.key}` as TranslationKey)}
-                  </p>
-                  <p
-                    className={cn(
-                      'mt-1 text-2xl font-bold tabular-nums',
-                      stat.key === 'denied' && stat.value > 0 && 'text-amber-600',
-                    )}
-                  >
-                    {stat.value}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <NotificationPanel
+        icon={Smartphone}
+        tone="sky"
+        heading={t('admin.notifications.status.fleet')}
+        caption={t('admin.notifications.status.fleetHint')}
+      >
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          {stats.map((stat) => (
+            <StatTile
+              key={stat.key}
+              icon={FLEET_ICON[stat.key]}
+              tone={stat.key === 'denied' && stat.value > 0 ? 'warning' : FLEET_TONE[stat.key]}
+              loading={fleet.isLoading}
+              label={t(`admin.notifications.status.fleetStat.${stat.key}` as TranslationKey)}
+              value={stat.value}
+              className="shadow-none"
+            />
+          ))}
+        </div>
+      </NotificationPanel>
 
-      <SettingsSection
+      <NotificationPanel
         icon={Send}
+        tone="violet"
         heading={t('admin.notifications.status.testTitle')}
         caption={t('admin.notifications.status.testHint')}
       >
@@ -216,8 +198,8 @@ export function NotificationStatusTab({
             ]}
           />
         </FieldGrid>
-        <div className="flex items-center gap-3">
-          <Button onClick={runTest} disabled={test.isPending || !transport.configured || !active}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Button className="shrink-0" onClick={runTest} disabled={test.isPending || !transport.configured || !active}>
             {test.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {t('admin.notifications.status.sendTest')}
           </Button>
@@ -225,7 +207,7 @@ export function NotificationStatusTab({
             {t('admin.notifications.status.testTargetHint')}
           </p>
         </div>
-      </SettingsSection>
+      </NotificationPanel>
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { Languages, Eye, EyeOff } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { SettingsSection } from '@/components/admin/settings/SettingsFields';
+import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import { brandTokens } from '@/lib/brand';
 import {
   TEMPLATE_EVENT_TYPES,
@@ -59,14 +59,14 @@ export function NotificationTemplatesTab({
 
   return (
     <div className="space-y-4">
-      <p className="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">
+      <NotificationNote>
         {t('admin.notifications.templates.variables')}
-      </p>
+      </NotificationNote>
 
       {EVENT_TYPES.map((eventType) => {
         const template = draft.templates?.[eventType] ?? { title: {}, body: {} };
         return (
-          <SettingsSection
+          <NotificationPanel
             key={eventType}
             icon={Languages}
             heading={t(`admin.notifications.events.${eventType}` as TranslationKey)}
@@ -112,7 +112,7 @@ export function NotificationTemplatesTab({
                 </div>
               ))}
 
-              <div className="flex items-center gap-2 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="flex items-center gap-2 border-t pt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <EyeOff className="h-3.5 w-3.5" />
                 {t('admin.notifications.templates.privateVariant')}
               </div>
@@ -161,7 +161,7 @@ export function NotificationTemplatesTab({
                 now={t('admin.notifications.templates.previewNow')}
               />
             </div>
-          </SettingsSection>
+          </NotificationPanel>
         );
       })}
     </div>

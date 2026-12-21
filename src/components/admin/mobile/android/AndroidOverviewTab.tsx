@@ -7,9 +7,9 @@
  * on this server. Everything else about a Play release lives in the Play
  * Console, and pretending otherwise would be a score that means nothing.
  */
-import { CheckCircle2, Smartphone, ToggleRight, XCircle } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import type { ReactNode } from 'react';
+import { CheckCircle2, ListChecks, Smartphone, ToggleRight, XCircle } from 'lucide-react';
+import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import type { MobileAppPayload } from '@/hooks/useMobileApp';
@@ -50,69 +50,58 @@ export function AndroidOverviewTab({
     },
   ] as const;
 
+  const track = t(`admin.mobileApp.android.release.track${
+    settings.android_release_track.charAt(0).toUpperCase() + settings.android_release_track.slice(1)
+  }` as TranslationKey);
+
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Smartphone className="h-4 w-4 text-primary" />
-            {settings.android_app_name}
-          </CardTitle>
-          <p className="text-xs text-muted-foreground" dir="ltr">
-            {settings.android_package_name}
-          </p>
-        </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.mobileApp.android.overview.version')}</p>
-            <p className="font-semibold tabular-nums" dir="ltr">
-              {settings.android_version_name} ({settings.android_version_code})
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.mobileApp.android.overview.track')}</p>
-            <p className="font-semibold">
-              {t(`admin.mobileApp.android.release.track${
-                settings.android_release_track.charAt(0).toUpperCase() + settings.android_release_track.slice(1)
-              }` as TranslationKey)}
-              {settings.android_release_track === 'production' && settings.android_rollout_percent < 100 && (
-                <span className="ms-2 text-xs text-muted-foreground tabular-nums">
-                  {t('admin.mobileApp.android.overview.rolloutAt', { percent: settings.android_rollout_percent })}
-                </span>
-              )}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t('admin.mobileApp.android.overview.sdk')}</p>
-            <p className="font-semibold tabular-nums" dir="ltr">
-              {settings.android_min_sdk} – {settings.android_target_sdk}
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+      <AdminPanel
+        icon={Smartphone}
+        tone="success"
+        title={settings.android_app_name}
+        description={<bdi dir="ltr" className="[overflow-wrap:anywhere]">{settings.android_package_name}</bdi>}
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Figure label={t('admin.mobileApp.android.overview.version')}>
+            <span dir="ltr">{settings.android_version_name} ({settings.android_version_code})</span>
+          </Figure>
+          <Figure label={t('admin.mobileApp.android.overview.track')}>
+            {track}
+            {settings.android_release_track === 'production' && settings.android_rollout_percent < 100 && (
+              <span className="ms-2 text-xs font-normal text-muted-foreground tabular-nums">
+                {t('admin.mobileApp.android.overview.rolloutAt', { percent: settings.android_rollout_percent })}
+              </span>
+            )}
+          </Figure>
+          <Figure label={t('admin.mobileApp.android.overview.sdk')}>
+            <span dir="ltr">{settings.android_min_sdk} – {settings.android_target_sdk}</span>
+          </Figure>
+        </div>
+      </AdminPanel>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle className="text-base">{t('admin.mobileApp.android.overview.readiness')}</CardTitle>
-            <Badge variant={passed === checks.length ? 'default' : 'secondary'} className="tabular-nums">
+      <AdminPanel
+        icon={ListChecks}
+        tone={passed === checks.length ? 'success' : 'warning'}
+        title={t('admin.mobileApp.android.overview.readiness')}
+        action={(
+          <span className="tabular-nums">
+            <StatusPill tone={passed === checks.length ? 'success' : 'neutral'}>
               {t('admin.mobileApp.android.overview.passed', { passed, total: checks.length })}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-2">
+            </StatusPill>
+          </span>
+        )}
+      >
+        <ul className="divide-y rounded-xl border">
           {checks.map((check) => (
-            <div
-              key={check.key}
-              className="flex items-center justify-between gap-3 rounded-xl border border-border/70 p-3"
-            >
-              <div className="flex items-start gap-2">
+            <li key={check.key} className="flex flex-wrap items-center justify-between gap-3 p-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 {check.ok ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
                 ) : (
                   <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
                 )}
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-medium">
                     {t(`admin.mobileApp.android.overview.checks.${check.key}` as TranslationKey)}
                   </p>
@@ -124,29 +113,27 @@ export function AndroidOverviewTab({
                 </div>
               </div>
               {!check.ok && check.tab && (
-                <Button size="sm" variant="outline" onClick={() => onGoToTab(check.tab)}>
+                <Button size="sm" variant="outline" className="ms-auto" onClick={() => onGoToTab(check.tab)}>
                   {t('admin.mobileApp.android.overview.fix')}
                 </Button>
               )}
-            </div>
+            </li>
           ))}
-        </CardContent>
-      </Card>
+        </ul>
+      </AdminPanel>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <ToggleRight className="h-4 w-4 text-primary" />
-              {t('admin.mobileApp.android.overview.switches')}
-            </CardTitle>
-            <Button size="sm" variant="outline" onClick={() => onGoToTab('inApp')}>
-              {t('admin.mobileApp.android.overview.editSwitches')}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">{t('admin.mobileApp.android.overview.switchesCaption')}</p>
-        </CardHeader>
-        <CardContent className="grid gap-2 sm:grid-cols-2">
+      <AdminPanel
+        icon={ToggleRight}
+        tone="violet"
+        title={t('admin.mobileApp.android.overview.switches')}
+        description={t('admin.mobileApp.android.overview.switchesCaption')}
+        action={(
+          <Button size="sm" variant="outline" onClick={() => onGoToTab('inApp')}>
+            {t('admin.mobileApp.android.overview.editSwitches')}
+          </Button>
+        )}
+      >
+        <div className="grid gap-2 sm:grid-cols-2">
           {switches.map((entry) => (
             <div
               key={entry.key}
@@ -155,14 +142,23 @@ export function AndroidOverviewTab({
                 entry.on !== entry.standard ? 'border-primary/40 bg-primary/5' : 'border-border/70',
               )}
             >
-              <span>{t(`admin.mobileApp.android.inApp.${entry.key}` as TranslationKey)}</span>
-              <Badge variant={entry.on ? 'default' : 'secondary'}>
+              <span className="min-w-0">{t(`admin.mobileApp.android.inApp.${entry.key}` as TranslationKey)}</span>
+              <StatusPill tone={entry.on ? 'success' : 'neutral'}>
                 {entry.on ? t('admin.mobileApp.android.overview.on') : t('admin.mobileApp.android.overview.off')}
-              </Badge>
+              </StatusPill>
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
+    </div>
+  );
+}
+
+function Figure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 rounded-xl border bg-muted/30 px-3.5 py-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 font-semibold tabular-nums">{children}</p>
     </div>
   );
 }

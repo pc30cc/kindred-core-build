@@ -8,6 +8,12 @@ import { adminAiMapSeoFa } from '../adminPages/aiMapSeo';
 import { adminSystemMonitorFa } from '../adminPages/systemMonitor';
 import { adminDataStorageFa } from '../adminPages/dataStorage';
 import { adminSecurityVerifyFa } from '../adminPages/securityVerify';
+import { adminBrandingFa } from '../adminPages/branding';
+import { adminLookSettingsFa } from '../adminPages/lookSettings';
+import { adminNotificationsFa } from '../adminPages/notifications';
+import { adminMobileAppFa } from '../adminPages/mobileApp';
+import { adminDesktopAppsFa } from '../adminPages/desktopApps';
+import { adminPluginsFa } from '../adminPages/plugins';
 import { onboardingFa } from '../onboarding';
 
 const fa: TranslationKeys = {
@@ -21,6 +27,12 @@ const fa: TranslationKeys = {
     systemMonitor: adminSystemMonitorFa,
     dataStorage: adminDataStorageFa,
     securityVerify: adminSecurityVerifyFa,
+    branding: adminBrandingFa,
+    lookSettings: adminLookSettingsFa,
+    notifications: adminNotificationsFa,
+    mobileApp: adminMobileAppFa,
+    desktopApps: adminDesktopAppsFa,
+    plugins: adminPluginsFa,
   },
   onboarding: onboardingFa,
     billing: {
@@ -12073,6 +12085,7 @@ const fa: TranslationKeys = {
       analytics: 'تحلیل‌ها',
       storage: 'ذخیره‌سازی',
       developer: 'توسعه‌دهنده',
+      email: 'ایمیل',
     },
     badge: {
       comingSoon: 'به‌زودی',

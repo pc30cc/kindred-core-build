@@ -9,14 +9,15 @@ import { WHMCS_CONNECTION_PERMISSIONS } from '../../../shared/commerce/whmcs';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatusPill, type Tone } from '@/components/admin/AdminUi';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { adminPluginsApi, type PluginRolloutStatus } from '@/lib/plugins-api';
@@ -25,9 +26,10 @@ import { ChannelsWorkerStatus } from '@/components/plugins/ChannelsWorkerStatus'
 import { PluginLogsTable } from '@/components/plugins/PluginLogsTable';
 import { GmailAdminSetupCard } from '@/components/plugins/GmailAdminSetupCard';
 import { YahooAdminSetupCard } from '@/components/plugins/YahooAdminSetupCard';
-import { ArrowLeft, ArrowRight, Plug } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Plug, ShieldCheck, Sparkles, Store, MessageSquare } from 'lucide-react';
 
 const ROLLOUT_OPTIONS: PluginRolloutStatus[] = ['hidden', 'coming_soon', 'beta', 'public'];
+const ROLLOUT_TONE: Record<PluginRolloutStatus, Tone> = { hidden: 'neutral', coming_soon: 'warning', beta: 'info', public: 'success' };
 
 export default function AdminPluginDetailPage() {
   const { t, dir } = useTranslation();
@@ -54,7 +56,7 @@ export default function AdminPluginDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="mx-auto w-full max-w-5xl space-y-4 p-4 md:p-6">
+      <div className="mx-auto w-full max-w-6xl space-y-4 p-4 md:p-6">
         <Skeleton className="h-10 w-48" />
         <Skeleton className="h-72 rounded-xl" />
       </div>
@@ -63,7 +65,7 @@ export default function AdminPluginDetailPage() {
 
   if (!item) {
     return (
-      <div className="mx-auto w-full max-w-5xl p-4 md:p-6">
+      <div className="mx-auto w-full max-w-6xl p-4 md:p-6">
         <Card className="p-10 text-center text-sm text-muted-foreground">
           {t('plugins.error.unknown_plugin')}
         </Card>
@@ -79,47 +81,51 @@ export default function AdminPluginDetailPage() {
     ['featured', item.featured, t('plugins.admin.featured')],
   ] as const;
 
+  const categoryLabel = (c: string) => { const k = `plugins.category.${c}`; const v = t(k as TranslationKey); return v === k ? c : v; };
+  const rolloutLabel = (opt: PluginRolloutStatus) => t(`adminPages.plugins.rollout.${opt}` as TranslationKey);
   const aiEnabled = (item.policy as Record<string, unknown> | null)?.aiEnabled !== false;
   const menuEventsVisible = (item.policy as Record<string, unknown> | null)?.menuEventsVisible !== false;
 
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 p-4 md:p-6">
-      <Button asChild variant="ghost" size="sm" className="-ms-2">
+    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-6">
+      <Button asChild variant="ghost" size="sm" className="-ms-2 text-muted-foreground">
         <Link to="/admin/plugins">
           <BackIcon className="me-1.5 h-4 w-4" />
           {t('plugins.admin.title')}
         </Link>
       </Button>
 
-      <header className="flex flex-wrap items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <Plug className="h-5 w-5" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-semibold capitalize">{item.id}</h1>
-          <div className="mt-1 flex items-center gap-2">
-            <Badge variant="outline">v{item.version}</Badge>
-            <Badge variant="secondary">{t(`plugins.category.${item.category}` as never)}</Badge>
-          </div>
-        </div>
-      </header>
+      <AdminPageHeader
+        icon={Plug}
+        title={<span className="capitalize">{item.id}</span>}
+        meta={
+          <>
+            <Badge variant="outline"><bdi>v{item.version}</bdi></Badge>
+            <Badge variant="secondary">{categoryLabel(item.category)}</Badge>
+            <StatusPill tone={ROLLOUT_TONE[item.rolloutStatus] ?? 'neutral'}>{rolloutLabel(item.rolloutStatus)}</StatusPill>
+          </>
+        }
+        description={t('adminPages.plugins.detail.policyDescription')}
+      />
 
       {item.category === 'channels' && <ChannelsWorkerStatus />}
       {item.id === 'gmail' && <GmailAdminSetupCard />}
       {item.id === 'yahoomail' && <YahooAdminSetupCard />}
 
       <Tabs defaultValue="policy" className="space-y-4" dir={dir}>
-        <TabsList>
-          <TabsTrigger value="policy">{t('plugins.tab.policy')}</TabsTrigger>
-          <TabsTrigger value="runtime">{t('plugins.tab.runtime')}</TabsTrigger>
-          <TabsTrigger value="logs">{t('plugins.tab.logs')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="policy">{t('plugins.tab.policy')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="runtime">{t('plugins.tab.runtime')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="logs">{t('plugins.tab.logs')}</AdminTabsTrigger>
+        </AdminTabsList>
 
-        <TabsContent value="policy">
-          <Card className="space-y-3 p-4">
+        <TabsContent value="policy" className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+          <AdminPanel icon={ShieldCheck} title={t('adminPages.plugins.detail.policyTitle')} description={t('adminPages.plugins.detail.policyDescription')}>
+            <div className="space-y-1">
             {toggles.map(([field, current, label]) => (
-              <div key={field} className="flex items-center justify-between gap-3">
+              <div key={field} className="flex min-h-10 items-center justify-between gap-3">
                 <Label className="text-sm font-normal">{label}</Label>
                 <Switch
                   checked={!!current}
@@ -128,7 +134,28 @@ export default function AdminPluginDetailPage() {
                 />
               </div>
             ))}
+            </div>
+          </AdminPanel>
 
+          <AdminPanel icon={Store} tone="sky" title={t('plugins.admin.rolloutStatus')} description={t('adminPages.plugins.detail.rolloutHint')}>
+              <Select
+                value={item.rolloutStatus}
+                disabled={update.isPending}
+                onValueChange={(v) => update.mutate({ rollout_status: v as PluginRolloutStatus })}
+              >
+                <SelectTrigger aria-label={t('plugins.admin.rolloutStatus')}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ROLLOUT_OPTIONS.map((opt) => (
+                    <SelectItem key={opt} value={opt}>{rolloutLabel(opt)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+          </AdminPanel>
+          </div>
+
+          {(item.supportsAI || item.id === 'opencart' || item.id === 'whmcs' || item.id === 'telegram' || item.id === 'bale') && (
+          <AdminPanel icon={item.supportsAI ? Sparkles : MessageSquare} tone="violet" title={t('adminPages.plugins.detail.channelTitle')}>
+          <div className="space-y-4 [&>*:first-child]:border-t-0 [&>*:first-child]:pt-0">
             {/* Master AI switch: absent policy means ON, so existing plugins
                 keep answering until an admin deliberately turns AI off. */}
             {item.supportsAI && (
@@ -180,7 +207,7 @@ export default function AdminPluginDetailPage() {
                   const sections = (item.policy?.whmcsSections ?? {}) as Record<string, boolean>;
                   return (
                     <div key={section} className="flex items-center justify-between gap-3">
-                      <Label htmlFor={`whmcs-${section}`}>{t(`plugins.whmcs.permissions.${section}` as never)}</Label>
+                      <Label htmlFor={`whmcs-${section}`}>{t(`plugins.whmcs.permissions.${section}` as TranslationKey)}</Label>
                       <Switch id={`whmcs-${section}`} checked={sections[section] !== false} disabled={update.isPending}
                         onCheckedChange={(value) => update.mutate({ policy: { ...(item.policy ?? {}), whmcsSections: { ...sections, [section]: value } } })} />
                     </div>
@@ -207,24 +234,9 @@ export default function AdminPluginDetailPage() {
               </div>
             )}
 
-            <div className="space-y-1.5 border-t pt-3">
-              <Label className="text-xs font-normal text-muted-foreground">
-                {t('plugins.admin.rolloutStatus')}
-              </Label>
-              <Select
-                value={item.rolloutStatus}
-                disabled={update.isPending}
-                onValueChange={(v) => update.mutate({ rollout_status: v as PluginRolloutStatus })}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {ROLLOUT_OPTIONS.map((opt) => (
-                    <SelectItem key={opt} value={opt}>{opt}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </Card>
+          </div>
+          </AdminPanel>
+          )}
         </TabsContent>
 
 

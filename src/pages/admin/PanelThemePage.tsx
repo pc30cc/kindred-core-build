@@ -26,6 +26,7 @@ import { PLATFORM_PUBLIC_CONFIG_QUERY_KEY } from '@/lib/platformPublicConfig';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { AdminPageHeader, AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import {
   panelThemeLabel,
   panelThemes,
@@ -221,22 +222,14 @@ export default function PanelThemePage() {
     );
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Brush className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold">{tk('admin.panelThemes.title')}</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{tk('admin.panelThemes.subtitle')}</p>
-            {activeLabel && (
-              <p className="mt-2 text-sm font-medium text-foreground">{tk('admin.panelThemes.current', { name: activeLabel })}</p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+    <div className="space-y-6">
+      <AdminPageHeader
+        icon={Brush}
+        title={tk('admin.panelThemes.title')}
+        description={tk('admin.panelThemes.subtitle')}
+        meta={activeLabel ? <StatusPill tone="success" icon={Check}>{tk('admin.panelThemes.current', { name: activeLabel })}</StatusPill> : undefined}
+        actions={
+        <div className="flex items-center gap-2">
           <span id="panel-theme-mode" className="text-xs text-muted-foreground">
             {tk('admin.panelThemes.previewMode')}
           </span>
@@ -263,7 +256,8 @@ export default function PanelThemePage() {
             })}
           </div>
         </div>
-      </div>
+        }
+      />
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {panelThemes.map((theme) => {
@@ -324,22 +318,16 @@ export default function PanelThemePage() {
         })}
       </div>
 
-      <Card className="p-5">
-        <div className="flex items-start gap-3">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 space-y-2">
-            <h2 className="text-sm font-semibold">{tk('admin.panelThemes.howTitle')}</h2>
-            <ul className="space-y-1.5 text-sm text-muted-foreground">
-              {(['how1', 'how2', 'how3', 'how5', 'how4'] as const).map((key) => (
-                <li key={key} className="flex gap-2">
-                  <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60" />
-                  <span>{tk(`admin.panelThemes.${key}`)}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </Card>
+      <AdminPanel icon={Info} tone="neutral" title={tk('admin.panelThemes.howTitle')}>
+        <ul className="space-y-1.5 text-sm text-muted-foreground">
+          {(['how1', 'how2', 'how3', 'how5', 'how4'] as const).map((key) => (
+            <li key={key} className="flex gap-2">
+              <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60" />
+              <span>{tk(`admin.panelThemes.${key}`)}</span>
+            </li>
+          ))}
+        </ul>
+      </AdminPanel>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/hooks/use-toast';
+import { StatTile } from '@/components/admin/AdminUi';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection, FieldGrid, TextField, TextAreaField } from '@/components/admin/settings/SettingsFields';
 import {
@@ -33,20 +34,6 @@ import {
 import { PlatformBadge } from '@/components/admin/desktop/DesktopPlatformTargets';
 
 const SEVERITIES: CampaignSeverity[] = ['info', 'success', 'warning', 'critical'];
-
-function Stat({ icon: Icon, label, value, tone }: { icon: typeof Activity; label: string; value: number | string; tone: string }) {
-  return (
-    <div className="flex items-center gap-3 rounded-2xl border border-border/70 bg-card p-4">
-      <span className={`flex h-11 w-11 items-center justify-center rounded-full ${tone}`}>
-        <Icon className="h-5 w-5" />
-      </span>
-      <div>
-        <p className="text-2xl font-bold tabular-nums">{value}</p>
-        <p className="text-xs text-muted-foreground">{label}</p>
-      </div>
-    </div>
-  );
-}
 
 const EMPTY_DRAFT = { title: '', body: '', severity: 'info' as CampaignSeverity, url: '', toBoth: false };
 
@@ -91,7 +78,7 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
         heading={t('admin.desktopApp.live.title')}
         caption={t(mac ? 'admin.desktopApp.live.captionMacos' : 'admin.desktopApp.live.caption')}
         action={
-          <Badge variant="outline" className="gap-1.5">
+          <Badge variant="outline" className="shrink-0 gap-1.5 whitespace-nowrap">
             <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
             {t('admin.desktopApp.live.autoRefresh')}
           </Badge>
@@ -101,10 +88,10 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
           <Skeleton className="h-24 w-full" />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Stat icon={Radio} label={t('admin.desktopApp.live.online')} value={fmt(live.online)} tone="bg-emerald-500/10 text-emerald-600" />
-              <Stat icon={Users} label={t('admin.desktopApp.live.users')} value={fmt(live.users)} tone="bg-primary/10 text-primary" />
-              <Stat icon={Building2} label={t('admin.desktopApp.live.workspaces')} value={fmt(live.workspaces)} tone="bg-violet-500/10 text-violet-600" />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <StatTile icon={Radio} tone="success" label={t('admin.desktopApp.live.online')} value={fmt(live.online)} />
+              <StatTile icon={Users} label={t('admin.desktopApp.live.users')} value={fmt(live.users)} />
+              <StatTile icon={Building2} tone="violet" className="col-span-2 sm:col-span-1" label={t('admin.desktopApp.live.workspaces')} value={fmt(live.workspaces)} />
             </div>
             {live.platforms && (
               <div className="grid gap-2">
@@ -184,7 +171,7 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
             </span>
           </label>
         )}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
             {reach !== null ? t('admin.desktopApp.live.willReach', { count: fmt(reach) }) : ''}
           </p>
@@ -201,7 +188,7 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
               <div key={b.id} className="flex items-start gap-3 rounded-xl border border-border/70 p-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-medium">{b.title}</p>
+                    <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{b.title}</p>
                     <Badge variant="outline">{t(`admin.desktopApp.campaigns.severity.${b.severity}` as TranslationKey)}</Badge>
                     <PlatformBadge platforms={b.platforms} />
                     <span className="text-xs text-muted-foreground">{new Date(b.createdAt).toLocaleString(locale)}</span>

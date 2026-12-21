@@ -8,7 +8,7 @@
  * a standing liability for no benefit.
  */
 import { useState } from 'react';
-import { UserCheck, Trash2, Lock, Apple } from 'lucide-react';
+import { UserCheck, Trash2, Lock, Apple, AtSign, Building2, Clock, CircleDashed } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
 import { Button } from '@/components/ui/button';
@@ -81,15 +81,28 @@ function AppReviewAccountSection() {
           }}
         />
       ) : (
-        <p className="text-sm text-muted-foreground">{t('admin.mobileApp.reviewAccount.missing')}</p>
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <CircleDashed className="h-4 w-4 shrink-0 text-warning" />
+          {t('admin.mobileApp.reviewAccount.missing')}
+        </p>
       )}
 
-      <div className="space-y-1 text-xs text-muted-foreground">
-        <p dir="ltr" className="text-start font-mono">{status?.email ?? appReviewAccountFallback(edition)}</p>
+      {/* Who signs in and when the sample data was made: never a password. */}
+      <div className="space-y-1.5 rounded-xl border bg-muted/30 px-3.5 py-3 text-xs text-muted-foreground">
+        <p className="flex min-w-0 items-center gap-2">
+          <AtSign className="h-3.5 w-3.5 shrink-0" />
+          <bdi dir="ltr" className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{status?.email ?? appReviewAccountFallback(edition)}</bdi>
+        </p>
         {status?.workspace_name && (
-          <p>{t('admin.mobileApp.reviewAccount.workspace')}: {status.workspace_name}</p>
+          <p className="flex min-w-0 items-center gap-2">
+            <Building2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0">{t('admin.mobileApp.reviewAccount.workspace')}: <span className="text-foreground">{status.workspace_name}</span></span>
+          </p>
         )}
-        <p>{seededAt}</p>
+        <p className="flex min-w-0 items-center gap-2">
+          <Clock className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0">{seededAt}</span>
+        </p>
       </div>
 
       <TextField
@@ -108,7 +121,7 @@ function AppReviewAccountSection() {
         <p className="text-xs text-muted-foreground">{t('admin.mobileApp.reviewAccount.refreshHint')}</p>
       </div>
 
-      {message && <p className="text-sm" role="status">{message}</p>}
+      {message && <p className="rounded-xl border bg-muted/30 px-3 py-2 text-sm" role="status">{message}</p>}
     </SettingsSection>
   );
 }

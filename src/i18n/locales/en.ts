@@ -7,6 +7,12 @@ import { adminAiMapSeoEn } from '../adminPages/aiMapSeo';
 import { adminSystemMonitorEn } from '../adminPages/systemMonitor';
 import { adminDataStorageEn } from '../adminPages/dataStorage';
 import { adminSecurityVerifyEn } from '../adminPages/securityVerify';
+import { adminBrandingEn } from '../adminPages/branding';
+import { adminLookSettingsEn } from '../adminPages/lookSettings';
+import { adminNotificationsEn } from '../adminPages/notifications';
+import { adminMobileAppEn } from '../adminPages/mobileApp';
+import { adminDesktopAppsEn } from '../adminPages/desktopApps';
+import { adminPluginsEn } from '../adminPages/plugins';
 import { onboardingEn } from '../onboarding';
 const en = {
   widgetBridge: widgetBridgeEn,
@@ -19,6 +25,12 @@ const en = {
     systemMonitor: adminSystemMonitorEn,
     dataStorage: adminDataStorageEn,
     securityVerify: adminSecurityVerifyEn,
+    branding: adminBrandingEn,
+    lookSettings: adminLookSettingsEn,
+    notifications: adminNotificationsEn,
+    mobileApp: adminMobileAppEn,
+    desktopApps: adminDesktopAppsEn,
+    plugins: adminPluginsEn,
   },
   onboarding: onboardingEn,
     billing: {
@@ -12094,6 +12106,7 @@ const en = {
       analytics: 'Analytics',
       storage: 'Storage',
       developer: 'Developer',
+      email: 'Email',
     },
     badge: {
       comingSoon: 'Coming soon',

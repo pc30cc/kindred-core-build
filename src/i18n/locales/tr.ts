@@ -8,6 +8,12 @@ import { adminAiMapSeoTr } from '../adminPages/aiMapSeo';
 import { adminSystemMonitorTr } from '../adminPages/systemMonitor';
 import { adminDataStorageTr } from '../adminPages/dataStorage';
 import { adminSecurityVerifyTr } from '../adminPages/securityVerify';
+import { adminBrandingTr } from '../adminPages/branding';
+import { adminLookSettingsTr } from '../adminPages/lookSettings';
+import { adminNotificationsTr } from '../adminPages/notifications';
+import { adminMobileAppTr } from '../adminPages/mobileApp';
+import { adminDesktopAppsTr } from '../adminPages/desktopApps';
+import { adminPluginsTr } from '../adminPages/plugins';
 import { onboardingTr } from '../onboarding';
 
 const tr: TranslationKeys = {
@@ -21,6 +27,12 @@ const tr: TranslationKeys = {
     systemMonitor: adminSystemMonitorTr,
     dataStorage: adminDataStorageTr,
     securityVerify: adminSecurityVerifyTr,
+    branding: adminBrandingTr,
+    lookSettings: adminLookSettingsTr,
+    notifications: adminNotificationsTr,
+    mobileApp: adminMobileAppTr,
+    desktopApps: adminDesktopAppsTr,
+    plugins: adminPluginsTr,
   },
   onboarding: onboardingTr,
     billing: {
@@ -12075,6 +12087,7 @@ const tr: TranslationKeys = {
       analytics: 'Analitik',
       storage: 'Depolama',
       developer: 'Geliştirici',
+      email: 'E-posta',
     },
     badge: {
       comingSoon: 'Yakında',

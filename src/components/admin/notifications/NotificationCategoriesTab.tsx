@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { SettingsSection, FieldGrid } from '@/components/admin/settings/SettingsFields';
+import { FieldGrid } from '@/components/admin/settings/SettingsFields';
+import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import {
   PUSH_EVENT_TYPES,
   type PushCategory, type PushCategoryAction, type PushEventType, type PushPlatformSettings,
@@ -47,20 +48,24 @@ export function NotificationCategoriesTab({
 
   return (
     <div className="space-y-4">
-      <p className="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">
+      <NotificationNote>
         {t('admin.notifications.categories.contract')}
-      </p>
+      </NotificationNote>
 
       {draft.categories.map((category, index) => (
-        <SettingsSection
+        <NotificationPanel
           key={index}
           icon={Layers}
           heading={category.id || t('admin.notifications.categories.untitled')}
+          tone="violet"
           caption={t('admin.notifications.categories.caption')}
           action={
             <Button
-              size="sm"
+              size="icon"
               variant="ghost"
+              className="h-8 w-8 text-muted-foreground hover:text-destructive"
+              aria-label={t('adminPages.notifications.remove')}
+              title={t('adminPages.notifications.remove')}
               onClick={() => set({ categories: draft.categories.filter((_, i) => i !== index) })}
             >
               <Trash2 className="h-4 w-4" />
@@ -81,9 +86,9 @@ export function NotificationCategoriesTab({
             </div>
             <div className="grid gap-1.5">
               <Label>{t('admin.notifications.categories.eventTypes')}</Label>
-              <div className="space-y-2">
+              <div className="divide-y rounded-xl border px-3">
                 {EVENT_TYPES.map((eventType) => (
-                  <label key={eventType} className="flex items-center justify-between gap-3 text-sm">
+                  <label key={eventType} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <span>{t(`admin.notifications.events.${eventType}` as TranslationKey)}</span>
                     <Switch
                       checked={category.eventTypes.includes(eventType)}
@@ -102,7 +107,7 @@ export function NotificationCategoriesTab({
           </FieldGrid>
 
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>{t('admin.notifications.categories.actions')}</Label>
               <Button
                 size="sm"
@@ -129,7 +134,7 @@ export function NotificationCategoriesTab({
               </Button>
             </div>
             {category.actions.length === 0 && (
-              <p className="text-sm text-muted-foreground">
+              <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
                 {t('admin.notifications.categories.noActions')}
               </p>
             )}
@@ -152,7 +157,7 @@ export function NotificationCategoriesTab({
               />
             ))}
           </div>
-        </SettingsSection>
+        </NotificationPanel>
       ))}
 
       <Button variant="outline" onClick={addCategory} disabled={draft.categories.length >= 10}>
@@ -174,15 +179,25 @@ function ActionEditor({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="space-y-3 rounded-xl border border-border/70 p-3">
-      <div className="flex items-center gap-2">
-        <Input
-          dir="ltr"
-          className="max-w-[200px]"
-          value={action.id}
-          onChange={(e) => onChange({ id: e.target.value.toUpperCase() })}
-        />
-        <Button size="sm" variant="ghost" onClick={onRemove}>
+    <div className="space-y-3 rounded-xl border bg-muted/20 p-3">
+      <div className="flex items-end gap-2">
+        <div className="grid min-w-0 flex-1 gap-1 sm:max-w-[240px]">
+          <Label className="text-xs">{t('adminPages.notifications.actionId')}</Label>
+          <Input
+            dir="ltr"
+            className="font-mono"
+            value={action.id}
+            onChange={(e) => onChange({ id: e.target.value.toUpperCase() })}
+          />
+        </div>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="ms-auto h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive"
+          aria-label={t('adminPages.notifications.remove')}
+          title={t('adminPages.notifications.remove')}
+          onClick={onRemove}
+        >
           <Trash2 className="h-4 w-4" />
         </Button>
       </div>
@@ -207,21 +222,21 @@ function ActionEditor({
         ))}
       </div>
       <div className="grid gap-2 sm:grid-cols-3">
-        <label className="flex items-center justify-between gap-2 text-xs">
+        <label className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs">
           <span>{t('admin.notifications.categories.foreground')}</span>
           <Switch
             checked={action.foreground}
             onCheckedChange={(foreground) => onChange({ foreground })}
           />
         </label>
-        <label className="flex items-center justify-between gap-2 text-xs">
+        <label className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs">
           <span>{t('admin.notifications.categories.destructive')}</span>
           <Switch
             checked={action.destructive}
             onCheckedChange={(destructive) => onChange({ destructive })}
           />
         </label>
-        <label className="flex items-center justify-between gap-2 text-xs">
+        <label className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs">
           <span>{t('admin.notifications.categories.textInput')}</span>
           <Switch
             checked={action.textInput}

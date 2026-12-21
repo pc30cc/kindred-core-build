@@ -200,28 +200,29 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
           {t('admin.desktopApp.campaigns.empty')}
         </p>
       ) : (
-        <div className="grid gap-3">
+        <div className="grid min-w-0 gap-3">
           {items.map((c) => {
             const st = status(c);
             return (
-              <div key={c.id} className="flex flex-wrap items-start gap-4 rounded-2xl border border-border/70 bg-card p-4">
+              <div key={c.id} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border/70 bg-card p-3.5 sm:flex-row sm:items-start sm:gap-4 sm:p-4">
+                <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-4">
                 <div
                   className={cn(
-                    'flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border',
+                    'flex h-11 w-11 sm:h-14 sm:w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border',
                     kind === 'announcement' ? SEVERITY_TONE[c.severity] : 'bg-primary/10 text-primary border-primary/20',
                   )}
                 >
                   {c.image_url ? (
                     <img src={c.image_url} alt="" className="h-full w-full object-cover" />
                   ) : kind === 'ad' ? (
-                    <Megaphone className="h-6 w-6" />
+                    <Megaphone className="h-5 w-5 sm:h-6 sm:w-6" />
                   ) : (
-                    <Bell className="h-6 w-6" />
+                    <Bell className="h-5 w-5 sm:h-6 sm:w-6" />
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate font-semibold">{titleOf(c)}</p>
+                    <p dir="auto" className="min-w-0 max-w-full truncate font-semibold">{titleOf(c)}</p>
                     <Badge
                       variant="outline"
                       className={cn(
@@ -263,7 +264,8 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                </div>
+                <div className="flex items-center justify-end gap-2 max-sm:border-t max-sm:border-border/60 max-sm:pt-2.5">
                   <Switch checked={c.active} onCheckedChange={(v) => toggleActive(c, v)} />
                   <Button
                     size="icon"

@@ -10,7 +10,7 @@
  */
 import { useState } from 'react';
 import { Check, Copy, Terminal, ListOrdered } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
@@ -33,34 +33,32 @@ export function MobileBuildGuideTab({ settings }: { settings: MobileAppSettings 
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center gap-2">
-            <ListOrdered className="h-4 w-4 text-primary" />
-            <CardTitle className="text-base">{t('admin.mobileApp.buildGuide.title')}</CardTitle>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t('admin.mobileApp.buildGuide.subtitle')}
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <AdminPanel
+        icon={ListOrdered}
+        title={t('admin.mobileApp.buildGuide.title')}
+        description={t('admin.mobileApp.buildGuide.subtitle')}
+      >
+        <ol className="relative space-y-5">
           {STEPS.map((step, index) => (
-            <div key={step} className="flex gap-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+            <li key={step} className="relative flex gap-3">
+              {index < STEPS.length - 1 && (
+                <span className="absolute bottom-[-1.25rem] start-3.5 top-8 w-px bg-border" aria-hidden />
+              )}
+              <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary tabular-nums">
                 {index + 1}
               </span>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 pt-0.5">
                 <p className="text-sm font-semibold">
                   {t(`admin.mobileApp.buildGuide.steps.${step}.title` as TranslationKey)}
                 </p>
-                <p className="mt-0.5 whitespace-pre-line text-xs text-muted-foreground">
+                <p className="mt-0.5 whitespace-pre-line text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {t(`admin.mobileApp.buildGuide.steps.${step}.body` as TranslationKey, ios)}
                 </p>
               </div>
-            </div>
+            </li>
           ))}
-        </CardContent>
-      </Card>
+        </ol>
+      </AdminPanel>
 
       <SettingsSection
         icon={Terminal}

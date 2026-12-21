@@ -12,11 +12,11 @@
  * only reports whether it is present and which Firebase project it targets.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, SlidersHorizontal, Send, Layers, Languages, Mail, Activity, Loader2 } from 'lucide-react';
+import { Bell, SlidersHorizontal, Send, Layers, Languages, Mail, Activity, Loader2, Server, Power, Flame } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
+import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -79,55 +79,88 @@ export default function AdminNotificationsPage() {
 
   if (isLoading || !draft || !data) {
     return (
-      <div className="space-y-6 p-6">
-        <Skeleton className="h-12 w-72" />
+      <div className="space-y-6">
+        <Skeleton className="h-12 w-72 max-w-full" />
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}
+        </div>
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
+  const ready = data.transport.configured;
+
   return (
-    <div className="space-y-6 p-6 pb-28">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Bell className="h-5 w-5" />
-          </span>
-          <div>
-            <h1 className="text-xl font-bold">{t('admin.notifications.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('admin.notifications.subtitle')}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant={data.transport.configured ? 'default' : 'destructive'}>
-            {data.transport.configured
-              ? t('admin.notifications.status.transportReady')
-              : t('admin.notifications.status.transportMissing')}
-          </Badge>
-          {!draft.push_enabled && (
-            <Badge variant="secondary">{t('admin.notifications.status.pausedBadge')}</Badge>
-          )}
-        </div>
-      </header>
+    <div className="space-y-6">
+      <AdminPageHeader
+        icon={Bell}
+        title={t('admin.notifications.title')}
+        description={t('admin.notifications.subtitle')}
+        meta={
+          <>
+            <StatusPill tone={ready ? 'success' : 'danger'}>
+              {ready
+                ? t('admin.notifications.status.transportReady')
+                : t('admin.notifications.status.transportMissing')}
+            </StatusPill>
+            {!draft.push_enabled && (
+              <StatusPill tone="warning">{t('admin.notifications.status.pausedBadge')}</StatusPill>
+            )}
+          </>
+        }
+      />
 
       {error && (
-        <p className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+        <p className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
           {t('admin.notifications.common.loadFailed')}
         </p>
       )}
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile
+          icon={Server}
+          tone={ready ? 'success' : 'danger'}
+          label={t('adminPages.notifications.tileTransport')}
+          value={ready ? t('admin.notifications.status.loaded') : t('admin.notifications.status.notLoaded')}
+        />
+        <StatTile
+          icon={Power}
+          tone={draft.push_enabled ? 'info' : 'warning'}
+          label={t('adminPages.notifications.tilePush')}
+          value={draft.push_enabled ? t('adminPages.notifications.pushOn') : t('adminPages.notifications.pushOff')}
+        />
+        <StatTile
+          icon={Layers}
+          tone="violet"
+          label={t('adminPages.notifications.tileCategories')}
+          value={draft.categories.length}
+          hint={t('adminPages.notifications.tileCategoriesHint')}
+        />
+        <StatTile
+          icon={Flame}
+          tone="sky"
+          label={t('adminPages.notifications.tileProject')}
+          value={
+            data.transport.projectId
+              ? <bdi dir="ltr" data-latin-digits="" className="font-mono text-sm sm:text-base">{data.transport.projectId}</bdi>
+              : <span className="text-muted-foreground">{t('adminPages.notifications.notSet')}</span>
+          }
+        />
+      </div>
+
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        <AdminTabsList>
           {TABS.map((entry) => (
-            <TabsTrigger key={entry.value} value={entry.value} className="gap-1.5">
+            <AdminTabsTrigger key={entry.value} value={entry.value}>
               <entry.icon className="h-4 w-4" />
               {t(`admin.notifications.tabs.${entry.value}` as TranslationKey)}
-            </TabsTrigger>
+            </AdminTabsTrigger>
           ))}
-        </TabsList>
+        </AdminTabsList>
 
-        <TabsContent value="status" className="space-y-4">
+        <TabsContent value="status" className="mt-0 space-y-4">
           <NotificationStatusTab
             transport={data.transport}
             draft={draft}
@@ -135,33 +168,33 @@ export default function AdminNotificationsPage() {
             active={tab === 'status'}
           />
         </TabsContent>
-        <TabsContent value="policy" className="space-y-4">
+        <TabsContent value="policy" className="mt-0 space-y-4">
           <NotificationPolicyTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="delivery" className="space-y-4">
+        <TabsContent value="delivery" className="mt-0 space-y-4">
           <NotificationDeliveryTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="categories" className="space-y-4">
+        <TabsContent value="categories" className="mt-0 space-y-4">
           <NotificationCategoriesTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="templates" className="space-y-4">
+        <TabsContent value="templates" className="mt-0 space-y-4">
           <NotificationTemplatesTab draft={draft} set={set} />
         </TabsContent>
-        <TabsContent value="email" className="space-y-4">
+        <TabsContent value="email" className="mt-0 space-y-4">
           <NotificationEmailTab />
         </TabsContent>
-        <TabsContent value="diagnostics" className="space-y-4">
+        <TabsContent value="diagnostics" className="mt-0 space-y-4">
           <NotificationDiagnosticsTab active={tab === 'diagnostics'} draft={draft} set={set} />
         </TabsContent>
       </Tabs>
 
       {dirty && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-card/95 px-6 py-3 backdrop-blur-xl lg:start-72">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
-            <p className="text-sm text-muted-foreground">
+        <div className="sticky bottom-3 z-30 rounded-2xl border bg-card/95 p-3 shadow-lg backdrop-blur-xl sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 text-sm text-muted-foreground">
               {t('admin.notifications.common.unsaved')}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
               <Button variant="ghost" size="sm" onClick={() => setDraft(data.settings)}>
                 {t('admin.notifications.common.discard')}
               </Button>

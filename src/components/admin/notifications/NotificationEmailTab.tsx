@@ -16,8 +16,9 @@
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Mail, Send } from 'lucide-react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Clock, Loader2, Mail, Megaphone, Send, Server } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -211,16 +212,13 @@ export function NotificationEmailTab() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <Mail className="h-5 w-5" />
-            {t('admin.notifications.email.title')}
-          </CardTitle>
-          <CardDescription>{t('admin.notifications.email.subtitle')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div className="flex items-start justify-between gap-6">
+      <AdminPanel
+        icon={Mail}
+        title={t('admin.notifications.email.title')}
+        description={t('admin.notifications.email.subtitle')}
+      >
+        <div className="space-y-5">
+          <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/30 p-3">
             <div className="min-w-0">
               <div className="text-sm font-medium">{t('admin.notifications.email.masterLabel')}</div>
               <div className="mt-0.5 text-[12.5px] text-muted-foreground">
@@ -230,11 +228,11 @@ export function NotificationEmailTab() {
             <Switch checked={local.enabled} onCheckedChange={(v) => set({ enabled: v })} />
           </div>
 
-          <div className="space-y-1 border-t border-border/60 pt-4">
+          <div className="space-y-2">
             <div className="text-[13px] font-semibold">{t('admin.notifications.email.typesTitle')}</div>
-            <div className="divide-y divide-border/60">
+            <div className="divide-y rounded-xl border px-3">
               {TYPES.map((type) => (
-                <div key={type} className="flex items-start justify-between gap-6 py-3">
+                <div key={type} className="flex items-start justify-between gap-4 py-3">
                   <div className="min-w-0">
                     <div className="text-sm">{t(`admin.notifications.email.${type}` as TranslationKey)}</div>
                     {WITH_HELP.has(type) && (
@@ -252,15 +250,16 @@ export function NotificationEmailTab() {
               ))}
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('admin.notifications.email.timingTitle')}</CardTitle>
-          <CardDescription>{t('admin.notifications.email.timingHelp')}</CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <AdminPanel
+        icon={Clock}
+        tone="sky"
+        title={t('admin.notifications.email.timingTitle')}
+        description={t('admin.notifications.email.timingHelp')}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <Label className="text-[12.5px] text-muted-foreground">
               {t('admin.notifications.email.unreadAfter')}
@@ -317,15 +316,16 @@ export function NotificationEmailTab() {
               className="mt-1.5"
             />
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('admin.notifications.email.providerTitle')}</CardTitle>
-          <CardDescription>{t('admin.notifications.email.providerHelp')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel
+        icon={Server}
+        tone="violet"
+        title={t('admin.notifications.email.providerTitle')}
+        description={t('admin.notifications.email.providerHelp')}
+      >
+        <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -348,21 +348,22 @@ export function NotificationEmailTab() {
             ))}
           </div>
           {providerWarning && (
-            <p className="text-[12.5px] text-amber-600 dark:text-amber-500">{providerWarning}</p>
+            <p className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-[12.5px] text-amber-700 dark:text-amber-400">{providerWarning}</p>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('admin.notifications.email.announceTitle')}</CardTitle>
-          <CardDescription>
-            {announcementsOn
-              ? t('admin.notifications.email.announceHelp').replace('{cap}', String(data.announcements_per_hour))
-              : t('admin.notifications.email.announceDisabled')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel
+        icon={Megaphone}
+        tone={announcementsOn ? 'info' : 'neutral'}
+        title={t('admin.notifications.email.announceTitle')}
+        description={
+          announcementsOn
+            ? t('admin.notifications.email.announceHelp').replace('{cap}', String(data.announcements_per_hour))
+            : t('admin.notifications.email.announceDisabled')
+        }
+      >
+        <div className="space-y-3">
           <div>
             <Label className="text-[12.5px] text-muted-foreground">
               {t('admin.notifications.email.announceSubject')}
@@ -392,28 +393,28 @@ export function NotificationEmailTab() {
             type="button"
             disabled={!announcementsOn || !title.trim() || !body.trim() || announce.isPending}
             onClick={() => announce.mutate()}
-            className="gap-2"
+            className="gap-2 max-sm:w-full"
           >
             {announce.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             {t('admin.notifications.email.announceSend')}
           </Button>
           {data.announcements?.length > 0 && (
-            <div className="space-y-1 border-t border-border/60 pt-3">
+            <div className="space-y-2 border-t pt-4">
               <div className="text-[13px] font-semibold">{t('admin.notifications.email.announceRecent')}</div>
-              <ul className="divide-y divide-border/60">
+              <ul className="divide-y rounded-xl border">
                 {data.announcements.map((a) => (
-                  <li key={a.id} className="flex items-start justify-between gap-4 py-2 text-[12.5px]">
-                    <span className="min-w-0 truncate">{a.title}</span>
-                    <span className="shrink-0 text-muted-foreground">
+                  <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2.5 text-[12.5px]">
+                    <span className="min-w-0 flex-1 truncate font-medium">{a.title}</span>
+                    <StatusPill tone={a.status === 'done' ? 'success' : a.status === 'cancelled' ? 'neutral' : 'info'}>
                       {t(ANNOUNCEMENT_STATUS[a.status] ?? ANNOUNCEMENT_STATUS.sending).replace('{count}', String(a.recipients_queued))}
-                    </span>
+                    </StatusPill>
                   </li>
                 ))}
               </ul>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
     </div>
   );
 }

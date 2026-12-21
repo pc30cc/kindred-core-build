@@ -9,8 +9,9 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
+import { Loader2, Save } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -75,24 +76,22 @@ export default function SignupAccessCard() {
   };
 
   return (
-    <Card>
-      <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5 text-primary" />
-            <CardTitle className="text-base">{t('admin.coreSettings.signupAccess.title' as TranslationKey)}</CardTitle>
-          </div>
-          <Button size="sm" onClick={save} disabled={!dirty || saving}>
-            {t('admin.brandingPage.common.save' as TranslationKey)}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">{t('admin.coreSettings.signupAccess.hint' as TranslationKey)}</p>
-      </CardHeader>
-      <CardContent>
+    <AdminPanel
+      icon={UserPlus}
+      tone="info"
+      title={t('admin.coreSettings.signupAccess.title' as TranslationKey)}
+      description={t('admin.coreSettings.signupAccess.hint' as TranslationKey)}
+      action={
+        <Button size="sm" onClick={save} disabled={!dirty || saving}>
+          {saving ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
+          {t('admin.brandingPage.common.save' as TranslationKey)}
+        </Button>
+      }
+    >
         {isLoading ? (
           <Skeleton className="h-10 w-full max-w-sm" />
         ) : (
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start justify-between gap-4 rounded-lg border bg-muted/20 p-3 sm:p-4">
             <div className="grid gap-1">
               <Label htmlFor="signup-enabled">{t('admin.coreSettings.signupAccess.label' as TranslationKey)}</Label>
               <p className="text-xs text-muted-foreground">
@@ -108,7 +107,6 @@ export default function SignupAccessCard() {
             />
           </div>
         )}
-      </CardContent>
-    </Card>
+    </AdminPanel>
   );
 }

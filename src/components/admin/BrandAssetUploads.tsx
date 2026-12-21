@@ -177,14 +177,15 @@ export function BrandAssetUploads({ background }: { background?: string | null }
   };
 
   return (
-    <div className="space-y-5" data-brand-assets>
+    <div className="space-y-3" data-brand-assets>
+      <div className="grid gap-3 lg:grid-cols-3">
       {rows.map((row) => (
-        <div key={row.variant} className="space-y-2" data-brand-asset={row.variant}>
+        <div key={row.variant} className="flex min-w-0 flex-col gap-2 rounded-xl border bg-muted/20 p-3 sm:p-4" data-brand-asset={row.variant}>
           <div className="flex flex-wrap items-center gap-2">
             <Label className="text-sm font-medium text-foreground">{t(row.label)}</Label>
             {!row.uploaded && <Badge variant="secondary">{t(row.standIn)}</Badge>}
           </div>
-          <p className="text-xs text-muted-foreground">{t(row.hint)}</p>
+          <p className="flex-1 text-xs text-muted-foreground">{t(row.hint)}</p>
           <div className="flex gap-3">
             <Tile src={row.onLight} dark={false} symbol={row.variant === 'symbol'} label={t('admin.brandingPage.identity.onLight')} />
             <Tile src={row.onDark} dark symbol={row.variant === 'symbol'} label={t('admin.brandingPage.identity.onDark')} />
@@ -216,6 +217,7 @@ export function BrandAssetUploads({ background }: { background?: string | null }
           </div>
         </div>
       ))}
+      </div>
       <p className="text-[11px] text-muted-foreground">{t('admin.brandingPage.identity.emailNote')}</p>
     </div>
   );

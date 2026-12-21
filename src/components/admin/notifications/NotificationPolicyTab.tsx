@@ -9,8 +9,9 @@
 import { SlidersHorizontal, Moon, Gauge } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
-  SettingsSection, FieldGrid, SelectField, SwitchField, TextField,
+  FieldGrid, SelectField, SwitchField, TextField,
 } from '@/components/admin/settings/SettingsFields';
+import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import type { PushPlatformSettings, PushScope } from '@/hooks/useAdminNotifications';
 
 export function NotificationPolicyTab({
@@ -24,7 +25,7 @@ export function NotificationPolicyTab({
 
   return (
     <div className="space-y-4">
-      <SettingsSection
+      <NotificationPanel
         icon={SlidersHorizontal}
         heading={t('admin.notifications.policy.title')}
         caption={t('admin.notifications.policy.caption')}
@@ -59,9 +60,9 @@ export function NotificationPolicyTab({
             onChange={(default_sound) => set({ default_sound })}
           />
         </FieldGrid>
-      </SettingsSection>
+      </NotificationPanel>
 
-      <SettingsSection
+      <NotificationPanel
         icon={Moon}
         heading={t('admin.notifications.policy.quietHours')}
         caption={t('admin.notifications.policy.quietHoursHint')}
@@ -101,12 +102,12 @@ export function NotificationPolicyTab({
           checked={draft.mention_bypasses_quiet_hours}
           onChange={(mention_bypasses_quiet_hours) => set({ mention_bypasses_quiet_hours })}
         />
-        <p className="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">
+        <NotificationNote>
           {t('admin.notifications.policy.quietWrapNote')}
-        </p>
-      </SettingsSection>
+        </NotificationNote>
+      </NotificationPanel>
 
-      <SettingsSection
+      <NotificationPanel
         icon={Gauge}
         heading={t('admin.notifications.policy.guardrails')}
         caption={t('admin.notifications.policy.guardrailsHint')}
@@ -123,7 +124,7 @@ export function NotificationPolicyTab({
             }
           />
         </FieldGrid>
-      </SettingsSection>
+      </NotificationPanel>
     </div>
   );
 }

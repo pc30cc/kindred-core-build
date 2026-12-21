@@ -9,8 +9,9 @@
  * help (`platform_support_settings`, docs/PLATFORM_SUPPORT.md).
  */
 import { useState } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { SlidersHorizontal } from 'lucide-react';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { LifeBuoy, SlidersHorizontal, UserPlus } from 'lucide-react';
+import { AdminPageHeader, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import SignupAccessCard from './verification/SignupAccessCard';
 import SignupDeliveryCard from './verification/SignupDeliveryCard';
@@ -22,30 +23,26 @@ export default function CoreSettingsPage() {
   const [tab, setTab] = useState('signup');
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-start gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <SlidersHorizontal className="h-5 w-5" />
-        </span>
-        <div>
-          <h1 className="text-xl font-bold">{t('admin.coreSettings.title' as TranslationKey)}</h1>
-          <p className="text-sm text-muted-foreground">{t('admin.coreSettings.subtitle' as TranslationKey)}</p>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        icon={SlidersHorizontal}
+        title={t('admin.coreSettings.title' as TranslationKey)}
+        description={t('admin.coreSettings.subtitle' as TranslationKey)}
+      />
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="signup">{t('admin.coreSettings.tabSignup' as TranslationKey)}</TabsTrigger>
-          <TabsTrigger value="support">{t('admin.coreSettings.tabSupport' as TranslationKey)}</TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        <AdminTabsList>
+          <AdminTabsTrigger value="signup"><UserPlus className="h-4 w-4" />{t('admin.coreSettings.tabSignup' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="support"><LifeBuoy className="h-4 w-4" />{t('admin.coreSettings.tabSupport' as TranslationKey)}</AdminTabsTrigger>
+        </AdminTabsList>
 
-        <TabsContent value="signup" className="space-y-4">
+        <TabsContent value="signup" className="mt-0 space-y-4">
           <SignupAccessCard />
           <SignupDeliveryCard />
           <SignupPlanCard />
         </TabsContent>
 
-        <TabsContent value="support" className="space-y-4">
+        <TabsContent value="support" className="mt-0 space-y-4">
           <PlatformSupportCard />
         </TabsContent>
       </Tabs>

@@ -8,15 +8,16 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
+import { Loader2, Save } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Rocket } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { adminFetch } from '@/hooks/useAdmin';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 type SignupPlanChoice = 'trial' | 'free';
 
@@ -30,7 +31,7 @@ export default function SignupPlanCard() {
   const { data: settings, isLoading } = useQuery({
     queryKey: ['platform_settings'],
     queryFn: async () => {
-      const body = await adminFetch<{ settings: any }>('/api/admin/management/platform-settings');
+      const body = await adminFetch<{ settings: Record<string, unknown> | null }>('/api/admin/management/platform-settings');
       return body.settings;
     },
   });
@@ -44,7 +45,7 @@ export default function SignupPlanCard() {
   const save = async () => {
     setSaving(true);
     try {
-      const body = await adminFetch<{ success: boolean; settings: any }>('/api/admin/management/platform-settings', {
+      const body = await adminFetch<{ success: boolean; settings: Record<string, unknown> | null }>('/api/admin/management/platform-settings', {
         method: 'PUT',
         body: JSON.stringify({
           signup_default_plan_mode: choice,
@@ -52,15 +53,15 @@ export default function SignupPlanCard() {
       });
       const saved = body.settings ?? {};
       if (!('signup_default_plan_mode' in saved)) {
-        throw new Error(t('admin.coreSettings.signupNotSupported' as any));
+        throw new Error(t('admin.coreSettings.signupNotSupported' as TranslationKey));
       }
       qc.setQueryData(['platform_settings'], saved);
       setDirty(false);
-      toast({ title: t('admin.brandingPage.settings.saved' as any) });
+      toast({ title: t('admin.brandingPage.settings.saved' as TranslationKey) });
     } catch (e) {
       toast({
-        title: t('admin.brandingPage.common.error' as any),
-        description: e instanceof Error ? e.message : t('admin.brandingPage.common.saveFailed' as any),
+        title: t('admin.brandingPage.common.error' as TranslationKey),
+        description: e instanceof Error ? e.message : t('admin.brandingPage.common.saveFailed' as TranslationKey),
         variant: 'destructive',
       });
     } finally {
@@ -69,35 +70,32 @@ export default function SignupPlanCard() {
   };
 
   return (
-    <Card>
-      <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Rocket className="h-5 w-5 text-primary" />
-            <CardTitle className="text-base">{t('admin.coreSettings.signupPlan.title' as any)}</CardTitle>
-          </div>
-          <Button size="sm" onClick={save} disabled={!dirty || saving}>
-            {t('admin.brandingPage.common.save' as any)}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">{t('admin.coreSettings.signupPlan.hint' as any)}</p>
-      </CardHeader>
-      <CardContent>
+    <AdminPanel
+      icon={Rocket}
+      tone="success"
+      title={t('admin.coreSettings.signupPlan.title' as TranslationKey)}
+      description={t('admin.coreSettings.signupPlan.hint' as TranslationKey)}
+      action={
+        <Button size="sm" onClick={save} disabled={!dirty || saving}>
+          {saving ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
+          {t('admin.brandingPage.common.save' as TranslationKey)}
+        </Button>
+      }
+    >
         {isLoading ? (
           <Skeleton className="h-16 w-full max-w-sm" />
         ) : (
           <div className="grid max-w-sm gap-1.5">
-            <Label>{t('admin.coreSettings.signupPlan.plan' as any)}</Label>
+            <Label>{t('admin.coreSettings.signupPlan.plan' as TranslationKey)}</Label>
             <Select value={choice} onValueChange={(v: SignupPlanChoice) => { setChoice(v); setDirty(true); }}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="trial">{t('admin.coreSettings.signupPlan.modeTrial' as any)}</SelectItem>
-                <SelectItem value="free">{t('admin.coreSettings.signupPlan.modeFree' as any)}</SelectItem>
+                <SelectItem value="trial">{t('admin.coreSettings.signupPlan.modeTrial' as TranslationKey)}</SelectItem>
+                <SelectItem value="free">{t('admin.coreSettings.signupPlan.modeFree' as TranslationKey)}</SelectItem>
               </SelectContent>
             </Select>
           </div>
         )}
-      </CardContent>
-    </Card>
+    </AdminPanel>
   );
 }

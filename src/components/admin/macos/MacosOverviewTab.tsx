@@ -19,6 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { StatTile } from '@/components/admin/AdminUi';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection } from '@/components/admin/settings/SettingsFields';
 import { API_BASE } from '@/lib/api';
@@ -33,20 +34,6 @@ import { cn } from '@/lib/utils';
 
 /** How many versions / OS releases the overview lists before cutting off. */
 const TOP = 5;
-
-function Stat({ icon: Icon, label, value, tone }: { icon: typeof Activity; label: string; value: string; tone: string }) {
-  return (
-    <div className="flex items-center gap-3 rounded-2xl border border-border/70 bg-card p-4">
-      <span className={cn('flex h-11 w-11 items-center justify-center rounded-full', tone)}>
-        <Icon className="h-5 w-5" />
-      </span>
-      <div>
-        <p className="text-2xl font-bold tabular-nums">{value}</p>
-        <p className="text-xs text-muted-foreground">{label}</p>
-      </div>
-    </div>
-  );
-}
 
 /** A label / value row of the status cards. */
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -112,10 +99,10 @@ export function MacosOverviewTab({
           </p>
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Stat icon={Radio} label={t('admin.macosApp.overview.online')} value={fmt(live.online)} tone="bg-emerald-500/10 text-emerald-600" />
-              <Stat icon={Users} label={t('admin.macosApp.overview.users')} value={fmt(live.users)} tone="bg-primary/10 text-primary" />
-              <Stat icon={Building2} label={t('admin.macosApp.overview.workspaces')} value={fmt(live.workspaces)} tone="bg-violet-500/10 text-violet-600" />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <StatTile icon={Radio} tone="success" label={t('admin.macosApp.overview.online')} value={fmt(live.online)} />
+              <StatTile icon={Users} label={t('admin.macosApp.overview.users')} value={fmt(live.users)} />
+              <StatTile icon={Building2} tone="violet" className="col-span-2 sm:col-span-1" label={t('admin.macosApp.overview.workspaces')} value={fmt(live.workspaces)} />
             </div>
             {live.online === 0 ? (
               <p className="text-xs text-muted-foreground">{t('admin.macosApp.overview.noneOnline')}</p>

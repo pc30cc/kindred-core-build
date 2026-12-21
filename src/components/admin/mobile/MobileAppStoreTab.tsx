@@ -13,9 +13,9 @@
  */
 import { useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, CircleDashed, Filter, XCircle,
+  AlertTriangle, CheckCircle2, ChevronDown, CircleDashed, ClipboardCheck, Filter, XCircle,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -54,75 +54,67 @@ export function MobileAppStoreTab({
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle className="text-base">{t('admin.mobileApp.appStore.title')}</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {t('admin.mobileApp.appStore.subtitle')}
-              </p>
-            </div>
-            <div className="flex items-center gap-1 rounded-xl border border-border/70 p-1">
-              <Filter className="mx-1.5 h-3.5 w-3.5 text-muted-foreground" />
-              {(['all', 'todo', 'blockers'] as FilterMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setFilter(mode)}
-                  className={cn(
-                    'rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
-                    filter === mode
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:bg-muted',
-                  )}
-                >
-                  {t(`admin.mobileApp.appStore.filter.${mode}` as TranslationKey)}
-                </button>
-              ))}
-            </div>
+      <AdminPanel
+        icon={ClipboardCheck}
+        tone={summary.submittable ? 'success' : 'danger'}
+        title={t('admin.mobileApp.appStore.title')}
+        description={t('admin.mobileApp.appStore.subtitle')}
+        action={(
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border bg-card p-1">
+            <Filter className="mx-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            {(['all', 'todo', 'blockers'] as FilterMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setFilter(mode)}
+                className={cn(
+                  'shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
+                  filter === mode
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:bg-muted',
+                )}
+              >
+                {t(`admin.mobileApp.appStore.filter.${mode}` as TranslationKey)}
+              </button>
+            ))}
           </div>
-        </CardHeader>
-        <CardContent>
-          <p
-            className={cn(
-              'rounded-xl p-3 text-sm',
-              summary.submittable
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                : 'bg-destructive/10 text-destructive',
-            )}
-          >
+        )}
+      >
+        <p
+          className={cn(
+            'flex items-start gap-2 rounded-xl border p-3 text-sm',
+            summary.submittable
+              ? 'border-success/30 bg-success/10 text-success'
+              : 'border-destructive/30 bg-destructive/10 text-destructive',
+          )}
+        >
+          {summary.submittable
+            ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
+          <span className="min-w-0">
             {summary.submittable
               ? t('admin.mobileApp.appStore.readyMessage')
               : t('admin.mobileApp.appStore.blockedMessage', { count: summary.blockers })}
-          </p>
-        </CardContent>
-      </Card>
+          </span>
+        </p>
+      </AdminPanel>
 
       {GROUP_ORDER.map((group) => {
         const groupChecks = visible.filter((check) => check.group === group);
         if (!groupChecks.length) return null;
         const open = groupChecks.filter((check) => check.status !== 'pass').length;
         return (
-          <Card key={group}>
-            <CardHeader className="pb-2">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-base">
-                    {t(`admin.mobileApp.groups.${group}.title` as TranslationKey)}
-                  </CardTitle>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t(`admin.mobileApp.groups.${group}.description` as TranslationKey)}
-                  </p>
-                </div>
-                {open > 0 && (
-                  <Badge variant="secondary">
-                    {t('admin.mobileApp.appStore.openCount', { count: open })}
-                  </Badge>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-1.5">
+          <AdminPanel
+            key={group}
+            icon={open > 0 ? CircleDashed : CheckCircle2}
+            tone={open > 0 ? 'warning' : 'success'}
+            title={t(`admin.mobileApp.groups.${group}.title` as TranslationKey)}
+            description={t(`admin.mobileApp.groups.${group}.description` as TranslationKey)}
+            action={open > 0 ? (
+              <StatusPill tone="warning">{t('admin.mobileApp.appStore.openCount', { count: open })}</StatusPill>
+            ) : undefined}
+          >
+            <div className="space-y-1.5">
               {groupChecks.map((check) => (
                 <CheckRow
                   key={check.id}
@@ -132,8 +124,8 @@ export function MobileAppStoreTab({
                   pending={acknowledge.isPending}
                 />
               ))}
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         );
       })}
     </div>
@@ -159,10 +151,10 @@ function CheckRow({
     check.status === 'pass' ? CheckCircle2 : check.status === 'fail' ? XCircle : CircleDashed;
   const tone =
     check.status === 'pass'
-      ? 'text-emerald-600'
+      ? 'text-success'
       : check.status === 'fail'
         ? 'text-destructive'
-        : 'text-amber-600';
+        : 'text-warning';
 
   // A manual requirement can be acknowledged; a failing one is a real
   // configuration gap and must be fixed, not ticked off.

@@ -12,8 +12,9 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import {
-  SettingsSection, FieldGrid, SelectField, SwitchField, TextField,
+  FieldGrid, SelectField, SwitchField, TextField,
 } from '@/components/admin/settings/SettingsFields';
+import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import type {
   InterruptionLevel, PushPlatformSettings, ThreadStrategy,
 } from '@/hooks/useAdminNotifications';
@@ -29,7 +30,7 @@ export function NotificationDeliveryTab({
 
   return (
     <div className="space-y-4">
-      <SettingsSection
+      <NotificationPanel
         icon={Bell}
         heading={t('admin.notifications.delivery.title')}
         caption={t('admin.notifications.delivery.caption')}
@@ -82,9 +83,9 @@ export function NotificationDeliveryTab({
 
         {(draft.interruption_level === 'time-sensitive' ||
           draft.interruption_level === 'critical') && (
-          <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400">
+          <NotificationNote tone="warning">
             {t('admin.notifications.delivery.entitlementWarning')}
-          </p>
+          </NotificationNote>
         )}
 
         <div className="grid gap-1.5">
@@ -104,9 +105,9 @@ export function NotificationDeliveryTab({
             {t('admin.notifications.delivery.relevanceHint')}
           </p>
         </div>
-      </SettingsSection>
+      </NotificationPanel>
 
-      <SettingsSection
+      <NotificationPanel
         icon={Layers3}
         heading={t('admin.notifications.delivery.grouping')}
         caption={t('admin.notifications.delivery.groupingHint')}
@@ -137,9 +138,9 @@ export function NotificationDeliveryTab({
             onChange={(provisional_authorization) => set({ provisional_authorization })}
           />
         </FieldGrid>
-      </SettingsSection>
+      </NotificationPanel>
 
-      <SettingsSection
+      <NotificationPanel
         icon={Volume2}
         heading={t('admin.notifications.delivery.sound')}
         caption={t('admin.notifications.delivery.soundHint')}
@@ -180,12 +181,12 @@ export function NotificationDeliveryTab({
               step={5}
               onValueChange={([value]) => set({ critical_alert_volume: value / 100 })}
             />
-            <p className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400">
+            <NotificationNote tone="warning">
               {t('admin.notifications.delivery.criticalWarning')}
-            </p>
+            </NotificationNote>
           </div>
         )}
-      </SettingsSection>
+      </NotificationPanel>
     </div>
   );
 }

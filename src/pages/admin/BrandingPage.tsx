@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import EmailTemplatesTab from '@/components/admin/EmailTemplatesTab';
 import { BrandAssetUploads } from '@/components/admin/BrandAssetUploads';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -16,7 +16,8 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
-import { Loader2, Palette, Type, Link2, Save, Eye, Mail, Plus, Pencil, Trash2, Settings2, Smartphone } from 'lucide-react';
+import { Loader2, Palette, Type, Link2, Save, Eye, Mail, Trash2, Settings2, Smartphone, Info } from 'lucide-react';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminFetch } from '@/hooks/useAdmin';
 import {
@@ -119,17 +120,16 @@ function VisualIdentitySection() {
   if (isLoading) return <LoadingCard />;
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2"><Palette className="h-5 w-5 text-primary" /><CardTitle className="text-foreground">{t('admin.brandingPage.identity.title')}</CardTitle></div>
-          <Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+    <AdminPanel
+      icon={Palette}
+      tone="info"
+      title={t('admin.brandingPage.identity.title')}
+      description={t('admin.brandingPage.identity.description')}
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
-        </div>
-        <CardDescription>{t('admin.brandingPage.identity.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
+    >
+    <div className="space-y-5">
         {/* The logo and symbol: uploads, saved on their own (each control
             saves at once); the favicon and the app icons are made from the
             symbol. The old URL fields are gone from here, their columns
@@ -140,7 +140,7 @@ function VisualIdentitySection() {
             <p className="text-sm font-medium text-foreground">{t('admin.brandingPage.identity.legacyTitle')}</p>
             <p className="text-xs text-muted-foreground">{t(international ? 'admin.brandingPage.identity.legacyHintUnused' : 'admin.brandingPage.identity.legacyHint')}</p>
             {legacy.map(([field, label]) => (
-              <div key={field} className="flex items-center gap-2" data-legacy-brand-url={field}>
+              <div key={field} className="flex flex-wrap items-center gap-2" data-legacy-brand-url={field}>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs text-muted-foreground">{t(label)}</p>
                   <p className="truncate font-mono text-xs text-foreground" dir="ltr">{branding?.[field]}</p>
@@ -190,8 +190,8 @@ function VisualIdentitySection() {
             </div>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -234,17 +234,16 @@ function UiDefaultsSection() {
   const fontSizes: UiFontSize[] = ['xs', 'sm', 'md', 'lg', 'xl'];
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2"><Type className="h-5 w-5 text-primary" /><CardTitle className="text-foreground">{t('admin.brandingPage.uiDefaults.title')}</CardTitle></div>
-          <Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+    <AdminPanel
+      icon={Type}
+      tone="violet"
+      title={t('admin.brandingPage.uiDefaults.title')}
+      description={t('admin.brandingPage.uiDefaults.description')}
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
-        </div>
-        <CardDescription>{t('admin.brandingPage.uiDefaults.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    >
+    <div className="space-y-6">
         {/* Font size */}
         <div className="space-y-2">
           <Label className="text-sm font-medium text-foreground">{t('interface.fontSize')}</Label>
@@ -311,8 +310,8 @@ function UiDefaultsSection() {
         </div>
 
         <p className="text-xs text-muted-foreground">{t('admin.brandingPage.uiDefaults.note')}</p>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -646,27 +645,26 @@ function SettingsSection() {
   return (
     <div className="space-y-6">
       <Tabs value={settingsTab} onValueChange={setSettingsTab}>
-        <TabsList className="h-auto w-full justify-start overflow-x-auto">
-          <TabsTrigger value="general" className="gap-1.5"><Wrench className="h-4 w-4" /> {t('admin.brandingPage.settings.tabs.general')}</TabsTrigger>
-          <TabsTrigger value="region" className="gap-1.5"><Flag className="h-4 w-4" /> {t('admin.brandingPage.settings.tabs.region')}</TabsTrigger>
-          <TabsTrigger value="languages" className="gap-1.5"><Languages className="h-4 w-4" /> {t('admin.brandingPage.settings.tabs.languages')}</TabsTrigger>
-          <TabsTrigger value="billing" className="gap-1.5"><CreditCard className="h-4 w-4" /> {t('admin.brandingPage.settings.tabs.billing')}</TabsTrigger>
-          <TabsTrigger value="localized" className="gap-1.5"><Globe className="h-4 w-4" /> {t('admin.brandingPage.settings.tabs.localized')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="general"><Wrench className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.general')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="region"><Flag className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.region')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="languages"><Languages className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.languages')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="billing"><CreditCard className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.billing')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="localized"><Globe className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.localized')}</AdminTabsTrigger>
+        </AdminTabsList>
 
         {/* ── General Settings ── */}
         <TabsContent value="general" className="mt-4">
-          <Card className="bg-card border-border">
-            <CardHeader className="pb-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2"><Wrench className="h-5 w-5 text-primary" /><CardTitle>{t('admin.brandingPage.settings.general.title')}</CardTitle></div>
-                <Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
+          <AdminPanel
+            icon={Wrench}
+            tone="info"
+            title={t('admin.brandingPage.settings.general.title')}
+            description={t('admin.brandingPage.settings.general.description')}
+            action=<Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
                   <Save className="h-4 w-4 me-1" />{t('admin.brandingPage.common.save')}
                 </Button>
-              </div>
-              <CardDescription>{t('admin.brandingPage.settings.general.description')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
+          >
+          <div className="space-y-6">
               <div className="grid gap-5 md:grid-cols-2">
                 <div className="grid gap-1.5">
                   <Label>{t('admin.brandingPage.settings.general.defaultLanguage')}</Label>
@@ -729,23 +727,22 @@ function SettingsSection() {
                   </div>
                 )}
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* ── Country / Region ── */}
         <TabsContent value="region" className="mt-4">
-          <Card className="bg-card border-border">
-            <CardHeader className="pb-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2"><Flag className="h-5 w-5 text-primary" /><CardTitle>{t('admin.brandingPage.settings.region.title')}</CardTitle></div>
-                <Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
+          <AdminPanel
+            icon={Flag}
+            tone="success"
+            title={t('admin.brandingPage.settings.region.title')}
+            description={t('admin.brandingPage.settings.region.description')}
+            action=<Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
                   <Save className="h-4 w-4 me-1" />{t('admin.brandingPage.common.save')}
                 </Button>
-              </div>
-              <CardDescription>{t('admin.brandingPage.settings.region.description')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
+          >
+          <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
                 {REGION_MODES.map((mode) => {
                   const meta = REGION_META[mode];
@@ -754,7 +751,8 @@ function SettingsSection() {
                     <button
                       key={mode}
                       onClick={() => pickRegion(mode)}
-                      className={`text-left rounded-xl border p-4 transition-colors ${
+                      type="button"
+                      className={`min-w-0 text-start rounded-xl border p-4 transition-colors ${
                         selected ? 'border-primary/50 bg-primary/10 ring-2 ring-primary/30' : 'border-border bg-muted/20 hover:bg-muted/40'
                       }`}
                     >
@@ -780,37 +778,34 @@ function SettingsSection() {
                 {t('admin.brandingPage.settings.region.currency')}{' '}
                 <strong className="text-foreground">{regionCurrency(regionMode)}</strong>
               </p>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* ── Languages ── */}
         <TabsContent value="languages" className="mt-4">
           {languagesPinned && (
-            <Card className="bg-muted/30 border-border mb-4">
-              <CardContent className="p-4 text-sm text-muted-foreground">
-                {REGION_META[regionMode].flag} {t('admin.brandingPage.settings.languages.locked', { languages: REGION_META[regionMode].languages })}
-              </CardContent>
-            </Card>
+            <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3.5 text-sm text-muted-foreground sm:p-4">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <p className="min-w-0">{REGION_META[regionMode].flag} {t('admin.brandingPage.settings.languages.locked', { languages: REGION_META[regionMode].languages })}</p>
+            </div>
           )}
           {regionMode === 'iran' && (
-            <Card className="bg-muted/30 border-border mb-4">
-              <CardContent className="p-4 text-sm text-muted-foreground">
-                {REGION_META.iran.flag} {t('admin.brandingPage.settings.languages.iranNote')}
-              </CardContent>
-            </Card>
+            <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3.5 text-sm text-muted-foreground sm:p-4">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <p className="min-w-0">{REGION_META.iran.flag} {t('admin.brandingPage.settings.languages.iranNote')}</p>
+            </div>
           )}
-          <Card className="bg-card border-border">
-            <CardHeader className="pb-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2"><Languages className="h-5 w-5 text-primary" /><CardTitle>{t('admin.brandingPage.settings.languages.title')}</CardTitle></div>
-                <Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
+          <AdminPanel
+            icon={Languages}
+            tone="sky"
+            title={t('admin.brandingPage.settings.languages.title')}
+            description={languagesDescription}
+            action=<Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
                   <Save className="h-4 w-4 me-1" />{t('admin.brandingPage.common.save')}
                 </Button>
-              </div>
-              <CardDescription>{languagesDescription}</CardDescription>
-            </CardHeader>
-            <CardContent>
+          >
+          <div>
               <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {ALL_LOCALES.map(l => {
                   const isActive = activeLocales.includes(l.code);
@@ -820,7 +815,8 @@ function SettingsSection() {
                       key={l.code}
                       onClick={() => { if (!isDefault && !languagesPinned) toggleLocale(l.code); }}
                       disabled={languagesPinned}
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors text-left disabled:cursor-not-allowed disabled:opacity-60 ${
+                      type="button"
+                      className={`flex min-w-0 items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors text-start disabled:cursor-not-allowed disabled:opacity-60 ${
                         isActive ? 'bg-primary/10 border-primary/30 text-foreground' : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted/50'
                       } ${isDefault ? 'ring-2 ring-primary/50' : ''}`}
                     >
@@ -838,24 +834,23 @@ function SettingsSection() {
                   );
                 })}
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* ── Payment Gateways per Locale ── */}
         <TabsContent value="billing" className="mt-4">
-          <Card className="bg-card border-border">
-            <CardHeader className="pb-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2"><CreditCard className="h-5 w-5 text-primary" /><CardTitle>{t('admin.brandingPage.settings.billing.title')}</CardTitle></div>
-                <Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
+          <AdminPanel
+            icon={CreditCard}
+            tone="warning"
+            title={t('admin.brandingPage.settings.billing.title')}
+            description={t('admin.brandingPage.settings.billing.description')}
+            action=<Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
                   <Save className="h-4 w-4 me-1" />{t('admin.brandingPage.common.save')}
                 </Button>
-              </div>
-              <CardDescription>{t('admin.brandingPage.settings.billing.description')}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
+          >
+          <div>
+              <Table className="admin-table-cards">
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t('admin.brandingPage.settings.billing.language')}</TableHead>
@@ -867,11 +862,13 @@ function SettingsSection() {
                     const l = ALL_LOCALES.find(x => x.code === code);
                     return (
                       <TableRow key={code}>
-                        <TableCell className="font-medium">
-                          <span className="me-2">{l?.flag}</span>{l ? localeLabel(l.code) : code}
-                          {code === defaultLocale && <Badge variant="outline" className="ms-2 text-[10px]">{t('admin.brandingPage.common.default')}</Badge>}
+                        <TableCell className="font-medium" data-primary data-label={t('admin.brandingPage.settings.billing.language')}>
+                          <span className="inline-flex items-center gap-2">
+                            <span>{l?.flag}</span>{l ? localeLabel(l.code) : code}
+                            {code === defaultLocale && <Badge variant="outline" className="text-[10px]">{t('admin.brandingPage.common.default')}</Badge>}
+                          </span>
                         </TableCell>
-                        <TableCell>
+                        <TableCell data-label={t('admin.brandingPage.settings.billing.gateway')}>
                           <Select
                             value={shownBillingProvider(code)}
                             onValueChange={(v) => {
@@ -879,7 +876,7 @@ function SettingsSection() {
                               setSettingsDirty(true);
                             }}
                           >
-                            <SelectTrigger className="w-52"><SelectValue /></SelectTrigger>
+                            <SelectTrigger className="w-52 max-w-full"><SelectValue /></SelectTrigger>
                             <SelectContent>
                               {billingProviders.map(p => (
                                 <SelectItem key={p.value} value={p.value}>{p.value === 'none' ? t('admin.brandingPage.settings.billing.none') : p.label}</SelectItem>
@@ -892,32 +889,33 @@ function SettingsSection() {
                   })}
                 </TableBody>
               </Table>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* ── Localized Text ── */}
         <TabsContent value="localized" className="mt-4">
-          <Card className="bg-card border-border">
-            <CardHeader className="pb-4">
-              <div className="flex items-center gap-2"><Globe className="h-5 w-5 text-primary" /><CardTitle>{t('admin.brandingPage.settings.localized.title')}</CardTitle></div>
-              <CardDescription>{t('admin.brandingPage.settings.localized.description')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
+          <AdminPanel
+            icon={Globe}
+            tone="violet"
+            title={t('admin.brandingPage.settings.localized.title')}
+            description={t('admin.brandingPage.settings.localized.description')}
+          >
+            <div className="space-y-4">
               <Tabs value={activeLocale} onValueChange={setActiveLocale}>
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <TabsList className="flex-wrap">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <AdminTabsList className="sm:max-w-[calc(100%-10rem)]">
                     {activeLocales.map((code) => {
                       const l = ALL_LOCALES.find(x => x.code === code);
                       return (
-                        <TabsTrigger key={code} value={code} className="gap-1.5">
+                        <AdminTabsTrigger key={code} value={code} className="gap-1.5">
                           {l?.flag} {l ? localeLabel(l.code) : code}
                           {code === defaultLocale && <Badge variant="outline" className="text-[10px] px-1 py-0">{t('admin.brandingPage.common.default')}</Badge>}
                           {dirtyLocales.has(code) && <Badge variant="secondary" className="text-[10px] px-1 py-0">{t('admin.brandingPage.common.unsaved')}</Badge>}
-                        </TabsTrigger>
+                        </AdminTabsTrigger>
                       );
                     })}
-                  </TabsList>
+                  </AdminTabsList>
                   <Button size="sm" onClick={() => handleSaveBranding(activeLocale)} disabled={!dirtyLocales.has(activeLocale) || upsert.isPending}>
                     {upsert.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
                     {t('admin.brandingPage.settings.localized.saveLocale', { locale: activeLocale.toUpperCase() })}
@@ -934,8 +932,8 @@ function SettingsSection() {
                   </TabsContent>
                 ))}
               </Tabs>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
       </Tabs>
     </div>
@@ -978,24 +976,23 @@ function DomainUrlsSection() {
   if (isLoading) return <LoadingCard />;
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2"><Link2 className="h-5 w-5 text-primary" /><CardTitle className="text-foreground">{t('admin.brandingPage.domains.title')}</CardTitle></div>
-          <Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+    <AdminPanel
+      icon={Link2}
+      tone="neutral"
+      title={t('admin.brandingPage.domains.title')}
+      description={t('admin.brandingPage.domains.description')}
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
-        </div>
-        <CardDescription>{t('admin.brandingPage.domains.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
+    >
+    <div>
         <div className="grid gap-5 md:grid-cols-2">
           {DOMAIN_FIELDS.map((f) => (
             <FieldRow key={f.key} label={t(`admin.brandingPage.domains.fields.${f.key}.label` as never)} desc={t(`admin.brandingPage.domains.fields.${f.key}.hint` as never)} value={(form as Record<string, unknown>)?.[f.key] as string ?? ''} onChange={(v) => set(f.key, v)} placeholder={f.placeholder} />
           ))}
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -1040,7 +1037,7 @@ function useSessionTab(key: string, initial: string): [string, (next: string) =>
 // ── Loading placeholder ──
 function LoadingCard() {
   return (
-    <Card className="bg-card border-border">
+    <Card className="shadow-sm">
       <CardContent className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </CardContent>
@@ -1061,22 +1058,17 @@ export default function AdminBrandingPage() {
     setTab(next);
   };
   return (
-    <div className="space-y-6 max-w-4xl animate-fade-in">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">{t('admin.brandingPage.title')}</h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          {t('admin.brandingPage.subtitle')}
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-5xl space-y-6 animate-fade-in">
+      <AdminPageHeader icon={Palette} title={t('admin.brandingPage.title')} description={t('admin.brandingPage.subtitle')} />
 
       <Tabs value={tab} onValueChange={changeTab}>
-        <TabsList className="w-full justify-start flex-wrap">
-          <TabsTrigger value="identity" className="gap-1.5"><Palette className="h-4 w-4" /> {t('admin.brandingPage.tabs.identity')}</TabsTrigger>
-          <TabsTrigger value="settings" className="gap-1.5"><Settings2 className="h-4 w-4" /> {t('admin.brandingPage.tabs.settings')}</TabsTrigger>
-          <TabsTrigger value="email-templates" className="gap-1.5"><Mail className="h-4 w-4" /> {t('admin.brandingPage.tabs.emailTemplates')}</TabsTrigger>
-          <TabsTrigger value="ui-defaults" className="gap-1.5"><Type className="h-4 w-4" /> {t('admin.brandingPage.tabs.uiDefaults')}</TabsTrigger>
-          <TabsTrigger value="domains" className="gap-1.5"><Link2 className="h-4 w-4" /> {t('admin.brandingPage.tabs.domains')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="identity"><Palette className="h-4 w-4" />{t('admin.brandingPage.tabs.identity')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="settings"><Settings2 className="h-4 w-4" />{t('admin.brandingPage.tabs.settings')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="email-templates"><Mail className="h-4 w-4" />{t('admin.brandingPage.tabs.emailTemplates')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="ui-defaults"><Type className="h-4 w-4" />{t('admin.brandingPage.tabs.uiDefaults')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="domains"><Link2 className="h-4 w-4" />{t('admin.brandingPage.tabs.domains')}</AdminTabsTrigger>
+        </AdminTabsList>
         <TabsContent value="identity" className="mt-4"><VisualIdentitySection /></TabsContent>
         <TabsContent value="ui-defaults" className="mt-4"><UiDefaultsSection /></TabsContent>
 

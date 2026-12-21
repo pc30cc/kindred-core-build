@@ -15,7 +15,8 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { SettingsSection, FieldGrid, SwitchField, TextField } from '@/components/admin/settings/SettingsFields';
+import { FieldGrid, SwitchField, TextField } from '@/components/admin/settings/SettingsFields';
+import { NotificationPanel } from './NotificationPanel';
 import { toast } from '@/hooks/use-toast';
 import { useI18n, useTranslation } from '@/i18n';
 import {
@@ -31,7 +32,7 @@ export function NotificationLogCleanup({
   draft: PushPlatformSettings;
   set: (patch: Partial<PushPlatformSettings>) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const { locale } = useI18n();
   const days = draft.dispatch_log_retention_days;
   const { data: stats } = useDispatchLogStats(days);
@@ -85,8 +86,9 @@ export function NotificationLogCleanup({
     : [];
 
   return (
-    <SettingsSection
+    <NotificationPanel
       icon={Eraser}
+      tone="warning"
       heading={t('admin.notifications.diagnostics.cleanup.title')}
       caption={t('admin.notifications.diagnostics.cleanup.caption')}
       action={
@@ -121,18 +123,18 @@ export function NotificationLogCleanup({
       </FieldGrid>
 
       {facts.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border lg:grid-cols-4">
           {facts.map((fact) => (
-            <div key={fact.label} className="rounded-xl border border-border/70 p-3">
-              <p className="text-xs text-muted-foreground">{fact.label}</p>
-              <p className="mt-1 text-sm font-semibold tabular-nums">{fact.value}</p>
+            <div key={fact.label} className="min-w-0 bg-card p-3">
+              <dt className="text-xs text-muted-foreground">{fact.label}</dt>
+              <dd className="mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">{fact.value}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       )}
 
       <AlertDialog open={confirming} onOpenChange={(open) => !open && !purge.isPending && setConfirming(false)}>
-        <AlertDialogContent>
+        <AlertDialogContent dir={dir} className={dir === 'rtl' ? 'text-right' : undefined}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('admin.notifications.diagnostics.cleanup.confirmTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -142,7 +144,7 @@ export function NotificationLogCleanup({
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
             <AlertDialogCancel disabled={purge.isPending}>
               {t('admin.notifications.diagnostics.cleanup.cancel')}
             </AlertDialogCancel>
@@ -160,6 +162,6 @@ export function NotificationLogCleanup({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SettingsSection>
+    </NotificationPanel>
   );
 }

@@ -13,8 +13,9 @@
  * Branding, else the International edition's RESPOK lockup or the Iranian
  * edition's Persian logotype), else the name.
  */
+import { Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -70,12 +71,8 @@ export function PoweredBySection({ settings, onSave, saving }: Props) {
       : SHIPS_IRAN_KIT && localKit ? WEBYAR_BRAND.logo.light : '';
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('admin.widgetSettingsPage.poweredBy.title')}</CardTitle>
-        <CardDescription>{t('admin.widgetSettingsPage.poweredBy.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
+    <AdminPanel icon={Sparkles} title={t('admin.widgetSettingsPage.poweredBy.title')} description={t('admin.widgetSettingsPage.poweredBy.description')}>
+      <div className="space-y-5">
         <div className="flex items-center justify-between rounded-lg border border-border p-4 bg-muted/20">
           <div className="space-y-0.5">
             <Label className="text-sm font-medium">{t('admin.widgetSettingsPage.poweredBy.master')}</Label>
@@ -170,7 +167,7 @@ export function PoweredBySection({ settings, onSave, saving }: Props) {
         >
           {saving ? t('admin.widgetSettingsPage.poweredBy.saving') : t('admin.widgetSettingsPage.poweredBy.save')}
         </Button>
-      </CardContent>
-    </Card>
+      </div>
+    </AdminPanel>
   );
 }

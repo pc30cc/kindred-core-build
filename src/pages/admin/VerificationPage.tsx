@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useEffect, useId, useMemo, useState, type ElementType } from 'react';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, type Tone } from '@/components/admin/AdminUi';
+import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,7 +14,10 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { ShieldOff, ShieldCheck, Database, Mail, MessageSquare, KeyRound, RotateCcw } from 'lucide-react';
+import {
+  ShieldOff, ShieldCheck, Database, Mail, MessageSquare, KeyRound, RotateCcw, Activity, ListChecks, Eye, History,
+  Pencil, Info, Check, Minus,
+} from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatPattern as format } from '@/lib/date';
 import {
@@ -42,11 +45,7 @@ function newRequestId(): string {
 }
 
 function GateBadge({ ok, label }: { ok: boolean; label: string }) {
-  return (
-    <Badge variant={ok ? 'default' : 'outline'} className={ok ? 'bg-emerald-600/20 text-emerald-500 border-emerald-600/30' : 'text-muted-foreground'}>
-      {label}
-    </Badge>
-  );
+  return <StatusPill tone={ok ? 'success' : 'neutral'} icon={ok ? Check : Minus}>{label}</StatusPill>;
 }
 
 export default function AdminVerificationPage() {
@@ -75,140 +74,176 @@ export default function AdminVerificationPage() {
     [overview.data],
   );
 
+  const readiness = overview.data?.readiness;
+  const purposes = overview.data?.purposes ?? [];
+  const providerText = (kind: 'email' | 'sms', s: ProviderReadinessState) =>
+    t(`admin.verification.readiness.${kind}${s === 'configured' ? 'Ok' : s === 'unconfigured' ? 'Missing' : s === 'invalid' ? 'Invalid' : 'Unavailable'}` as TranslationKey);
+  const cryptoText = readiness?.status === 'error'
+    ? `${t('admin.verification.readiness.cryptoError')}${readiness.cryptoErrorCode ? ` (${readiness.cryptoErrorCode})` : ''}`
+    : readiness?.pepperConfigured
+      ? t('admin.verification.readiness.cryptoConfigured')
+      : t('admin.verification.readiness.cryptoUnconfigured');
+  const cryptoTone: Tone = readiness?.status === 'error' ? 'danger' : readiness?.pepperConfigured ? 'success' : 'neutral';
+  const PT = {
+    purpose: t('admin.verification.table.purpose'),
+    channel: t('admin.verification.table.channel'),
+    admin: t('admin.verification.table.adminConfigured'),
+    consumer: t('admin.verification.table.consumerReady'),
+    deployment: t('admin.verification.table.deploymentReady'),
+    effective: t('admin.verification.table.effective'),
+    updated: t('admin.verification.table.updated'),
+    actions: t('admin.verification.table.actions'),
+    time: t('admin.verification.audit.timestamp'),
+    action: t('admin.verification.audit.action'),
+    actor: t('admin.verification.audit.actor'),
+    locale: t('admin.verification.audit.locale'),
+  };
+
   return (
     <div className="space-y-6" dir={dir}>
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">{t('admin.verification.title')}</h1>
-        <p className="text-muted-foreground text-sm mt-1">{t('admin.verification.subtitle')}</p>
-      </div>
+      <AdminPageHeader
+        icon={ShieldCheck}
+        title={t('admin.verification.title')}
+        description={t('admin.verification.subtitle')}
+        meta={overview.data ? (
+          activePurposes.length > 0
+            ? <StatusPill tone="success" icon={ShieldCheck}>{t('adminPages.securityVerify.activeCount', { count: String(activePurposes.length), total: String(purposes.length) })}</StatusPill>
+            : <StatusPill tone="warning" icon={ShieldOff}>{t('admin.verification.table.effectiveDormant')}</StatusPill>
+        ) : undefined}
+      />
 
       {activePurposes.length > 0 ? (
-        <Alert className="border-emerald-500/40 bg-emerald-500/10">
-          <ShieldCheck className="h-4 w-4 text-emerald-500" />
-          <AlertTitle className="text-emerald-600">{t('admin.verification.bannerActive.title')}</AlertTitle>
-          <AlertDescription>
-            {t('admin.verification.bannerActive.description')}{' '}
-            {activePurposes.map((p) => purposeName(p)).join('، ')}
-          </AlertDescription>
-        </Alert>
+        <div role="status" className="flex items-start gap-3 rounded-xl border border-success/30 bg-success/5 p-4 shadow-sm">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success"><ShieldCheck className="h-4 w-4" /></span>
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold text-foreground">{t('admin.verification.bannerActive.title')}</p>
+            <p className="mt-0.5 text-muted-foreground">{t('admin.verification.bannerActive.description')}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {activePurposes.map((p) => <StatusPill key={p} tone="success">{purposeName(p)}</StatusPill>)}
+            </div>
+          </div>
+        </div>
       ) : (
-        <Alert className="border-amber-500/40 bg-amber-500/10">
-          <ShieldOff className="h-4 w-4 text-amber-500" />
-          <AlertTitle className="text-amber-600">{t('admin.verification.banner.title')}</AlertTitle>
-          <AlertDescription>{t('admin.verification.banner.description')}</AlertDescription>
-        </Alert>
+        <div role="status" className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/5 p-4 shadow-sm">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning/15 text-warning"><ShieldOff className="h-4 w-4" /></span>
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold text-foreground">{t('admin.verification.banner.title')}</p>
+            <p className="mt-0.5 text-muted-foreground">{t('admin.verification.banner.description')}</p>
+          </div>
+        </div>
       )}
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="overview">{t('admin.verification.tabOverview')}</TabsTrigger>
-          <TabsTrigger value="purposes">{t('admin.verification.tabPurposes')}</TabsTrigger>
-          <TabsTrigger value="preview">{t('admin.verification.preview.title')}</TabsTrigger>
-          <TabsTrigger value="audit">{t('admin.verification.tabAudit')}</TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        <AdminTabsList>
+          <AdminTabsTrigger value="overview"><Activity className="h-4 w-4" />{t('admin.verification.tabOverview')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="purposes"><ListChecks className="h-4 w-4" />{t('admin.verification.tabPurposes')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="preview"><Eye className="h-4 w-4" />{t('admin.verification.preview.title')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="audit"><History className="h-4 w-4" />{t('admin.verification.tabAudit')}</AdminTabsTrigger>
+        </AdminTabsList>
 
-        <TabsContent value="overview" className="space-y-4">
-          
-          <Card>
-            <CardHeader><CardTitle className="text-base">{t('admin.verification.readiness.title')}</CardTitle></CardHeader>
-            <CardContent className="grid gap-3 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
-              <ReadinessRow
-                icon={<Database className="h-4 w-4" />}
-                label={t('admin.verification.readiness.database')}
-                ok={overview.data?.readiness.databaseAvailable ?? false}
-                okText={t('admin.verification.readiness.databaseOk')}
-                badText={t('admin.verification.readiness.databaseError')}
-              />
-              <ProviderReadinessRow
-                icon={<Mail className="h-4 w-4" />}
-                label={t('admin.verification.readiness.email')}
-                state={overview.data?.readiness.emailProviderStatus ?? 'unconfigured'}
-                textFor={(s) => t(`admin.verification.readiness.email${s === 'configured' ? 'Ok' : s === 'unconfigured' ? 'Missing' : s === 'invalid' ? 'Invalid' : 'Unavailable'}` as TranslationKey)}
-              />
-              <ProviderReadinessRow
-                icon={<MessageSquare className="h-4 w-4" />}
-                label={t('admin.verification.readiness.sms')}
-                state={overview.data?.readiness.smsProviderStatus ?? 'unconfigured'}
-                textFor={(s) => t(`admin.verification.readiness.sms${s === 'configured' ? 'Ok' : s === 'unconfigured' ? 'Missing' : s === 'invalid' ? 'Invalid' : 'Unavailable'}` as TranslationKey)}
-              />
-              <div className="rounded-lg border p-3 space-y-1 col-span-1 md:col-span-2 lg:col-span-3">
-                <div className="flex items-center gap-2 text-sm font-medium"><KeyRound className="h-4 w-4" />{t('admin.verification.readiness.crypto')}</div>
-                <div className="text-sm text-muted-foreground">
-                  {overview.data?.readiness.status === 'error'
-                    ? `${t('admin.verification.readiness.cryptoError')}${overview.data.readiness.cryptoErrorCode ? ` (${overview.data.readiness.cryptoErrorCode})` : ''}`
-                    : overview.data?.readiness.pepperConfigured
-                      ? t('admin.verification.readiness.cryptoConfigured')
-                      : t('admin.verification.readiness.cryptoUnconfigured')}
-                </div>
-                <div className="flex flex-wrap gap-4 text-xs text-muted-foreground pt-1">
-                  <span>{t('admin.verification.readiness.currentKeyVersion')}: {overview.data?.readiness.currentKeyVersion ?? t('admin.verification.readiness.none')}</span>
-                  <span>{t('admin.verification.readiness.stableIndexVersion')}: {overview.data?.readiness.stableIndexKeyVersion ?? '—'}</span>
-                  <span>{t('admin.verification.readiness.configuredVersions')}: {overview.data?.readiness.configuredKeyVersions.length ? overview.data.readiness.configuredKeyVersions.join(', ') : t('admin.verification.readiness.none')}</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+        <TabsContent value="overview" className="mt-0 space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <ReadinessTile
+              icon={Database}
+              label={t('admin.verification.readiness.database')}
+              tone={readiness?.databaseAvailable ? 'success' : 'neutral'}
+              text={readiness?.databaseAvailable ? t('admin.verification.readiness.databaseOk') : t('admin.verification.readiness.databaseError')}
+              loading={overview.isLoading}
+            />
+            <ReadinessTile
+              icon={Mail}
+              label={t('admin.verification.readiness.email')}
+              tone={providerTone(readiness?.emailProviderStatus ?? 'unconfigured')}
+              text={providerText('email', readiness?.emailProviderStatus ?? 'unconfigured')}
+              loading={overview.isLoading}
+            />
+            <ReadinessTile
+              icon={MessageSquare}
+              label={t('admin.verification.readiness.sms')}
+              tone={providerTone(readiness?.smsProviderStatus ?? 'unconfigured')}
+              text={providerText('sms', readiness?.smsProviderStatus ?? 'unconfigured')}
+              loading={overview.isLoading}
+            />
+          </div>
+
+          <AdminPanel
+            icon={KeyRound}
+            tone="violet"
+            title={t('admin.verification.readiness.crypto')}
+            description={t('admin.verification.readiness.title')}
+            action={<StatusPill tone={cryptoTone}>{cryptoText}</StatusPill>}
+          >
+            <dl className="grid gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3">
+              <KeyFigure label={t('admin.verification.readiness.currentKeyVersion')} value={readiness?.currentKeyVersion ?? t('admin.verification.readiness.none')} />
+              <KeyFigure label={t('admin.verification.readiness.stableIndexVersion')} value={readiness?.stableIndexKeyVersion ?? '—'} />
+              <KeyFigure label={t('admin.verification.readiness.configuredVersions')} value={readiness?.configuredKeyVersions.length ? readiness.configuredKeyVersions.join(', ') : t('admin.verification.readiness.none')} />
+            </dl>
+          </AdminPanel>
         </TabsContent>
 
-        <TabsContent value="purposes">
-          <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('admin.verification.table.purpose')}</TableHead>
-                    <TableHead>{t('admin.verification.table.channel')}</TableHead>
-                    <TableHead>{t('admin.verification.table.adminConfigured')}</TableHead>
-                    <TableHead>{t('admin.verification.table.consumerReady')}</TableHead>
-                    <TableHead>{t('admin.verification.table.deploymentReady')}</TableHead>
-                    <TableHead>{t('admin.verification.table.effective')}</TableHead>
-                    <TableHead>{t('admin.verification.table.updated')}</TableHead>
-                    <TableHead className="text-end">{t('admin.verification.table.actions')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(overview.data?.purposes ?? []).map((o) => (
-                    <TableRow key={o.purpose}>
-                      <TableCell>
+        <TabsContent value="purposes" className="mt-0">
+          <AdminPanel flush icon={ListChecks} title={t('admin.verification.tabPurposes')} description={t('adminPages.securityVerify.purposesHint')}>
+            <Table className="admin-table-cards">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{PT.purpose}</TableHead>
+                  <TableHead>{PT.channel}</TableHead>
+                  <TableHead>{PT.admin}</TableHead>
+                  <TableHead>{PT.consumer}</TableHead>
+                  <TableHead>{PT.deployment}</TableHead>
+                  <TableHead>{PT.effective}</TableHead>
+                  <TableHead>{PT.updated}</TableHead>
+                  <TableHead className="text-end">{PT.actions}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {overview.isLoading && (
+                  <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">{t('admin.verification.preview.loading')}</TableCell></TableRow>
+                )}
+                {purposes.map((o) => (
+                  <TableRow key={o.purpose}>
+                    <TableCell data-primary data-label={PT.purpose} className="min-w-[220px] max-md:min-w-0">
+                      <div className="min-w-0">
                         <div className="font-medium">{purposeName(o.purpose)}</div>
                         <div className="text-xs text-muted-foreground">{purposeDesc(o.purpose)}</div>
-                      </TableCell>
-                      <TableCell>{channelLabel(o.purpose)}</TableCell>
-                      <TableCell><YesNoBadge value={o.gates.adminEnabled} t={t} /></TableCell>
-                      <TableCell><YesNoBadge value={o.gates.consumerImplemented} t={t} /></TableCell>
-                      <TableCell><YesNoBadge value={o.gates.deploymentAllowlisted} t={t} /></TableCell>
-                      <TableCell>
-                        <Badge variant={o.gates.effectiveEnabled ? 'default' : 'secondary'}>
-                          {o.gates.effectiveEnabled ? t('admin.verification.table.effectiveActive') : t('admin.verification.table.effectiveDormant')}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {o.settings.updatedAt ? format(new Date(o.settings.updatedAt), 'PPp') : t('admin.verification.table.never')}
-                      </TableCell>
-                      <TableCell className="text-end">
-                        <Button size="sm" variant="outline" onClick={() => setEditingPurpose(o.purpose)}>
-                          {t('admin.verification.table.edit')}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+                      </div>
+                    </TableCell>
+                    <TableCell data-label={PT.channel} className="whitespace-nowrap text-sm">{channelLabel(o.purpose)}</TableCell>
+                    <TableCell data-label={PT.admin}><YesNoBadge value={o.gates.adminEnabled} t={t} /></TableCell>
+                    <TableCell data-label={PT.consumer}><YesNoBadge value={o.gates.consumerImplemented} t={t} /></TableCell>
+                    <TableCell data-label={PT.deployment}><YesNoBadge value={o.gates.deploymentAllowlisted} t={t} /></TableCell>
+                    <TableCell data-label={PT.effective}>
+                      {o.gates.effectiveEnabled
+                        ? <StatusPill tone="success" icon={ShieldCheck}>{t('admin.verification.table.effectiveActive')}</StatusPill>
+                        : <StatusPill tone="neutral" icon={ShieldOff}>{t('admin.verification.table.effectiveDormant')}</StatusPill>}
+                    </TableCell>
+                    <TableCell data-label={PT.updated} className="whitespace-nowrap text-xs text-muted-foreground">
+                      {o.settings.updatedAt ? format(new Date(o.settings.updatedAt), 'yyyy-MM-dd HH:mm') : t('admin.verification.table.never')}
+                    </TableCell>
+                    <TableCell className="text-end">
+                      <Button size="sm" variant="outline" onClick={() => setEditingPurpose(o.purpose)}>
+                        <Pencil className="me-1.5 h-3.5 w-3.5" />
+                        {t('admin.verification.table.edit')}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </AdminPanel>
         </TabsContent>
 
-        <TabsContent value="preview" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('admin.verification.preview.title')}</CardTitle>
-              <p className="text-sm text-muted-foreground">{t('admin.verification.preview.description')}</p>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center gap-3">
-                <Label>{t('admin.verification.preview.locale')}</Label>
+        <TabsContent value="preview" className="mt-0 space-y-4">
+          <AdminPanel
+            icon={Eye}
+            tone="sky"
+            title={t('admin.verification.preview.title')}
+            description={t('admin.verification.preview.description')}
+            action={(
+              <div className="flex items-center gap-2">
+                <Label className="text-xs text-muted-foreground">{t('admin.verification.preview.locale')}</Label>
                 <Select value={previewLocale} onValueChange={(v) => setPreviewLocale(v as Locale)}>
-                  <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-36"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="en">English</SelectItem>
                     <SelectItem value="fa">فارسی</SelectItem>
@@ -216,73 +251,81 @@ export default function AdminVerificationPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <p className="text-xs text-muted-foreground">{t('admin.verification.preview.fakeCodeNotice')}</p>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground">{t('admin.verification.preview.emailTemplateNote')}</p>
-                  {emailPreview.locale && emailPreview.locale !== previewLocale ? (
-                    <p className="text-xs text-amber-600" data-testid="verification-email-sent-in">
-                      {t('admin.verification.preview.emailSentIn', { language: t(`admin.brandingPage.languages.${emailPreview.locale}` as TranslationKey) })}
-                    </p>
-                  ) : null}
-                  {emailPreview.isLoading ? (
-                    <p className="text-sm text-muted-foreground">{t('admin.verification.preview.loading')}</p>
-                  ) : emailPreview.isError ? (
-                    <p className="text-sm text-destructive">{t('admin.verification.preview.emailFailed')}</p>
-                  ) : emailPreview.data ? (
-                    <>
-                      <div className="text-sm font-medium">{t('admin.verification.preview.emailSubject')}</div>
-                      <div className="rounded border p-2 text-sm" dir={emailPreview.locale === 'fa' ? 'rtl' : 'ltr'}>{emailPreview.data.subject}</div>
-                      <div className="text-sm font-medium">{t('admin.verification.preview.emailText')}</div>
-                      <pre className="rounded border p-2 text-sm whitespace-pre-wrap" dir={emailPreview.locale === 'fa' ? 'rtl' : 'ltr'}>{emailPreview.data.text}</pre>
-                      <div className="text-sm font-medium">{t('admin.verification.preview.emailHtml')}</div>
-                      {/*
-                        A fully locked-down sandbox: no script execution, no
-                        origin-equivalent access to this app's cookies or
-                        storage, no top-level navigation, no form submission,
-                        no popups — this renders the mail made from a Super
-                        Admin's template (the email core's render, as it is
-                        sent), so an empty sandbox allow-list is deliberate and
-                        must stay empty. The frame cannot be measured from
-                        here (its origin is opaque), so it is tall and scrolls.
-                        Proven by a static test (adminPreviewSandbox.test.ts)
-                        that fails the build if any allow-* token appears.
-                      */}
-                      <iframe
-                        title={t('admin.verification.preview.iframeTitle')}
-                        sandbox=""
-                        className="w-full h-[640px] rounded border"
-                        srcDoc={emailPreview.data.html}
-                      />
-                    </>
-                  ) : null}
-                </div>
-                <div className="space-y-2">
-                  {preview.isPending ? (
-                    <p className="text-sm text-muted-foreground">{t('admin.verification.preview.loading')}</p>
-                  ) : preview.data ? (
-                    <>
-                      <div className="text-sm font-medium">{t('admin.verification.preview.smsText')}</div>
-                      {preview.data.sms.providerTemplated ? (
-                        <p className="text-xs text-muted-foreground">{t('admin.verification.preview.smsProviderTemplatedNotice')}</p>
-                      ) : null}
-                      <div className="rounded border p-2 text-sm" dir={previewLocale === 'fa' ? 'rtl' : 'ltr'}>{preview.data.sms.text}</div>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+            )}
+          >
+            <p className="mb-4 flex items-start gap-2 rounded-lg border border-dashed bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t('admin.verification.preview.fakeCodeNotice')}</span>
+            </p>
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <section className="min-w-0 space-y-3 rounded-xl border p-3 sm:p-4">
+                <h3 className="flex items-center gap-2 text-sm font-semibold"><Mail className="h-4 w-4 text-muted-foreground" />{t('admin.verification.readiness.email')}</h3>
+                <p className="text-xs text-muted-foreground">{t('admin.verification.preview.emailTemplateNote')}</p>
+                {emailPreview.locale && emailPreview.locale !== previewLocale ? (
+                  <p className="text-xs text-warning" data-testid="verification-email-sent-in">
+                    {t('admin.verification.preview.emailSentIn', { language: t(`admin.brandingPage.languages.${emailPreview.locale}` as TranslationKey) })}
+                  </p>
+                ) : null}
+                {emailPreview.isLoading ? (
+                  <p className="text-sm text-muted-foreground">{t('admin.verification.preview.loading')}</p>
+                ) : emailPreview.isError ? (
+                  <p className="text-sm text-destructive">{t('admin.verification.preview.emailFailed')}</p>
+                ) : emailPreview.data ? (
+                  <>
+                    <div className="text-xs font-medium text-muted-foreground">{t('admin.verification.preview.emailSubject')}</div>
+                    <div className="rounded-lg border bg-muted/30 px-3 py-2 text-sm font-medium [overflow-wrap:anywhere]" dir={emailPreview.locale === 'fa' ? 'rtl' : 'ltr'}>{emailPreview.data.subject}</div>
+                    <div className="text-xs font-medium text-muted-foreground">{t('admin.verification.preview.emailText')}</div>
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/30 px-3 py-2 font-sans text-sm [overflow-wrap:anywhere]" dir={emailPreview.locale === 'fa' ? 'rtl' : 'ltr'}>{emailPreview.data.text}</pre>
+                    <div className="text-xs font-medium text-muted-foreground">{t('admin.verification.preview.emailHtml')}</div>
+                    {/*
+                      A fully locked-down sandbox: no script execution, no
+                      origin-equivalent access to this app's cookies or
+                      storage, no top-level navigation, no form submission,
+                      no popups — this renders the mail made from a Super
+                      Admin's template (the email core's render, as it is
+                      sent), so an empty sandbox allow-list is deliberate and
+                      must stay empty. The frame cannot be measured from
+                      here (its origin is opaque), so it is tall and scrolls.
+                      Proven by a static test (adminPreviewSandbox.test.ts)
+                      that fails the build if any allow-* token appears.
+                    */}
+                    <iframe
+                      title={t('admin.verification.preview.iframeTitle')}
+                      sandbox=""
+                      className="h-[640px] w-full rounded-lg border bg-white"
+                      srcDoc={emailPreview.data.html}
+                    />
+                  </>
+                ) : null}
+              </section>
+              <section className="min-w-0 space-y-3 self-start rounded-xl border p-3 sm:p-4">
+                <h3 className="flex items-center gap-2 text-sm font-semibold"><MessageSquare className="h-4 w-4 text-muted-foreground" />{t('admin.verification.preview.smsText')}</h3>
+                {preview.isPending ? (
+                  <p className="text-sm text-muted-foreground">{t('admin.verification.preview.loading')}</p>
+                ) : preview.data ? (
+                  <>
+                    {preview.data.sms.providerTemplated ? (
+                      <p className="text-xs text-muted-foreground">{t('admin.verification.preview.smsProviderTemplatedNotice')}</p>
+                    ) : null}
+                    <div className="max-w-sm rounded-2xl rounded-ss-sm bg-muted px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]" dir={previewLocale === 'fa' ? 'rtl' : 'ltr'}>{preview.data.sms.text}</div>
+                  </>
+                ) : null}
+              </section>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
-        <TabsContent value="audit" className="space-y-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle className="text-base">{t('admin.verification.audit.title')}</CardTitle>
-              <div className="flex items-center gap-2">
-                <Label className="text-sm">{t('admin.verification.audit.filterByPurpose')}</Label>
+        <TabsContent value="audit" className="mt-0 space-y-4">
+          <AdminPanel
+            flush
+            icon={History}
+            tone="neutral"
+            title={t('admin.verification.audit.title')}
+            action={(
+              <div className="flex min-w-0 items-center gap-2">
+                <Label className="shrink-0 text-xs text-muted-foreground">{t('admin.verification.audit.filterByPurpose')}</Label>
                 <Select value={auditFilter} onValueChange={(v) => setAuditFilter(v as VerificationPurpose | 'all')}>
-                  <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-56 max-w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">{t('admin.verification.audit.allPurposes')}</SelectItem>
                     {Object.keys(CHANNELS).map((p) => (
@@ -291,39 +334,41 @@ export default function AdminVerificationPage() {
                   </SelectContent>
                 </Select>
               </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('admin.verification.audit.timestamp')}</TableHead>
-                    <TableHead>{t('admin.verification.audit.purpose')}</TableHead>
-                    <TableHead>{t('admin.verification.audit.action')}</TableHead>
-                    <TableHead>{t('admin.verification.audit.actor')}</TableHead>
-                    <TableHead>{t('admin.verification.audit.locale')}</TableHead>
+            )}
+          >
+            <Table className="admin-table-cards">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{PT.purpose}</TableHead>
+                  <TableHead>{PT.time}</TableHead>
+                  <TableHead>{PT.action}</TableHead>
+                  <TableHead>{PT.actor}</TableHead>
+                  <TableHead>{PT.locale}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(audit.data?.rows ?? []).length === 0 && (
+                  <TableRow><TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
+                    <History className="mx-auto mb-2 h-8 w-8 opacity-50" />
+                    {t('admin.verification.audit.noRows')}
+                  </TableCell></TableRow>
+                )}
+                {(audit.data?.rows ?? []).map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell data-primary data-label={PT.purpose} className="font-medium">{purposeName(row.purpose)}</TableCell>
+                    <TableCell data-label={PT.time} className="whitespace-nowrap text-xs text-muted-foreground">{format(new Date(row.createdAt), 'yyyy-MM-dd HH:mm')}</TableCell>
+                    <TableCell data-label={PT.action}>
+                      {row.action === 'update'
+                        ? <StatusPill tone="info" icon={Pencil}>{t('admin.verification.audit.actionUpdate')}</StatusPill>
+                        : <StatusPill tone="warning" icon={RotateCcw}>{t('admin.verification.audit.actionReset')}</StatusPill>}
+                    </TableCell>
+                    <TableCell data-label={PT.actor} className="font-mono text-xs max-md:[overflow-wrap:anywhere]"><bdi>{row.actorProfileId ?? t('admin.verification.audit.unknownActor')}</bdi></TableCell>
+                    <TableCell data-label={PT.locale} className="text-xs uppercase"><bdi>{row.locale ?? '—'}</bdi></TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(audit.data?.rows ?? []).length === 0 && (
-                    <TableRow><TableCell colSpan={5} className="text-center text-sm text-muted-foreground py-6">{t('admin.verification.audit.noRows')}</TableCell></TableRow>
-                  )}
-                  {(audit.data?.rows ?? []).map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="text-xs">{format(new Date(row.createdAt), 'PPp')}</TableCell>
-                      <TableCell>{purposeName(row.purpose)}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {row.action === 'update' ? t('admin.verification.audit.actionUpdate') : t('admin.verification.audit.actionReset')}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">{row.actorProfileId ?? t('admin.verification.audit.unknownActor')}</TableCell>
-                      <TableCell className="text-xs">{row.locale ?? '—'}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+                ))}
+              </TableBody>
+            </Table>
+          </AdminPanel>
         </TabsContent>
       </Tabs>
 
@@ -338,33 +383,42 @@ export default function AdminVerificationPage() {
   );
 }
 
-function ReadinessRow({ icon, label, ok, okText, badText }: { icon: React.ReactNode; label: string; ok: boolean; okText: string; badText: string }) {
-  return (
-    <div className="rounded-lg border p-3 space-y-1">
-      <div className="flex items-center gap-2 text-sm font-medium">{icon}{label}</div>
-      <div className={`text-sm ${ok ? 'text-emerald-500' : 'text-muted-foreground'}`}>{ok ? okText : badText}</div>
-    </div>
-  );
-}
-
 /**
  * Providers are one of FOUR safe states, never a boolean — a stored
  * provider_name with no usable credential ('invalid') and a readiness
  * check that could not reach the database ('unavailable') both need to
  * read differently from 'configured' and from 'unconfigured'.
  */
-function ProviderReadinessRow({
-  icon, label, state, textFor,
-}: { icon: React.ReactNode; label: string; state: ProviderReadinessState; textFor: (s: ProviderReadinessState) => string }) {
-  const colorClass = state === 'configured'
-    ? 'text-emerald-500'
-    : state === 'invalid' || state === 'unavailable'
-      ? 'text-destructive'
-      : 'text-muted-foreground';
+function providerTone(state: ProviderReadinessState): Tone {
+  return state === 'configured' ? 'success' : state === 'invalid' || state === 'unavailable' ? 'danger' : 'neutral';
+}
+
+const READINESS_DOT: Record<Tone, string> = {
+  success: 'bg-success', danger: 'bg-destructive', warning: 'bg-warning', info: 'bg-primary', neutral: 'bg-muted-foreground/50',
+};
+
+function ReadinessTile({ icon, label, tone, text, loading }: { icon: ElementType; label: string; tone: Tone; text: string; loading?: boolean }) {
   return (
-    <div className="rounded-lg border p-3 space-y-1">
-      <div className="flex items-center gap-2 text-sm font-medium">{icon}{label}</div>
-      <div className={`text-sm ${colorClass}`}>{textFor(state)}</div>
+    <StatTile
+      icon={icon}
+      tone={tone}
+      label={label}
+      loading={loading}
+      value={(
+        <span className="flex items-start gap-2 text-sm font-semibold sm:text-base">
+          <span className={cn('mt-[0.45em] h-2 w-2 shrink-0 rounded-full', READINESS_DOT[tone])} aria-hidden />
+          {text}
+        </span>
+      )}
+    />
+  );
+}
+
+function KeyFigure({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="min-w-0 bg-card px-4 py-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 font-mono text-sm font-semibold [overflow-wrap:anywhere]"><bdi>{value}</bdi></dd>
     </div>
   );
 }
@@ -469,7 +523,7 @@ function PurposeEditorDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('admin.verification.editor.title', { purpose: t(`admin.verification.purposeNames.${purpose}` as TranslationKey) })}</DialogTitle>
           <DialogDescription>{t('admin.verification.editor.description')}</DialogDescription>
@@ -496,8 +550,8 @@ function PurposeEditorDialog({
             </div>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0">
               <Label htmlFor="admin-enabled">{t('admin.verification.editor.adminEnabled')}</Label>
               <p className="text-xs text-muted-foreground mt-1">
                 {adminEnabledBlocked ? t('admin.verification.editor.adminEnabledHintBlocked') : t('admin.verification.editor.adminEnabledHintOk')}
@@ -511,7 +565,7 @@ function PurposeEditorDialog({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <NumberField
               label={t('admin.verification.editor.otpLength')}
               ceilingLabel={t('admin.verification.editor.ceiling', { value: String(ceilings?.otpLength ?? '') })}
@@ -562,7 +616,7 @@ function PurposeEditorDialog({
               <Switch id="global-rl" checked={form.globalRateLimitEnabled} onCheckedChange={(v) => setForm({ ...form, globalRateLimitEnabled: v })} />
             </div>
             {form.globalRateLimitEnabled && (
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <NumberField label={t('admin.verification.editor.globalRateLimitMaxPerWindow')}
                   ceilingLabel={t('admin.verification.editor.ceiling', { value: String(ceilings?.globalRateLimitMaxPerWindowMax ?? '') })}
                   value={form.globalRateLimitMaxPerWindow ?? 1}
@@ -587,11 +641,11 @@ function PurposeEditorDialog({
           </div>
         </div>
 
-        <DialogFooter className="flex items-center justify-between sm:justify-between">
-          <Button variant="ghost" className="text-destructive gap-1" onClick={() => setConfirmReset(true)}>
+        <DialogFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Button variant="ghost" className="gap-1 text-destructive hover:text-destructive" onClick={() => setConfirmReset(true)}>
             <RotateCcw className="h-4 w-4" />{t('admin.verification.editor.reset')}
           </Button>
-          <div className="flex gap-2">
+          <div className="flex gap-2 [&>button]:flex-1 sm:[&>button]:flex-none">
             <Button variant="outline" onClick={onClose}>{t('admin.verification.editor.cancel')}</Button>
             <Button onClick={handleSave} disabled={updateMutation.isPending || hasWeakening}>
               {updateMutation.isPending ? t('admin.verification.editor.saving') : t('admin.verification.editor.save')}

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -27,8 +27,8 @@ import {
   fetchEnforcementNormalizations,
   type EnforcementFlags,
 } from '@/lib/admin-enforcement-api';
-import { AlertTriangle, ShieldAlert, ShieldOff, ShieldCheck, Play, Power, GitMerge } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { AlertTriangle, GitMerge, History, ListChecks, Play, Power, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 function fmtTime(iso: string, locale: string): string {
   return new Date(iso).toLocaleString(locale);
@@ -75,25 +75,25 @@ export default function EnforcementPanel() {
     mutationFn: (patch: Partial<EnforcementFlags>) => updateEnforcementFlags(patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['enforcement-flags'] });
-      toast({ title: t('admin.observability.enforcement.flagsUpdated' as any) });
+      toast({ title: t('admin.observability.enforcement.flagsUpdated' as TranslationKey) });
     },
     onError: (e: Error) =>
       toast({
-        title: t('admin.observability.enforcement.updateFailed' as any),
+        title: t('admin.observability.enforcement.updateFailed' as TranslationKey),
         description: e.message,
         variant: 'destructive',
       }),
   });
 
   const ruleMut = useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: any }) => updateEnforcementRule(id, patch),
+    mutationFn: ({ id, patch }: { id: string; patch: Parameters<typeof updateEnforcementRule>[1] }) => updateEnforcementRule(id, patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['enforcement-rules'] });
-      toast({ title: t('admin.observability.enforcement.ruleUpdated' as any) });
+      toast({ title: t('admin.observability.enforcement.ruleUpdated' as TranslationKey) });
     },
     onError: (e: Error) =>
       toast({
-        title: t('admin.observability.enforcement.ruleUpdateFailed' as any),
+        title: t('admin.observability.enforcement.ruleUpdateFailed' as TranslationKey),
         description: e.message,
         variant: 'destructive',
       }),
@@ -106,8 +106,8 @@ export default function EnforcementPanel() {
       qc.invalidateQueries({ queryKey: ['enforcement-breaches'] });
       qc.invalidateQueries({ queryKey: ['enforcement-actions'] });
       toast({
-        title: t('admin.observability.enforcement.cycleComplete' as any),
-        description: t('admin.observability.enforcement.cycleSummary' as any, {
+        title: t('admin.observability.enforcement.cycleComplete' as TranslationKey),
+        description: t('admin.observability.enforcement.cycleSummary' as TranslationKey, {
           triggered: data.enforcement?.triggered ?? 0,
           opened: data.slo?.opened ?? 0,
         }),
@@ -115,7 +115,7 @@ export default function EnforcementPanel() {
     },
     onError: (e: Error) =>
       toast({
-        title: t('admin.observability.enforcement.cycleFailed' as any),
+        title: t('admin.observability.enforcement.cycleFailed' as TranslationKey),
         description: e.message,
         variant: 'destructive',
       }),
@@ -125,11 +125,11 @@ export default function EnforcementPanel() {
     mutationFn: overrideEnforcementAction,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['enforcement-active'] });
-      toast({ title: t('admin.observability.enforcement.actionOverridden' as any) });
+      toast({ title: t('admin.observability.enforcement.actionOverridden' as TranslationKey) });
     },
     onError: (e: Error) =>
       toast({
-        title: t('admin.observability.enforcement.overrideFailed' as any),
+        title: t('admin.observability.enforcement.overrideFailed' as TranslationKey),
         description: e.message,
         variant: 'destructive',
       }),
@@ -147,24 +147,18 @@ export default function EnforcementPanel() {
   return (
     <div className="space-y-6">
       {/* Safety flags */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground flex items-center gap-2 text-sm">
-            <ShieldAlert className="h-4 w-4" /> {t('admin.observability.enforcement.safety.title' as any)}
-          </CardTitle>
-          <CardDescription>{t('admin.observability.enforcement.safety.description' as any)}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {flagsQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as any)}</p>}
+      <AdminPanel icon={ShieldAlert} title={t('admin.observability.enforcement.safety.title' as TranslationKey)} description={t('admin.observability.enforcement.safety.description' as TranslationKey)}>
+        <div className="space-y-4">
+          {flagsQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
           {flags && (
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="flex items-center justify-between rounded-md border border-border p-3">
                 <div>
                   <Label className="text-foreground flex items-center gap-2 text-sm">
-                    <Power className="h-3.5 w-3.5" /> {t('admin.observability.enforcement.safety.killSwitch' as any)}
+                    <Power className="h-3.5 w-3.5" /> {t('admin.observability.enforcement.safety.killSwitch' as TranslationKey)}
                   </Label>
                   <p className="text-muted-foreground text-xs">
-                    {t('admin.observability.enforcement.safety.killSwitchHint' as any)}
+                    {t('admin.observability.enforcement.safety.killSwitchHint' as TranslationKey)}
                   </p>
                 </div>
                 <Switch checked={flags.kill_switch} onCheckedChange={(v) => flagsMut.mutate({ kill_switch: v })} />
@@ -172,17 +166,17 @@ export default function EnforcementPanel() {
               <div className="flex items-center justify-between rounded-md border border-border p-3">
                 <div>
                   <Label className="text-foreground text-sm">
-                    {t('admin.observability.enforcement.safety.dryRun' as any)}
+                    {t('admin.observability.enforcement.safety.dryRun' as TranslationKey)}
                   </Label>
                   <p className="text-muted-foreground text-xs">
-                    {t('admin.observability.enforcement.safety.dryRunHint' as any)}
+                    {t('admin.observability.enforcement.safety.dryRunHint' as TranslationKey)}
                   </p>
                 </div>
                 <Switch checked={flags.dry_run} onCheckedChange={(v) => flagsMut.mutate({ dry_run: v })} />
               </div>
               <div className="rounded-md border border-border p-3">
                 <Label className="text-foreground text-sm">
-                  {t('admin.observability.enforcement.safety.maxConcurrent' as any)}
+                  {t('admin.observability.enforcement.safety.maxConcurrent' as TranslationKey)}
                 </Label>
                 <Input
                   type="number"
@@ -198,7 +192,7 @@ export default function EnforcementPanel() {
                   }}
                 />
                 <p className="text-muted-foreground mt-1 text-xs">
-                  {t('admin.observability.enforcement.safety.maxConcurrentHint' as any)}
+                  {t('admin.observability.enforcement.safety.maxConcurrentHint' as TranslationKey)}
                 </p>
               </div>
             </div>
@@ -207,76 +201,69 @@ export default function EnforcementPanel() {
             <div className="flex items-center gap-2">
               {flags?.kill_switch ? (
                 <Badge className="bg-destructive/15 text-destructive">
-                  <ShieldOff className="me-1 h-3 w-3" /> {t('admin.observability.enforcement.disabled' as any)}
+                  <ShieldOff className="me-1 h-3 w-3" /> {t('admin.observability.enforcement.disabled' as TranslationKey)}
                 </Badge>
               ) : (
                 <Badge className="bg-success/15 text-success">
-                  <ShieldCheck className="me-1 h-3 w-3" /> {t('admin.observability.enforcement.live' as any)}
+                  <ShieldCheck className="me-1 h-3 w-3" /> {t('admin.observability.enforcement.live' as TranslationKey)}
                 </Badge>
               )}
               {flags?.dry_run && (
-                <Badge variant="outline">{t('admin.observability.enforcement.dryRunBadge' as any)}</Badge>
+                <Badge variant="outline">{t('admin.observability.enforcement.dryRunBadge' as TranslationKey)}</Badge>
               )}
             </div>
             <Button size="sm" variant="outline" onClick={() => evalMut.mutate()} disabled={evalMut.isPending}>
               <Play className="me-1 h-3 w-3" />
               {evalMut.isPending
-                ? t('admin.observability.enforcement.running' as any)
-                : t('admin.observability.enforcement.evaluateNow' as any)}
+                ? t('admin.observability.enforcement.running' as TranslationKey)
+                : t('admin.observability.enforcement.evaluateNow' as TranslationKey)}
             </Button>
           </div>
-        </CardContent>
-      </Card>
+                </div>
+      </AdminPanel>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as any)}>
-        <TabsList>
-          <TabsTrigger value="overview">
-            {t('admin.observability.enforcement.tabs.active' as any, { count: active.length })}
-          </TabsTrigger>
-          <TabsTrigger value="rules">
-            {t('admin.observability.enforcement.tabs.rules' as any, { count: rules.length })}
-          </TabsTrigger>
-          <TabsTrigger value="breaches">
-            {t('admin.observability.enforcement.tabs.breaches' as any, { count: openBreaches.length })}
-          </TabsTrigger>
-          <TabsTrigger value="history">{t('admin.observability.enforcement.tabs.history' as any)}</TabsTrigger>
-          <TabsTrigger value="normalizations">
-            {t('admin.observability.enforcement.tabs.normalizations' as any, { count: norms.length })}
-          </TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="space-y-4">
+        <AdminTabsList>
+          <AdminTabsTrigger value="overview">
+            {t('admin.observability.enforcement.tabs.active' as TranslationKey, { count: active.length })}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="rules">
+            {t('admin.observability.enforcement.tabs.rules' as TranslationKey, { count: rules.length })}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="breaches">
+            {t('admin.observability.enforcement.tabs.breaches' as TranslationKey, { count: openBreaches.length })}
+          </AdminTabsTrigger>
+          <AdminTabsTrigger value="history">{t('admin.observability.enforcement.tabs.history' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="normalizations">
+            {t('admin.observability.enforcement.tabs.normalizations' as TranslationKey, { count: norms.length })}
+          </AdminTabsTrigger>
+        </AdminTabsList>
 
         {/* Active enforcement actions */}
-        <TabsContent value="overview">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-foreground text-sm">
-                {t('admin.observability.enforcement.active.title' as any)}
-              </CardTitle>
-              <CardDescription>{t('admin.observability.enforcement.active.description' as any)}</CardDescription>
-            </CardHeader>
-            <CardContent>
+        <TabsContent value="overview" className="mt-0">
+          <AdminPanel icon={ShieldCheck} tone="warning" title={t('admin.observability.enforcement.active.title' as TranslationKey)} description={t('admin.observability.enforcement.active.description' as TranslationKey)}>
               {active.length === 0 ? (
                 <p className="text-muted-foreground text-sm">
-                  {t('admin.observability.enforcement.active.empty' as any)}
+                  {t('admin.observability.enforcement.active.empty' as TranslationKey)}
                 </p>
               ) : (
-                <Table>
+                <Table className="admin-table-cards">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t('admin.observability.enforcement.action' as any)}</TableHead>
-                      <TableHead>{t('admin.observability.enforcement.rule' as any)}</TableHead>
-                      <TableHead>{t('admin.observability.enforcement.started' as any)}</TableHead>
-                      <TableHead>{t('admin.observability.enforcement.expires' as any)}</TableHead>
+                      <TableHead>{t('admin.observability.enforcement.action' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.enforcement.rule' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.enforcement.started' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.enforcement.expires' as TranslationKey)}</TableHead>
                       <TableHead></TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {active.map((a) => (
                       <TableRow key={a.id}>
-                        <TableCell className="font-mono text-xs">{a.action_type}</TableCell>
-                        <TableCell className="text-xs">{a.trigger_rule_slug || '—'}</TableCell>
-                        <TableCell className="text-xs">{fmtTime(a.started_at, locale)}</TableCell>
-                        <TableCell className="text-xs">{fmtTime(a.expires_at, locale)}</TableCell>
+                        <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{a.action_type}</TableCell>
+                        <TableCell data-label={t('admin.observability.enforcement.rule' as TranslationKey)} className="text-xs">{a.trigger_rule_slug || '—'}</TableCell>
+                        <TableCell data-label={t('admin.observability.enforcement.started' as TranslationKey)} className="text-xs">{fmtTime(a.started_at, locale)}</TableCell>
+                        <TableCell data-label={t('admin.observability.enforcement.expires' as TranslationKey)} className="text-xs">{fmtTime(a.expires_at, locale)}</TableCell>
                         <TableCell>
                           <Button
                             size="sm"
@@ -284,7 +271,7 @@ export default function EnforcementPanel() {
                             onClick={() => overrideMut.mutate(a.id)}
                             disabled={overrideMut.isPending}
                           >
-                            {t('admin.observability.enforcement.endNow' as any)}
+                            {t('admin.observability.enforcement.endNow' as TranslationKey)}
                           </Button>
                         </TableCell>
                       </TableRow>
@@ -292,20 +279,13 @@ export default function EnforcementPanel() {
                   </TableBody>
                 </Table>
               )}
-            </CardContent>
-          </Card>
+                      </AdminPanel>
         </TabsContent>
 
         {/* Rules */}
-        <TabsContent value="rules">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-foreground text-sm">
-                {t('admin.observability.enforcement.rules.title' as any)}
-              </CardTitle>
-              <CardDescription>{t('admin.observability.enforcement.rules.description' as any)}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
+        <TabsContent value="rules" className="mt-0">
+          <AdminPanel icon={ListChecks} title={t('admin.observability.enforcement.rules.title' as TranslationKey)} description={t('admin.observability.enforcement.rules.description' as TranslationKey)}>
+            <div className="space-y-3">
               {rules.map((r) => (
                 <div key={r.id} className="rounded-md border border-border p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -314,19 +294,19 @@ export default function EnforcementPanel() {
                         {r.title}
                         {r.is_builtin && (
                           <Badge variant="outline" className="text-[10px]">
-                            {t('admin.observability.enforcement.rules.builtin' as any)}
+                            {t('admin.observability.enforcement.rules.builtin' as TranslationKey)}
                           </Badge>
                         )}
                         <Badge variant="outline" className="text-[10px] font-mono">
-                          {t('admin.observability.enforcement.rules.priorityShort' as any)}{' '}
+                          {t('admin.observability.enforcement.rules.priorityShort' as TranslationKey)}{' '}
                           {r.priority.toLocaleString(locale)}
                         </Badge>
                       </p>
                       <p className="text-muted-foreground text-xs">{r.description}</p>
                       <p className="text-muted-foreground mt-1 text-xs">
-                        {t('admin.observability.enforcement.trigger' as any)}:{' '}
+                        {t('admin.observability.enforcement.trigger' as TranslationKey)}:{' '}
                         <span className="font-mono">
-                          {t(`admin.observability.enforcement.triggerTypes.${r.trigger_type}` as any)}
+                          {t(`admin.observability.enforcement.triggerTypes.${r.trigger_type}` as TranslationKey)}
                         </span>
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1">
@@ -345,7 +325,7 @@ export default function EnforcementPanel() {
                   <div className="grid grid-cols-3 gap-3">
                     <div>
                       <Label className="text-muted-foreground text-xs">
-                        {t('admin.observability.enforcement.rules.cooldown' as any)}
+                        {t('admin.observability.enforcement.rules.cooldown' as TranslationKey)}
                       </Label>
                       <Input
                         type="number"
@@ -362,7 +342,7 @@ export default function EnforcementPanel() {
                     </div>
                     <div>
                       <Label className="text-muted-foreground text-xs">
-                        {t('admin.observability.enforcement.rules.ttl' as any)}
+                        {t('admin.observability.enforcement.rules.ttl' as TranslationKey)}
                       </Label>
                       <Input
                         type="number"
@@ -379,7 +359,7 @@ export default function EnforcementPanel() {
                     </div>
                     <div>
                       <Label className="text-muted-foreground text-xs">
-                        {t('admin.observability.enforcement.rules.priority' as any)}
+                        {t('admin.observability.enforcement.rules.priority' as TranslationKey)}
                       </Label>
                       <Input
                         type="number"
@@ -399,107 +379,92 @@ export default function EnforcementPanel() {
               ))}
               {rules.length === 0 && (
                 <p className="text-muted-foreground text-sm">
-                  {t('admin.observability.enforcement.rules.empty' as any)}
+                  {t('admin.observability.enforcement.rules.empty' as TranslationKey)}
                 </p>
               )}
-            </CardContent>
-          </Card>
+                        </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* Open breaches */}
-        <TabsContent value="breaches">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-foreground text-sm flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4" /> {t('admin.observability.enforcement.breaches.title' as any)}
-              </CardTitle>
-              <CardDescription>{t('admin.observability.enforcement.breaches.description' as any)}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
+        <TabsContent value="breaches" className="mt-0">
+          <AdminPanel icon={AlertTriangle} title={t('admin.observability.enforcement.breaches.title' as TranslationKey)} description={t('admin.observability.enforcement.breaches.description' as TranslationKey)} flush>
+              <Table className="admin-table-cards">
                 <TableHeader>
                   <TableRow>
                     <TableHead>SLO</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.scope' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.breaches.observedTarget' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.state' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.breaches.lastBreach' as any)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.scope' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.breaches.observedTarget' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.state' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.breaches.lastBreach' as TranslationKey)}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {breaches.map((b) => (
                     <TableRow key={b.id}>
-                      <TableCell className="font-mono text-xs">{b.slo_slug}</TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{b.slo_slug}</TableCell>
+                      <TableCell data-label={t('admin.observability.enforcement.scope' as TranslationKey)} className="text-xs">
                         {b.scope_type}:{b.scope_key.slice(0, 12)}
                       </TableCell>
-                      <TableCell className="text-xs font-mono">
+                      <TableCell data-label={t('admin.observability.enforcement.breaches.observedTarget' as TranslationKey)} className="text-xs font-mono">
                         {b.observed_value ?? '—'} / {b.target_value} ({b.target_type})
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('admin.observability.enforcement.state' as TranslationKey)}>
                         {b.state === 'open' ? (
                           <Badge className="bg-destructive/15 text-destructive">
-                            {t('admin.observability.enforcement.breaches.openCount' as any, {
+                            {t('admin.observability.enforcement.breaches.openCount' as TranslationKey, {
                               count: b.consecutive_breaches,
                             })}
                           </Badge>
                         ) : (
-                          <Badge variant="outline">{t('admin.observability.enforcement.resolved' as any)}</Badge>
+                          <Badge variant="outline">{t('admin.observability.enforcement.resolved' as TranslationKey)}</Badge>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs">{fmtTime(b.last_breach_at, locale)}</TableCell>
+                      <TableCell data-label={t('admin.observability.enforcement.breaches.lastBreach' as TranslationKey)} className="text-xs">{fmtTime(b.last_breach_at, locale)}</TableCell>
                     </TableRow>
                   ))}
                   {breaches.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-muted-foreground text-center text-sm">
-                        {t('admin.observability.enforcement.breaches.empty' as any)}
+                        {t('admin.observability.enforcement.breaches.empty' as TranslationKey)}
                       </TableCell>
                     </TableRow>
                   )}
                 </TableBody>
               </Table>
-            </CardContent>
-          </Card>
+                      </AdminPanel>
         </TabsContent>
 
         {/* History */}
-        <TabsContent value="history">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-foreground text-sm">
-                {t('admin.observability.enforcement.history.title' as any)}
-              </CardTitle>
-              <CardDescription>{t('admin.observability.enforcement.history.description' as any)}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
+        <TabsContent value="history" className="mt-0">
+          <AdminPanel icon={History} tone="violet" title={t('admin.observability.enforcement.history.title' as TranslationKey)} description={t('admin.observability.enforcement.history.description' as TranslationKey)} flush>
+              <Table className="admin-table-cards">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>{t('admin.observability.enforcement.time' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.rule' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.trigger' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.scope' as any)}</TableHead>
-                    <TableHead>{t('admin.observability.enforcement.mode' as any)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.time' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.rule' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.trigger' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.scope' as TranslationKey)}</TableHead>
+                    <TableHead>{t('admin.observability.enforcement.mode' as TranslationKey)}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {actions.map((a) => (
                     <TableRow key={a.id}>
-                      <TableCell className="text-xs whitespace-nowrap">{fmtTime(a.created_at, locale)}</TableCell>
-                      <TableCell className="font-mono text-xs">{a.rule_slug}</TableCell>
-                      <TableCell className="text-xs">
-                        {t(`admin.observability.enforcement.triggerTypes.${a.trigger_type}` as any)}
+                      <TableCell data-label={t('admin.observability.enforcement.time' as TranslationKey)} className="text-xs whitespace-nowrap">{fmtTime(a.created_at, locale)}</TableCell>
+                      <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{a.rule_slug}</TableCell>
+                      <TableCell data-label={t('admin.observability.enforcement.trigger' as TranslationKey)} className="text-xs">
+                        {t(`admin.observability.enforcement.triggerTypes.${a.trigger_type}` as TranslationKey)}
                       </TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell data-label={t('admin.observability.enforcement.scope' as TranslationKey)} className="text-xs">
                         {a.scope_type}:{a.scope_key.slice(0, 12)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('admin.observability.enforcement.mode' as TranslationKey)}>
                         {a.dry_run ? (
-                          <Badge variant="outline">{t('admin.observability.enforcement.dryRunBadge' as any)}</Badge>
+                          <Badge variant="outline">{t('admin.observability.enforcement.dryRunBadge' as TranslationKey)}</Badge>
                         ) : (
                           <Badge className="bg-primary/15 text-primary">
-                            {t('admin.observability.enforcement.applied' as any)}
+                            {t('admin.observability.enforcement.applied' as TranslationKey)}
                           </Badge>
                         )}
                       </TableCell>
@@ -508,31 +473,22 @@ export default function EnforcementPanel() {
                   {actions.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-muted-foreground text-center text-sm">
-                        {t('admin.observability.enforcement.history.empty' as any)}
+                        {t('admin.observability.enforcement.history.empty' as TranslationKey)}
                       </TableCell>
                     </TableRow>
                   )}
                 </TableBody>
               </Table>
-            </CardContent>
-          </Card>
+                      </AdminPanel>
         </TabsContent>
 
         {/* Normalizations */}
-        <TabsContent value="normalizations">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-foreground text-sm flex items-center gap-2">
-                <GitMerge className="h-4 w-4" /> {t('admin.observability.enforcement.normalizations.title' as any)}
-              </CardTitle>
-              <CardDescription>
-                {t('admin.observability.enforcement.normalizations.description' as any)}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
+        <TabsContent value="normalizations" className="mt-0">
+          <AdminPanel icon={GitMerge} title={t('admin.observability.enforcement.normalizations.title' as TranslationKey)} description={t('admin.observability.enforcement.normalizations.description' as TranslationKey)}>
+            <div className="space-y-3">
               {norms.length === 0 && (
                 <p className="text-muted-foreground text-sm">
-                  {t('admin.observability.enforcement.normalizations.empty' as any)}
+                  {t('admin.observability.enforcement.normalizations.empty' as TranslationKey)}
                 </p>
               )}
               {norms.map((n) => (
@@ -540,13 +496,13 @@ export default function EnforcementPanel() {
                   <div className="flex items-center justify-between">
                     <p className="text-foreground text-sm font-medium">{fmtTime(n.created_at, locale)}</p>
                     <Badge variant="outline" className="text-[10px]">
-                      {t('admin.observability.enforcement.normalizations.changes' as any, { count: n.reasons.length })}
+                      {t('admin.observability.enforcement.normalizations.changes' as TranslationKey, { count: n.reasons.length })}
                     </Badge>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div>
                       <p className="text-muted-foreground text-[11px] uppercase">
-                        {t('admin.observability.enforcement.normalizations.raw' as any)}
+                        {t('admin.observability.enforcement.normalizations.raw' as TranslationKey)}
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1">
                         {n.raw_actions.map((r, i) => (
@@ -558,7 +514,7 @@ export default function EnforcementPanel() {
                     </div>
                     <div>
                       <p className="text-muted-foreground text-[11px] uppercase">
-                        {t('admin.observability.enforcement.normalizations.normalized' as any)}
+                        {t('admin.observability.enforcement.normalizations.normalized' as TranslationKey)}
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1">
                         {n.normalized_actions.map((r, i) => (
@@ -579,8 +535,8 @@ export default function EnforcementPanel() {
                   </ul>
                 </div>
               ))}
-            </CardContent>
-          </Card>
+                        </div>
+          </AdminPanel>
         </TabsContent>
       </Tabs>
     </div>

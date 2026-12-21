@@ -11,7 +11,8 @@
  *   - Live readiness for each registered provider.
  */
 import { useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -30,7 +31,7 @@ import {
   type RtcEndpointsPatch,
   type RtcTurnPatch,
 } from '@/lib/admin-calls-api';
-import { Loader2, Phone, Video, Save, AlertTriangle, CheckCircle2, KeyRound } from 'lucide-react';
+import { Loader2, Phone, Video, Save, AlertTriangle, CheckCircle2, KeyRound, Network, Disc } from 'lucide-react';
 import { AgoraExternalProviderPanel } from './AgoraExternalProviderPanel';
 import { RolePermissionsPanel } from './RolePermissionsPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -253,6 +254,8 @@ export function CallControlPlanePanel() {
 
   useEffect(() => {
     void load();
+    // Mount-only: load() reads t/toast, and a language switch must not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function saveCp(patch: Partial<CallControlPlane>) {
@@ -323,30 +326,26 @@ export function CallControlPlanePanel() {
   return (
     <div className="space-y-6">
       {/* Master toggle + provider selection */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Video className="h-5 w-5" /> {t('admin.voiceVideo.control.title')}
-              </CardTitle>
-              <CardDescription>{t('admin.voiceVideo.control.description')}</CardDescription>
-            </div>
-            <div className="flex items-center gap-2">
-              <Label htmlFor="cp-enabled" className="text-sm">
-                {t('admin.voiceVideo.enabled')}
-              </Label>
-              <Switch
-                id="cp-enabled"
-                checked={cp.enabled}
-                onCheckedChange={(v) => saveCp({ enabled: v })}
-                disabled={saving}
-              />
-            </div>
+      <AdminPanel
+        icon={Video}
+        title={t('admin.voiceVideo.control.title')}
+        description={t('admin.voiceVideo.control.description')}
+        action={
+          <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-1.5">
+            <Label htmlFor="cp-enabled" className="text-sm">
+              {t('admin.voiceVideo.enabled')}
+            </Label>
+            <Switch
+              id="cp-enabled"
+              checked={cp.enabled}
+              onCheckedChange={(v) => saveCp({ enabled: v })}
+              disabled={saving}
+            />
           </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 [&>div>label]:mb-1.5 [&>div>label]:block">
             <div>
               <Label>{t('admin.voiceVideo.control.primaryProvider')}</Label>
               <Select
@@ -421,37 +420,43 @@ export function CallControlPlanePanel() {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap gap-2 border-t pt-4">
             {SELF_HOSTED_PROVIDERS.map((p) => (
-              <Badge key={p} variant={readiness[p] ? 'default' : 'secondary'} className="gap-1">
-                {p}:{' '}
+              <StatusPill key={p} tone={readiness[p] ? 'success' : 'neutral'} icon={readiness[p] ? CheckCircle2 : AlertTriangle}>
+                <bdi>{p}</bdi>:{' '}
                 {readiness[p]
                   ? t('admin.voiceVideo.control.ready')
                   : t('admin.voiceVideo.control.notConfigured')}
-              </Badge>
+              </StatusPill>
             ))}
             {EXTERNAL_PROVIDERS.map((p) => (
-              <Badge key={p} variant="outline" className="gap-1">
-                {p} ({t('admin.voiceVideo.control.external')}):{' '}
+              <StatusPill key={p} tone={readiness[p] ? 'info' : 'neutral'}>
+                <bdi>{p}</bdi> ({t('admin.voiceVideo.control.external')}):{' '}
                 {readiness[p]
                   ? t('admin.voiceVideo.control.ready')
                   : t('admin.voiceVideo.control.notConfigured')}
-              </Badge>
+              </StatusPill>
             ))}
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {/* RTC / TURN endpoints */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Phone className="h-5 w-5" /> {t('admin.voiceVideo.control.endpoints')}
-          </CardTitle>
-          <CardDescription>{t('admin.voiceVideo.control.endpointsHint')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <AdminPanel
+        icon={Network}
+        tone="sky"
+        title={t('admin.voiceVideo.control.endpoints')}
+        description={t('admin.voiceVideo.control.endpointsHint')}
+        footer={
+          <div className="flex justify-end">
+            <Button onClick={saveNet} disabled={saving || wsUrlMissing} className="max-sm:w-full">
+              <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.control.saveEndpoints')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 [&>div>label]:mb-1.5 [&>div>label]:block">
             <div>
               <Label htmlFor="net-rtc-url">{t('admin.voiceVideo.control.rtcBaseUrl')}</Label>
               <Input
@@ -676,23 +681,19 @@ export function CallControlPlanePanel() {
             </p>
           )}
 
-          <div className="flex justify-end">
-            <Button onClick={saveNet} disabled={saving || wsUrlMissing}>
-              <Save className="h-4 w-4 me-2" /> {t('admin.voiceVideo.control.saveEndpoints')}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {/* Recording / retention */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('admin.voiceVideo.control.recordingTitle')}</CardTitle>
-          <CardDescription>{t('admin.voiceVideo.control.recordingDescription')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
+      <AdminPanel
+        icon={Disc}
+        tone="violet"
+        title={t('admin.voiceVideo.control.recordingTitle')}
+        description={t('admin.voiceVideo.control.recordingDescription')}
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3">
+            <div className="min-w-0">
               <Label>{t('admin.voiceVideo.control.recordingDefault')}</Label>
               <p className="text-xs text-muted-foreground">
                 {t('admin.voiceVideo.control.recordingDefaultHint')}
@@ -705,7 +706,7 @@ export function CallControlPlanePanel() {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 [&>div>label]:mb-1.5 [&>div>label]:block">
             <div>
               <Label>{t('admin.voiceVideo.control.recordingType')}</Label>
               <Select
@@ -739,8 +740,8 @@ export function CallControlPlanePanel() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3">
+            <div className="min-w-0">
               <Label>{t('admin.voiceVideo.control.requireVerification')}</Label>
               <p className="text-xs text-muted-foreground">
                 {t('admin.voiceVideo.control.requireVerificationHint')}
@@ -752,8 +753,8 @@ export function CallControlPlanePanel() {
               disabled={saving}
             />
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {/*
         External / cloud-backed adapters live in their own section so they
@@ -763,14 +764,13 @@ export function CallControlPlanePanel() {
       <AgoraExternalProviderPanel />
 
       {/* Phase 8C — Global channel gates (hard upper bounds). */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Phone className="h-5 w-5" /> {t('admin.voiceVideo.control.channelGates')}
-          </CardTitle>
-          <CardDescription>{t('admin.voiceVideo.control.channelGatesHint')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-1">
+      <AdminPanel
+        icon={Phone}
+        tone="success"
+        title={t('admin.voiceVideo.control.channelGates')}
+        description={t('admin.voiceVideo.control.channelGatesHint')}
+      >
+        <div className="divide-y">
           {(
             [
               [
@@ -805,7 +805,7 @@ export function CallControlPlanePanel() {
               ],
             ] as Array<[keyof typeof cp, string, string]>
           ).map(([key, label, hint]) => (
-            <div key={key as string} className="flex items-start justify-between gap-3 py-2">
+            <div key={key as string} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
               <div className="flex-1 min-w-0">
                 <Label className="text-sm">{label}</Label>
                 <p className="text-xs text-muted-foreground">{hint}</p>
@@ -813,8 +813,8 @@ export function CallControlPlanePanel() {
               <Switch checked={!!cp[key]} disabled={saving} onCheckedChange={(v) => saveCp({ [key]: v } as Partial<CallControlPlane>)} />
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {/* Phase 8C — Platform-default role permissions. */}
       <RolePermissionsPanel />

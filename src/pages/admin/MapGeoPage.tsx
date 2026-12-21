@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useTranslation } from '@/i18n';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
-import { Loader2, MapPin, AlertTriangle, CheckCircle2, RefreshCw, Trash2, PlayCircle, Save, Undo2 } from 'lucide-react';
+import { Loader2, MapPin, AlertTriangle, CheckCircle2, RefreshCw, Trash2, PlayCircle, Save, Undo2, Globe2, Database, DownloadCloud, Layers, SlidersHorizontal, Stethoscope, Radio, Search, Map as MapIcon } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { mapGeoApi, type MapGeoSettings, type MaxmindRuntimeHealth } from '@/lib/map-geo-api';
 import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
@@ -22,6 +21,12 @@ import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
  * NOTE: Carto and Stadia ask for attribution — we surface the canonical
  * strings so the map UI stays compliant. OSM is the safe default.
  */
+
+type MapGeoHealth = MaxmindRuntimeHealth & {
+  tiles?: { configured: boolean; health_status: string };
+};
+
+const errorMessage = (e: unknown) => (e as { message?: string } | null)?.message ?? '';
 
 /**
  * MaxMind Local runtime diagnostics.
@@ -58,19 +63,21 @@ function MaxmindRuntimePanel({ health, t }: { health: MaxmindRuntimeHealth | nul
           <AlertDescription>{t('admin.mapGeo.runtime.degraded')}</AlertDescription>
         </Alert>
       )}
-      <div className="rounded-lg border border-border bg-muted/20 p-3">
-        <div className="flex items-center gap-2 mb-2">
-          {m.ok ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <AlertTriangle className="h-4 w-4 text-amber-500" />}
+      <div className="rounded-xl border bg-muted/20 p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          {m.ok ? <CheckCircle2 className="h-4 w-4 text-success" /> : <AlertTriangle className="h-4 w-4 text-warning" />}
           <span className="text-sm font-semibold">{t('admin.mapGeo.runtime.title')}</span>
-          <Badge variant={m.ok ? 'default' : 'destructive'} className="ms-auto">
-            {m.ok ? t('admin.mapGeo.maxmind.statusOk') : t('admin.mapGeo.maxmind.statusFail')}
-          </Badge>
+          <span className="ms-auto">
+            <StatusPill tone={m.ok ? 'success' : 'danger'}>
+              {m.ok ? t('admin.mapGeo.maxmind.statusOk') : t('admin.mapGeo.maxmind.statusFail')}
+            </StatusPill>
+          </span>
         </div>
-        <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2 text-xs">
+        <dl className="grid gap-x-6 text-xs sm:grid-cols-2">
           {rows.map(([k, v]) => (
-            <div key={k} className="flex items-start justify-between gap-3 border-b border-border/40 py-1">
-              <dt className="text-muted-foreground shrink-0">{k}</dt>
-              <dd className="font-mono text-[11px] text-foreground break-all text-end">{v}</dd>
+            <div key={k} className="flex min-w-0 items-start justify-between gap-3 border-b border-border/50 py-1.5">
+              <dt className="shrink-0 text-muted-foreground">{k}</dt>
+              <dd className="min-w-0 break-all text-end font-mono text-[11px] text-foreground" dir="ltr" data-latin-digits="">{v}</dd>
             </div>
           ))}
         </dl>
@@ -191,9 +198,9 @@ export default function MapGeoPage() {
   const [draft, setDraft] = useState<MapGeoSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [health, setHealth] = useState<any>(null);
+  const [health, setHealth] = useState<MapGeoHealth | null>(null);
   const [testIp, setTestIp] = useState('');
-  const [testResult, setTestResult] = useState<any>(null);
+  const [testResult, setTestResult] = useState<unknown>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = async () => {
@@ -204,8 +211,8 @@ export default function MapGeoPage() {
       setSettings(s.settings);
       setDraft(s.settings);
       mapGeoApi.health().then(setHealth).catch(() => setHealth(null));
-    } catch (e: any) {
-      const msg = e?.message || t('admin.mapGeo.loadError');
+    } catch (e: unknown) {
+      const msg = errorMessage(e) || t('admin.mapGeo.loadError');
       setLoadError(msg);
       toast.error(msg);
     } finally {
@@ -224,15 +231,15 @@ export default function MapGeoPage() {
     if (!draft) return;
     setSaving(true);
     try {
-      const r = await mapGeoApi.updateSettings({ [section]: draft[section] } as any);
+      const r = await mapGeoApi.updateSettings({ [section]: draft[section] } as Partial<MapGeoSettings>);
       setSettings(r.settings);
       // Keep the draft in sync with persisted state for this section,
       // but preserve the user's in-progress edits in other tabs.
       setDraft((prev) => prev ? { ...prev, [section]: r.settings[section] } : r.settings);
       toast.success(t('admin.mapGeo.saved'));
       mapGeoApi.health().then(setHealth).catch(() => {});
-    } catch (e: any) {
-      toast.error(e.message || t('admin.mapGeo.saveError'));
+    } catch (e: unknown) {
+      toast.error(errorMessage(e) || t('admin.mapGeo.saveError'));
     } finally {
       setSaving(false);
     }
@@ -243,20 +250,20 @@ export default function MapGeoPage() {
     if (!draft) return;
     setSaving(true);
     try {
-      const patch: any = {};
+      const patch: Record<string, unknown> = {};
       for (const s of sections) patch[s] = draft[s];
-      const r = await mapGeoApi.updateSettings(patch);
+      const r = await mapGeoApi.updateSettings(patch as Partial<MapGeoSettings>);
       setSettings(r.settings);
       setDraft((prev) => {
         if (!prev) return r.settings;
         const next = { ...prev };
-        for (const s of sections) (next as any)[s] = (r.settings as any)[s];
+        for (const s of sections) (next as Record<string, unknown>)[s] = r.settings[s];
         return next;
       });
       toast.success(t('admin.mapGeo.saved'));
       mapGeoApi.health().then(setHealth).catch(() => {});
-    } catch (e: any) {
-      toast.error(e.message || t('admin.mapGeo.saveError'));
+    } catch (e: unknown) {
+      toast.error(errorMessage(e) || t('admin.mapGeo.saveError'));
     } finally {
       setSaving(false);
     }
@@ -276,7 +283,7 @@ export default function MapGeoPage() {
 
   /** Patch helper: update a nested field on the draft for a given section. */
   const setField = <K extends keyof MapGeoSettings>(section: K, patch: Partial<MapGeoSettings[K]>) => {
-    setDraft((prev) => prev ? { ...prev, [section]: { ...(prev[section] as any), ...patch } } : prev);
+    setDraft((prev) => prev ? { ...prev, [section]: { ...(prev[section] as object), ...patch } } : prev);
   };
 
   if (loading) {
@@ -285,14 +292,8 @@ export default function MapGeoPage() {
 
   if (loadError || !settings || !draft) {
     return (
-      <div className="container mx-auto p-6 max-w-3xl space-y-4">
-        <div className="flex items-start gap-3">
-          <MapPin className="h-7 w-7 text-primary mt-1" />
-          <div>
-            <h1 className="text-2xl font-bold">{t('admin.mapGeo.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('admin.mapGeo.subtitle')}</p>
-          </div>
-        </div>
+      <div className="mx-auto max-w-3xl space-y-4">
+        <AdminPageHeader icon={MapPin} title={t('admin.mapGeo.title')} description={t('admin.mapGeo.subtitle')} />
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
           <AlertTitle>{t('admin.mapGeo.apiUnavailable.title')}</AlertTitle>
@@ -310,16 +311,23 @@ export default function MapGeoPage() {
   }
 
   const tilesUnconfigured = !settings.tiles.url_template;
+  const currentPreset = TILE_PRESETS.find((p) => p.url === settings.tiles.url_template);
+  const tilesHealthLabel = (status: string) => (
+    status === 'healthy' ? t('admin.mapGeo.diagnostics.healthy')
+      : status === 'unconfigured' ? t('admin.mapGeo.diagnostics.unconfigured')
+      : status === 'fallback' ? t('admin.mapGeo.diagnostics.fallbackStatus')
+      : t('admin.mapGeo.diagnostics.disabled')
+  );
 
   /** Footer with Save / Reset for one or more sections of the draft. */
   const SectionFooter = ({ sections }: { sections: (keyof MapGeoSettings)[] }) => {
     const dirty = sections.some((s) => isDirty(s));
     return (
-      <div className="flex items-center justify-between gap-2 border-t pt-4 mt-4">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
         <div className="text-xs text-muted-foreground">
           {dirty ? <span className="text-warning font-medium">● {t('admin.mapGeo.actions.unsaved')}</span> : <span>{t('admin.mapGeo.actions.allSaved')}</span>}
         </div>
-        <div className="flex gap-2">
+        <div className="ms-auto flex gap-2">
           <Button variant="ghost" size="sm" onClick={() => sections.forEach(resetSection)} disabled={!dirty || saving}>
             <Undo2 className="h-4 w-4 me-2" />{t('admin.mapGeo.actions.reset')}
           </Button>
@@ -333,13 +341,50 @@ export default function MapGeoPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-5xl space-y-6">
-      <div className="flex items-start gap-3">
-        <MapPin className="h-7 w-7 text-primary mt-1" />
-        <div>
-          <h1 className="text-2xl font-bold">{t('admin.mapGeo.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('admin.mapGeo.subtitle')}</p>
-        </div>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <AdminPageHeader
+        icon={MapPin}
+        title={t('admin.mapGeo.title')}
+        description={t('admin.mapGeo.subtitle')}
+        meta={settings.geo.enabled
+          ? <StatusPill tone="success" icon={Globe2}>{t('admin.mapGeo.runtime.enabledLabel')}</StatusPill>
+          : <StatusPill tone="neutral" icon={Globe2}>{t('admin.mapGeo.runtime.disabledLabel')}</StatusPill>}
+        actions={(
+          <Button variant="outline" onClick={load}><RefreshCw className="h-4 w-4 me-2" />{t('adminPages.aiMapSeo.map.refresh')}</Button>
+        )}
+      />
+
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile
+          icon={Globe2}
+          tone={settings.geo.enabled ? 'success' : 'neutral'}
+          label={t('adminPages.aiMapSeo.map.tileGeo')}
+          value={settings.geo.enabled ? t('admin.mapGeo.runtime.enabledLabel') : t('admin.mapGeo.runtime.disabledLabel')}
+          hint={t(`admin.mapGeo.geo.precision.${settings.geo.preferred_precision}` as TranslationKey)}
+        />
+        <StatTile
+          icon={Database}
+          tone={!health?.maxmind_local ? 'neutral' : health.maxmind_local.ok ? 'success' : 'danger'}
+          label={t('adminPages.aiMapSeo.map.tileDatabase')}
+          value={!health?.maxmind_local ? '—' : health.maxmind_local.ok ? t('admin.mapGeo.maxmind.statusOk') : t('admin.mapGeo.maxmind.statusFail')}
+          hint={health?.maxmind_local?.database_type ? <bdi dir="ltr" data-latin-digits="">{health.maxmind_local.database_type}</bdi> : undefined}
+        />
+        <StatTile
+          icon={DownloadCloud}
+          tone="violet"
+          label={t('adminPages.aiMapSeo.map.tileUpdates')}
+          value={settings.maxmind_update.mode === 'auto' ? t('admin.mapGeo.updates.modeAuto') : t('admin.mapGeo.updates.modeManual')}
+          hint={health?.maxmind_update?.last_status === 'success' && health?.maxmind_update?.last_run_at
+            ? new Date(health.maxmind_update.last_run_at).toLocaleString()
+            : t('admin.mapGeo.runtime.never')}
+        />
+        <StatTile
+          icon={Layers}
+          tone={tilesUnconfigured ? 'danger' : 'sky'}
+          label={t('adminPages.aiMapSeo.map.tileTiles')}
+          value={!health?.tiles ? (tilesUnconfigured ? t('admin.mapGeo.diagnostics.unconfigured') : '—') : tilesHealthLabel(health.tiles.health_status)}
+          hint={currentPreset ? t(`admin.mapGeo.tiles.presets.${currentPreset.labelKey}` as TranslationKey) : t('admin.mapGeo.tiles.custom')}
+        />
       </div>
 
       {tilesUnconfigured && (
@@ -351,21 +396,20 @@ export default function MapGeoPage() {
       )}
 
       <Tabs defaultValue="geo">
-        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-          <TabsTrigger value="geo">{t('admin.mapGeo.tabs.geo')}</TabsTrigger>
-          <TabsTrigger value="maxmind">{t('admin.mapGeo.tabs.maxmind')}</TabsTrigger>
-          <TabsTrigger value="updates">{t('admin.mapGeo.tabs.updates')}</TabsTrigger>
-          <TabsTrigger value="tiles">{t('admin.mapGeo.tabs.tiles')}</TabsTrigger>
-          <TabsTrigger value="behavior">{t('admin.mapGeo.tabs.behavior')}</TabsTrigger>
-          <TabsTrigger value="diagnostics">{t('admin.mapGeo.tabs.diagnostics')}</TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          <AdminTabsTrigger value="geo"><Globe2 className="h-4 w-4" />{t('admin.mapGeo.tabs.geo')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="maxmind"><Database className="h-4 w-4" />{t('admin.mapGeo.tabs.maxmind')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="updates"><DownloadCloud className="h-4 w-4" />{t('admin.mapGeo.tabs.updates')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="tiles"><Layers className="h-4 w-4" />{t('admin.mapGeo.tabs.tiles')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="behavior"><SlidersHorizontal className="h-4 w-4" />{t('admin.mapGeo.tabs.behavior')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="diagnostics"><Stethoscope className="h-4 w-4" />{t('admin.mapGeo.tabs.diagnostics')}</AdminTabsTrigger>
+        </AdminTabsList>
 
         {/* GEO CORE */}
-        <TabsContent value="geo">
-          <Card>
-            <CardHeader><CardTitle>{t('admin.mapGeo.tabs.geo')}</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.geo.enabled')}</Label>
+        <TabsContent value="geo" className="mt-4">
+          <AdminPanel icon={Globe2} tone="success" title={t('admin.mapGeo.tabs.geo')}>
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.enabled')}</Label>
                 <Switch checked={draft.geo.enabled} onCheckedChange={(v) => setField('geo', { enabled: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.defaultProvider')}</Label>
                 <Select value={draft.geo.default_provider} onValueChange={(v) => setField('geo', { default_provider: v })}>
@@ -373,57 +417,53 @@ export default function MapGeoPage() {
                   <SelectContent><SelectItem value="maxmind_local">MaxMind Local</SelectItem><SelectItem value="none">{t('admin.mapGeo.geo.providers.none')}</SelectItem></SelectContent>
                 </Select></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.preferredPrecision')}</Label>
-                <Select value={draft.geo.preferred_precision} onValueChange={(v: any) => setField('geo', { preferred_precision: v })}>
+                <Select value={draft.geo.preferred_precision} onValueChange={(v) => setField('geo', { preferred_precision: v as MapGeoSettings['geo']['preferred_precision'] })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="country">{t('admin.mapGeo.geo.precision.country')}</SelectItem><SelectItem value="region">{t('admin.mapGeo.geo.precision.region')}</SelectItem><SelectItem value="city">{t('admin.mapGeo.geo.precision.city')}</SelectItem></SelectContent>
                 </Select></div>
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.geo.allowCentroidFallback')}</Label>
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.allowCentroidFallback')}</Label>
                 <Switch checked={draft.geo.allow_centroid_fallback} onCheckedChange={(v) => setField('geo', { allow_centroid_fallback: v })} /></div>
-              <div className="flex items-center justify-between">
-                <div><Label>{t('admin.mapGeo.geo.storeRawIp')}</Label><p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.storeRawIpHint')}</p></div>
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0"><Label>{t('admin.mapGeo.geo.storeRawIp')}</Label><p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.storeRawIpHint')}</p></div>
                 <Switch checked={draft.geo.store_raw_ip} onCheckedChange={(v) => setField('geo', { store_raw_ip: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.rawIpRetentionDays')}</Label>
                 <Input type="number" value={draft.geo.raw_ip_retention_days}
                   onChange={(e) => setField('geo', { raw_ip_retention_days: Number(e.target.value) })} /></div>
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.geo.autoEnrich')}</Label>
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.autoEnrich')}</Label>
                 <Switch checked={draft.geo.auto_enrich_on_session_create} onCheckedChange={(v) => setField('geo', { auto_enrich_on_session_create: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.cacheTtlSeconds')}</Label>
                 <Input type="number" value={draft.geo.cache_ttl_seconds}
                   onChange={(e) => setField('geo', { cache_ttl_seconds: Number(e.target.value) })} /></div>
               <SectionFooter sections={['geo']} />
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* MAXMIND LOCAL */}
-        <TabsContent value="maxmind">
-          <Card>
-            <CardHeader><CardTitle>{t('admin.mapGeo.tabs.maxmind')}</CardTitle>
-              <CardDescription>{t('admin.mapGeo.maxmind.notice')}</CardDescription></CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.maxmind.enabled')}</Label>
+        <TabsContent value="maxmind" className="mt-4">
+          <AdminPanel icon={Database} tone="info" title={t('admin.mapGeo.tabs.maxmind')} description={t('admin.mapGeo.maxmind.notice')}>
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.maxmind.enabled')}</Label>
                 <Switch checked={draft.maxmind_local.enabled} onCheckedChange={(v) => setField('maxmind_local', { enabled: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.maxmind.dbPath')}</Label>
-                <Input value={draft.maxmind_local.db_path}
+                <Input dir="ltr" value={draft.maxmind_local.db_path}
                   onChange={(e) => setField('maxmind_local', { db_path: e.target.value })} />
                 <p className="text-xs text-muted-foreground">{t('admin.mapGeo.maxmind.dbPathHint')}</p></div>
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.maxmind.autoReload')}</Label>
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.maxmind.autoReload')}</Label>
                 <Switch checked={draft.maxmind_local.auto_reload} onCheckedChange={(v) => setField('maxmind_local', { auto_reload: v })} /></div>
               <p className="text-xs text-muted-foreground">{t('admin.mapGeo.runtime.sourceOfTruth')}</p>
               <MaxmindRuntimePanel health={health} t={t} />
               <SectionFooter sections={['maxmind_local']} />
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* UPDATES */}
-        <TabsContent value="updates">
-          <Card>
-            <CardHeader><CardTitle>{t('admin.mapGeo.tabs.updates')}</CardTitle>
-              <CardDescription>{t('admin.mapGeo.updates.runNowHint')}</CardDescription></CardHeader>
-            <CardContent className="space-y-4">
+        <TabsContent value="updates" className="mt-4">
+          <AdminPanel icon={DownloadCloud} tone="violet" title={t('admin.mapGeo.tabs.updates')} description={t('admin.mapGeo.updates.runNowHint')}>
+            <div className="space-y-5">
               <div className="space-y-2"><Label>{t('admin.mapGeo.updates.mode')}</Label>
-                <Select value={draft.maxmind_update.mode} onValueChange={(v: any) => setField('maxmind_update', { mode: v })}>
+                <Select value={draft.maxmind_update.mode} onValueChange={(v) => setField('maxmind_update', { mode: v as MapGeoSettings['maxmind_update']['mode'] })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="manual">{t('admin.mapGeo.updates.modeManual')}</SelectItem>
@@ -451,20 +491,19 @@ export default function MapGeoPage() {
                     else if (r.status === 'skipped') toast.info(`${t('admin.mapGeo.runtime.skipped')}: ${r.reason ?? ''}`);
                     else toast.error(r.reason ?? t('admin.mapGeo.maxmind.statusFail'));
                     mapGeoApi.health().then(setHealth).catch(() => {});
-                  } catch (e: any) { toast.error(e.message); }
+                  } catch (e: unknown) { toast.error(errorMessage(e)); }
                 }}>
                 <PlayCircle className="h-4 w-4 me-2" />{t('admin.mapGeo.updates.runNow')}
               </Button>
               <SectionFooter sections={['maxmind_update']} />
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* TILES */}
-        <TabsContent value="tiles">
-          <Card>
-            <CardHeader><CardTitle>{t('admin.mapGeo.tabs.tiles')}</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
+        <TabsContent value="tiles" className="mt-4">
+          <AdminPanel icon={Layers} tone="sky" title={t('admin.mapGeo.tabs.tiles')}>
+            <div className="space-y-5">
               <div className="space-y-2">
                 <Label>{t('admin.mapGeo.tiles.preset')}</Label>
                 <Select
@@ -487,7 +526,7 @@ export default function MapGeoPage() {
                   <SelectContent className="max-h-80">
                     <SelectItem value="custom">{t('admin.mapGeo.tiles.custom')}</SelectItem>
                     {TILE_PRESETS.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{t(`admin.mapGeo.tiles.presets.${p.labelKey}` as any)}</SelectItem>
+                      <SelectItem key={p.id} value={p.id}>{t(`admin.mapGeo.tiles.presets.${p.labelKey}` as TranslationKey)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -497,6 +536,7 @@ export default function MapGeoPage() {
               </div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.tiles.urlTemplate')}</Label>
                 <Input
+                  dir="ltr"
                   value={draft.tiles.url_template}
                   onChange={(e) => setField('tiles', { url_template: e.target.value })}
                 />
@@ -515,13 +555,16 @@ export default function MapGeoPage() {
                     onChange={(e) => setField('tiles', { max_zoom: Number(e.target.value) })} /></div>
               </div>
               {/* Display + initial framing */}
-              <div className="border-t pt-4 space-y-4">
-                <div>
+              <div className="space-y-4 border-t pt-5">
+                <div className="flex items-start gap-2">
+                  <MapIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
                   <h3 className="text-sm font-semibold">{t('admin.mapGeo.display.title')}</h3>
                   <p className="text-xs text-muted-foreground">{t('admin.mapGeo.display.description')}</p>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between">
-                  <div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
                     <Label>{t('admin.mapGeo.display.fillViewport')}</Label>
                     <p className="text-xs text-muted-foreground">{t('admin.mapGeo.display.fillViewportHint')}</p>
                   </div>
@@ -581,7 +624,7 @@ export default function MapGeoPage() {
                           default_zoom: p.zoom,
                         })}
                       >
-                        {t(`admin.mapGeo.display.presets.${p.labelKey}` as any)}
+                        {t(`admin.mapGeo.display.presets.${p.labelKey}` as TranslationKey)}
                       </Button>
                     ))}
                   </div>
@@ -603,51 +646,50 @@ export default function MapGeoPage() {
                 </div>
               </div>
               {health?.tiles && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-muted-foreground">{t('admin.mapGeo.diagnostics.tilesHealth')}:</span>
-                  <Badge variant={health.tiles.configured ? 'default' : 'destructive'}>
-                    {health.tiles.health_status === 'healthy' ? t('admin.mapGeo.diagnostics.healthy')
-                      : health.tiles.health_status === 'unconfigured' ? t('admin.mapGeo.diagnostics.unconfigured')
-                      : health.tiles.health_status === 'fallback' ? t('admin.mapGeo.diagnostics.fallbackStatus')
-                      : t('admin.mapGeo.diagnostics.disabled')}
-                  </Badge>
+                  <StatusPill tone={health.tiles.configured ? 'success' : 'danger'}>
+                    {tilesHealthLabel(health.tiles.health_status)}
+                  </StatusPill>
                 </div>
               )}
               <SectionFooter sections={['tiles', 'display', 'behavior']} />
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* BEHAVIOR */}
-        <TabsContent value="behavior">
-          <Card>
-            <CardHeader><CardTitle>{t('admin.mapGeo.tabs.behavior')}</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.behavior.showOnlyValidCoords')}</Label>
+        <TabsContent value="behavior" className="mt-4">
+          <AdminPanel icon={SlidersHorizontal} tone="warning" title={t('admin.mapGeo.tabs.behavior')}>
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.showOnlyValidCoords')}</Label>
                 <Switch checked={draft.behavior.show_only_valid_coords} onCheckedChange={(v) => setField('behavior', { show_only_valid_coords: v })} /></div>
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.behavior.ignoreFallbackOnly')}</Label>
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.ignoreFallbackOnly')}</Label>
                 <Switch checked={draft.behavior.ignore_fallback_only} onCheckedChange={(v) => setField('behavior', { ignore_fallback_only: v })} /></div>
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.behavior.includeGeoLabels')}</Label>
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.includeGeoLabels')}</Label>
                 <Switch checked={draft.behavior.include_geo_labels} onCheckedChange={(v) => setField('behavior', { include_geo_labels: v })} /></div>
-              <div className="flex items-center justify-between"><Label>{t('admin.mapGeo.behavior.debugMetadata')}</Label>
+              <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.behavior.debugMetadata')}</Label>
                 <Switch checked={draft.behavior.debug_metadata} onCheckedChange={(v) => setField('behavior', { debug_metadata: v })} /></div>
               <div className="space-y-2"><Label>{t('admin.mapGeo.behavior.defaultZoom')}</Label>
                 <Input type="number" value={draft.behavior.default_zoom}
                   onChange={(e) => setField('behavior', { default_zoom: Number(e.target.value) })} /></div>
 
               {/* Presence cadence — controls how fast new visitors appear */}
-              <div className="border-t pt-4 space-y-4">
-                <div>
+              <div className="space-y-4 border-t pt-5">
+                <div className="flex items-start gap-2">
+                  <Radio className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
                   <h3 className="text-sm font-semibold">{t('admin.mapGeo.presence.title')}</h3>
                   <p className="text-xs text-muted-foreground">{t('admin.mapGeo.presence.description')}</p>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label>{t('admin.mapGeo.presence.liveRefresh')}</Label>
                     <Input
                       type="number" min={2000} step={1000}
-                      value={(draft as any).presence?.live_refresh_ms ?? 5000}
-                      onChange={(e) => setField('presence' as any, { live_refresh_ms: Number(e.target.value) } as any)}
+                      value={draft.presence?.live_refresh_ms ?? 5000}
+                      onChange={(e) => setField('presence', { live_refresh_ms: Number(e.target.value) })}
                     />
                     <p className="text-[11px] text-muted-foreground">{t('admin.mapGeo.presence.liveRefreshHint')}</p>
                   </div>
@@ -655,8 +697,8 @@ export default function MapGeoPage() {
                     <Label>{t('admin.mapGeo.presence.heartbeat')}</Label>
                     <Input
                       type="number" min={5000} step={1000}
-                      value={(draft as any).presence?.heartbeat_interval_ms ?? 15000}
-                      onChange={(e) => setField('presence' as any, { heartbeat_interval_ms: Number(e.target.value) } as any)}
+                      value={draft.presence?.heartbeat_interval_ms ?? 15000}
+                      onChange={(e) => setField('presence', { heartbeat_interval_ms: Number(e.target.value) })}
                     />
                     <p className="text-[11px] text-muted-foreground">{t('admin.mapGeo.presence.heartbeatHint')}</p>
                   </div>
@@ -664,8 +706,8 @@ export default function MapGeoPage() {
                     <Label>{t('admin.mapGeo.presence.staleAfter')}</Label>
                     <Input
                       type="number" min={15000} step={5000}
-                      value={(draft as any).presence?.stale_after_ms ?? 60000}
-                      onChange={(e) => setField('presence' as any, { stale_after_ms: Number(e.target.value) } as any)}
+                      value={draft.presence?.stale_after_ms ?? 60000}
+                      onChange={(e) => setField('presence', { stale_after_ms: Number(e.target.value) })}
                     />
                     <p className="text-[11px] text-muted-foreground">{t('admin.mapGeo.presence.staleAfterHint')}</p>
                   </div>
@@ -679,50 +721,49 @@ export default function MapGeoPage() {
                     <Button
                       key={p.labelKey}
                       type="button" size="sm" variant="outline"
-                      onClick={() => setField('presence' as any, {
+                      onClick={() => setField('presence', {
                         live_refresh_ms: p.refresh,
                         heartbeat_interval_ms: p.hb,
                         stale_after_ms: p.stale,
-                      } as any)}
+                      })}
                     >
-                      {t(`admin.mapGeo.presence.presets.${p.labelKey}` as any)}
+                      {t(`admin.mapGeo.presence.presets.${p.labelKey}` as TranslationKey)}
                     </Button>
                   ))}
                 </div>
               </div>
 
-              <SectionFooter sections={['behavior', 'presence' as any]} />
-            </CardContent>
-          </Card>
+              <SectionFooter sections={['behavior', 'presence']} />
+            </div>
+          </AdminPanel>
         </TabsContent>
 
         {/* DIAGNOSTICS */}
-        <TabsContent value="diagnostics">
-          <Card>
-            <CardHeader><CardTitle>{t('admin.mapGeo.tabs.diagnostics')}</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
+        <TabsContent value="diagnostics" className="mt-4">
+          <AdminPanel icon={Stethoscope} tone="neutral" title={t('admin.mapGeo.tabs.diagnostics')}>
+            <div className="space-y-5">
               <div className="space-y-2"><Label>{t('admin.mapGeo.diagnostics.testIp')}</Label>
                 <div className="flex gap-2">
-                  <Input value={testIp} onChange={(e) => setTestIp(e.target.value)} placeholder="8.8.8.8" />
-                  <Button onClick={async () => { try { setTestResult(await mapGeoApi.testResolve(testIp)); } catch (e: any) { toast.error(e.message); } }}>
-                    {t('admin.mapGeo.diagnostics.resolve')}
+                  <Input dir="ltr" className="min-w-0" value={testIp} onChange={(e) => setTestIp(e.target.value)} placeholder="8.8.8.8" />
+                  <Button className="shrink-0" onClick={async () => { try { setTestResult(await mapGeoApi.testResolve(testIp)); } catch (e: unknown) { toast.error(errorMessage(e)); } }}>
+                    <Search className="h-4 w-4 me-2" />{t('admin.mapGeo.diagnostics.resolve')}
                   </Button>
                 </div></div>
-              {testResult && (
-                <pre className="bg-muted rounded-md p-3 text-xs overflow-x-auto">{JSON.stringify(testResult, null, 2)}</pre>
+              {Boolean(testResult) && (
+                <pre dir="ltr" className="max-h-96 overflow-auto rounded-lg border bg-muted/40 p-3 text-xs">{JSON.stringify(testResult, null, 2)}</pre>
               )}
-              <div className="flex gap-2 pt-2 border-t">
-                <Button variant="outline" onClick={load}><RefreshCw className="h-4 w-4 me-2" />{t('common.loading')}</Button>
-                <Button variant="outline" onClick={async () => { try { const r = await mapGeoApi.purgeCache(); toast.success(t('admin.mapGeo.diagnostics.purged', { count: r.purged } as any)); } catch (e: any) { toast.error(e.message); } }}>
+              <div className="flex flex-wrap gap-2 border-t pt-4">
+                <Button variant="outline" onClick={load}><RefreshCw className="h-4 w-4 me-2" />{t('adminPages.aiMapSeo.map.refresh')}</Button>
+                <Button variant="outline" onClick={async () => { try { const r = await mapGeoApi.purgeCache(); toast.success(t('admin.mapGeo.diagnostics.purged', { count: r.purged })); } catch (e: unknown) { toast.error(errorMessage(e)); } }}>
                   <Trash2 className="h-4 w-4 me-2" />{t('admin.mapGeo.diagnostics.purgeCache')}
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
         </TabsContent>
       </Tabs>
 
-      {saving && <div className="fixed bottom-4 end-4 bg-card border rounded-md px-3 py-2 shadow-lg flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{t('admin.mapGeo.actions.saving')}</div>}
+      {saving && <div className="fixed bottom-4 end-4 z-50 bg-card border rounded-lg px-3 py-2 shadow-lg flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{t('admin.mapGeo.actions.saving')}</div>}
     </div>
   );
 }

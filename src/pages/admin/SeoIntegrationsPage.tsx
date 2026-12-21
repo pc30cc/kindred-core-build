@@ -1,9 +1,11 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Radar, Link2, CheckCircle2, XCircle, Loader2, Globe2, TrendingUp, Search, LineChart, Gauge, AlertTriangle, KeyRound } from 'lucide-react';
-import { useTranslation } from '@/i18n';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { useEffect, useState, useCallback, type ReactNode } from 'react';
+import { Radar, Link2, CheckCircle2, XCircle, Loader2, Globe2, TrendingUp, Search, LineChart, Gauge, AlertTriangle, KeyRound, RefreshCw, History } from 'lucide-react';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, type Tone, type TileTone } from '@/components/admin/AdminUi';
 import { AdminBacklinksProviderCard } from '@/features/providers/AdminBacklinksProviderCard';
 import { AdminKeywordsProviderCard } from '@/features/providers/AdminKeywordsProviderCard';
 import { AdminRankTrackingProviderCard } from '@/features/providers/AdminRankTrackingProviderCard';
@@ -23,39 +25,82 @@ import {
   type AdminExplorerPlatformStats, type AdminRecentExplorerLookup,
 } from '@/lib/api';
 
-const STATUS_CLASS: Record<string, string> = {
-  completed: 'border-emerald-500/40 text-emerald-500',
-  running: 'border-sky-500/40 text-sky-500',
-  processing: 'border-sky-500/40 text-sky-500',
-  queued: 'border-amber-500/40 text-amber-500',
-  failed: 'border-destructive/40 text-destructive',
-  cancelled: 'border-border text-muted-foreground',
+const STATUS_TONE: Record<string, Tone> = {
+  completed: 'success',
+  active: 'success',
+  running: 'info',
+  processing: 'info',
+  queued: 'warning',
+  error: 'warning',
+  failed: 'danger',
+  revoked: 'danger',
+  cancelled: 'neutral',
 };
 
-function StatTile({ icon: Icon, tone, value, label }: { icon: React.ComponentType<{ className?: string }>; tone: string; value: React.ReactNode; label: string }) {
+function RunStatus({ status }: { status: string }) {
   return (
-    <Card className="border-border/60">
-      <CardContent className="py-3 flex items-center gap-3">
-        <div className={cn('p-2 rounded-lg', tone.split(' ')[1])}>
-          <Icon className={cn('h-4 w-4', tone.split(' ')[0])} />
-        </div>
-        <div className="min-w-0">
-          <p className="text-xl font-bold text-foreground leading-tight">{value}</p>
-          <p className="text-[11px] text-muted-foreground truncate">{label}</p>
-        </div>
-      </CardContent>
-    </Card>
+    <StatusPill tone={STATUS_TONE[status] ?? 'neutral'} icon={status === 'failed' || status === 'revoked' ? XCircle : undefined}>
+      {status}
+    </StatusPill>
   );
 }
 
-function SectionHeading({ icon: Icon, title }: { icon: React.ComponentType<{ className?: string }>; title: string }) {
+type Figure = { icon: React.ElementType; tone: TileTone; value: ReactNode; label: string };
+
+function Figures({ items, loading }: { items: Figure[]; loading: boolean }) {
   return (
-    <div className="flex items-center gap-2 pt-2">
-      <Icon className="h-4 w-4 text-primary" />
-      <h2 className="text-base font-semibold text-foreground">{title}</h2>
+    <div className={cn('grid grid-cols-2 gap-3', items.length > 4 ? 'lg:grid-cols-5' : 'xl:grid-cols-4')}>
+      {items.map((f) => <StatTile key={f.label} icon={f.icon} tone={f.tone} label={f.label} value={f.value} loading={loading} />)}
     </div>
   );
 }
+
+type Column<R> = { label: string; cell: (row: R) => ReactNode; primary?: boolean; className?: string };
+
+/** One "recent activity" list: a table on a desktop, a card per row on a phone. */
+function RecentTable<R>({
+  title, loading, rows, empty, columns, rowKey,
+}: { title: string; loading: boolean; rows: R[]; empty: string; columns: Column<R>[]; rowKey: (row: R) => string }) {
+  const { t } = useTranslation();
+  return (
+    <AdminPanel icon={History} tone="neutral" title={title} flush>
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 p-8 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading')}
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="p-8 text-center text-xs text-muted-foreground">{empty}</p>
+      ) : (
+        <Table className="admin-table-cards text-xs">
+          <TableHeader>
+            <TableRow className="bg-muted/40 hover:bg-muted/40">
+              {columns.map((c) => <TableHead key={c.label}>{c.label}</TableHead>)}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={rowKey(r)}>
+                {columns.map((c) => (
+                  <TableCell
+                    key={c.label}
+                    data-label={c.label}
+                    data-primary={c.primary ? '' : undefined}
+                    className={cn(c.primary ? 'font-medium text-foreground' : 'text-muted-foreground', c.className)}
+                  >
+                    {c.cell(r)}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </AdminPanel>
+  );
+}
+
+const when = (iso: string) => <span className="whitespace-nowrap">{new Date(iso).toLocaleString()}</span>;
+const latin = (v: ReactNode) => <bdi dir="ltr" data-latin-digits="" className="max-md:[overflow-wrap:anywhere] md:block md:max-w-[240px] md:truncate">{v}</bdi>;
 
 export default function AdminSeoIntegrationsPage() {
   const { t } = useTranslation();
@@ -129,399 +174,206 @@ export default function AdminSeoIntegrationsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const ws = (r: { workspace_name?: string | null; workspace_id: string }) => r.workspace_name ?? <bdi dir="ltr">{r.workspace_id.slice(0, 8)}</bdi>;
+  const col = (key: string) => t(`admin.seoIntegrations.${key}` as TranslationKey);
+  const dash = (v: ReactNode) => v ?? '—';
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
-          <Radar className="h-5 w-5" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{t('admin.seoIntegrations.title' as any)}</h1>
-          <p className="text-muted-foreground text-sm mt-1">{t('admin.seoIntegrations.subtitle' as any)}</p>
-        </div>
-      </div>
+      <AdminPageHeader
+        icon={Radar}
+        title={t('admin.seoIntegrations.title')}
+        description={t('admin.seoIntegrations.subtitle')}
+        meta={gscConfig
+          ? <StatusPill tone={gscConfig.configured ? 'success' : 'warning'} icon={gscConfig.configured ? CheckCircle2 : AlertTriangle}>
+              {gscConfig.configured ? t('adminPages.aiMapSeo.seo.gscReady') : t('adminPages.aiMapSeo.seo.gscMissing')}
+            </StatusPill>
+          : undefined}
+        actions={(
+          <Button variant="outline" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={cn('h-4 w-4 me-2', loading && 'animate-spin')} />{t('adminPages.aiMapSeo.map.refresh')}
+          </Button>
+        )}
+      />
 
-      {/* ─── Backlinks ─────────────────────────────────────────────── */}
-      <SectionHeading icon={Link2} title={t('admin.seoIntegrations.backlinksSection' as any)} />
+      <Tabs defaultValue="backlinks" className="space-y-5">
+        <AdminTabsList>
+          <AdminTabsTrigger value="backlinks"><Link2 className="h-4 w-4" />{t('admin.seoIntegrations.backlinksSection')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="keywords"><Search className="h-4 w-4" />{t('admin.seoIntegrations.keywordsSection')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="rank"><LineChart className="h-4 w-4" />{t('admin.seoIntegrations.rankTrackingSection')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="performance"><Gauge className="h-4 w-4" />{t('admin.seoIntegrations.performanceSection')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="gsc"><TrendingUp className="h-4 w-4" />{t('admin.seoIntegrations.gscSection')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="explorer"><Globe2 className="h-4 w-4" />{t('admin.seoIntegrations.explorerSection')}</AdminTabsTrigger>
+        </AdminTabsList>
 
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <StatTile icon={Link2} tone="text-primary bg-primary/10" value={backlinksStats?.totalScans ?? '—'} label={t('admin.seoIntegrations.stats.totalScans' as any)} />
-        <StatTile icon={CheckCircle2} tone="text-emerald-500 bg-emerald-500/10" value={backlinksStats?.completedScans ?? '—'} label={t('admin.seoIntegrations.stats.completedScans' as any)} />
-        <StatTile icon={Loader2} tone="text-sky-500 bg-sky-500/10" value={backlinksStats?.runningScans ?? '—'} label={t('admin.seoIntegrations.stats.runningScans' as any)} />
-        <StatTile icon={Globe2} tone="text-violet-500 bg-violet-500/10" value={backlinksStats?.workspacesUsed ?? '—'} label={t('admin.seoIntegrations.stats.workspacesUsed' as any)} />
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <AdminBacklinksProviderCard />
-      </div>
-
-      <Card className="border-border/60">
-        <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">{t('admin.seoIntegrations.recentScans' as any)}</h2>
+        {/* ─── Backlinks ─────────────────────────────────────────────── */}
+        <TabsContent value="backlinks" className="mt-0 space-y-5">
+          <Figures loading={loading} items={[
+            { icon: Link2, tone: 'info', value: backlinksStats?.totalScans ?? '—', label: t('admin.seoIntegrations.stats.totalScans') },
+            { icon: CheckCircle2, tone: 'success', value: backlinksStats?.completedScans ?? '—', label: t('admin.seoIntegrations.stats.completedScans') },
+            { icon: Loader2, tone: 'sky', value: backlinksStats?.runningScans ?? '—', label: t('admin.seoIntegrations.stats.runningScans') },
+            { icon: Globe2, tone: 'violet', value: backlinksStats?.workspacesUsed ?? '—', label: t('admin.seoIntegrations.stats.workspacesUsed') },
+          ]} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <AdminBacklinksProviderCard />
           </div>
-          {loading ? (
-            <div className="flex items-center gap-2 p-6 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading' as any)}
+          <RecentTable<AdminRecentBacklinkScan>
+            title={t('admin.seoIntegrations.recentScans')} loading={loading} rows={scans} rowKey={(r) => r.id}
+            empty={t('admin.seoIntegrations.noScans')}
+            columns={[
+              { label: col('columnWorkspace'), primary: true, cell: ws },
+              { label: col('columnTarget'), cell: (r) => latin(r.target_url) },
+              { label: col('columnStatus'), cell: (r) => <RunStatus status={r.status} /> },
+              { label: col('columnBacklinks'), className: 'tabular-nums text-foreground', cell: (r) => dash(r.total_backlinks) },
+              { label: col('columnDate'), cell: (r) => when(r.created_at) },
+            ]}
+          />
+        </TabsContent>
+
+        {/* ─── Keyword Research ──────────────────────────────────────── */}
+        <TabsContent value="keywords" className="mt-0 space-y-5">
+          <Figures loading={loading} items={[
+            { icon: Search, tone: 'info', value: keywordsStats?.totalRuns ?? '—', label: t('admin.seoIntegrations.keywordsStats.totalRuns') },
+            { icon: CheckCircle2, tone: 'success', value: keywordsStats?.completedRuns ?? '—', label: t('admin.seoIntegrations.keywordsStats.completedRuns') },
+            { icon: Loader2, tone: 'sky', value: keywordsStats?.runningRuns ?? '—', label: t('admin.seoIntegrations.keywordsStats.runningRuns') },
+            { icon: Globe2, tone: 'violet', value: keywordsStats?.workspacesUsed ?? '—', label: t('admin.seoIntegrations.keywordsStats.workspacesUsed') },
+            { icon: TrendingUp, tone: 'warning', value: keywordsStats?.totalKeywordsLookedUp ?? '—', label: t('admin.seoIntegrations.keywordsStats.totalKeywordsLookedUp') },
+          ]} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <AdminKeywordsProviderCard />
+          </div>
+          <RecentTable<AdminRecentKeywordRun>
+            title={t('admin.seoIntegrations.recentKeywordRuns')} loading={loading} rows={keywordRuns} rowKey={(r) => r.id}
+            empty={t('admin.seoIntegrations.noKeywordRuns')}
+            columns={[
+              { label: col('columnWorkspace'), primary: true, cell: ws },
+              { label: col('columnSeeds'), cell: (r) => <span className="max-md:[overflow-wrap:anywhere] md:block md:max-w-[240px] md:truncate">{r.seed_keywords.join(', ')}</span> },
+              { label: col('columnStatus'), cell: (r) => <RunStatus status={r.status} /> },
+              { label: col('columnKeywordsFound'), className: 'tabular-nums text-foreground', cell: (r) => dash(r.total_keywords) },
+              { label: col('columnDate'), cell: (r) => when(r.created_at) },
+            ]}
+          />
+        </TabsContent>
+
+        {/* ─── Rank Tracking ─────────────────────────────────────────── */}
+        <TabsContent value="rank" className="mt-0 space-y-5">
+          <Figures loading={loading} items={[
+            { icon: LineChart, tone: 'info', value: rankStats?.totalTrackedKeywords ?? '—', label: t('admin.seoIntegrations.rankTrackingStats.totalTracked') },
+            { icon: CheckCircle2, tone: 'success', value: rankStats?.activeTrackedKeywords ?? '—', label: t('admin.seoIntegrations.rankTrackingStats.activeTracked') },
+            { icon: Globe2, tone: 'violet', value: rankStats?.workspacesUsed ?? '—', label: t('admin.seoIntegrations.rankTrackingStats.workspacesUsed') },
+            { icon: TrendingUp, tone: 'warning', value: rankStats?.checksLast24h ?? '—', label: t('admin.seoIntegrations.rankTrackingStats.checksLast24h') },
+          ]} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <AdminRankTrackingProviderCard />
+          </div>
+          <RecentTable<AdminRecentRankCheck>
+            title={t('admin.seoIntegrations.recentRankChecks')} loading={loading} rows={rankChecks} rowKey={(r) => r.id}
+            empty={t('admin.seoIntegrations.noRankChecks')}
+            columns={[
+              { label: col('columnWorkspace'), primary: true, cell: ws },
+              { label: col('columnKeyword'), cell: (r) => r.keyword },
+              { label: col('columnPosition'), className: 'tabular-nums text-foreground', cell: (r) => dash(r.position) },
+              { label: col('columnChecked'), cell: (r) => when(r.checked_at) },
+            ]}
+          />
+        </TabsContent>
+
+        {/* ─── Performance ────────────────────────────────────────────── */}
+        <TabsContent value="performance" className="mt-0 space-y-5">
+          <Figures loading={loading} items={[
+            { icon: Gauge, tone: 'info', value: perfStats?.totalAudits ?? '—', label: t('admin.seoIntegrations.performanceStats.totalAudits') },
+            { icon: CheckCircle2, tone: 'success', value: perfStats?.completedAudits ?? '—', label: t('admin.seoIntegrations.performanceStats.completedAudits') },
+            { icon: Globe2, tone: 'violet', value: perfStats?.workspacesUsed ?? '—', label: t('admin.seoIntegrations.performanceStats.workspacesUsed') },
+            { icon: TrendingUp, tone: 'warning', value: perfStats?.totalPagesAudited ?? '—', label: t('admin.seoIntegrations.performanceStats.totalPagesAudited') },
+          ]} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <AdminPerformanceProviderCard />
+          </div>
+          <RecentTable<AdminRecentPerformanceAudit>
+            title={t('admin.seoIntegrations.recentPerformanceAudits')} loading={loading} rows={perfAudits} rowKey={(r) => r.id}
+            empty={t('admin.seoIntegrations.noPerformanceAudits')}
+            columns={[
+              { label: col('columnWorkspace'), primary: true, cell: ws },
+              { label: col('columnStatus'), cell: (r) => <RunStatus status={r.status} /> },
+              { label: col('columnPagesAudited'), className: 'tabular-nums text-foreground', cell: (r) => dash(r.pages_audited) },
+              { label: col('columnDate'), cell: (r) => when(r.created_at) },
+            ]}
+          />
+        </TabsContent>
+
+        {/* ─── GSC Insights ──────────────────────────────────────────── */}
+        <TabsContent value="gsc" className="mt-0 space-y-5">
+          <div className={cn('flex items-start gap-3 rounded-xl border p-4 shadow-sm', gscConfig?.configured ? 'border-success/30 bg-success/5' : 'border-warning/40 bg-warning/5')}>
+            <div className={cn('mt-0.5 shrink-0 rounded-lg p-2', gscConfig?.configured ? 'bg-success/10 text-success' : 'bg-warning/15 text-warning')}>
+              {gscConfig?.configured ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
             </div>
-          ) : scans.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted-foreground">{t('admin.seoIntegrations.noScans' as any)}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border/60 text-start text-muted-foreground">
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnWorkspace' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnTarget' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnStatus' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnBacklinks' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnDate' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {scans.map((s) => (
-                    <tr key={s.id} className="border-b border-border/40 last:border-0">
-                      <td className="px-4 py-2 text-foreground">{s.workspace_name ?? s.workspace_id.slice(0, 8)}</td>
-                      <td className="max-w-[220px] truncate px-4 py-2 text-muted-foreground">{s.target_url}</td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className={cn('text-[10px]', STATUS_CLASS[s.status] || 'border-border text-muted-foreground')}>
-                          {s.status === 'failed' && <XCircle className="me-1 h-3 w-3" />}
-                          {s.status}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2 text-foreground">{s.total_backlinks ?? '—'}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{new Date(s.created_at).toLocaleString()}</td>
-                    </tr>
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                {gscConfig?.configured ? t('admin.seoIntegrations.gsc.configuredTitle') : t('admin.seoIntegrations.gsc.notConfiguredTitle')}
+              </p>
+              <p className="text-xs text-muted-foreground">{t('admin.seoIntegrations.gsc.description')}</p>
+              {!gscConfig?.configured && (
+                <div className="mt-2 flex flex-wrap gap-1.5" dir="ltr">
+                  {['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI'].map((name) => (
+                    <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-1.5 py-0.5 font-mono text-[10px] [overflow-wrap:anywhere]">
+                      <KeyRound className="h-2.5 w-2.5 shrink-0" />{name}
+                    </span>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              )}
             </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── Keyword Research ──────────────────────────────────────── */}
-      <SectionHeading icon={Search} title={t('admin.seoIntegrations.keywordsSection' as any)} />
-
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-5">
-        <StatTile icon={Search} tone="text-primary bg-primary/10" value={keywordsStats?.totalRuns ?? '—'} label={t('admin.seoIntegrations.keywordsStats.totalRuns' as any)} />
-        <StatTile icon={CheckCircle2} tone="text-emerald-500 bg-emerald-500/10" value={keywordsStats?.completedRuns ?? '—'} label={t('admin.seoIntegrations.keywordsStats.completedRuns' as any)} />
-        <StatTile icon={Loader2} tone="text-sky-500 bg-sky-500/10" value={keywordsStats?.runningRuns ?? '—'} label={t('admin.seoIntegrations.keywordsStats.runningRuns' as any)} />
-        <StatTile icon={Globe2} tone="text-violet-500 bg-violet-500/10" value={keywordsStats?.workspacesUsed ?? '—'} label={t('admin.seoIntegrations.keywordsStats.workspacesUsed' as any)} />
-        <StatTile icon={TrendingUp} tone="text-amber-500 bg-amber-500/10" value={keywordsStats?.totalKeywordsLookedUp ?? '—'} label={t('admin.seoIntegrations.keywordsStats.totalKeywordsLookedUp' as any)} />
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <AdminKeywordsProviderCard />
-      </div>
-
-      <Card className="border-border/60">
-        <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">{t('admin.seoIntegrations.recentKeywordRuns' as any)}</h2>
           </div>
-          {loading ? (
-            <div className="flex items-center gap-2 p-6 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading' as any)}
+          <Figures loading={loading} items={[
+            { icon: Link2, tone: 'info', value: gscStats?.activeConnections ?? '—', label: t('admin.seoIntegrations.gscStats.activeConnections') },
+            { icon: Globe2, tone: 'violet', value: gscStats?.totalPropertiesLinked ?? '—', label: t('admin.seoIntegrations.gscStats.propertiesLinked') },
+            { icon: XCircle, tone: 'danger', value: gscStats?.revokedConnections ?? '—', label: t('admin.seoIntegrations.gscStats.revokedConnections') },
+            { icon: AlertTriangle, tone: 'warning', value: gscStats?.errorConnections ?? '—', label: t('admin.seoIntegrations.gscStats.errorConnections') },
+          ]} />
+          <RecentTable<AdminRecentGscConnection>
+            title={t('admin.seoIntegrations.recentGscConnections')} loading={loading} rows={gscConnections} rowKey={(c) => `${c.workspace_id}-${c.created_at}`}
+            empty={t('admin.seoIntegrations.noGscConnections')}
+            columns={[
+              { label: col('columnWorkspace'), primary: true, cell: ws },
+              { label: col('columnGoogleAccount'), cell: (c) => (c.google_account_email ? latin(c.google_account_email) : '—') },
+              { label: col('columnStatus'), cell: (c) => <RunStatus status={c.status} /> },
+              { label: col('columnProperties'), className: 'tabular-nums text-foreground', cell: (c) => c.properties_linked },
+              { label: col('columnDate'), cell: (c) => when(c.created_at) },
+            ]}
+          />
+        </TabsContent>
+
+        {/* ─── Site Explorer ─────────────────────────────────────────── */}
+        <TabsContent value="explorer" className="mt-0 space-y-5">
+          <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-4">
+            <div className="mt-0.5 shrink-0 rounded-lg bg-primary/10 p-2 text-primary">
+              <KeyRound className="h-4 w-4" />
             </div>
-          ) : keywordRuns.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted-foreground">{t('admin.seoIntegrations.noKeywordRuns' as any)}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border/60 text-start text-muted-foreground">
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnWorkspace' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnSeeds' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnStatus' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnKeywordsFound' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnDate' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {keywordRuns.map((r) => (
-                    <tr key={r.id} className="border-b border-border/40 last:border-0">
-                      <td className="px-4 py-2 text-foreground">{r.workspace_name ?? r.workspace_id.slice(0, 8)}</td>
-                      <td className="max-w-[220px] truncate px-4 py-2 text-muted-foreground">{r.seed_keywords.join(', ')}</td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className={cn('text-[10px]', STATUS_CLASS[r.status] || 'border-border text-muted-foreground')}>
-                          {r.status === 'failed' && <XCircle className="me-1 h-3 w-3" />}
-                          {r.status}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2 text-foreground">{r.total_keywords ?? '—'}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{new Date(r.created_at).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── Rank Tracking ─────────────────────────────────────────── */}
-      <SectionHeading icon={LineChart} title={t('admin.seoIntegrations.rankTrackingSection' as any)} />
-
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <StatTile icon={LineChart} tone="text-primary bg-primary/10" value={rankStats?.totalTrackedKeywords ?? '—'} label={t('admin.seoIntegrations.rankTrackingStats.totalTracked' as any)} />
-        <StatTile icon={CheckCircle2} tone="text-emerald-500 bg-emerald-500/10" value={rankStats?.activeTrackedKeywords ?? '—'} label={t('admin.seoIntegrations.rankTrackingStats.activeTracked' as any)} />
-        <StatTile icon={Globe2} tone="text-violet-500 bg-violet-500/10" value={rankStats?.workspacesUsed ?? '—'} label={t('admin.seoIntegrations.rankTrackingStats.workspacesUsed' as any)} />
-        <StatTile icon={TrendingUp} tone="text-amber-500 bg-amber-500/10" value={rankStats?.checksLast24h ?? '—'} label={t('admin.seoIntegrations.rankTrackingStats.checksLast24h' as any)} />
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <AdminRankTrackingProviderCard />
-      </div>
-
-      <Card className="border-border/60">
-        <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">{t('admin.seoIntegrations.recentRankChecks' as any)}</h2>
+            <p className="min-w-0 text-xs text-muted-foreground">{t('admin.seoIntegrations.explorer.reusesCredentials')}</p>
           </div>
-          {loading ? (
-            <div className="flex items-center gap-2 p-6 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading' as any)}
-            </div>
-          ) : rankChecks.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted-foreground">{t('admin.seoIntegrations.noRankChecks' as any)}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border/60 text-start text-muted-foreground">
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnWorkspace' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnKeyword' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnPosition' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnChecked' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rankChecks.map((c) => (
-                    <tr key={c.id} className="border-b border-border/40 last:border-0">
-                      <td className="px-4 py-2 text-foreground">{c.workspace_name ?? c.workspace_id.slice(0, 8)}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{c.keyword}</td>
-                      <td className="px-4 py-2 text-foreground">{c.position ?? '—'}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{new Date(c.checked_at).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── Performance ────────────────────────────────────────────── */}
-      <SectionHeading icon={Gauge} title={t('admin.seoIntegrations.performanceSection' as any)} />
-
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <StatTile icon={Gauge} tone="text-primary bg-primary/10" value={perfStats?.totalAudits ?? '—'} label={t('admin.seoIntegrations.performanceStats.totalAudits' as any)} />
-        <StatTile icon={CheckCircle2} tone="text-emerald-500 bg-emerald-500/10" value={perfStats?.completedAudits ?? '—'} label={t('admin.seoIntegrations.performanceStats.completedAudits' as any)} />
-        <StatTile icon={Globe2} tone="text-violet-500 bg-violet-500/10" value={perfStats?.workspacesUsed ?? '—'} label={t('admin.seoIntegrations.performanceStats.workspacesUsed' as any)} />
-        <StatTile icon={TrendingUp} tone="text-amber-500 bg-amber-500/10" value={perfStats?.totalPagesAudited ?? '—'} label={t('admin.seoIntegrations.performanceStats.totalPagesAudited' as any)} />
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <AdminPerformanceProviderCard />
-      </div>
-
-      <Card className="border-border/60">
-        <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">{t('admin.seoIntegrations.recentPerformanceAudits' as any)}</h2>
-          </div>
-          {loading ? (
-            <div className="flex items-center gap-2 p-6 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading' as any)}
-            </div>
-          ) : perfAudits.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted-foreground">{t('admin.seoIntegrations.noPerformanceAudits' as any)}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border/60 text-start text-muted-foreground">
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnWorkspace' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnStatus' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnPagesAudited' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnDate' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {perfAudits.map((a) => (
-                    <tr key={a.id} className="border-b border-border/40 last:border-0">
-                      <td className="px-4 py-2 text-foreground">{a.workspace_name ?? a.workspace_id.slice(0, 8)}</td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className={cn('text-[10px]', STATUS_CLASS[a.status] || 'border-border text-muted-foreground')}>
-                          {a.status === 'failed' && <XCircle className="me-1 h-3 w-3" />}
-                          {a.status}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2 text-foreground">{a.pages_audited ?? '—'}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{new Date(a.created_at).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── GSC Insights ──────────────────────────────────────────── */}
-      <SectionHeading icon={Search} title={t('admin.seoIntegrations.gscSection' as any)} />
-
-      <Card className={cn('border', gscConfig?.configured ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-amber-500/30 bg-amber-500/5')}>
-        <CardContent className="flex items-start gap-3 py-4">
-          <div className={cn('mt-0.5 rounded-lg p-2', gscConfig?.configured ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500')}>
-            {gscConfig?.configured ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
-          </div>
-          <div className="min-w-0 space-y-1">
-            <p className="text-sm font-medium text-foreground">
-              {gscConfig?.configured ? t('admin.seoIntegrations.gsc.configuredTitle' as any) : t('admin.seoIntegrations.gsc.notConfiguredTitle' as any)}
-            </p>
-            <p className="text-xs text-muted-foreground">{t('admin.seoIntegrations.gsc.description' as any)}</p>
-            {!gscConfig?.configured && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI'].map((name) => (
-                  <Badge key={name} variant="outline" className="gap-1 font-mono text-[10px]">
-                    <KeyRound className="h-2.5 w-2.5" />{name}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <StatTile icon={Link2} tone="text-primary bg-primary/10" value={gscStats?.activeConnections ?? '—'} label={t('admin.seoIntegrations.gscStats.activeConnections' as any)} />
-        <StatTile icon={Globe2} tone="text-violet-500 bg-violet-500/10" value={gscStats?.totalPropertiesLinked ?? '—'} label={t('admin.seoIntegrations.gscStats.propertiesLinked' as any)} />
-        <StatTile icon={XCircle} tone="text-destructive bg-destructive/10" value={gscStats?.revokedConnections ?? '—'} label={t('admin.seoIntegrations.gscStats.revokedConnections' as any)} />
-        <StatTile icon={AlertTriangle} tone="text-amber-500 bg-amber-500/10" value={gscStats?.errorConnections ?? '—'} label={t('admin.seoIntegrations.gscStats.errorConnections' as any)} />
-      </div>
-
-      <Card className="border-border/60">
-        <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">{t('admin.seoIntegrations.recentGscConnections' as any)}</h2>
-          </div>
-          {loading ? (
-            <div className="flex items-center gap-2 p-6 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading' as any)}
-            </div>
-          ) : gscConnections.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted-foreground">{t('admin.seoIntegrations.noGscConnections' as any)}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border/60 text-start text-muted-foreground">
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnWorkspace' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnGoogleAccount' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnStatus' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnProperties' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnDate' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gscConnections.map((c) => (
-                    <tr key={`${c.workspace_id}-${c.created_at}`} className="border-b border-border/40 last:border-0">
-                      <td className="px-4 py-2 text-foreground">{c.workspace_name ?? c.workspace_id.slice(0, 8)}</td>
-                      <td className="max-w-[220px] truncate px-4 py-2 text-muted-foreground">{c.google_account_email ?? '—'}</td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className={cn('text-[10px]', STATUS_CLASS[c.status] || 'border-border text-muted-foreground')}>
-                          {c.status === 'revoked' && <XCircle className="me-1 h-3 w-3" />}
-                          {c.status}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2 text-foreground">{c.properties_linked}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{new Date(c.created_at).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ─── Site Explorer ─────────────────────────────────────────── */}
-      <SectionHeading icon={Globe2} title={t('admin.seoIntegrations.explorerSection' as any)} />
-
-      <Card className="border-border/60 bg-muted/20">
-        <CardContent className="flex items-start gap-3 py-3">
-          <div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
-            <KeyRound className="h-4 w-4" />
-          </div>
-          <p className="text-xs text-muted-foreground">{t('admin.seoIntegrations.explorer.reusesCredentials' as any)}</p>
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <StatTile icon={Globe2} tone="text-primary bg-primary/10" value={explorerStats?.totalLookups ?? '—'} label={t('admin.seoIntegrations.explorerStats.totalLookups' as any)} />
-        <StatTile icon={Link2} tone="text-sky-500 bg-sky-500/10" value={explorerStats?.backlinkLookups ?? '—'} label={t('admin.seoIntegrations.explorerStats.backlinkLookups' as any)} />
-        <StatTile icon={Search} tone="text-emerald-500 bg-emerald-500/10" value={explorerStats?.keywordLookups ?? '—'} label={t('admin.seoIntegrations.explorerStats.keywordLookups' as any)} />
-        <StatTile icon={TrendingUp} tone="text-violet-500 bg-violet-500/10" value={explorerStats?.workspacesUsed ?? '—'} label={t('admin.seoIntegrations.explorerStats.workspacesUsed' as any)} />
-      </div>
-
-      <Card className="border-border/60">
-        <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">{t('admin.seoIntegrations.recentExplorerLookups' as any)}</h2>
-          </div>
-          {loading ? (
-            <div className="flex items-center gap-2 p-6 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading' as any)}
-            </div>
-          ) : explorerLookups.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted-foreground">{t('admin.seoIntegrations.noExplorerLookups' as any)}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border/60 text-start text-muted-foreground">
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnWorkspace' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnTarget' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnKind' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnStatus' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnResults' as any)}</th>
-                    <th className="px-4 py-2 text-start font-medium">{t('admin.seoIntegrations.columnDate' as any)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {explorerLookups.map((l) => (
-                    <tr key={l.id} className="border-b border-border/40 last:border-0">
-                      <td className="px-4 py-2 text-foreground">{l.workspace_name ?? l.workspace_id.slice(0, 8)}</td>
-                      <td className="max-w-[200px] truncate px-4 py-2 text-muted-foreground">{l.target_domain}</td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className="text-[10px]">
-                          {l.kind === 'backlinks' ? t('admin.seoIntegrations.kindBacklinks' as any) : t('admin.seoIntegrations.kindKeywords' as any)}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2">
-                        <Badge variant="outline" className={cn('text-[10px]', STATUS_CLASS[l.status] || 'border-border text-muted-foreground')}>
-                          {l.status === 'failed' && <XCircle className="me-1 h-3 w-3" />}
-                          {l.status}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2 text-foreground">{l.result_count ?? '—'}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{new Date(l.created_at).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          <Figures loading={loading} items={[
+            { icon: Globe2, tone: 'info', value: explorerStats?.totalLookups ?? '—', label: t('admin.seoIntegrations.explorerStats.totalLookups') },
+            { icon: Link2, tone: 'sky', value: explorerStats?.backlinkLookups ?? '—', label: t('admin.seoIntegrations.explorerStats.backlinkLookups') },
+            { icon: Search, tone: 'success', value: explorerStats?.keywordLookups ?? '—', label: t('admin.seoIntegrations.explorerStats.keywordLookups') },
+            { icon: TrendingUp, tone: 'violet', value: explorerStats?.workspacesUsed ?? '—', label: t('admin.seoIntegrations.explorerStats.workspacesUsed') },
+          ]} />
+          <RecentTable<AdminRecentExplorerLookup>
+            title={t('admin.seoIntegrations.recentExplorerLookups')} loading={loading} rows={explorerLookups} rowKey={(l) => l.id}
+            empty={t('admin.seoIntegrations.noExplorerLookups')}
+            columns={[
+              { label: col('columnWorkspace'), primary: true, cell: ws },
+              { label: col('columnTarget'), cell: (l) => latin(l.target_domain) },
+              { label: col('columnKind'), cell: (l) => (
+                <StatusPill tone="neutral">
+                  {l.kind === 'backlinks' ? t('admin.seoIntegrations.kindBacklinks') : t('admin.seoIntegrations.kindKeywords')}
+                </StatusPill>
+              ) },
+              { label: col('columnStatus'), cell: (l) => <RunStatus status={l.status} /> },
+              { label: col('columnResults'), className: 'tabular-nums text-foreground', cell: (l) => dash(l.result_count) },
+              { label: col('columnDate'), cell: (l) => when(l.created_at) },
+            ]}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
+import { Activity, BarChart3, HeartPulse, Target } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -12,7 +13,7 @@ import {
 } from '@/lib/admin-reliability-api';
 import { useState } from 'react';
 import { useToast } from '@/hooks/use-toast';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 function fmtPct(v: number | null | undefined, locale: string) {
   if (v == null || !Number.isFinite(v)) return '—';
@@ -43,9 +44,9 @@ export default function ReliabilityPanel() {
   const { toast } = useToast();
   const { t, locale } = useTranslation();
   const units = {
-    second: t('admin.observability.reliability.units.second' as any),
-    minute: t('admin.observability.reliability.units.minute' as any),
-    hour: t('admin.observability.reliability.units.hour' as any),
+    second: t('admin.observability.reliability.units.second' as TranslationKey),
+    minute: t('admin.observability.reliability.units.minute' as TranslationKey),
+    hour: t('admin.observability.reliability.units.hour' as TranslationKey),
   };
 
   const slaQ = useQuery({ queryKey: ['admin-sla', range], queryFn: () => fetchSla(range), refetchInterval: 60_000 });
@@ -67,169 +68,150 @@ export default function ReliabilityPanel() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">{t('admin.observability.reliability.description' as any)}</p>
+        <p className="text-sm text-muted-foreground">{t('admin.observability.reliability.description' as TranslationKey)}</p>
         <Button
           size="sm"
           variant="outline"
           onClick={async () => {
             try {
               await triggerReliabilityRollup();
-              toast({ title: t('admin.observability.reliability.rollupTriggered' as any) });
+              toast({ title: t('admin.observability.reliability.rollupTriggered' as TranslationKey) });
               slaQ.refetch();
               bizQ.refetch();
               healthQ.refetch();
-            } catch (e: any) {
+            } catch (e) {
               toast({
-                title: t('admin.observability.reliability.rollupFailed' as any),
-                description: e.message,
+                title: t('admin.observability.reliability.rollupFailed' as TranslationKey),
+                description: e instanceof Error ? e.message : String(e),
                 variant: 'destructive',
               });
             }
           }}
         >
-          {t('admin.observability.reliability.runRollup' as any)}
+          {t('admin.observability.reliability.runRollup' as TranslationKey)}
         </Button>
       </div>
 
       {/* SLA */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.reliability.platformSla' as any)} · {t('admin.observability.ranges.day' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {slaQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as any)}</p>}
+      <AdminPanel icon={HeartPulse} tone="success" title={<>{t('admin.observability.reliability.platformSla' as TranslationKey)} · {t('admin.observability.ranges.day' as TranslationKey)}</>}>
+          {slaQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
           {sla && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <Stat label={t('admin.observability.reliability.uptime' as any)} value={fmtPct(sla.uptime_pct, locale)} />
+              <Stat label={t('admin.observability.reliability.uptime' as TranslationKey)} value={fmtPct(sla.uptime_pct, locale)} />
               <Stat
-                label={t('admin.observability.reliability.realtimeAvailability' as any)}
+                label={t('admin.observability.reliability.realtimeAvailability' as TranslationKey)}
                 value={fmtPct(sla.realtime_availability_pct, locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.degradedMinutes' as any)}
+                label={t('admin.observability.reliability.degradedMinutes' as TranslationKey)}
                 value={fmtNum(sla.degraded_minutes, locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.forcedPollingMinutes' as any)}
+                label={t('admin.observability.reliability.forcedPollingMinutes' as TranslationKey)}
                 value={fmtNum(sla.forced_polling_minutes, locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.criticalAlerts' as any)}
+                label={t('admin.observability.reliability.criticalAlerts' as TranslationKey)}
                 value={sla.critical_alert_count.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.warningAlerts' as any)}
+                label={t('admin.observability.reliability.warningAlerts' as TranslationKey)}
                 value={sla.warn_alert_count.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.failovers' as any)}
+                label={t('admin.observability.reliability.failovers' as TranslationKey)}
                 value={sla.failover_count.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.meanRecovery' as any)}
+                label={t('admin.observability.reliability.meanRecovery' as TranslationKey)}
                 value={fmtSecs(sla.mean_failover_recovery_seconds, locale, units)}
               />
             </div>
           )}
-        </CardContent>
-      </Card>
+              </AdminPanel>
 
       {/* Business metrics */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.reliability.businessKpis' as any)} · {t('admin.observability.ranges.day' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {bizQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as any)}</p>}
+      <AdminPanel icon={BarChart3} tone="sky" title={<>{t('admin.observability.reliability.businessKpis' as TranslationKey)} · {t('admin.observability.ranges.day' as TranslationKey)}</>}>
+          {bizQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
           {biz && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Stat
-                label={t('admin.observability.reliability.newConversations' as any)}
+                label={t('admin.observability.reliability.newConversations' as TranslationKey)}
                 value={biz.new_conversations.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.resolved' as any)}
+                label={t('admin.observability.reliability.resolved' as TranslationKey)}
                 value={biz.resolved_conversations.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.unanswered' as any)}
+                label={t('admin.observability.reliability.unanswered' as TranslationKey)}
                 value={biz.unanswered_conversations.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.staleOpen' as any)}
+                label={t('admin.observability.reliability.staleOpen' as TranslationKey)}
                 value={biz.stale_open_conversations.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.messagesSent' as any)}
+                label={t('admin.observability.reliability.messagesSent' as TranslationKey)}
                 value={biz.messages_sent.toLocaleString(locale)}
               />
               <Stat
-                label={t('admin.observability.reliability.frtP50' as any)}
+                label={t('admin.observability.reliability.frtP50' as TranslationKey)}
                 value={fmtSecs(biz.avg_first_response_p50, locale, units)}
               />
               <Stat
-                label={t('admin.observability.reliability.frtP95' as any)}
+                label={t('admin.observability.reliability.frtP95' as TranslationKey)}
                 value={fmtSecs(biz.avg_first_response_p95, locale, units)}
               />
               <Stat
-                label={t('admin.observability.reliability.avgResolution' as any)}
+                label={t('admin.observability.reliability.avgResolution' as TranslationKey)}
                 value={fmtSecs(biz.avg_resolution_seconds, locale, units)}
               />
             </div>
           )}
-        </CardContent>
-      </Card>
+              </AdminPanel>
 
       {/* Workspace Health */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.reliability.workspaceHealth' as any)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {healthQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as any)}</p>}
+      <AdminPanel icon={Activity} tone="violet" title={t('admin.observability.reliability.workspaceHealth' as TranslationKey)}>
+        <div className="space-y-3">
+          {healthQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
           {healthQ.data && (
             <>
               <div className="flex items-center gap-2">
                 <Badge className="bg-success/20 text-success">
-                  {t('admin.observability.reliability.healthyCount' as any, { count: healthQ.data.counts.healthy })}
+                  {t('admin.observability.reliability.healthyCount' as TranslationKey, { count: healthQ.data.counts.healthy })}
                 </Badge>
                 <Badge className="bg-warning/20 text-warning">
-                  {t('admin.observability.reliability.warningCount' as any, { count: healthQ.data.counts.warning })}
+                  {t('admin.observability.reliability.warningCount' as TranslationKey, { count: healthQ.data.counts.warning })}
                 </Badge>
                 <Badge className="bg-destructive/20 text-destructive">
-                  {t('admin.observability.reliability.atRiskCount' as any, { count: healthQ.data.counts.at_risk })}
+                  {t('admin.observability.reliability.atRiskCount' as TranslationKey, { count: healthQ.data.counts.at_risk })}
                 </Badge>
                 <span className="text-xs text-muted-foreground ms-auto">
-                  {t('admin.observability.reliability.trackedWorkspaces' as any, { count: healthQ.data.total })}
+                  {t('admin.observability.reliability.trackedWorkspaces' as TranslationKey, { count: healthQ.data.total })}
                 </span>
               </div>
               {healthQ.data.at_risk.length > 0 ? (
-                <Table>
+                <Table className="admin-table-cards">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t('admin.observability.reliability.workspace' as any)}</TableHead>
-                      <TableHead>{t('admin.observability.reliability.score' as any)}</TableHead>
-                      <TableHead>{t('admin.observability.reliability.state' as any)}</TableHead>
-                      <TableHead>{t('admin.observability.reliability.captured' as any)}</TableHead>
+                      <TableHead>{t('admin.observability.reliability.workspace' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.reliability.score' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.reliability.state' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.reliability.captured' as TranslationKey)}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {healthQ.data.at_risk.map((w) => (
                       <TableRow key={w.id}>
-                        <TableCell className="font-mono text-xs">{w.workspace_id}</TableCell>
-                        <TableCell>{w.health_score}</TableCell>
-                        <TableCell>
+                        <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{w.workspace_id}</TableCell>
+                        <TableCell data-label={t('admin.observability.reliability.score' as TranslationKey)}>{w.health_score}</TableCell>
+                        <TableCell data-label={t('admin.observability.reliability.state' as TranslationKey)}>
                           <Badge className={stateColor(w.state)}>
-                            {t(`admin.observability.reliability.states.${w.state}` as any)}
+                            {t(`admin.observability.reliability.states.${w.state}` as TranslationKey)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
+                        <TableCell data-label={t('admin.observability.reliability.captured' as TranslationKey)} className="text-xs text-muted-foreground">
                           {new Date(w.captured_at).toLocaleString(locale)}
                         </TableCell>
                       </TableRow>
@@ -238,51 +220,49 @@ export default function ReliabilityPanel() {
                 </Table>
               ) : (
                 <p className="text-muted-foreground text-sm">
-                  {t('admin.observability.reliability.allHealthy' as any)}
+                  {t('admin.observability.reliability.allHealthy' as TranslationKey)}
                 </p>
               )}
             </>
           )}
-        </CardContent>
-      </Card>
+                </div>
+      </AdminPanel>
 
       {/* SLOs */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">{t('admin.observability.reliability.slos' as any)}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {slosQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as any)}</p>}
+      <AdminPanel icon={Target} title={t('admin.observability.reliability.slos' as TranslationKey)}>
+          {slosQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
           {slosQ.data && (
-            <Table>
+            <Table className="admin-table-cards">
               <TableHeader>
                 <TableRow>
                   <TableHead>SLO</TableHead>
-                  <TableHead>{t('admin.observability.reliability.scope' as any)}</TableHead>
-                  <TableHead>{t('admin.observability.reliability.target' as any)}</TableHead>
-                  <TableHead>{t('admin.observability.reliability.window' as any)}</TableHead>
-                  <TableHead>{t('admin.observability.reliability.enabled' as any)}</TableHead>
+                  <TableHead>{t('admin.observability.reliability.scope' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.reliability.target' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.reliability.window' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.reliability.enabled' as TranslationKey)}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {slosQ.data.slos.map((s) => (
                   <TableRow key={s.id}>
-                    <TableCell>
-                      <div className="font-medium text-foreground text-sm">{s.title}</div>
-                      <div className="text-xs text-muted-foreground font-mono">{s.slug}</div>
+                    <TableCell data-primary>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="font-medium text-foreground text-sm">{s.title}</span>
+                        <bdi className="text-xs text-muted-foreground font-mono max-md:[overflow-wrap:anywhere]">{s.slug}</bdi>
+                      </div>
                     </TableCell>
-                    <TableCell className="text-xs">{s.scope_type}</TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell data-label={t('admin.observability.reliability.scope' as TranslationKey)} className="text-xs">{s.scope_type}</TableCell>
+                    <TableCell data-label={t('admin.observability.reliability.target' as TranslationKey)} className="text-xs">
                       {s.target_type === 'min' ? '≥' : '≤'} {s.target_value}
                     </TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell data-label={t('admin.observability.reliability.window' as TranslationKey)} className="text-xs">
                       {Math.round(s.window_seconds / 3600).toLocaleString(locale)} {units.hour}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label={t('admin.observability.reliability.enabled' as TranslationKey)}>
                       <Badge variant={s.enabled ? 'default' : 'outline'}>
                         {s.enabled
-                          ? t('admin.observability.reliability.on' as any)
-                          : t('admin.observability.reliability.off' as any)}
+                          ? t('admin.observability.reliability.on' as TranslationKey)
+                          : t('admin.observability.reliability.off' as TranslationKey)}
                       </Badge>
                     </TableCell>
                   </TableRow>
@@ -290,8 +270,7 @@ export default function ReliabilityPanel() {
               </TableBody>
             </Table>
           )}
-        </CardContent>
-      </Card>
+              </AdminPanel>
     </div>
   );
 }

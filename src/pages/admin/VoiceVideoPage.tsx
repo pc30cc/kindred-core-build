@@ -11,7 +11,8 @@
  *   • call-queue-api         → Live operations (active queue snapshot)
  *   • admin-calls-api        → Channel state + readiness
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import type React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -32,12 +33,13 @@ import {
   Voicemail,
   CalendarClock,
   Archive,
+  ChevronRight,
+  Clock,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import {
   fetchCallControlPlane,
   fetchPlatformCallbackSummary,
@@ -51,15 +53,26 @@ import { LiveKitSelfHostedProviderPanel } from '@/components/admin/calls/LiveKit
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { Link } from 'react-router-dom';
-import { callbacksApi, type CallbackRow } from '@/lib/callbacks-api';
+import { callbacksApi } from '@/lib/callbacks-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
-function StatusBadge({ ready, label }: { ready: boolean; label: string }) {
+function Loading() {
   return (
-    <Badge variant={ready ? 'default' : 'secondary'} className="gap-1 text-[10px]">
-      {ready ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
-      {label}
-    </Badge>
+    <div className="flex items-center justify-center py-12 text-muted-foreground">
+      <Loader2 className="h-5 w-5 animate-spin" />
+    </div>
+  );
+}
+
+/** One label / value line of a summary panel; long values wrap instead of widening the page. */
+function SummaryLine({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
+      <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-end font-mono text-xs [overflow-wrap:anywhere]" data-testid={testId}>
+        {children}
+      </dd>
+    </div>
   );
 }
 
@@ -75,13 +88,7 @@ function OverviewTab() {
   const network = cpQuery.data?.network;
   const relayCountries = network?.turn?.countries ?? [];
 
-  if (cpQuery.isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12 text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    );
-  }
+  if (cpQuery.isLoading) return <Loading />;
 
   if (!cp) {
     return (
@@ -91,142 +98,100 @@ function OverviewTab() {
     );
   }
 
+  const onOff = (on: boolean) => (on ? t('admin.voiceVideo.enabled') : t('admin.voiceVideo.disabled'));
+
   return (
     <div className="space-y-4">
       {!cp.enabled && (
-        <Card className="border-warning/40 bg-warning/5">
-          <CardContent className="py-4 flex items-start gap-3">
-            <AlertTriangle className="h-5 w-5 text-warning mt-0.5" />
-            <div className="text-sm">
-              <strong className="text-foreground">{t('admin.voiceVideo.overview.disabledTitle')}</strong>
-              <p className="text-muted-foreground text-xs mt-1">{t('admin.voiceVideo.overview.disabledHint')}</p>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/5 p-4">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+          <div className="min-w-0 text-sm">
+            <strong className="text-foreground">{t('admin.voiceVideo.overview.disabledTitle')}</strong>
+            <p className="mt-1 text-xs text-muted-foreground">{t('admin.voiceVideo.overview.disabledHint')}</p>
+          </div>
+        </div>
       )}
 
-      {/* Quick toggles summary */}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-3">
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Phone className="h-3.5 w-3.5" /> {t('admin.voiceVideo.voice')}
-            </div>
-            <div className="mt-1 text-lg font-semibold">
-              {cp.voice_calls_enabled_global
-                ? t('admin.voiceVideo.enabled')
-                : t('admin.voiceVideo.disabled')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Video className="h-3.5 w-3.5" /> {t('admin.voiceVideo.video')}
-            </div>
-            <div className="mt-1 text-lg font-semibold">
-              {cp.video_calls_enabled_global
-                ? t('admin.voiceVideo.enabled')
-                : t('admin.voiceVideo.disabled')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Users className="h-3.5 w-3.5" /> {t('admin.voiceVideo.queue')}
-            </div>
-            <div className="mt-1 text-lg font-semibold">
-              {cp.call_queue_enabled_global
-                ? t('admin.voiceVideo.enabled')
-                : t('admin.voiceVideo.disabled')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Disc className="h-3.5 w-3.5" /> {t('admin.voiceVideo.overview.recordingDefault')}
-            </div>
-            <div className="mt-1 text-lg font-semibold">
-              {cp.recording_default_enabled ? t('admin.voiceVideo.on') : t('admin.voiceVideo.off')}
-            </div>
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-              {t('admin.voiceVideo.overview.retentionDays', { count: cp.retention_default_days })}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Shield className="h-3.5 w-3.5" /> {t('admin.voiceVideo.verification')}
-            </div>
-            <div className="mt-1 text-lg font-semibold">
-              {cp.verification_required_for_visitor_calls
-                ? t('admin.voiceVideo.required')
-                : t('admin.voiceVideo.optional')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Activity className="h-3.5 w-3.5" /> {t('admin.voiceVideo.overview.primaryProvider')}
-            </div>
-            <div className="mt-1 text-lg font-semibold capitalize">{cp.primary_provider}</div>
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-              {t('admin.voiceVideo.overview.fallback')}: {cp.fallback_policy} → {cp.secondary_provider}
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <StatTile
+          icon={Phone}
+          tone={cp.voice_calls_enabled_global ? 'success' : 'neutral'}
+          label={t('admin.voiceVideo.voice')}
+          value={onOff(cp.voice_calls_enabled_global)}
+        />
+        <StatTile
+          icon={Video}
+          tone={cp.video_calls_enabled_global ? 'success' : 'neutral'}
+          label={t('admin.voiceVideo.video')}
+          value={onOff(cp.video_calls_enabled_global)}
+        />
+        <StatTile
+          icon={Users}
+          tone={cp.call_queue_enabled_global ? 'success' : 'neutral'}
+          label={t('admin.voiceVideo.queue')}
+          value={onOff(cp.call_queue_enabled_global)}
+        />
+        <StatTile
+          icon={Disc}
+          tone="violet"
+          label={t('admin.voiceVideo.overview.recordingDefault')}
+          value={cp.recording_default_enabled ? t('admin.voiceVideo.on') : t('admin.voiceVideo.off')}
+          hint={t('admin.voiceVideo.overview.retentionDays', { count: cp.retention_default_days })}
+        />
+        <StatTile
+          icon={Shield}
+          tone="sky"
+          label={t('admin.voiceVideo.verification')}
+          value={cp.verification_required_for_visitor_calls ? t('admin.voiceVideo.required') : t('admin.voiceVideo.optional')}
+        />
+        <StatTile
+          icon={Activity}
+          tone="info"
+          label={t('admin.voiceVideo.overview.primaryProvider')}
+          value={<bdi className="capitalize">{cp.primary_provider}</bdi>}
+          hint={
+            <>
+              {t('admin.voiceVideo.overview.fallback')}:{' '}
+              <bdi>
+                {cp.fallback_policy} → {cp.secondary_provider}
+              </bdi>
+            </>
+          }
+        />
       </div>
 
-      {/* Provider readiness */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">{t('admin.voiceVideo.overview.providerReadiness')}</CardTitle>
-          <CardDescription className="text-xs">
-            {t('admin.voiceVideo.overview.providerReadinessHint')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <AdminPanel
+          icon={CheckCircle2}
+          tone="success"
+          title={t('admin.voiceVideo.overview.providerReadiness')}
+          description={t('admin.voiceVideo.overview.providerReadinessHint')}
+        >
           <div className="flex flex-wrap gap-2">
             {Object.keys(readiness).length === 0 && (
               <span className="text-xs text-muted-foreground">{t('admin.voiceVideo.overview.noProviders')}</span>
             )}
             {Object.entries(readiness).map(([name, ready]) => (
-              <StatusBadge key={name} ready={!!ready} label={name} />
+              <StatusPill key={name} tone={ready ? 'success' : 'warning'} icon={ready ? CheckCircle2 : AlertTriangle}>
+                <bdi>{name}</bdi>
+              </StatusPill>
             ))}
           </div>
-        </CardContent>
-      </Card>
+        </AdminPanel>
 
-      {/* Network summary */}
-      {network && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <Network className="h-4 w-4" /> {t('admin.voiceVideo.overview.networkSummary')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-1 text-xs">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">RTC URL</span>
-              <span className="font-mono">
-                {network.rtc_url || <em className="text-muted-foreground">{t('admin.voiceVideo.notSet')}</em>}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">{t('admin.voiceVideo.overview.icePolicy')}</span>
-              <span className="font-mono">{network.ice_policy}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">TURN URLs</span>
-              <span className="font-mono">{network.turn?.urls?.length ?? 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">{t('admin.voiceVideo.overview.turnCredentials')}</span>
-              <span className="font-mono">
+        {network && (
+          <AdminPanel icon={Network} tone="sky" title={t('admin.voiceVideo.overview.networkSummary')}>
+            <dl className="divide-y">
+              <SummaryLine label="RTC URL">
+                {network.rtc_url ? (
+                  <bdi dir="ltr">{network.rtc_url}</bdi>
+                ) : (
+                  <em className="font-sans text-muted-foreground">{t('admin.voiceVideo.notSet')}</em>
+                )}
+              </SummaryLine>
+              <SummaryLine label={t('admin.voiceVideo.overview.icePolicy')}>{network.ice_policy}</SummaryLine>
+              <SummaryLine label="TURN URLs">{network.turn?.urls?.length ?? 0}</SummaryLine>
+              <SummaryLine label={t('admin.voiceVideo.overview.turnCredentials')}>
                 {/* A shared secret is stored, to mint each call's credentials
                     from (an older backend sends only static_secret_present);
                     the static pair is the username and password typed in as
@@ -239,25 +204,44 @@ function OverviewTab() {
                 ]
                   .filter(Boolean)
                   .join(' + ') || t('admin.voiceVideo.unset')}
-              </span>
-            </div>
-            {(network.turn?.urls?.length ?? 0) > 0 && (
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">{t('admin.voiceVideo.overview.relayFor')}</span>
-                <span className="font-mono" data-testid="overview-relay-countries">
+              </SummaryLine>
+              {(network.turn?.urls?.length ?? 0) > 0 && (
+                <SummaryLine label={t('admin.voiceVideo.overview.relayFor')} testId="overview-relay-countries">
                   {/* Empty or '*' is everyone; anyone outside a listed
                       country keeps LiveKit's own relay. */}
                   {relayCountries.length > 0 && !relayCountries.includes('*')
                     ? relayCountries.join(', ')
                     : t('admin.voiceVideo.overview.relayEveryone')}
-                </span>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+                </SummaryLine>
+              )}
+            </dl>
+          </AdminPanel>
+        )}
+      </div>
     </div>
   );
+}
+
+/** A workspace line of a list: its mark, name, a second line and what is on its end. */
+function WorkspaceLink({ to, name, sub, end }: { to: string; name: string; sub?: React.ReactNode; end: React.ReactNode }) {
+  return (
+    <Link to={to} className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/40 sm:px-5">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+          <Building2 className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium">{name}</div>
+          {sub && <div className="truncate text-xs text-muted-foreground">{sub}</div>}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">{end}</div>
+    </Link>
+  );
+}
+
+function EmptyLine({ children }: { children: React.ReactNode }) {
+  return <div className="px-4 py-8 text-center text-xs text-muted-foreground">{children}</div>;
 }
 
 function WorkspaceOverridesTab() {
@@ -267,50 +251,37 @@ function WorkspaceOverridesTab() {
   // platform managers see which workspaces exist and jump in if needed.
   const { data: workspaces, isLoading } = useAdminWorkspaces(50, 0, '', 'newest');
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12 text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
-    );
-  }
+  if (isLoading) return <Loading />;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">{t('admin.voiceVideo.overrides.title')}</CardTitle>
-        <CardDescription className="text-xs">{t('admin.voiceVideo.overrides.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-1">
-          {(workspaces ?? []).map((w) => (
-            <Link
-              key={w.id}
-              to={`/${w.slug}/widget`}
-              className="flex items-center justify-between rounded-md border border-border px-3 py-2 hover:bg-muted/40 transition-colors"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Building2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                <div className="truncate">
-                  <div className="text-sm font-medium truncate">{w.name}</div>
-                  <div className="text-[10px] text-muted-foreground truncate">
-                    {w.slug} · {t('admin.voiceVideo.overrides.members', { count: w.member_count })}
-                  </div>
-                </div>
-              </div>
-              <Badge variant="outline" className="text-[10px]">
+    <AdminPanel
+      icon={Building2}
+      title={t('admin.voiceVideo.overrides.title')}
+      description={t('admin.voiceVideo.overrides.description')}
+      flush
+    >
+      <div className="divide-y">
+        {(workspaces ?? []).map((w) => (
+          <WorkspaceLink
+            key={w.id}
+            to={`/${w.slug}/widget`}
+            name={w.name}
+            sub={
+              <>
+                <bdi>{w.slug}</bdi> · {t('admin.voiceVideo.overrides.members', { count: w.member_count })}
+              </>
+            }
+            end={
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
                 {t('admin.voiceVideo.open')}
-              </Badge>
-            </Link>
-          ))}
-          {(workspaces ?? []).length === 0 && (
-            <div className="text-xs text-muted-foreground text-center py-6">
-              {t('admin.voiceVideo.noWorkspaces')}
-            </div>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+                <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+              </span>
+            }
+          />
+        ))}
+        {(workspaces ?? []).length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
+      </div>
+    </AdminPanel>
   );
 }
 
@@ -320,52 +291,46 @@ function LiveOperationsTab() {
   // surface the existing call-queue snapshot per workspace.
   const { data: workspaces } = useAdminWorkspaces(20, 0, '', 'newest');
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm flex items-center gap-2">
-          <Radio className="h-4 w-4" /> {t('admin.voiceVideo.live.title')}
-        </CardTitle>
-        <CardDescription className="text-xs">{t('admin.voiceVideo.live.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-2">
+    <AdminPanel
+      icon={Radio}
+      tone="danger"
+      title={t('admin.voiceVideo.live.title')}
+      description={t('admin.voiceVideo.live.description')}
+      flush
+    >
+      <div className="divide-y">
         {(workspaces ?? []).slice(0, 10).map((w) => (
-          <Link
+          <WorkspaceLink
             key={w.id}
             to={`/${w.slug}/inbox`}
-            className="flex items-center justify-between rounded-md border border-border px-3 py-2 hover:bg-muted/40 transition-colors"
-          >
-            <div className="text-sm">{w.name}</div>
-            <Badge variant="outline" className="text-[10px]">
-              {t('admin.voiceVideo.live.openInbox')}
-            </Badge>
-          </Link>
+            name={w.name}
+            end={
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                {t('admin.voiceVideo.live.openInbox')}
+                <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+              </span>
+            }
+          />
         ))}
-        {(workspaces ?? []).length === 0 && (
-          <div className="text-xs text-muted-foreground text-center py-6">
-            {t('admin.voiceVideo.noWorkspaces')}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+        {(workspaces ?? []).length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
+      </div>
+    </AdminPanel>
   );
 }
 
 function AuditTab() {
   const { t } = useTranslation();
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm flex items-center gap-2">
-          <FileText className="h-4 w-4" /> {t('admin.voiceVideo.audit.title')}
-        </CardTitle>
-        <CardDescription className="text-xs">{t('admin.voiceVideo.audit.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Button asChild variant="outline" size="sm">
-          <Link to="/admin/audit-logs">{t('admin.voiceVideo.audit.openLogs')}</Link>
-        </Button>
-      </CardContent>
-    </Card>
+    <AdminPanel
+      icon={FileText}
+      tone="neutral"
+      title={t('admin.voiceVideo.audit.title')}
+      description={t('admin.voiceVideo.audit.description')}
+    >
+      <Button asChild variant="outline" size="sm">
+        <Link to="/admin/audit-logs">{t('admin.voiceVideo.audit.openLogs')}</Link>
+      </Button>
+    </AdminPanel>
   );
 }
 
@@ -377,75 +342,60 @@ function RoutingTab() {
     refetchInterval: 60_000,
   });
   const cp = cpQuery.data?.control_plane;
+  const yesNo = (v: boolean) => (v ? t('admin.voiceVideo.yes') : t('admin.voiceVideo.no'));
+  const code = 'rounded bg-muted px-1 py-0.5 font-mono text-[11px] [overflow-wrap:anywhere]';
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm flex items-center gap-2">
-          <GitBranch className="h-4 w-4" /> {t('admin.voiceVideo.routing.title')}
-        </CardTitle>
-        <CardDescription className="text-xs">{t('admin.voiceVideo.routing.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 text-xs">
-        <div className="rounded-md border border-border p-3 space-y-1">
-          <div className="font-semibold text-foreground">{t('admin.voiceVideo.routing.eligibility')}</div>
-          <ul className="list-disc list-inside text-muted-foreground space-y-0.5">
-            <li>{t('admin.voiceVideo.routing.memberRule')}</li>
-            <li>
-              {t('admin.voiceVideo.routing.audioRule')} → <code>can_receive_audio_call</code>
-            </li>
-            <li>
-              {t('admin.voiceVideo.routing.videoRule')} → <code>can_receive_video_call</code>
-            </li>
-            <li>
-              {t('admin.voiceVideo.routing.queueRule')} → <code>can_join_queue_calls</code>
-            </li>
-            <li>
-              {t('admin.voiceVideo.routing.notInCall')} (<code>in_call=false</code>)
-            </li>
-            <li>{t('admin.voiceVideo.routing.readinessRule')}</li>
-          </ul>
+    <div className="space-y-4">
+      {cp && (
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <StatTile icon={Users} tone={cp.call_queue_enabled_global ? 'success' : 'neutral'} label={t('admin.voiceVideo.routing.queueGlobal')} value={yesNo(cp.call_queue_enabled_global)} />
+          <StatTile icon={Phone} tone={cp.voice_calls_enabled_global ? 'success' : 'neutral'} label={t('admin.voiceVideo.routing.voiceEnabled')} value={yesNo(cp.voice_calls_enabled_global)} />
+          <StatTile icon={Video} tone={cp.video_calls_enabled_global ? 'success' : 'neutral'} label={t('admin.voiceVideo.routing.videoEnabled')} value={yesNo(cp.video_calls_enabled_global)} />
+          <StatTile
+            icon={Shield}
+            tone="sky"
+            label={t('admin.voiceVideo.verification')}
+            value={cp.verification_required_for_visitor_calls ? t('admin.voiceVideo.required') : t('admin.voiceVideo.optional')}
+          />
         </div>
-        <div className="rounded-md border border-border p-3 space-y-1">
-          <div className="font-semibold text-foreground">{t('admin.voiceVideo.routing.decisionOrder')}</div>
-          <ol className="list-decimal list-inside text-muted-foreground space-y-0.5">
-            <li>{t('admin.voiceVideo.routing.direct')}</li>
-            <li>{t('admin.voiceVideo.routing.enqueue')}</li>
-            <li>{t('admin.voiceVideo.routing.callback')}</li>
-            <li>{t('admin.voiceVideo.routing.unavailable')}</li>
-          </ol>
-        </div>
-        {cp && (
-          <div className="rounded-md border border-border p-3 grid grid-cols-2 gap-2">
-            <div>
-              {t('admin.voiceVideo.routing.queueGlobal')}:{' '}
-              <strong>
-                {cp.call_queue_enabled_global ? t('admin.voiceVideo.yes') : t('admin.voiceVideo.no')}
-              </strong>
-            </div>
-            <div>
-              {t('admin.voiceVideo.routing.voiceEnabled')}:{' '}
-              <strong>
-                {cp.voice_calls_enabled_global ? t('admin.voiceVideo.yes') : t('admin.voiceVideo.no')}
-              </strong>
-            </div>
-            <div>
-              {t('admin.voiceVideo.routing.videoEnabled')}:{' '}
-              <strong>
-                {cp.video_calls_enabled_global ? t('admin.voiceVideo.yes') : t('admin.voiceVideo.no')}
-              </strong>
-            </div>
-            <div>
-              {t('admin.voiceVideo.verification')}:{' '}
-              <strong>
-                {cp.verification_required_for_visitor_calls
-                  ? t('admin.voiceVideo.required')
-                  : t('admin.voiceVideo.optional')}
-              </strong>
-            </div>
+      )}
+      <AdminPanel icon={GitBranch} title={t('admin.voiceVideo.routing.title')} description={t('admin.voiceVideo.routing.description')}>
+        <div className="grid gap-4 text-sm lg:grid-cols-2">
+          <div className="rounded-lg border bg-muted/20 p-4">
+            <div className="mb-2 font-semibold">{t('admin.voiceVideo.routing.eligibility')}</div>
+            <ul className="list-disc space-y-1.5 ps-5 text-xs text-muted-foreground">
+              <li>{t('admin.voiceVideo.routing.memberRule')}</li>
+              <li>
+                {t('admin.voiceVideo.routing.audioRule')} → <code className={code}>can_receive_audio_call</code>
+              </li>
+              <li>
+                {t('admin.voiceVideo.routing.videoRule')} → <code className={code}>can_receive_video_call</code>
+              </li>
+              <li>
+                {t('admin.voiceVideo.routing.queueRule')} → <code className={code}>can_join_queue_calls</code>
+              </li>
+              <li>
+                {t('admin.voiceVideo.routing.notInCall')} (<code className={code}>in_call=false</code>)
+              </li>
+              <li>{t('admin.voiceVideo.routing.readinessRule')}</li>
+            </ul>
           </div>
-        )}
-      </CardContent>
-    </Card>
+          <div className="rounded-lg border bg-muted/20 p-4">
+            <div className="mb-2 font-semibold">{t('admin.voiceVideo.routing.decisionOrder')}</div>
+            <ol className="space-y-2 text-xs text-muted-foreground">
+              {(['direct', 'enqueue', 'callback', 'unavailable'] as const).map((k, i) => (
+                <li key={k} className="flex items-start gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+                    {(i + 1).toLocaleString()}
+                  </span>
+                  <span className="pt-0.5">{t(`admin.voiceVideo.routing.${k}`)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      </AdminPanel>
+    </div>
   );
 }
 
@@ -469,62 +419,26 @@ function QueueSlaTab() {
     refetchInterval: 60_000,
   });
   const cp = cpQuery.data?.control_plane as (CallControlPlane & Partial<QueueSlaFields>) | undefined;
+  const secs = (n: number) => `${n.toLocaleString(locale)} ${t('admin.voiceVideo.seconds')}`;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm flex items-center gap-2">
-          <Timer className="h-4 w-4" /> {t('admin.voiceVideo.queueSla.title')}
-        </CardTitle>
-        <CardDescription className="text-xs">{t('admin.voiceVideo.queueSla.description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {!cp ? (
-          <div className="flex items-center justify-center py-6 text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-            <div className="rounded-md border border-border p-3">
-              <div className="text-muted-foreground">{t('admin.voiceVideo.queueSla.offerTimeout')}</div>
-              <div className="text-lg font-semibold mt-1">
-                {(cp.queue_offer_timeout_seconds ?? 25).toLocaleString(locale)} {t('admin.voiceVideo.seconds')}
-              </div>
-              <div className="text-[10px] text-muted-foreground">{t('admin.voiceVideo.queueSla.offerHint')}</div>
-            </div>
-            <div className="rounded-md border border-border p-3">
-              <div className="text-muted-foreground">{t('admin.voiceVideo.queueSla.maxWait')}</div>
-              <div className="text-lg font-semibold mt-1">
-                {(cp.queue_max_wait_seconds ?? 180).toLocaleString(locale)} {t('admin.voiceVideo.seconds')}
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                {t('admin.voiceVideo.queueSla.maxWaitHint')}
-              </div>
-            </div>
-            <div className="rounded-md border border-border p-3">
-              <div className="text-muted-foreground">{t('admin.voiceVideo.queueSla.autoExpire')}</div>
-              <div className="text-lg font-semibold mt-1">
-                {(cp.auto_expire_queue_after_seconds ?? 600).toLocaleString(locale)}{' '}
-                {t('admin.voiceVideo.seconds')}
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                {t('admin.voiceVideo.queueSla.autoExpireHint')}
-              </div>
-            </div>
-            <div className="rounded-md border border-border p-3">
-              <div className="text-muted-foreground">{t('admin.voiceVideo.queueSla.callbackFallback')}</div>
-              <div className="text-lg font-semibold mt-1">
-                {cp.callback_offer_after_timeout
-                  ? t('admin.voiceVideo.enabled')
-                  : t('admin.voiceVideo.disabled')}
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                {t('admin.voiceVideo.queueSla.callbackHint')}
-              </div>
-            </div>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <AdminPanel icon={Timer} tone="warning" title={t('admin.voiceVideo.queueSla.title')} description={t('admin.voiceVideo.queueSla.description')}>
+      {!cp ? (
+        <Loading />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatTile icon={Timer} label={t('admin.voiceVideo.queueSla.offerTimeout')} value={secs(cp.queue_offer_timeout_seconds ?? 25)} hint={t('admin.voiceVideo.queueSla.offerHint')} />
+          <StatTile icon={Clock} tone="warning" label={t('admin.voiceVideo.queueSla.maxWait')} value={secs(cp.queue_max_wait_seconds ?? 180)} hint={t('admin.voiceVideo.queueSla.maxWaitHint')} />
+          <StatTile icon={Archive} tone="neutral" label={t('admin.voiceVideo.queueSla.autoExpire')} value={secs(cp.auto_expire_queue_after_seconds ?? 600)} hint={t('admin.voiceVideo.queueSla.autoExpireHint')} />
+          <StatTile
+            icon={Voicemail}
+            tone={cp.callback_offer_after_timeout ? 'success' : 'neutral'}
+            label={t('admin.voiceVideo.queueSla.callbackFallback')}
+            value={cp.callback_offer_after_timeout ? t('admin.voiceVideo.enabled') : t('admin.voiceVideo.disabled')}
+            hint={t('admin.voiceVideo.queueSla.callbackHint')}
+          />
+        </div>
+      )}
+    </AdminPanel>
   );
 }
 
@@ -579,154 +493,131 @@ function CallbacksTab() {
   return (
     <div className="space-y-4">
       {/* Phase 8D+ — Platform-wide summary cards */}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Voicemail className="h-3.5 w-3.5" /> {t('admin.voiceVideo.callbacks.open')}
-            </div>
-            <div className="mt-1 text-2xl font-semibold">{summary?.open ?? '—'}</div>
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-              {t('admin.voiceVideo.callbacks.acrossWorkspaces')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5" /> {t('admin.voiceVideo.callbacks.completed')}
-            </div>
-            <div className="mt-1 text-2xl font-semibold">{summary?.counts?.completed ?? '—'}</div>
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-              {t('admin.voiceVideo.callbacks.last30Days')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <AlertTriangle className="h-3.5 w-3.5" /> {t('admin.voiceVideo.callbacks.cancelled')}
-            </div>
-            <div className="mt-1 text-2xl font-semibold">{summary?.counts?.cancelled ?? '—'}</div>
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-              {t('admin.voiceVideo.callbacks.last30Days')}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Activity className="h-3.5 w-3.5" /> {t('admin.voiceVideo.callbacks.completionRate')}
-            </div>
-            <div className="mt-1 text-2xl font-semibold">
-              {summary && summary.total > 0 ? `${completionPct}%` : '—'}
-            </div>
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-              {summary
-                ? t('admin.voiceVideo.callbacks.total', { count: summary.total })
-                : t('admin.voiceVideo.callbacks.last30Days')}
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile
+          icon={Voicemail}
+          label={t('admin.voiceVideo.callbacks.open')}
+          value={summary?.open ?? '—'}
+          hint={t('admin.voiceVideo.callbacks.acrossWorkspaces')}
+        />
+        <StatTile
+          icon={CheckCircle2}
+          tone="success"
+          label={t('admin.voiceVideo.callbacks.completed')}
+          value={summary?.counts?.completed ?? '—'}
+          hint={t('admin.voiceVideo.callbacks.last30Days')}
+        />
+        <StatTile
+          icon={AlertTriangle}
+          tone="danger"
+          label={t('admin.voiceVideo.callbacks.cancelled')}
+          value={summary?.counts?.cancelled ?? '—'}
+          hint={t('admin.voiceVideo.callbacks.last30Days')}
+        />
+        <StatTile
+          icon={Activity}
+          tone="violet"
+          label={t('admin.voiceVideo.callbacks.completionRate')}
+          value={summary && summary.total > 0 ? `${completionPct}%` : '—'}
+          hint={
+            summary
+              ? t('admin.voiceVideo.callbacks.total', { count: summary.total })
+              : t('admin.voiceVideo.callbacks.last30Days')
+          }
+        />
       </div>
 
-      {/* Phase 8E — Scheduled / upcoming callbacks (visitor-chosen times). */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <CalendarClock className="h-4 w-4 text-info" />
-            {t('admin.voiceVideo.callbacks.upcoming')}
-            <Badge variant="secondary" className="ms-auto text-[10px]">
-              {scheduledCount.toLocaleString(locale)}
-            </Badge>
-          </CardTitle>
-          <CardDescription className="text-xs">{t('admin.voiceVideo.callbacks.upcomingHint')}</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <div className="grid gap-4 xl:grid-cols-2">
+        {/* Phase 8E — Scheduled / upcoming callbacks (visitor-chosen times). */}
+        <AdminPanel
+          icon={CalendarClock}
+          tone="sky"
+          title={t('admin.voiceVideo.callbacks.upcoming')}
+          description={t('admin.voiceVideo.callbacks.upcomingHint')}
+          action={<StatusPill tone="info">{scheduledCount.toLocaleString(locale)}</StatusPill>}
+          flush
+        >
           {upcomingQuery.isLoading ? (
-            <div className="flex items-center justify-center py-4 text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-            </div>
+            <Loading />
           ) : upcoming.length === 0 ? (
-            <div className="text-xs text-muted-foreground text-center py-4">
-              {t('admin.voiceVideo.callbacks.noUpcoming')}
-            </div>
+            <EmptyLine>{t('admin.voiceVideo.callbacks.noUpcoming')}</EmptyLine>
           ) : (
-            <div className="space-y-1">
+            <div className="divide-y">
               {upcoming.slice(0, 10).map((u) => (
-                <div
-                  key={u.id}
-                  className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-xs"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CalendarClock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <div key={u.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs sm:px-5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                      <CalendarClock className="h-4 w-4" />
+                    </span>
                     <div className="min-w-0">
-                      <div className="font-medium truncate">{new Date(u.scheduled_for).toLocaleString(locale)}</div>
-                      <div className="text-[10px] text-muted-foreground truncate">
+                      <div className="truncate text-sm font-medium">{new Date(u.scheduled_for).toLocaleString(locale)}</div>
+                      <div className="truncate text-muted-foreground">
                         {u.channel} ·{' '}
-                        {u.contact_phone || u.contact_email || t('admin.voiceVideo.callbacks.noContact')}
+                        <bdi>{u.contact_phone || u.contact_email || t('admin.voiceVideo.callbacks.noContact')}</bdi>
                       </div>
                     </div>
                   </div>
-                  <Badge variant="outline" className="text-[10px] capitalize">
+                  <StatusPill tone="neutral">
                     {t(`admin.voiceVideo.callbacks.status.${u.status}` as TranslationKey)}
-                  </Badge>
+                  </StatusPill>
                 </div>
               ))}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </AdminPanel>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm flex items-center gap-2">
-            <Voicemail className="h-4 w-4" /> {t('admin.voiceVideo.callbacks.requests')}
-          </CardTitle>
-          <CardDescription className="text-xs">{t('admin.voiceVideo.callbacks.requestsHint')}</CardDescription>
-        </CardHeader>
-        <CardContent>
+        <AdminPanel
+          icon={Voicemail}
+          title={t('admin.voiceVideo.callbacks.requests')}
+          description={t('admin.voiceVideo.callbacks.requestsHint')}
+          flush
+        >
           {loading ? (
-            <div className="flex items-center justify-center py-6 text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-            </div>
+            <Loading />
           ) : (
-            <div className="space-y-1">
+            <div className="divide-y">
               {(workspaces ?? []).slice(0, 25).map((w) => {
                 const c = counts[w.id];
                 return (
-                  <Link
+                  <WorkspaceLink
                     key={w.id}
                     to={`/${w.slug}/inbox`}
-                    className="flex items-center justify-between rounded-md border border-border px-3 py-2 hover:bg-muted/40 transition-colors"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                      <div className="text-sm truncate">{w.name}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant={c && c.open > 0 ? 'default' : 'secondary'} className="text-[10px]">
-                        {c ? t('admin.voiceVideo.callbacks.openCount', { count: c.open }) : '—'}
-                      </Badge>
-                      <Badge variant="outline" className="text-[10px]">
-                        {c ? t('admin.voiceVideo.callbacks.total30', { count: c.total }) : '—'}
-                      </Badge>
-                    </div>
-                  </Link>
+                    name={w.name}
+                    end={
+                      <>
+                        <StatusPill tone={c && c.open > 0 ? 'info' : 'neutral'}>
+                          {c ? t('admin.voiceVideo.callbacks.openCount', { count: c.open }) : '—'}
+                        </StatusPill>
+                        <StatusPill tone="neutral">
+                          {c ? t('admin.voiceVideo.callbacks.total30', { count: c.total }) : '—'}
+                        </StatusPill>
+                      </>
+                    }
+                  />
                 );
               })}
-              {(workspaces ?? []).length === 0 && (
-                <div className="text-xs text-muted-foreground text-center py-6">
-                  {t('admin.voiceVideo.noWorkspaces')}
-                </div>
-              )}
+              {(workspaces ?? []).length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </AdminPanel>
+      </div>
     </div>
   );
 }
+
+const TABS: Array<[value: string, icon: React.ElementType, label: TranslationKey]> = [
+  ['overview', Activity, 'admin.voiceVideo.tabs.overview'],
+  ['channels', Phone, 'admin.voiceVideo.tabs.channels'],
+  ['providers', Network, 'admin.voiceVideo.tabs.providers'],
+  ['routing', GitBranch, 'admin.voiceVideo.tabs.routing'],
+  ['queue-sla', Timer, 'admin.voiceVideo.tabs.queueSla'],
+  ['callbacks', Voicemail, 'admin.voiceVideo.tabs.callbacks'],
+  ['permissions', Shield, 'admin.voiceVideo.tabs.permissions'],
+  ['overrides', Building2, 'admin.voiceVideo.tabs.overrides'],
+  ['recordings', Archive, 'admin.voiceVideo.tabs.recordings'],
+  ['live', Radio, 'admin.voiceVideo.tabs.live'],
+  ['audit', FileText, 'admin.voiceVideo.tabs.audit'],
+];
 
 export default function VoiceVideoPage() {
   const { t } = useTranslation();
@@ -735,70 +626,26 @@ export default function VoiceVideoPage() {
   const [tab, setTab] = useState('overview');
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <Video className="h-6 w-6 text-primary" />
-          {t('admin.voiceVideo.title')}
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">{t('admin.voiceVideo.subtitle')}</p>
-      </div>
+      <AdminPageHeader icon={Video} title={t('admin.voiceVideo.title')} description={t('admin.voiceVideo.subtitle')} />
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <TabsList className="bg-secondary/50 border border-border flex-wrap h-auto">
-          <TabsTrigger value="overview" className="gap-1.5 text-xs">
-            <Activity className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.overview')}
-          </TabsTrigger>
-          <TabsTrigger value="channels" className="gap-1.5 text-xs">
-            <Phone className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.channels')}
-          </TabsTrigger>
-          <TabsTrigger value="providers" className="gap-1.5 text-xs">
-            <Network className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.providers')}
-          </TabsTrigger>
-          <TabsTrigger value="routing" className="gap-1.5 text-xs">
-            <GitBranch className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.routing')}
-          </TabsTrigger>
-          <TabsTrigger value="queue-sla" className="gap-1.5 text-xs">
-            <Timer className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.queueSla')}
-          </TabsTrigger>
-          <TabsTrigger value="callbacks" className="gap-1.5 text-xs">
-            <Voicemail className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.callbacks')}
-          </TabsTrigger>
-          <TabsTrigger value="permissions" className="gap-1.5 text-xs">
-            <Shield className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.permissions')}
-          </TabsTrigger>
-          <TabsTrigger value="overrides" className="gap-1.5 text-xs">
-            <Building2 className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.overrides')}
-          </TabsTrigger>
-          <TabsTrigger value="recordings" className="gap-1.5 text-xs">
-            <Archive className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.recordings')}
-          </TabsTrigger>
-          <TabsTrigger value="live" className="gap-1.5 text-xs">
-            <Radio className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.live')}
-          </TabsTrigger>
-          <TabsTrigger value="audit" className="gap-1.5 text-xs">
-            <FileText className="h-3.5 w-3.5" />
-            {t('admin.voiceVideo.tabs.audit')}
-          </TabsTrigger>
-        </TabsList>
+        <AdminTabsList>
+          {TABS.map(([value, Icon, label]) => (
+            <AdminTabsTrigger key={value} value={value}>
+              <Icon className="h-4 w-4" />
+              {t(label)}
+            </AdminTabsTrigger>
+          ))}
+        </AdminTabsList>
 
-        <TabsContent value="overview">
+        <TabsContent value="overview" className="mt-0">
           <OverviewTab />
         </TabsContent>
 
         {/* Channels + recording: reuse the canonical control plane panel.
             It already covers master toggle, channel gates, recording defaults
             and verification policy — single source of truth. */}
-        <TabsContent value="channels">
+        <TabsContent value="channels" className="mt-0">
           <CallControlPlanePanel />
         </TabsContent>
 
@@ -806,48 +653,45 @@ export default function VoiceVideoPage() {
             RTC/TURN endpoints and the external Agora adapter. Showing it
             again here would duplicate UI; instead we render only the Agora
             external adapter which is the only "extra" provider surface. */}
-        <TabsContent value="providers" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">{t('admin.voiceVideo.providers.title')}</CardTitle>
-              <CardDescription className="text-xs">
-                {t('admin.voiceVideo.providers.description')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {/* It used to click a tab found by a `value` attribute, which
-                  the tab buttons do not have, so it did nothing. */}
-              <Button type="button" variant="outline" size="sm" onClick={() => setTab('channels')}>
-                {t('admin.voiceVideo.providers.openNetwork')}
-              </Button>
-            </CardContent>
-          </Card>
+        <TabsContent value="providers" className="mt-0 space-y-4">
+          <AdminPanel
+            icon={Network}
+            tone="sky"
+            title={t('admin.voiceVideo.providers.title')}
+            description={t('admin.voiceVideo.providers.description')}
+          >
+            {/* It used to click a tab found by a `value` attribute, which
+                the tab buttons do not have, so it did nothing. */}
+            <Button type="button" variant="outline" size="sm" onClick={() => setTab('channels')}>
+              {t('admin.voiceVideo.providers.openNetwork')}
+            </Button>
+          </AdminPanel>
           <LiveKitSelfHostedProviderPanel />
           <AgoraExternalProviderPanel />
         </TabsContent>
 
-        <TabsContent value="permissions">
+        <TabsContent value="permissions" className="mt-0">
           <RolePermissionsPanel />
         </TabsContent>
-        <TabsContent value="overrides">
+        <TabsContent value="overrides" className="mt-0">
           <WorkspaceOverridesTab />
         </TabsContent>
-        <TabsContent value="recordings">
+        <TabsContent value="recordings" className="mt-0">
           <RecordingRetentionPanel />
         </TabsContent>
-        <TabsContent value="live">
+        <TabsContent value="live" className="mt-0">
           <LiveOperationsTab />
         </TabsContent>
-        <TabsContent value="audit">
+        <TabsContent value="audit" className="mt-0">
           <AuditTab />
         </TabsContent>
-        <TabsContent value="routing">
+        <TabsContent value="routing" className="mt-0">
           <RoutingTab />
         </TabsContent>
-        <TabsContent value="queue-sla">
+        <TabsContent value="queue-sla" className="mt-0">
           <QueueSlaTab />
         </TabsContent>
-        <TabsContent value="callbacks">
+        <TabsContent value="callbacks" className="mt-0">
           <CallbacksTab />
         </TabsContent>
       </Tabs>

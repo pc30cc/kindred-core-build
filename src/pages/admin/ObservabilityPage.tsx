@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger } from '@/components/admin/AdminUi';
+import {
+  Activity, BarChart3, Gauge, Bell, Wand2, Radio, ShieldCheck, ShieldAlert, ListOrdered, X,
+} from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { fetchMetricsSummary, fetchMetricsEvents } from '@/lib/admin-metrics-api';
 import AlertsPanel from '@/components/admin/observability/AlertsPanel';
@@ -14,7 +17,7 @@ import RealtimeControlPanel from '@/components/admin/observability/RealtimeContr
 import EffectivePolicyPanel from '@/components/admin/observability/EffectivePolicyPanel';
 import ReliabilityPanel from '@/components/admin/observability/ReliabilityPanel';
 import EnforcementPanel from '@/components/admin/observability/EnforcementPanel';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 type Range = '1h' | '24h' | '7d';
 
@@ -41,13 +44,21 @@ export default function AdminObservabilityPage() {
   const counts = summaryQ.data?.counts || {};
   const metricNames = Object.keys(counts).sort();
 
+  const k = (key: string) => t(`adminPages.systemMonitor.observability.${key}` as TranslationKey);
+  const events = eventsQ.data?.events || [];
+
   return (
     <div className="space-y-6">
-      <div><h1 className="text-2xl font-bold text-foreground">{t('admin.observability.title' as any)}</h1><p className="mt-1 text-sm text-muted-foreground">{t('admin.observability.subtitle' as any)}</p></div>
+      <AdminPageHeader
+        icon={Activity}
+        title={t('admin.observability.title' as TranslationKey)}
+        description={t('admin.observability.subtitle' as TranslationKey)}
+      />
       <SystemDegradedBanner />
       <EffectivePolicyPanel />
       <Tabs
         value={tab}
+        className="space-y-4"
         onValueChange={(v) =>
           setTab(
             v as
@@ -61,133 +72,137 @@ export default function AdminObservabilityPage() {
           )
         }
       >
-        <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl bg-muted/70 p-1.5">
-          <TabsTrigger value="metrics">{t('admin.observability.tabs.metrics' as any)}</TabsTrigger>
-          <TabsTrigger value="performance">{t('admin.observability.tabs.performance' as any)}</TabsTrigger>
-          <TabsTrigger value="alerts">{t('admin.observability.tabs.alerts' as any)}</TabsTrigger>
-          <TabsTrigger value="auto-actions">{t('admin.observability.tabs.autoActions' as any)}</TabsTrigger>
-          <TabsTrigger value="realtime-control">{t('admin.observability.tabs.realtimeControl' as any)}</TabsTrigger>
-          <TabsTrigger value="reliability">{t('admin.observability.tabs.reliability' as any)}</TabsTrigger>
-          <TabsTrigger value="enforcement">{t('admin.observability.tabs.enforcement' as any)}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="metrics" className="space-y-6">
-          <div className="flex items-center justify-end">
-            <Tabs value={range} onValueChange={(v) => setRange(v as Range)}>
-              <TabsList>
-                <TabsTrigger value="1h">{t('admin.observability.ranges.hour' as any)}</TabsTrigger>
-                <TabsTrigger value="24h">{t('admin.observability.ranges.day' as any)}</TabsTrigger>
-                <TabsTrigger value="7d">{t('admin.observability.ranges.week' as any)}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-foreground text-sm">{t('admin.observability.metrics.counters' as any, { range })}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {summaryQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as any)}</p>}
-          {summaryQ.error && (
-            <p className="text-destructive text-sm">{t('admin.observability.metrics.loadFailed' as any)}</p>
-          )}
-          {!summaryQ.isLoading && metricNames.length === 0 && (
-            <p className="text-muted-foreground text-sm">{t('admin.observability.metrics.emptyRange' as any)}</p>
-          )}
-          <div className="space-y-2">
-            {metricNames.map((m) => (
-              <div
-                key={m}
-                className="flex items-center justify-between rounded-md border border-border px-3 py-2"
-              >
+        <AdminTabsList>
+          <AdminTabsTrigger value="metrics"><BarChart3 className="h-4 w-4" />{t('admin.observability.tabs.metrics' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="performance"><Gauge className="h-4 w-4" />{t('admin.observability.tabs.performance' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="alerts"><Bell className="h-4 w-4" />{t('admin.observability.tabs.alerts' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="auto-actions"><Wand2 className="h-4 w-4" />{t('admin.observability.tabs.autoActions' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="realtime-control"><Radio className="h-4 w-4" />{t('admin.observability.tabs.realtimeControl' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="reliability"><ShieldCheck className="h-4 w-4" />{t('admin.observability.tabs.reliability' as TranslationKey)}</AdminTabsTrigger>
+          <AdminTabsTrigger value="enforcement"><ShieldAlert className="h-4 w-4" />{t('admin.observability.tabs.enforcement' as TranslationKey)}</AdminTabsTrigger>
+        </AdminTabsList>
+        <TabsContent value="metrics" className="mt-0 space-y-6">
+          <AdminPanel
+            icon={BarChart3}
+            title={t('admin.observability.metrics.counters' as TranslationKey, { range })}
+            description={k('countersHint')}
+            action={(
+              <Tabs value={range} onValueChange={(v) => setRange(v as Range)}>
+                <TabsList className="h-9">
+                  <TabsTrigger value="1h">{t('admin.observability.ranges.hour' as TranslationKey)}</TabsTrigger>
+                  <TabsTrigger value="24h">{t('admin.observability.ranges.day' as TranslationKey)}</TabsTrigger>
+                  <TabsTrigger value="7d">{t('admin.observability.ranges.week' as TranslationKey)}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
+          >
+            {summaryQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+            {summaryQ.error && (
+              <p className="text-destructive text-sm">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
+            )}
+            {!summaryQ.isLoading && metricNames.length === 0 && (
+              <p className="text-muted-foreground text-sm">{t('admin.observability.metrics.emptyRange' as TranslationKey)}</p>
+            )}
+            <div className="grid gap-2 md:grid-cols-2">
+              {metricNames.map((m) => (
                 <button
+                  key={m}
+                  type="button"
                   onClick={() => setFilter(m === filter ? '' : m)}
-                  className="text-left"
+                  aria-pressed={filter === m}
+                  className={`flex min-w-0 flex-col gap-2 rounded-lg border px-3 py-2.5 text-start transition-colors hover:border-primary/40 hover:bg-primary/5 ${filter === m ? 'border-primary/50 bg-primary/5 ring-1 ring-primary/30' : 'bg-background'}`}
                 >
-                  <span className="font-mono text-sm text-foreground">{m}</span>
-                  {filter === m && (
-                    <Badge variant="outline" className="ms-2">{t('admin.observability.metrics.filtered' as any)}</Badge>
+                  <span className="flex min-w-0 items-center justify-between gap-2">
+                    <bdi dir="ltr" className="min-w-0 truncate font-mono text-sm text-foreground">{m}</bdi>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {filter === m && (
+                        <Badge variant="outline">{t('admin.observability.metrics.filtered' as TranslationKey)}</Badge>
+                      )}
+                      <Badge className="bg-primary/15 text-primary tabular-nums hover:bg-primary/15">{counts[m].total}</Badge>
+                    </span>
+                  </span>
+                  {Object.keys(counts[m].by_driver).length > 0 && (
+                    <span className="flex flex-wrap gap-1">
+                      {Object.entries(counts[m].by_driver).map(([d, c]) => (
+                        <Badge key={d} variant="outline" className="text-xs font-normal" dir="ltr">
+                          {d}: {c}
+                        </Badge>
+                      ))}
+                    </span>
                   )}
                 </button>
-                <div className="flex items-center gap-2">
-                  <Badge className="bg-primary/15 text-primary">{counts[m].total}</Badge>
-                  {Object.entries(counts[m].by_driver).map(([d, c]) => (
-                    <Badge key={d} variant="outline" className="text-xs">
-                      {d}: {c}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="bg-card border-border">
-        <CardHeader className="flex-row items-center justify-between">
-          <CardTitle className="text-foreground text-sm">
-            {t('admin.observability.metrics.recentEvents' as any)} {filter ? `· ${filter}` : ''}
-          </CardTitle>
-          {filter && (
-            <Button size="sm" variant="ghost" onClick={() => setFilter('')}>
-              {t('admin.observability.metrics.clearFilter' as any)}
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('admin.common.time' as any)}</TableHead>
-                <TableHead>{t('admin.observability.metrics.metric' as any)}</TableHead>
-                <TableHead>{t('admin.observability.metrics.driver' as any)}</TableHead>
-                <TableHead>{t('admin.observability.metrics.source' as any)}</TableHead>
-                <TableHead>{t('admin.observability.metrics.tags' as any)}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(eventsQ.data?.events || []).map((e) => (
-                <TableRow key={e.id}>
-                  <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
-                    {new Date(e.occurred_at).toLocaleTimeString()}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{e.metric}</TableCell>
-                  <TableCell className="text-xs">{e.driver || '—'}</TableCell>
-                  <TableCell className="text-xs">{e.source}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground max-w-[400px] truncate">
-                    {Object.keys(e.tags || {}).length
-                      ? JSON.stringify(e.tags)
-                      : '—'}
-                  </TableCell>
-                </TableRow>
               ))}
-              {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
+            </div>
+          </AdminPanel>
+
+          <AdminPanel
+            icon={ListOrdered}
+            tone="violet"
+            flush
+            title={<>{t('admin.observability.metrics.recentEvents' as TranslationKey)} {filter ? <bdi className="font-mono text-sm font-normal text-muted-foreground">· {filter}</bdi> : ''}</>}
+            description={k('eventsHint')}
+            action={filter ? (
+              <Button size="sm" variant="ghost" className="gap-1" onClick={() => setFilter('')}>
+                <X className="h-3.5 w-3.5" />
+                {t('admin.observability.metrics.clearFilter' as TranslationKey)}
+              </Button>
+            ) : undefined}
+          >
+            <Table className="admin-table-cards">
+              <TableHeader>
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground text-sm">
-                    {t('admin.observability.metrics.noEvents' as any)}
-                  </TableCell>
+                  <TableHead>{t('admin.common.time' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.metrics.metric' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.metrics.driver' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.metrics.source' as TranslationKey)}</TableHead>
+                  <TableHead>{t('admin.observability.metrics.tags' as TranslationKey)}</TableHead>
                 </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              </TableHeader>
+              <TableBody>
+                {events.map((e) => (
+                  <TableRow key={e.id}>
+                    <TableCell data-label={t('admin.common.time' as TranslationKey)} className="text-muted-foreground text-xs whitespace-nowrap tabular-nums">
+                      {new Date(e.occurred_at).toLocaleTimeString()}
+                    </TableCell>
+                    <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]"><bdi dir="ltr">{e.metric}</bdi></TableCell>
+                    <TableCell data-label={t('admin.observability.metrics.driver' as TranslationKey)} className="text-xs">{e.driver || '—'}</TableCell>
+                    <TableCell data-label={t('admin.observability.metrics.source' as TranslationKey)} className="text-xs"><bdi>{e.source}</bdi></TableCell>
+                    <TableCell data-label={t('admin.observability.metrics.tags' as TranslationKey)} className="text-xs text-muted-foreground md:max-w-[400px] md:truncate max-md:[overflow-wrap:anywhere]">
+                      <bdi dir="ltr" className="font-mono">
+                        {Object.keys(e.tags || {}).length
+                          ? JSON.stringify(e.tags)
+                          : '—'}
+                      </bdi>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
+                      {t('admin.observability.metrics.noEvents' as TranslationKey)}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </AdminPanel>
         </TabsContent>
-        <TabsContent value="alerts">
+        <TabsContent value="alerts" className="mt-0">
           <AlertsPanel />
         </TabsContent>
-        <TabsContent value="performance">
+        <TabsContent value="performance" className="mt-0">
           <PerformancePanel />
         </TabsContent>
-        <TabsContent value="auto-actions">
+        <TabsContent value="auto-actions" className="mt-0">
           <AutoActionsPanel />
         </TabsContent>
-        <TabsContent value="realtime-control">
+        <TabsContent value="realtime-control" className="mt-0">
           <RealtimeControlPanel />
         </TabsContent>
-        <TabsContent value="reliability">
+        <TabsContent value="reliability" className="mt-0">
           <ReliabilityPanel />
         </TabsContent>
-        <TabsContent value="enforcement">
+        <TabsContent value="enforcement" className="mt-0">
           <EnforcementPanel />
         </TabsContent>
       </Tabs>

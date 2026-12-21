@@ -368,7 +368,7 @@ export function AdminTabsList({ className, ...props }: React.ComponentPropsWitho
   return (
     <TabsList
       ref={ref}
-      className={cn('h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border bg-card p-1 shadow-sm sm:w-auto', className)}
+      className={cn('h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border bg-card p-1 shadow-sm sm:w-auto sm:max-w-full', className)}
       {...props}
     />
   );

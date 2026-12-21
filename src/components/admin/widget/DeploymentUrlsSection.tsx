@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -32,7 +32,7 @@ import {
   type WidgetUrlTestResult,
 } from '@/lib/widget-admin-api';
 import type { WidgetPlatformSettings } from '@/hooks/useWidgetPlatformSettings';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 
 interface Props {
   settings: WidgetPlatformSettings;
@@ -76,10 +76,10 @@ type TestState = {
 
 function StatusBadge({ status }: { status?: WidgetUrlTestResult['status'] | 'idle' }) {
   const { t } = useTranslation();
-  if (!status || status === 'idle') return <Badge variant="outline" className="text-xs">{t('admin.widgetSettingsPage.urls.status.idle' as any)}</Badge>;
-  if (status === 'success') return <Badge className="text-xs gap-1"><CheckCircle2 className="h-3 w-3" />{t('admin.widgetSettingsPage.urls.status.success' as any)}</Badge>;
-  if (status === 'warning') return <Badge variant="secondary" className="text-xs gap-1"><AlertTriangle className="h-3 w-3" />{t('admin.widgetSettingsPage.urls.status.warning' as any)}</Badge>;
-  return <Badge variant="destructive" className="text-xs gap-1"><XCircle className="h-3 w-3" />{t('admin.widgetSettingsPage.urls.status.failed' as any)}</Badge>;
+  if (!status || status === 'idle') return <Badge variant="outline" className="text-xs">{t('admin.widgetSettingsPage.urls.status.idle' as TranslationKey)}</Badge>;
+  if (status === 'success') return <Badge className="text-xs gap-1"><CheckCircle2 className="h-3 w-3" />{t('admin.widgetSettingsPage.urls.status.success' as TranslationKey)}</Badge>;
+  if (status === 'warning') return <Badge variant="secondary" className="text-xs gap-1"><AlertTriangle className="h-3 w-3" />{t('admin.widgetSettingsPage.urls.status.warning' as TranslationKey)}</Badge>;
+  return <Badge variant="destructive" className="text-xs gap-1"><XCircle className="h-3 w-3" />{t('admin.widgetSettingsPage.urls.status.failed' as TranslationKey)}</Badge>;
 }
 
 export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
@@ -186,7 +186,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
         api_base: urls.apiBase,
       });
       setTests((s) => ({ ...s, [kind]: { loading: false, result } }));
-    } catch (err: any) {
+    } catch (err) {
       setTests((s) => ({
         ...s,
         [kind]: {
@@ -199,7 +199,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             content_type: null,
             response_kind: null,
             duration_ms: null,
-            message: err?.message || t('admin.widgetSettingsPage.urls.requestFailed' as any),
+            message: (err as Error | undefined)?.message || t('admin.widgetSettingsPage.urls.requestFailed' as TranslationKey),
           },
         },
       }));
@@ -221,33 +221,24 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
       await navigator.clipboard.writeText(embedSnippet);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-      toast({ title: t('admin.widgetSettingsPage.urls.copied' as any), description: t('admin.widgetSettingsPage.urls.copiedDescription' as any) });
+      toast({ title: t('admin.widgetSettingsPage.urls.copied' as TranslationKey), description: t('admin.widgetSettingsPage.urls.copiedDescription' as TranslationKey) });
     } catch {
-      toast({ title: t('admin.widgetSettingsPage.urls.copyFailed' as any), variant: 'destructive' });
+      toast({ title: t('admin.widgetSettingsPage.urls.copyFailed' as TranslationKey), variant: 'destructive' });
     }
   };
 
   return (
     <div className="space-y-6">
       {/* ─── Base URL editors ──────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Globe className="h-4 w-4 text-primary" />
-            {t('admin.widgetSettingsPage.urls.title' as any)}
-          </CardTitle>
-          <CardDescription>
-            {t('admin.widgetSettingsPage.urls.description' as any)}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <AdminPanel icon={Globe} title={t('admin.widgetSettingsPage.urls.title' as TranslationKey)} description={t('admin.widgetSettingsPage.urls.description' as TranslationKey)}>
+        <div className="space-y-4">
           {URL_FIELDS.map((field) => (
             <div key={field.key} className="space-y-2 rounded-lg border border-border p-4">
               <div className="flex items-center gap-2">
                 <field.icon className="h-4 w-4 text-primary" />
-                <Label className="text-sm font-medium">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.label` as any)}</Label>
+                <Label className="text-sm font-medium">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.label` as TranslationKey)}</Label>
               </div>
-              <p className="text-xs text-muted-foreground">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.description` as any)}</p>
+              <p className="text-xs text-muted-foreground">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.description` as TranslationKey)}</p>
               <Input
                 value={(draft[field.key as keyof typeof draft] as string) || ''}
                 onChange={(e) => setDraft((d) => ({ ...d, [field.key]: e.target.value }))}
@@ -259,11 +250,11 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <Button variant="ghost" size="sm" onClick={handleReset} disabled={!isDirty || saving}>
-              {t('admin.widgetSettingsPage.urls.reset' as any)}
+              {t('admin.widgetSettingsPage.urls.reset' as TranslationKey)}
             </Button>
             <Button size="sm" onClick={handleSave} disabled={!isDirty || saving}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : null}
-              {t('admin.widgetSettingsPage.urls.save' as any)}
+              {t('admin.widgetSettingsPage.urls.save' as TranslationKey)}
             </Button>
           </div>
 
@@ -271,7 +262,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <div className="flex items-start gap-2 bg-muted text-muted-foreground rounded-lg p-3 text-xs border border-border">
               <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
               <p>
-                {t('admin.widgetSettingsPage.urls.missing' as any)}
+                {t('admin.widgetSettingsPage.urls.missing' as TranslationKey)}
               </p>
             </div>
           ) : null}
@@ -292,109 +283,106 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
               ))}
             </div>
           ) : null}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {/* ─── Computed URL previews + tests ─────────────────────────── */}
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-3">
-          <div>
-            <CardTitle className="text-base">{t('admin.widgetSettingsPage.urls.diagnosticsTitle' as any)}</CardTitle>
-            <CardDescription>{t('admin.widgetSettingsPage.urls.diagnosticsDescription' as any)}</CardDescription>
-          </div>
+      <AdminPanel
+        icon={PlayCircle}
+        tone="sky"
+        title={t('admin.widgetSettingsPage.urls.diagnosticsTitle' as TranslationKey)}
+        description={t('admin.widgetSettingsPage.urls.diagnosticsDescription' as TranslationKey)}
+        action={(
           <Button variant="outline" size="sm" onClick={runAllTests} className="gap-1.5">
             <PlayCircle className="h-4 w-4" />
-            {t('admin.widgetSettingsPage.urls.runAll' as any)}
+            {t('admin.widgetSettingsPage.urls.runAll' as TranslationKey)}
           </Button>
-        </CardHeader>
-        <CardContent className="space-y-3">
+        )}
+      >
+        <div className="space-y-3">
           <UrlRow
-            label={t('admin.widgetSettingsPage.urls.rows.loader' as any)}
+            label={t('admin.widgetSettingsPage.urls.rows.loader' as TranslationKey)}
             url={urls.loaderUrl}
             test={tests.loader}
             onTest={() => runTest('loader', urls.loaderUrl)}
           />
           <UrlRow
-            label={t('admin.widgetSettingsPage.urls.rows.manifest' as any)}
+            label={t('admin.widgetSettingsPage.urls.rows.manifest' as TranslationKey)}
             url={urls.manifestUrl}
             test={tests.manifest}
             onTest={() => runTest('manifest', urls.manifestUrl)}
           />
           <UrlRow
-            label={t('admin.widgetSettingsPage.urls.rows.runtime' as any)}
+            label={t('admin.widgetSettingsPage.urls.rows.runtime' as TranslationKey)}
             url={`${urls.runtimeBase}runtime.js`}
             test={tests.runtime}
             onTest={() => runTest('runtime', `${urls.runtimeBase}runtime.js`)}
           />
           <UrlRow
-            label={t('admin.widgetSettingsPage.urls.rows.stylesheet' as any)}
+            label={t('admin.widgetSettingsPage.urls.rows.stylesheet' as TranslationKey)}
             url={urls.stylesheetUrl}
             test={tests.stylesheet}
             onTest={() => runTest('stylesheet', urls.stylesheetUrl)}
           />
           <UrlRow
-            label={t('admin.widgetSettingsPage.urls.rows.bootstrap' as any)}
+            label={t('admin.widgetSettingsPage.urls.rows.bootstrap' as TranslationKey)}
             url={urls.bootstrapUrl}
             test={tests.api_bootstrap}
             onTest={() => runTest('api_bootstrap', urls.bootstrapUrl)}
           />
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {/* ─── Embed snippet ─────────────────────────────────────────── */}
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-3">
-          <div>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Code2 className="h-4 w-4 text-primary" />
-              {t('admin.widgetSettingsPage.urls.embedTitle' as any)}
-            </CardTitle>
-            <CardDescription>
-              {t('admin.widgetSettingsPage.urls.embedDescription' as any)}
-            </CardDescription>
-          </div>
+      <AdminPanel
+        icon={Code2}
+        tone="violet"
+        title={t('admin.widgetSettingsPage.urls.embedTitle' as TranslationKey)}
+        description={t('admin.widgetSettingsPage.urls.embedDescription' as TranslationKey)}
+        action={(
           <Button variant="outline" size="sm" onClick={copyEmbed} className="gap-1.5">
             {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            {copied ? t('admin.widgetSettingsPage.urls.copied' as any) : t('admin.widgetSettingsPage.urls.copy' as any)}
+            {copied ? t('admin.widgetSettingsPage.urls.copied' as TranslationKey) : t('admin.widgetSettingsPage.urls.copy' as TranslationKey)}
           </Button>
-        </CardHeader>
-        <CardContent className="space-y-3">
+        )}
+      >
+        <div className="space-y-3">
 
 
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">{t('admin.widgetSettingsPage.urls.headerComment' as any)}</Label>
+              <Label className="text-xs text-muted-foreground">{t('admin.widgetSettingsPage.urls.headerComment' as TranslationKey)}</Label>
               <Textarea
                 value={draft.embed_header_comment}
                 onChange={(e) => setDraft((d) => ({ ...d, embed_header_comment: e.target.value }))}
-                placeholder={t('admin.widgetSettingsPage.urls.headerPlaceholder' as any)}
+                placeholder={t('admin.widgetSettingsPage.urls.headerPlaceholder' as TranslationKey)}
                 rows={3}
                 className="font-mono text-xs"
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">{t('admin.widgetSettingsPage.urls.footerComment' as any)}</Label>
+              <Label className="text-xs text-muted-foreground">{t('admin.widgetSettingsPage.urls.footerComment' as TranslationKey)}</Label>
               <Textarea
                 value={draft.embed_footer_comment}
                 onChange={(e) => setDraft((d) => ({ ...d, embed_footer_comment: e.target.value }))}
-                placeholder={t('admin.widgetSettingsPage.urls.footerPlaceholder' as any)}
+                placeholder={t('admin.widgetSettingsPage.urls.footerPlaceholder' as TranslationKey)}
                 rows={3}
                 className="font-mono text-xs"
               />
             </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            {t('admin.widgetSettingsPage.urls.commentsHint' as any)}
+            {t('admin.widgetSettingsPage.urls.commentsHint' as TranslationKey)}
           </p>
 
           <div className="flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={handleReset} disabled={!isDirty || saving}>
-              {t('admin.widgetSettingsPage.urls.reset' as any)}
+              {t('admin.widgetSettingsPage.urls.reset' as TranslationKey)}
             </Button>
             <Button size="sm" onClick={handleSave} disabled={!isDirty || saving}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : null}
-              {t('admin.widgetSettingsPage.urls.save' as any)}
+              {t('admin.widgetSettingsPage.urls.save' as TranslationKey)}
             </Button>
           </div>
 
@@ -406,8 +394,8 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             rows={10}
             className="font-mono text-xs bg-muted/40"
           />
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
     </div>
   );
 }
@@ -436,7 +424,7 @@ function UrlRow({
           <StatusBadge status={test.result?.status} />
           <Button variant="outline" size="sm" onClick={onTest} disabled={test.loading} className="h-8 gap-1.5">
             {test.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            {t('admin.widgetSettingsPage.urls.test' as any)}
+            {t('admin.widgetSettingsPage.urls.test' as TranslationKey)}
           </Button>
         </div>
       </div>
@@ -446,8 +434,8 @@ function UrlRow({
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] opacity-80">
             {test.result.http_status != null ? <span>HTTP {test.result.http_status}</span> : null}
             {test.result.content_type ? <span>{test.result.content_type}</span> : null}
-            {test.result.duration_ms != null ? <span>{test.result.duration_ms} {t('admin.widgetSettingsPage.urls.ms' as any)}</span> : null}
-            {test.result.response_kind ? <span>{t('admin.widgetSettingsPage.urls.kind' as any)}: {test.result.response_kind}</span> : null}
+            {test.result.duration_ms != null ? <span>{test.result.duration_ms} {t('admin.widgetSettingsPage.urls.ms' as TranslationKey)}</span> : null}
+            {test.result.response_kind ? <span>{t('admin.widgetSettingsPage.urls.kind' as TranslationKey)}: {test.result.response_kind}</span> : null}
           </div>
         </div>
       ) : null}

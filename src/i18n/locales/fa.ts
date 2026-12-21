@@ -2,12 +2,26 @@ import type { TranslationKeys } from './en';
 import { widgetBridgeFa } from '../widgetBridge';
 import { widgetCatalogFa } from '../widgetCatalog';
 import { adminAiModelsFa } from '../adminAiModels';
+import { adminCallsFa } from '../adminPages/calls';
+import { adminWidgetsFa } from '../adminPages/widgets';
+import { adminAiMapSeoFa } from '../adminPages/aiMapSeo';
+import { adminSystemMonitorFa } from '../adminPages/systemMonitor';
+import { adminDataStorageFa } from '../adminPages/dataStorage';
+import { adminSecurityVerifyFa } from '../adminPages/securityVerify';
 import { onboardingFa } from '../onboarding';
 
 const fa: TranslationKeys = {
   widgetBridge: widgetBridgeFa,
   widgetCatalog: widgetCatalogFa,
   adminAiModels: adminAiModelsFa,
+  adminPages: {
+    calls: adminCallsFa,
+    widgets: adminWidgetsFa,
+    aiMapSeo: adminAiMapSeoFa,
+    systemMonitor: adminSystemMonitorFa,
+    dataStorage: adminDataStorageFa,
+    securityVerify: adminSecurityVerifyFa,
+  },
   onboarding: onboardingFa,
     billing: {
     locks: {

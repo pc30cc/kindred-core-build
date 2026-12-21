@@ -21,7 +21,8 @@ import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -253,14 +254,8 @@ export function WidgetCatalogSection() {
 
   return (
     <div className="space-y-4" data-widget-catalog>
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <LayoutTemplate className="h-4 w-4 text-primary" />{t('widgetCatalog.admin.title')}
-          </CardTitle>
-          <CardDescription>{t('widgetCatalog.admin.description')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <AdminPanel icon={LayoutTemplate} title={t('widgetCatalog.admin.title')} description={t('widgetCatalog.admin.description')}>
+        <div className="space-y-3">
           {readOnly && (
             <p className="flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
               <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
@@ -273,15 +268,15 @@ export function WidgetCatalogSection() {
               <Users className="h-3.5 w-3.5" />{t('widgetCatalog.admin.followingDefault', { count: data.followingDefault })}
             </p>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
       {draft.templates.map((tpl, index) => {
         const isDefault = tpl.id === draft.defaultId;
         const count = usage(tpl.id);
         return (
-          <Card key={tpl.id} data-catalog-template={tpl.id} className={cn(!tpl.enabled && 'opacity-80')}>
-            <CardContent className="grid gap-5 p-5 md:grid-cols-[150px_minmax(0,1fr)]">
+          <Card key={tpl.id} data-catalog-template={tpl.id} className={cn('shadow-sm', !tpl.enabled && 'opacity-80')}>
+            <CardContent className="grid gap-5 p-4 sm:p-5 md:grid-cols-[150px_minmax(0,1fr)]">
               <div className="space-y-2">
                 <TemplateSketch id={tpl.id} className={cn(!tpl.enabled && 'grayscale')} />
                 <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => { setPreview(tpl.id); setPreviewView('home'); }}>

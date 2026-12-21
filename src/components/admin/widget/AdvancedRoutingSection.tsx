@@ -39,7 +39,7 @@ import {
   type WidgetPlatformSettings,
 } from '@/hooks/useWidgetPlatformSettings';
 import { NumberSetting } from '@/components/app/widget/NumberSetting';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel } from '@/components/admin/AdminUi';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
@@ -73,19 +73,17 @@ export function AdvancedRoutingSection() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Activity className="h-4 w-4 text-muted-foreground" /> {t('admin.widgetSettingsPage.routing.title')}
-            </CardTitle>
+      <AdminPanel
+        icon={Activity}
+        title={t('admin.widgetSettingsPage.routing.title')}
+        description={t('admin.widgetSettingsPage.routing.description')}
+        action={(
             <span className="text-[10px] uppercase tracking-wider rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-muted-foreground">
               {t('admin.widgetSettingsPage.routing.global')}
             </span>
-          </div>
-          <CardDescription>{t('admin.widgetSettingsPage.routing.description')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        )}
+      >
+        <div className="space-y-4">
           {isLoading || !policy ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           ) : (
@@ -150,26 +148,24 @@ export function AdvancedRoutingSection() {
               advanced-routing read: the kill switch stays reachable when
               that read fails. */}
           <InactivityCloseGroup />
-        </CardContent>
-      </Card>
+        </div>
+      </AdminPanel>
 
-      <Card className="bg-muted/20 border-border/60">
-        <CardContent className="p-4 flex items-start gap-3 text-xs text-muted-foreground">
+      <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-4 text-xs text-muted-foreground">
           <Info className="h-4 w-4 mt-0.5 shrink-0" />
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <p>
               {t('admin.widgetSettingsPage.routing.storageBefore')}{' '}
-              <code className="mx-0.5 px-1 rounded bg-muted text-foreground">app_runtime_config.global_advanced_routing</code>.
+              <code dir="ltr" className="mx-0.5 rounded bg-muted px-1 text-foreground [overflow-wrap:anywhere]">app_runtime_config.global_advanced_routing</code>.
               {t('admin.widgetSettingsPage.routing.storageAfter')}
             </p>
             <p>
               {t('admin.widgetSettingsPage.routing.storageInactivityBefore')}{' '}
-              <code className="mx-0.5 px-1 rounded bg-muted text-foreground">widget_platform_settings</code>{' '}
+              <code dir="ltr" className="mx-0.5 rounded bg-muted px-1 text-foreground [overflow-wrap:anywhere]">widget_platform_settings</code>{' '}
               {t('admin.widgetSettingsPage.routing.storageInactivityAfter')}
             </p>
           </div>
-        </CardContent>
-      </Card>
+      </div>
     </div>
   );
 }

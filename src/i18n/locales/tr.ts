@@ -2,12 +2,26 @@ import type { TranslationKeys } from './en';
 import { widgetBridgeTr } from '../widgetBridge';
 import { widgetCatalogTr } from '../widgetCatalog';
 import { adminAiModelsTr } from '../adminAiModels';
+import { adminCallsTr } from '../adminPages/calls';
+import { adminWidgetsTr } from '../adminPages/widgets';
+import { adminAiMapSeoTr } from '../adminPages/aiMapSeo';
+import { adminSystemMonitorTr } from '../adminPages/systemMonitor';
+import { adminDataStorageTr } from '../adminPages/dataStorage';
+import { adminSecurityVerifyTr } from '../adminPages/securityVerify';
 import { onboardingTr } from '../onboarding';
 
 const tr: TranslationKeys = {
   widgetBridge: widgetBridgeTr,
   widgetCatalog: widgetCatalogTr,
   adminAiModels: adminAiModelsTr,
+  adminPages: {
+    calls: adminCallsTr,
+    widgets: adminWidgetsTr,
+    aiMapSeo: adminAiMapSeoTr,
+    systemMonitor: adminSystemMonitorTr,
+    dataStorage: adminDataStorageTr,
+    securityVerify: adminSecurityVerifyTr,
+  },
   onboarding: onboardingTr,
     billing: {
     locks: {

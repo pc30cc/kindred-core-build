@@ -10,14 +10,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Loader2, Save, Power, ShieldAlert, Sparkles, Wrench, Rocket } from 'lucide-react';
+import { Loader2, Save, Power, ShieldAlert, Sparkles, Wrench, Rocket, Bot, ToggleRight, Building2, AlertTriangle, BarChart3, ArrowUpRight } from 'lucide-react';
+import { AdminPageHeader, AdminPanel, StatTile as FigureTile, StatusPill } from '@/components/admin/AdminUi';
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { aiAgentApi, type PlatformAiAgentSettings } from '@/lib/ai-agent-api';
@@ -27,38 +27,25 @@ import { formatToman } from '@/lib/money';
 
 type Patch = Partial<PlatformAiAgentSettings>;
 
-function Section({
-  icon: Icon, title, description, children,
-}: { icon: React.ElementType; title: string; description?: string; children: React.ReactNode }) {
-  return (
-    <Card className="p-5 space-y-4">
-      <div className="flex items-start gap-3">
-        <div className="w-9 h-9 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
-          <Icon className="h-4 w-4" />
-        </div>
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-          {description && (
-            <p className="text-xs text-muted-foreground mt-0.5">{description}</p>
-          )}
-        </div>
-      </div>
-      <Separator />
-      <div className="space-y-3">{children}</div>
-    </Card>
-  );
-}
-
 function Toggle({
   label, description, checked, onChange, disabled,
 }: { label: string; description?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-1">
+    <div className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0">
         <Label className="text-sm font-medium">{label}</Label>
-        {description && <p className="text-xs text-muted-foreground mt-0.5">{description}</p>}
+        {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} className="mt-0.5 shrink-0" />
+    </div>
+  );
+}
+
+function NumberField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label className="text-sm font-medium">{label}</Label>
+      {children}
     </div>
   );
 }
@@ -111,10 +98,10 @@ export default function AiAgentControlPage() {
 
   if (error || !merged) {
     return (
-      <div className="p-6">
-        <Card className="p-6 border-destructive/40">
+      <div className="mx-auto max-w-5xl">
+        <Card className="flex flex-col gap-1 border-destructive/40 p-6">
           <p className="text-sm text-destructive">{t('admin.aiAgentControl.loadFailed')}</p>
-          <p className="text-xs text-muted-foreground mt-1">{(error as { message?: string } | null)?.message}</p>
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{(error as { message?: string } | null)?.message}</p>
         </Card>
       </div>
     );
@@ -125,24 +112,46 @@ export default function AiAgentControlPage() {
 
   const dirty = Object.keys(draft).length > 0;
   const killSwitchOff = !merged.ai_agent_enabled;
+  const featureKeys = ['operator_assist_enabled', 'auto_answer_enabled', 'learning_enabled', 'files_enabled', 'websites_enabled', 'qna_enabled', 'kb_enabled'] as const;
+  const featuresOn = featureKeys.filter((k) => merged[k]).length;
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.aiAgentControl.title')}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{t('admin.aiAgentControl.subtitle')}</p>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <AdminPageHeader
+        icon={Bot}
+        title={t('admin.aiAgentControl.title')}
+        description={t('admin.aiAgentControl.subtitle')}
+        meta={killSwitchOff
+          ? <StatusPill tone="danger" icon={Power}>{t('adminPages.aiMapSeo.ai.off')}</StatusPill>
+          : <StatusPill tone="success" icon={Power}>{t('adminPages.aiMapSeo.ai.on')}</StatusPill>}
+        actions={(
+          <Button
+            onClick={() => update.mutate(draft)}
+            disabled={!dirty || update.isPending}
+          >
+            {update.isPending ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : <Save className="h-4 w-4 me-2" />}
+            {t('admin.aiAgentControl.saveChanges')}
+          </Button>
+        )}
+      />
+
+      {dirty && (
+        <div className="flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-sm text-warning">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="min-w-0">{t('adminPages.aiMapSeo.ai.unsaved')}</span>
         </div>
-        <Button
-          onClick={() => update.mutate(draft)}
-          disabled={!dirty || update.isPending}
-        >
-          {update.isPending ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : <Save className="h-4 w-4 me-2" />}
-          {t('admin.aiAgentControl.saveChanges')}
-        </Button>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <FigureTile icon={Power} tone={killSwitchOff ? 'danger' : 'success'} label={t('adminPages.aiMapSeo.ai.tileStatus')} value={killSwitchOff ? t('adminPages.aiMapSeo.ai.off') : t('adminPages.aiMapSeo.ai.on')} />
+        <FigureTile icon={ToggleRight} tone="violet" label={t('adminPages.aiMapSeo.ai.tileFeatures')} value={`${featuresOn} / ${featureKeys.length}`} />
+        <FigureTile icon={Rocket} tone={merged.ai_proactive_nudge_enabled ? 'info' : 'neutral'} label={t('adminPages.aiMapSeo.ai.tileProactive')} value={t(`admin.aiAgentControl.proactive.mode.${merged.ai_proactive_nudge_enabled ? merged.ai_proactive_default_mode : 'off'}`)} />
+        <FigureTile icon={Building2} tone="sky" label={t('adminPages.aiMapSeo.ai.tileWorkspaces')} value={proactiveStats ? proactiveStats.workspacesUsing : '—'} />
       </div>
 
-      <Section icon={Power} title={t('admin.aiAgentControl.killSwitch.title')} description={t('admin.aiAgentControl.killSwitch.description')}>
+      <div className="grid gap-6 lg:grid-cols-2">
+      <AdminPanel icon={Power} tone={killSwitchOff ? 'danger' : 'success'} title={t('admin.aiAgentControl.killSwitch.title')} description={t('admin.aiAgentControl.killSwitch.description')}>
+        <div className="divide-y">
         <Toggle
           label={t('admin.aiAgentControl.killSwitch.enabled')}
           description={t('admin.aiAgentControl.killSwitch.enabledHint')}
@@ -156,7 +165,8 @@ export default function AiAgentControlPage() {
           onChange={(v) => set('customer_ai_agent_visible', v)}
           disabled={killSwitchOff}
         />
-        <div className="space-y-1.5">
+        </div>
+        <div className="mt-4 space-y-1.5">
           <Label className="text-sm font-medium">{t('admin.aiAgentControl.killSwitch.disabledMessage')}</Label>
           <Textarea
             value={merged.disabled_message ?? ''}
@@ -165,9 +175,10 @@ export default function AiAgentControlPage() {
             rows={3}
           />
         </div>
-      </Section>
+      </AdminPanel>
 
-      <Section icon={Sparkles} title={t('admin.aiAgentControl.customer.title')} description={t('admin.aiAgentControl.customer.description')}>
+      <AdminPanel icon={Sparkles} tone="violet" title={t('admin.aiAgentControl.customer.title')} description={t('admin.aiAgentControl.customer.description')}>
+        <div className="divide-y">
         <Toggle
           label={t('admin.aiAgentControl.customer.operatorAssist')}
           checked={merged.operator_assist_enabled}
@@ -190,9 +201,11 @@ export default function AiAgentControlPage() {
         <Toggle label={t('admin.aiAgentControl.customer.websites')} checked={merged.websites_enabled} onChange={(v) => set('websites_enabled', v)} disabled={killSwitchOff} />
         <Toggle label={t('admin.aiAgentControl.customer.qna')} checked={merged.qna_enabled} onChange={(v) => set('qna_enabled', v)} disabled={killSwitchOff} />
         <Toggle label={t('admin.aiAgentControl.customer.knowledgeBase')} checked={merged.kb_enabled} onChange={(v) => set('kb_enabled', v)} disabled={killSwitchOff} />
-        <div className="space-y-1.5">
+        </div>
+        <div className="mt-4 space-y-1.5">
           <Label className="text-sm font-medium">{t('admin.aiAgentControl.customer.maxNavItems')}</Label>
           <Input
+            className="sm:w-40"
             type="number"
             min={1}
             max={20}
@@ -200,27 +213,31 @@ export default function AiAgentControlPage() {
             onChange={(e) => set('max_customer_visible_nav_items', Math.max(1, Math.min(20, parseInt(e.target.value) || 1)))}
           />
         </div>
-      </Section>
+      </AdminPanel>
 
       {/* The Advanced tools are a plan feature (ai_advanced_tools, owner,
           2026-11-03): turned on per plan in Super Admin → Plans, not here.
           The old platform switches (advanced_tools_enabled and the three
           *_visible_to_customers / regression_runner_enabled) no longer
           decide anything, so they are not offered. */}
-      <Section icon={Wrench} title={t('admin.aiAgentControl.advanced.title')} description={t('admin.aiAgentControl.advanced.description')}>
-        <div data-ai-advanced-plan-note className="flex flex-wrap items-center justify-between gap-3">
+      <AdminPanel icon={Wrench} tone="neutral" className="lg:col-span-2" title={t('admin.aiAgentControl.advanced.title')} description={t('admin.aiAgentControl.advanced.description')}>
+        <div data-ai-advanced-plan-note className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
           <p className="min-w-0 text-xs text-muted-foreground">{t('admin.aiAgentControl.advanced.planNote')}</p>
           <Button asChild variant="outline" size="sm">
-            <Link to="/admin/plans">{t('admin.aiAgentControl.advanced.openPlans')}</Link>
+            <Link to="/admin/plans">{t('admin.aiAgentControl.advanced.openPlans')}<ArrowUpRight className="ms-1 h-3.5 w-3.5 rtl:-scale-x-100" /></Link>
           </Button>
         </div>
-      </Section>
+      </AdminPanel>
 
-      <Section
+      </div>
+
+      <AdminPanel
         icon={Rocket}
+        tone="sky"
         title={t('admin.aiAgentControl.proactive.title')}
         description={t('admin.aiAgentControl.proactive.description')}
       >
+        <div className="space-y-5">
         <Toggle
           label={t('admin.aiAgentControl.proactive.enabled')}
           description={t('admin.aiAgentControl.proactive.enabledHint')}
@@ -243,59 +260,52 @@ export default function AiAgentControlPage() {
             </SelectContent>
           </Select>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium">{t('admin.aiAgentControl.proactive.maxPerSessionCeiling')}</Label>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <NumberField label={t('admin.aiAgentControl.proactive.maxPerSessionCeiling')}>
             <Input
               type="number" min={0} max={20}
               value={merged.ai_proactive_max_per_session_ceiling}
               onChange={(e) => set('ai_proactive_max_per_session_ceiling', Math.max(0, Math.min(20, parseInt(e.target.value) || 0)))}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium">{t('admin.aiAgentControl.proactive.minCooldownCeiling')}</Label>
+          </NumberField>
+          <NumberField label={t('admin.aiAgentControl.proactive.minCooldownCeiling')}>
             <Input
               type="number" min={0}
               value={merged.ai_proactive_min_cooldown_seconds_ceiling}
               onChange={(e) => set('ai_proactive_min_cooldown_seconds_ceiling', Math.max(0, parseInt(e.target.value) || 0))}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium">{t('admin.aiAgentControl.proactive.maxEvalsPerSessionCeiling')}</Label>
+          </NumberField>
+          <NumberField label={t('admin.aiAgentControl.proactive.maxEvalsPerSessionCeiling')}>
             <Input
               type="number" min={0}
               value={merged.ai_proactive_max_evaluations_per_session_ceiling}
               onChange={(e) => set('ai_proactive_max_evaluations_per_session_ceiling', Math.max(0, parseInt(e.target.value) || 0))}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium">{t('admin.aiAgentControl.proactive.maxMessageLength')}</Label>
+          </NumberField>
+          <NumberField label={t('admin.aiAgentControl.proactive.maxMessageLength')}>
             <Input
               type="number" min={40} max={600}
               value={merged.ai_proactive_max_message_length}
               onChange={(e) => set('ai_proactive_max_message_length', Math.max(40, Math.min(600, parseInt(e.target.value) || 40)))}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium">{t('admin.aiAgentControl.proactive.minConfidenceFloor')}</Label>
+          </NumberField>
+          <NumberField label={t('admin.aiAgentControl.proactive.minConfidenceFloor')}>
             <Input
               type="number" min={0} max={1} step={0.05}
               value={merged.ai_proactive_min_confidence_floor}
               onChange={(e) => set('ai_proactive_min_confidence_floor', Math.max(0, Math.min(1, parseFloat(e.target.value) || 0)))}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
-          </div>
+          </NumberField>
         </div>
 
         {proactiveStats && (
-          <>
-            <Separator />
-            <div>
-              <p className="text-xs font-semibold text-muted-foreground mb-2">{t('admin.aiAgentControl.proactive.analytics')}</p>
+          <div className="border-t pt-4">
+              <p className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><BarChart3 className="h-3.5 w-3.5" />{t('admin.aiAgentControl.proactive.analytics')}</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.workspacesUsing')} value={proactiveStats.workspacesUsing} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.shown')} value={proactiveStats.counters.shown} />
@@ -309,13 +319,13 @@ export default function AiAgentControlPage() {
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.evaluated24h')} value={proactiveStats.last24h.evaluated} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.suppressed24h')} value={proactiveStats.last24h.suppressed} />
               </div>
-            </div>
-          </>
+          </div>
         )}
-      </Section>
+        </div>
+      </AdminPanel>
 
-      <Card className="p-4 border-amber-500/30 bg-amber-500/5 flex items-start gap-3">
-        <ShieldAlert className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+      <Card className="flex items-start gap-3 border-warning/40 bg-warning/5 p-4 shadow-sm">
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
         <div className="text-xs text-muted-foreground">
           {t('admin.aiAgentControl.adminNotice')}
         </div>
@@ -326,9 +336,9 @@ export default function AiAgentControlPage() {
 
 function StatTile({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded-lg border border-border bg-card px-3 py-2 text-center">
-      <p className="text-sm font-semibold">{value}</p>
-      <p className="mt-0.5 text-[10px] text-muted-foreground">{label}</p>
+    <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2.5">
+      <p className="text-base font-bold tabular-nums [overflow-wrap:anywhere]">{value}</p>
+      <p className="mt-0.5 text-[11px] text-muted-foreground">{label}</p>
     </div>
   );
 }

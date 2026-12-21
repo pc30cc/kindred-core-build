@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { bridgeConfig, bridgePool } from '../../server/services/widgetBridge/config.js';
 import { encryptPluginSecret, decryptPluginSecret } from '../../server/lib/pluginCrypto.js';
-import { iranRouteConfig, macRouteConfig, relayAgents, startBridgeEgress } from './egress.js';
+import { iranRouteConfig, macRouteConfig, relayAgents, startBridgeEgress, viaMacHost } from './egress.js';
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 
@@ -94,7 +94,7 @@ export async function startWidgetBridgeWorker() {
   // connection through Iran only, or through the owner's Mac only.
   const mac = macRouteConfig();
   const iranOnly = iran ? await startBridgeEgress({ only: iran }) : null;
-  const macOnly = mac ? await startBridgeEgress({ only: mac }) : null;
+  const macOnly = mac ? await startBridgeEgress({ only: mac, onlyHosts: viaMacHost, iran }) : null;
   if (mac) console.log(`[widget-bridge] Mac route on (hub ${mac.host}:${mac.port})`);
   const routes: RouteAvailability = { iran: !!iran, mac: false };
   const egressFor = (contact: LeasedContact) =>

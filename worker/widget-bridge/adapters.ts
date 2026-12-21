@@ -593,6 +593,15 @@ export const goftinoLoaderFallback = () => {
   return true;
 };
 
+/** The loop step after which a page without any widget trace gives up. */
+export const WIDGET_TRACE_CHECK = 16;
+/** Any sign of a chat widget this worker knows, or of a tag manager that may add one. */
+export const pageHasWidgetTrace = () => {
+  const g = globalThis as unknown as { document: { documentElement: { outerHTML: string } }; Goftino?: unknown; Raychat?: unknown; $crisp?: unknown; google_tag_manager?: unknown };
+  if (g.Goftino || g.Raychat || g.$crisp || g.google_tag_manager) return true;
+  return /goftino|raychat|crisp\.chat|googletagmanager\.com\/gtm\.js|data-home-action|widget\/loader/i.test(g.document.documentElement.outerHTML);
+};
+
 export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders): Promise<BridgeAdapter> {
   const identified = (adapter: BridgeAdapter, kind: BridgeAllowedProvider) => Object.assign(adapter, { provider: kind });
   if (!allowed.length || (provider !== 'auto' && !allowed.includes(provider))) throw new Error('provider_not_allowed');
@@ -619,6 +628,11 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
     // never fires on a page with a hanging resource (seen on 3030pc.ir). Do
     // what the loader would do then: add its widget script, once.
     if (i === 12 && (provider === 'auto' || provider === 'goftino')) await page.evaluate(goftinoLoaderFallback).catch(() => false);
+    // By then (about 12 s, after two nudges and the loader fallback) a page
+    // with no trace of any chat widget has none: say so now instead of
+    // waiting out the rest (about 15 s more). A page with Google Tag Manager
+    // waits on, since its tags may still add a widget.
+    if (i === WIDGET_TRACE_CHECK && !await page.evaluate(pageHasWidgetTrace).catch(() => true)) break;
     // Goftino answers a widget of an inactive account with an error comment
     // and no widget (seen on 2ham2.com: goftino_comment="Error-0").
     if (provider === 'auto' || provider === 'goftino') {

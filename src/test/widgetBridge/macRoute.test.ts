@@ -6,7 +6,8 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { macRouteConfig, openIranTunnel, relayAgents, startBridgeEgress, type RelayRoute } from '../../../worker/widget-bridge/egress.js';
+import { macRouteConfig, openIranTunnel, relayAgents, startBridgeEgress, viaMacHost, type RelayRoute } from '../../../worker/widget-bridge/egress.js';
+import { pageHasWidgetTrace } from '../../../worker/widget-bridge/adapters.js';
 
 const closers: Array<() => Promise<void> | void> = [];
 afterEach(async () => { while (closers.length) await closers.pop()!(); });
@@ -42,6 +43,47 @@ describe('widget bridge Mac route: worker side', () => {
       socket.on('data', () => {}); socket.on('close', () => resolve());
     });
     expect(tunnel).not.toHaveBeenCalled();
+  });
+});
+
+describe('widget bridge Mac route: only the hosts that refuse the servers', () => {
+  it('sends Goftino through the Mac and the site itself as usual', async () => {
+    expect(viaMacHost('goftino.com')).toBe(true);
+    expect(viaMacHost('www.goftino.com')).toBe(true);
+    expect(viaMacHost('notgoftino.com')).toBe(false);
+    expect(viaMacHost('shop.example.ir')).toBe(false);
+    const route: RelayRoute = { host: '10.0.1.1', port: 8792, token: 't'.repeat(48), sha256: 'cd'.repeat(32) };
+    const tunnel = vi.fn(async () => { throw new Error('mac_closed'); });
+    const direct = vi.fn(async () => { throw new Error('direct_timeout'); });
+    const egress = await startBridgeEgress({ only: route, onlyHosts: viaMacHost, tunnel, direct, resolve: (async () => [{ address: '93.184.216.34', family: 4 }]) as never });
+    closers.push(() => egress.close());
+    const ask = (authority: string) => new Promise<void>(resolve => {
+      const socket = net.connect(Number(new URL(egress.url).port), '127.0.0.1', () => socket.write(`CONNECT ${authority} HTTP/1.1\r\n\r\n`));
+      socket.on('data', () => {}); socket.on('close', () => resolve());
+    });
+    await ask('www.goftino.com:443');
+    expect(tunnel).toHaveBeenCalledWith(route, 'www.goftino.com');
+    expect(direct).not.toHaveBeenCalled();
+    tunnel.mockClear();
+    await ask('shop.example.ir:443');
+    expect(direct).toHaveBeenCalledTimes(1);
+    expect(tunnel).not.toHaveBeenCalled();
+  });
+});
+
+describe('widget bridge: a page without any widget trace', () => {
+  const run = (html: string, globals: Record<string, unknown> = {}) => {
+    const g = globalThis as Record<string, unknown>;
+    const saved = { document: g.document, ...Object.fromEntries(Object.keys(globals).map(k => [k, g[k]])) };
+    Object.assign(g, { document: { documentElement: { outerHTML: html } } }, globals);
+    try { return pageHasWidgetTrace(); } finally { Object.assign(g, saved); }
+  };
+  it('gives up only when nothing points at a chat widget or a tag manager', () => {
+    expect(run('<html><body>shop</body></html>')).toBe(false);
+    expect(run('<script type="rocketlazyloadscript" src="https://www.goftino.com/widget/abc"></script>')).toBe(true);
+    expect(run('<script src="https://www.googletagmanager.com/gtm.js?id=GTM-X"></script>')).toBe(true);
+    expect(run('<script src="https://app.webyar.ai/widget/loader.js"></script>')).toBe(true);
+    expect(run('<p>x</p>', { $crisp: [] })).toBe(true);
   });
 });
 

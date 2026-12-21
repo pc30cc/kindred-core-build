@@ -7,7 +7,6 @@
  * and workspace name, and an expandable before/after diff per row.
  */
 import { Fragment, useMemo, useState } from 'react';
-import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -16,7 +15,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAdminAuditLogs, type AdminAuditLogRow } from '@/hooks/useAdmin';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation } from '@/i18n';
-import { ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, FileText } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, FileText, History, Filter, ListChecks, Activity } from 'lucide-react';
+import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { SkeletonTable } from '@/components/common/Skeletons';
 
 const PAGE_SIZE = 25;
@@ -79,41 +79,57 @@ export default function AdminAuditLogsPage() {
     setSearch(''); setSearchInput(''); setAction(''); setEntityType(''); setFrom(''); setTo(''); setPage(0);
   };
 
+  const pageLabel = t('admin.audit.pageOf', { current: page + 1, total: pageCount });
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-foreground">{t('admin.audit.title' as never)}</h2>
-          <p className="text-muted-foreground text-sm mt-1">{t('admin.audit.subtitle' as never)}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {summary.map(([a, n]) => (
-            <Badge key={a} variant="outline" className={`text-xs ${actionTone(a)}`}>
-              {humanize(a)} · {n}
-            </Badge>
-          ))}
-        </div>
+      <AdminPageHeader
+        icon={History}
+        title={t('admin.audit.title')}
+        description={t('admin.audit.subtitle')}
+        meta={<StatusPill tone="neutral">{t('admin.audit.resultCount', { count: total })}</StatusPill>}
+      />
+
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile icon={ListChecks} label={t('admin.audit.title')} value={total.toLocaleString()} loading={isLoading} />
+        <StatTile icon={FileText} tone="sky" label={t('adminPages.auditSupport.audit.onPage')} value={logs.length.toLocaleString()} loading={isLoading} />
+        <StatTile icon={Activity} tone="violet" label={t('adminPages.auditSupport.audit.page')} value={`${page + 1} / ${pageCount}`} loading={isLoading} />
+        <StatTile
+          icon={Filter}
+          tone={hasFilters ? 'warning' : 'neutral'}
+          label={t('adminPages.auditSupport.audit.filtersTitle')}
+          value={[search, action, entityType, from, to].filter(Boolean).length}
+        />
       </div>
 
-      {/* Filters */}
-      <Card className="bg-card border-border">
-        <CardContent className="p-4 grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-          <div className="relative xl:col-span-2">
-            <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+      <AdminPanel
+        icon={Filter}
+        title={t('adminPages.auditSupport.audit.filtersTitle')}
+        description={t('adminPages.auditSupport.audit.filtersHint')}
+        action={(
+          <Button variant="outline" size="sm" onClick={reset} disabled={!hasFilters} title={t('admin.audit.filters.reset')}>
+            <RotateCcw className="me-1.5 h-4 w-4" />
+            {t('admin.audit.filters.reset')}
+          </Button>
+        )}
+      >
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+          <div className="relative sm:col-span-2">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && applySearch()}
               onBlur={applySearch}
-              placeholder={t('admin.audit.searchPlaceholder' as never)}
+              placeholder={t('admin.audit.searchPlaceholder')}
               className="ps-9"
             />
           </div>
 
           <Select value={action || ALL} onValueChange={(v) => { setAction(v === ALL ? '' : v); setPage(0); }}>
-            <SelectTrigger><SelectValue placeholder={t('admin.audit.filters.action' as never)} /></SelectTrigger>
+            <SelectTrigger aria-label={t('admin.audit.filters.action')}><SelectValue placeholder={t('admin.audit.filters.action')} /></SelectTrigger>
             <SelectContent className="max-h-72">
-              <SelectItem value={ALL}>{t('admin.audit.filters.allActions' as never)}</SelectItem>
+              <SelectItem value={ALL}>{t('admin.audit.filters.allActions')}</SelectItem>
               {(data?.facets.actions ?? []).map((a) => (
                 <SelectItem key={a} value={a}>{humanize(a)}</SelectItem>
               ))}
@@ -121,169 +137,143 @@ export default function AdminAuditLogsPage() {
           </Select>
 
           <Select value={entityType || ALL} onValueChange={(v) => { setEntityType(v === ALL ? '' : v); setPage(0); }}>
-            <SelectTrigger><SelectValue placeholder={t('admin.audit.filters.entity' as never)} /></SelectTrigger>
+            <SelectTrigger aria-label={t('admin.audit.filters.entity')}><SelectValue placeholder={t('admin.audit.filters.entity')} /></SelectTrigger>
             <SelectContent className="max-h-72">
-              <SelectItem value={ALL}>{t('admin.audit.filters.allEntities' as never)}</SelectItem>
+              <SelectItem value={ALL}>{t('admin.audit.filters.allEntities')}</SelectItem>
               {(data?.facets.entityTypes ?? []).map((e) => (
                 <SelectItem key={e} value={e}>{humanize(e)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
 
-          <Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} aria-label={t('admin.audit.filters.from' as never)} />
-          <div className="flex gap-2">
-            <Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} aria-label={t('admin.audit.filters.to' as never)} />
-            <Button variant="outline" size="icon" onClick={reset} disabled={!hasFilters} title={t('admin.audit.filters.reset' as never)}>
-              <RotateCcw className="w-4 h-4" />
-            </Button>
+          <label className="grid min-w-0 gap-1">
+            <span className="text-[11px] font-medium text-muted-foreground">{t('admin.audit.filters.from')}</span>
+            <Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} aria-label={t('admin.audit.filters.from')} />
+          </label>
+          <label className="grid min-w-0 gap-1">
+            <span className="text-[11px] font-medium text-muted-foreground">{t('admin.audit.filters.to')}</span>
+            <Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} aria-label={t('admin.audit.filters.to')} />
+          </label>
+        </div>
+        {summary.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3">
+            {summary.map(([a, n]) => (
+              <Badge key={a} variant="outline" className={`text-xs ${actionTone(a)}`}>
+                {humanize(a)} · {n}
+              </Badge>
+            ))}
           </div>
-        </CardContent>
-      </Card>
+        )}
+      </AdminPanel>
 
-      {/* Table */}
-      <Card className="bg-card border-border">
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="p-4"><SkeletonTable rows={8} columns={6} /></div>
-          ) : (
-            <>
-            {/* Phones: one card per change; the table needs a wider screen. */}
-            <ul className="divide-y divide-border md:hidden">
+      <AdminPanel
+        flush
+        icon={History}
+        tone="violet"
+        title={t('adminPages.auditSupport.audit.listTitle')}
+        description={t('adminPages.auditSupport.audit.listHint')}
+        action={isFetching && !isLoading ? <span className="text-xs text-muted-foreground">…</span> : undefined}
+        footer={(
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">{t('admin.audit.resultCount', { count: total })}</span>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+                <ChevronRight className="hidden h-4 w-4 rtl:block" /><ChevronLeft className="h-4 w-4 rtl:hidden" />
+              </Button>
+              <span className="whitespace-nowrap text-muted-foreground">{pageLabel}</span>
+              <Button variant="outline" size="sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>
+                <ChevronLeft className="hidden h-4 w-4 rtl:block" /><ChevronRight className="h-4 w-4 rtl:hidden" />
+              </Button>
+            </div>
+          </div>
+        )}
+      >
+        {isLoading ? (
+          <div className="p-4"><SkeletonTable rows={8} columns={6} /></div>
+        ) : (
+          <Table className="admin-table-cards">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[170px]">{t('admin.common.time')}</TableHead>
+                <TableHead>{t('admin.common.action')}</TableHead>
+                <TableHead>{t('admin.audit.entity')}</TableHead>
+                <TableHead>{t('admin.common.user')}</TableHead>
+                <TableHead>{t('admin.audit.columns.workspace')}</TableHead>
+                <TableHead className="w-[120px]">{t('admin.audit.columns.ip')}</TableHead>
+                <TableHead className="w-10" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {logs.length === 0 && (
-                <li className="py-10 text-center text-sm text-muted-foreground">
-                  <FileText className="mx-auto mb-2 h-6 w-6 opacity-60" />
-                  {t('admin.audit.empty' as never)}
-                </li>
+                <TableRow>
+                  <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
+                    <FileText className="mx-auto mb-2 h-6 w-6 opacity-60" />
+                    {t('admin.audit.empty')}
+                  </TableCell>
+                </TableRow>
               )}
               {logs.map((l: AdminAuditLogRow) => {
                 const open = expanded === l.id;
                 const hasDiff = !!(l.old_value || l.new_value);
                 return (
-                  <li key={l.id}>
-                    <button
-                      type="button"
-                      className="flex w-full flex-col gap-1.5 px-4 py-3 text-start active:bg-muted/50"
+                  <Fragment key={l.id}>
+                    <TableRow
+                      className="cursor-pointer hover:bg-muted/50"
                       aria-expanded={hasDiff ? open : undefined}
                       onClick={() => setExpanded(open ? null : l.id)}
                     >
-                      <span className="flex w-full items-center justify-between gap-2">
-                        <Badge variant="outline" className={`whitespace-nowrap text-xs ${actionTone(l.action)}`}>{humanize(l.action)}</Badge>
-                        <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-                          {formatDateTime(l.created_at, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          {hasDiff && <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />}
-                        </span>
-                      </span>
-                      <span className="min-w-0 truncate text-sm text-foreground/90">
-                        {humanize(l.entity_type)}
-                        {l.workspace_name && <span className="text-muted-foreground"> · {l.workspace_name}</span>}
-                      </span>
-                      <span className="min-w-0 truncate text-xs text-muted-foreground" dir="ltr">
-                        {l.actor_email || l.actor_name || l.user_id?.slice(0, 8) || '—'}{l.ip_address ? ` · ${l.ip_address}` : ''}
-                      </span>
-                    </button>
-                    {open && hasDiff && (
-                      <div className="flex flex-col gap-3 bg-muted/20 px-4 pb-3">
-                        <DiffBlock label={t('admin.audit.before' as never)} value={l.old_value} />
-                        <DiffBlock label={t('admin.audit.after' as never)} value={l.new_value} />
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="hidden md:block">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-border">
-                  <TableHead className="text-muted-foreground w-[170px]">{t('admin.common.time' as never)}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('admin.common.action' as never)}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('admin.audit.entity' as never)}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('admin.common.user' as never)}</TableHead>
-                  <TableHead className="text-muted-foreground">{t('admin.audit.columns.workspace' as never)}</TableHead>
-                  <TableHead className="text-muted-foreground w-[120px]">{t('admin.audit.columns.ip' as never)}</TableHead>
-                  <TableHead className="w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {logs.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-center text-muted-foreground py-10">
-                      <FileText className="w-6 h-6 mx-auto mb-2 opacity-60" />
-                      {t('admin.audit.empty' as never)}
-                    </TableCell>
-                  </TableRow>
-                )}
-                {logs.map((l: AdminAuditLogRow) => {
-                  const open = expanded === l.id;
-                  const hasDiff = !!(l.old_value || l.new_value);
-                  return (
-                    <Fragment key={l.id}>
-                      <TableRow
-                        className="border-border hover:bg-muted/50 cursor-pointer"
-                        onClick={() => setExpanded(open ? null : l.id)}
-                      >
-                        <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
-                          {formatDateTime(l.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </TableCell>
-                        <TableCell>
+                      <TableCell data-label={t('admin.common.time')} className="whitespace-nowrap text-xs text-muted-foreground">
+                        {formatDateTime(l.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      </TableCell>
+                      <TableCell data-primary>
+                        <span className="flex w-full items-center justify-between gap-2">
                           <Badge variant="outline" className={`whitespace-nowrap text-xs ${actionTone(l.action)}`}>{humanize(l.action)}</Badge>
-                        </TableCell>
-                        <TableCell className="text-sm text-foreground/90">
-                          {humanize(l.entity_type)}
-                          {l.entity_id && <span className="ms-1 text-[11px] font-mono text-muted-foreground" dir="ltr">{l.entity_id.slice(0, 8)}</span>}
-                        </TableCell>
-                        <TableCell className="text-sm">
+                          {hasDiff && <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform md:hidden ${open ? 'rotate-180' : ''}`} />}
+                        </span>
+                      </TableCell>
+                      <TableCell data-label={t('admin.audit.entity')} className="text-sm text-foreground/90">
+                        <span className="flex flex-col items-end md:items-start">
+                          <span>{humanize(l.entity_type)}</span>
+                          {l.entity_id && <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">{l.entity_id.slice(0, 8)}</span>}
+                        </span>
+                      </TableCell>
+                      <TableCell data-label={t('admin.common.user')} className="text-sm">
+                        <span className="flex min-w-0 flex-col items-end md:items-start">
                           {l.actor_email ? (
-                            <span className="text-foreground" dir="ltr">{l.actor_email}</span>
+                            <span className="text-foreground max-md:[overflow-wrap:anywhere]" dir="ltr">{l.actor_email}</span>
                           ) : (
-                            <span className="text-muted-foreground text-xs font-mono" dir="ltr">{l.user_id?.slice(0, 8) ?? '—'}</span>
+                            <span className="font-mono text-xs text-muted-foreground" dir="ltr">{l.user_id?.slice(0, 8) ?? '—'}</span>
                           )}
-                          {l.actor_name && <span className="block text-[11px] text-muted-foreground">{l.actor_name}</span>}
-                        </TableCell>
-                        <TableCell className="text-sm text-foreground/80">
-                          {l.workspace_name || (l.workspace_id ? <span className="font-mono text-xs text-muted-foreground" dir="ltr">{l.workspace_id.slice(0, 8)}</span> : '—')}
-                        </TableCell>
-                        <TableCell className="text-xs font-mono text-muted-foreground" dir="ltr">{l.ip_address || '—'}</TableCell>
-                        <TableCell>
-                          {hasDiff && <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />}
+                          {l.actor_name && <span className="text-[11px] text-muted-foreground">{l.actor_name}</span>}
+                        </span>
+                      </TableCell>
+                      <TableCell data-label={t('admin.audit.columns.workspace')} className="text-sm text-foreground/80">
+                        {l.workspace_name || (l.workspace_id ? <span className="font-mono text-xs text-muted-foreground" dir="ltr">{l.workspace_id.slice(0, 8)}</span> : '—')}
+                      </TableCell>
+                      <TableCell data-label={t('admin.audit.columns.ip')} className="text-xs text-muted-foreground">
+                        <bdi dir="ltr" className="font-mono">{l.ip_address || '—'}</bdi>
+                      </TableCell>
+                      <TableCell data-card-hidden>
+                        {hasDiff && <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />}
+                      </TableCell>
+                    </TableRow>
+                    {open && hasDiff && (
+                      <TableRow className="bg-muted/20 hover:bg-muted/20">
+                        <TableCell colSpan={7}>
+                          <div className="flex min-w-0 flex-col gap-4 py-2 md:flex-row">
+                            <DiffBlock label={t('admin.audit.before')} value={l.old_value} />
+                            <DiffBlock label={t('admin.audit.after')} value={l.new_value} />
+                          </div>
                         </TableCell>
                       </TableRow>
-                      {open && hasDiff && (
-                        <TableRow className="border-border bg-muted/20 hover:bg-muted/20">
-                          <TableCell colSpan={7}>
-                            <div className="flex flex-col md:flex-row gap-4 py-2">
-                              <DiffBlock label={t('admin.audit.before' as never)} value={l.old_value} />
-                              <DiffBlock label={t('admin.audit.after' as never)} value={l.new_value} />
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </TableBody>
-            </Table>
-            </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Pagination */}
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-muted-foreground">
-          {t('admin.audit.resultCount' as never, { count: total })}{isFetching ? ' …' : ''}
-        </span>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-            <ChevronRight className="w-4 h-4 rtl:block hidden" /><ChevronLeft className="w-4 h-4 rtl:hidden" />
-          </Button>
-          <span className="text-muted-foreground">{t('admin.audit.pageOf' as never, { current: page + 1, total: pageCount })}</span>
-          <Button variant="outline" size="sm" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>
-            <ChevronLeft className="w-4 h-4 rtl:block hidden" /><ChevronRight className="w-4 h-4 rtl:hidden" />
-          </Button>
-        </div>
-      </div>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </AdminPanel>
     </div>
   );
 }

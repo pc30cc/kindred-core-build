@@ -22,10 +22,10 @@ import { API_BASE } from '@/lib/apiBase';
 import { formatToman, tomanLabel } from '@/lib/money';
 import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
 import { useEdition } from '@/hooks/useEdition';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, SettingRow, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -45,6 +45,18 @@ import {
   Wallet,
   AlertTriangle,
   CheckCircle2,
+  Clock,
+  Cpu,
+  ExternalLink,
+  Fingerprint,
+  GitMerge,
+  HeartPulse,
+  Landmark,
+  Layers,
+  ListChecks,
+  Percent,
+  Tags,
+  Timer,
 } from 'lucide-react';
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -117,8 +129,8 @@ export default function AiBillingPage() {
       setRuns(r.runs || []);
       setHealth(h);
       setUpdatedAt(new Date());
-    } catch (err: any) {
-      if (!silent) toast.error(err.message);
+    } catch (err: unknown) {
+      if (!silent) toast.error((err as Error).message);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -150,8 +162,8 @@ export default function AiBillingPage() {
       await api('/admin/mode', { method: 'POST', body: JSON.stringify({ mode: enforced ? 'ENFORCED' : 'METER_ONLY' }) });
       toast.success(t('aiBilling.modeSaved'));
       void load();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -165,8 +177,8 @@ export default function AiBillingPage() {
       const ok = (res.quotes || []).filter((q: any) => q.ok);
       if (!ok.length) toast.error(t('aiBilling.fxFetchFailed'));
       else toast.success(t('aiBilling.fxFetched'));
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error((err as Error).message);
     } finally {
       setFxLoading(false);
     }
@@ -184,8 +196,8 @@ export default function AiBillingPage() {
       toast.success(t('aiBilling.published'));
       setFxRate('');
       void load();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error((err as Error).message);
     }
   };
 
@@ -195,8 +207,8 @@ export default function AiBillingPage() {
       toast.success(t('aiBilling.published'));
       setMultiplier('');
       void load();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error((err as Error).message);
     }
   };
 
@@ -217,8 +229,8 @@ export default function AiBillingPage() {
       toast.success(t('aiBilling.published'));
       setCard({ provider: '', modelKey: '', input: '', output: '' });
       void load();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error((err as Error).message);
     }
   };
 
@@ -227,8 +239,8 @@ export default function AiBillingPage() {
       await api<any>('/admin/recovery/run', { method: 'POST' });
       toast.success(t('aiBilling.recoveryDone'));
       void load();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error((err as Error).message);
     }
   };
 
@@ -256,430 +268,415 @@ export default function AiBillingPage() {
   const kpis = [
     {
       icon: CircleDollarSign,
+      tone: 'sky' as const,
       label: t('aiBilling.providerCostAllTime'),
       hint: `${t('aiBilling.providerCostAllTimeHint')} · ${t('aiBilling.cycle')}: ${usd(overview?.totals?.providerCostUsd)}`,
-      value: usd(overview?.providerCostUsdAllTime, 2),
+      value: <bdi dir="ltr">{usd(overview?.providerCostUsdAllTime, 2)}</bdi>,
     },
-
     {
       icon: Wallet,
+      tone: 'violet' as const,
       label: t('aiBilling.internalCost'),
       hint: t('aiBilling.internalCostHint'),
       value: money(overview?.totals?.internalCostIrr),
     },
     {
       icon: TrendingUp,
+      tone: 'info' as const,
       label: t('aiBilling.customerCharge'),
       hint: t('aiBilling.customerChargeHint'),
       value: money(overview?.totals?.customerChargeIrr),
     },
     {
       icon: Activity,
+      tone: 'success' as const,
       label: t('aiBilling.margin'),
       hint: t('aiBilling.marginHint'),
       value: `${money(overview?.margin)} · ${nf(overview?.marginPct)}%`,
     },
   ];
 
-  return (
-    <div dir={dir} className="space-y-6 p-6 text-[15px] leading-relaxed">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight">{t('aiBilling.title')}</h1>
-          <p className="max-w-2xl text-sm text-muted-foreground">{t('aiBilling.subtitle')}</p>
-          {/* Models, their prices and the routing chain live on Super Admin → Providers → AI. */}
-          <a href="/admin/providers?type=ai" className="text-xs text-primary underline-offset-2 hover:underline">
-            {t('adminAiModels.financeLink')}
-          </a>
-          <p className="text-xs text-muted-foreground">
-            {t('aiBilling.cycle')}: <span className="font-semibold text-foreground">{overview?.cycleId}</span> ·{' '}
-            {t('aiBilling.totalRuns')}: <span className="font-semibold text-foreground">{nf(overview?.runs)}</span>
-            {updatedAt && (
-              <>
-                {' · '}
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {t('aiBilling.liveUpdated')}: {updatedAt.toLocaleTimeString(locale)}
-                </span>
-              </>
-            )}
-          </p>
+  const empty = (cols: number, text = t('aiBilling.noRows')) => (
+    <TableRow>
+      <TableCell colSpan={cols} className="py-8 text-center text-sm text-muted-foreground">{text}</TableCell>
+    </TableRow>
+  );
+  const head = 'font-semibold text-foreground';
+  const shortId = (v: unknown, n = 8) => (
+    <bdi dir="ltr" className="font-mono text-xs text-muted-foreground">{String(v || '').slice(0, n) || '—'}</bdi>
+  );
+  const countPill = (n: number) => (
+    <StatusPill tone={n ? 'danger' : 'success'} icon={n ? AlertTriangle : CheckCircle2}>{nf(n)}</StatusPill>
+  );
 
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2">
-            <Label htmlFor="mode" className="text-sm">{t('aiBilling.enforced')}</Label>
-            <Switch id="mode" disabled={saving} checked={enforced} onCheckedChange={toggleMode} />
-          </div>
-          <Button variant="outline" size="sm" onClick={() => void load()}>
-            <RefreshCw className="me-2 h-4 w-4" /> {t('aiBilling.refresh')}
-          </Button>
-        </div>
+  return (
+    <div dir={dir} className="space-y-5 p-4 text-[15px] leading-relaxed sm:space-y-6 sm:p-6">
+      <AdminPageHeader
+        icon={CircleDollarSign}
+        title={t('aiBilling.title')}
+        description={t('aiBilling.subtitle')}
+        meta={
+          <StatusPill tone={enforced ? 'danger' : 'info'} icon={ShieldAlert}>
+            {enforced ? t('adminPages.aiBilling.modeEnforced') : t('adminPages.aiBilling.modeMeter')}
+          </StatusPill>
+        }
+        actions={
+          <>
+            <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5 shadow-sm">
+              <Label htmlFor="mode" className="text-sm">{t('aiBilling.enforced')}</Label>
+              <Switch id="mode" disabled={saving} checked={enforced} onCheckedChange={toggleMode} />
+            </div>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              <RefreshCw className="me-2 h-4 w-4" /> {t('aiBilling.refresh')}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card px-4 py-2.5 text-xs text-muted-foreground shadow-sm">
+        <span>
+          {t('aiBilling.cycle')}: <bdi dir="ltr" className="font-semibold text-foreground">{overview?.cycleId ?? '—'}</bdi>
+        </span>
+        <span>
+          {t('aiBilling.totalRuns')}: <span className="font-semibold tabular-nums text-foreground">{nf(overview?.runs)}</span>
+        </span>
+        {updatedAt && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+            </span>
+            {t('aiBilling.liveUpdated')}: <span className="tabular-nums">{updatedAt.toLocaleTimeString(locale)}</span>
+          </span>
+        )}
+        {/* Models, their prices and the routing chain live on Super Admin → Providers → AI. */}
+        <a href="/admin/providers?type=ai" className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline sm:ms-auto">
+          {t('adminAiModels.financeLink')}
+          <ExternalLink className="h-3 w-3 rtl:-scale-x-100" />
+        </a>
       </div>
 
-      <Alert variant={enforced ? 'destructive' : 'default'}>
+      <Alert variant={enforced ? 'destructive' : 'default'} className={enforced ? '' : 'border-primary/30 bg-primary/5'}>
         <ShieldAlert className="h-4 w-4" />
         <AlertTitle>{enforced ? t('aiBilling.modeEnforcedTitle') : t('aiBilling.modeMeterTitle')}</AlertTitle>
         <AlertDescription>{enforced ? t('aiBilling.modeEnforcedHint') : t('aiBilling.modeMeterHint')}</AlertDescription>
       </Alert>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {kpis.map((k) => (
-          <Card key={k.label}>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-2 text-xs">
-                <k.icon className="h-3.5 w-3.5" /> {k.label}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-1">
-              <div className="text-2xl font-bold tabular-nums">{k.value}</div>
-              <p className="text-xs text-muted-foreground">{k.hint}</p>
-            </CardContent>
-          </Card>
+          <StatTile key={k.label} icon={k.icon} tone={k.tone} label={k.label} value={k.value} hint={k.hint} />
         ))}
       </div>
 
-      <Tabs defaultValue="pricing">
-        <TabsList>
-          <TabsTrigger value="pricing">{t('aiBilling.pricing')}</TabsTrigger>
-          <TabsTrigger value="coverage">{t('aiBilling.coverage')}</TabsTrigger>
-          <TabsTrigger value="runs">{t('aiBilling.runs')}</TabsTrigger>
-          <TabsTrigger value="health">
+      <Tabs defaultValue="pricing" className="space-y-4">
+        <AdminTabsList>
+          <AdminTabsTrigger value="pricing"><Tags className="h-4 w-4" />{t('aiBilling.pricing')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="coverage"><ListChecks className="h-4 w-4" />{t('aiBilling.coverage')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="runs"><Cpu className="h-4 w-4" />{t('aiBilling.runs')}</AdminTabsTrigger>
+          <AdminTabsTrigger value="health">
+            <HeartPulse className="h-4 w-4" />
             {t('aiBilling.health')}
-            {issues > 0 && <Badge variant="destructive" className="ms-2">{nf(issues)}</Badge>}
-          </TabsTrigger>
-        </TabsList>
+            {issues > 0 && <Badge variant="destructive" className="ms-1 px-1.5 py-0 text-[10px]">{nf(issues)}</Badge>}
+          </AdminTabsTrigger>
+        </AdminTabsList>
 
         {/* ───────── Pricing ───────── */}
-        <TabsContent value="pricing" className="space-y-4">
+        <TabsContent value="pricing" className="mt-0 space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
             {/* USD→Rial exchange rate (Iranian market sources): the Iranian edition only. */}
             {edition.isIran && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">{t('aiBilling.fx')}</CardTitle>
-                <CardDescription>{t('aiBilling.fxDescription')}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-                  <div className="text-muted-foreground">{t('aiBilling.fxActive')}</div>
-                  <div className="text-lg font-bold tabular-nums">
-                    {activeFx ? `${money(activeFx.rate)} / $1` : t('aiBilling.fxNone')}
-                  </div>
-                  {activeFx && (
-                    <div className="text-xs text-muted-foreground">
-                      {t('aiBilling.effectiveFrom')}: {when(activeFx.effective_from)} · {t('aiBilling.version')} {nf(activeFx.version)}
+              <AdminPanel icon={Landmark} tone="sky" title={t('aiBilling.fx')} description={t('aiBilling.fxDescription')}>
+                <div className="space-y-4">
+                  <div className="rounded-xl border bg-gradient-to-br from-sky-500/5 to-transparent p-3.5">
+                    <div className="text-xs font-medium text-muted-foreground">{t('aiBilling.fxActive')}</div>
+                    <div className="mt-0.5 text-xl font-bold tabular-nums tracking-tight">
+                      {activeFx ? `${money(activeFx.rate)} / $1` : t('aiBilling.fxNone')}
                     </div>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-sm">{t('aiBilling.fxAuto')}</Label>
-                    <Button variant="outline" size="sm" onClick={fetchQuotes} disabled={fxLoading}>
-                      {fxLoading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="me-2 h-4 w-4" />}
-                      {t('aiBilling.fxFetch')}
-                    </Button>
+                    {activeFx && (
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        {t('aiBilling.effectiveFrom')}: {when(activeFx.effective_from)} · {t('aiBilling.version')} {nf(activeFx.version)}
+                      </div>
+                    )}
                   </div>
-                  <p className="text-xs text-muted-foreground">{t('aiBilling.fxAutoHint')}</p>
-                  {quotes && (
-                    <div className="space-y-2">
-                      {quotes.map((q: any) => (
-                        <div key={q.source} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-sm">
-                          <div>
-                            <div className="font-medium">
-                              {q.kind === 'market' ? t('aiBilling.fxKindMarket') : t('aiBilling.fxKindOfficial')}{' '}
-                              <span className="text-xs text-muted-foreground">({q.source})</span>
-                            </div>
-                            {q.ok ? (
-                              <div className="text-xs tabular-nums text-muted-foreground">
-                                {money(q.rateIrr)} · {when(q.fetchedAt)}
+
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="text-sm font-medium">{t('aiBilling.fxAuto')}</Label>
+                      <Button variant="outline" size="sm" onClick={fetchQuotes} disabled={fxLoading}>
+                        {fxLoading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="me-2 h-4 w-4" />}
+                        {t('aiBilling.fxFetch')}
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('aiBilling.fxAutoHint')}</p>
+                    {quotes && (
+                      <div className="divide-y rounded-xl border">
+                        {quotes.map((q: any) => (
+                          <div key={q.source} className="flex flex-wrap items-center justify-between gap-2 p-2.5 text-sm">
+                            <div className="min-w-0">
+                              <div className="font-medium">
+                                {q.kind === 'market' ? t('aiBilling.fxKindMarket') : t('aiBilling.fxKindOfficial')}{' '}
+                                <bdi dir="ltr" className="text-xs text-muted-foreground">({q.source})</bdi>
                               </div>
-                            ) : (
-                              <div className="text-xs text-destructive">{t('aiBilling.fxSourceFailed')}</div>
+                              {q.ok ? (
+                                <div className="text-xs tabular-nums text-muted-foreground">
+                                  {money(q.rateIrr)} · {when(q.fetchedAt)}
+                                </div>
+                              ) : (
+                                <div className="text-xs text-destructive">{t('aiBilling.fxSourceFailed')}</div>
+                              )}
+                            </div>
+                            {q.ok && (
+                              <div className="flex gap-2">
+                                <Button size="sm" variant="ghost" onClick={() => setFxRate(tomanTextFromRial(q.rateIrr))}>
+                                  {t('aiBilling.fxUseValue')}
+                                </Button>
+                                <Button size="sm" onClick={() => void publishFx(Number(q.rateIrr))}>
+                                  {t('aiBilling.publish')}
+                                </Button>
+                              </div>
                             )}
                           </div>
-                          {q.ok && (
-                            <div className="flex gap-2">
-                              <Button size="sm" variant="ghost" onClick={() => setFxRate(tomanTextFromRial(q.rateIrr))}>
-                                {t('aiBilling.fxUseValue')}
-                              </Button>
-                              <Button size="sm" onClick={() => void publishFx(Number(q.rateIrr))}>
-                                {t('aiBilling.publish')}
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="ai-billing-fx-manual" className="text-sm">{t('aiBilling.fxManual', { unit: tomanLabel(locale) })}</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="ai-billing-fx-manual"
-                      inputMode="decimal"
-                      dir="ltr"
-                      value={fxRate}
-                      aria-invalid={(!!fxRate.trim() && !(fxRateRial != null && fxRateRial > 0)) || undefined}
-                      onChange={(e) => setFxRate(e.target.value)}
-                      placeholder={t('aiBilling.fxPlaceholder')}
-                    />
-                    <Button onClick={() => void publishFx()} disabled={!(fxRateRial != null && fxRateRial > 0)}>{t('aiBilling.publish')}</Button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <p className="text-xs text-muted-foreground" data-testid="ai-billing-fx-manual-hint">
-                    {t('aiBilling.fxManualHint', { unit: tomanLabel(locale) })}
-                    {fxRateRial != null && fxRateRial > 0 && ` — ${money(fxRateRial)} / $1`}
-                  </p>
+
+                  <div className="space-y-2 border-t pt-4">
+                    <Label htmlFor="ai-billing-fx-manual" className="text-sm font-medium">{t('aiBilling.fxManual', { unit: tomanLabel(locale) })}</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="ai-billing-fx-manual"
+                        inputMode="decimal"
+                        dir="ltr"
+                        className="min-w-0"
+                        value={fxRate}
+                        aria-invalid={(!!fxRate.trim() && !(fxRateRial != null && fxRateRial > 0)) || undefined}
+                        onChange={(e) => setFxRate(e.target.value)}
+                        placeholder={t('aiBilling.fxPlaceholder')}
+                      />
+                      <Button className="shrink-0" onClick={() => void publishFx()} disabled={!(fxRateRial != null && fxRateRial > 0)}>{t('aiBilling.publish')}</Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground" data-testid="ai-billing-fx-manual-hint">
+                      {t('aiBilling.fxManualHint', { unit: tomanLabel(locale) })}
+                      {fxRateRial != null && fxRateRial > 0 && ` — ${money(fxRateRial)} / $1`}
+                    </p>
+                  </div>
                 </div>
-              </CardContent>
-            </Card>
+              </AdminPanel>
             )}
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">{t('aiBilling.sellPolicy')}</CardTitle>
-                <CardDescription>{t('aiBilling.sellPolicyHint')}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-                  <div className="text-muted-foreground">{t('aiBilling.multiplierActive')}</div>
-                  <div className="text-lg font-bold tabular-nums">×{activePolicy?.multiplier ?? '1'}</div>
-                  <div className="text-xs text-muted-foreground">
+            <AdminPanel icon={Percent} tone="success" title={t('aiBilling.sellPolicy')} description={t('aiBilling.sellPolicyHint')}>
+              <div className="space-y-4">
+                <div className="rounded-xl border bg-gradient-to-br from-emerald-500/5 to-transparent p-3.5">
+                  <div className="text-xs font-medium text-muted-foreground">{t('aiBilling.multiplierActive')}</div>
+                  <div className="mt-0.5 text-xl font-bold tabular-nums tracking-tight"><bdi dir="ltr">×{activePolicy?.multiplier ?? '1'}</bdi></div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
                     {t('aiBilling.overagePolicy')}: {activePolicy?.overage_policy === 'HALT_BILLABLE_EXECUTION'
                       ? t('aiBilling.overageHalt')
                       : t('aiBilling.overageAbsorb')}
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <Input inputMode="decimal" value={multiplier} onChange={(e) => setMultiplier(e.target.value)} placeholder="1.5" />
-                  <Button onClick={publishPolicy} disabled={!multiplier}>{t('aiBilling.publish')}</Button>
+                  <Input inputMode="decimal" dir="ltr" className="min-w-0" value={multiplier} onChange={(e) => setMultiplier(e.target.value)} placeholder="1.5" aria-label={t('aiBilling.sellPolicy')} />
+                  <Button className="shrink-0" onClick={publishPolicy} disabled={!multiplier}>{t('aiBilling.publish')}</Button>
                 </div>
                 <p className="text-xs text-muted-foreground">{t('aiBilling.multiplierHint')}</p>
-              </CardContent>
-            </Card>
+              </div>
+            </AdminPanel>
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('aiBilling.rateCards')}</CardTitle>
-              <CardDescription>{t('aiBilling.rateCardsHint')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-2 md:grid-cols-5">
-                <Input placeholder={t('aiBilling.provider')} value={card.provider} onChange={(e) => setCard({ ...card, provider: e.target.value })} />
-                <Input placeholder={t('aiBilling.model')} value={card.modelKey} onChange={(e) => setCard({ ...card, modelKey: e.target.value })} />
-                <Input placeholder={t('aiBilling.inputPerMillion')} value={card.input} onChange={(e) => setCard({ ...card, input: e.target.value })} />
-                <Input placeholder={t('aiBilling.outputPerMillion')} value={card.output} onChange={(e) => setCard({ ...card, output: e.target.value })} />
-                <Button onClick={publishCard} disabled={!card.provider || !card.modelKey}>{t('aiBilling.publish')}</Button>
-              </div>
-              <div className="overflow-x-auto rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.provider')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.model')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.version')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.components')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.effectiveFrom')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.state')}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(pricing.rateCards || []).slice(0, 40).map((c: any) => (
-                      <TableRow key={c.id}>
-                        <TableCell className="font-medium">{c.provider}</TableCell>
-                        <TableCell className="font-mono text-sm">{c.model_key}</TableCell>
-                        <TableCell className="tabular-nums">{nf(c.version)}</TableCell>
-                        <TableCell className="text-sm">
-                          <div className="space-y-1">
-                            {(c.ai_rate_card_components || []).map((k: any, i: number) => {
-                              const per = Number(k.per_units) || 1;
-                              const providerUsd = ((Number(k.unit_amount) || 0) / per) * 1_000_000;
-                              const fxRate = Number(activeFx?.rate) || 0;
-                              const mult = Number(activePolicy?.multiplier) || 1;
-                              const internalIrr = providerUsd * fxRate;
-                              const customerIrr = internalIrr * mult;
-                              const profitIrr = customerIrr - internalIrr;
-                              return (
-                                <div key={i} className="rounded-md border bg-muted/30 px-2 py-1.5">
-                                  <div className="mb-1 flex items-center gap-2">
-                                    <Badge variant="outline" className="text-xs">
-                                      {k.component_type === 'INPUT_TOKENS'
-                                        ? t('aiBilling.componentInput')
-                                        : k.component_type === 'OUTPUT_TOKENS'
-                                          ? t('aiBilling.componentOutput')
-                                          : k.component_type}
-                                    </Badge>
-                                    <span className="text-xs text-muted-foreground">{t('aiBilling.perMillionTitle')}</span>
-                                  </div>
-                                  <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
-                                    <dt className="text-muted-foreground">{t('aiBilling.colProviderPay')}</dt>
-                                    <dd className="tabular-nums">{usd(providerUsd, 2)}{fxRate ? ` · ${money(internalIrr)}` : ''}</dd>
-                                    <dt className="text-muted-foreground">{t('aiBilling.colCustomerPay')}</dt>
-                                    <dd className="tabular-nums">{fxRate ? money(customerIrr) : '—'}</dd>
-                                    <dt className="text-muted-foreground">{t('aiBilling.colProfit')}</dt>
-                                    <dd className="tabular-nums text-emerald-600">{fxRate ? money(profitIrr) : '—'}</dd>
-                                  </dl>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </TableCell>
-
-                        <TableCell className="text-sm">{when(c.effective_from)}</TableCell>
-                        <TableCell>
-                          <Badge variant={c.effective_to ? 'secondary' : 'default'}>
-                            {c.effective_to ? t('aiBilling.stateArchived') : t('aiBilling.stateActive')}
-                          </Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {!(pricing.rateCards || []).length && (
-                      <TableRow>
-                        <TableCell colSpan={6} className="py-6 text-center text-muted-foreground">{t('aiBilling.noRows')}</TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
+          <AdminPanel
+            icon={Layers}
+            tone="violet"
+            title={t('aiBilling.rateCards')}
+            description={t('aiBilling.rateCardsHint')}
+            flush
+          >
+            <div className="grid gap-2 border-b bg-muted/20 p-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-[1fr_1.3fr_1fr_1fr_auto]">
+              <Input aria-label={t('aiBilling.provider')} placeholder={t('aiBilling.provider')} value={card.provider} onChange={(e) => setCard({ ...card, provider: e.target.value })} />
+              <Input aria-label={t('aiBilling.model')} placeholder={t('aiBilling.model')} value={card.modelKey} onChange={(e) => setCard({ ...card, modelKey: e.target.value })} />
+              <Input aria-label={t('aiBilling.inputPerMillion')} inputMode="decimal" placeholder={t('aiBilling.inputPerMillion')} value={card.input} onChange={(e) => setCard({ ...card, input: e.target.value })} />
+              <Input aria-label={t('aiBilling.outputPerMillion')} inputMode="decimal" placeholder={t('aiBilling.outputPerMillion')} value={card.output} onChange={(e) => setCard({ ...card, output: e.target.value })} />
+              <Button className="sm:col-span-2 lg:col-span-1" onClick={publishCard} disabled={!card.provider || !card.modelKey}>{t('aiBilling.publish')}</Button>
+            </div>
+            <Table className="admin-table-cards">
+              <TableHeader>
+                <TableRow className="bg-muted/40">
+                  <TableHead className={head}>{t('aiBilling.provider')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.model')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.version')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.components')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.effectiveFrom')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.state')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(pricing.rateCards || []).slice(0, 40).map((c: any) => (
+                  <TableRow key={c.id}>
+                    <TableCell data-label={t('aiBilling.provider')} className="font-medium"><bdi dir="ltr">{c.provider}</bdi></TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{c.model_key}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.version')} className="tabular-nums">{nf(c.version)}</TableCell>
+                    <TableCell data-label={t('aiBilling.components')} className="text-sm md:min-w-[260px] max-md:!flex-col max-md:!items-stretch max-md:!gap-1.5">
+                      <div className="flex w-full flex-col gap-1.5">
+                        {(c.ai_rate_card_components || []).map((k: any, i: number) => {
+                          const per = Number(k.per_units) || 1;
+                          const providerUsd = ((Number(k.unit_amount) || 0) / per) * 1_000_000;
+                          const fxRate = Number(activeFx?.rate) || 0;
+                          const mult = Number(activePolicy?.multiplier) || 1;
+                          const internalIrr = providerUsd * fxRate;
+                          const customerIrr = internalIrr * mult;
+                          const profitIrr = customerIrr - internalIrr;
+                          return (
+                            <div key={i} className="rounded-lg border bg-muted/30 px-2.5 py-1.5 text-start">
+                              <div className="mb-1 flex flex-wrap items-center gap-2">
+                                <Badge variant="outline" className="text-xs">
+                                  {k.component_type === 'INPUT_TOKENS'
+                                    ? t('aiBilling.componentInput')
+                                    : k.component_type === 'OUTPUT_TOKENS'
+                                      ? t('aiBilling.componentOutput')
+                                      : k.component_type}
+                                </Badge>
+                                <span className="text-xs text-muted-foreground">{t('aiBilling.perMillionTitle')}</span>
+                              </div>
+                              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                                <dt className="text-muted-foreground">{t('aiBilling.colProviderPay')}</dt>
+                                <dd className="tabular-nums">{usd(providerUsd, 2)}{fxRate ? ` · ${money(internalIrr)}` : ''}</dd>
+                                <dt className="text-muted-foreground">{t('aiBilling.colCustomerPay')}</dt>
+                                <dd className="tabular-nums">{fxRate ? money(customerIrr) : '—'}</dd>
+                                <dt className="text-muted-foreground">{t('aiBilling.colProfit')}</dt>
+                                <dd className="tabular-nums text-emerald-600 dark:text-emerald-400">{fxRate ? money(profitIrr) : '—'}</dd>
+                              </dl>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </TableCell>
+                    <TableCell data-label={t('aiBilling.effectiveFrom')} className="whitespace-nowrap text-sm text-muted-foreground">{when(c.effective_from)}</TableCell>
+                    <TableCell data-label={t('aiBilling.state')}>
+                      <StatusPill tone={c.effective_to ? 'neutral' : 'success'}>
+                        {c.effective_to ? t('aiBilling.stateArchived') : t('aiBilling.stateActive')}
+                      </StatusPill>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {!(pricing.rateCards || []).length && empty(6)}
+              </TableBody>
+            </Table>
+          </AdminPanel>
         </TabsContent>
 
         {/* ───────── Coverage ───────── */}
-        <TabsContent value="coverage" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('aiBilling.coverage')}</CardTitle>
-              <CardDescription>{t('aiBilling.coverageHint')}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {coverage?.missingRates?.length ? (
-                <Alert variant="destructive">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertTitle>{t('aiBilling.missingRates')}</AlertTitle>
-                  <AlertDescription>{t('aiBilling.missingRatesHint', { count: String(coverage.missingRates.length) })}</AlertDescription>
-                </Alert>
-              ) : (
-                <Alert>
-                  <CheckCircle2 className="h-4 w-4" />
-                  <AlertTitle>{t('aiBilling.coverageComplete')}</AlertTitle>
-                  <AlertDescription>{t('aiBilling.coverageCompleteHint')}</AlertDescription>
-                </Alert>
-              )}
-              <div className="overflow-x-auto rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.provider')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.model')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.discoverySource')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.priced')}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(coverage?.runtimePaths || []).map((p: any) => (
-                      <TableRow key={`${p.provider}/${p.model}`}>
-                        <TableCell className="font-medium">{p.provider}</TableCell>
-                        <TableCell className="font-mono text-sm">{p.model}</TableCell>
-                        <TableCell className="text-sm text-muted-foreground">{p.source}</TableCell>
-                        <TableCell>
-                          <Badge variant={p.priced ? 'secondary' : 'destructive'}>
-                            {p.priced ? t('aiBilling.pricedYes') : t('aiBilling.pricedNo')}
-                          </Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {!(coverage?.runtimePaths || []).length && (
-                      <TableRow>
-                        <TableCell colSpan={4} className="py-6 text-center text-muted-foreground">{t('aiBilling.noRows')}</TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
+        <TabsContent value="coverage" className="mt-0 space-y-4">
+          {coverage?.missingRates?.length ? (
+            <Alert variant="destructive">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>{t('aiBilling.missingRates')}</AlertTitle>
+              <AlertDescription>{t('aiBilling.missingRatesHint', { count: String(coverage.missingRates.length) })}</AlertDescription>
+            </Alert>
+          ) : (
+            <Alert className="border-success/30 bg-success/5">
+              <CheckCircle2 className="h-4 w-4 !text-success" />
+              <AlertTitle>{t('aiBilling.coverageComplete')}</AlertTitle>
+              <AlertDescription>{t('aiBilling.coverageCompleteHint')}</AlertDescription>
+            </Alert>
+          )}
+          <AdminPanel icon={ListChecks} title={t('aiBilling.coverage')} description={t('aiBilling.coverageHint')} flush>
+            <Table className="admin-table-cards">
+              <TableHeader>
+                <TableRow className="bg-muted/40">
+                  <TableHead className={head}>{t('aiBilling.provider')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.model')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.discoverySource')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.priced')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(coverage?.runtimePaths || []).map((p: any) => (
+                  <TableRow key={`${p.provider}/${p.model}`}>
+                    <TableCell data-label={t('aiBilling.provider')} className="font-medium"><bdi dir="ltr">{p.provider}</bdi></TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{p.model}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.discoverySource')} className="text-sm text-muted-foreground"><bdi dir="ltr">{p.source}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.priced')}>
+                      <StatusPill tone={p.priced ? 'success' : 'danger'} icon={p.priced ? CheckCircle2 : AlertTriangle}>
+                        {p.priced ? t('aiBilling.pricedYes') : t('aiBilling.pricedNo')}
+                      </StatusPill>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {!(coverage?.runtimePaths || []).length && empty(4)}
+              </TableBody>
+            </Table>
+          </AdminPanel>
         </TabsContent>
 
         {/* ───────── Runs ───────── */}
-        <TabsContent value="runs">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('aiBilling.runs')}</CardTitle>
-              <CardDescription>{t('aiBilling.runsHint')}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.time')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.workspace')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.entryPoint')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.model')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.status')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.quality')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.providerCost')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.customerCharge')}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {runs.map((r) => (
-                      <TableRow key={r.id}>
-                        <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{when(r.created_at)}</TableCell>
-                        <TableCell className="text-sm">
-                          {txt(r.workspace_name, '') || <span className="font-mono text-xs text-muted-foreground">{String(r.workspace_id || '').slice(0, 8)}</span>}
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          {t(`aiBilling.entryPoints.${txt(r.entry_point)}` as any, { defaultValue: txt(r.entry_point) })}
-                        </TableCell>
-
-                        <TableCell className="font-mono text-sm">{txt(r.primary_model)}</TableCell>
-                        <TableCell><Badge variant="outline">{txt(r.status)}</Badge></TableCell>
-                        <TableCell>
-                          <Badge variant={r.billing_quality === 'UNRESOLVED' ? 'destructive' : 'secondary'}>
-                            {r.billing_quality === 'UNRESOLVED'
-                              ? t('aiBilling.qualityUnresolved')
-                              : r.billing_quality === 'ESTIMATED'
-                                ? t('aiBilling.qualityEstimated')
-                                : t('aiBilling.qualityMetered')}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="tabular-nums text-sm">{usd(r.provider_cost_usd, 5)}</TableCell>
-                        <TableCell className="tabular-nums text-sm font-medium">{money(r.customer_charge_irr)}</TableCell>
-                      </TableRow>
-                    ))}
-                    {!runs.length && (
-                      <TableRow>
-                        <TableCell colSpan={7} className="py-6 text-center text-muted-foreground">{t('aiBilling.noRows')}</TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
+        <TabsContent value="runs" className="mt-0">
+          <AdminPanel icon={Cpu} title={t('aiBilling.runs')} description={t('aiBilling.runsHint')} flush>
+            <Table className="admin-table-cards">
+              <TableHeader>
+                <TableRow className="bg-muted/40">
+                  <TableHead className={head}>{t('aiBilling.time')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.workspace')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.entryPoint')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.model')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.status')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.quality')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.providerCost')}</TableHead>
+                  <TableHead className={head}>{t('aiBilling.customerCharge')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {runs.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell data-label={t('aiBilling.time')} className="whitespace-nowrap text-sm text-muted-foreground">{when(r.created_at)}</TableCell>
+                    <TableCell data-primary data-label={t('aiBilling.workspace')} className="text-sm font-medium">
+                      {txt(r.workspace_name, '') || shortId(r.workspace_id)}
+                    </TableCell>
+                    <TableCell data-label={t('aiBilling.entryPoint')} className="text-sm">
+                      {t(`aiBilling.entryPoints.${txt(r.entry_point)}` as TranslationKey, { defaultValue: txt(r.entry_point) })}
+                    </TableCell>
+                    <TableCell data-label={t('aiBilling.model')} className="text-sm max-md:[overflow-wrap:anywhere]"><bdi dir="ltr" className="font-mono">{txt(r.primary_model)}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.status')}><Badge variant="outline" className="font-mono text-[11px]">{txt(r.status)}</Badge></TableCell>
+                    <TableCell data-label={t('aiBilling.quality')}>
+                      <StatusPill tone={r.billing_quality === 'UNRESOLVED' ? 'danger' : r.billing_quality === 'ESTIMATED' ? 'warning' : 'success'}>
+                        {r.billing_quality === 'UNRESOLVED'
+                          ? t('aiBilling.qualityUnresolved')
+                          : r.billing_quality === 'ESTIMATED'
+                            ? t('aiBilling.qualityEstimated')
+                            : t('aiBilling.qualityMetered')}
+                      </StatusPill>
+                    </TableCell>
+                    <TableCell data-label={t('aiBilling.providerCost')} className="tabular-nums text-sm"><bdi dir="ltr">{usd(r.provider_cost_usd, 5)}</bdi></TableCell>
+                    <TableCell data-label={t('aiBilling.customerCharge')} className="tabular-nums text-sm font-semibold">{money(r.customer_charge_irr)}</TableCell>
+                  </TableRow>
+                ))}
+                {!runs.length && empty(8)}
+              </TableBody>
+            </Table>
+          </AdminPanel>
         </TabsContent>
 
         {/* ───────── Health ───────── */}
-        <TabsContent value="health" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">{t('aiBilling.healthHint')}</p>
-            <Button variant="outline" size="sm" onClick={runRecovery}>
+        <TabsContent value="health" className="mt-0 space-y-4">
+          <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${issues ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success'}`}>
+                {issues ? <AlertTriangle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">
+                  {issues ? t('adminPages.aiBilling.issuesOpen', { count: nf(issues) }) : t('adminPages.aiBilling.healthy')}
+                </div>
+                <p className="text-xs text-muted-foreground">{t('aiBilling.healthHint')}</p>
+              </div>
+            </div>
+            <Button variant="outline" size="sm" className="shrink-0 self-start sm:self-auto" onClick={runRecovery}>
               <ShieldAlert className="me-2 h-4 w-4" /> {t('aiBilling.runRecovery')}
             </Button>
           </div>
 
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">{t('aiBilling.checklist')}</CardTitle>
-              <CardDescription>{t('aiBilling.checklistHint')}</CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <AdminPanel icon={ListChecks} title={t('aiBilling.checklist')} description={t('aiBilling.checklistHint')}>
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
               {[
                 { k: 'orphanUsage', v: checklist.orphanUsageEvents, bad: (checklist.orphanUsageEvents || 0) > 0 },
                 { k: 'ingestionConflicts', v: checklist.ingestionConflictsOpen, bad: (checklist.ingestionConflictsOpen || 0) > 0 },
@@ -690,174 +687,155 @@ export default function AiBillingPage() {
                 { k: 'walletsTracked', v: checklist.walletsTracked, bad: false },
                 { k: 'coverageRate', v: `${nf((health?.meterOnlyMetrics?.settlementCoverage ?? 1) * 100)}%`, bad: false },
               ].map((m) => (
-                <div key={m.k} className="rounded-xl border p-3">
-                  <div className="text-xs text-muted-foreground">{t(`aiBilling.metric.${m.k}` as any)}</div>
+                <div key={m.k} className={`min-w-0 rounded-xl border p-3 ${m.bad ? 'border-destructive/40 bg-destructive/5' : 'bg-muted/20'}`}>
+                  <div className="text-xs text-muted-foreground">{t(`aiBilling.metric.${m.k}` as TranslationKey)}</div>
                   <div className={`mt-1 text-xl font-bold tabular-nums ${m.bad ? 'text-destructive' : ''}`}>
                     {typeof m.v === 'string' ? m.v : nf(m.v)}
                   </div>
                 </div>
               ))}
-            </CardContent>
-          </Card>
+            </div>
+          </AdminPanel>
 
           <div className="grid gap-4 xl:grid-cols-2">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">
-                  {t('aiBilling.unresolvedRuns')}{' '}
-                  <Badge variant={health?.unresolvedRuns?.length ? 'destructive' : 'secondary'}>{nf(health?.unresolvedRuns?.length)}</Badge>
-                </CardTitle>
-                <CardDescription>{t('aiBilling.unresolvedRunsHint')}</CardDescription>
-              </CardHeader>
-              <CardContent className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.time')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.workspace')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.reason')}</TableHead>
+            <AdminPanel
+              icon={AlertTriangle}
+              tone={health?.unresolvedRuns?.length ? 'danger' : 'neutral'}
+              title={t('aiBilling.unresolvedRuns')}
+              description={t('aiBilling.unresolvedRunsHint')}
+              action={countPill(health?.unresolvedRuns?.length || 0)}
+              flush
+            >
+              <Table className="admin-table-cards">
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className={head}>{t('aiBilling.time')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.workspace')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.reason')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(health?.unresolvedRuns || []).slice(0, 20).map((r: any) => (
+                    <TableRow key={r.id}>
+                      <TableCell data-label={t('aiBilling.time')} className="whitespace-nowrap text-sm">{when(r.created_at)}</TableCell>
+                      <TableCell data-primary data-label={t('aiBilling.workspace')}>{shortId(r.workspace_id)}</TableCell>
+                      <TableCell data-label={t('aiBilling.reason')} className="text-sm max-md:[overflow-wrap:anywhere]">{txt(r.unresolved_reason)}</TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(health?.unresolvedRuns || []).slice(0, 20).map((r: any) => (
-                      <TableRow key={r.id}>
-                        <TableCell className="whitespace-nowrap text-sm">{when(r.created_at)}</TableCell>
-                        <TableCell className="font-mono text-xs">{String(r.workspace_id || '').slice(0, 8)}</TableCell>
-                        <TableCell className="text-sm">
-                          {txt(r.unresolved_reason)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {!health?.unresolvedRuns?.length && (
-                      <TableRow><TableCell colSpan={3} className="py-4 text-center text-muted-foreground">{t('aiBilling.allClear')}</TableCell></TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
+                  ))}
+                  {!health?.unresolvedRuns?.length && empty(3, t('aiBilling.allClear'))}
+                </TableBody>
+              </Table>
+            </AdminPanel>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">
-                  {t('aiBilling.staleReservations')}{' '}
-                  <Badge variant={health?.staleReservations?.length ? 'destructive' : 'secondary'}>{nf(health?.staleReservations?.length)}</Badge>
-                </CardTitle>
-                <CardDescription>{t('aiBilling.staleReservationsHint')}</CardDescription>
-              </CardHeader>
-              <CardContent className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.workspace')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.amount')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.expiredAt')}</TableHead>
+            <AdminPanel
+              icon={Clock}
+              tone={health?.staleReservations?.length ? 'danger' : 'neutral'}
+              title={t('aiBilling.staleReservations')}
+              description={t('aiBilling.staleReservationsHint')}
+              action={countPill(health?.staleReservations?.length || 0)}
+              flush
+            >
+              <Table className="admin-table-cards">
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className={head}>{t('aiBilling.workspace')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.amount')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.expiredAt')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(health?.staleReservations || []).slice(0, 20).map((r: any) => (
+                    <TableRow key={r.id}>
+                      <TableCell data-primary data-label={t('aiBilling.workspace')}>{shortId(r.workspace_id)}</TableCell>
+                      <TableCell data-label={t('aiBilling.amount')} className="tabular-nums text-sm">{money(r.amount)}</TableCell>
+                      <TableCell data-label={t('aiBilling.expiredAt')} className="whitespace-nowrap text-sm">{when(r.expires_at)}</TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(health?.staleReservations || []).slice(0, 20).map((r: any) => (
-                      <TableRow key={r.id}>
-                        <TableCell className="font-mono text-xs">{String(r.workspace_id || '').slice(0, 8)}</TableCell>
-                        <TableCell className="tabular-nums text-sm">{money(r.amount)}</TableCell>
-                        <TableCell className="whitespace-nowrap text-sm">{when(r.expires_at)}</TableCell>
-                      </TableRow>
-                    ))}
-                    {!health?.staleReservations?.length && (
-                      <TableRow><TableCell colSpan={3} className="py-4 text-center text-muted-foreground">{t('aiBilling.allClear')}</TableCell></TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
+                  ))}
+                  {!health?.staleReservations?.length && empty(3, t('aiBilling.allClear'))}
+                </TableBody>
+              </Table>
+            </AdminPanel>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">
-                  {t('aiBilling.ingestionConflicts')}{' '}
-                  <Badge variant={health?.ingestionConflicts?.length ? 'destructive' : 'secondary'}>{nf(health?.ingestionConflicts?.length)}</Badge>
-                </CardTitle>
-                <CardDescription>{t('aiBilling.ingestionConflictsHint')}</CardDescription>
-              </CardHeader>
-              <CardContent className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.time')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.usageKey')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.reason')}</TableHead>
+            <AdminPanel
+              icon={GitMerge}
+              tone={health?.ingestionConflicts?.length ? 'danger' : 'neutral'}
+              title={t('aiBilling.ingestionConflicts')}
+              description={t('aiBilling.ingestionConflictsHint')}
+              action={countPill(health?.ingestionConflicts?.length || 0)}
+              flush
+            >
+              <Table className="admin-table-cards">
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className={head}>{t('aiBilling.time')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.usageKey')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.reason')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(health?.ingestionConflicts || []).slice(0, 20).map((c: any) => (
+                    <TableRow key={c.id}>
+                      <TableCell data-label={t('aiBilling.time')} className="whitespace-nowrap text-sm">{when(c.created_at)}</TableCell>
+                      <TableCell data-primary data-label={t('aiBilling.usageKey')} className="max-md:[overflow-wrap:anywhere]">{shortId(c.usage_event_key, 24)}</TableCell>
+                      <TableCell data-label={t('aiBilling.reason')} className="text-sm max-md:[overflow-wrap:anywhere]">{txt(c.conflict_reason ?? c.reason)}</TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(health?.ingestionConflicts || []).slice(0, 20).map((c: any) => (
-                      <TableRow key={c.id}>
-                        <TableCell className="whitespace-nowrap text-sm">{when(c.created_at)}</TableCell>
-                        <TableCell className="font-mono text-xs">{String(c.usage_event_key || '').slice(0, 24)}</TableCell>
-                        <TableCell className="text-sm">{txt(c.conflict_reason ?? c.reason)}</TableCell>
-                      </TableRow>
-                    ))}
-                    {!health?.ingestionConflicts?.length && (
-                      <TableRow><TableCell colSpan={3} className="py-4 text-center text-muted-foreground">{t('aiBilling.allClear')}</TableCell></TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
+                  ))}
+                  {!health?.ingestionConflicts?.length && empty(3, t('aiBilling.allClear'))}
+                </TableBody>
+              </Table>
+            </AdminPanel>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">
-                  {t('aiBilling.idempotencyConflicts')}{' '}
-                  <Badge variant={health?.idempotencyConflicts?.length ? 'destructive' : 'secondary'}>{nf(health?.idempotencyConflicts?.length)}</Badge>
-                </CardTitle>
-                <CardDescription>{t('aiBilling.idempotencyConflictsHint')}</CardDescription>
-              </CardHeader>
-              <CardContent className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/50">
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.time')}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t('aiBilling.details')}</TableHead>
+            <AdminPanel
+              icon={Fingerprint}
+              tone={health?.idempotencyConflicts?.length ? 'danger' : 'neutral'}
+              title={t('aiBilling.idempotencyConflicts')}
+              description={t('aiBilling.idempotencyConflictsHint')}
+              action={countPill(health?.idempotencyConflicts?.length || 0)}
+              flush
+            >
+              <Table className="admin-table-cards">
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className={head}>{t('aiBilling.time')}</TableHead>
+                    <TableHead className={head}>{t('aiBilling.details')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(health?.idempotencyConflicts || []).slice(0, 20).map((a: any) => (
+                    <TableRow key={a.id}>
+                      <TableCell data-primary data-label={t('aiBilling.time')} className="whitespace-nowrap text-sm">{when(a.created_at)}</TableCell>
+                      <TableCell data-label={t('aiBilling.details')} className="break-all font-mono text-xs" dir="ltr">{JSON.stringify(a.details ?? {})}</TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(health?.idempotencyConflicts || []).slice(0, 20).map((a: any) => (
-                      <TableRow key={a.id}>
-                        <TableCell className="whitespace-nowrap text-sm">{when(a.created_at)}</TableCell>
-                        <TableCell className="font-mono text-xs break-all">{JSON.stringify(a.details ?? {})}</TableCell>
-                      </TableRow>
-                    ))}
-                    {!health?.idempotencyConflicts?.length && (
-                      <TableRow><TableCell colSpan={2} className="py-4 text-center text-muted-foreground">{t('aiBilling.allClear')}</TableCell></TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
+                  ))}
+                  {!health?.idempotencyConflicts?.length && empty(2, t('aiBilling.allClear'))}
+                </TableBody>
+              </Table>
+            </AdminPanel>
           </div>
 
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">{t('aiBilling.scheduler')}</CardTitle>
-              <CardDescription>{t('aiBilling.schedulerHint')}</CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-3 text-sm sm:grid-cols-3">
-              <div>
-                <div className="text-xs text-muted-foreground">{t('aiBilling.schedulerLastRun')}</div>
-                <div className="font-medium">{when(health?.recoveryScheduler?.lastRunAt)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">{t('aiBilling.schedulerRunning')}</div>
-                <div className="font-medium">{health?.recoveryScheduler?.running ? t('aiBilling.yes') : t('aiBilling.no')}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">{t('aiBilling.schedulerLastError')}</div>
-                <div className={`font-medium ${health?.recoveryScheduler?.lastError ? 'text-destructive' : ''}`}>
-                  {health?.recoveryScheduler?.lastError
-                    ? txt(health.recoveryScheduler.lastError)
-                    : t('aiBilling.allClear')}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+          <AdminPanel icon={Timer} title={t('aiBilling.scheduler')} description={t('aiBilling.schedulerHint')}>
+            <div className="divide-y rounded-xl border">
+              <SettingRow label={t('aiBilling.schedulerLastRun')} value={when(health?.recoveryScheduler?.lastRunAt)} />
+              <SettingRow
+                label={t('aiBilling.schedulerRunning')}
+                value={
+                  <StatusPill tone={health?.recoveryScheduler?.running ? 'success' : 'neutral'}>
+                    {health?.recoveryScheduler?.running ? t('aiBilling.yes') : t('aiBilling.no')}
+                  </StatusPill>
+                }
+              />
+              <SettingRow
+                label={t('aiBilling.schedulerLastError')}
+                value={
+                  <span className={`[overflow-wrap:anywhere] ${health?.recoveryScheduler?.lastError ? 'text-destructive' : ''}`}>
+                    {health?.recoveryScheduler?.lastError
+                      ? txt(health.recoveryScheduler.lastError)
+                      : t('aiBilling.allClear')}
+                  </span>
+                }
+              />
+            </div>
+          </AdminPanel>
         </TabsContent>
       </Tabs>
     </div>

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Navigate } from 'react-router-dom';
 import { toast } from '@/lib/toast';
-import { Shield } from 'lucide-react';
+import { AlertTriangle, Shield, UserRound } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 export default function AdminBootstrapPage() {
@@ -40,19 +40,28 @@ export default function AdminBootstrapPage() {
   };
 
   return (
-    <div className="admin-scope flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="max-w-md w-full bg-card border-border">
-        <CardHeader className="text-center">
-          <Shield className="h-12 w-12 mx-auto text-red-400 mb-2" />
-          <CardTitle className="text-foreground text-xl">{t('admin.bootstrap.title' as TranslationKey)}</CardTitle>
+    <div className="admin-scope flex min-h-screen items-center justify-center bg-gradient-to-b from-muted/40 to-background p-4">
+      <Card className="w-full max-w-md overflow-hidden border-border bg-card shadow-lg">
+        <div className="h-1 bg-gradient-to-r from-destructive/70 via-destructive to-destructive/70" />
+        <CardHeader className="items-center space-y-3 pb-2 pt-8 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive ring-8 ring-destructive/5">
+            <Shield className="h-7 w-7" />
+          </div>
+          <CardTitle className="text-xl text-foreground">{t('admin.bootstrap.title' as TranslationKey)}</CardTitle>
+          <p className="text-sm text-muted-foreground">{t('admin.bootstrap.intro' as TranslationKey)}</p>
         </CardHeader>
-        <CardContent className="space-y-4 text-center">
-          <p className="text-muted-foreground text-sm">
-            {t('admin.bootstrap.intro' as TranslationKey)} <strong className="text-foreground">{user.email}</strong>
-          </p>
-          <p className="text-muted-foreground/70 text-xs">
-            {t('admin.bootstrap.warning' as TranslationKey)}
-          </p>
+        <CardContent className="space-y-4 px-6 pb-8">
+          <div className="flex min-w-0 items-center gap-3 rounded-xl border bg-muted/40 px-3 py-2.5">
+            <UserRound className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0">
+              <p className="text-[11px] text-muted-foreground">{t('adminPages.auditSupport.bootstrap.signedInAs')}</p>
+              <p className="truncate text-sm font-medium text-foreground" dir="ltr">{user.email}</p>
+            </div>
+          </div>
+          <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs text-foreground">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+            <span>{t('admin.bootstrap.warning' as TranslationKey)}</span>
+          </div>
           <Button
             onClick={handleBootstrap}
             disabled={bootstrap.isPending}

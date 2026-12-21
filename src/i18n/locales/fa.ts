@@ -14,6 +14,8 @@ import { adminNotificationsFa } from '../adminPages/notifications';
 import { adminMobileAppFa } from '../adminPages/mobileApp';
 import { adminDesktopAppsFa } from '../adminPages/desktopApps';
 import { adminPluginsFa } from '../adminPages/plugins';
+import { adminAuditSupportFa } from '../adminPages/auditSupport';
+import { adminAiBillingFa } from '../adminPages/aiBilling';
 import { onboardingFa } from '../onboarding';
 
 const fa: TranslationKeys = {
@@ -33,6 +35,8 @@ const fa: TranslationKeys = {
     mobileApp: adminMobileAppFa,
     desktopApps: adminDesktopAppsFa,
     plugins: adminPluginsFa,
+    auditSupport: adminAuditSupportFa,
+    aiBilling: adminAiBillingFa,
   },
   onboarding: onboardingFa,
     billing: {

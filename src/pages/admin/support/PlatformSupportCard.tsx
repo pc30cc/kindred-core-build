@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -134,20 +134,17 @@ export default function PlatformSupportCard() {
   };
 
   return (
-    <Card>
-      <CardHeader className="pb-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <LifeBuoy className="h-5 w-5 text-primary" />
-            <CardTitle className="text-base">{t('admin.coreSettings.support.title')}</CardTitle>
-          </div>
-          <Button size="sm" onClick={save} disabled={!dirty || saving}>
-            {t('admin.brandingPage.common.save')}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">{t('admin.coreSettings.support.hint')}</p>
-      </CardHeader>
-      <CardContent>
+    <AdminPanel
+      icon={LifeBuoy}
+      title={t('admin.coreSettings.support.title')}
+      description={t('admin.coreSettings.support.hint')}
+      action={(
+        <Button size="sm" onClick={save} disabled={!dirty || saving}>
+          {saving && <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />}
+          {t('admin.brandingPage.common.save')}
+        </Button>
+      )}
+    >
         {isLoading ? (
           <div className="space-y-3">
             <Skeleton className="h-10 w-full max-w-sm" />
@@ -157,9 +154,12 @@ export default function PlatformSupportCard() {
           <p className="text-sm text-destructive">{t('admin.coreSettings.support.loadFailed')}</p>
         ) : (
           <div className="space-y-6">
-            <div className="flex items-start justify-between gap-4">
-              <div className="grid gap-1">
-                <Label htmlFor="platform-support-enabled">{t('admin.coreSettings.support.enabledLabel')}</Label>
+            <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/30 p-3 sm:p-4">
+              <div className="grid min-w-0 gap-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="platform-support-enabled">{t('admin.coreSettings.support.enabledLabel')}</Label>
+                  {workspace && <StatusPill tone={enabled ? 'success' : 'neutral'} icon={enabled ? Check : X}><span className="max-w-[12rem] truncate" dir="auto">{workspaceName(workspace)}</span></StatusPill>}
+                </span>
                 <p className="text-xs text-muted-foreground">
                   {enabled
                     ? t('admin.coreSettings.support.enabledOnHint')
@@ -187,7 +187,7 @@ export default function PlatformSupportCard() {
               </div>
 
               {workspace ? (
-                <div className="flex max-w-md items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2">
+                <div className="flex max-w-md min-w-0 items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2">
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium" dir="auto">{workspaceName(workspace)}</div>
                     {workspace.slug && workspace.name && (
@@ -282,7 +282,6 @@ export default function PlatformSupportCard() {
             </div>
           </div>
         )}
-      </CardContent>
-    </Card>
+    </AdminPanel>
   );
 }

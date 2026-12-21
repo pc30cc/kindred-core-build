@@ -72,7 +72,28 @@ beforeEach(async () => {
 describe('standalone bridge database and API', () => {
   it('creates only isolated bridge tables, no main-app records', async () => {
     const { rows } = await db.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
-    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_links','widget_bridge_live','widget_bridge_messages','widget_bridge_settings']);
+    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_links','widget_bridge_live','widget_bridge_messages','widget_bridge_routes','widget_bridge_settings']);
+  });
+  it('keeps the sending route apart from the settings: changing it stops no campaign', async () => {
+    await request(app).put(api('/route')).send({ route: 'mac' }).expect(409);
+    const contact = await connected();
+    await store().release(contact, null);
+    expect((await request(app).get(api('/route')).expect(200)).body).toEqual({ route: 'auto', available: { iran: false, mac: false } });
+    await request(app).put(api('/route')).send({ route: 'elsewhere' }).expect(400);
+    await request(app).put(api('/route')).send({ route: 'mac' }).expect(200);
+    await queue(contact).expect(202);
+    // The Mac is not connected: the site waits, it is not failed.
+    expect(await store().claim({ iran: true, mac: false })).toBeNull();
+    await store().reportRoutes({ iran: true, mac: true });
+    expect((await request(app).get(api('/route')).expect(200)).body).toEqual({ route: 'mac', available: { iran: true, mac: true } });
+    const leased = await store().claim({ iran: false, mac: true });
+    expect(leased?.egress_route).toBe('mac');
+    // A report older than a minute counts as not connected.
+    await db.query(`UPDATE widget_bridge_routes SET checked_at=now()-interval '2 minutes'`);
+    expect((await request(app).get(api('/route')).expect(200)).body.available).toEqual({ iran: false, mac: false });
+    await request(app).put(api('/route')).send({ route: 'auto' }).expect(200);
+    const queued = await db.query<{ delivery: string }>('SELECT delivery FROM widget_bridge_messages');
+    expect(queued.rows.map(row => row.delivery)).toEqual(['queued']);
   });
   it('rejects ordinary users before touching the bridge database', async () => {
     gate.admin = false;

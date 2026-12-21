@@ -21,7 +21,18 @@ export interface LeasedContact extends Omit<BridgeContact, 'provider'> {
   allowed_providers: StoredBridgeAllowedProvider[];
   check_requested_at?: Date | string | null;
   checked_at?: Date | string | null;
+  /** The workspace's sending route (owner, 2026-12-21). */
+  egress_route?: BridgeEgressRoute;
 }
+
+/**
+ * Where a workspace's visits leave from: this server (Iran as a fallback for
+ * sites that do not answer abroad), only the Iran relay, or only the owner's
+ * Mac (`deploy/bridge-mac-route/`).
+ */
+export type BridgeEgressRoute = 'auto' | 'iran' | 'mac';
+/** Which forced routes can carry a visit right now. */
+export interface RouteAvailability { iran: boolean; mac: boolean }
 
 /** Whether the inbox asked for this site's replies since the worker last visited it. */
 export function replyCheckPending(contact: Pick<LeasedContact, 'check_requested_at' | 'checked_at'>) {
@@ -67,17 +78,29 @@ const hasWork = `(${checkPending} OR (c.next_poll_at<=now() AND (${readyBatch} O
 
 export class BridgeStore {
   constructor(private readonly db: Queryable, readonly appId: string, readonly workerId: string) {}
-  async claim(): Promise<LeasedContact | null> {
+  /**
+   * A workspace whose chosen route is down (the Mac off, no Iran relay) is
+   * skipped, not failed: its sites wait until the route is back.
+   */
+  async claim(routes: RouteAvailability = { iran: false, mac: false }): Promise<LeasedContact | null> {
     const { rows } = await this.db.query<LeasedContact>(`WITH candidate AS (
       SELECT c.id FROM widget_bridge_contacts c JOIN widget_bridge_settings s USING(app_id,owner_id,workspace_id)
       WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting
+        AND (s.egress_route='auto' OR (s.egress_route='iran' AND $3) OR (s.egress_route='mac' AND $4))
         AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${hasWork}
       ORDER BY ${checkPending} DESC,${readyBatch} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
     ) UPDATE widget_bridge_contacts c SET lease_owner=$2,lease_until=now()+interval '45 seconds',
       status='connecting',last_error=NULL FROM candidate,widget_bridge_settings s
       WHERE c.id=candidate.id AND s.app_id=c.app_id AND s.owner_id=c.owner_id AND s.workspace_id=c.workspace_id
-      RETURNING c.*,s.identity,s.allowed_providers`, [this.appId, this.workerId]);
+      RETURNING c.*,s.identity,s.allowed_providers,s.egress_route`, [this.appId, this.workerId, routes.iran, routes.mac]);
     return rows[0] || null;
+  }
+  /** What the panel shows for each forced route ('iran', 'mac'), written every few seconds. */
+  async reportRoutes(routes: RouteAvailability) {
+    await this.db.query(`INSERT INTO widget_bridge_routes(app_id,route,available,checked_at)
+      VALUES($1,'iran',$2,now()),($1,'mac',$3,now())
+      ON CONFLICT(app_id,route) DO UPDATE SET available=EXCLUDED.available,checked_at=EXCLUDED.checked_at`,
+      [this.appId, routes.iran, routes.mac]);
   }
   async hasWaiting() {
     const { rows } = await this.db.query<{ waiting: boolean }>(`SELECT EXISTS(

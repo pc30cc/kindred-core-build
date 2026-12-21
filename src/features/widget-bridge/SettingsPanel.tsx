@@ -6,6 +6,7 @@ import { DirectoryPanel } from './DirectoryPanel';
 import type { BridgeBatchDraft } from '../../../shared/widgetBridge';
 import { BatchPanel } from './BatchPanel';
 import { LivePanel } from './LivePanel';
+import { RoutePanel } from './RoutePanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useEffect, useState } from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
@@ -103,7 +104,10 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
         <AiReplyPanel workspaceId={workspaceId} onPrepare={urls => prepareDraft({ urls })} />
       </TabsContent>
       <TabsContent value="send" forceMount className="mt-4 grid gap-6 data-[state=inactive]:hidden xl:grid-cols-2">
-        <BatchPanel followup={followup} workspaceId={workspaceId} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />
+        <div className="space-y-6">
+          <RoutePanel workspaceId={workspaceId} />
+          <BatchPanel followup={followup} workspaceId={workspaceId} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />
+        </div>
         <LivePanel workspaceId={workspaceId} active={current === 'send'} />
       </TabsContent>
       <TabsContent value="sites" forceMount className="mt-4 space-y-6 data-[state=inactive]:hidden">

@@ -5,8 +5,8 @@ import { writeFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { bridgeConfig, bridgePool } from '../../server/services/widgetBridge/config.js';
 import { encryptPluginSecret, decryptPluginSecret } from '../../server/lib/pluginCrypto.js';
-import { iranRouteConfig, startBridgeEgress } from './egress.js';
-import { BridgeStore, replyCheckPending, type LeasedContact } from './store.js';
+import { iranRouteConfig, macRouteConfig, relayAgents, startBridgeEgress } from './egress.js';
+import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
@@ -90,6 +90,15 @@ export async function startWidgetBridgeWorker() {
   const iran = iranRouteConfig();
   const egress = await startBridgeEgress({ iran, onIranHost: host => console.log(`[widget-bridge] ${host} goes through the Iran route`) });
   if (iran) console.log(`[widget-bridge] Iran route on (${iran.host}:${iran.port})`);
+  // The routes a workspace may choose instead (owner, 2026-12-21): every
+  // connection through Iran only, or through the owner's Mac only.
+  const mac = macRouteConfig();
+  const iranOnly = iran ? await startBridgeEgress({ only: iran }) : null;
+  const macOnly = mac ? await startBridgeEgress({ only: mac }) : null;
+  if (mac) console.log(`[widget-bridge] Mac route on (hub ${mac.host}:${mac.port})`);
+  const routes: RouteAvailability = { iran: !!iran, mac: false };
+  const egressFor = (contact: LeasedContact) =>
+    contact.egress_route === 'mac' ? macOnly : contact.egress_route === 'iran' ? iranOnly : egress;
   let browser: Browser | undefined;
   let stopping = false;
   const stop = () => { stopping = true; };
@@ -126,7 +135,12 @@ export async function startWidgetBridgeWorker() {
           }, 5000);
           const storageState = contact.session_envelope
             ? JSON.parse(decryptPluginSecret(contact.session_envelope, config.encryptionKey)) : undefined;
-          context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [], userAgent: bridgeUserAgent(browser!.version()) });
+          // The workspace's route; claim() never hands out a site whose route is down.
+          const route = egressFor(contact);
+          if (!route) throw new Error('connection_stopped');
+          context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [], userAgent: bridgeUserAgent(browser!.version()),
+            // Loopback goes through the egress too, which refuses it.
+            proxy: { server: route.url, bypass: '<-loopback>' } });
           // Do not let popups create unbounded new pages. Network egress is
           // enforced below Chromium, including WebSockets and redirected frames.
           const page = await context.newPage();
@@ -172,7 +186,15 @@ export async function startWidgetBridgeWorker() {
           await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
           if (!stopped && !stopping && await store.alive(contact)) await persist();
         })(), SITE_BUDGET_MS, () => { stopped = true; void context?.close().catch(() => {}); });
-      } catch (err) { error = safeError(err, contact.id); live?.mark('failed'); await live?.capture(true); }
+      } catch (err) {
+        error = safeError(err, contact.id); live?.mark('failed'); await live?.capture(true);
+        // The Mac went away during the visit: the site is not at fault, so it
+        // is neither failed nor disabled; its message waits for the Mac.
+        if (contact.egress_route === 'mac' && mac && await relayAgents(mac) === 0) {
+          routes.mac = false; error = null;
+          console.log(`[widget-bridge] contact ${contact.id} waits: the Mac route went away during the visit`);
+        }
+      }
       finally {
         if (heartbeat) clearInterval(heartbeat);
         await live?.stop(error === null);
@@ -182,11 +204,19 @@ export async function startWidgetBridgeWorker() {
     };
     let lastReap = 0;
     let lastHealth = 0;
+    let lastRoutes = 0;
     while (!stopping) {
+      if (Date.now() - lastRoutes > 10000) {
+        lastRoutes = Date.now();
+        const was = routes.mac;
+        routes.mac = mac ? await relayAgents(mac) > 0 : false;
+        if (mac && was !== routes.mac) console.log(`[widget-bridge] Mac route ${routes.mac ? 'connected' : 'not connected'}`);
+        await store.reportRoutes(routes).catch(() => {});
+      }
       if (!browser.isConnected()) throw new Error('browser_disconnected');
       if (Date.now() - lastReap > 10000) { await store.reap(); lastReap = Date.now(); }
       if (active.size < maxContexts) {
-        const contact = await store.claim();
+        const contact = await store.claim(routes);
         if (contact) {
           const job = run(contact).finally(() => active.delete(contact.id));
           active.set(contact.id, job);
@@ -205,6 +235,8 @@ export async function startWidgetBridgeWorker() {
     await browser?.close().catch(() => {});
     await Promise.allSettled(active.values());
     await egress.close();
+    await iranOnly?.close();
+    await macOnly?.close();
     await bridgePool().end();
     process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop);
   }

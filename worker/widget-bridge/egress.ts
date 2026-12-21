@@ -26,12 +26,27 @@ export async function publicDestination(authority: string, resolve = lookup) {
  * worker runs. Everything else goes direct, as before.
  */
 export interface IranRoute { host: string; port: number; token: string; sha256: string }
+/**
+ * A relay the worker tunnels through: the Iran relay, or the hub of the Mac
+ * route (`deploy/bridge-mac-route/`, owner 2026-12-21), which speaks the same
+ * protocol (pinned TLS, then an authenticated CONNECT).
+ */
+export type RelayRoute = IranRoute;
 
 /** Read from the worker's environment; null (no Iran route) when any part is missing. */
 export function iranRouteConfig(env: NodeJS.ProcessEnv = process.env): IranRoute | null {
-  const url = env.WIDGET_BRIDGE_IRAN_RELAY_URL?.trim();
-  const token = env.WIDGET_BRIDGE_IRAN_RELAY_TOKEN?.trim();
-  const sha256 = env.WIDGET_BRIDGE_IRAN_RELAY_SHA256?.trim().replace(/:/g, '').toLowerCase();
+  return relayRouteConfig(env, 'IRAN');
+}
+
+/** The Mac route's hub: WIDGET_BRIDGE_MAC_RELAY_URL, _TOKEN and _SHA256; null when any part is missing. */
+export function macRouteConfig(env: NodeJS.ProcessEnv = process.env): RelayRoute | null {
+  return relayRouteConfig(env, 'MAC');
+}
+
+function relayRouteConfig(env: NodeJS.ProcessEnv, name: 'IRAN' | 'MAC'): RelayRoute | null {
+  const url = env[`WIDGET_BRIDGE_${name}_RELAY_URL`]?.trim();
+  const token = env[`WIDGET_BRIDGE_${name}_RELAY_TOKEN`]?.trim();
+  const sha256 = env[`WIDGET_BRIDGE_${name}_RELAY_SHA256`]?.trim().replace(/:/g, '').toLowerCase();
   if (!url || !token || token.length < 32 || !sha256 || !/^[0-9a-f]{64}$/.test(sha256)) return null;
   try {
     const parsed = new URL(url);
@@ -75,6 +90,33 @@ export function openIranTunnel(route: IranRoute, host: string, timeoutMs = 15_00
   });
 }
 
+/**
+ * How many of the Mac's connections wait at the hub (`GET /status`, same pin
+ * and token as a tunnel); 0 when the hub cannot be asked.
+ */
+export function relayAgents(route: RelayRoute, timeoutMs = 5000): Promise<number> {
+  return new Promise(resolve => {
+    const socket = tls.connect({ host: route.host, port: route.port, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'] });
+    let data = '';
+    const done = (n: number) => { clearTimeout(timer); socket.destroy(); resolve(n); };
+    const timer = setTimeout(() => done(0), timeoutMs);
+    socket.once('error', () => done(0));
+    socket.once('secureConnect', () => {
+      const pin = socket.getPeerCertificate().fingerprint256?.replace(/:/g, '').toLowerCase();
+      if (pin !== route.sha256) return done(0);
+      socket.write(`GET /status HTTP/1.1\r\nHost: ${route.host}\r\nAuthorization: Bearer ${route.token}\r\nConnection: close\r\n\r\n`);
+    });
+    socket.on('data', chunk => { data += chunk.toString('latin1'); if (data.length > 8192) done(0); });
+    socket.once('end', () => {
+      if (!/^HTTP\/1\.[01] 200 /.test(data)) return done(0);
+      try {
+        const agents = Number(JSON.parse(/\{[^{}]*\}/.exec(data.slice(data.indexOf('\r\n\r\n') + 4))?.[0] ?? '{}').agents);
+        done(Number.isInteger(agents) && agents > 0 ? agents : 0);
+      } catch { done(0); }
+    });
+  });
+}
+
 /** A direct connection to the validated address, or an error after timeoutMs. */
 function connectDirect(address: string, family: number, timeoutMs: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
@@ -87,6 +129,12 @@ function connectDirect(address: string, family: number, timeoutMs: number): Prom
 
 export interface BridgeEgressOptions {
   iran?: IranRoute | null;
+  /**
+   * Every connection through this relay and nothing else (the route a
+   * workspace chose: Iran or the Mac). No direct attempt, no fallback: a
+   * failure fails the connection.
+   */
+  only?: RelayRoute | null;
   /** How long a direct connection may take before the Iran route is tried. */
   directTimeoutMs?: number;
   tunnel?: (route: IranRoute, host: string) => Promise<net.Socket>;
@@ -98,7 +146,7 @@ export interface BridgeEgressOptions {
 
 /** HTTPS/WSS only, for the page AND its frames, scripts, redirects and APIs. */
 export async function startBridgeEgress(options: BridgeEgressOptions = {}) {
-  const { iran = null, directTimeoutMs = 10_000, tunnel = openIranTunnel, direct = connectDirect, resolve = lookup, onIranHost } = options;
+  const { iran = null, only = null, directTimeoutMs = 10_000, tunnel = openIranTunnel, direct = connectDirect, resolve = lookup, onIranHost } = options;
   const sockets = new Set<net.Socket>();
   // Hosts that answered only through Iran; bounded, oldest dropped first.
   const viaIran = new Set<string>();
@@ -119,7 +167,8 @@ export async function startBridgeEgress(options: BridgeEgressOptions = {}) {
       const host = normalizeHostname(new URL(`https://${req.url}`).hostname);
       if (socket.destroyed) return;
       let upstream: net.Socket;
-      if (iran && viaIran.has(host)) upstream = await tunnel(iran, host);
+      if (only) upstream = await tunnel(only, host);
+      else if (iran && viaIran.has(host)) upstream = await tunnel(iran, host);
       else {
         try { upstream = await direct(address, family, directTimeoutMs); }
         catch (err) {

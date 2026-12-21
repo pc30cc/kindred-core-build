@@ -145,3 +145,16 @@ export interface BridgeMessage {
   error: string | null;
   created_at: string;
 }
+
+/**
+ * Where a workspace's visits leave from (owner, 2026-12-21): this server
+ * (sites that do not answer abroad through Iran, as before), only the Iran
+ * relay, or only the owner's Mac. The browser is the server's in every case.
+ */
+export const bridgeEgressRoutes = ['auto', 'iran', 'mac'] as const;
+export type BridgeEgressRoute = typeof bridgeEgressRoutes[number];
+export interface BridgeRouteState {
+  route: BridgeEgressRoute;
+  /** Whether each forced route can carry a visit now, as the worker last saw it. */
+  available: { iran: boolean; mac: boolean };
+}

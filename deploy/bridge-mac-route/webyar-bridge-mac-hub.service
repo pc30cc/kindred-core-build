@@ -1,0 +1,36 @@
+[Unit]
+Description=WebYar widget bridge: Mac route hub (the owner's Mac dials in; the worker tunnels through it)
+# The worker side listens on the coolify network's gateway, which Docker creates.
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=webyar-bridge-mac-hub-run
+SupplementaryGroups=webyar-bridge-mac-hub
+Environment=HUB_DIR=/etc/webyar-bridge-mac-hub
+Environment=HUB_AGENT_PORT=8791
+Environment=HUB_WORKER_HOST=10.0.1.1
+Environment=HUB_WORKER_PORT=8792
+Environment=HUB_WORKER_NETWORK=10.0.1.0/24
+Environment=HUB_MAX_TUNNELS=64
+Environment=HUB_MAX_IDLE=32
+ExecStart=/usr/bin/node /opt/webyar-bridge-mac-hub/hub.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

@@ -13,6 +13,8 @@ import { adminNotificationsEn } from '../adminPages/notifications';
 import { adminMobileAppEn } from '../adminPages/mobileApp';
 import { adminDesktopAppsEn } from '../adminPages/desktopApps';
 import { adminPluginsEn } from '../adminPages/plugins';
+import { adminAuditSupportEn } from '../adminPages/auditSupport';
+import { adminAiBillingEn } from '../adminPages/aiBilling';
 import { onboardingEn } from '../onboarding';
 const en = {
   widgetBridge: widgetBridgeEn,
@@ -31,6 +33,8 @@ const en = {
     mobileApp: adminMobileAppEn,
     desktopApps: adminDesktopAppsEn,
     plugins: adminPluginsEn,
+    auditSupport: adminAuditSupportEn,
+    aiBilling: adminAiBillingEn,
   },
   onboarding: onboardingEn,
     billing: {

@@ -14,6 +14,8 @@ import { adminNotificationsTr } from '../adminPages/notifications';
 import { adminMobileAppTr } from '../adminPages/mobileApp';
 import { adminDesktopAppsTr } from '../adminPages/desktopApps';
 import { adminPluginsTr } from '../adminPages/plugins';
+import { adminAuditSupportTr } from '../adminPages/auditSupport';
+import { adminAiBillingTr } from '../adminPages/aiBilling';
 import { onboardingTr } from '../onboarding';
 
 const tr: TranslationKeys = {
@@ -33,6 +35,8 @@ const tr: TranslationKeys = {
     mobileApp: adminMobileAppTr,
     desktopApps: adminDesktopAppsTr,
     plugins: adminPluginsTr,
+    auditSupport: adminAuditSupportTr,
+    aiBilling: adminAiBillingTr,
   },
   onboarding: onboardingTr,
     billing: {

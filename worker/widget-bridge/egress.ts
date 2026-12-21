@@ -91,6 +91,15 @@ export function openIranTunnel(route: IranRoute, host: string, timeoutMs = 15_00
 }
 
 /**
+ * Hosts that refuse the bridge's servers and answer the owner's Mac
+ * (Goftino's firewall, 2026-12-21): the Mac route sends only these through
+ * the Mac.
+ */
+export const MAC_ROUTE_DOMAINS = ['goftino.com'];
+export const viaMacHost = (host: string) =>
+  MAC_ROUTE_DOMAINS.some(domain => host === domain || host.endsWith(`.${domain}`));
+
+/**
  * How many of the Mac's connections wait at the hub (`GET /status`, same pin
  * and token as a tunnel); 0 when the hub cannot be asked.
  */
@@ -135,6 +144,13 @@ export interface BridgeEgressOptions {
    * failure fails the connection.
    */
   only?: RelayRoute | null;
+  /**
+   * With `only`: just these hosts go through it, and every other host as
+   * usual (direct, Iran as a fallback). The Mac route sends only the hosts
+   * that refuse the servers (Goftino's) through the Mac, so the sites
+   * themselves load at the server's speed and never depend on the Mac.
+   */
+  onlyHosts?: (host: string) => boolean;
   /** How long a direct connection may take before the Iran route is tried. */
   directTimeoutMs?: number;
   tunnel?: (route: IranRoute, host: string) => Promise<net.Socket>;
@@ -146,7 +162,7 @@ export interface BridgeEgressOptions {
 
 /** HTTPS/WSS only, for the page AND its frames, scripts, redirects and APIs. */
 export async function startBridgeEgress(options: BridgeEgressOptions = {}) {
-  const { iran = null, only = null, directTimeoutMs = 10_000, tunnel = openIranTunnel, direct = connectDirect, resolve = lookup, onIranHost } = options;
+  const { iran = null, only = null, onlyHosts, directTimeoutMs = 10_000, tunnel = openIranTunnel, direct = connectDirect, resolve = lookup, onIranHost } = options;
   const sockets = new Set<net.Socket>();
   // Hosts that answered only through Iran; bounded, oldest dropped first.
   const viaIran = new Set<string>();
@@ -167,7 +183,7 @@ export async function startBridgeEgress(options: BridgeEgressOptions = {}) {
       const host = normalizeHostname(new URL(`https://${req.url}`).hostname);
       if (socket.destroyed) return;
       let upstream: net.Socket;
-      if (only) upstream = await tunnel(only, host);
+      if (only && (!onlyHosts || onlyHosts(host))) upstream = await tunnel(only, host);
       else if (iran && viaIran.has(host)) upstream = await tunnel(iran, host);
       else {
         try { upstream = await direct(address, family, directTimeoutMs); }

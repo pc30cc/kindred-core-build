@@ -61,6 +61,15 @@ code is spent), and another workspace's unproven claim is revoked with its
 secret, so a shop's real owner always gets through. The released plugins see
 no change.
 
+The proof is of one pairing: the exchange clears `last_success_at`, so a store
+paired again is proven again by the handshake that follows, and an answer in
+no protocol of ours proves nothing. A connection is one store: when the same
+installation pairs another one, the former store's connection is deleted at
+the exchange with its product index, sync position and jobs, recorded
+deletions and signed-in customers (foreign keys), so nothing of one shop is
+read as the other's, whose product and customer numbers start at 1 as well.
+The tool audit stays.
+
 **Rate limits on the store-signed routes** (`/api/commerce/events`,
 `/api/commerce/connection/*`): by client address before the signature is
 checked (600 and 60 a minute), by installation only after it checks out (120

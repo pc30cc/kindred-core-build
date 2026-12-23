@@ -248,7 +248,9 @@ export interface ExchangeResult {
  * A claim counts once it is PROVEN: a signed handshake with the store
  * succeeded (`last_success_at`), which only a store holding that
  * installation's secret can answer (the plugins check the signature on
- * /health). When a pairing reaches the exchange:
+ * /health). The proof is of that one pairing: the exchange starts every
+ * connection without it, a store paired again included. When a pairing
+ * reaches the exchange:
  *   - another workspace's proven claim on the store refuses it, as a clear
  *     `store_already_connected` instead of the 500;
  *   - another workspace's unproven claim is revoked (and its secret), so the
@@ -367,6 +369,21 @@ export async function exchangePairingCode(
     ? `store:${createHash('sha256').update(String(data.requested_base_url ?? data.requested_origin)).digest('hex').slice(0, 24)}`
     : 'default';
   const installation = await installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, instanceKey);
+
+  // A connection is one store. When this installation pairs another one, the
+  // former store's connection ends here with everything that belongs to it
+  // (foreign keys, ON DELETE CASCADE): the product index, the sync position
+  // and jobs, the recorded deletions, the signed-in customers. Store ids are
+  // small numbers that mean something else in the next shop, and a sync or a
+  // handshake still busy with the former store has nothing left to write to.
+  // The tool audit stays. The same store paired again keeps its connection.
+  const { error: formerStoreError } = await sb
+    .from('commerce_connections')
+    .delete()
+    .eq('installation_id', installation.id)
+    .neq('store_id', claimedStoreId);
+  if (formerStoreError) throw new Error(`former store removal failed: ${formerStoreError.message}`);
+
   const installationSecret = base64url(randomBytes(32));
   await storeInstallationSecret(config, installation.id, installationSecret, 'live');
 
@@ -395,6 +412,12 @@ export async function exchangePairingCode(
         health: 'reconnecting',
         catalog_ready: false,
         revoked_at: null,
+        // Nothing has been heard from the store under this credential yet:
+        // the handshake that follows proves it (clearUnprovenStoreClaims).
+        last_seen_at: null,
+        last_success_at: null,
+        last_error_code: null,
+        last_error_at: null,
         ...(descriptor.providerType === 'opencart' ? { external_store_id: data.external_store_id, platform_version: data.platform_version ?? null } : {}),
         // A provider with its own permission model (WHMCS) starts from its
         // defaults. Otherwise the owner's consent-screen choice, when one was

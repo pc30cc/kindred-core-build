@@ -10,6 +10,10 @@ import { errorText, fullDateTime, listTimestamp } from '@/lib/format'
 import { Avatar } from '@/components/Avatar'
 import { Button, Dialog, EmptyState, ErrorState, IconButton, Skeleton, Spinner, TextArea, TextField } from '@/components/ui'
 import { cx } from '@/lib/cx'
+import { createSendIds } from '@/lib/sendIds'
+
+/** One mail goes out under one id, however often it is tried. */
+const sendIds = createSendIds()
 
 function people(thread: EmailThreadSummary, mailbox: string | null | undefined): string {
   const all = (thread.participants ?? []).map((p) => p.email)
@@ -173,7 +177,9 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
     setSending(true)
     try {
       const subject = summary.subject ? (/^re:/i.test(summary.subject) ? summary.subject : `Re: ${summary.subject}`) : ''
-      await api.sendEmail(workspaceId, { threadId: summary.id, to: replyTo, subject, body: reply.trim() })
+      const mail = { threadId: summary.id, to: replyTo, subject, body: reply.trim() }
+      await api.sendEmail(workspaceId, mail, sendIds.idFor(workspaceId, mail))
+      sendIds.sent(workspaceId, mail)
       setReply('')
       toast.success(t('emailSent'))
       await load()
@@ -299,7 +305,9 @@ function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; 
   async function send() {
     setSending(true)
     try {
-      await api.sendEmail(workspaceId, { to: recipients, subject, body })
+      const mail = { to: recipients, subject, body }
+      await api.sendEmail(workspaceId, mail, sendIds.idFor(workspaceId, mail))
+      sendIds.sent(workspaceId, mail)
       toast.success(t('emailSent'))
       setTo('')
       setSubject('')

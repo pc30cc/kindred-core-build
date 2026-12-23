@@ -227,6 +227,11 @@ private struct TeamCallLayer: View {
     let manager: CallManager
     private let presentation = TeamCallPresentation.shared
 
+    private var keepsScreenAwake: Bool {
+        guard let call = manager.call else { return false }
+        return call.channel == .video && !call.phase.isOver
+    }
+
     var body: some View {
         ZStack {
             if let call = manager.call {
@@ -240,6 +245,13 @@ private struct TeamCallLayer: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: presentation.isMinimized)
+        // A video call is watched, not touched: left to Auto-Lock the screen
+        // locks and iOS stops the camera. Held here, for the call full screen
+        // and minimised alike, and let go when the call is over. A voice call
+        // has the proximity sensor (`CallManager`) instead.
+        .onChange(of: keepsScreenAwake, initial: true) { _, awake in
+            CallScreenAwake.set(.colleagueCall, awake: awake)
+        }
         // A different call opens full, even when the last one was left
         // minimised and is replaced within the same turn (its `nil` never
         // drawn): a ring here must show its Answer and Decline.
@@ -255,10 +267,10 @@ private struct TeamCallLayer: View {
         .id(appState.language)
         // Hidden from here rather than by the anchor that showed it: only
         // once the screen has gone from this window's own hierarchy, so what
-        // it does on the way out (`onDisappear`, the idle timer) has been
-        // done — a window hidden first may never draw that update. From the
-        // first frame too: a call that ended before this window drew at all
-        // must not leave an empty window over the app, taking its touches.
+        // it does on the way out (the idle timer) has been done — a window
+        // hidden first may never draw that update. From the first frame too:
+        // a call that ended before this window drew at all must not leave an
+        // empty window over the app, taking its touches.
         .onChange(of: manager.call == nil, initial: true) { _, gone in
             if gone { TeamCallWindow.shared.hide() }
         }

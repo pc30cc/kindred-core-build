@@ -5,7 +5,10 @@
  * and so have no XCTest:
  *
  * - a microphone or camera that would not start is shown off, on CallKit's
- *   screen too, and its warning goes once it works.
+ *   screen too, and its warning goes once it works;
+ * - a video call keeps the phone from locking, full screen or minimised, until
+ *   it is over;
+ * - the controls leave the picture by themselves on a call opened again too.
  *
  * There is no Xcode here: the sources are read as text; CI's ios.yml builds
  * them.
@@ -70,5 +73,22 @@ describe('the microphone and camera of a colleague call on the iPhone', () => {
     const room = swift('TeamCallMedia.swift');
     expect(body(room, 'func connect(url: String, credentials: CallToken) async throws {')).toContain('isJoined = self.room === room');
     expect(body(room, 'func disconnect() async {')).toContain('isJoined = false');
+  });
+});
+
+describe('the screen of a colleague video call on the iPhone', () => {
+  const LAYER = body(swift('TeamCallWindow.swift'), 'private struct TeamCallLayer: View {');
+  const SCREEN = swift('TeamCallScreen.swift');
+
+  it('keeps the phone awake from the window both forms of the call live in', () => {
+    // Not from either form: one leaving would let go of what the other holds.
+    expect(SCREEN).not.toContain('CallScreenAwake');
+    expect(LAYER).toContain('return call.channel == .video && !call.phase.isOver');
+    const held = LAYER.indexOf('.onChange(of: keepsScreenAwake, initial: true) { _, awake in CallScreenAwake.set(.colleagueCall, awake: awake) }');
+    expect(held).toBeGreaterThan(LAYER.indexOf('TeamCallScreen(manager:'));
+  });
+
+  it('starts the clock on hiding the controls from the first frame', () => {
+    expect(SCREEN).toContain('.onChange(of: isFullScreenVideo, initial: true) { _, _ in revealChrome() }');
   });
 });

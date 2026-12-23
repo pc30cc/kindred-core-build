@@ -11,7 +11,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
-import { answeringOperators } from './operators.js';
+import { CALL_OPERATOR_ROLES, answeringOperators } from './operators.js';
 import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
@@ -267,14 +267,13 @@ export async function decrementAgentActiveCallCount(
   await syncAgentActiveCallCount(config, workspaceId, userId);
 }
 
-const ASSIGNABLE_ROLES = new Set(['owner', 'admin', 'agent', 'support_agent', 'team_lead']);
-
 /**
- * Validate that an agent UUID is assignable to a call. Allowed when the user
- * is a workspace member with operator-capable role, OR when they are an
- * enabled member of the target department in the canonical table. A member
- * who cannot act on the workspace (suspended, seat paused) could not answer
- * it, and is refused like someone who is not there.
+ * Validate that an agent UUID can be given a call: a workspace member with an
+ * operator role (operators.ts), whatever department the call is in. When the
+ * request names a department for them too ([departmentId]), they must take its
+ * calls, or be the owner or an admin. A member who cannot act on the
+ * workspace (suspended, seat paused) could not answer it, and is refused like
+ * someone who is not there.
  */
 export async function assertAssignableAgent(
   config: ServerConfig,
@@ -293,22 +292,18 @@ export async function assertAssignableAgent(
     throw new DepartmentException('agent_not_found', 404);
   }
   const role = String((member as { role?: string | null }).role || '');
-  const isOperatorRole = ASSIGNABLE_ROLES.has(role);
-
-  if (departmentId) {
-    const { data: dm } = await sb
-      .from('workspace_department_members')
-      .select('call_center_enabled')
-      .eq('workspace_id', workspaceId)
-      .eq('department_id', departmentId)
-      .eq('user_id', agentId)
-      .maybeSingle();
-    const enabledInDept = !!dm && (dm as { call_center_enabled?: boolean | null }).call_center_enabled !== false;
-    const isElevated = role === 'owner' || role === 'admin';
-    if (!enabledInDept && !isElevated) {
-      throw new DepartmentException('operator_permission_required', 403);
-    }
-  } else if (!isOperatorRole) {
+  if (!CALL_OPERATOR_ROLES.has(role)) {
+    throw new DepartmentException('operator_permission_required', 403);
+  }
+  if (!departmentId || role === 'owner' || role === 'admin') return;
+  const { data: dm } = await sb
+    .from('workspace_department_members')
+    .select('call_center_enabled')
+    .eq('workspace_id', workspaceId)
+    .eq('department_id', departmentId)
+    .eq('user_id', agentId)
+    .maybeSingle();
+  if (!dm || (dm as { call_center_enabled?: boolean | null }).call_center_enabled === false) {
     throw new DepartmentException('operator_permission_required', 403);
   }
 }

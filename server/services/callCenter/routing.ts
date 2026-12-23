@@ -380,7 +380,6 @@ export async function assignCallToAgent(
       await assertAssignableAgent(config, {
         workspaceId: args.workspaceId,
         agentId: args.agentId,
-        departmentId: call.department_id || null,
       });
     } catch (e) { asRouting(e); }
   }
@@ -685,7 +684,7 @@ export async function transferCall(
       await assertAssignableAgent(config, {
         workspaceId: args.workspaceId,
         agentId: args.toAgentId,
-        departmentId: args.toDepartmentId || call.department_id || null,
+        departmentId: args.toDepartmentId || null,
       });
     } catch (e) { asRouting(e); }
   }

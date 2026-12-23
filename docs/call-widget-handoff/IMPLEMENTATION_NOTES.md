@@ -460,7 +460,8 @@ below are ones the shipped clients already handle):
   Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.
 - Who answers calls is `services/callCenter/operators.ts`: an operator role, not suspended, seat not paused by the plan.
   Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
-  it; suspending a member also sets their call center status to `offline`.
+  it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,
+  whatever department it is in; only a request naming both an operator and a department asks for one who takes its calls.
 - Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
   neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 

@@ -4,6 +4,8 @@
  *   - a member who cannot answer (suspended, or a seat the plan paused) is
  *     never routed to, rung, handed a call or shown to visitors as available,
  *     and suspending someone takes them off the desk;
+ *   - a call is handed by name to any operator, of the call's department or
+ *     not, and never to a member whose role answers no calls;
  *   - two members hidden from each other (services/teamVisibility.ts) do not
  *     see each other in the call centre's lists either, and neither can hand
  *     the other a call by name.
@@ -207,6 +209,47 @@ describe('a member who cannot answer is out of the call centre', () => {
     expect(statusOf(ANN)).toBe('available');
     expect((await patch(false)).status).toBe(200);
     expect(statusOf(BOB)).toBe('offline');
+  });
+});
+
+describe('a call handed to a colleague by name', () => {
+  const handOn = (id: string, path: 'transfer' | 'assign', body: Dict) =>
+    as(OWNER).post<Dict>(`/api/call-center/calls/${id}/${path}?workspaceId=${WS}`, body);
+  const linkOf = (user: string) => db.workspace_department_members.find((m) => m.user_id === user)!;
+
+  it('goes to any operator, whatever department the call is in', async () => {
+    db.workspace_department_members = db.workspace_department_members.filter((m) => m.user_id !== BOB);
+    for (const [path, body] of [['transfer', { to_agent_id: BOB }], ['assign', { agent_id: BOB }]] as Array<['transfer' | 'assign', Dict]>) {
+      const id = waitingCall({ state: 'active', assigned_agent_id: ANN, department_id: DEPT });
+      const r = await handOn(id, path, body);
+      expect(r.status, path).toBe(200);
+      expect(callRow(id), path).toMatchObject({ assigned_agent_id: BOB, department_id: DEPT });
+    }
+    // In the department, but its calls are off for them: named by a colleague, they still answer.
+    linkOf(ANN).call_center_enabled = false;
+    const id = waitingCall({ state: 'active', assigned_agent_id: BOB, department_id: DEPT });
+    expect((await handOn(id, 'transfer', { to_agent_id: ANN })).status).toBe(200);
+  });
+
+  it('never goes to a member whose role answers no calls, though the department lists them', async () => {
+    member(BOB).role = 'viewer';
+    for (const [path, body] of [['transfer', { to_agent_id: BOB }], ['assign', { agent_id: BOB }]] as Array<['transfer' | 'assign', Dict]>) {
+      const id = waitingCall({ state: 'active', assigned_agent_id: ANN, department_id: DEPT });
+      const r = await handOn(id, path, body);
+      expect(r.status, path).toBe(403);
+      expect(r.body.error, path).toBe('operator_permission_required');
+      expect(callRow(id).assigned_agent_id, path).toBe(ANN);
+    }
+  });
+
+  it('with a department named too, goes to one of its operators only', async () => {
+    const id = waitingCall({ state: 'active', assigned_agent_id: OWNER });
+    linkOf(BOB).call_center_enabled = false;
+    const outside = await handOn(id, 'transfer', { to_agent_id: BOB, to_department_id: DEPT });
+    expect(outside.status).toBe(403);
+    expect(callRow(id).assigned_agent_id).toBe(OWNER);
+    expect((await handOn(id, 'transfer', { to_agent_id: ANN, to_department_id: DEPT })).status).toBe(200);
+    expect(callRow(id)).toMatchObject({ assigned_agent_id: ANN, department_id: DEPT });
   });
 });
 

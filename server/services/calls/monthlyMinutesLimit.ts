@@ -34,6 +34,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { resolveUsage } from '../billing/usageResolvers.js';
 
 export type PlanMinutesDenialReason =
@@ -66,6 +67,10 @@ export async function checkPlanMonthlyMinutesCeiling(
     return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_lookup_failed:${err?.message || 'unknown'}` };
   }
 
+  // A plan that could not be read is an outage to try again, not a plan without calls.
+  if (isUnreadableEntitlementReason(ent.reason)) {
+    return { allowed: false, reason: 'usage_unavailable', detail: `entitlement_unreadable:${ent.reason}` };
+  }
   if (!ent.allowed) {
     return { allowed: false, reason: 'plan_forbidden', plan: ent.plan, detail: ent.reason };
   }
@@ -91,5 +96,6 @@ export function planMinutesDenialBody(decision: PlanMinutesDecision) {
     used: decision.used,
     plan: decision.plan,
     upgrade_required: decision.reason === 'plan_limit_reached' || decision.reason === 'plan_forbidden',
+    ...(decision.reason === 'usage_unavailable' ? { retryable: true } : {}),
   };
 }

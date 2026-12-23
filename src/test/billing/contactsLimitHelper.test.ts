@@ -159,6 +159,23 @@ describe('contacts limit helper — bulk import (all-or-nothing)', () => {
     expect(over.getPayload()).toMatchObject({ error: 'limit_exceeded', limit: 100, used: 99 });
   });
 
+  it('a plan that cannot be read is an outage to try again, never "upgrade"', async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { message: 'connection lost' } });
+    const { req, res, getStatus, getPayload } = makeReqRes();
+    expect(await assertContactsBatchFits(req, res, 'ws-x', 1)).toBe(false);
+    expect(getStatus()).toBe(503);
+    expect(getPayload()).toEqual({ error: 'entitlement_status_unavailable', feature: 'max_contacts', retryable: true });
+  });
+
+  it('so is a usage that cannot be counted', async () => {
+    rpcMock.mockResolvedValue({ data: { allowed: true, limit: 100, plan: 'pro' }, error: null });
+    countMock.mockResolvedValue({ count: null, error: { message: 'connection lost' } });
+    const { req, res, getStatus, getPayload } = makeReqRes();
+    expect(await assertContactsBatchFits(req, res, 'ws-x', 1)).toBe(false);
+    expect(getStatus()).toBe(503);
+    expect(getPayload()).toEqual({ error: 'usage_status_unavailable', feature: 'max_contacts', retryable: true });
+  });
+
   it('returns true immediately for zero-size batch', async () => {
     const { req, res } = makeReqRes();
     const ok = await assertContactsBatchFits(req, res, 'ws-x', 0);

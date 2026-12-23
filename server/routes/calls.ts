@@ -34,6 +34,7 @@ import {
   checkPlanConcurrencyCeiling,
   insertCallSessionWithinCeiling,
   planConcurrencyLimitReached,
+  planCeilingStatus,
   planConcurrencyDenialBody,
 } from '../services/calls/concurrencyLimit.js';
 import {
@@ -375,7 +376,7 @@ callsRouter.post('/create', async (req, res) => {
     // half-created call_sessions row behind.
     const conc = await checkPlanConcurrencyCeiling(config, body.workspace_id);
     if (!conc.allowed) {
-      return res.status(conc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(conc));
+      return res.status(planCeilingStatus(conc)).json(planConcurrencyDenialBody(conc));
     }
 
     // Phase: max_call_minutes_per_month — Final Activation.
@@ -387,7 +388,7 @@ callsRouter.post('/create', async (req, res) => {
     // exclusively by the DB trigger tg_call_sessions_bill_minutes.
     const mins = await checkPlanMonthlyMinutesCeiling(config, body.workspace_id);
     if (!mins.allowed) {
-      return res.status(mins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(mins));
+      return res.status(planCeilingStatus(mins)).json(planMinutesDenialBody(mins));
     }
 
     const { id: providerId, provider } = await resolveEffectiveCallProvider(
@@ -765,25 +766,33 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     {
       const { checkEntitlementFromDB } = await import('../middleware/featureGating.js');
       const { resolveUsage } = await import('../services/billing/usageResolvers.js');
+      const { isUnreadableEntitlementReason } = await import('../services/billing/entitlementParse.js');
+      // A ceiling or a count that could not be read is not "no limit": try again.
+      const unreadable = (error: 'entitlement_status_unavailable' | 'usage_status_unavailable') =>
+        res.status(503).json({ error, retryable: true });
       const cfg = (req as unknown as ReqWithConfig).serverConfig;
       const wsId = ctx.session.workspace_id;
       try {
         const countEnt = await checkEntitlementFromDB(cfg.supabaseUrl, cfg.supabaseServiceRoleKey, wsId, 'max_call_recordings');
+        if (isUnreadableEntitlementReason(countEnt.reason)) return unreadable('entitlement_status_unavailable');
         if (countEnt.limit !== undefined && countEnt.limit !== -1) {
           const u = await resolveUsage(cfg, wsId, 'max_call_recordings');
-          if (u.supported && u.value >= countEnt.limit) {
+          if (!u.supported) return unreadable('usage_status_unavailable');
+          if (u.value >= countEnt.limit) {
             return res.status(403).json({ error: 'recording_count_limit_reached', limit: countEnt.limit, used: u.value, upgrade_required: true });
           }
         }
         const sizeEnt = await checkEntitlementFromDB(cfg.supabaseUrl, cfg.supabaseServiceRoleKey, wsId, 'max_call_recording_storage_mb');
+        if (isUnreadableEntitlementReason(sizeEnt.reason)) return unreadable('entitlement_status_unavailable');
         if (sizeEnt.limit !== undefined && sizeEnt.limit !== -1) {
           const u = await resolveUsage(cfg, wsId, 'max_call_recording_storage_mb');
-          if (u.supported && u.value >= sizeEnt.limit) {
+          if (!u.supported) return unreadable('usage_status_unavailable');
+          if (u.value >= sizeEnt.limit) {
             return res.status(403).json({ error: 'recording_storage_limit_reached', limit_mb: sizeEnt.limit, used_mb: u.value, upgrade_required: true });
           }
         }
-      } catch (e: unknown) {
-        return res.status(403).json({ error: 'recording_disabled', message: `entitlement_check_failed:${String(e instanceof Error ? e.message : e)}` });
+      } catch {
+        return unreadable('entitlement_status_unavailable');
       }
     }
     const overrides = await loadWorkspaceCallOverrides((req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id);

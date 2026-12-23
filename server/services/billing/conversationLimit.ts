@@ -86,14 +86,12 @@ export async function checkMaxConversationsAllowance(
     return { allowed: true, reason: 'ok', retryable: false, plan: result.plan, limit: -1 };
   }
 
-  let used: number;
-  try {
-    const usage = await resolveUsage(config, workspaceId, LIMIT_KEY);
-    used = usage.value;
-  } catch {
+  // resolveUsage never throws: a count it could not read says `supported: false`.
+  const usage = await resolveUsage(config, workspaceId, LIMIT_KEY);
+  if (!usage.supported) {
     return { allowed: false, reason: 'usage_unavailable', retryable: true, plan: result.plan };
   }
-
+  const used = usage.value;
 
   if (typeof result.limit === 'number' && used >= result.limit) {
     return {

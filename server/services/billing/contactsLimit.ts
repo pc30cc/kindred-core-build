@@ -14,7 +14,9 @@
  *   - `assertContactsBatchFits(req, res, batchSize)` is the bulk-import
  *     equivalent. It enforces all-or-nothing semantics: if the
  *     post-insert count would exceed the effective limit, the batch
- *     is rejected with a structured 403 and zero rows are inserted.
+ *     is rejected with a structured 403 and zero rows are inserted. A
+ *     plan or a usage that cannot be read rejects it too, as the
+ *     middleware does: a 503 to try again, never "upgrade your plan".
  *
  * Both surfaces use the same composer (`checkEntitlementFromDB`) and
  * the same usage resolver (`usageFnForLimit('max_contacts')`). No
@@ -24,6 +26,7 @@
 import type { Request, Response } from 'express';
 import { requireLimit, checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../../middleware/gateWorkspace.js';
+import { isUnreadableEntitlementReason } from './entitlementParse.js';
 import { usageFnForLimit } from './usageResolvers.js';
 import type { ServerConfig } from '../../config.js';
 
@@ -77,6 +80,10 @@ export async function assertContactsBatchFits(
     workspaceId,
     'max_contacts',
   );
+  if (isUnreadableEntitlementReason(ent.reason)) {
+    res.status(503).json({ error: 'entitlement_status_unavailable', feature: 'max_contacts', retryable: true });
+    return false;
+  }
   if (!ent.allowed) {
     res.status(403).json({
       error: 'Feature not available on your current plan',
@@ -93,11 +100,7 @@ export async function assertContactsBatchFits(
   try {
     current = await usageFnForLimit('max_contacts')(req, workspaceId);
   } catch {
-    res.status(403).json({
-      error: 'Could not determine current usage',
-      feature: 'max_contacts',
-      upgrade_required: true,
-    });
+    res.status(503).json({ error: 'usage_status_unavailable', feature: 'max_contacts', retryable: true });
     return false;
   }
   if (current + batchSize > ent.limit) {

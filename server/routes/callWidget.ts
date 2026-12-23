@@ -1293,7 +1293,9 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // Both ceilings may deny; first denial wins. Distinct denial shape
   // (error = 'plan_limit_reached' | 'plan_forbidden') so callers can
   // distinguish the two knobs.
+  // A plan or a count that could not be read is an outage to try again (503).
   const planConc = await checkPlanConcurrencyCeiling(config, ws.workspace_id);
+  if (planConc.reason === 'usage_unavailable') return res.status(503).json({ error: planConc.reason, capability: 'max_concurrent_calls', retryable: true });
   if (!planConc.allowed) {
     return res.status(planConc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(planConc));
   }
@@ -1306,6 +1308,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // capability = 'max_call_minutes_per_month') so widget callers can
   // tell which ceiling fired.
   const planMins = await checkPlanMonthlyMinutesCeiling(config, ws.workspace_id);
+  if (planMins.reason === 'usage_unavailable') return res.status(503).json({ error: planMins.reason, capability: 'max_call_minutes_per_month', retryable: true });
   if (!planMins.allowed) {
     return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins));
   }

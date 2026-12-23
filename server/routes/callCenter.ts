@@ -1287,7 +1287,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
     res.json(r);
   } catch (e) {
     if (e instanceof RecordingControlException) {
-      return res.status(e.httpStatus).json({ error: e.code });
+      return res.status(e.httpStatus).json({ error: e.code, ...(e.httpStatus === 503 ? { retryable: true } : {}) });
     }
     res.status(500).json({ error: 'recording_start_failed', message: e instanceof Error ? e.message : String(e) });
   }

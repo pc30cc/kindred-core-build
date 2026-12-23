@@ -83,6 +83,13 @@ describe("max_call_minutes_per_month — plan ceiling helper", () => {
     expect(d.reason).toBe("usage_unavailable");
   });
 
+  it("a plan that cannot be read → usage_unavailable, to be tried again", async () => {
+    entitlementResult.value = { allowed: false, reason: "rpc_error", plan: "error" };
+    const d = await checkPlanMonthlyMinutesCeiling(config, WS);
+    expect(d).toMatchObject({ allowed: false, reason: "usage_unavailable" });
+    expect(planMinutesDenialBody(d)).toMatchObject({ error: "usage_unavailable", upgrade_required: false, retryable: true });
+  });
+
   it("denial body is stable + capability-tagged", async () => {
     entitlementResult.value = { allowed: true, limit: 10, plan: "pro" };
     usageResult.value = { value: 10, supported: true };

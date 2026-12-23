@@ -269,6 +269,7 @@ public sealed partial class ColleaguesPage : Page
         {
             _messages[i].AvatarVisibility = wanted[i].AvatarVisibility;
             _messages[i].MetaVisibility = wanted[i].MetaVisibility;
+            _messages[i].Meta = wanted[i].Meta; // "seen" comes after the message is on screen
         }
         while (_messages.Count > i) _messages.RemoveAt(_messages.Count - 1);
         for (; i < wanted.Count; i++)

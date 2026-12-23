@@ -137,6 +137,7 @@ import {
   issueContinuityCookieForContact,
   ensureVisitorSessionRow,
   resolveSessionNetworkContext,
+  upsertVisitorPresence,
 } from '../services/widget/crossWidgetIdentity.js';
 import { widgetIdentityRouter } from './widgetIdentity.js';
 import { widgetAttachmentsRouter, attachUploadedFileToMessage, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
@@ -3275,12 +3276,8 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
           // The presence row and the first page view need only the session
           // id: written together.
           await Promise.all([
-            supabase.from('visitor_presence').insert({
-              workspace_id: workspaceId,
-              visitor_session_id: newSession.id,
-              status: 'online',
-              current_page: normalizedPageUrl,
-            }),
+            // The call widget of the same page may have made it already.
+            upsertVisitorPresence(supabase, workspaceId, newSession.id, normalizedPageUrl ?? null, { newSession: true }),
             // Always log the very first page view of a brand-new session.
             normalizedPageUrl
               ? recordVisitorPageView(config, supabase, {

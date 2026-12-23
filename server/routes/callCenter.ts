@@ -53,6 +53,7 @@ import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import { ARCHIVE_LIMIT, sendRecordingArchive, type ArchiveItem } from '../services/calls/recordingArchive.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
+import { callbackForPanel } from '../services/calls/callbacks.js';
 import {
   listDepartments, getDepartment, createDepartment, updateDepartment, deleteDepartment,
   listDepartmentAgents, addDepartmentAgent, updateDepartmentAgent, removeDepartmentAgent,
@@ -1897,7 +1898,7 @@ callCenterRouter.get('/callbacks', async (req, res) => {
   if (status) q = q.eq('status', status);
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: 'list_failed' });
-  res.json({ callbacks: data || [] });
+  res.json({ callbacks: (data || []).map(callbackForPanel) });
 });
 
 interface CallbackStateRow {

@@ -38,7 +38,7 @@ import { ChannelBadge, resolveChannelKey } from '@/components/inbox/ChannelBadge
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  getDisplayName, timeAgo,
+  contactSaveError, getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
   exportContactsToCSV,
 } from '@/features/contacts/utils';
@@ -196,7 +196,7 @@ export default function ContactsPage() {
       setCreateOpen(false);
       toast({ title: t('contacts.toastCreated') });
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 

@@ -27,11 +27,12 @@ import {
   resolveVisitorPresenceForSessions,
   resolveVisitorPresenceMode,
   applyVisitorPresence,
+  type VisitorPresenceResolution,
 } from './presenceSource.js';
 import { CANDIDATE_WINDOW_MS, listVisitorCandidates } from './candidateIndex.js';
 import { hydrateContactAvatars } from '../storage/urlResolver.js';
 import { isContactLocked, resolveContactChatLocks } from '../contactChatLocks.js';
-import { redactContact } from '../billing/locks/redact.js';
+import { redactContact, withoutStoredIp } from '../billing/locks/redact.js';
 
 /** The `visitor_sessions` columns this module reads off a joined row. */
 type VisitorSessionRow = {
@@ -83,7 +84,7 @@ async function contactsForPanel(config: ServerConfig, workspaceId: string, rows:
   const state = await resolveContactChatLocks(config, workspaceId);
   const lockedAny = state.enabled && (state.contact?.locked ?? 0) > 0;
   return rows.map((row) => {
-    const shown: Record<string, unknown> = lockedAny && isContactLocked(state, row) ? redactContact(row) : { ...row };
+    const shown: Record<string, unknown> = lockedAny && isContactLocked(state, row) ? redactContact(row) : { ...withoutStoredIp(row) };
     for (const key of LOCK_ONLY_COLUMNS) delete shown[key];
     return shown as VisitorContactRow;
   });
@@ -190,6 +191,27 @@ export function mergeStatus(
   if (presenceStatus === 'online' && ageMs > VISITOR_LIVENESS_ONLINE_MS) return 'idle';
 
   return (presenceStatus as VisitorIntelligenceItem['status']) ?? 'unknown';
+}
+
+/**
+ * The status of a session on every operator surface (the Visitors list, the
+ * visitor's card, the Inbox): realtime first, then the stored status, aged.
+ *
+ * A stored "online" that ages is "idle" only while realtime cannot tell. Where
+ * it can, a visitor who is not connected has left, however old the row is.
+ */
+export function visitorStatus(
+  live: VisitorPresenceResolution,
+  sessionId: string,
+  stored: { status?: string | null; updated_at?: string | null },
+  sessionLastSeen: string | null,
+): VisitorIntelligenceItem['status'] {
+  const updatedAt = stored.updated_at ?? null;
+  const realtimeTells = live.mode === 'realtime' && live.authoritative;
+  const status = realtimeTells && stored.status === 'online'
+    ? 'online'
+    : mergeStatus(stored.status ?? null, updatedAt, sessionLastSeen ?? '');
+  return applyVisitorPresence(live, sessionId, status, updatedAt ?? sessionLastSeen);
 }
 
 
@@ -406,13 +428,7 @@ export async function listVisitorIntelligence(
     const contact = contactId ? contactsById.get(contactId) ?? null : null;
     // Realtime membership wins; the DB-derived status is the fallback and the
     // handoff grace window prevents a false offline (see presenceSource.ts).
-    const dbStatus = mergeStatus(r.status, r.updated_at, session.last_seen_at);
-    const status = applyVisitorPresence(
-      presence,
-      session.id,
-      dbStatus,
-      r.updated_at ?? session.last_seen_at ?? null,
-    );
+    const status = visitorStatus(presence, session.id, r, session.last_seen_at ?? null);
     if (!opts.includeOffline && status === 'offline') continue;
 
     items.push({
@@ -460,6 +476,10 @@ export async function getVisitorIntelligence(
       : emptyProfileFallback(policy);
   };
 
+  // Realtime membership first, as in the list: a connected visitor who stays
+  // on one page writes nothing to the stored row (presenceSource.ts).
+  const live = await resolveVisitorPresenceForSessions(config, workspaceId, [sessionId]);
+
   const { data: presence } = await sb
     .from('visitor_presence')
     .select(`
@@ -495,7 +515,8 @@ export async function getVisitorIntelligence(
     }
     return {
       id: session.id, visitor_id: session.visitor_id, workspace_id: session.workspace_id,
-      status: 'offline', current_page: session.current_page,
+      status: applyVisitorPresence(live, session.id, 'offline', session.last_seen_at ?? null),
+      current_page: session.current_page,
       last_activity_at: session.last_seen_at, started_at: session.started_at,
       browser: session.browser, device: session.device, os: session.os, referrer: session.referrer,
       geo: net.geo,
@@ -534,7 +555,7 @@ export async function getVisitorIntelligence(
 
   return {
     id: session.id, visitor_id: session.visitor_id, workspace_id: session.workspace_id,
-    status: mergeStatus(presence.status, presence.updated_at, session.last_seen_at),
+    status: visitorStatus(live, session.id, presence, session.last_seen_at ?? null),
     current_page: presence.current_page ?? session.current_page,
     last_activity_at: presence.updated_at ?? session.last_seen_at,
     started_at: session.started_at,

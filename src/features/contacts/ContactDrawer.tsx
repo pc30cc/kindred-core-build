@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isPlanLockedError } from '@/lib/contacts-api';
-import { getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from './utils';
+import { contactSaveError, getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -112,7 +112,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
       toast({ title: t('contacts.toastUpdated') });
       setEditing(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 

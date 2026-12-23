@@ -12,7 +12,7 @@ import { Upload, FileText, ChevronRight, ChevronLeft, Loader2, CheckCircle2, Ale
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { parseCSV, CONTACT_FIELDS } from './utils';
+import { contactSaveError, parseCSV, CONTACT_FIELDS } from './utils';
 import { useBulkCreateContacts } from '@/hooks/useContacts';
 
 interface Props {
@@ -30,6 +30,9 @@ const STEPS: Array<{ key: Step; label: TranslationKey }> = [
   { key: 'done', label: 'contacts.importWizard.stepDone' },
 ];
 
+type TextField = 'name' | 'email' | 'phone' | 'notes';
+type ImportedContact = Partial<Record<TextField, string>> & { tags?: string[]; metadata: Record<string, string> };
+
 export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) {
   const { t, dir } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
@@ -38,7 +41,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ inserted: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; duplicates: number; skipped: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bulkCreate = useBulkCreateContacts(workspaceId);
 
@@ -86,10 +89,10 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
   };
 
   const buildContacts = () => {
-    const contacts: any[] = [];
+    const contacts: ImportedContact[] = [];
     let skipped = 0;
     rows.forEach((row) => {
-      const c: any = { metadata: {} };
+      const c: ImportedContact = { metadata: {} };
       headers.forEach((h, i) => {
         const target = mapping[h];
         const val = (row[i] ?? '').trim();
@@ -99,7 +102,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
         } else if (target === 'company') {
           c.metadata = { ...c.metadata, company: val };
         } else {
-          c[target] = val;
+          c[target as TextField] = val;
         }
       });
       if (!c.name && !c.email && !c.phone) {
@@ -116,10 +119,10 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
     try {
       const { contacts, skipped } = buildContacts();
       const res = await bulkCreate.mutateAsync(contacts);
-      setResult({ inserted: res.inserted, skipped });
+      setResult({ inserted: res.inserted, duplicates: res.duplicates, skipped });
       setStep('done');
-    } catch (e: any) {
-      toast({ title: t('contacts.importWizard.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('contacts.importFailed'), description: contactSaveError(e, t), variant: 'destructive' });
     } finally {
       setImporting(false);
     }
@@ -265,13 +268,20 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
             <div className="w-16 h-16 rounded-full bg-success/15 flex items-center justify-center mx-auto mb-3">
               <CheckCircle2 className="w-8 h-8 text-success" />
             </div>
-            <p className="text-base font-semibold text-foreground">{t('contacts.importWizard.complete')}</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              <span className="font-semibold text-success">{t('contacts.importWizard.imported', { count: result.inserted })}</span>
-              {result.skipped > 0 && (
-                <> · <span className="font-semibold text-warning">{t('contacts.importWizard.skippedRows', { count: result.skipped })}</span></>
-              )}
+            <p className="text-base font-semibold text-foreground">{t('contacts.importDoneTitle')}</p>
+            <p className="text-sm font-medium text-success mt-1">
+              {t('contacts.importDoneCount', { count: String(result.inserted) })}
             </p>
+            {result.duplicates > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importDoneDuplicates', { count: String(result.duplicates) })}
+              </p>
+            )}
+            {result.skipped > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importDoneBlank', { count: String(result.skipped) })}
+              </p>
+            )}
           </div>
         )}
 

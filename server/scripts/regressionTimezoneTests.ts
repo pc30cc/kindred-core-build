@@ -62,12 +62,21 @@ async function main() {
     assert(r.warning === null, 'daily => no warning');
   }
 
+  // 3b) daily, west of UTC, after today's time => tomorrow's
+  {
+    reset();
+    const sb = makeStubSb();
+    const r = await computeNextRunAt(sb, { frequency: 'daily', time_of_day: '08:00', timezone: 'America/New_York', metadata: {} }, from);
+    assert(r.next_run_at?.toISOString() === '2026-05-09T12:00:00.000Z', 'daily west of UTC => tomorrow');
+  }
+
   // 4) weekly with metadata.weekday
   {
     reset();
     const sb = makeStubSb();
     const r = await computeNextRunAt(sb, { frequency: 'weekly', time_of_day: '08:00', timezone: 'America/New_York', metadata: { weekday: 1 } }, from);
     assert(!!r.next_run_at && r.next_run_at.getTime() > from.getTime(), 'weekly => future timestamp');
+    assert(r.next_run_at?.toISOString() === '2026-05-11T12:00:00.000Z', 'weekly => the chosen weekday of the zone');
   }
 
   // 5) invalid timezone => UTC + warning

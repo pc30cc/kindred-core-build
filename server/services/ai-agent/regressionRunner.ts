@@ -98,6 +98,7 @@ function tzOffsetMinutes(date: Date, tz: string): number {
   return (asUTC - date.getTime()) / 60000;
 }
 
+/** `day` may run past the month's end: it is a calendar day, whatever the zone's offset. */
 function utcFromWallClock(year: number, month1: number, day: number, h: number, m: number, tz: string): Date {
   const naiveUtc = Date.UTC(year, month1 - 1, day, h, m, 0);
   let guess = new Date(naiveUtc);
@@ -206,35 +207,29 @@ export async function computeNextRunAt(
     return { next_run_at: new Date(from.getTime() + ms), resolved_timezone: tz, warning };
   }
 
-  if (schedule.frequency === 'daily') {
-    const t = partsInTz(from, tz);
-    let candidate = utcFromWallClock(t.year, t.month, t.day, hhmm.h, hhmm.m, tz);
-    if (candidate.getTime() <= from.getTime()) {
-      const tomorrow = new Date(Date.UTC(t.year, t.month - 1, t.day) + 86_400_000);
-      const tt = partsInTz(tomorrow, tz);
-      candidate = utcFromWallClock(tt.year, tt.month, tt.day, hhmm.h, hhmm.m, tz);
+  const t = partsInTz(from, tz);
+  /** The first `time_of_day` after `from`, `daysAhead` calendar days from today or `stepDays` later. */
+  const firstAfter = (daysAhead: number, stepDays: number): Date => {
+    let days = daysAhead;
+    let candidate = utcFromWallClock(t.year, t.month, t.day + days, hhmm.h, hhmm.m, tz);
+    // A run is never planned in the past: a schedule left there is due again on every poll.
+    while (candidate.getTime() <= from.getTime()) {
+      days += stepDays;
+      candidate = utcFromWallClock(t.year, t.month, t.day + days, hhmm.h, hhmm.m, tz);
     }
-    return { next_run_at: candidate, resolved_timezone: tz, warning };
+    return candidate;
+  };
+
+  if (schedule.frequency === 'daily') {
+    return { next_run_at: firstAfter(0, 1), resolved_timezone: tz, warning };
   }
 
   // weekly
   const meta = (schedule.metadata || {}) as Record<string, unknown>;
   const targetWeekday = typeof meta.weekday === 'number' && meta.weekday >= 0 && meta.weekday <= 6
     ? (meta.weekday as number) : null;
-  const t = partsInTz(from, tz);
-  let candidate = utcFromWallClock(t.year, t.month, t.day, hhmm.h, hhmm.m, tz);
-  if (targetWeekday == null) {
-    if (candidate.getTime() <= from.getTime()) {
-      candidate = new Date(candidate.getTime() + 7 * 86_400_000);
-    }
-  } else {
-    let daysAhead = (targetWeekday - t.weekday + 7) % 7;
-    if (daysAhead === 0 && candidate.getTime() <= from.getTime()) daysAhead = 7;
-    const target = new Date(Date.UTC(t.year, t.month - 1, t.day) + daysAhead * 86_400_000);
-    const tt = partsInTz(target, tz);
-    candidate = utcFromWallClock(tt.year, tt.month, tt.day, hhmm.h, hhmm.m, tz);
-  }
-  return { next_run_at: candidate, resolved_timezone: tz, warning };
+  const daysAhead = targetWeekday == null ? 0 : (targetWeekday - t.weekday + 7) % 7;
+  return { next_run_at: firstAfter(daysAhead, 7), resolved_timezone: tz, warning };
 }
 
 export async function listRegressionSchedules(

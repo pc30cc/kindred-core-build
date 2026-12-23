@@ -22,6 +22,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   rpc: vi.fn(),
   calls: [] as Array<{ name: string; args: unknown }>,
+  tables: {} as Record<string, unknown[]>,
 }));
 
 vi.mock('../../../../server/supabase.js', () => ({
@@ -31,6 +32,17 @@ vi.mock('../../../../server/supabase.js', () => ({
       const result = Promise.resolve().then(() => h.rpc(name, args));
       return Object.assign(result, { range: () => result });
     },
+    from: (table: string) => {
+      const rows = h.tables[table] ?? [];
+      const q = {
+        select: () => q,
+        eq: () => q,
+        is: () => q,
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(ok),
+      };
+      return q;
+    },
   }),
 }));
 
@@ -38,6 +50,7 @@ import {
   clearLockStateCache,
   clockDeadline,
   hasAnyLock,
+  nextDeletionAt,
   parseCutoffRow,
   resolveLockState,
   unlockedState,
@@ -329,6 +342,32 @@ describe('clockDeadline', () => {
     expect(clockDeadline(chat, 60, now)?.toISOString()).toBe('2026-12-01T00:00:00.000Z');
     expect(clockDeadline(chat, null, now)).toBeNull();
     expect(clockDeadline({ ...chat, deleted_at: '2026-12-01T01:00:00Z' }, 60, now)).toBeNull();
+  });
+});
+
+describe('the next deletion date', () => {
+  const now = Date.parse('2026-10-11T00:00:00Z');
+  const chat = { kind: 'conversation', notice_30_at: '2026-10-02T00:00:00Z', notice_7_at: null, deleted_at: null, plan_id: 'plan-now' };
+
+  beforeEach(() => {
+    clearLockStateCache();
+    h.rpc.mockImplementation((name: string) => ({ data: name === 'billing_effective_plan_id' ? 'plan-now' : true, error: null }));
+    h.tables = { billing_plans: [{ locked_data_retention_days: 60 }] };
+  });
+
+  it('is the earliest one of the clocks of the plan in force', async () => {
+    h.tables.billing_lock_clocks = [
+      { ...chat, episode_key: '2026-12-15', since: '2026-10-05T00:00:00Z' },
+      { ...chat, episode_key: '2026-12-01', since: '2026-10-05T00:00:00Z' },
+      // A clock of the plan before, not replaced yet.
+      { ...chat, episode_key: '2026-11-05', since: '2026-09-05T00:00:00Z', plan_id: 'plan-before' },
+    ];
+    expect(await nextDeletionAt(config, WS, now)).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  it('is none while chats are only noted as locked, without a batch', async () => {
+    h.tables.billing_lock_clocks = [{ ...chat, episode_key: 'start', since: '2026-10-05T00:00:00Z', notice_30_at: null }];
+    expect(await nextDeletionAt(config, WS, now)).toBeNull();
   });
 });
 

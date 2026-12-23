@@ -349,7 +349,7 @@ days) and the end of a trial, pruning of unfinished payments (30 days), and
 the `locks` step of phase 4 (below: a paused member's open chats back to the
 queue, the deletion clock, the 30/7-day notices and the deletion; it acts
 only while the edition's billing locks are on, at most 200 workspaces an
-hour). A
+hour, a quarter of them kept for workspaces without an open clock). A
 reminder is recorded in `billing_accounts.notices_sent` before it is sent
 and taken back if the mail fails, so it goes out once. `SIMPLE_BILLING_JOB=off`
 stops both on that process (renewals, the move to Free, AI credit and
@@ -668,12 +668,20 @@ at the next read, without writing anything to the locked rows.
   minutes. It deletes only rows locked now and announced by the 30-day
   notice (`billing_locked_delete_targets`: created before it and past the
   cutoff it named, so a limit lowered later locks more rows that wait for
-  an episode, and notices, of their own), then the storage objects of the
-  rows that are gone. Chats go in monthly batches (the 1st, 00:00 UTC) with
-  the cutoff fixed when the 30-day notice goes out. Upgrading, deleting
-  rows or raising a limit removes the clock. Members are never deleted,
-  nor are modules or channels. Turning the switch off re-indexes the AI
-  knowledge of the workspaces whose articles were locked.
+  an episode, and notices, of their own; a contact that began to count
+  after the notice, `contacts.counted_since`, waits too), then the storage
+  objects of the rows that are gone. Chats go in monthly batches (the 1st,
+  00:00 UTC) with the cutoff fixed when the 30-day notice goes out, the
+  first batch no sooner than L days after chats were first seen locked (the
+  clock's row `start`). A clock runs on one plan (381): any change of plan
+  starts it again with new notices, an upgrade that still leaves rows over
+  the limit included, and a plan without L has none. Deleting rows or
+  raising a limit until nothing is locked removes it; rows a raised limit
+  unlocked are never deleted under a notice sent before. The report's
+  `first_deletion_not_before` is the earliest date the running clock
+  allows. Members are never deleted, nor are modules or channels. Turning
+  the switch off re-indexes the AI knowledge of the workspaces whose
+  articles were locked.
 - **Deploying.** On WebYar build the three indexes of 265's header with
   `CREATE INDEX CONCURRENTLY` first, then apply 265 by hand (after 264) as every
   migration. Nothing changes until the switch is turned on.

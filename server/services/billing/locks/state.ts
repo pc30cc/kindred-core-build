@@ -352,12 +352,14 @@ export async function nextDeletionAt(config: ServerConfig, workspaceId: string, 
     if (retention === null) return null;
     const { data, error } = await sb
       .from('billing_lock_clocks')
-      .select('kind, episode_key, since, cutoff_at, locked_count, notice_30_at, notice_7_at, deleted_at')
+      .select('kind, episode_key, since, cutoff_at, locked_count, notice_30_at, notice_7_at, deleted_at, plan_id')
       .eq('workspace_id', workspaceId)
       .is('deleted_at', null);
     if (error) throw error;
     let best: number | null = null;
-    for (const row of (data ?? []) as LockClockRow[]) {
+    for (const row of (data ?? []) as Array<LockClockRow & { plan_id?: string | null }>) {
+      // A clock of the plan before deletes nothing; the hourly run replaces it.
+      if (row.plan_id && row.plan_id !== planId) continue;
       const at = clockDeadline(row, retention, now)?.getTime() ?? null;
       if (at !== null && (best === null || at < best)) best = at;
     }

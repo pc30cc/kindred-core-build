@@ -930,7 +930,7 @@ knowledgeRouter.get('/data-sources', async (req: Request, res: Response) => {
 const websiteCreateSchema = z.object({
   workspaceId: z.string().uuid(),
   name: z.string().min(1).max(160).optional(),
-  base_url: z.string().url().optional(),
+  base_url: z.string().url().max(2048).optional(),
   include_rules: z.array(z.string().max(500)).max(50).optional(),
   exclude_rules: z.array(z.string().max(500)).max(50).optional(),
   crawl_depth: z.number().int().min(1).max(5).default(2),

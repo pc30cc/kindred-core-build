@@ -78,8 +78,9 @@ export function canonicalize(rawUrl: string, baseUrl?: string): CanonResult {
   for (const [k, v] of keep) u.searchParams.append(k, v);
 
   // Trailing slash: keep root "/", remove trailing "/" elsewhere for stable hashes.
+  // A run of slashes is read from its first one only, however long it is.
   if (u.pathname.length > 1 && u.pathname.endsWith('/')) {
-    u.pathname = u.pathname.replace(/\/+$/, '');
+    u.pathname = u.pathname.replace(/(?<!\/)\/+$/, '');
   }
 
   return { ok: true, url: u.toString() };
@@ -94,14 +95,29 @@ export function isSameDomain(targetUrl: string, rootHost: string): boolean {
 
 function pathMatches(path: string, rule: string): boolean {
   if (!rule) return false;
-  if (rule.includes('*')) {
-    // Simple glob: * matches any chars except newline.
-    const re = new RegExp('^' + rule.split('*').map(escapeReg).join('.*') + '$');
-    return re.test(path);
-  }
+  if (rule.includes('*')) return globMatches(path, rule);
   return path === rule || path.startsWith(rule.endsWith('/') ? rule : rule + '/') || path === rule;
 }
-function escapeReg(s: string): string { return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'); }
+
+/**
+ * Simple glob over the whole path: * matches any characters, or none. The
+ * parts between the stars are looked for in order, each once, so a rule with
+ * many stars costs no more than one with a few.
+ */
+function globMatches(path: string, rule: string): boolean {
+  const parts = rule.split('*');
+  const first = parts.shift() ?? '';
+  const last = parts.pop() ?? '';
+  const end = path.length - last.length;
+  if (first.length > end || !path.startsWith(first) || !path.endsWith(last)) return false;
+  let at = first.length;
+  for (const part of parts) {
+    at = path.indexOf(part, at);
+    if (at < 0) return false;
+    at += part.length;
+  }
+  return at <= end;
+}
 
 export interface PathFilter {
   include: string[];

@@ -6,7 +6,11 @@
  *
  *   - Widget → Domains: `max_widget_domains` is checked only when a save adds
  *     a site. A list above the number (the plan was changed) can be shortened
- *     one site at a time and resent in another spelling, never grown.
+ *     one site at a time and resent in another spelling, never grown;
+ *   - Widget → Appearance: without `widget_appearance` the colour, position,
+ *     name and language take only their defaults, as the template does;
+ *   - Widget → Behaviour: without `widget_behavior` the tab's settings take no
+ *     change, except the inactivity close, which every plan has.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -109,4 +113,54 @@ describe('allowed_domains above the plan\'s number', () => {
     state.db.failing.add('widget_settings');
     expect((await patch({ allowed_domains: SITES.slice(1) })).status).toBe(500);
   });
+});
+
+describe('a plan without widget_appearance', () => {
+  beforeEach(() => { state.features = { widget_appearance: false }; });
+
+  it.each([
+    [{ primary_color: '#FF0000' }], [{ position: 'bottom-left' }], [{ brand_name: 'Other' }], [{ widget_language: 'fa' }],
+  ])('refuses %j', async (body) => {
+    const before = { ...row() };
+    const res = await patch(body);
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: 'plan_upgrade_required', denied: ['widget_appearance'] });
+    expect(row()).toEqual(before);
+  });
+
+  it('takes the defaults, and names the capability once', async () => {
+    const res = await patch({ primary_color: null, position: 'bottom-right', brand_name: null, widget_language: 'auto' });
+    expect(res.status).toBe(200);
+    expect((await patch({ primary_color: '#FF0000', brand_name: 'Other' })).body.denied).toEqual(['widget_appearance']);
+  });
+});
+
+describe('a plan without widget_behavior', () => {
+  beforeEach(() => { state.features = { widget_behavior: false }; });
+
+  it.each([
+    [{ chat_enabled: false }], [{ kb_enabled: true }], [{ visitor_tracking_enabled: false }], [{ attachments_enabled: true }],
+    [{ voice_notes_enabled: true }], [{ emoji_enabled: false }], [{ store_raw_ip: true }], [{ assignment_mode: 'auto' }],
+    [{ last_agent_routing_enabled: false }], [{ last_agent_window_days: 3 }], [{ default_max_concurrent_chats: 9 }],
+    [{ first_response_timeout_minutes: 5 }],
+  ])('refuses %j', async (body) => {
+    const res = await patch(body);
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: 'plan_upgrade_required', denied: ['widget_behavior'] });
+  });
+
+  it('the inactivity close, the other tabs and Settings → Privacy still save', async () => {
+    for (const body of [
+      { inactivity_close_hours: 12 }, { enabled: false }, { primary_color: '#FF0000' }, { live_chat_enabled: false },
+      { tracking_requires_consent: true }, { visitor_data_retention_days: 60 }, { smart_engagement_enabled: true },
+    ]) {
+      expect((await patch(body)).status, JSON.stringify(body)).toBe(200);
+    }
+  });
+});
+
+it('a plan with both takes every one of them', async () => {
+  const res = await patch({ primary_color: '#FF0000', position: 'bottom-left', brand_name: 'Other', widget_language: 'fa', chat_enabled: false });
+  expect(res.status).toBe(200);
+  expect(row()).toMatchObject({ primary_color: '#FF0000', brand_name: 'Other', chat_enabled: false });
 });

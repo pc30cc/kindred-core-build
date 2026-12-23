@@ -37,6 +37,27 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
 };
 
 /**
+ * Widget → Behaviour's settings (WidgetPage's Behaviour tab). Without
+ * `widget_behavior` they stay in force as stored and take no change; each
+ * switch also has its own capability above. `inactivity_close_hours` is not
+ * one of them: every plan has it.
+ */
+const WIDGET_BEHAVIOR_COLUMNS = [
+  'chat_enabled',
+  'kb_enabled',
+  'visitor_tracking_enabled',
+  'attachments_enabled',
+  'voice_notes_enabled',
+  'emoji_enabled',
+  'store_raw_ip',
+  'assignment_mode',
+  'last_agent_routing_enabled',
+  'last_agent_window_days',
+  'default_max_concurrent_chats',
+  'first_response_timeout_minutes',
+] as const;
+
+/**
  * Appearance fields the workspace may only author when the plan allows it.
  * When denied the column is reset to `reset` (null → locale/platform default)
  * both on save and in the outgoing bootstrap payload.
@@ -60,6 +81,13 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   // the Super Admin's option defaults.
   widget_template_id: { capability: 'widget_appearance', reset: null },
   widget_template_options: { capability: 'widget_appearance', reset: {} },
+  // The rest of the Appearance editor without a capability of its own: what a
+  // workspace that chose nothing has (the brand's colour, the workspace's
+  // name, the visitor's language, else `locale`).
+  primary_color: { capability: 'widget_appearance', reset: null },
+  position: { capability: 'widget_appearance', reset: 'bottom-right' },
+  brand_name: { capability: 'widget_appearance', reset: null },
+  widget_language: { capability: 'widget_appearance', reset: 'auto' },
 };
 
 const MODULE_KEYS = new Set(['chat', 'knowledge_base', 'visitor_tracking']);
@@ -312,9 +340,12 @@ export function guardWidgetSettingsPatch(
     if (ent.features[def.capability] !== false) continue;
     const value = patch[column];
     const isDefault = value === def.reset || value === null || value === '' || value === undefined || isEmptyObject(value);
-    if (!isDefault) denied.push(def.capability);
+    if (!isDefault && !denied.includes(def.capability)) denied.push(def.capability);
   }
 
+  if (ent.features.widget_behavior === false && WIDGET_BEHAVIOR_COLUMNS.some((column) => column in patch)) {
+    denied.push('widget_behavior');
+  }
 
   if ('assignment_mode' in patch
       && patch.assignment_mode !== 'manual'

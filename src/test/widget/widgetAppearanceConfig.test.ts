@@ -12,7 +12,10 @@
  *     (shared/widgetColor.ts), so a stored seed or a value that is no colour
  *     never reaches the widget as one;
  *   - the launcher image is served only while the plan includes the launcher
- *     style (widget_launcher_icon), like the icon.
+ *     style (widget_launcher_icon), like the icon;
+ *   - without widget_appearance visitors get what a workspace that chose
+ *     nothing has: the brand's colour, bottom right, the workspace's name and
+ *     the language of their browser.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
@@ -103,5 +106,24 @@ describe('the launcher image follows the launcher style\'s capability', () => {
     const denied = await body('iran', {});
     expect(denied.fab.imageUrl ?? null).toBeNull();
     expect(denied.fab.icon).toBe('chat');
+  });
+});
+
+describe('a plan without widget_appearance', () => {
+  const own = { primary_color: '#0EA5E9', position: 'bottom-left', brand_name: 'My shop', widget_language: 'fa', locale: 'en' };
+
+  it('the stored look is worn with it, the platform defaults without it', async () => {
+    const allowed = await body('international', own);
+    expect(allowed).toMatchObject({
+      primaryColor: '#0EA5E9', position: 'bottom-left', brandName: 'My shop', workspaceName: 'My shop', widgetLanguage: 'fa', locale: 'fa',
+    });
+
+    holder.deny = new Set(['widget_appearance']);
+    const denied = await body('international', own, { branding: { primary_color: null } });
+    const unset = await body('international', { primary_color: null, position: 'bottom-right', brand_name: null, widget_language: 'auto', locale: 'en' }, { branding: { primary_color: null } });
+    for (const key of ['primaryColor', 'position', 'brandName', 'workspaceName', 'widgetLanguage', 'locale']) {
+      expect(denied[key], key).toEqual(unset[key]);
+    }
+    expect(denied).toMatchObject({ primaryColor: '#3B82F6', position: 'bottom-right', widgetLanguage: 'auto', locale: 'en' });
   });
 });

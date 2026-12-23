@@ -530,7 +530,11 @@ Migration `275_widget_template_catalog.sql`; the rules are
   template is enabled again. The `PATCH` refuses an id that is not enabled
   (400 `template_not_available`) and answers 409 `migration_required` before
   275; a plan without the Appearance editor gets 403 `plan_upgrade_required`
-  (the card is shown disabled with the upgrade hint).
+  (the card is shown disabled with the upgrade hint). The widget's
+  colour, position, display name and language follow the same key: without
+  it visitors get the defaults (the brand's colour, bottom right, the
+  workspace's name, the visitor's language) and the `PATCH` takes only
+  those; the stored values are kept and come back with the plan.
 - **Template options** (`widget_settings.widget_template_options`, one flat
   object; unknown keys dropped, invalid values refused): Template 1 reads
   `navStyle` (`vb` default, `va`, `vc`, `vd`), `navMode` (`active` default,

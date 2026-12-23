@@ -80,6 +80,7 @@ vi.mock('../../../server/services/auth/identity.js', () => ({
 vi.mock('../../../server/services/auth/password.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/auth/password.js')>()),
   verifyPassword: vi.fn(async (hash: string, password: string) => hash === `hash of ${password}`),
+  matchTypedPassword: vi.fn(async (hash: string, password: string) => (hash === `hash of ${password}` ? password : null)),
   needsRehash: () => false,
 }));
 

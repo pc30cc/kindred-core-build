@@ -15,6 +15,12 @@ describe('Raychat pre-chat form', () => {
     ['مقصد سفر string', '-'],
   ])('answers «%s»', (hint, value) => expect(raychatFieldValue(hint, identity)).toBe(value));
 
+  it('types digits only into a number field', () => {
+    expect(raychatFieldValue('کد سفارش number', identity, 'number')).toBe('0');
+    expect(raychatFieldValue('شماره تماس number', { ...identity, phone: '+98 912 000 0000' }, 'number')).toBe('989120000000');
+    expect(raychatFieldValue('شماره تماس number', { ...identity, phone: '' }, 'number')).toBe('');
+  });
+
   it('has no answer when the identity lacks the value', () => {
     expect(raychatFieldValue('شماره موبایل', { ...identity, phone: '' })).toBe('');
   });

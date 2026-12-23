@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { httpStatusOf } from '@/lib/queryRetry';
 import type { VisitorSession, VisitorPresence } from '@/types/models';
 import {
   fetchLiveVisitors,
@@ -100,7 +101,8 @@ export function useVisitorDetail(workspaceId: string | undefined, sessionId: str
     queryKey: ['visitor-intel-detail', workspaceId, sessionId],
     queryFn: () => fetchVisitorDetail(workspaceId!, sessionId!),
     enabled: !!workspaceId && !!sessionId,
-    refetchInterval: 15_000,
+    // A session that is gone does not come back.
+    refetchInterval: (q) => (httpStatusOf(q.state.error) === 404 ? false : 15_000),
   });
 }
 

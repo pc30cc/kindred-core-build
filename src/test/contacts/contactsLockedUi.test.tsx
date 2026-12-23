@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   contactError: null as unknown,
   readIds: [] as Array<string | undefined>,
   deleteMutate: vi.fn(async () => undefined),
+  refetch: vi.fn(),
 }));
 
 vi.mock('@/i18n', () => ({
@@ -50,7 +51,7 @@ vi.mock('@/hooks/useContacts', () => ({
   useContacts: () => ({ data: h.contacts, isLoading: false }),
   useCreateContact: () => ({ mutateAsync: vi.fn() }),
   useBulkDeleteContacts: () => ({ mutateAsync: vi.fn() }),
-  useContact: () => ({ data: undefined, isLoading: false, error: h.contactError }),
+  useContact: () => ({ data: undefined, isLoading: false, error: h.contactError, refetch: h.refetch }),
   useContactConversations: (id: string | undefined) => { h.readIds.push(id); return { data: undefined }; },
   useUpdateContact: () => ({ mutateAsync: vi.fn() }),
   useDeleteContact: () => ({ mutateAsync: h.deleteMutate }),
@@ -128,5 +129,14 @@ describe('ContactDetailPage — a locked contact', () => {
     const { container } = render(<ContactDetailPage />);
     expect(container.querySelector('[data-page-locked="contact"]')).toBeNull();
     expect(container.querySelector('[data-page-empty="contact"]')).toBeTruthy();
+  });
+
+  it('any other failure is not "not found": it says so and offers another try', () => {
+    h.contactError = new Error('Internal error');
+    const { getByText, queryByText } = render(<ContactDetailPage />);
+    expect(getByText('contacts.loadFailed')).toBeTruthy();
+    expect(queryByText('contacts.notFound')).toBeNull();
+    fireEvent.click(getByText('common.retry'));
+    expect(h.refetch).toHaveBeenCalledTimes(1);
   });
 });

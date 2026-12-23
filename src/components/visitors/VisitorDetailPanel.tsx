@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import { contactDisplayName } from '@/lib/contact-display';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { OsAvatar } from '@/components/visitors/OsIcon';
+import { httpStatusOf } from '@/lib/queryRetry';
 import { conversationsApi } from '@/lib/conversations-api';
 import type { VisitorIntelItem } from '@/lib/visitors-api';
 import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
@@ -31,7 +32,7 @@ interface Props {
  */
 export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useVisitorDetail(workspaceId, sessionId);
+  const { data, isLoading, error, refetch } = useVisitorDetail(workspaceId, sessionId);
   const history = useVisitorPageHistory(workspaceId, sessionId);
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
@@ -91,7 +92,16 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 animate-fade-in">
-        {isLoading || !data ? (
+        {error && !data ? (
+          <div role="alert" className="py-10 flex flex-col items-center gap-3 text-center text-sm text-muted-foreground">
+            {httpStatusOf(error) === 404 ? t('visitors.drawerNotFound') : (
+              <>
+                {t('visitors.drawerFailed')}
+                <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('visitors.errorRetry')}</Button>
+              </>
+            )}
+          </div>
+        ) : isLoading || !data ? (
           <div className="py-10 text-center text-sm text-muted-foreground">
             {t('visitors.drawerLoading')}
           </div>

@@ -3,6 +3,7 @@
  *   - an edit belongs to the contact it was started on: closing the drawer or
  *     opening another contact ends it, and a save carries only that contact's
  *     own values;
+ *   - a contact it could not show is "not found" only when the server said so;
  *   - a past conversation opens the Inbox on that conversation.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -11,6 +12,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 const h = vi.hoisted(() => ({
   contacts: {} as Record<string, Record<string, unknown>>,
   navigate: vi.fn(),
+  error: null as unknown,
   update: vi.fn(async (_patch: Record<string, unknown>) => undefined),
 }));
 
@@ -29,7 +31,7 @@ vi.mock('@/hooks/useVisitorNetwork', async (importOriginal) => ({
 }));
 vi.mock('@/components/privacy/ContactPrivacyActions', () => ({ ContactPrivacyActions: () => null }));
 vi.mock('@/hooks/useContacts', () => ({
-  useContact: (id: string | undefined) => ({ data: id ? h.contacts[id] : undefined, isLoading: false }),
+  useContact: (id: string | undefined) => ({ data: id ? h.contacts[id] : undefined, isLoading: false, error: h.error, refetch: vi.fn() }),
   useContactConversations: () => ({
     data: [{ id: 'conv-7', subject: 'Order 12', status: 'closed', updated_at: '2026-01-02T00:00:00Z' }],
   }),
@@ -37,6 +39,7 @@ vi.mock('@/hooks/useContacts', () => ({
   useDeleteContact: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+import { PlanLockedError } from '@/lib/contacts-api';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
 
 const contact = (id: string, name: string) => ({
@@ -49,6 +52,7 @@ const inputs = () => Array.from(document.querySelectorAll('input')).map((i) => i
 beforeEach(() => {
   h.navigate.mockReset();
   h.update.mockClear();
+  h.error = null;
   h.contacts = { a: contact('a', 'Alice'), b: contact('b', 'Bob') };
 });
 
@@ -79,5 +83,16 @@ describe('ContactDrawer', () => {
     fireEvent.mouseDown(tab, { button: 0 });
     fireEvent.click(screen.getByText('Order 12'));
     expect(h.navigate).toHaveBeenCalledWith('/acme/inbox?c=conv-7');
+  });
+
+  it.each([
+    ['contacts.notFound', null],
+    ['contacts.loadFailed', new Error('down')],
+    ['contacts.locked.error', new PlanLockedError({ error: 'contact_locked', upgrade_required: true, limit: 1 })],
+  ])('says %s', (text, error) => {
+    h.error = error;
+    render(drawer('gone'));
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(!!screen.queryByText('common.retry')).toBe(text === 'contacts.loadFailed');
   });
 });

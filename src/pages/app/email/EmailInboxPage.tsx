@@ -827,7 +827,7 @@ function ThreadView({
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useEmailThread(workspaceId, scope, threadId, row, mailbox);
+  const { data, isLoading, error, refetch } = useEmailThread(workspaceId, scope, threadId, row, mailbox);
   const setRead = useSetEmailThreadRead(workspaceId, scope, mailbox);
   const setStarred = useSetEmailThreadStarred(workspaceId, scope, mailbox);
 
@@ -839,6 +839,21 @@ function ThreadView({
   }, [threadId, data?.thread?.isRead]);
 
   if (isLoading || !data) {
+  if (error && !data) {
+    const gone = error instanceof EmailInboxApiError && error.status === 404;
+    return (
+      <div data-email="reader" role="alert" className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
+        <AlertCircle className="h-5 w-5 text-destructive" />
+        {t(gone ? 'emailInbox.threadNotFound' : 'emailInbox.threadLoadFailed')}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {!gone && <Button variant="outline" size="sm" onClick={() => void refetch()}>{t('emailInbox.retry')}</Button>}
+          {/* On a phone the reader stands in the list's place. */}
+          <Button variant="ghost" size="sm" onClick={() => navigate(wsPath('/email'))}>{t('artInbox.backToEmails')}</Button>
+        </div>
+      </div>
+    );
+  }
+
     return (
       <div data-email="reader" className="flex min-w-0 flex-1 flex-col gap-4 p-4">
         <Skeleton className="h-6 w-2/3" />
@@ -1028,8 +1043,10 @@ export default function EmailInboxPage() {
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams, t]);
 
-  const { data: gmailConnectionData, isLoading: gmailConnectionLoading, isSuccess: gmailConnectionKnown } = useGmailConnection(workspaceId);
-  const { data: yahooConnectionData, isLoading: yahooConnectionLoading, isSuccess: yahooConnectionKnown } = useYahooConnection(workspaceId);
+  const gmailConnection = useGmailConnection(workspaceId);
+  const yahooConnection = useYahooConnection(workspaceId);
+  const { data: gmailConnectionData, isLoading: gmailConnectionLoading, isSuccess: gmailConnectionKnown } = gmailConnection;
+  const { data: yahooConnectionData, isLoading: yahooConnectionLoading, isSuccess: yahooConnectionKnown } = yahooConnection;
 
   // A workspace may have Gmail and Yahoo Mail both connected (the apps can
   // connect either). The page shows one at a time, Gmail first, and names it
@@ -1074,6 +1091,19 @@ export default function EmailInboxPage() {
   }
 
   if (!mailbox || !connectedAccount) {
+  // Asked and not answered: whether a mailbox is connected is not known, so
+  // connecting one is not offered.
+  const unanswered = [gmailConnection, yahooConnection].filter((q) => q.isError && !q.data);
+  if (!mailbox && unanswered.length > 0) {
+    return (
+      <div data-email="connection-failed" role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
+        <AlertCircle className="h-5 w-5 text-destructive" />
+        {t('emailInbox.loadFailed')}
+        <Button variant="outline" size="sm" onClick={() => unanswered.forEach((q) => void q.refetch())}>{t('emailInbox.retry')}</Button>
+      </div>
+    );
+  }
+
     return <ConnectEmailCard workspaceId={workspaceId} />;
   }
 

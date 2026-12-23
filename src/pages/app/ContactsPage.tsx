@@ -25,7 +25,7 @@ import {
 import {
   Plus, Search, Filter, Download, Upload, MoreHorizontal, Star, Eye,
   Mail, Phone, Users, ChevronDown, Trash2, Loader2, FileDown, X, Lock,
-  MessageSquare, PhoneCall,
+  MessageSquare, PhoneCall, AlertCircle,
 } from 'lucide-react';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { cn } from '@/lib/utils';
@@ -52,7 +52,7 @@ export default function ContactsPage() {
   const navigate = useNavigate();
   const { slug: wsSlug } = useParams();
   const workspace = useCurrentWorkspace();
-  const { data: contacts, isLoading } = useContacts(workspace?.id);
+  const { data: contacts, isLoading, isError, refetch } = useContacts(workspace?.id);
   const { data: channels } = useContactChannels(workspace?.id);
   const createContact = useCreateContact(workspace?.id);
   const bulkDelete = useBulkDeleteContacts();
@@ -450,6 +450,13 @@ export default function ContactsPage() {
         {isLoading ? (
           <div className="flex items-center justify-center py-24">
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
+          </div>
+        ) : isError && !contacts ? (
+          // The list could not be read: it says so, never that it is empty.
+          <div data-page-error="contacts" role="alert" className="flex flex-col items-center gap-3 py-24 px-6 text-center">
+            <AlertCircle className="w-6 h-6 text-destructive" />
+            <p className="text-sm text-muted-foreground">{t('contacts.listFailed')}</p>
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
           </div>
         ) : !filtered.length ? (
           <EmptyState

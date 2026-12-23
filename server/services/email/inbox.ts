@@ -16,6 +16,11 @@
  * of the two, if either, is connected for this workspace) and `composeReply`
  * (which job type/payload shape to enqueue) branch on `integration.provider`.
  *
+ * A stored thread belongs to one mailbox (`email_threads.integration_id`), and
+ * every read and write below names it: a workspace may hold rows of a mailbox
+ * that is no longer connected (another Yahoo address, Gmail from before it went
+ * live), and they are never shown or answered as this one's.
+ *
  * GMAIL IS THE EXCEPTION: a connected Gmail mailbox is read live from Gmail
  * and nothing of its content is stored here (./gmailLive.ts,
  * docs/EMAIL_INBOX_ARCHITECTURE.md). Every exported function below routes a
@@ -258,12 +263,10 @@ export async function listThreads(
     .from('email_threads')
     .select('id, provider, subject, participants, last_message_at, is_read, is_starred, labels')
     .eq('workspace_id', workspaceId)
+    .eq('integration_id', integration.id)
     .order('last_message_at', { ascending: false, nullsFirst: false })
     .limit(limit + 1);
 
-  // A client that picked this mailbox sees its threads only (as its unread
-  // count in listMailboxes does), never rows of another mailbox.
-  if (provider) query = query.eq('integration_id', integration.id);
   if (opts.before) query = query.lt('last_message_at', opts.before);
   if (sentThreadIds) query = query.in('id', sentThreadIds);
   if (opts.unreadOnly) query = query.eq('is_read', false);
@@ -327,9 +330,28 @@ async function resolveAttachmentUrls(
   );
 }
 
+/** Whether a stored message is in one of this mailbox's threads. */
+async function isMailboxMessage(
+  sb: ReturnType<typeof getServiceClient>,
+  mailbox: ChannelIntegration,
+  messageId: string,
+): Promise<boolean> {
+  const { data: message, error } = await sb.from('email_messages').select('thread_id').eq('id', messageId).maybeSingle();
+  if (error) throw new EmailInboxError('email_provider_error', error.message);
+  if (!message) return false;
+  const { data: thread, error: threadError } = await sb
+    .from('email_threads')
+    .select('id')
+    .eq('id', (message as { thread_id: string }).thread_id)
+    .eq('integration_id', mailbox.id)
+    .maybeSingle();
+  if (threadError) throw new EmailInboxError('email_provider_error', threadError.message);
+  return !!thread;
+}
+
 /**
  * One mailbox attachment's bytes, for the signed-in download route: looked up
- * by id within the workspace, read by key from the current provider.
+ * by id within the mailbox, read by key from the current provider.
  */
 export async function getAttachmentFile(
   config: ServerConfig,
@@ -337,10 +359,10 @@ export async function getAttachmentFile(
   attachmentId: string,
   provider?: EmailProvider,
 ): Promise<{ data: Buffer; filename: string; contentType: string } | null> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await getGmailAttachment(config, gmail, attachmentId);
+      return await getGmailAttachment(config, mailbox, attachmentId);
     } catch (err) {
       rethrowLive(err);
     }
@@ -348,12 +370,12 @@ export async function getAttachmentFile(
   const sb = getServiceClient(config);
   const { data: row } = await sb
     .from('email_attachments')
-    .select('id, filename, content_type, storage_key')
+    .select('id, message_id, filename, content_type, storage_key')
     .eq('id', attachmentId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-  const found = row as Pick<EmailAttachmentRow, 'id' | 'filename' | 'content_type' | 'storage_key'> | null;
-  if (!found?.storage_key) return null;
+  const found = row as Pick<EmailAttachmentRow, 'id' | 'message_id' | 'filename' | 'content_type' | 'storage_key'> | null;
+  if (!found?.storage_key || !(await isMailboxMessage(sb, mailbox, found.message_id))) return null;
   // Only this workspace's own pre-migration keys need the legacy allowance;
   // every other key is held to the workspace's scope.
   const file = await downloadFile(config, workspaceId, found.storage_key, {
@@ -375,10 +397,10 @@ export async function getThread(
   /** The folder it was opened from (Gmail): Spam, Trash and Drafts show their own messages. */
   folder?: EmailFolder,
 ): Promise<{ thread: EmailThreadSummary; messages: EmailMessageView[] }> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await getGmailThread(config, workspaceId, gmail, threadId, folder);
+      return await getGmailThread(config, workspaceId, mailbox, threadId, folder);
     } catch (err) {
       rethrowLive(err);
     }
@@ -389,6 +411,7 @@ export async function getThread(
     .select('id, provider, subject, participants, last_message_at, is_read, is_starred, labels')
     .eq('id', threadId)
     .eq('workspace_id', workspaceId)
+    .eq('integration_id', mailbox.id)
     .maybeSingle();
   if (threadError) throw new EmailInboxError('email_provider_error', threadError.message);
   if (!thread) throw new EmailInboxError('email_thread_not_found');
@@ -452,31 +475,33 @@ export async function getThread(
 }
 
 export async function setThreadRead(config: ServerConfig, workspaceId: string, threadId: string, isRead: boolean, provider?: EmailProvider): Promise<void> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await setGmailThreadRead(config, gmail, threadId, isRead);
+      return await setGmailThreadRead(config, mailbox, threadId, isRead);
     } catch (err) {
       rethrowLive(err);
     }
   }
   const sb = getServiceClient(config);
-  const { error } = await sb
+  const { data: marked, error } = await sb
     .from('email_threads')
     .update({ is_read: isRead })
     .eq('id', threadId)
-    .eq('workspace_id', workspaceId);
+    .eq('workspace_id', workspaceId)
+    .eq('integration_id', mailbox.id)
+    .select('id');
   if (error) throw new EmailInboxError('email_provider_error', error.message);
-  if (isRead) {
+  if (isRead && marked?.length) {
     await sb.from('email_messages').update({ is_read: true }).eq('thread_id', threadId).eq('workspace_id', workspaceId);
   }
 }
 
 export async function setThreadStarred(config: ServerConfig, workspaceId: string, threadId: string, starred: boolean, provider?: EmailProvider): Promise<void> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await setGmailThreadStarred(config, gmail, threadId, starred);
+      return await setGmailThreadStarred(config, mailbox, threadId, starred);
     } catch (err) {
       rethrowLive(err);
     }
@@ -486,7 +511,8 @@ export async function setThreadStarred(config: ServerConfig, workspaceId: string
     .from('email_threads')
     .update({ is_starred: starred })
     .eq('id', threadId)
-    .eq('workspace_id', workspaceId);
+    .eq('workspace_id', workspaceId)
+    .eq('integration_id', mailbox.id);
   if (error) throw new EmailInboxError('email_provider_error', error.message);
 }
 
@@ -790,6 +816,7 @@ export async function composeReply(
       .select('id, external_thread_id, subject')
       .eq('id', threadId)
       .eq('workspace_id', workspaceId)
+      .eq('integration_id', integration.id)
       .maybeSingle();
     if (!thread) throw new EmailInboxError('email_thread_not_found');
     externalThreadId = thread.external_thread_id;

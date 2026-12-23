@@ -86,6 +86,35 @@ export interface YahooOAuthCallbackResult {
   workspaceId: string;
 }
 
+/**
+ * The row this address's mail is stored under, and the installation's other
+ * rows that are still connected. The threads of a Yahoo mailbox belong to its
+ * `channel_integrations` row, so one row is one address: a row that was
+ * another address's (`username` still says whose after a disconnect) is never
+ * reused, and an address connected before gets its own row, and mail, back.
+ */
+async function integrationForAddress(
+  config: ServerConfig,
+  workspaceId: string,
+  installationId: string,
+  email: string,
+): Promise<{ integration: ChannelIntegration; others: ChannelIntegration[] }> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_integrations')
+    .select('*')
+    .eq('installation_id', installationId)
+    .order('created_at', { ascending: false });
+  if (error) throw new YahooError('yahoo_provider_error', undefined, `integration read failed: ${error.message}`);
+  const rows = (data ?? []) as ChannelIntegration[];
+  const addressOf = (row: ChannelIntegration) => (row.external_account_id ?? row.username)?.toLowerCase() ?? null;
+  const integration =
+    rows.find((row) => addressOf(row) === email.toLowerCase()) ??
+    rows.find((row) => addressOf(row) === null) ??
+    (await createIntegration(config, { workspaceId, installationId, provider: 'yahoo' }));
+  const others = rows.filter((row) => row.id !== integration.id && (row.status !== 'disconnected' || row.external_account_id));
+  return { integration, others };
+}
+
 export async function handleYahooOAuthCallback(
   config: ServerConfig,
   code: string,
@@ -107,15 +136,20 @@ export async function handleYahooOAuthCallback(
   const email = await ya.fetchAccountEmail(tokens.accessToken);
   if (!email) throw new YahooError('yahoo_auth_failed', undefined, 'Could not resolve the connected Yahoo Mail address');
 
-  const integration: ChannelIntegration =
-    (await getIntegrationForInstallation(config, installationId)) ??
-    (await createIntegration(config, { workspaceId, installationId, provider: 'yahoo' }));
+  const { integration, others } = await integrationForAddress(config, workspaceId, installationId, email);
 
   try {
     await claimProviderAccount(config, integration, email);
   } catch (err) {
     if (err instanceof DuplicateProviderAccountError) throw new YahooError('yahoo_account_already_connected');
     throw err;
+  }
+
+  // The address connected until now is let go of before its token is
+  // replaced; `disconnected` is also what ends its poll loop in the Worker.
+  for (const other of others) {
+    await updateIntegration(config, other.id, { status: 'disconnected' });
+    await releaseProviderAccount(config, other.id);
   }
 
   await storePluginSecret(config, installationId, YAHOO_REFRESH_TOKEN_KEY, tokens.refreshToken);

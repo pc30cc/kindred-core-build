@@ -35,7 +35,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
   private filters: Filter[] = [];
   private verb: Verb = 'select';
   private payload: Row | Row[] | null = null;
-  private orderBy: Array<{ col: string; asc: boolean }> = [];
+  private orderBy: Array<{ col: string; asc: boolean; nullsFirst?: boolean }> = [];
   private max: number | null = null;
   private returning = false;
   private onConflict: string[] | null = null;
@@ -74,7 +74,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
     });
     return this;
   }
-  order(col: string, opts?: { ascending?: boolean }): this { this.orderBy.push({ col, asc: opts?.ascending !== false }); return this; }
+  order(col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }): this { this.orderBy.push({ col, asc: opts?.ascending !== false, nullsFirst: opts?.nullsFirst }); return this; }
   limit(n: number): this { this.max = n; return this; }
 
   private rows(): Row[] {
@@ -83,8 +83,9 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
 
   private matching(): Row[] {
     let out = this.rows().filter((r) => this.filters.every((f) => f(r)));
-    for (const { col, asc } of [...this.orderBy].reverse()) {
-      out = [...out].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
+    for (const { col, asc, nullsFirst } of [...this.orderBy].reverse()) {
+      const empty = (r: Row) => (r[col] ?? null) === null;
+      out = [...out].sort((a, b) => nullsFirst !== undefined && empty(a) !== empty(b) ? (empty(a) === nullsFirst ? -1 : 1) : (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
     }
     return this.max !== null ? out.slice(0, this.max) : out;
   }

@@ -256,4 +256,27 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
       rmSync(file, { force: true });
     }
   });
+
+  it('an address connected later and let go of keeps its row and its mail apart', async () => {
+    const [{ installation_id: installation }] = await q(`SELECT installation_id FROM public.channel_integrations WHERE id = $1`, [integration]);
+    const [{ id: later }] = await q(
+      `INSERT INTO public.channel_integrations (workspace_id, installation_id, provider, public_integration_id, status, username, created_at)
+       VALUES ($1, $2, 'yahoo', $3, 'disconnected', 'later@acme.test', now() + interval '1 hour') RETURNING id`,
+      [ws, installation, `yh-${randomUUID().slice(0, 8)}`],
+    );
+    const [{ id: theirs }] = await q(
+      `INSERT INTO public.email_threads (workspace_id, integration_id, provider, external_thread_id, subject, is_read, last_message_at)
+       VALUES ($1, $2, 'yahoo', '<later@acme.test>', 'Of the later address', false, now()) RETURNING id`, [ws, later],
+    );
+    // The row that holds an account is the mailbox, whatever row is newest.
+    expect((await inbox.listMailboxes(config, ws)).map((m) => [m.provider, m.address])).toEqual([['yahoo', 'support@acme.test']]);
+    const { threads } = await inbox.listThreads(config, ws);
+    expect(threads.length).toBeGreaterThan(0);
+    expect(threads.map((t) => t.id)).not.toContain(theirs);
+    await expect(inbox.getThread(config, ws, theirs as string)).rejects.toMatchObject({ code: 'email_thread_not_found' });
+    await inbox.setThreadRead(config, ws, theirs as string, true);
+    expect((await q(`SELECT is_read FROM public.email_threads WHERE id = $1`, [theirs]))[0].is_read).toBe(false);
+    await inbox.setThreadRead(config, ws, threads[0].id, true);
+    expect((await q(`SELECT is_read FROM public.email_threads WHERE id = $1`, [threads[0].id]))[0].is_read).toBe(true);
+  });
 });

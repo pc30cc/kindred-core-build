@@ -143,6 +143,12 @@ export async function getIntegrationById(
   return (data as ChannelIntegration | null) ?? null;
 }
 
+/**
+ * The installation's current integration: the one that holds a provider
+ * account, else the newest. An installation has one, except a Yahoo mailbox
+ * that was connected with several addresses, which has one per address
+ * (yahoo/oauth.ts); only the connected one holds its account.
+ */
 export async function getIntegrationForInstallation(
   config: ServerConfig,
   installationId: string,
@@ -152,6 +158,7 @@ export async function getIntegrationForInstallation(
     .from('channel_integrations')
     .select('*')
     .eq('installation_id', installationId)
+    .order('external_account_id', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();

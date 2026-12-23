@@ -111,6 +111,13 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   the headers of up to 250 mails are looked at in one poll.
 - **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
   and never later than now. A thread's `last_message_at` only moves forward.
+- **One row, one address.** The stored mail belongs to the
+  `channel_integrations` row it was read for (`email_threads.integration_id`),
+  and a row is one address. Connecting another address makes (or finds) that
+  address's own row and disconnects the one before; its mail stays stored
+  under its own row, is not shown while another address is connected, and is
+  back when that address is connected again. Lists, reads, changes, files and
+  replies name the connected row, with or without `?provider=`.
 
 ## More than one mailbox (Gmail and Yahoo connected together)
 
@@ -119,9 +126,8 @@ A workspace may have a connected Gmail and a connected Yahoo at once.
 - **Pick one:** every `/api/email-inbox/:workspaceId/*` route (POSTs
   included) takes an optional query parameter `provider=gmail|yahoo`. Named,
   only that mailbox is used: not connected → the usual
-  `email_not_connected` (409), and `GET threads` answers an empty list; a
-  Yahoo list is then limited to that mailbox's own rows. Any other non-empty
-  value → 400 `invalid_provider`. Without it, nothing changes: Gmail first,
+  `email_not_connected` (409), and `GET threads` answers an empty list. Any
+  other non-empty value → 400 `invalid_provider`. Without it: Gmail first,
   then Yahoo.
 - **List them:** `GET /api/email-inbox/:workspaceId/mailboxes` →
   `{ "mailboxes": [{ "provider": "gmail", "address": "me@gmail.com",

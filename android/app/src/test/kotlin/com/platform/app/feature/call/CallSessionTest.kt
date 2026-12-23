@@ -422,6 +422,22 @@ class CallSessionTest {
         assertEquals(CallPhase.Ended(CallOutcome.VisitorLeft), call.phase.value)
     }
 
+    /** In the room before this phone, which only their leaving says. */
+    @Test
+    fun `a visitor who was in the room first and left is not waited for`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false; connectMillis = 1_000 }
+        val api = ScriptedApi(listOf(invitation("joined", sessionId = "cs-1")))
+        val call = session(api, room)
+        call.dial()
+        testScheduler.advanceTimeBy(500)
+        room.emitted.emit(CallRoom.Event.VisitorPresenceChanged(present = false))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        assertEquals(CallPhase.Ended(CallOutcome.VisitorLeft), call.phase.value)
+        assertEquals("cs-1", api.hungUp)
+    }
+
     /** The microphone and the camera are on from the join, so their buttons work from the answer. */
     @Test
     fun `the microphone and the camera can be turned off before the visitor is in`() = runTest(dispatcher) {

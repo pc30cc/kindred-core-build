@@ -543,10 +543,10 @@ class CallSession(
         when (event) {
             is CallRoom.Event.VisitorPresenceChanged -> {
                 _visitorPresent.value = event.present
-                if (event.present) {
-                    visitorSeen = true
-                    goLive()
-                }
+                // A leave says so too: one who was in the room first is
+                // announced by nothing else.
+                visitorSeen = true
+                if (event.present) goLive()
                 // The visitor leaving the room IS the call ending. Waiting for
                 // the server to notice would leave the operator looking at a
                 // live-looking screen with nobody on the other end.
@@ -743,10 +743,10 @@ class CallSession(
     override fun onCleared() {
         // Gone from the screen with the call still on is a hang-up, and the
         // server is told so like any other (a sign-out tells it first, while
-        // it still can: [endAndTellServer]). Leaving it
-        // to the room's release alone would leave an invitation ringing the
-        // visitor's widget for its five minutes, and a call-centre call open
-        // with this operator's line still busy.
+        // it still can: [endAndTellServer]). Leaving it to the room's
+        // release alone would leave an invitation ringing the visitor's
+        // widget for its five minutes, and a call-centre call open with this
+        // operator's line still busy.
         finish(CallOutcome.HungUp)
         stopForeground()
         // Whatever happened, the microphone and camera go back. A room left

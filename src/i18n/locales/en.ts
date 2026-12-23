@@ -13134,7 +13134,6 @@ const en = {
       column: {
         term: 'Term',
         name: 'Name',
-        position: 'Position',
         rankingUrl: 'Ranking URL',
         checkedAt: 'Checked',
         clicks: 'Clicks',

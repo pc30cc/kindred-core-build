@@ -13115,7 +13115,6 @@ const tr: TranslationKeys = {
       column: {
         term: 'Terim',
         name: 'İsim',
-        position: 'Konum',
         rankingUrl: 'Sıralama URL\'si',
         checkedAt: 'Kontrol edildi',
         clicks: 'Tıklamalar',

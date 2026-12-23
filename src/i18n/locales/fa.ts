@@ -13113,7 +13113,6 @@ const fa: TranslationKeys = {
       column: {
         term: 'عبارت',
         name: 'نام',
-        position: 'رتبه',
         rankingUrl: 'آدرس رتبه‌بندی‌شده',
         checkedAt: 'زمان بررسی',
         clicks: 'کلیک‌ها',

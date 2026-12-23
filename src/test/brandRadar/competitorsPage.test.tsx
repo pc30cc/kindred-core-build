@@ -29,7 +29,7 @@ vi.mock('@/lib/brandRadar-api', async (original) => ({
     ],
   }),
   getWebVisibility: async () => ({
-    available: true, rows: [{ term: 'Rival', isOwnBrand: false, position: 34, rankingUrl: null, checkedAt: '2026-12-10T08:00:00.000Z' }],
+    available: true, rows: [{ id: 'w1', term: 'Rival', isOwnBrand: false, device: 'desktop', position: 34, rankingUrl: null, createdAt: '2026-12-10T08:00:00.000Z' }],
   }),
 }));
 

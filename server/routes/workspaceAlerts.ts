@@ -206,13 +206,16 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
 
     const raw = Number(usage[entry.column] || 0);
     const used = entry.scale ? entry.scale(raw) : raw;
-    const pct = Math.round((used / limit) * 100);
+    // "Reached" is the limits' own test (used >= limit); the percent rounds
+    // down, so it reads 100 only then.
+    const reached = used >= limit;
+    const pct = Math.floor((used * 100) / limit);
     if (pct < 80) continue;
 
     alerts.push({
       id: `limit_${entry.limitKey}`,
-      kind: pct >= 100 ? 'limit_reached' : 'limit_near',
-      severity: pct >= 100 ? 'critical' : 'warning',
+      kind: reached ? 'limit_reached' : 'limit_near',
+      severity: reached ? 'critical' : 'warning',
       params: { limit: entry.limitKey, percent: String(Math.min(pct, 999)) },
       action: '/billing',
     });

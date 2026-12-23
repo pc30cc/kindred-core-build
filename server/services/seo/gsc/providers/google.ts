@@ -58,10 +58,13 @@ async function requestJson(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { ...init, signal: controller.signal });
-    if (res.status === 401 || res.status === 403) {
+    // The token endpoint refuses with a 400 as often as with a 401: a
+    // withdrawn grant (`invalid_grant`) is a 400 there.
+    const refusedByTokenEndpoint = url === GOOGLE_TOKEN_URL && res.status === 400;
+    if (res.status === 401 || res.status === 403 || refusedByTokenEndpoint) {
       let body: any = null;
       try { body = await res.json(); } catch { /* ignore */ }
-      // Two different Google error envelopes share this 401/403 branch:
+      // Two different Google error envelopes share this branch:
       //   - OAuth token endpoint (oauth2.googleapis.com/token): flat
       //     { error: "invalid_grant", error_description: "..." }.
       //   - Every resource API (Search Console, userinfo, ...) — including
@@ -156,7 +159,11 @@ export function createGoogleAdapter(config: GoogleOAuthConfig, options: GoogleAd
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-    }, fetchImpl, timeoutMs)) as Record<string, unknown>;
+    }, fetchImpl, timeoutMs).catch((err: unknown) => {
+      // `invalid_grant` about a code: it expired or was used. There is no grant yet to withdraw.
+      if (err instanceof GscError && err.code === 'gsc_token_revoked') throw new GscError('gsc_invalid_state', undefined, err.detail);
+      throw err;
+    })) as Record<string, unknown>;
     const accessToken = typeof json.access_token === 'string' ? json.access_token : null;
     if (!accessToken) throw new GscError('gsc_auth_failed');
     return {

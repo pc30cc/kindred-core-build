@@ -690,6 +690,28 @@ class CallSessionTest {
         assertEquals("cs-1", api.hungUp)
     }
 
+    /** A sign-out waits for this: once it returns there is nothing left to tell. */
+    @Test
+    fun `ending for a sign-out returns once the server has been told`() = runTest(dispatcher) {
+        val waiting = ScriptedApi(listOf(invitation("pending")))
+        waiting.cancelAnswer = invitation("joined", sessionId = "cs-1")
+        waiting.cancelMillis = 1_000
+        val call = session(waiting, FakeRoom())
+        call.dial()
+        testScheduler.advanceTimeBy(1)
+        call.endAndTellServer()
+        assertEquals("inv-1", waiting.cancelled)
+        assertEquals("cs-1", waiting.hungUp)
+
+        // Still being placed: the invitation is made, and withdrawn.
+        val placing = ScriptedApi(listOf(invitation("pending")), inviteMillis = 2_000)
+        val early = session(placing, FakeRoom())
+        early.dial()
+        testScheduler.advanceTimeBy(1)
+        early.endAndTellServer()
+        assertEquals("inv-1", placing.cancelled)
+    }
+
     /** An answered call ends as a call, not as a withdrawn offer. */
     @Test
     fun `hanging up a connected call does not also withdraw the invitation`() =

@@ -612,6 +612,20 @@ class TeamCallSessionTest {
         }
     }
 
+    /** A sign-out waits for this, a call still being placed included. */
+    @Test
+    fun `ending for a sign-out returns once the server has been told`() = runTest(dispatcher) {
+        val api = TeamApi(created = serverCall(TeamCallState.RINGING), createMillis = 1_000)
+        val call = session(api)
+        call.placing()
+        runCurrent()
+
+        call.endAndTellServer()
+
+        assertEquals(listOf(CALL), api.cancelled)
+        assertEquals(TeamCallEnd.HUNG_UP, ended(call))
+    }
+
     @Test
     fun `a late answer saying ringing never takes an answered call back`() = runTest(dispatcher) {
         val api = TeamApi(created = serverCall(TeamCallState.RINGING))

@@ -249,6 +249,7 @@ fun TeamCallRoute(
             room = room,
             toggleMute = session::toggleMute,
             hangUp = session::hangUp,
+            endAndTellServer = session::endAndTellServer,
         )
     }
 

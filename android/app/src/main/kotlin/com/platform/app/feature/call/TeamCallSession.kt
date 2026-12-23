@@ -322,6 +322,16 @@ class TeamCallSession(
      */
     fun hangUp() = finish(TeamCallEnd.HUNG_UP, tell = true)
 
+    /**
+     * [hangUp], returning once the server has been told — a call still being
+     * placed or answered included: for a sign-out, after which there is no
+     * session left to tell it with. The caller bounds the wait.
+     */
+    suspend fun endAndTellServer() {
+        hangUp()
+        teardown.settle()
+    }
+
     // MARK: - What the server says
 
     /** A watcher that asks the server, and keeps the phone's own deadlines. */
@@ -706,8 +716,9 @@ class TeamCallSession(
     )
 
     override fun onCleared() {
-        // Gone from the screen with the call still on — Back, or a sign-out
-        // — is a hang-up, and the server is told so like any other.
+        // Gone from the screen with the call still on is a hang-up, and the
+        // server is told so like any other (a sign-out tells it first, while
+        // it still can: [endAndTellServer]).
         finish(TeamCallEnd.HUNG_UP, tell = true)
         room.release()
         super.onCleared()

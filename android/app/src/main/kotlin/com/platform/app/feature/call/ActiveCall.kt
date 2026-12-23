@@ -10,6 +10,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 
 /**
@@ -77,6 +83,8 @@ class ActiveCall(
     val room: LiveKitRoom?,
     val toggleMute: () -> Unit,
     val hangUp: () -> Unit,
+    /** Ends the call, whatever it is doing, and returns once the server has been told. */
+    val endAndTellServer: suspend () -> Unit,
 ) {
     /** Kept up to date by the call's screen while it is composed; the last name it showed stays. */
     val identity: MutableStateFlow<ActiveCallIdentity> = MutableStateFlow(ActiveCallIdentity())
@@ -127,6 +135,17 @@ class ActiveCalls {
         _calls.update { list -> list.filterNot { it.owner === owner } }
     }
 
+    /**
+     * Ends every call this phone has on, with the server told of each while
+     * there is still a session to tell it with: a sign-out's first step.
+     * Bounded, so a server that does not answer cannot hold the sign-out.
+     */
+    suspend fun endAll() {
+        withTimeoutOrNull(END_ALL_WAIT_MILLIS) {
+            coroutineScope { _calls.value.forEach { call -> launch { call.endAndTellServer() } } }
+        }
+    }
+
     private val _showRequests = MutableSharedFlow<NavKey>(extraBufferCapacity = 4)
 
     /**
@@ -140,6 +159,8 @@ class ActiveCalls {
     }
 
     companion object {
+        private const val END_ALL_WAIT_MILLIS = 5_000L
+
         /**
          * The call a small window is for: the newest one that can be in one
          * ([ActiveCallStage.minimisable]) — never a ring, never a call over.
@@ -148,3 +169,6 @@ class ActiveCalls {
             calls.lastOrNull { it.second.stage.minimisable }
     }
 }
+
+/** Waits for what is still being told to the room and the server in this scope. */
+internal suspend fun CoroutineScope.settle() = coroutineContext.job.children.toList().joinAll()

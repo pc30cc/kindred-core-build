@@ -328,6 +328,9 @@ uncounted time.
   without one).
 - Answer → `POST accept` → `POST token` → LiveKit. Decline → `POST decline`
   from the notification, without opening the app.
+- Signing out with a call on (reachable once it is minimised) ends it with the
+  server told first, within 5 s, a call still being placed included
+  (`ActiveCalls.endAll`); visitor and call-centre calls too.
 - A ring the server says nothing about is given up one ring (45 s) and 15 s
   after it started on this phone, by the phone's own clock, never by comparing
   `expires_at` with it.

@@ -643,6 +643,16 @@ class CallSession(
     }
 
     /**
+     * Ends the call for good — an answer that crossed it included — and
+     * returns once the server has been told: for a sign-out, after which
+     * there is no session left to tell it with. The caller bounds the wait.
+     */
+    suspend fun endAndTellServer() {
+        finish(CallOutcome.HungUp)
+        teardown.settle()
+    }
+
+    /**
      * Cancels the invitation, and goes by what the server says it is: the
      * visitor's answer can be up to a poll old before this phone hears it,
      * and a visitor who has joined is in a call. That call is joined, not
@@ -731,8 +741,9 @@ class CallSession(
     }
 
     override fun onCleared() {
-        // Gone from the screen with the call still on — Back, or a sign-out —
-        // is a hang-up, and the server is told so like any other. Leaving it
+        // Gone from the screen with the call still on is a hang-up, and the
+        // server is told so like any other (a sign-out tells it first, while
+        // it still can: [endAndTellServer]). Leaving it
         // to the room's release alone would leave an invitation ringing the
         // visitor's widget for its five minutes, and a call-centre call open
         // with this operator's line still busy.

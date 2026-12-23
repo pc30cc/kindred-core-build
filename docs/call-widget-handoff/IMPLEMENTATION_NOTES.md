@@ -454,7 +454,10 @@ below are ones the shipped clients already handle):
   and the browser asks before the page is closed or reloaded. After a reload the desk leads back: a call in progress
   assigned to this operator (`GET /calls?status=active`) that is not open there and not in the line shows "Return to
   the call", an ordinary accept. End in that console only leaves a call a colleague has taken (`takeover: false`),
-  whatever the operator's role.
+  whatever the operator's role, and its Reconnect never takes one back from them. The window opens by itself when the
+  console asks something of the operator. A note typed and not saved is kept in the tab until sign-out
+  (`callNoteDrafts.ts`): a call that ended on another page then has its wrap-up at the desk. The console's time runs
+  from when the visitor is in the call.
 - The callback actions (`/callbacks/:id/assign`, `complete`, `cancel`) are compare-and-sets too: assign from `requested`
   or `scheduled`, complete and cancel from any open state. A colleague who got there first is `409
   callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action

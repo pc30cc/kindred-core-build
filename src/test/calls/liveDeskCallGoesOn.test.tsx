@@ -15,7 +15,7 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
 type Dict = Record<string, unknown>;
-interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: () => void; externalEndedReason: string | null }
+interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: () => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null }
 const h = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
   calls: {} as Record<string, Record<string, unknown>>,
@@ -71,6 +71,7 @@ vi.mock('@/components/call-center/OperatorMediaConsole', () => ({
   },
 }));
 
+const { setNoteDraft, noteDraftOf } = await import('@/features/calls/callNoteDrafts');
 const { DeskCallProvider } = await import('@/features/calls/DeskCallContext');
 const LiveQueuePage = (await import('@/pages/app/call-center/LiveQueuePage')).default;
 
@@ -210,6 +211,33 @@ describe('while a call is on', () => {
     expect(screen.queryByTestId('notes')).toBeNull();
   });
 
+  it('ended on another page with a note not saved: the desk still has it', async () => {
+    await onCallA();
+    act(() => setNoteDraft('a', 'Call back on Monday'));
+    act(() => go('/acme/contacts'));
+    act(() => (h.console as ConsoleProps).onEndedConfirmed());
+    h.calls.a.state = 'ended';
+    act(() => go('/acme/call-center/queue'));
+    expect(await screen.findByTestId('notes')).toBeTruthy();
+    // Another workspace's desk is not held by it.
+    act(() => go('/other/call-center/queue'));
+    expect(screen.queryByTestId('notes')).toBeNull();
+    // Saved (or cleared), it closes with the desk; signed out, nothing is kept.
+    act(() => go('/acme/call-center/queue'));
+    expect(await screen.findByTestId('notes')).toBeTruthy();
+    cleanup();
+    expect(noteDraftOf('a')).toBe('');
+  });
+
+  it('made small, the window opens again when the console needs the operator', async () => {
+    await onCallA();
+    act(() => go('/acme/contacts'));
+    fireEvent.click(within(theWindow()!).getByRole('button', { name: 'Minimize call window' }));
+    expect(within(theWindow()!).queryByRole('button', { name: 'Minimize call window' })).toBeNull();
+    act(() => (h.console as ConsoleProps).onAttention());
+    expect(within(theWindow()!).getByRole('button', { name: 'Minimize call window' })).toBeTruthy();
+  });
+
   it('another workspace\'s desk: the call stays in the window, and nobody is answered there', async () => {
     await onCallA();
     act(() => go('/other/call-center/queue'));
@@ -236,6 +264,19 @@ describe('End in the console', () => {
     expect(h.end).toHaveBeenCalledWith('ws-acme', 'a', true);
     h.end.mockRejectedValueOnce(Object.assign(new Error('end_failed'), { code: 'end_failed' }));
     await expect((h.console as ConsoleProps).onEnd()).rejects.toThrow('end_failed');
+  });
+
+  it('is done when the call was over already', async () => {
+    await onCallA();
+    h.end.mockRejectedValue(Object.assign(new Error('call_not_active'), { code: 'call_not_active' }));
+    await end();
+    expect(h.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('joining again never takes the call out of a colleague\'s hands', async () => {
+    await onCallA();
+    await act(async () => { await (h.console as ConsoleProps).onReconnect(); });
+    expect(h.accept).toHaveBeenLastCalledWith('ws-acme', 'a', true);
   });
 
   it('only leaves a call a colleague has taken over', async () => {

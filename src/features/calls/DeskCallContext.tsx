@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
+import { dropNoteDrafts, noteDraftOf } from '@/features/calls/callNoteDrafts';
 
 export interface DeskCall {
   workspaceId: string;
@@ -41,23 +42,28 @@ export interface DeskCallConsoleProps {
   /** A fresh token for the same call (the console's Reconnect). */
   onToken: (token: string, connect: OperatorConnectInfo) => void;
   onOver: () => void;
+  /** The console asks something of the operator (join again, end again). */
+  onAttention: () => void;
 }
 
 interface DeskCallValue {
   call: DeskCall | null;
-  /** The call that ended at the desk and waits for its notes. */
-  wrapUpCallId: string | null;
+  /** The call that ended and waits for its notes at its workspace's desk. */
+  wrapUp: { workspaceId: string; callId: string } | null;
   start: (call: DeskCall, Console: ComponentType<DeskCallConsoleProps>) => void;
   closeWrapUp: () => void;
+  /** The desk is left: its wrap-up closes too, unless a note in it is not saved. */
+  leaveWrapUp: () => void;
   /** Shows the console in `place` until the returned function runs. */
   dock: (place: HTMLElement) => () => void;
 }
 
 const DeskCallContext = createContext<DeskCallValue>({
   call: null,
-  wrapUpCallId: null,
+  wrapUp: null,
   start: () => { throw new Error('useDeskCall must be used within <DeskCallProvider>'); },
   closeWrapUp: () => undefined,
+  leaveWrapUp: () => undefined,
   dock: () => () => undefined,
 });
 
@@ -79,7 +85,9 @@ export function DeskCallSlot({ className }: { className?: string }) {
 
 export function DeskCallProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<{ call: DeskCall; Console: ComponentType<DeskCallConsoleProps> } | null>(null);
-  const [wrapUpCallId, setWrapUpCallId] = useState<string | null>(null);
+  const [wrapUp, setWrapUp] = useState<DeskCallValue['wrapUp']>(null);
+  /** The window shows its title bar only. */
+  const [small, setSmall] = useState(false);
   const [docked, setDocked] = useState(false);
   const [stage] = useState(() => document.createElement('div'));
   const placeRef = useRef<HTMLElement | null>(null);
@@ -102,21 +110,30 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
   }, [stage]);
 
   const start = useCallback<DeskCallValue['start']>((call, Console) => {
-    setWrapUpCallId(null);
+    setWrapUp(null);
+    setSmall(false);
     // Never over a call that is on.
     setActive((cur) => cur ?? { call, Console });
   }, []);
-  const closeWrapUp = useCallback(() => setWrapUpCallId(null), []);
+  const closeWrapUp = useCallback(() => setWrapUp(null), []);
+  const leaveWrapUp = useCallback(() => setWrapUp((cur) => (cur && noteDraftOf(cur.callId).trim() ? cur : null)), []);
+  const onAttention = useCallback(() => setSmall(false), []);
+  // Signed out.
+  useEffect(() => dropNoteDrafts, []);
 
   const callId = active?.call.callId ?? null;
+  const callWorkspaceId = active?.call.workspaceId ?? null;
   const onToken = useCallback<DeskCallConsoleProps['onToken']>((token, connect) => {
     setActive((cur) => cur && { ...cur, call: { ...cur.call, token, connect } });
   }, []);
   const onOver = useCallback(() => {
     setActive(null);
-    // Its notes are asked for at the desk, not on another page.
-    if (placeRef.current) setWrapUpCallId(callId);
-  }, [callId]);
+    // Its notes are asked for at the desk, not on another page; a note left
+    // unsaved waits there.
+    if (callId && callWorkspaceId && (placeRef.current || noteDraftOf(callId).trim())) {
+      setWrapUp({ workspaceId: callWorkspaceId, callId });
+    }
+  }, [callId, callWorkspaceId]);
 
   // Closing or reloading the page would leave the visitor alone in the call:
   // the browser asks first.
@@ -129,8 +146,8 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
 
   const call = active?.call ?? null;
   const value = useMemo<DeskCallValue>(
-    () => ({ call, wrapUpCallId, start, closeWrapUp, dock }),
-    [call, wrapUpCallId, start, closeWrapUp, dock],
+    () => ({ call, wrapUp, start, closeWrapUp, leaveWrapUp, dock }),
+    [call, wrapUp, start, closeWrapUp, leaveWrapUp, dock],
   );
 
   return (
@@ -138,8 +155,8 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
       {children}
       {active && (
         <>
-          <DeskCallWindow call={active.call} hidden={docked} bodyRef={setWindow} />
-          {createPortal(<active.Console key={callId} call={active.call} onToken={onToken} onOver={onOver} />, stage)}
+          <DeskCallWindow call={active.call} hidden={docked} small={small} onSize={setSmall} bodyRef={setWindow} />
+          {createPortal(<active.Console key={callId} call={active.call} onToken={onToken} onOver={onOver} onAttention={onAttention} />, stage)}
         </>
       )}
     </DeskCallContext.Provider>
@@ -147,13 +164,14 @@ export function DeskCallProvider({ children }: { children: ReactNode }) {
 }
 
 /** The console away from the desk. Above the page, under every dialog. */
-function DeskCallWindow({ call, hidden, bodyRef }: {
+function DeskCallWindow({ call, hidden, small, onSize, bodyRef }: {
   call: DeskCall;
   hidden: boolean;
+  small: boolean;
+  onSize: (small: boolean) => void;
   bodyRef: (el: HTMLElement | null) => void;
 }) {
   const { t } = useTranslation();
-  const [small, setSmall] = useState(false);
   const title = t('callCenter.desk.onCallWith', { name: call.visitorName || t('callCenter.common.anonymousVisitor') });
   const back = t('callCenter.desk.backToDesk');
   const size = small ? t('inbox.callSurface.expandAria') : t('inbox.callSurface.minimizeAria');
@@ -177,7 +195,7 @@ function DeskCallWindow({ call, hidden, bodyRef }: {
             <Headphones className="h-4 w-4" />
           </Link>
         </Button>
-        <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => setSmall((v) => !v)} aria-label={size} title={size}>
+        <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => onSize(!small)} aria-label={size} title={size}>
           {small ? <Maximize2 className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}
         </Button>
       </div>

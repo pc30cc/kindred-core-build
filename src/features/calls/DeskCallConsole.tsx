@@ -28,7 +28,7 @@ function endedReasonOf(call: { state: string; end_reason?: string | null } | und
   }
 }
 
-export function DeskCallConsole({ call, onToken, onOver }: DeskCallConsoleProps) {
+export function DeskCallConsole({ call, onToken, onOver, onAttention }: DeskCallConsoleProps) {
   const { workspaceId, callId } = call;
   const qc = useQueryClient();
   const { data: detail } = useCallCenterCall(workspaceId, callId);
@@ -54,14 +54,16 @@ export function DeskCallConsole({ call, onToken, onOver }: DeskCallConsoleProps)
       // Backend first; a failure is thrown, so the console offers Retry.
       await callCenterApi.endCall(workspaceId, callId, !free);
     } catch (e) {
-      if ((e as { code?: string } | null)?.code !== 'call_not_yours') throw e;
+      // A colleague has it, or it is over already: nothing is left to end.
+      if (!['call_not_yours', 'call_not_active'].includes((e as { code?: string } | null)?.code ?? '')) throw e;
     }
     void qc.invalidateQueries({ queryKey: ['call-center'] });
     // The console says the call is over for a moment, then calls `onOver`.
   }, [workspaceId, callId, free, qc]);
 
   const reconnect = useCallback(async () => {
-    const r = await callCenterApi.acceptCall(workspaceId, callId);
+    // Back into this operator's own call, never out of a colleague's hands.
+    const r = await callCenterApi.acceptCall(workspaceId, callId, true);
     const connect: OperatorConnectInfo | undefined = r.connect;
     if (!connect || !r.token) return null;
     onToken(r.token, connect);
@@ -79,6 +81,7 @@ export function DeskCallConsole({ call, onToken, onOver }: DeskCallConsoleProps)
       onReconnect={reconnect}
       externalEndedReason={endedReason}
       onEndedConfirmed={onOver}
+      onAttention={onAttention}
       toolbarSlot={({ isLive }) => (
         <>
           <RecordingToolbarButton rec={recording} />

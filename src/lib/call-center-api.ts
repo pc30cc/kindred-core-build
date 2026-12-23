@@ -681,7 +681,8 @@ export const callCenterApi = {
     }>(
       `/api/call-center/calls/${callId}?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),
-  acceptCall: (workspaceId: string, callId: string) =>
+  /** `onlyMine`: never a call that has gone to a colleague (`call_already_accepted`). */
+  acceptCall: (workspaceId: string, callId: string, onlyMine = false) =>
     jsonFetch<{
       ok: boolean;
       provider: string;
@@ -698,7 +699,7 @@ export const callCenterApi = {
       };
     }>(
       `/api/call-center/calls/${callId}/accept?workspaceId=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST', body: JSON.stringify({ workspaceId }) },
+      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
     ),
   rejectCall: (workspaceId: string, callId: string) =>
     jsonFetch<{ ok: boolean }>(

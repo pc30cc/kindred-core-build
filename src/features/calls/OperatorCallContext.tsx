@@ -1185,12 +1185,16 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   }, [surface.phase, visitorSeen]);
   const disconnectLiveRef = useRef(disconnectLive);
   disconnectLiveRef.current = disconnectLive;
+  // While this side is getting back into the room it sees nobody: the wait
+  // starts again once it is in.
+  const seesTheRoom = live.state !== 'reconnecting';
   useEffect(() => {
-    if (!waitingForVisitor) return;
+    if (!waitingForVisitor || !seesTheRoom) return;
     const timer = setTimeout(() => {
       const sessionId = activeCallSessionIdRef.current;
       const conversationId = activeCallConversationIdRef.current;
-      if (!sessionId || hangingUpRef.current) return;
+      // They may have come in at this very moment.
+      if (!sessionId || hangingUpRef.current || hasRemoteParticipantEverConnectedRef.current) return;
       callLog('the visitor did not come into the call', { sessionId });
       remoteEndedShownRef.current = true;
       setLastEnded({
@@ -1207,7 +1211,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       void Promise.resolve(disconnectLiveRef.current('visitor_left', conversationId)).catch(() => undefined);
     }, VISITOR_JOIN_MS);
     return () => clearTimeout(timer);
-  }, [waitingForVisitor]);
+  }, [waitingForVisitor, seesTheRoom]);
 
   // Hard cleanup ONLY on full provider unmount (sign-out / shutdown).
   useEffect(() => {

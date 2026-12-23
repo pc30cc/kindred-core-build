@@ -58,10 +58,11 @@ const VISITOR = 'visitor:11111111-1111-1111-1111-111111111111';
 const COLLEAGUE = 'operator:aaaaaaaaaaaaaaaa';
 const connect = { supported: true, provider: 'livekit', server_url: 'wss://lk.test', room_id: 'room-1' };
 const closed = vi.fn();
+const asks = vi.fn();
 const onReconnect = vi.fn(async () => ({ token: 'token-2', connect }));
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; callType = 'audio'; closed.mockClear(); onReconnect.mockClear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; callType = 'audio'; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const room = () => lk.rooms[lk.rooms.length - 1] as FakeRoom;
@@ -84,7 +85,7 @@ async function call(...inRoom: string[]) {
     <I18nProvider initialLocale="en" initialTranslations={en}>
       <OperatorMediaConsole
         callId="call-1" callType={callType} connect={connect} token="token-1" visitorName="Visitor"
-        onEnd={async () => {}} onReconnect={onReconnect} onEndedConfirmed={closed}
+        onEnd={async () => {}} onReconnect={onReconnect} onEndedConfirmed={closed} onAttention={asks}
       />
     </I18nProvider>,
   );
@@ -213,5 +214,29 @@ describe('operator console: a device that does not open', () => {
     await press(C.cameraOff);
     expect(screen.getByRole('button', { name: C.cameraOn })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('operator console: the call\'s time and what it asks', () => {
+  it('runs from when the visitor is in the call, and on over their return', async () => {
+    await call();
+    await wait(20_000);
+    expect(phaseShown(PHASE.waiting_for_visitor)).toBe(true);
+    expect(screen.queryByText(/^\d+:\d\d$/)).toBeNull();
+    await joins(VISITOR);
+    await wait(5_000);
+    expect(screen.getAllByText('0:05').length).toBeGreaterThan(0);
+    await leaves(VISITOR);
+    await joins(VISITOR);
+    await wait(5_000);
+    expect(screen.getAllByText('0:10').length).toBeGreaterThan(0);
+    expect(asks).not.toHaveBeenCalled();
+  });
+
+  it('says so when the operator has to join again', async () => {
+    await call(VISITOR);
+    await act(async () => { room().emit('Disconnected'); });
+    expect(phaseShown(PHASE.reconnect_failed)).toBe(true);
+    expect(asks).toHaveBeenCalledTimes(1);
   });
 });

@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   attached: [] as HTMLElement[],
   /** The visitor is in the room. */
   visitorIn: true,
+  /** This side's own connection. */
+  state: 'connected',
 }));
 
 vi.mock('@/hooks/useLiveKitCall', () => {
@@ -43,7 +45,7 @@ vi.mock('@/hooks/useLiveKitCall', () => {
     connect: h.connect, disconnect: h.disconnect, stopSending: h.stopSending,
   };
   const { remote } = live;
-  return { useLiveKitCall: () => Object.assign(live, { remote: h.visitorIn ? remote : [] }) };
+  return { useLiveKitCall: () => Object.assign(live, { remote: h.visitorIn ? remote : [], state: h.state }) };
 });
 const INVITATION = {
   id: 'inv-1', workspace_id: 'ws-1', conversation_id: 'conv-1', channel: 'audio', status: 'pending', created_by_user_id: 'me',
@@ -136,6 +138,7 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => undefined);
   h.attached = [];
   h.visitorIn = true;
+  h.state = 'connected';
   h.connect.mockReset().mockResolvedValue(undefined);
   h.disconnect.mockReset().mockResolvedValue(undefined);
   h.stopSending.mockReset();
@@ -269,6 +272,23 @@ describe('a visitor who accepted and is not in the call', () => {
     expect(h.disconnect).toHaveBeenCalledWith('visitor_left', expect.objectContaining({ activeCallSessionId: 'call-1' }));
     await settle(4_000);
     expect(api.surface.phase).toBe('idle');
+  });
+
+  it('is not given up on while this side is getting back into the room', async () => {
+    h.visitorIn = false;
+    const view = await joined();
+    await settle(40_000);
+    h.state = 'reconnecting';
+    view.rerender(<Panel open="conv-1" />);
+    await settle(20_000);
+    expect(api.surface.phase).toBe('connected');
+    // Back in the room, where the visitor is by now.
+    h.state = 'connected';
+    h.visitorIn = true;
+    view.rerender(<Panel open="conv-1" />);
+    await settle(60_000);
+    expect(api.surface.phase).toBe('connected');
+    expect(h.end).not.toHaveBeenCalled();
   });
 
   it('a hang-up meanwhile is the operator\'s', async () => {

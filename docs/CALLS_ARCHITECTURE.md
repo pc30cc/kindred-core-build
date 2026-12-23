@@ -48,7 +48,8 @@ decline, or hang up — it never starts a call.
 - A call is on once both sides are in the room. Until the visitor is
   in it the card and the window say it waits for them
   (`waitingForVisitor`) and no time runs; after 45 s without them (as on
-  the phone apps) the call ends, for the server too (`system_ended`).
+  the phone apps) the call ends, for the server too (`system_ended`). While this side is
+  reconnecting nobody is seen, so the wait starts again once it is back.
 - `FloatingOperatorCallWindow` is the single UI surface for an
   in-progress call. It hosts:
   - `VideoCallStage` for video calls

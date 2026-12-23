@@ -254,9 +254,10 @@ export default function LiveQueuePage() {
   // The call this operator is on goes on above the page (DeskCallContext):
   // the desk only shows it, whatever is selected, opened or left here.
   const { user } = useAuth();
-  const { call: deskCall, wrapUpCallId, start: startCall, closeWrapUp } = useDeskCall();
+  const { call: deskCall, wrapUp, start: startCall, closeWrapUp, leaveWrapUp } = useDeskCall();
   const accepted = deskCall?.workspaceId === workspace?.id ? deskCall : null;
-  useEffect(() => closeWrapUp, [closeWrapUp]);
+  const wrapUpCallId = wrapUp && wrapUp.workspaceId === workspace?.id ? wrapUp.callId : null;
+  useEffect(() => leaveWrapUp, [leaveWrapUp]);
   /** The call the desk is about: the one that is on, then its wrap-up, else the selected row. */
   const pinnedCallId = accepted?.callId ?? wrapUpCallId;
   const shownCallId = pinnedCallId ?? selectedCallId;

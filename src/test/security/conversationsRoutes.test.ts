@@ -814,6 +814,7 @@ describe('DELETE /api/conversations — delete-all is destructive, so it require
   });
 
   it('owner can delete all conversations in their workspace, and it never touches another workspace', async () => {
+    operatorEvents.length = 0;
     db.channel_jobs = [
       { id: 'reply-mine', workspace_id: WS, status: 'pending', job_type: 'telegram_outbound_message' },
       { id: 'reply-other', workspace_id: 'other-ws', status: 'pending', job_type: 'telegram_outbound_message' },
@@ -825,6 +826,18 @@ describe('DELETE /api/conversations — delete-all is destructive, so it require
     expect(db.conversations.find((c) => c.id === convForeign)).toBeDefined();
     // Its queued channel replies are cancelled with it; another workspace's are not.
     expect(db.channel_jobs.map((j) => [j.id, j.status])).toEqual([['reply-mine', 'cancelled'], ['reply-other', 'pending']]);
+    // The other open panels and apps hear of it once, and read their lists again.
+    expect(operatorEvents.map((e) => e.payload)).toEqual([
+      expect.objectContaining({ kind: 'conversations_deleted', workspace_id: WS, conversation_id: null }),
+    ]);
+  });
+
+  it('nothing to delete is no news', async () => {
+    operatorEvents.length = 0;
+    db.conversations = db.conversations.filter((c) => c.workspace_id !== WS);
+    const res = await call('DELETE', '/api/conversations', { token: 'member-token', body: { workspace_id: WS } });
+    expect(res.json.deleted).toBe(0);
+    expect(operatorEvents).toEqual([]);
   });
 });
 

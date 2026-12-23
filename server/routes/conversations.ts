@@ -1354,7 +1354,7 @@ conversationsRouter.patch('/:id', async (req, res) => {
       // The timeline, the new operator's phone, the AI letting go of a
       // thread it held (R-06), the thread's notice, and — handed back to
       // nobody — routing again in every mode (R-20; the queue in manual).
-      void announceManualAssignment(config, {
+      await announceManualAssignment(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId,
         actorId: auth.userId,
@@ -1614,11 +1614,6 @@ conversationsRouter.post('/:id/transfer', async (req, res) => {
       const moved = await compareAndAssign(config, { workspaceId, conversationId, from: heldBy, to });
       if ('conflict' in moved) return res.status(409).json({ error: 'assignment_changed', assigned_to: moved.assignedTo });
       if ('error' in moved) return res.status(500).json({ error: moved.error });
-      // A person now, whoever they are: an earlier transfer's "this
-      // department only" no longer holds.
-      if ((before.metadata as Record<string, unknown> | null)?.routing_department_only === true) {
-        await patchConversationMetadata(config, conversationId, { routing_department_only: null }, workspaceId);
-      }
       await announceManualAssignment(config, {
         workspaceId, conversationId, actorId: auth.userId, from: heldBy, to,
         aiState: (before as { ai_state?: string | null }).ai_state ?? null,
@@ -2921,34 +2916,49 @@ conversationsRouter.delete('/', async (req, res) => {
 
     let deleted = 0;
     let filesLeft = 0;
-    for (;;) {
-      const { data: batch, error: fetchErr } = await sb
-        .from('conversations')
-        .select('id')
-        .eq('workspace_id', workspaceId)
-        .order('id', { ascending: true })
-        .limit(DELETE_ALL_BATCH);
-      if (fetchErr) return res.status(500).json({ error: fetchErr.message, deleted });
-      const ids = (batch ?? []).map((c) => c.id as string);
-      if (ids.length === 0) break;
+    try {
+      for (;;) {
+        const { data: batch, error: fetchErr } = await sb
+          .from('conversations')
+          .select('id')
+          .eq('workspace_id', workspaceId)
+          .order('id', { ascending: true })
+          .limit(DELETE_ALL_BATCH);
+        if (fetchErr) return res.status(500).json({ error: fetchErr.message, deleted });
+        const ids = (batch ?? []).map((c) => c.id as string);
+        if (ids.length === 0) break;
 
-      for (const table of ['conversation_notes', 'conversation_events'] as const) {
-        const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
-        if (error) return res.status(500).json({ error: error.message, deleted });
+        for (const table of ['conversation_notes', 'conversation_events'] as const) {
+          const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
+          if (error) return res.status(500).json({ error: error.message, deleted });
+        }
+        const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
+        // Messages and the rest go by cascade.
+        const { error: convErr, count } = await sb
+          .from('conversations')
+          .delete({ count: 'exact' })
+          .eq('workspace_id', workspaceId)
+          .in('id', ids);
+        if (convErr) return res.status(500).json({ error: convErr.message, deleted });
+        // Never loop on a batch that will not go.
+        if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
+        deleted += count ?? ids.length;
+        const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
+        filesLeft += cleared.filter((r) => !r.success).length;
       }
-      const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
-      // Messages and the rest go by cascade.
-      const { error: convErr, count } = await sb
-        .from('conversations')
-        .delete({ count: 'exact' })
-        .eq('workspace_id', workspaceId)
-        .in('id', ids);
-      if (convErr) return res.status(500).json({ error: convErr.message, deleted });
-      // Never loop on a batch that will not go.
-      if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
-      deleted += count ?? ids.length;
-      const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
-      filesLeft += cleared.filter((r) => !r.success).length;
+    } finally {
+      // Every open panel and app reads its lists again, also when it stopped
+      // part way. About no one conversation: no id, which the apps read as
+      // "all of them". `at` makes two of these two events.
+      if (deleted > 0) {
+        void publishOperatorEvent(config, {
+          kind: 'conversations_deleted',
+          workspace_id: workspaceId,
+          conversation_id: null,
+          actor_id: auth.userId,
+          at: Date.now(),
+        }).catch(() => undefined);
+      }
     }
     if (filesLeft) console.warn(`[conversations delete-all] ${filesLeft} file(s) of deleted conversations of ${workspaceId} could not be deleted`);
     return res.json({ deleted });

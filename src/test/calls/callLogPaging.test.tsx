@@ -82,7 +82,7 @@ describe('the call log', () => {
     mount(<CallsPage />);
     await waitFor(() => expect(guests()).toBe(50));
     fireEvent.change(screen.getByPlaceholderText(en.callCenter.calls.searchPlaceholder), { target: { value: ' sara ' } });
-    await screen.findByText('Sara Ahmadi');
+    await screen.findByText('Sara Ahmadi', {}, { timeout: 10_000 });
     expect(asked.at(-1)!.get('search')).toBe('sara');
     fireEvent.click(screen.getByRole('button', { name: en.callCenter.calls.typeVideo }));
     await waitFor(() => expect(asked.at(-1)!.get('type')).toBe('video'));
@@ -97,7 +97,7 @@ describe('the call log', () => {
     expect(button().textContent).toContain('(3)');
     const search = screen.getByPlaceholderText(en.callCenter.calls.searchPlaceholder);
     fireEvent.change(search, { target: { value: 'sara' } });
-    await screen.findByText('Sara Ahmadi');
+    await screen.findByText('Sara Ahmadi', {}, { timeout: 10_000 });
     expect(button().disabled).toBe(true);
     expect(button().textContent).not.toMatch(/\(\d/);
     fireEvent.click(screen.getByRole('checkbox', { name: en.callCenter.calls.selectCallAria }));

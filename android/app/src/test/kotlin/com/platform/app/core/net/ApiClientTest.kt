@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -136,6 +137,20 @@ class ApiClientTest {
     }
 
     // MARK: - What a request says
+
+    @Test
+    fun `signing the others out names the phone to keep`() = runBlocking {
+        val wire = Wire { """{"success":true,"revoked":2}""" }
+        val api = client(wire)
+        assertEquals(2, api.revokeOtherSessions("android-1"))
+        api.revokeOtherSessions(null)
+
+        val (named, unnamed) = wire.sent.map { it.url.parameters }
+        assertEquals("1", named["all"])
+        assertEquals("android-1", named["keep_device"])
+        assertEquals("1", unnamed["all"])
+        assertNull(unnamed["keep_device"])
+    }
 
     @Test
     fun `a mail carries its id`() = runBlocking {

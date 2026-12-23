@@ -2238,7 +2238,7 @@ fun ProfileRoute(
     onAvatarChanged: (String?) -> Unit = {},
 ) {
     val model: AccountViewModel =
-        viewModel(factory = liveLanguage(language).let { l -> viewModelFactory { AccountViewModel(api, l) } })
+        viewModel(factory = liveLanguage(language).let { l -> viewModelFactory { AccountViewModel(api, language = l) } })
     val form by model.profile.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Settings' header and a colleague's thread keep their own copy of the
@@ -2397,8 +2397,11 @@ fun SecurityRoute(
     language: Language,
     onBack: () -> Unit,
 ) {
+    val graph = LocalAppGraph.current
     val model: AccountViewModel =
-        viewModel(factory = liveLanguage(language).let { l -> viewModelFactory { AccountViewModel(api, l) } })
+        viewModel(factory = liveLanguage(language).let { l ->
+            viewModelFactory { AccountViewModel(api, deviceId = { graph?.push?.deviceId() }, language = l) }
+        })
     val form by model.security.collectAsStateWithLifecycle()
 
     Scaffold(

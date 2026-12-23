@@ -1037,7 +1037,7 @@ class SampleApi : ServerApi {
             ),
         )
 
-    override suspend fun revokeOtherSessions(): Int = 0
+    override suspend fun revokeOtherSessions(keepDevice: String?): Int = 0
 
     override suspend fun changePassword(current: String, new: String) {}
 

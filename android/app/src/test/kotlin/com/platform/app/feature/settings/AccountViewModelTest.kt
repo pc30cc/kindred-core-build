@@ -377,6 +377,33 @@ class AccountViewModelTest {
         assertEquals(loadsBefore, api.sessionLoads)
     }
 
+    /** The other phones stop receiving notifications too, so this one says which it is. */
+    @Test
+    fun `signing the others out names this phone`() = runTest(dispatcher) {
+        val api = StubAccountApi()
+        val account = AccountViewModel(api, deviceId = { "android-1" }) { Language.FA }
+        testScheduler.advanceUntilIdle()
+
+        account.revokeOthers()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf<String?>("android-1"), api.kept)
+        assertFalse(account.security.value.isError)
+    }
+
+    @Test
+    fun `a phone that cannot name itself still signs the others out`() = runTest(dispatcher) {
+        val api = StubAccountApi()
+        val account = AccountViewModel(api, deviceId = { error("unreadable") }) { Language.FA }
+        testScheduler.advanceUntilIdle()
+
+        account.revokeOthers()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf<String?>(null), api.kept)
+        assertFalse(account.security.value.busy)
+    }
+
     @Test
     fun `typing a password clears the last message`() = runTest(dispatcher) {
         val api = StubAccountApi(passwordError = ApiError.Transport())
@@ -469,6 +496,14 @@ class AccountViewModelTest {
         override suspend fun changePassword(current: String, new: String) {
             lastPassword = current to new
             passwordError?.let { throw it }
+        }
+
+        /** What each "sign out the others" asked to keep. */
+        val kept = mutableListOf<String?>()
+
+        override suspend fun revokeOtherSessions(keepDevice: String?): Int {
+            kept += keepDevice
+            return 1
         }
 
         override suspend fun revokeSession(id: String) {

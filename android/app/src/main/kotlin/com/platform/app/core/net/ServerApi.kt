@@ -720,8 +720,11 @@ interface ServerApi {
      * (`revokeAllSessions(..., currentSessionId)`), so this is "sign out
      * everywhere else" and never "sign myself out" — which is exactly what
      * somebody looking at a long list of their own devices wants.
+     *
+     * [keepDevice] is this phone's own push device id: every other phone of
+     * the account stops receiving notifications as well.
      */
-    suspend fun revokeOtherSessions(): Int
+    suspend fun revokeOtherSessions(keepDevice: String? = null): Int
     suspend fun changePassword(current: String, new: String)
 }
 

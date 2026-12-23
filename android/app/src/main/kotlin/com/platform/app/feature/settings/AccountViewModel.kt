@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.platform.app.core.model.AccountSession
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.runCatchingUnlessCancelled
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrAndroid
@@ -76,6 +77,9 @@ data class SecurityForm(
  */
 class AccountViewModel(
     private val api: ServerApi,
+    /** The id this phone registers for push with (`PushRegistrar.deviceId`), when there is one. */
+    private val deviceId: suspend () -> String? = { null },
+    /** Last, so a caller can write `AccountViewModel(api) { language }`. */
     private val language: () -> Language,
 ) : ViewModel() {
 
@@ -310,11 +314,17 @@ class AccountViewModel(
      * long-lived on purpose, so an operator who has signed in from a few
      * phones over a few months is looking at a page of their own devices
      * with no idea which are still theirs. One button is the answer.
+     *
+     * This phone names itself, so that the others stop receiving
+     * notifications too: a phone signed out from here goes on drawing
+     * customers' messages until its registration is turned off.
      */
     fun revokeOthers() {
         viewModelScope.launch {
             _security.update { it.copy(busy = true, message = null, isError = false) }
-            runCatching { api.revokeOtherSessions() }
+            // A phone that cannot say who it is still signs the others out.
+            val keep = runCatchingUnlessCancelled { deviceId() }.getOrNull()
+            runCatching { api.revokeOtherSessions(keep) }
                 .onSuccess {
                     _security.update { it.copy(busy = false) }
                     loadSessions()

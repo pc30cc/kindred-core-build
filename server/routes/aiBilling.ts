@@ -2,10 +2,11 @@
  * AI Usage Billing API.
  *
  *  /api/ai-billing/workspaces/:workspaceId/history — workspace-facing, final
- *      numbers only. Provider cost, FX and the margin multiplier are NEVER
- *      exposed. (The balance, its packs and the monthly credit are the simple
- *      billing's: /api/billing/account/:workspaceId/ai. Billing v2's summary
- *      and Rial top-up routes were removed in phase 7.)
+ *      numbers only. Provider cost, FX, the margin multiplier and the reason
+ *      an admin gave for a credit or a refund are NEVER exposed. (The
+ *      balance, its packs and the monthly credit are the simple billing's:
+ *      /api/billing/account/:workspaceId/ai. Billing v2's summary and Rial
+ *      top-up routes were removed in phase 7.)
  *  /api/ai-billing/admin/*                    — platform super admin only,
  *      every mutation audited, gated by router-level middleware.
  */
@@ -75,7 +76,7 @@ aiBillingRouter.get('/workspaces/:workspaceId/history', async (req, res) => {
   const offset = Math.max(Number(req.query.offset) || 0, 0);
   const { data, count } = await sb
     .from('workspace_ai_ledger')
-    .select('id, entry_type, amount, billing_cycle_id, reason, created_at, run_id', { count: 'exact' })
+    .select('id, entry_type, amount, billing_cycle_id, created_at, run_id', { count: 'exact' })
     .eq('workspace_id', req.params.workspaceId)
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);

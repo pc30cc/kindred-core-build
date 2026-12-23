@@ -9,8 +9,14 @@
  *   - what the history and the receipt draw stays: the amounts, the plan,
  *     the gateway's name, the AI pack's label and credit;
  *   - the idempotency key is sent to nobody.
+ *
+ * The AI credit's history (routes/aiBilling.ts) keeps the same rule: an
+ * admin's reason for a credit or a refund is not in it.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '99999999-9999-4999-8999-999999999999';
@@ -32,19 +38,30 @@ const ROWS: Array<Record<string, unknown>> = [
   },
 ];
 
+const AI_ROW: Record<string, unknown> = {
+  id: 'ai', workspace_id: WS, entry_type: 'ADJUSTMENT', amount: '50000', billing_cycle_id: null, reason: NOTE, run_id: null, created_at: base.created_at,
+};
+
+vi.mock('../../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../server/lib/workspaceAuth.js')>()),
+  authorizeWorkspaceAccess: async () => ({ userId: BUYER, isAdmin: false, role: 'agent' }),
+}));
 vi.mock('../../../../server/supabase.js', () => ({
   getServiceClient: () => ({
     from: (table: string) => {
       const filters: Record<string, unknown> = {};
+      let columns = '*';
       const rows = () => (table === 'billing_account_ledger'
         ? ROWS.filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v))
-        : table === 'profiles' ? [{ id: ADMIN, email: 'admin@example.org' }] : []);
+        : table === 'workspace_ai_ledger' ? [Object.fromEntries(columns.split(', ').map((c) => [c, AI_ROW[c]]))]
+          : table === 'profiles' ? [{ id: ADMIN, email: 'admin@example.org' }] : []);
       const b: Record<string, unknown> = {
+        select: (c: string) => { columns = c; return b; },
         eq: (k: string, v: unknown) => { filters[k] = v; return b; },
         maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
         then: (resolve: (v: unknown) => unknown) => resolve({ data: rows(), error: null, count: rows().length }),
       };
-      for (const m of ['select', 'order', 'range', 'in']) b[m] = () => b;
+      for (const m of ['order', 'range', 'in']) b[m] = () => b;
       return b;
     },
   }),
@@ -52,7 +69,11 @@ vi.mock('../../../../server/supabase.js', () => ({
 
 const { getReceipt, listLedger } = await import('../../../../server/services/billing/account/index.js');
 const { getAdminReceipt, listAdminLedger } = await import('../../../../server/services/billing/account/adminReports.js');
+const { aiBillingRouter } = await import('../../../../server/routes/aiBilling.js');
 const CONFIG = {} as never;
+
+const server = http.createServer(express().use('/api/ai-billing', aiBillingRouter)).listen(0);
+afterAll(() => { server.close(); });
 
 describe('the ledger the workspace reads', () => {
   it('a manual credit or debit has its amount, not the note or who booked it', async () => {
@@ -90,6 +111,15 @@ describe('the ledger the workspace reads', () => {
   it('a row with no receipt number is no receipt', async () => {
     expect(await getReceipt(CONFIG, WS, 'pack')).toBeNull();
     expect(await getAdminReceipt(CONFIG, WS, 'pack')).toBeNull();
+  });
+});
+
+describe('the AI credit history the workspace reads', () => {
+  it('has the amount and kind of every entry, not the reason an admin gave', async () => {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/ai-billing/workspaces/${WS}/history`);
+    const body = await res.json() as { entries: Array<Record<string, unknown>>; total: number };
+    expect(body).toMatchObject({ total: 1, entries: [{ id: 'ai', entry_type: 'ADJUSTMENT', amount: '50000' }] });
+    expect(JSON.stringify(body)).not.toContain(NOTE);
   });
 });
 

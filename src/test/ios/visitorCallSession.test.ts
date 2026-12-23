@@ -11,6 +11,8 @@
  * - a join that cannot go on ends through `finish`, which tells the server;
  * - End on an invitation goes by the server's word on it: a visitor who has
  *   joined is in a call, which is joined, or hung up once this side is over;
+ * - a microphone or camera that would not start is shown off, and its warning
+ *   goes once it works;
  * - an ended call's screen only ever closes itself, never a newer call's.
  *
  * There is no Xcode here: the sources are read as text; CI's ios.yml builds
@@ -120,6 +122,17 @@ describe('End on an invitation the visitor may just have accepted', () => {
   it('drops a read that was out when End was pressed', () => {
     const wait = body(SESSION, 'private func waitForVisitor() async {');
     expect(wait).toMatch(/try await api\.invitation\(id: invitationID\) guard !Task\.isCancelled else \{ return \}/);
+  });
+});
+
+describe('the microphone and camera of a visitor call on the iPhone', () => {
+  it('shows what would not start as off, and clears the warning of what did', () => {
+    const mute = body(SESSION, 'func toggleMute() {');
+    expect(mute).toMatch(/guard !next, press == micPress else \{ return \} if degraded == \.noMicrophone \{ degraded = nil \}/);
+    expect(mute).toMatch(/catch \{ guard !next, press == micPress, phase == \.connected else \{ return \} isMuted = true degraded = \.noMicrophone/);
+    const camera = body(SESSION, 'func toggleCamera() {');
+    expect(camera).toContain('if degraded == .noCamera { degraded = nil }');
+    expect(camera).toMatch(/catch \{ guard next, press == cameraPress, phase == \.connected else \{ return \} isCameraOn = false/);
   });
 });
 

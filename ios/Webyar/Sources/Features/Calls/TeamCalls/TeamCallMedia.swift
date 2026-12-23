@@ -152,7 +152,12 @@ final class TeamCallRoom {
                 dynacast: true
             )
         )
+        isJoined = self.room === room
     }
+
+    /// This side is in the room: until then there is no microphone or camera
+    /// in it to turn on.
+    private(set) var isJoined = false
 
     /// Whether `room` is still the one being used — false once `disconnect()`
     /// ran while an await was in flight.
@@ -196,6 +201,7 @@ final class TeamCallRoom {
     func disconnect() async {
         guard let room else { return }
         self.room = nil
+        isJoined = false
         observer = nil
         _ = try? await room.localParticipant.setCamera(enabled: false)
         _ = try? await room.localParticipant.setMicrophone(enabled: false)

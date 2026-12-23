@@ -383,20 +383,50 @@ final class CallSession {
 
     // MARK: - Controls
 
+    /// The latest mute and camera presses: a late answer from the room for an
+    /// earlier press (on, off, on in quick succession) changes nothing.
+    @ObservationIgnored private var micPress = 0
+    @ObservationIgnored private var cameraPress = 0
+
+    /// A microphone that would not start is shown muted, never live and
+    /// silent; one that did takes its warning with it.
     func toggleMute() {
         guard let room else { return }
         let next = !isMuted
         isMuted = next
-        Task { try? await room.localParticipant.setMicrophone(enabled: !next) }
+        micPress += 1
+        let press = micPress
+        Task {
+            do {
+                try await room.localParticipant.setMicrophone(enabled: !next)
+                guard !next, press == micPress else { return }
+                if degraded == .noMicrophone { degraded = nil }
+            } catch {
+                guard !next, press == micPress, phase == .connected else { return }
+                isMuted = true
+                degraded = .noMicrophone
+            }
+        }
     }
 
+    /// The camera, by the same rule.
     func toggleCamera() {
         guard let room, channel == .video else { return }
         let next = !isCameraOn
         isCameraOn = next
+        cameraPress += 1
+        let press = cameraPress
         Task {
-            _ = try? await room.localParticipant.setCamera(enabled: next)
-            if next { CallCamera.allowWhileMultitasking(room.localParticipant) }
+            do {
+                try await room.localParticipant.setCamera(enabled: next)
+                guard next, press == cameraPress else { return }
+                CallCamera.allowWhileMultitasking(room.localParticipant)
+                if degraded == .noCamera { degraded = nil }
+            } catch {
+                guard next, press == cameraPress, phase == .connected else { return }
+                isCameraOn = false
+                if degraded == nil { degraded = .noCamera }
+            }
         }
     }
 

@@ -86,6 +86,7 @@ vi.mock('../../../server/services/widget/security.js', async (importOriginal) =>
   widgetRateLimit: () => (_req: unknown, _res: unknown, next: Next) => next(),
   resolveWorkspaceId: (_req: unknown, _res: unknown, wsId: string) => wsId || WS,
   verifyConversationOwnership: async (_c: unknown, conversationId: string) => {
+    if (db.failRead === 'conversations') return { valid: false, conversation: null, failed: true };
     const conv = (db.tables.conversations || []).find((c) => c.id === conversationId);
     return conv ? { valid: true, conversation: conv } : { valid: false, conversation: null };
   },
@@ -239,10 +240,18 @@ describe('GET /api/widget/history — assigned_operator', () => {
 
 describe('GET /api/widget/history — a read that failed', () => {
   it('is an error, never an empty conversation', async () => {
-    db.failRead = 'conversation_messages';
-    const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-online`);
-    expect(res.status).toBe(500);
-    expect(res.body.messages).toBeUndefined();
+    for (const table of ['conversation_messages', 'conversations']) {
+      db.failRead = table;
+      const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-online`);
+      expect(res.status, table).toBe(500);
+      expect(res.body.messages).toBeUndefined();
+    }
+  });
+
+  it('and a conversation that is not the visitor\'s is refused as before', async () => {
+    const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-other`);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('CONVERSATION_ACCESS_DENIED');
   });
 });
 

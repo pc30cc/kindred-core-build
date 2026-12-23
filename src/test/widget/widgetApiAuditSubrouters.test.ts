@@ -208,6 +208,19 @@ describe('widgetapi-4 — verifyConversationOwnership: the signed visitor alone'
     const foreign = conversation({ workspace_id: OTHER_WS, metadata: { visitor_id: VISITOR } });
     expect((await verifyConversationOwnership(config, String(foreign.id), WS, null, null, req(VISITOR))).valid).toBe(false);
   });
+
+  it('a read that failed is told apart from a conversation that is not theirs', async () => {
+    const mine = conversation({ contact_id: 'c-mine' });
+    const theirs = conversation({ visitor_session_id: OTHER_SESSION });
+    const owned = (id: string) => verifyConversationOwnership(config, id, WS, null, null, req(VISITOR));
+    for (const [table, row] of [['conversations', mine], ['contacts', mine], ['visitor_sessions', theirs]] as const) {
+      state.db.failing = new Set([table]);
+      expect(await owned(String(row.id)), table).toEqual({ valid: false, conversation: null, failed: true });
+    }
+    state.db.failing = new Set();
+    expect(await owned(String(theirs.id))).toEqual({ valid: false, conversation: null });
+    expect(await owned(randomUUID())).toEqual({ valid: false, conversation: null });
+  });
 });
 
 describe('widgetapi-5 — a file no conversation holds is its uploader’s only', () => {

@@ -985,6 +985,8 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
 
   // The signed visitor alone (see /poll): a query id names nobody.
   const ownership = await verifyConversationOwnership(config, conversationId, workspaceId, null, null, req);
+  // A read that failed is no refusal, and no empty conversation: the widget asks again.
+  if (ownership.failed) return res.status(500).json({ error: 'History failed' });
   if (!ownership.valid) {
     return res.status(403).json({ error: 'Access denied to this conversation', code: 'CONVERSATION_ACCESS_DENIED' });
   }
@@ -1005,7 +1007,6 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
     .limit(200);
-  // A read that failed is no empty conversation: the widget asks again.
   if (msgsError) return res.status(500).json({ error: 'History failed' });
 
   const baseMessages = (msgs || []).slice().reverse().filter((m) => !isInternalMessage(m)).map((m) => ({

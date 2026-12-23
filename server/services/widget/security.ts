@@ -625,6 +625,9 @@ export function resolveWorkspaceId(req: Request, res: Response, candidateWorkspa
 // used to read their call state, mint a LiveKit token into their call,
 // download their files, write into their thread. Pass (null, null, req).
 // Without `req` nothing is owned.
+//
+// `failed`: not owned, but only because a read failed (never set for an id
+// that is none), for a caller that says "try again" apart from "not yours".
 export async function verifyConversationOwnership(
   config: ServerConfig,
   conversationId: string,
@@ -632,16 +635,18 @@ export async function verifyConversationOwnership(
   _visitorId?: string | null,
   _visitorSessionId?: string | null,
   req?: Request,
-): Promise<{ valid: boolean; conversation: OwnedConversation | null }> {
+): Promise<{ valid: boolean; conversation: OwnedConversation | null; failed?: boolean }> {
   if (!conversationId) return { valid: false, conversation: null };
+  let failed = false;
 
   const supabase = getServiceClient(config);
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('conversations')
     .select('id, status, assigned_to, updated_at, contact_id, visitor_session_id, workspace_id, metadata')
     .eq('id', conversationId)
     .maybeSingle();
+  if (error && error.code !== '22P02') return { valid: false, conversation: null, failed: true };
   const conv = data as OwnedConversation | null;
 
   if (!conv) return { valid: false, conversation: null };
@@ -672,11 +677,12 @@ export async function verifyConversationOwnership(
 
   // Match by contact metadata.visitor_id
   if (candidateVisitorIds.size > 0 && conv.contact_id) {
-    const { data: contact } = await supabase
+    const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select('id, metadata')
       .eq('id', conv.contact_id)
       .maybeSingle();
+    if (contactError) failed = true;
 
     if (contact) {
       const meta = (contact.metadata as { visitor_id?: string } | null) || {};
@@ -688,18 +694,19 @@ export async function verifyConversationOwnership(
 
   // Fallback: if conversation has a visitor_session_id, look up the visitor_id from sessions
   if (candidateVisitorIds.size > 0 && conv.visitor_session_id) {
-    const { data: session } = await supabase
+    const { data: session, error: sessionError } = await supabase
       .from('visitor_sessions')
       .select('visitor_id')
       .eq('id', conv.visitor_session_id)
       .maybeSingle();
+    if (sessionError) failed = true;
 
     if (session?.visitor_id && candidateVisitorIds.has(session.visitor_id)) {
       return { valid: true, conversation: conv };
     }
   }
 
-  return { valid: false, conversation: null };
+  return failed ? { valid: false, conversation: null, failed } : { valid: false, conversation: null };
 }
 
 export { getRequestOrigin };

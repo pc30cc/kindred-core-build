@@ -58,8 +58,10 @@ interface RealtimeSink {
  * (`operator-inbox-subscribe`), the presence channel's
  * (`operator-presence-subscribe`) and the operator's own channel's
  * (`operator-user-subscribe`, team chat), open the socket, `connect`,
- * `subscribe`, answer every `{}`. Nothing here is specific to Android except what a phone
- * adds on top:
+ * `subscribe`, answer every `{}`. A member whose role has no Inbox is refused
+ * the inbox channel (403) and gets the other two: team chat and colleague
+ * calls have no role rule. Nothing here is specific to Android except what a
+ * phone adds on top:
  *
  *  - **Backoff with jitter** between attempts — 1, 2, 4, 8, 15, 30 s, times
  *    the server's `reconnect_backoff_multiplier`, times 0.8–1.2 — cut short
@@ -91,6 +93,9 @@ class RealtimeClient(
     private val nudges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val seen = SeenSet(policy.dedupeCapacity)
 
+    /** When the inbox channel was last refused (403); see [inboxGrant]. */
+    private var inboxRefusedAt: Long? = null
+
     /** The network came back: skip what is left of the current backoff. */
     fun nudge() {
         nudges.tryEmit(Unit)
@@ -111,6 +116,7 @@ class RealtimeClient(
         var failures = 0
         var everConnected = false
         var rotating = false
+        inboxRefusedAt = null
         sink.onHealth(RealtimeHealth.CONNECTING)
         try {
             while (true) {
@@ -128,7 +134,7 @@ class RealtimeClient(
                     }
                     Outcome.Unavailable -> {
                         sink.onHealth(RealtimeHealth.DEGRADED)
-                        diag.info(AREA, "no realtime on this server; polling, asking again in ${policy.unavailableRetryMs / 1000}s")
+                        diag.info(AREA, "no realtime for this member; polling, asking again in ${policy.unavailableRetryMs / 1000}s")
                         waitOrNudge(policy.unavailableRetryMs)
                         failures = 0
                     }
@@ -199,9 +205,8 @@ class RealtimeClient(
             connectReply.error?.let { return Outcome.Failed("connect error ${it.code}", terminal = it.code == 101) }
 
             val inbox = tokens.inbox
-            val inboxChannel = inbox.channel.orEmpty()
-            val recovered = subscribe(socket, 2, inbox, positions, workspaceId)
-                ?: return Outcome.Failed("inbox subscribe refused")
+            val recovered = inbox != null &&
+                (subscribe(socket, 2, inbox, positions, workspaceId) ?: return Outcome.Failed("inbox subscribe refused"))
 
             // Presence is advisory: an error here costs the green dot, not
             // the inbox, so it is logged and the session carries on.
@@ -212,19 +217,29 @@ class RealtimeClient(
             }
             // So is the operator's own channel: without it the team chat
             // falls back to its poll, and the inbox does not notice.
+            // For a member with no inbox channel it is what the session is for.
             tokens.user?.let { user ->
                 if (subscribe(socket, 4, user, positions, workspaceId) == null) {
+                    if (inbox == null) return Outcome.Failed("own channel subscribe refused")
                     diag.warn(AREA, "own channel subscribe refused")
                 }
             }
 
             connected()
-            sink.onHealth(RealtimeHealth.CONNECTED)
-            diag.info(AREA, "connected ($intent)${if (recovered) ", recovered" else ""}")
-            if (reconnecting) sink.onReconnected(recovered) else sink.onConnected()
+            if (inbox != null) {
+                sink.onHealth(RealtimeHealth.CONNECTED)
+                diag.info(AREA, "connected ($intent)${if (recovered) ", recovered" else ""}")
+                if (reconnecting) sink.onReconnected(recovered) else sink.onConnected()
+            } else {
+                // The queue is not carried by this socket, so its poll keeps
+                // its pace and there is nothing of it to catch up on.
+                sink.onHealth(RealtimeHealth.DEGRADED)
+                diag.info(AREA, "connected ($intent), without an inbox channel")
+            }
 
+            val mainChannel = (inbox ?: tokens.user ?: tokens.presence)?.channel.orEmpty()
             val rotateAt = rotationTime(tokens.earliestExpiry())
-            return read(socket, workspaceId, inboxChannel, positions, rotateAt)
+            return read(socket, workspaceId, mainChannel, positions, rotateAt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -256,34 +271,60 @@ class RealtimeClient(
 
     private class Tokens(
         val connect: RealtimeConnect,
-        val inbox: RealtimeSubscribe,
+        /** Null for a member whose role has no Inbox. */
+        val inbox: RealtimeSubscribe?,
         val presence: RealtimeSubscribe?,
         val user: RealtimeSubscribe?,
     ) {
         fun earliestExpiry(): Long? =
-            listOfNotNull(connect.expiresAt, inbox.expiresAt, presence?.expiresAt, user?.expiresAt).minOrNull()
+            listOfNotNull(connect.expiresAt, inbox?.expiresAt, presence?.expiresAt, user?.expiresAt).minOrNull()
     }
 
     /** Fresh tokens for every attempt, as the desktop clients mint them. Null when there is no socket to be had. */
     private suspend fun negotiate(workspaceId: String, intent: String): Tokens? {
         val connect = api.realtimeConnect(workspaceId, intent)
         if (!connect.isCentrifugo) return null
-        val inbox = api.realtimeInboxSubscribe(workspaceId)
-        if (!inbox.isUsable) return null
+        val inbox = inboxGrant(workspaceId)
+        if (inbox != null && !inbox.isUsable) return null
         val presence = optionalGrant { api.realtimePresenceSubscribe(workspaceId) }
         // A server that predates the operator's own channel answers 404:
         // no grant, and the team chat keeps to its poll.
-        val user = optionalGrant { api.realtimeUserSubscribe(workspaceId) }
+        val user = optionalGrant(needed = inbox == null) { api.realtimeUserSubscribe(workspaceId) }
+        if (inbox == null && presence == null && user == null) return null
         return Tokens(connect, inbox, presence, user)
     }
 
-    /** A grant the session can do without: any failure is no grant. */
-    private suspend fun optionalGrant(ask: suspend () -> RealtimeSubscribe): RealtimeSubscribe? =
+    /**
+     * The inbox channel's grant, or null for a member whose role has no
+     * Inbox: the server refuses it with a 403. A refusal stands for
+     * [RealtimeTiming.unavailableRetryMs], so a socket that comes and goes
+     * does not ask again each time; after that a changed role is noticed.
+     */
+    private suspend fun inboxGrant(workspaceId: String): RealtimeSubscribe? {
+        val refusedAt = inboxRefusedAt
+        if (refusedAt != null && clock() - refusedAt in 0 until policy.unavailableRetryMs) return null
+        return try {
+            api.realtimeInboxSubscribe(workspaceId).also { inboxRefusedAt = null }
+        } catch (e: ApiError.Server) {
+            if (e.status != 403) throw e
+            inboxRefusedAt = clock()
+            null
+        }
+    }
+
+    /**
+     * A grant the session can do without: any failure is no grant. When it is
+     * [needed] (there is no inbox channel to carry the session) only the
+     * server's own "no" is; a request that failed is a failed attempt.
+     */
+    private suspend fun optionalGrant(needed: Boolean = false, ask: suspend () -> RealtimeSubscribe): RealtimeSubscribe? =
         try {
             ask().takeIf { it.isUsable }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            val refused = e is ApiError.Server && (e.status == 403 || e.status == 404)
+            if (needed && !refused) throw e
             null
         }
 
@@ -347,12 +388,13 @@ class RealtimeClient(
     /**
      * The session proper: publications in, pings answered, until the socket
      * closes, goes quiet for longer than two ping intervals, or it is time to
-     * rotate the tokens.
+     * rotate the tokens. [mainChannel] is the one the session is for: being
+     * put out of it ends the session.
      */
     private suspend fun read(
         socket: RealtimeSocket,
         workspaceId: String,
-        inboxChannel: String,
+        mainChannel: String,
         positions: MutableMap<String, StreamPosition>,
         rotateAt: Long?,
     ): Outcome {
@@ -373,13 +415,13 @@ class RealtimeClient(
                 is String -> for (frame in CentrifugoProtocol.parse(next)) {
                     when (frame) {
                         Inbound.Ping -> socket.send(CentrifugoProtocol.PONG)
-                        is Inbound.Publication -> deliver(workspaceId, frame.channel.ifEmpty { inboxChannel }, frame, positions)
+                        is Inbound.Publication -> deliver(workspaceId, frame.channel.ifEmpty { mainChannel }, frame, positions)
                         is Inbound.Disconnect ->
                             return Outcome.Failed(
                                 "server disconnect ${frame.code}",
                                 terminal = CentrifugoProtocol.isTerminal(frame.code),
                             )
-                        is Inbound.Unsubscribed -> if (frame.channel == inboxChannel) {
+                        is Inbound.Unsubscribed -> if (frame.channel == mainChannel) {
                             return Outcome.Failed("unsubscribed ${frame.code}")
                         }
                         else -> Unit

@@ -134,6 +134,13 @@ Push does **not** work in the iOS Simulator; use a real device.
 | POST   | `/api/push/devices/heartbeat`   | liveness for stale-device cleanup     |
 | GET    | `/api/push/badge`               | server-authoritative unread badge     |
 
+A device is notified for as long as the session it registered with lives
+(`mobile_push_devices.session_id`, migration 317): when that session is
+revoked, whichever way (signed out from elsewhere, a password change or reset,
+an account blocked in Super Admin), or its expired row is cleaned up, a trigger
+on `auth_sessions` turns the device off (`disabled_reason = 'session_ended'`).
+Signing in again registers it again.
+
 ## Where an operator changes this
 
 Everything below that is POLICY rather than a credential is editable in

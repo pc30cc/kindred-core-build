@@ -6843,7 +6843,7 @@ const fa: TranslationKeys = {
     featureFlags: { title: 'پرچم‌های ویژگی', subtitle: 'دسترسی سراسری قابلیت‌ها را در کل پلتفرم کنترل کنید.', key: 'کلید', updated: 'پرچم ویژگی به‌روزرسانی شد', updateFailed: 'به‌روزرسانی پرچم ویژگی ناموفق بود' },
     security: {
       title: 'مرکز امنیت', subtitle: 'پایش لحظه‌ای امنیت، شناسایی تهدید و کنترل دسترسی.', liveMonitoring: 'پایش زنده',
-      stats: { failedLogins: 'ورودهای ناموفق (۲۴ ساعت)', rateLimited: 'محدودشده‌ها (۲۴ ساعت)', captchaFailed: 'خطاهای کپچا (۲۴ ساعت)', blockedIps: 'IPهای مسدود', unresolved: 'بحرانی‌های حل‌نشده' },
+      stats: { failedLogins: 'ورودهای ناموفق (۲۴ ساعت)', rateLimited: 'محدودشده‌ها (۲۴ ساعت)', blockedIps: 'IPهای مسدود', unresolved: 'بحرانی‌های حل‌نشده' },
       threats: { title: 'تهدید فعال شناسایی شد:', bruteForce: '{{count}} تلاش ورود اجباری.', abuse: '{{count}} رخداد سوءاستفاده.', critical: '{{count}} رخداد بحرانی.' },
       tabs: { events: 'رخدادهای امنیتی', blocked: 'IPهای مسدود ({{count}})', config: 'پیکربندی حفاظت' },
       event: 'رخداد', severity: 'شدت', email: 'ایمیل', endpoint: 'نقطه پایانی', status: 'وضعیت', emptyEvents: 'هنوز رخداد امنیتی ثبت نشده است', resolved: 'حل‌شده', open: 'باز', resolve: 'حل کردن',
@@ -11481,7 +11481,7 @@ const fa: TranslationKeys = {
       feature_flag: { label: 'پرچم قابلیت', desc: 'کلیدهای فعال‌سازی قابلیت‌ها در زمان اجرا' },
       widget: { label: 'تحویل ویجت', desc: 'میزبانی و CDN برای اجرای ویجت گفتگو' },
       billing: { label: 'پرداخت و صورتحساب', desc: 'درگاه‌های پرداخت، پلن‌ها و اشتراک‌ها' },
-      captcha: { label: 'کپچا', desc: 'محافظت در برابر ربات و سوءاستفاده' },
+      captcha: { label: 'کپچا', desc: 'محافظت در برابر ربات و سوءاستفاده. هنوز استفاده نمی‌شود: هیچ صفحه‌ای کپچا نشان نمی‌دهد.' },
       cdn: { label: 'CDN', desc: 'تحویل فایل‌های ایستا و پاک‌سازی کش' },
       geo_enrichment: { label: 'موقعیت جغرافیایی', desc: 'تبدیل IP بازدیدکننده به کشور، شهر و مختصات' },
       map_tiles: { label: 'کاشی‌های نقشه', desc: 'منبع کاشی نقشه بازدیدکنندگان' },

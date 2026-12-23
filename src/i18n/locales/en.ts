@@ -6859,7 +6859,7 @@ const en = {
     featureFlags: { title: 'Feature Flags', subtitle: 'Control global feature availability across the entire platform.', key: 'Key', updated: 'Feature flag updated', updateFailed: 'Could not update the feature flag' },
     security: {
       title: 'Security Center', subtitle: 'Real-time security monitoring, threat detection and access control.', liveMonitoring: 'Live monitoring',
-      stats: { failedLogins: 'Failed logins (24h)', rateLimited: 'Rate limited (24h)', captchaFailed: 'Captcha failures (24h)', blockedIps: 'Blocked IPs', unresolved: 'Unresolved critical' },
+      stats: { failedLogins: 'Failed logins (24h)', rateLimited: 'Rate limited (24h)', blockedIps: 'Blocked IPs', unresolved: 'Unresolved critical' },
       threats: { title: 'Active threats detected:', bruteForce: '{{count}} brute-force attempts.', abuse: '{{count}} abuse incidents.', critical: '{{count}} critical events.' },
       tabs: { events: 'Security events', blocked: 'Blocked IPs ({{count}})', config: 'Protection configuration' },
       event: 'Event', severity: 'Severity', email: 'Email', endpoint: 'Endpoint', status: 'Status', emptyEvents: 'No security events recorded yet', resolved: 'Resolved', open: 'Open', resolve: 'Resolve',
@@ -11500,7 +11500,7 @@ const en = {
       feature_flag: { label: 'Feature flags', desc: 'Runtime toggles for features and rollouts' },
       widget: { label: 'Widget delivery', desc: 'Hosting and CDN for the chat widget runtime' },
       billing: { label: 'Billing', desc: 'Payment gateways, plans and subscriptions' },
-      captcha: { label: 'Captcha', desc: 'Bot and abuse protection' },
+      captcha: { label: 'Captcha', desc: 'Bot and abuse protection. Not used yet: no page shows a captcha.' },
       cdn: { label: 'CDN', desc: 'Asset delivery and cache purging' },
       geo_enrichment: { label: 'Geo enrichment', desc: 'Resolve visitor IP to country, city and coordinates' },
       map_tiles: { label: 'Map tiles', desc: 'Tile source for the visitor map' },

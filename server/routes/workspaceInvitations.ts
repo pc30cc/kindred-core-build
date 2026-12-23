@@ -1260,7 +1260,13 @@ workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenIn
   const body = parsed.data;
   const config = cfg(req);
 
-  const session = await validateSessionToken(config, readSessionToken(req).token);
+  // A failed read is not "sign in first": the same request can be sent again.
+  let session: Awaited<ReturnType<typeof validateSessionToken>>;
+  try {
+    session = await validateSessionToken(config, readSessionToken(req).token);
+  } catch {
+    return res.status(503).json({ error: 'INTERNAL_ERROR' });
+  }
   if (!session) return res.status(401).json({ error: 'SESSION_REQUIRED' });
 
   const handle = req.cookies?.[CONTEXT_COOKIE_NAME];

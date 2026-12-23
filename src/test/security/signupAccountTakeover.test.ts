@@ -250,6 +250,7 @@ vi.mock('../../../server/routes/admin.js', () => ({
 
 const { authSecurityRouter } = await import('../../../server/routes/auth.js');
 const { authEmailRouter } = await import('../../../server/routes/auth-email.js');
+const { backgroundTasksSettled } = await import('../../../server/services/jobs/background.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -507,5 +508,18 @@ describe('sign-in with a password typed on another keyboard', () => {
     const stored = db.user_credentials.find((c) => c.user_id === userId)?.password_hash as string;
     expect(needsRehash(stored)).toBe(false);
     await expect(verifyPassword(stored, 'ifre12345')).resolves.toBe(true);
+  });
+});
+
+describe("G — the sign-up's own mail is the first of the account's links", () => {
+  it('a resend within the minute mails nothing more', async () => {
+    const email = 'fresh@example.com';
+    const signup = await call('POST', '/api/auth/signup', { body: { email, password: 'FreshPassword1', website: 'fresh.example' } });
+    expect(signup.status).toBe(200);
+    expect(issueVerificationEmailMock).toHaveBeenCalledTimes(1);
+
+    expect((await call('POST', '/api/auth-email/resend-verification', { body: { email } })).status).toBe(200);
+    await backgroundTasksSettled();
+    expect(issueVerificationEmailMock).toHaveBeenCalledTimes(1);
   });
 });

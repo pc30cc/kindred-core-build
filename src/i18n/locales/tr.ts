@@ -6846,7 +6846,7 @@ const tr: TranslationKeys = {
     featureFlags: { title: 'Özellik Bayrakları', subtitle: 'Özelliklerin platform genelindeki kullanılabilirliğini yönetin.', key: 'Anahtar', updated: 'Özellik bayrağı güncellendi', updateFailed: 'Özellik bayrağı güncellenemedi' },
     security: {
       title: 'Güvenlik Merkezi', subtitle: 'Gerçek zamanlı güvenlik izleme, tehdit algılama ve erişim kontrolü.', liveMonitoring: 'Canlı izleme',
-      stats: { failedLogins: 'Başarısız girişler (24 sa)', rateLimited: 'Hız sınırı (24 sa)', captchaFailed: 'Captcha hataları (24 sa)', blockedIps: 'Engellenen IP’ler', unresolved: 'Çözülmemiş kritik' },
+      stats: { failedLogins: 'Başarısız girişler (24 sa)', rateLimited: 'Hız sınırı (24 sa)', blockedIps: 'Engellenen IP’ler', unresolved: 'Çözülmemiş kritik' },
       threats: { title: 'Etkin tehditler algılandı:', bruteForce: '{{count}} kaba kuvvet denemesi.', abuse: '{{count}} kötüye kullanım olayı.', critical: '{{count}} kritik olay.' },
       tabs: { events: 'Güvenlik olayları', blocked: 'Engellenen IP’ler ({{count}})', config: 'Koruma yapılandırması' },
       event: 'Olay', severity: 'Önem', email: 'E-posta', endpoint: 'Uç nokta', status: 'Durum', emptyEvents: 'Henüz güvenlik olayı kaydedilmedi', resolved: 'Çözüldü', open: 'Açık', resolve: 'Çöz',
@@ -11483,7 +11483,7 @@ const tr: TranslationKeys = {
       feature_flag: { label: 'Özellik bayrakları', desc: 'Çalışma zamanı özellik anahtarları' },
       widget: { label: 'Widget dağıtımı', desc: 'Sohbet widget çalışma zamanı için barındırma ve CDN' },
       billing: { label: 'Faturalama', desc: 'Ödeme ağ geçitleri, planlar ve abonelikler' },
-      captcha: { label: 'Captcha', desc: 'Bot ve kötüye kullanım koruması' },
+      captcha: { label: 'Captcha', desc: 'Bot ve kötüye kullanım koruması. Henüz kullanılmıyor: hiçbir sayfa captcha göstermiyor.' },
       cdn: { label: 'CDN', desc: 'Varlık dağıtımı ve önbellek temizleme' },
       geo_enrichment: { label: 'Coğrafi zenginleştirme', desc: 'Ziyaretçi IP adresini ülke, şehir ve konuma çözer' },
       map_tiles: { label: 'Harita döşemeleri', desc: 'Ziyaretçi haritası döşeme kaynağı' },

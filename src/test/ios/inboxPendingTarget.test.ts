@@ -32,7 +32,8 @@ describe('a tapped notification in the iPhone Inbox', () => {
 
   it('waits for nothing between taking the target and opening its screen', () => {
     const steps = [...open.matchAll(/\bawait\b|\btake(?:PendingOpen\(\)|\(target\))|path\.append/g)].map((m) => m[0]);
-    expect(steps.filter((s) => s === 'await').length).toBe(2);
+    // The workspace list (in a task, so twice), the conversation, the colleague.
+    expect(steps.filter((s) => s === 'await').length).toBe(4);
     expect(steps.filter((s) => s === 'path.append').length).toBeGreaterThanOrEqual(3);
     let taken = false;
     for (const step of steps) {
@@ -45,6 +46,26 @@ describe('a tapped notification in the iPhone Inbox', () => {
     expect(first.search(/\bawait\b/)).toBeLessThan(first.search(/guard take\(target\)/));
     const second = open.slice(open.indexOf('case .colleague(_, let peerID)'));
     expect(second.search(/\bawait\b/)).toBeLessThan(second.search(/guard take\(target\)/));
+  });
+
+  it('drops a workspace that is not on the list only after the server was asked', () => {
+    const missing = open.slice(open.indexOf('appState.selectedWorkspace?.id != target.workspaceID'), open.indexOf('guard content.isSettled'));
+    const at = (part: string) => {
+      const index = missing.indexOf(part);
+      expect(index, part).toBeGreaterThan(-1);
+      return index;
+    };
+    // One it knows is selected, saved copy or not; the saved copy is never the last word.
+    expect(at('appState.select(workspace)')).toBeLessThan(at('guard appState.workspacesConfirmed else { return }'));
+    expect(at('guard appState.workspacesConfirmed else { return }')).toBeLessThan(at('loadWorkspaces()'));
+    // Not in the running task, which the list's arrival cancels.
+    at('Task { await appState.loadWorkspaces() }.value');
+    expect(at('loadWorkspaces()')).toBeLessThan(at('take(target)'));
+    expect(missing).not.toContain('takePendingOpen');
+    // And it runs again when the list names other workspaces, or is confirmed.
+    const key = body('private var pendingOpenKey: String');
+    expect(key).toContain('appState.workspaces.map(\\.id)');
+    expect(key).toContain('appState.workspacesConfirmed');
   });
 
   it('leaves the target for the next run when this one was cancelled or overtaken', () => {

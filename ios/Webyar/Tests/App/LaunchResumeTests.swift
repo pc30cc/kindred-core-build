@@ -15,6 +15,13 @@ final class LaunchResumeTests: XCTestCase {
 
         func set(_ answer: Answer) { self.answer = answer }
         func setToken(_ value: Bool) { token = value }
+        private var list: [Workspace]?
+        func setWorkspaces(_ list: [Workspace]) { self.list = list }
+
+        func workspaces() async throws -> [Workspace] {
+            guard let list else { throw APIError.transport }
+            return list
+        }
 
         var hasToken: Bool { get async { token } }
 
@@ -88,6 +95,32 @@ final class LaunchResumeTests: XCTestCase {
         await appState.resumeSavedSession()
         await appState.restore()
         XCTAssertEqual(shown(appState), "u1 Sara")
+    }
+
+    /// A notification may be for a workspace joined since the copy was saved,
+    /// so what is missing from the copy is not missing until the server says.
+    func testTheSavedWorkspacesAreNotTheServersWord() async {
+        // An account of its own: its saved copy is on this phone.
+        let member = User(id: "u-joined", email: "sara@example.com", fullName: "Sara", emailVerified: true)
+        let joined = ["w1", "w2"].map { Workspace(id: $0, name: $0, slug: $0, logoURL: nil) }
+        AccountSnapshot.write(AccountSnapshot(workspaces: [joined[0]], selectedWorkspaceID: "w1"), userID: member.id)
+        SessionCache.save(member)
+        let api = LaunchAPI()
+        await api.set(.user(member))
+        let appState = AppState(api: api)
+        await appState.resumeSavedSession()
+        XCTAssertEqual(appState.workspaces.map(\.id), ["w1"])
+        XCTAssertFalse(appState.workspacesConfirmed)
+
+        // Offline the copy stays, and stays only a copy.
+        await appState.loadWorkspaces()
+        XCTAssertFalse(appState.workspacesConfirmed)
+
+        await api.setWorkspaces(joined)
+        await appState.restore()
+        XCTAssertEqual(appState.workspaces.map(\.id), ["w1", "w2"])
+        XCTAssertTrue(appState.workspacesConfirmed)
+        try? FileManager.default.removeItem(at: LocalStore.folder(forUser: member.id, root: nil))
     }
 
     func testATokenOfAnotherAccountReplacesTheSavedOne() async {

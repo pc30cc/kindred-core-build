@@ -32,7 +32,10 @@ final class AppState {
 
     /// The workspace list came from this phone's saved copy (a launch with
     /// no connection), so it is asked for again when the app comes forward.
-    @ObservationIgnored private var workspacesFromSnapshot = false
+    private var workspacesFromSnapshot = false
+    /// The workspaces are the server's answer, not the saved copy: one that
+    /// is missing from them may be missing for good.
+    var workspacesConfirmed: Bool { !workspaces.isEmpty && !workspacesFromSnapshot }
 
     /// The session on screen came from this phone's saved copy and the server
     /// has not yet said it still stands (`resumeSavedSession()`).

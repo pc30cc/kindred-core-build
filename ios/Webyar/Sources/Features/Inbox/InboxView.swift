@@ -199,7 +199,7 @@ struct InboxView: View {
     /// Changes when a notification asks for somewhere, and when the list it
     /// would have to be found in has settled.
     private var pendingOpenKey: String {
-        "\(push.pendingOpen?.key ?? "-")|\(content.isSettled)|\(appState.workspaces.count)|\(appState.planResolved)"
+        "\(push.pendingOpen?.key ?? "-")|\(content.isSettled)|\(appState.workspaces.map(\.id))|\(appState.workspacesConfirmed)|\(appState.planResolved)"
     }
 
     /// What the list can show for the workspace on screen — never another's.
@@ -228,20 +228,25 @@ struct InboxView: View {
 
         if appState.selectedWorkspace?.id != target.workspaceID {
             // A tap that launched the app arrives before the workspace list
-            // does. An empty list is "not known yet", not "not yours": wait
-            // for it — the key counts the workspaces, so this runs again the
-            // moment they land.
-            guard !appState.workspaces.isEmpty else { return }
-            guard let workspace = appState.workspaces.first(where: { $0.id == target.workspaceID }) else {
-                // The list is in and this workspace is not on it — the
-                // operator was removed from it since. The inbox is where
-                // they are left.
-                _ = push.takePendingOpen()
+            // does. An empty list, or this phone's saved copy of it, is "not
+            // known yet", not "not yours": wait for the server's — the key
+            // names the workspaces, so this runs again the moment they land.
+            if let workspace = appState.workspaces.first(where: { $0.id == target.workspaceID }) {
+                appState.select(workspace)
+                // The list reloads on the workspace change; nothing to push at
+                // yet. The key includes whether it has settled, so this runs again.
                 return
             }
-            appState.select(workspace)
-            // The list reloads on the workspace change; nothing to push at
-            // yet. The key includes whether it has settled, so this runs again.
+            guard appState.workspacesConfirmed else { return }
+            // Not on the list as last read: the operator joined it since, or
+            // was removed from it. Asked once, in a task of its own: the list
+            // landing changes the key, which ends this run, and the read
+            // still has the plan to bring.
+            await Task { await appState.loadWorkspaces() }.value
+            guard !appState.workspaces.contains(where: { $0.id == target.workspaceID }) else { return }
+            // Not theirs, or not to be learned now. The inbox is where they
+            // are left.
+            _ = take(target)
             return
         }
 

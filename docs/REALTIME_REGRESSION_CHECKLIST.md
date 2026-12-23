@@ -127,6 +127,19 @@ the server log if you have one. Compare against the **expected** column.
   rejected connect.
 - **Expected:** messages sent during the gap are flushed once
   `connected` is reached.
+- **Expected:** replies published during the gap are in the visitor's thread
+  once `connected` is reached (the history is read after the subscribe ack).
+
+### 7. The visitor's network goes away and comes back
+
+- **Setup:** active visitor conversation, healthy connection.
+- **Action:** in the browser's network tools go offline for a few seconds and
+  back online; write a message meanwhile. Repeat with the machine's own network
+  cut for a minute while the browser still says it is online.
+- **Expected:** one new connection about a second after the browser says it is
+  back online, and within 35 seconds of silence (the server's ping interval and
+  10 seconds) when it says nothing; the message goes and missed replies are in
+  the thread.
 
 ---
 
@@ -139,13 +152,21 @@ do not amend the invariant.
 1. **`onReconnect` means a real reconnect.** It must NOT fire on the first
    successful connect. (Widget: `firstConnectDone` in
    `runtime-rt-centrifugo.js`. Operator: same flag in
-   `src/realtime/providers/centrifugo.ts`.)
+   `src/realtime/providers/centrifugo.ts`.) In the widget it fires after the
+   conversation's subscribe ack, never at the connect reply: the runtime reads
+   the history on it, and what is published before the ack would be missed.
 2. **`subscribing → connected` requires a subscribe ack.** The driver
    must call `hooks.onSubscribed({ channel, conversationId })` and the
-   FSM bridge must verify `conversationId` matches the active one.
+   FSM bridge must verify `conversationId` matches the active one. The first
+   ack has the thread's history read once more. Nothing is sent while the
+   state is `subscribing`, so a subscription that fails is tried again (1, 2,
+   4 and 8 seconds), then `hooks.fallbackToPolling('subscribe_failed')`; one
+   the server refuses goes there at once.
 3. **Wake events never reconnect a healthy `connected` socket.**
    `WAKE_RECOVERABLE` excludes `connected`. Recovery is owned by the
-   driver's own ping/onclose.
+   driver's own ping/onclose: a socket that hears nothing for the ping
+   interval of the connect reply and 10 seconds more is replaced (the widget's
+   driver, the loader's presence socket and the operator's provider alike).
 4. **`resubscribeAll` is generation-guarded.** It captures
    `startGeneration` and bails the moment `conn.generation` advances or
    `conn.ws.readyState !== OPEN`. No per-channel spam on a dead socket.

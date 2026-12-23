@@ -175,6 +175,9 @@ msgstr "Mağaza WebYar'a bağlı değil."
 msgid "This connection belongs to %1$s, but this site is %2$s. Nothing is sent from here to WebYar."
 msgstr "Bu bağlantı %1$s adresine ait, bu sitenin adresi ise %2$s. Buradan WebYar'a hiçbir şey gönderilmiyor."
 
+msgid "This server’s clock is wrong"
+msgstr "Bu sunucunun saati yanlış"
+
 msgid "Time"
 msgstr "Zaman"
 
@@ -198,6 +201,9 @@ msgstr "Kalıcı bağlantılar “Düz” (Plain) olarak ayarlıyken WebYar mağ
 
 msgid "WebYar dashboard"
 msgstr "WebYar paneli"
+
+msgid "WebYar did not accept the last request because this server’s clock is off: it says %s (UTC). Ask your hosting provider to correct it. The store stays connected; there is no need to connect it again."
+msgstr "WebYar son isteği kabul etmedi, çünkü bu sunucunun saati yanlış: saat %s (UTC) görünüyor. Barındırma sağlayıcınızdan saati düzeltmesini isteyin. Mağaza bağlı kalır, yeniden bağlamanız gerekmez."
 
 msgid "WebYar for WooCommerce does not support network activation. Activate it separately on each site."
 msgstr "WooCommerce için WebYar ağ genelinde etkinleştirilemez. Her sitede ayrı ayrı etkinleştirin."

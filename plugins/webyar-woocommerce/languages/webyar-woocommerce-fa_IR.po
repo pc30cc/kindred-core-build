@@ -175,6 +175,9 @@ msgstr "فروشگاه به وب‌یار متصل نیست."
 msgid "This connection belongs to %1$s, but this site is %2$s. Nothing is sent from here to WebYar."
 msgstr "این اتصال متعلق به %1$s است، اما نشانی این سایت %2$s است. از اینجا چیزی به وب‌یار فرستاده نمی‌شود."
 
+msgid "This server’s clock is wrong"
+msgstr "ساعت این سرور درست نیست"
+
 msgid "Time"
 msgstr "زمان"
 
@@ -192,6 +195,9 @@ msgstr "به‌روزرسانی‌ها"
 
 msgid "WebYar cannot read the store while its permalinks are set to “Plain”. Choose another structure in Settings → Permalinks, then connect again."
 msgstr "وب‌یار فروشگاهی را که پیوندهای یکتای آن روی «ساده» (Plain) است نمی‌تواند بخواند. در «تنظیمات ← پیوندهای یکتا» ساختار دیگری انتخاب کنید و دوباره وصل شوید."
+
+msgid "WebYar did not accept the last request because this server’s clock is off: it says %s (UTC). Ask your hosting provider to correct it. The store stays connected; there is no need to connect it again."
+msgstr "وب‌یار آخرین درخواست را نپذیرفت، چون ساعت این سرور درست نیست: ساعت سرور %s (به وقت UTC) است. از شرکت هاستینگ بخواهید آن را درست کند. فروشگاه وصل می‌ماند و لازم نیست دوباره آن را وصل کنید."
 
 msgid "WebYar for WooCommerce refused an update that did not match the WebYar release signature (%s). The installed version was kept. If this repeats, check the WebYar URL in the plugin settings and contact WebYar."
 msgstr "افزونه‌ی وب‌یار برای ووکامرس یک به‌روزرسانی را که با امضای رسمی وب‌یار نمی‌خواند رد کرد (%s). نسخه‌ی نصب‌شده باقی ماند. اگر این پیام تکرار شد، آدرس وب‌یار را در تنظیمات افزونه بررسی کنید و با پشتیبانی وب‌یار تماس بگیرید."

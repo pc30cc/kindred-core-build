@@ -223,15 +223,18 @@ final class ConnectionController {
 
 		$status = wp_remote_retrieve_response_code( $response );
 		if ( $status >= 200 && $status < 300 ) {
+			EventDelivery::clear_auth_error(); // it believed this store's signature
 			$this->redirect_with_notice( 'success', $success_message );
 			return;
 		}
 
 		Logger::error( 'connection action rejected', array( 'action' => $action, 'status' => $status ) );
-		if ( 401 === $status || 403 === $status ) {
-			// The signature was rejected or the connection was revoked — the
-			// same condition the event queue surfaces, so mark it the same way.
-			update_option( \WebYar\WooCommerce\Events\EventDelivery::AUTH_ERROR_OPTION, array( 'status' => $status, 'at' => gmdate( 'c' ) ), false );
+		$refusal = EventDelivery::refusal( $response ); // judged as the event queue does
+		if ( EventDelivery::REFUSED_CLOCK === $refusal ) {
+			$this->redirect_with_notice( 'error', EventDelivery::clock_message() );
+			return;
+		}
+		if ( EventDelivery::REFUSED_CREDENTIAL === $refusal ) {
 			$this->redirect_with_notice(
 				'error',
 				__( 'WebYar rejected this store’s credentials. Disconnect and reconnect the store.', 'webyar-woocommerce' )

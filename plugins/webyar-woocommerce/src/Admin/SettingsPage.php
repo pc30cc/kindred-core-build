@@ -231,18 +231,25 @@ final class SettingsPage {
 		// naive "connected" badge would still look healthy.
 		$auth_error = get_option( EventDelivery::AUTH_ERROR_OPTION, null );
 		$rejected   = is_array( $auth_error );
+		$clock      = $rejected && EventDelivery::REFUSED_CLOCK === ( $auth_error['reason'] ?? '' );
 		?>
 		<div class="webyar-card">
 			<div class="webyar-status <?php echo $rejected ? 'is-bad' : ''; ?>">
 				<span class="webyar-dot" aria-hidden="true"></span>
 				<?php
-				echo $rejected
-					? esc_html__( 'Connection credentials rejected', 'webyar-woocommerce' )
-					: esc_html__( 'Store connected', 'webyar-woocommerce' );
+				if ( $clock ) {
+					esc_html_e( 'This server’s clock is wrong', 'webyar-woocommerce' );
+				} elseif ( $rejected ) {
+					esc_html_e( 'Connection credentials rejected', 'webyar-woocommerce' );
+				} else {
+					esc_html_e( 'Store connected', 'webyar-woocommerce' );
+				}
 				?>
 			</div>
 
-			<?php if ( $rejected ) : ?>
+			<?php if ( $clock ) : ?>
+				<p class="webyar-sub" style="margin-top:10px"><?php echo esc_html( EventDelivery::clock_message() ); ?></p>
+			<?php elseif ( $rejected ) : ?>
 				<p class="webyar-sub" style="margin-top:10px">
 					<?php
 					printf(

@@ -104,6 +104,11 @@ Verification (both directions, symmetric implementation):
 - A modified body after signing changes `sha256(body)`, which changes the
   signature input, which fails verification — there is no separate
   "trust the body" path.
+- The WordPress plugin reads the reason Web Yar names, not the status alone
+  (1.2.7+): `bad_signature`, `unknown_installation` and
+  `commerce_not_connected` ask the owner to connect again, `clock_skew` asks
+  for the server's clock to be corrected and is sent again later, `replay` is
+  sent again and says nothing.
 
 ## SSRF protection (Commerce Gateway → merchant origin)
 

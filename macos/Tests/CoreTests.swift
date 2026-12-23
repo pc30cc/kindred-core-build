@@ -71,7 +71,10 @@ final class CoreTests: XCTestCase {
     }
 
     func testErrorText() {
-        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 404, serverMessage: "nope"), en), "nope")
+        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 404, serverMessage: "No such conversation"), en), "No such conversation")
+        // A code is not words: it reads as its status, in English too.
+        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 403, serverMessage: "seat_locked"), en), en["errorNotAllowed"])
+        XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 500, serverMessage: "email_provider_error"), en), en["errorServerProblem"])
         XCTAssertEqual(ErrorText.of(ApiError(failure: .transport), en), en["offlineBody"])
     }
 

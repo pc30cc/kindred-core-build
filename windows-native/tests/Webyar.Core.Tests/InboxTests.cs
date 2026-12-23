@@ -94,7 +94,10 @@ public class InboxTests
         // A refused file type or size is said as such, not as "you don't have access".
         Assert.Equal(Fa["fileTypeNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 415, "File type not allowed"), Fa));
         Assert.Equal(Fa["fileTooLarge"], ErrorText.For(new ApiException(ApiFailure.Server, 413, "too big"), Fa));
-        Assert.Equal("nope", ErrorText.For(new ApiException(ApiFailure.Server, 404, "nope"), En));
+        Assert.Equal("No such conversation", ErrorText.For(new ApiException(ApiFailure.Server, 404, "No such conversation"), En));
+        // A code is not words: it reads as its status, in English too.
+        Assert.Equal(En["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403, "seat_locked"), En));
+        Assert.Equal(En["errorServerProblem"], ErrorText.For(new ApiException(ApiFailure.Server, 500, "email_provider_error"), En));
         Assert.Equal(Fa["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403), Fa));
     }
 }

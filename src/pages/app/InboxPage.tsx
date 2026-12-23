@@ -79,6 +79,7 @@ import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
 import { OperatorSilhouette, WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
+import { nameInitials } from '@/lib/nameInitials';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
@@ -1127,12 +1128,6 @@ export default function InboxPage() {
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
   }, [selectedId]);
-
-  const getInitials = (name?: string | null, email?: string | null) => {
-    if (name) return name.charAt(0).toUpperCase();
-    if (email) return email.charAt(0).toUpperCase();
-    return '?';
-  };
 
   const timeAgo = (date: string) => {
     const diff = Date.now() - new Date(date).getTime();
@@ -2287,7 +2282,7 @@ export default function InboxPage() {
                   <img src={selected.contacts.avatar_url} alt="" className="w-full h-full object-cover" />
                 ) : (
                 <span className="text-sm font-bold text-primary">
-                  {getInitials(selected.contacts?.name, selected.contacts?.email)}
+                  {nameInitials(selected.contacts?.name || selected.contacts?.email || '', 1) || '?'}
                 </span>
                 )}
               </div>

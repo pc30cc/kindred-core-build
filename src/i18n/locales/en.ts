@@ -9369,6 +9369,8 @@ const en = {
       search: 'Search questions and answers...',
       allLanguages: 'All languages',
       noMatches: 'No Q&A matches your search.',
+      loadMore: 'Load more',
+      shownOf: 'Showing {{shown}} of {{total}}',
       emptyHint: 'Add the questions visitors ask most — the AI and every connected channel will use them.',
       enabledToggle: 'Enabled',
       stats: {

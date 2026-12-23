@@ -154,8 +154,12 @@ export const knowledgeApi = {
       items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null }>;
     }>,
   // Q&A
-  listQna: (workspaceId: string) =>
-    jsonFetch(`/api/ai-agent/qna?workspaceId=${workspaceId}`) as Promise<{ items: any[] }>,
+  listQna: (workspaceId: string, page: { q?: string; locale?: string; offset?: number; limit?: number } = {}) => {
+    const query = new URLSearchParams({ workspaceId });
+    for (const [name, value] of Object.entries(page)) if (value) query.set(name, String(value));
+    // An older server answers `items` only, its newest 500.
+    return jsonFetch(`/api/ai-agent/qna?${query}`) as Promise<{ items: any[]; total?: number; counts?: { all: number; enabled: number } }>;
+  },
   createQna: (workspaceId: string, q: { question: string; answer: string; locale?: string; enabled?: boolean }) =>
     jsonFetch(`/api/ai-agent/qna`, { method: 'POST', body: JSON.stringify({ workspaceId, ...q }) }),
   updateQna: (id: string, patch: any) =>

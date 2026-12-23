@@ -72,6 +72,16 @@ class Query implements PromiseLike<Answer> {
     const prefix = pattern.replace(/%$/, '');
     return this.where((r) => String(r[column]).startsWith(prefix));
   }
+  /** `column.ilike.pattern` filters, any of them. */
+  or(filter: string) {
+    const parts = filter.split(',').map((part) => {
+      const [, column, pattern] = part.match(/^(\w+)\.ilike\.([^,()"]*)$/) ?? [];
+      if (!column) throw new Error(`not a filter this helper reads: ${part}`);
+      const like = pattern.replace(/[.+^$*?{}|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+      return { column, matches: new RegExp(`^${like}$`, 'is') };
+    });
+    return this.where((r) => parts.some(({ column, matches }) => matches.test(String(r[column] ?? ''))));
+  }
   order(column: string, options: { ascending?: boolean } = {}) {
     this.orders.push({ column, ascending: options.ascending !== false });
     return this;
@@ -103,7 +113,8 @@ class Query implements PromiseLike<Answer> {
     if (this.op === 'update') for (const row of hits) Object.assign(row, this.values[0]);
     if (this.op === 'delete') this.db.rows[this.name] = table.filter((row) => !hits.includes(row));
     for (const { column, ascending } of [...this.orders].reverse()) {
-      hits.sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : 1) * (ascending ? 1 : -1));
+      // Equal values keep the order the next column gave them.
+      hits.sort((a, b) => (String(a[column]) === String(b[column]) ? 0 : (String(a[column]) < String(b[column]) ? -1 : 1) * (ascending ? 1 : -1)));
     }
     return {
       data: this.head ? null : hits.slice(this.from, this.from + Math.min(this.max, this.db.maxRows)).map((row) => ({ ...row })),

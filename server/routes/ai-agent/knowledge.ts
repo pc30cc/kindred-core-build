@@ -33,11 +33,24 @@ import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 import { resolveKbArticleQuota, isKbQuotaDenied } from '../../services/billing/kbArticleQuota.js';
+import { kbSearchText } from '../../services/knowledge-base/widgetSearch.js';
 
 export const knowledgeRouter: Router = express.Router();
 
 
+/** Entries per page of GET /qna, and its largest page. */
+const QNA_PAGE = 500;
+
+/** A whole number from a query string, within its bounds. */
+function queryNumber(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'string' && /^\d{1,9}$/.test(raw) ? Number(raw) : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 // ─── Q&A CRUD ───
+// Newest first, a page at a time (`offset`, `limit`), of one language
+// (`locale`) or with a text in the question or the answer (`q`) when asked.
+// `total` is how many match, `counts` what the workspace has in all.
 knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
@@ -45,14 +58,31 @@ knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('ai_agent_qna')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .order('created_at', { ascending: false })
-    .limit(500);
+  const limit = queryNumber(req.query.limit, QNA_PAGE, 1, QNA_PAGE);
+  const offset = queryNumber(req.query.offset, 0, 0, 1_000_000);
+  const locale = typeof req.query.locale === 'string' ? req.query.locale.trim().slice(0, 10) : '';
+  const search = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
+  let list = sb.from('ai_agent_qna').select('*', { count: 'exact' }).eq('workspace_id', workspaceId);
+  if (locale) list = list.eq('locale', locale);
+  if (search) {
+    // LIKE's and the filter syntax's own characters stand for any one character.
+    const like = `%${search.replace(/[\\%_*,()"]/g, '_')}%`;
+    list = list.or(`question.ilike.${like},answer.ilike.${like}`);
+  }
+  const countOf = () => sb.from('ai_agent_qna').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  const [page, all, enabled] = await Promise.all([
+    // An import gives its entries one created_at: the id keeps the pages apart.
+    list.order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit - 1),
+    countOf(),
+    countOf().eq('enabled', true),
+  ]);
+  const error = page.error || all.error || enabled.error;
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ items: data || [] });
+  return res.json({
+    items: page.data || [],
+    total: page.count ?? 0,
+    counts: { all: all.count ?? 0, enabled: enabled.count ?? 0 },
+  });
 });
 
 type QnaQuestionRow = { id: string; question: string | null; locale: string | null };

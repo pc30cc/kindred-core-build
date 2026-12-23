@@ -9352,6 +9352,8 @@ const tr: TranslationKeys = {
       search: 'Soru ve yanıtlarda ara...',
       allLanguages: 'Tüm diller',
       noMatches: 'Aramanızla eşleşen soru-yanıt yok.',
+      loadMore: 'Daha fazla göster',
+      shownOf: '{{total}} kayıttan {{shown}} tanesi gösteriliyor',
       emptyHint: 'Ziyaretçilerin en çok sorduğu soruları ekleyin — yapay zeka ve bağlı her kanal bunları kullanır.',
       enabledToggle: 'Etkin',
       stats: {

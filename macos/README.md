@@ -108,11 +108,20 @@ scripts/install-local.sh   # Release build, installed in ~/Applications and open
 runtime, which refuses LiveKit's WebRTC framework under an ad hoc signature;
 the script builds without it.)
 
+`WEBYAR_SAMPLE=1` (Debug builds only) answers every API call from memory, so
+every screen can be laid out without a server or an account;
+`WEBYAR_DEBUG_DIR=<folder>` also writes a PNG of each window there and takes
+one-line commands from `<folder>/command.txt` (`route contacts`, `open c-1`,
+`lang en`, `appearance dark`, `settings`, `ring`, `route email`, `mail e-2`,
+`compose`, `websnap`) — see `App/DebugTools.swift`.
+`xcodebuild test` runs the Windows app's Core tests, ported with the same
+expected values.
+
 ### Versions
 
-A release is built only with what this repository names, so two builds of one
-commit are the same and a new version of a dependency is a change somebody
-made:
+A release takes only the versions this repository names, so two builds of one
+commit use the same packages, and a new version of one is a change
+somebody made:
 
 - **LiveKit and Sparkle**: `exactVersion` in `project.yml`, and `Package.resolved`
   beside it with the exact commit of each package (theirs too). XcodeGen copies
@@ -133,15 +142,6 @@ made:
 - **dmgbuild**: `scripts/dmg/requirements.txt`, with the hash of each package.
 
 `src/test/ci/macReleaseWorkflow.test.ts` keeps them in step.
-
-`WEBYAR_SAMPLE=1` (Debug builds only) answers every API call from memory, so
-every screen can be laid out without a server or an account;
-`WEBYAR_DEBUG_DIR=<folder>` also writes a PNG of each window there and takes
-one-line commands from `<folder>/command.txt` (`route contacts`, `open c-1`,
-`lang en`, `appearance dark`, `settings`, `ring`, `route email`, `mail e-2`,
-`compose`, `websnap`) — see `App/DebugTools.swift`.
-`xcodebuild test` runs the Windows app's Core tests, ported with the same
-expected values.
 
 ## Updates
 
@@ -169,9 +169,8 @@ four apps. It needs `SPARKLE_PRIVATE_KEY`, plus
 `MAC_RELEASES_TOKEN` (WebYar) and `RESPOK_RELEASES_TOKEN` (RESPOK); without
 them the apps are built but not published, and the run says so. Those three are
 read in a job of their own (`Publish`), which only signs and pushes what the
-build job made. With the
-Developer ID secrets it signs and notarizes; without them it signs ad hoc, as
-`release-local.sh` does.
+build job made. With the Developer ID secrets it signs and notarizes; without
+them it signs ad hoc, as `release-local.sh` does.
 
 Two other ways to publish, both through `scripts/publish-feed.sh`:
 
@@ -187,6 +186,6 @@ Two other ways to publish, both through `scripts/publish-feed.sh`:
   the secrets listed at its top, including that same private key as
   `SPARKLE_PRIVATE_KEY`. (There is no tag flow: a hand-picked version could
   sort below the automatic ones or carry a lower build number.) After adding a
-  missing secret, use `publish_now`, or re-run only the brand's own `Publish` job: the
-  number comes from the commit, so the brand that already published would
-  try to publish the same version again and fail.
+  missing secret, use `publish_now`, or re-run only the brand's own `Publish`
+  job: the number comes from the commit, so the brand that already published
+  would try to publish the same version again and fail.

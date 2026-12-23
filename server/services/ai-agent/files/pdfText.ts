@@ -12,6 +12,7 @@
  */
 import { fork } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface PdfTextLimits {
@@ -56,7 +57,7 @@ type ChildAnswer =
   | ({ ok: true } & PdfText)
   | { ok: false; unavailable?: boolean; message: string };
 
-const CHILD = fileURLToPath(new URL('./pdfText.child.mjs', import.meta.url));
+const CHILD = join(dirname(fileURLToPath(import.meta.url)), 'pdfText.child.mjs');
 const RSS_CHECK_MS = 250;
 
 /** Resident memory of a process in MB, or null where /proc does not say. */

@@ -125,8 +125,9 @@ describe('Windows (Electron): a file on a slow line', () => {
     serve(() => undefined);
     await client.uploadAttachment({ workspaceId: WS.id, conversationId: 'c-1', fileName: 'a.pdf', mimeType: 'application/pdf', data: new Uint8Array([1]) });
     await client.attachmentData('a.pdf');
-    const limits = page.requests.filter((r) => /\/(upload|file)$/.test(r.path)).map((r) => r.timeoutMs);
-    expect(limits).toEqual([600_000, 600_000]);
+    await client.uploadAvatar(new Uint8Array([1]), 'image/png', 'me.png');
+    const limits = page.requests.filter((r) => /\/(upload|file|avatar)$/.test(r.path)).map((r) => r.timeoutMs);
+    expect(limits).toEqual([600_000, 600_000, 600_000]);
   });
 });
 

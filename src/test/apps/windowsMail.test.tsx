@@ -143,10 +143,10 @@ describe('Windows (Electron): a mail that is sent', () => {
 
   it('says why it was refused', async () => {
     await openThread();
-    send = () => refusal(429, 'email_rate_limited');
+    send = () => refusal(429, 'Too many mails.');
     write('Write a reply', 'Hello');
     await press('Send');
-    expect(toast.error).toHaveBeenCalledWith('The reply was not sent. Try again.', { description: 'email_rate_limited' });
+    expect(toast.error).toHaveBeenCalledWith('The reply was not sent. Try again.', { description: 'Too many mails.' });
   });
 });
 

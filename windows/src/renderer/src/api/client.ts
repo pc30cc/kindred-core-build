@@ -293,7 +293,7 @@ export const api = {
   },
   /** The profile with its new photo, read again because the upload answers without it; null when that read failed. */
   async uploadAvatar(data: Uint8Array, contentType: string, fileName: string | null): Promise<AccountProfile | null> {
-    await send('POST', '/api/account/avatar', { data: toBase64(data), contentType, fileName })
+    await send('POST', '/api/account/avatar', { data: toBase64(data), contentType, fileName }, undefined, FILE_TIMEOUT_MS)
     return api.account().then((a) => a.profile ?? null, () => null)
   },
   deleteAvatar: () => send('DELETE', '/api/account/avatar'),

@@ -772,7 +772,9 @@ type ChannelJobPayload = {
   email_message_id?: unknown;
   email_address?: unknown;
   since_uid?: unknown;
+  uid_validity?: unknown;
   spam_since_uid?: unknown;
+  spam_uid_validity?: unknown;
   from_email?: unknown;
   from_name?: unknown;
   to?: unknown;
@@ -951,14 +953,25 @@ async function handleJob(job: ChannelJob): Promise<void> {
       const emailAddress = String(payload.email_address || '');
       if (!emailAddress) throw Object.assign(new Error('yahoo poll job without email_address'), { permanent: true });
 
-      const scheduleNext = (sinceUid: number | null, spamSinceUid: number | null, delayMs: number) =>
+      // Each folder's checkpoint is its last UID with the numbering
+      // (UIDVALIDITY) it was read under: the two only ever move together.
+      const numberOr = (value: unknown) => (typeof value === 'number' ? value : null);
+      let sinceUid = numberOr(payload.since_uid);
+      let uidValidity = numberOr(payload.uid_validity);
+      let spamSinceUid = numberOr(payload.spam_since_uid);
+      let spamUidValidity = numberOr(payload.spam_uid_validity);
+      let nextPollMs = YAHOO_POLL_INTERVAL_MS;
+
+      const scheduleNext = () =>
         coreCall('/internal/channels/yahoo/reschedule-poll', {
           integration_id: job.integration_id,
           workspace_id: job.workspace_id,
           email_address: emailAddress,
           since_uid: sinceUid,
+          uid_validity: uidValidity,
           spam_since_uid: spamSinceUid,
-          delay_ms: delayMs,
+          spam_uid_validity: spamUidValidity,
+          delay_ms: nextPollMs,
         });
 
       const yahooCfg = yahooOAuthConfigOrThrow();
@@ -968,10 +981,6 @@ async function handleJob(job: ChannelJob): Promise<void> {
       // loop ends — no `scheduleNext` call is reached (same contract as the
       // X poll case above).
       const refreshToken = await resolveIntegrationToken(job.integration_id, YAHOO_REFRESH_TOKEN_KEY);
-
-      let sinceUid: number | null = typeof payload.since_uid === 'number' ? payload.since_uid : null;
-      let spamSinceUid: number | null = typeof payload.spam_since_uid === 'number' ? payload.spam_since_uid : null;
-      let nextPollMs = YAHOO_POLL_INTERVAL_MS;
 
       // `replyOnly`: a message from the spam folder, which Core keeps only
       // when it answers one of this mailbox's threads.
@@ -1020,14 +1029,16 @@ async function handleJob(job: ChannelJob): Promise<void> {
 
       try {
         const { accessToken } = await ya.refreshAccessToken(refreshToken);
-        const { messages, lastUid, more, spam } = await pollYahooInbox(emailAddress, accessToken, {
+        const inbox = await pollYahooInbox(emailAddress, accessToken, {
           sinceUid,
+          uidValidity,
           maxMessages: 25,
-          spam: { sinceUid: spamSinceUid },
+          spam: { sinceUid: spamSinceUid, uidValidity: spamUidValidity },
         });
+        const { spam } = inbox;
 
         const heldBack: { inbox: number[]; spam: number[] } = { inbox: [], spam: [] };
-        for (const [list, replyOnly] of [[messages, false], [spam?.messages ?? [], true]] as const) {
+        for (const [list, replyOnly] of [[inbox.messages, false], [spam?.messages ?? [], true]] as const) {
           for (const msg of list) {
             try {
               await syncMessage(msg, replyOnly);
@@ -1038,20 +1049,25 @@ async function handleJob(job: ChannelJob): Promise<void> {
           }
         }
 
-        const inboxCheckpoint = pollCheckpoint(lastUid, heldBack.inbox);
+        const lastUid = pollCheckpoint(inbox.lastUid, heldBack.inbox);
         const spamLastUid = pollCheckpoint(spam?.lastUid ?? null, heldBack.spam);
-        const spamMoved = spamLastUid !== null && spamLastUid !== spamSinceUid;
-        if (spamMoved) spamSinceUid = spamLastUid;
-        const inboxMoved = inboxCheckpoint !== null && inboxCheckpoint !== sinceUid;
         // Sooner only while it gets on: a mail held back waits the usual time.
-        if ((more && inboxMoved) || (spam?.more && spamMoved)) nextPollMs = YAHOO_BACKLOG_INTERVAL_MS;
-        if (inboxMoved || spamMoved) {
-          if (inboxMoved) sinceUid = inboxCheckpoint;
-          await coreCall('/internal/channels/yahoo/poll-checkpoint', {
-            integration_id: job.integration_id,
-            ...(inboxMoved ? { last_uid: inboxCheckpoint } : {}),
-            ...(spamMoved ? { last_spam_uid: spamLastUid } : {}),
-          }).catch(() => {});
+        if ((inbox.more && lastUid !== null && lastUid !== sinceUid) || (spam?.more && spamLastUid !== null && spamLastUid !== spamSinceUid)) {
+          nextPollMs = YAHOO_BACKLOG_INTERVAL_MS;
+        }
+        const moved: Record<string, number | null> = {};
+        const validity = inbox.uidValidity ?? uidValidity;
+        if (lastUid !== null && (lastUid !== sinceUid || validity !== uidValidity)) {
+          sinceUid = moved.last_uid = lastUid;
+          uidValidity = moved.uid_validity = validity;
+        }
+        const spamValidity = spam?.uidValidity ?? spamUidValidity;
+        if (spamLastUid !== null && (spamLastUid !== spamSinceUid || spamValidity !== spamUidValidity)) {
+          spamSinceUid = moved.last_spam_uid = spamLastUid;
+          spamUidValidity = moved.spam_uid_validity = spamValidity;
+        }
+        if (Object.keys(moved).length) {
+          await coreCall('/internal/channels/yahoo/poll-checkpoint', { integration_id: job.integration_id, ...moved }).catch(() => {});
         }
       } catch (err) {
         // A flaky IMAP connection or a momentary Core outage must never end
@@ -1060,7 +1076,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         console.error('[channels-worker] yahoo poll failed:', (err as Error)?.message || err);
       }
 
-      await scheduleNext(sinceUid, spamSinceUid, nextPollMs);
+      await scheduleNext();
       return;
     }
 

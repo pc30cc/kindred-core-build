@@ -10,6 +10,9 @@
  *   - a connection lost half-way keeps what was read before it;
  *   - replies filed as spam are found behind any number of spam mails;
  *   - a mail's time is when Yahoo received it, not the sender's clock;
+ *   - a checkpoint holds only for the numbering it was read under
+ *     (UIDVALIDITY): once the server numbers a folder anew, it is read as if
+ *     for the first time;
  *   - while a backlog lasts the worker polls again soon.
  */
 import type { AddressInfo } from 'node:net';
@@ -30,6 +33,8 @@ interface FakeMail {
 
 const imap = vi.hoisted(() => ({
   folders: {} as Record<string, FakeMail[]>,
+  /** A folder's UIDVALIDITY; 100 unless the test says otherwise. */
+  validity: {} as Record<string, number>,
   /** Every mail downloaded, as `folder:uid`. */
   downloads: [] as string[],
   logoutFails: false,
@@ -53,7 +58,7 @@ vi.mock('imapflow', () => ({
     path = 'INBOX';
     broken = false;
     get mails() { return imap.folders[this.path] ?? []; }
-    get mailbox() { return { exists: this.mails.length }; }
+    get mailbox() { return { exists: this.mails.length, uidValidity: BigInt(imap.validity[this.path] ?? 100) }; }
     async connect() {}
     async getMailboxLock(path: string) { this.check(); this.path = path; return { release() {} }; }
     async list() { this.check(); return Object.keys(imap.folders).map((path) => ({ path, name: path })); }
@@ -110,6 +115,7 @@ const poll = (opts: Parameters<typeof pollYahooInbox>[2]) => pollYahooInbox('sup
 
 beforeEach(() => {
   imap.folders = {};
+  imap.validity = {};
   imap.downloads = [];
   imap.logoutFails = false;
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -198,6 +204,29 @@ describe('replies filed as spam', () => {
   });
 });
 
+describe('a folder the server numbered anew', () => {
+  it('is read as if for the first time, the inbox and the spam folder each on its own', async () => {
+    imap.folders = { INBOX: mails(1, 5), Bulk: mails(1, 3, { inReplyTo: '<ours@acme.test>' }) };
+    imap.validity = { INBOX: 200, Bulk: 100 };
+    const inboxNew = await poll({ sinceUid: 1200, uidValidity: 100, spam: { sinceUid: 2, uidValidity: 100 } });
+    expect(inboxNew.messages.map((m) => m.uid)).toEqual(range(1, 5));
+    expect(inboxNew).toMatchObject({ lastUid: 5, uidValidity: 200, spam: { lastUid: 3, uidValidity: 100 } });
+    expect(inboxNew.spam!.messages.map((m) => m.uid)).toEqual([3]);
+
+    imap.validity = { INBOX: 200, Bulk: 300 };
+    const spamNew = await poll({ sinceUid: 5, uidValidity: 200, spam: { sinceUid: 900, uidValidity: 100 } });
+    expect(spamNew).toMatchObject({ messages: [], lastUid: 5, uidValidity: 200, spam: { lastUid: 3, uidValidity: 300 } });
+    expect(spamNew.spam!.messages.map((m) => m.uid)).toEqual(range(1, 3));
+  });
+
+  it('keeps a checkpoint whose numbering was never recorded', async () => {
+    imap.folders.INBOX = mails(1, 12);
+    const result = await poll({ sinceUid: 10 });
+    expect(result.messages.map((m) => m.uid)).toEqual([11, 12]);
+    expect(result).toMatchObject({ lastUid: 12, uidValidity: 100 });
+  });
+});
+
 describe('the time of a mail', () => {
   it('is when Yahoo received it, whatever its Date header says', async () => {
     const internalDate = new Date('2026-12-20T09:30:00Z');
@@ -213,7 +242,7 @@ describe('the time of a mail', () => {
   });
 });
 
-describe('the worker with a backlog', () => {
+describe('the worker', () => {
   const INTEGRATION_ID = '0d2c6f0e-8a4b-4c9d-9e1f-2a3b4c5d6e7f';
   const calls: Array<{ path: string; body: any }> = [];
   /** Message ids Core cannot store just now. */
@@ -272,15 +301,16 @@ describe('the worker with a backlog', () => {
   });
 
   /** One run of the poll job; answers what it asked Core to schedule next. */
-  async function run(sinceUid: number) {
+  async function run(sinceUid: number, extra: Record<string, unknown> = {}) {
     job = {
       id: 'job', provider: 'yahoo', job_type: 'yahoo_poll_inbox', workspace_id: 'ws-1', integration_id: INTEGRATION_ID,
       status: 'running', attempt_count: 1, max_attempts: 8, claim_token: 'token',
-      payload: { email_address: 'support@acme.test', since_uid: sinceUid },
+      payload: { email_address: 'support@acme.test', since_uid: sinceUid, ...extra },
     };
     await __channelsWorkerTesting.processBatch();
     return calls.filter((c) => c.path === 'reschedule-poll').at(-1)!.body as { since_uid: number; delay_ms: number };
   }
+  const checkpoints = () => calls.filter((c) => c.path === 'poll-checkpoint').map((c) => c.body);
 
   it('stores all of it in order, polling again soon until it is done', async () => {
     imap.folders.INBOX = mails(1001, 1060);
@@ -300,5 +330,33 @@ describe('the worker with a backlog', () => {
     imap.folders.INBOX = mails(1001, 1060);
     refused.add('<mail-1001@example.test>');
     expect(await run(1000)).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
+  });
+
+  it('keeps each checkpoint with the numbering it was read under', async () => {
+    imap.folders = { INBOX: mails(1, 5), Bulk: mails(1, 3) };
+    imap.validity = { INBOX: 200, Bulk: 300 };
+    // Recorded for a checkpoint from before it was kept, with nothing new to read.
+    expect(await run(5, { spam_since_uid: 3 })).toMatchObject({ since_uid: 5, uid_validity: 200, spam_since_uid: 3, spam_uid_validity: 300, delay_ms: 75_000 });
+    expect(checkpoints()).toEqual([{ integration_id: INTEGRATION_ID, last_uid: 5, uid_validity: 200, last_spam_uid: 3, spam_uid_validity: 300 }]);
+
+    // Unchanged: nothing is written.
+    calls.length = 0;
+    await run(5, { uid_validity: 200, spam_since_uid: 3, spam_uid_validity: 300 });
+    expect(checkpoints()).toEqual([]);
+
+    // Numbered anew: read again from its newest mail, and stored under the new numbering.
+    calls.length = 0;
+    imap.validity.INBOX = 201;
+    expect(await run(1200, { uid_validity: 200, spam_since_uid: 3, spam_uid_validity: 300 })).toMatchObject({ since_uid: 5, uid_validity: 201 });
+    expect(calls.filter((c) => c.path === 'upsert-thread-message')).toHaveLength(5);
+    expect(checkpoints()).toEqual([{ integration_id: INTEGRATION_ID, last_uid: 5, uid_validity: 201 }]);
+  });
+
+  it('keeps the old pair until a mail of the new numbering is stored', async () => {
+    imap.folders.INBOX = mails(1, 2);
+    imap.validity.INBOX = 201;
+    refused.add('<mail-1@example.test>');
+    expect(await run(1200, { uid_validity: 200 })).toMatchObject({ since_uid: 1200, uid_validity: 200 });
+    expect(checkpoints()).toEqual([]);
   });
 });

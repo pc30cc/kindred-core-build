@@ -795,8 +795,11 @@ const rescheduleYahooPollSchema = z.object({
   workspace_id: z.string().uuid(),
   email_address: z.string().email(),
   since_uid: z.number().int().positive().nullable().optional(),
-  // The spam folder's own watermark (pollYahooInbox's `spam`).
+  // The numbering (UIDVALIDITY) `since_uid` was read under.
+  uid_validity: z.number().int().positive().nullable().optional(),
+  // The spam folder's own checkpoint (pollYahooInbox's `spam`).
   spam_since_uid: z.number().int().positive().nullable().optional(),
+  spam_uid_validity: z.number().int().positive().nullable().optional(),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
 });
 
@@ -816,7 +819,9 @@ internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) 
       payload: {
         email_address: parsed.data.email_address,
         since_uid: parsed.data.since_uid ?? null,
+        uid_validity: parsed.data.uid_validity ?? null,
         spam_since_uid: parsed.data.spam_since_uid ?? null,
+        spam_uid_validity: parsed.data.spam_uid_validity ?? null,
       },
       availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 75_000)),
     });
@@ -1103,13 +1108,16 @@ internalChannelsRouter.post(
 
 /**
  * POST /yahoo/poll-checkpoint — advances the stored IMAP UID watermark
- * (channel_integrations.metadata.yahoo_last_uid) the next poll resumes from.
+ * (channel_integrations.metadata.yahoo_last_uid) the next poll resumes from,
+ * with the numbering it was read under (yahoo_uid_validity).
  */
 const yahooCheckpointSchema = z.object({
   integration_id: z.string().uuid(),
   last_uid: z.number().int().positive().optional(),
-  // The spam folder's watermark (yahoo_last_spam_uid), when it moved.
+  uid_validity: z.number().int().positive().nullable().optional(),
+  // The spam folder's checkpoint (yahoo_last_spam_uid), when it moved.
   last_spam_uid: z.number().int().positive().optional(),
+  spam_uid_validity: z.number().int().positive().nullable().optional(),
 }).refine((v) => v.last_uid !== undefined || v.last_spam_uid !== undefined);
 
 internalChannelsRouter.post('/yahoo/poll-checkpoint', async (req: Request, res) => {
@@ -1125,7 +1133,9 @@ internalChannelsRouter.post('/yahoo/poll-checkpoint', async (req: Request, res) 
     // nothing, which rewrote channel_integrations with the value it held.
     const next = {
       ...(parsed.data.last_uid !== undefined ? { yahoo_last_uid: parsed.data.last_uid } : {}),
+      ...(parsed.data.uid_validity ? { yahoo_uid_validity: parsed.data.uid_validity } : {}),
       ...(parsed.data.last_spam_uid !== undefined ? { yahoo_last_spam_uid: parsed.data.last_spam_uid } : {}),
+      ...(parsed.data.spam_uid_validity ? { yahoo_spam_uid_validity: parsed.data.spam_uid_validity } : {}),
     };
     if (Object.entries(next).every(([key, value]) => integration.metadata?.[key] === value)) return res.json({ ok: true });
     await updateIntegration(config, integration.id, {

@@ -111,6 +111,12 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   jobs. A connection lost half-way keeps what was read before it.
 - **The spam folder** has its own checkpoint. Only replies are read from it;
   the headers of up to 250 mails are looked at in one poll.
+- **A checkpoint is two numbers:** the folder's last UID and the UIDVALIDITY it
+  was read under (`yahoo_last_uid` with `yahoo_uid_validity`, and the spam
+  folder's pair). They only move together. When the server numbers a folder
+  anew, its old checkpoint says nothing and the folder is read as at the first
+  poll: its newest 25 mails, those already stored recognised by their
+  Message-ID.
 - **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
   and never later than now. A thread's `last_message_at` only moves forward.
 - **One row, one address.** The stored mail belongs to the

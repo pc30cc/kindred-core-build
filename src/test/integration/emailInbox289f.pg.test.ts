@@ -229,6 +229,21 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     expect(job.payload).toMatchObject({ since_uid: 7, spam_since_uid: 42 });
   });
 
+  it('keeps each watermark with the numbering it was read under', async () => {
+    expect((await post('/yahoo/poll-checkpoint', { integration_id: integration, last_uid: 7, uid_validity: 200, last_spam_uid: 43, spam_uid_validity: 300 })).status).toBe(200);
+    // A worker from before the numbering was reported still moves its checkpoint.
+    expect((await post('/yahoo/poll-checkpoint', { integration_id: integration, last_uid: 8 })).status).toBe(200);
+    const [row] = await q(`SELECT metadata FROM public.channel_integrations WHERE id = $1`, [integration]);
+    expect(row.metadata).toMatchObject({ yahoo_last_uid: 8, yahoo_uid_validity: 200, yahoo_last_spam_uid: 43, yahoo_spam_uid_validity: 300 });
+    await q(`DELETE FROM public.channel_jobs WHERE job_type = 'yahoo_poll_inbox' AND integration_id = $1`, [integration]);
+    await post('/yahoo/reschedule-poll', {
+      integration_id: integration, workspace_id: ws, email_address: 'support@acme.test',
+      since_uid: 8, uid_validity: 200, spam_since_uid: 43, spam_uid_validity: 300,
+    });
+    const [job] = await q(`SELECT payload FROM public.channel_jobs WHERE job_type = 'yahoo_poll_inbox' AND integration_id = $1 AND status = 'pending'`, [integration]);
+    expect(job.payload).toMatchObject({ since_uid: 8, uid_validity: 200, spam_since_uid: 43, spam_uid_validity: 300 });
+  });
+
   it('serves a queued reply\'s file only for that message, and says when it is gone', async () => {
     const key = stagedKey(ws);
     const { messageId } = await inbox.composeReply(config, ws, owner, reply({

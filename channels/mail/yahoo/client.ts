@@ -298,6 +298,14 @@ export interface YahooFolderPoll {
   lastUid: number | null;
   /** Newer mail is still waiting in the folder. */
   more: boolean;
+  /** The numbering `lastUid` belongs to (UIDVALIDITY); null when the folder was not opened. Goes with the checkpoint. */
+  uidValidity: number | null;
+}
+
+/** Where a folder's last poll stopped, and the numbering it was read under (null when never recorded). */
+export interface YahooFolderCheckpoint {
+  sinceUid?: number | null;
+  uidValidity?: number | null;
 }
 
 /**
@@ -315,13 +323,24 @@ const SPAM_HEADS_PER_POLL = 250;
  * `maxMessages` and `YAHOO_POLL_MAX_BYTES` a poll. `lastUid` moves with every
  * mail read, so whatever a poll leaves waiting is the next poll's, and a
  * failure half-way keeps what came before it.
+ *
+ * A UID means something only within one UIDVALIDITY (RFC 3501): when the
+ * folder's is no longer the checkpoint's, the server has numbered it anew and
+ * it is read as if for the first time. Mail read before is known to Core by
+ * its Message-ID.
  */
 async function readNewMail(
   client: ImapFlow,
   result: YahooFolderPoll,
+  knownValidity: number | null | undefined,
   maxMessages: number,
   repliesOnly: boolean,
 ): Promise<void> {
+  const validity = client.mailbox ? Number(client.mailbox.uidValidity) : 0;
+  if (validity > 0) {
+    result.uidValidity = validity;
+    if (knownValidity && knownValidity !== validity) result.lastUid = null;
+  }
   const uids = (await newUids(client, result.lastUid, maxMessages)).sort((a, b) => a - b);
   const batch = uids.slice(0, repliesOnly ? SPAM_HEADS_PER_POLL : maxMessages);
   if (!batch.length) return;
@@ -357,21 +376,18 @@ async function readNewMail(
  * most recent `maxMessages`) from the INBOX, oldest first and at most
  * `maxMessages` a poll. Returns the last UID read so the caller can persist
  * it as the next poll's checkpoint, and `more` when newer mail is still
- * waiting (the caller then polls again soon) — IMAP UIDs are
- * assigned in strictly increasing order within a mailbox (RFC 3501), so a
- * simple watermark is sufficient (no UID ever reused while the mailbox's
- * UIDVALIDITY stays the same, which this adapter does not currently track —
- * a UIDVALIDITY change is rare, and the worst case is a handful of
- * messages re-synced, harmless given the idempotent upsert on
- * (thread_id, external_message_id)).
+ * waiting (the caller then polls again soon). IMAP UIDs are assigned in
+ * strictly increasing order within a folder and never reused while its
+ * UIDVALIDITY stays the same (RFC 3501), so the last UID and the
+ * `uidValidity` it was read under are the whole checkpoint: the caller keeps
+ * the two together and passes both back.
  *
- * With `spam`, the spam folder is read too, past its own watermark
- * (`spam.sinceUid`): Yahoo files some customer replies there, and they would
+ * With `spam`, the spam folder is read too, past its own checkpoint: Yahoo files some customer replies there, and they would
  * never reach the Email Inbox. Only replies (an In-Reply-To header) are
  * returned from it, at most `maxMessages` a poll; Core keeps only those that
  * answer one of the mailbox's threads. A spam folder that cannot be read
  * costs the inbox nothing: `spam` comes back null and the next poll tries
- * again from the same watermark.
+ * again from the same checkpoint.
  *
  * A connection lost half-way returns what was read before it, to be stored.
  */
@@ -381,7 +397,7 @@ export const YAHOO_IMAP_TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout:
 export async function pollYahooInbox(
   emailAddress: string,
   accessToken: string,
-  opts: { sinceUid?: number | null; maxMessages?: number; spam?: { sinceUid: number | null } } = {},
+  opts: YahooFolderCheckpoint & { maxMessages?: number; spam?: YahooFolderCheckpoint } = {},
 ): Promise<YahooFolderPoll & { spam: YahooFolderPoll | null }> {
   const client = new ImapFlow({
     host: YAHOO_IMAP_HOST,
@@ -396,20 +412,20 @@ export async function pollYahooInbox(
   });
 
   const maxMessages = opts.maxMessages ?? 25;
-  const inbox: YahooFolderPoll = { messages: [], lastUid: opts.sinceUid ?? null, more: false };
+  const inbox: YahooFolderPoll = { messages: [], lastUid: opts.sinceUid ?? null, more: false, uidValidity: null };
   let spam: YahooFolderPoll | null = null;
 
   try {
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      await readNewMail(client, inbox, maxMessages, false);
+      await readNewMail(client, inbox, opts.uidValidity, maxMessages, false);
     } finally {
       lock.release();
     }
     if (opts.spam) {
       try {
-        spam = await pollSpamFolder(client, opts.spam.sinceUid, maxMessages);
+        spam = await pollSpamFolder(client, opts.spam, maxMessages);
       } catch (err) {
         console.error('[yahoo] spam folder poll failed:', (err as Error)?.message || err);
       }
@@ -424,13 +440,13 @@ export async function pollYahooInbox(
   return { ...inbox, spam };
 }
 
-async function pollSpamFolder(client: ImapFlow, sinceUid: number | null, maxMessages: number): Promise<YahooFolderPoll | null> {
+async function pollSpamFolder(client: ImapFlow, since: YahooFolderCheckpoint, maxMessages: number): Promise<YahooFolderPoll | null> {
   const path = findYahooSpamFolder(await client.list());
   if (!path) return null;
-  const result: YahooFolderPoll = { messages: [], lastUid: sinceUid, more: false };
+  const result: YahooFolderPoll = { messages: [], lastUid: since.sinceUid ?? null, more: false, uidValidity: null };
   const lock = await client.getMailboxLock(path);
   try {
-    await readNewMail(client, result, maxMessages, true);
+    await readNewMail(client, result, since.uidValidity, maxMessages, true);
   } finally {
     lock.release();
   }

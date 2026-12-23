@@ -141,6 +141,10 @@ vi.mock("../../../server/services/calls/providerResolver.js", () => ({
   resolveCallProviderOrder: vi.fn(),
 }));
 
+const metrics = vi.hoisted(() => [] as string[]);
+vi.mock("../../../server/services/calls/metrics.js", () => ({
+  emitCallMetric: (_c: unknown, m: { metric: string }) => { metrics.push(m.metric); },
+}));
 vi.mock("../../../server/services/calls/availability.js", () => ({
   markInCall: async () => {}, clearInCall: async () => {},
 }));
@@ -201,7 +205,22 @@ describe("operator call /create gating — deny-on-create / allow-cleanup", () =
     ceilings.concurrency = { allowed: true, limit: -1 };
     ceilings.minutes = { allowed: true, limit: -1 };
     insertedRows.length = 0;
+    metrics.length = 0;
     resolveProviderMock.mockClear();
+  });
+
+  it("a body that does not parse is the caller's 400, and is not counted as a call, token or recording that failed", async () => {
+    for (const [path, body] of [
+      ["/create", { ...baseBody, workspace_id: "nope", call_type: "audio" }],
+      ["/:id/invite", { participant_type: "nobody" }],
+      ["/:id/token", { ttl_seconds: 5 }],
+      ["/:id/recording/stop", {}],
+    ] as const) {
+      const { req, res, get } = makeReqRes(body);
+      await findHandler("post", path)(req, res, () => {});
+      expect([path, get().statusCode, get().jsonBody?.error]).toEqual([path, 400, "invalid_body"]);
+    }
+    expect(metrics).toEqual([]);
   });
 
   it("only a chat's call is made here: one between members is a colleague call (/api/team-calls), and one on no conversation has nobody to ring", async () => {

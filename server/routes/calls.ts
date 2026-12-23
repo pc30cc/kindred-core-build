@@ -503,6 +503,7 @@ callsRouter.post('/create', async (req, res) => {
       state: inserted.state,
     });
   } catch (err) {
+    if (err instanceof z.ZodError) return handleProviderError(res, err);
     const reason = err?.message || 'unknown';
     try {
       const cfg: ServerConfig = (req as ReqWithConfig).serverConfig;
@@ -743,6 +744,7 @@ callsRouter.post('/:id/token', async (req, res) => {
     });
     res.status(answer.status).json(answer.body);
   } catch (err) {
+    if (err instanceof z.ZodError) return handleProviderError(res, err);
     try {
       emitCallMetric(config, {
         metric: 'call.token.failure',
@@ -1007,6 +1009,7 @@ callsRouter.post('/:id/recording/stop', async (req, res) => {
     });
     res.json({ recording_id: handle.recordingId, status: handle.status });
   } catch (err) {
+    if (err instanceof z.ZodError) return handleProviderError(res, err);
     try {
       emitCallMetric((req as unknown as ReqWithConfig).serverConfig, {
         metric: 'call.recording.stop.failure',

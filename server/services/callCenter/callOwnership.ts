@@ -11,8 +11,9 @@
  *     join it. While nobody has answered it, it only rings for them: any
  *     operator may answer it (`accept`), and that is not a takeover.
  *   - An unassigned call may be accepted (or assigned, or transferred) by any
- *     operator; rejected, ended or joined only by an elevated role or by the
- *     operator the queue is offering it to.
+ *     operator; rejected, ended or joined only by an elevated role, by the
+ *     operator the queue is offering it to, or, in progress, by the operator
+ *     who handed it over while nobody has taken it yet.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -81,6 +82,7 @@ export async function canOperateCall(
   userId: string,
   call: {
     assigned_agent_id?: string | null;
+    transfer_from_agent_id?: string | null;
     state?: string | null;
     connected_at?: string | null;
   } | null | undefined,
@@ -107,7 +109,8 @@ export async function canOperateCall(
 
   if (!assigned && !OPEN_WHEN_UNASSIGNED.has(action)) {
     const offeredToMe = !!queueRow && queueRow.offered_to_user_id === userId;
-    if (!isElevated && !offeredToMe) {
+    const handedOverByMe = call?.transfer_from_agent_id === userId && !isUnansweredCall(call);
+    if (!isElevated && !offeredToMe && !handedOverByMe) {
       throw makeHttpStatusError('operator_permission_required', 403);
     }
   }

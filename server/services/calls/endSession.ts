@@ -32,7 +32,12 @@ import {
 } from '../realtime/publish.js';
 import { recordConversationEvent } from '../conversationEvents.js';
 import { clearInCall } from './availability.js';
-import { LIVE_CALL_STATES, isTerminalCallState, syncAgentActiveCallCount } from './callStateGuards.js';
+import {
+  LIVE_CALL_STATES,
+  closeQueueEntryOfEndedCall,
+  isTerminalCallState,
+  syncAgentActiveCallCount,
+} from './callStateGuards.js';
 
 export type EndCallReason =
   | 'operator_ended'
@@ -207,6 +212,9 @@ export async function endCallSession(
       payload: { reason: input.reason, duration_seconds: finalRow.duration_seconds },
     });
   } catch { /* never block */ }
+
+  // Nobody waits in the line for it any more.
+  await closeQueueEntryOfEndedCall(config, finalRow.workspace_id, finalRow.id);
 
   // 4. Release operator busy-lock.
   if (input.endedBy === 'operator' && input.endedByUserId) {

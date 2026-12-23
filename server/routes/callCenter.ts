@@ -77,6 +77,7 @@ import {
   LIVE_CALL_STATES,
   isLiveCallState,
   UNANSWERED_CALL_STATES,
+  closeQueueEntryOfEndedCall,
   isTerminalCallState,
   isUnansweredCall,
   syncAgentActiveCallCount,
@@ -664,7 +665,9 @@ callCenterRouter.get('/overview', async (req, res) => {
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).gte('created_at', startOfDay.toISOString()),
     sb.from('call_queue_entries').select('id', { count: 'exact', head: true })
-      .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered']),
+      .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered'])
+      // A call in progress handed to a colleague counts among the active ones.
+      .is('accepted_at', null),
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['active', 'ringing', 'connecting']),
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
@@ -759,6 +762,18 @@ export function isInternalCallEvent(type: string | null | undefined): boolean {
 }
 
 // ── Live queue ────────────────────────────────────────────────────────────
+//
+// `queue` is what any operator may answer: the calls waiting for an answer,
+// and the calls in progress a colleague handed to the whole team
+// (`accepted_at` is set on those; the colleague who handed one over does not
+// see it). `handed_over` is the calls in progress handed to the reader by
+// name. A call that is over is in neither.
+interface LineEntryRow {
+  accepted_at?: string | null;
+  assigned_agent_id?: string | null;
+  call_session?: { state?: string | null; transfer_from_agent_id?: string | null } | null;
+}
+
 callCenterRouter.get('/queue', async (req, res) => {
   const wid = String(req.query.workspaceId || '');
   const ctx = await requireMember(req, res, wid);
@@ -769,7 +784,14 @@ callCenterRouter.get('/queue', async (req, res) => {
     .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES)
     .in('state', ['queued', 'offered'])
     .order('priority', { ascending: false }).order('created_at', { ascending: true });
-  res.json({ queue: queue || [] });
+  const inLine = ((queue || []) as LineEntryRow[])
+    .filter((e) => !e.call_session || !isTerminalCallState(e.call_session.state));
+  const handedOver = (e: LineEntryRow) => !!e.accepted_at;
+  res.json({
+    queue: inLine.filter((e) => !handedOver(e)
+      || (!e.assigned_agent_id && e.call_session?.transfer_from_agent_id !== ctx.userId)),
+    handed_over: inLine.filter((e) => handedOver(e) && e.assigned_agent_id === ctx.userId),
+  });
 });
 
 // ── Accept / reject / end ─────────────────────────────────────────────────
@@ -1274,6 +1296,7 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       ended_by_user_id: ctx.userId,
     }, 'call_ended', ctx.userId);
     await closeCallRoom(ctx.config, wid, call);
+    await closeQueueEntryOfEndedCall(ctx.config, wid, req.params.id);
     // The count follows the calls the operator still holds (calls-6).
     await syncAgentActiveCallCount(ctx.config, wid, (call.assigned_agent_id as string | null) || null);
     if (!ended) return res.status(409).json({ error: 'call_not_active' });
@@ -1301,7 +1324,7 @@ async function mayRecordCall(
 ): Promise<boolean> {
   const sb = getServiceClient(ctx.config);
   const { data: call } = await sb.from('call_sessions')
-    .select('id, assigned_agent_id').eq('id', callId).eq('workspace_id', wid).maybeSingle();
+    .select('id, assigned_agent_id, transfer_from_agent_id, state, connected_at').eq('id', callId).eq('workspace_id', wid).maybeSingle();
   if (!call) {
     res.status(404).json({ error: 'not_found' });
     return false;

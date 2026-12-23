@@ -19,7 +19,12 @@ import {
   DepartmentException,
 } from './departments.js';
 import { answeringOperators } from './operators.js';
-import { UNANSWERED_CALL_STATES, syncAgentActiveCallCount } from '../calls/callStateGuards.js';
+import {
+  UNANSWERED_CALL_STATES,
+  isTerminalCallState,
+  isUnansweredCall,
+  syncAgentActiveCallCount,
+} from '../calls/callStateGuards.js';
 import { loadCallControlPlane } from '../calls/controlPlane.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
@@ -75,6 +80,7 @@ interface CallSessionRow {
   call_type?: Channel | null;
   assigned_agent_id?: string | null;
   state?: string | null;
+  connected_at?: string | null;
 }
 
 interface QueueEntryRow {
@@ -312,6 +318,49 @@ export async function pickAgentForDepartment(
   return null;
 }
 
+/** How long a call handed over stays in the line: longer than any visitor waits for a colleague. */
+const HANDED_OVER_LINE_MS = 60 * 60_000;
+
+/**
+ * A call's queue entry after it was given to [agentId] (null: to everyone).
+ * With [handedOver], the call is in progress and changes hands: it is in the
+ * line again for whoever it went to, so their desk shows it and they can
+ * answer it. `accepted_at`, when it was first answered, is kept: it tells a
+ * call handed over from a new one (the queue ticker neither offers it to
+ * someone else nor counts it as missed), and no offer time runs on it.
+ */
+async function updateEntryOfCall(
+  config: ServerConfig,
+  args: { workspaceId: string; callSessionId: string; agentId: string | null; handedOver: boolean },
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const now = new Date();
+  const write = (row: Record<string, unknown>) => getServiceClient(config)
+    .from('call_queue_entries')
+    .update({ ...patch, assigned_agent_id: args.agentId, last_routing_at: now.toISOString(), ...row })
+    .eq('call_session_id', args.callSessionId)
+    .eq('workspace_id', args.workspaceId);
+  if (args.handedOver) {
+    const { error } = await write({
+      state: args.agentId ? 'offered' : 'queued',
+      offered_to_user_id: args.agentId,
+      offered_at: args.agentId ? now.toISOString() : null,
+      last_offer_expires_at: null,
+      expires_at: new Date(now.getTime() + HANDED_OVER_LINE_MS).toISOString(),
+    });
+    if (!error) return;
+    // A visitor has one place in the line per channel: theirs is a newer
+    // call's. The hand-over itself stands, and the phones ring for it.
+    console.warn('[call-routing] a call handed over is not in the line:', error.message);
+  }
+  await write({});
+}
+
+/** A call an operator already answered, changing hands. */
+function changesHands(call: CallSessionRow, previousAgentId: string | null, agentId: string | null): boolean {
+  return !isUnansweredCall(call) && !isTerminalCallState(call.state) && previousAgentId !== agentId;
+}
+
 export async function assignCallToAgent(
   config: ServerConfig,
   args: {
@@ -341,14 +390,12 @@ export async function assignCallToAgent(
     .eq('id', args.callSessionId)
     .eq('workspace_id', args.workspaceId);
   if (error) throw error;
-  await sb
-    .from('call_queue_entries')
-    .update({
-      assigned_agent_id: args.agentId,
-      last_routing_at: new Date().toISOString(),
-    })
-    .eq('call_session_id', args.callSessionId)
-    .eq('workspace_id', args.workspaceId);
+  await updateEntryOfCall(config, {
+    workspaceId: args.workspaceId,
+    callSessionId: args.callSessionId,
+    agentId: args.agentId,
+    handedOver: !!args.agentId && changesHands(call, previousAgentId, args.agentId),
+  }, {});
   // A held call that changed hands moves in both operators' counts.
   if (previousAgentId !== args.agentId) {
     await syncAgentActiveCallCount(config, args.workspaceId, previousAgentId);
@@ -627,6 +674,8 @@ export async function transferCall(
     throw new RoutingException('call_not_active', 409);
   }
   const channel: Channel = call.call_type || 'audio';
+  /** Who is on the call now (or, of a waiting call, who passes it on). */
+  const handedOverBy = previousAgentId ?? args.actorId;
   if (args.toDepartmentId) {
     try { await assertDepartmentInWorkspace(config, args.workspaceId, args.toDepartmentId); }
     catch (e) { asRouting(e); }
@@ -675,11 +724,12 @@ export async function transferCall(
       if (!args.toAgentId) {
         assignedAgentId = await pickAgentForDepartment(config, {
           workspaceId: args.workspaceId, departmentId: targetDept, mode,
+          exceptUserId: handedOverBy,
         });
       }
     }
 
-    await sb
+    const { error: moveErr } = await sb
       .from('call_sessions')
       .update({
         assigned_agent_id: assignedAgentId,
@@ -691,16 +741,14 @@ export async function transferCall(
       })
       .eq('id', args.callSessionId)
       .eq('workspace_id', args.workspaceId);
+    if (moveErr) throw moveErr;
 
-    await sb
-      .from('call_queue_entries')
-      .update({
-        assigned_agent_id: assignedAgentId,
-        department_id: departmentId,
-        last_routing_at: new Date().toISOString(),
-      })
-      .eq('call_session_id', args.callSessionId)
-      .eq('workspace_id', args.workspaceId);
+    await updateEntryOfCall(config, {
+      workspaceId: args.workspaceId,
+      callSessionId: args.callSessionId,
+      agentId: assignedAgentId,
+      handedOver: changesHands(call, previousAgentId, assignedAgentId),
+    }, { department_id: departmentId });
 
     if (previousAgentId !== assignedAgentId) {
       await syncAgentActiveCallCount(config, args.workspaceId, previousAgentId);
@@ -723,13 +771,16 @@ export async function transferCall(
     await publishQueueEvent(config, args.workspaceId, 'call_transferred', {
       call_id: args.callSessionId, agent_id: assignedAgentId, department_id: departmentId,
     });
-    // Rings whoever it was transferred to: an agent by name, or the one the
-    // department's routing just picked. Answering joins the same room.
-    if (assignedAgentId && assignedAgentId !== args.actorId && (channel === 'audio' || channel === 'video')) {
+    // Rings whoever it was transferred to: an agent by name, the one the
+    // department's routing just picked, or every available agent when it
+    // picked nobody (broadcast, or nobody of the department is free), but the
+    // one handing it over. Answering joins the same room.
+    if (assignedAgentId !== args.actorId && (channel === 'audio' || channel === 'video')) {
       void ringOperators(config, {
         workspaceId: args.workspaceId,
         callSessionId: args.callSessionId,
         agentId: assignedAgentId,
+        exceptUserId: handedOverBy,
         channel,
       });
     }

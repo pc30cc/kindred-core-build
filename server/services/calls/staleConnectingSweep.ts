@@ -46,7 +46,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { resolveCallProvider } from './providerResolver.js';
 import type { CallProviderId } from './providers/types.js';
-import { syncAgentActiveCallCount } from './callStateGuards.js';
+import { closeQueueEntryOfEndedCall, syncAgentActiveCallCount } from './callStateGuards.js';
 import { clearInCallOf } from './availability.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
 import { CALL_PROVIDER_CLASSIFICATION } from './providers/types.js';
@@ -138,6 +138,7 @@ async function afterFailed(config: ServerConfig, row: StaleConnectingRow, endedA
       payload: { reason: 'stale_connecting' },
     });
   } catch { /* best effort */ }
+  await closeQueueEntryOfEndedCall(config, row.workspace_id, row.id);
   await clearInCallOf(config, row.workspace_id, row.id);
   if (row.assigned_agent_id) await syncAgentActiveCallCount(config, row.workspace_id, row.assigned_agent_id);
   if (row.context_type === 'conversation' && row.context_id) {

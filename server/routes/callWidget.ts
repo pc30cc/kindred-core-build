@@ -538,6 +538,7 @@ async function buildActiveCallPayload(
         .eq('workspace_id', entry.workspace_id)
         .eq('entry_source', 'call_widget')
         .in('state', ['queued', 'offered'])
+        .is('accepted_at', null)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: true })
         .limit(500);
@@ -1280,7 +1281,9 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', ws.workspace_id).eq('entry_source', 'call_widget').in('state', ['active', 'ringing', 'connecting']),
     sb.from('call_queue_entries').select('id', { count: 'exact', head: true })
-      .eq('workspace_id', ws.workspace_id).eq('entry_source', 'call_widget').in('state', ['queued', 'offered']),
+      .eq('workspace_id', ws.workspace_id).eq('entry_source', 'call_widget').in('state', ['queued', 'offered'])
+      // A call in progress handed to a colleague is active, not in line.
+      .is('accepted_at', null),
   ]);
   if ((active || 0) >= effective.max_concurrent_calls) return res.status(429).json({ error: 'limit_reached', kind: 'concurrent' });
   if ((queued || 0) >= effective.max_queue_size) return res.status(429).json({ error: 'limit_reached', kind: 'queue' });
@@ -1589,6 +1592,7 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
         .eq('workspace_id', entry.workspace_id)
         .eq('entry_source', 'call_widget')
         .in('state', ['queued', 'offered'])
+        .is('accepted_at', null)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: true })
         .limit(500);

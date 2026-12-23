@@ -446,7 +446,8 @@ export async function sweepStalePendingCalls(config: ServerConfig, now: number =
 /**
  * Phase 8D — return an offered entry to queue if its offer timeout passed.
  * Bumps `missed_offer_count`. If the count reaches the SLA ceiling we mark
- * the whole entry as `missed` so it stops cycling.
+ * the whole entry as `missed` so it stops cycling. A call in progress that
+ * was handed over (`accepted_at` kept) has no offer time: it was answered.
  */
 export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued: number; missed: number }> {
   const sb = getServiceClient(config);
@@ -456,6 +457,7 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
     .from('call_queue_entries')
     .select('*')
     .eq('state', 'offered')
+    .is('accepted_at', null)
     .lt('last_offer_expires_at', new Date().toISOString())
     .limit(100);
   let requeued = 0;

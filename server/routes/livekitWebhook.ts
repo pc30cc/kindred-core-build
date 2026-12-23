@@ -75,6 +75,7 @@ import {
 } from '../services/calls/teamCallLifecycle.js';
 import {
   LIVE_CALL_STATES,
+  closeQueueEntryOfEndedCall,
   closeRoomOfFinishedCall,
   isTerminalCallState,
   syncAgentActiveCallCount,
@@ -322,6 +323,7 @@ export async function applyEvent(
         'call_sessions.update:room_finished',
       );
       await recordEvent('room_finished', { sid: ev.room?.sid });
+      await closeQueueEntryOfEndedCall(config, session.workspace_id, session.id);
       // The operator who held it holds it no more (calls-6).
       if (cur?.assigned_agent_id) {
         await syncAgentActiveCallCount(config, session.workspace_id, cur.assigned_agent_id as string);

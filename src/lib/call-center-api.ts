@@ -495,7 +495,16 @@ export interface QueueEntry {
   channel: string;
   priority: number;
   created_at: string;
+  /** Set on a call in progress that was handed over: when it was first answered. */
+  accepted_at?: string | null;
+  /** When it was last routed: for a call handed over, when that was. */
+  last_routing_at?: string | null;
   call_session?: CallSession;
+}
+
+/** Since when a row of the line waits for an operator: a call handed over waits for the colleague from then. */
+export function waitingSince(entry: Pick<QueueEntry, 'created_at' | 'accepted_at' | 'last_routing_at'>): string {
+  return (entry.accepted_at && entry.last_routing_at) || entry.created_at;
 }
 
 export interface CallbackRequest {
@@ -635,7 +644,8 @@ export const callCenterApi = {
   getOverview: (workspaceId: string) =>
     jsonFetch<CallCenterOverview>(`/api/call-center/overview?workspaceId=${encodeURIComponent(workspaceId)}`),
   listQueue: (workspaceId: string) =>
-    jsonFetch<{ queue: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
+    // `handed_over`: calls in progress a colleague gave to this operator by name.
+    jsonFetch<{ queue: QueueEntry[]; handed_over?: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
   listCalls: (workspaceId: string, filters?: { status?: string; limit?: number; offset?: number }) => {
     const p = new URLSearchParams({ workspaceId });
     if (filters?.status) p.set('status', filters.status);

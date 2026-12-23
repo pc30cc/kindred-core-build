@@ -27,6 +27,7 @@ import { useCallCenterMasterSwitch } from '@/features/calls/useCallCenterMasterS
 import { callbackStatusLabel } from '@/features/calls/callLabels';
 import { CallDuration } from '@/features/calls/CallDuration';
 import { formatTime } from '@/lib/date';
+import { waitingSince } from '@/lib/call-center-api';
 import {
   EmptyState, LiveDot, MetricTile, Panel, SectionHeading, StatusChip, ToneBar,
   TONE_DOT, TONE_TEXT, type Tone,
@@ -111,7 +112,7 @@ export default function CallCenterOverviewPage() {
   // SLA metrics
   const slaStats = useMemo(() => {
     const now = Date.now();
-    const waits = queue.map((q) => Math.floor((now - new Date(q.created_at).getTime()) / 1000));
+    const waits = queue.map((q) => Math.floor((now - new Date(waitingSince(q)).getTime()) / 1000));
     const longest = waits.length > 0 ? Math.max(...waits) : 0;
     const avg = waits.length > 0 ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : 0;
     const breached = waits.filter((w) => w > SLA_TARGET_SECONDS).length;
@@ -334,7 +335,7 @@ export default function CallCenterOverviewPage() {
           ) : (
             <ul className="divide-y divide-border/60">
               {recentQueue.map((q) => {
-                const wait = waitSeconds(q.created_at);
+                const wait = waitSeconds(waitingSince(q));
                 const breached = wait > SLA_TARGET_SECONDS;
                 const isVideo = q.channel === 'video';
                 return (

@@ -4,7 +4,9 @@
  *
  *   - "Round robin" takes turns, for a call without a department too;
  *   - a call routed to one operator who does not answer is anyone's to
- *     answer, and after the offer time it rings for everyone.
+ *     answer, and after the offer time it rings for everyone;
+ *   - a call in progress handed over is in the line of whoever it went to
+ *     until they answer it, and leaves it when the call ends.
  *
  * The database is ../callWidget/fakeDb.ts (filters applied for real, no
  * ordering: queue entries are kept newest first here, as the one ordered
@@ -109,6 +111,7 @@ const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', sup
 
 const { callCenterRouter } = await import('../../../server/routes/callCenter.js');
 const routing = await import('../../../server/services/callCenter/routing.js');
+const { expireStaleEntries, reapStaleOffers } = await import('../../../server/services/calls/queue.js');
 const { invalidatePlatformCallCenterCache } = await import('../../../server/services/callCenter/settings.js');
 const { invalidateCallControlPlaneCache } = await import('../../../server/services/calls/controlPlane.js');
 const { invalidateLiveKitConfigCache } = await import('../../../server/services/calls/livekitConfig.js');
@@ -226,6 +229,11 @@ describe('round robin takes turns', () => {
   });
 });
 
+const accept = (user: string, id: string) => as(user).post<Dict>(`/api/call-center/calls/${id}/accept?workspaceId=${WS}`, {});
+const rungUsers = () => h.rung.map((m) => m.token.replace('token-', '')).sort();
+/** The phones are rung after the answer: let that finish. */
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
 describe('a call routed to one operator, unanswered', () => {
   /** A call the router gave to Ann [ageSeconds] ago. */
   async function routedToAnn(ageSeconds = 0): Promise<string> {
@@ -235,10 +243,6 @@ describe('a call routed to one operator, unanswered', () => {
     entryOf(id).last_routing_at = new Date(Date.now() - ageSeconds * 1000).toISOString();
     return id;
   }
-  const accept = (user: string, id: string) => as(user).post<Dict>(`/api/call-center/calls/${id}/accept?workspaceId=${WS}`, {});
-  const rungUsers = () => h.rung.map((m) => m.token.replace('token-', '')).sort();
-  const settle = () => new Promise((r) => setTimeout(r, 30));
-
   it('another available operator may answer it, and it is theirs then', async () => {
     const id = await routedToAnn();
     const r = await accept(BOB, id);
@@ -314,5 +318,126 @@ describe('a call routed to one operator, unanswered', () => {
     expect((await accept(ANN, id)).status).toBe(200);
     expect(h.passedOn).toBe(0);
     expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: ANN });
+  });
+});
+
+describe('a call in progress handed over', () => {
+  /** A call Ann answered 5 minutes ago. */
+  async function heldByAnn(): Promise<string> {
+    db.call_center_settings[0].routing_mode = 'broadcast';
+    const id = waitingCall();
+    expect((await accept(ANN, id)).status).toBe(200);
+    const since = new Date(Date.now() - 5 * 60_000).toISOString();
+    Object.assign(callRow(id), { connected_at: since });
+    Object.assign(entryOf(id), { accepted_at: since });
+    await settle();
+    h.rung.length = 0;
+    return id;
+  }
+  const transfer = (user: string, id: string, body: Row) =>
+    as(user).post<Dict>(`/api/call-center/calls/${id}/transfer?workspaceId=${WS}`, body);
+  type Queue = { queue: Row[]; handed_over: Row[] };
+  /** The calls a member's desk offers to answer, new ones and those handed to them. */
+  async function desk(user: string) {
+    const { status, body } = await as(user).get<Queue>(`/api/call-center/queue?workspaceId=${WS}`);
+    expect(status).toBe(200);
+    const ids = (rows: Row[]) => rows.map((r) => r.call_session_id);
+    return { queue: ids(body.queue), handed: ids(body.handed_over) };
+  }
+  const NOTHING = { queue: [], handed: [] };
+
+  it('to a colleague by name: only their desk has it, their phone rings, and answering takes it over', async () => {
+    const id = await heldByAnn();
+    const answeredAt = entryOf(id).accepted_at;
+    const r = await transfer(ANN, id, { to_agent_id: BOB });
+    expect(r.status).toBe(200);
+    expect(r.body.assigned_agent_id).toBe(BOB);
+    await settle();
+    expect(rungUsers()).toEqual([BOB]);
+    expect(await desk(BOB)).toEqual({ queue: [], handed: [id] });
+    for (const other of [ANN, CAN, LEAD]) expect(await desk(other), other).toEqual(NOTHING);
+
+    expect((await accept(CAN, id)).status).toBe(403);
+    expect((await accept(BOB, id)).status).toBe(200);
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: BOB });
+    expect(entryOf(id)).toMatchObject({ state: 'accepted', assigned_agent_id: BOB, accepted_at: answeredAt });
+    expect(await desk(BOB)).toEqual(NOTHING);
+  });
+
+  it('to a department that rings everyone: every other desk and phone has it, and the first to answer gets it', async () => {
+    db.workspace_departments[0].cc_routing_mode = 'broadcast';
+    const id = await heldByAnn();
+    const r = await transfer(ANN, id, { to_department_id: DEPT });
+    expect(r.status).toBe(200);
+    expect(r.body.assigned_agent_id).toBeNull();
+    await settle();
+    expect(rungUsers()).toEqual([BOB, CAN]);
+    for (const other of [BOB, CAN]) expect(await desk(other), other).toEqual({ queue: [id], handed: [] });
+    expect(await desk(ANN)).toEqual(NOTHING);
+
+    expect((await accept(CAN, id)).status).toBe(200);
+    expect((await accept(BOB, id)).status).toBe(403);
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: CAN });
+    expect(await desk(BOB)).toEqual(NOTHING);
+  });
+
+  it('to a department whose turn is the operator handing it over: a colleague gets it', async () => {
+    const id = await heldByAnn();
+    const r = await transfer(ANN, id, { to_department_id: DEPT });
+    expect(r.body.assigned_agent_id).toBe(BOB);
+    await settle();
+    expect(rungUsers()).toEqual([BOB]);
+    expect((await desk(BOB)).handed).toEqual([id]);
+  });
+
+  it('is not a new call in the line: not counted as waiting, and no offer time runs on it', async () => {
+    const id = await heldByAnn();
+    await transfer(ANN, id, { to_agent_id: BOB });
+    entryOf(id).last_routing_at = new Date(Date.now() - 60_000).toISOString();
+    expect(await routing.passOnUnansweredPicks(CONFIG as never)).toBe(0);
+    expect(await reapStaleOffers(CONFIG as never)).toEqual({ requeued: 0, missed: 0 });
+    expect(await expireStaleEntries(CONFIG as never)).toBe(0);
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: BOB });
+  });
+
+  it('nobody has taken it yet: the operator who handed it over may still end it, others not', async () => {
+    db.workspace_departments[0].cc_routing_mode = 'broadcast';
+    const id = await heldByAnn();
+    await transfer(ANN, id, { to_department_id: DEPT });
+    const end = (user: string) => as(user).post<Dict>(`/api/call-center/calls/${id}/end?workspaceId=${WS}`, {});
+    expect((await end(BOB)).status).toBe(403);
+    expect((await end(ANN)).status).toBe(200);
+    expect(callRow(id)).toMatchObject({ state: 'ended', end_reason: 'operator_ended' });
+    expect(entryOf(id)).toMatchObject({ state: 'cancelled', ended_reason: 'call_ended' });
+    expect(await desk(BOB)).toEqual(NOTHING);
+  });
+
+  it('a call that is over is on no desk, whatever its entry says', async () => {
+    const id = await heldByAnn();
+    await transfer(ANN, id, { to_agent_id: BOB });
+    callRow(id).state = 'ended';
+    expect(await desk(BOB)).toEqual(NOTHING);
+    const waiting = waitingCall();
+    expect((await desk(BOB)).queue).toEqual([waiting]);
+    callRow(waiting).state = 'missed';
+    expect(await desk(BOB)).toEqual(NOTHING);
+  });
+
+  it('assigned to a colleague by a lead: the colleague\'s desk has it', async () => {
+    const id = await heldByAnn();
+    const r = await as(LEAD).post<Dict>(`/api/call-center/calls/${id}/assign?workspaceId=${WS}`, { agent_id: BOB });
+    expect(r.status).toBe(200);
+    expect((await desk(BOB)).handed).toEqual([id]);
+    await settle();
+    expect(rungUsers()).toEqual([BOB]);
+  });
+
+  it('a waiting call passed on stays a waiting call', async () => {
+    db.call_center_settings[0].routing_mode = 'broadcast';
+    const id = waitingCall();
+    expect((await transfer(ANN, id, { to_agent_id: BOB })).status).toBe(200);
+    expect(entryOf(id)).toMatchObject({ state: 'queued', assigned_agent_id: BOB, accepted_at: null });
+    expect((await desk(CAN)).queue).toEqual([id]);
+    expect((await accept(CAN, id)).status).toBe(200);
   });
 });

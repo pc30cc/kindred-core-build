@@ -51,6 +51,29 @@ export function isUnansweredCall(call: { state?: string | null; connected_at?: s
 }
 
 /**
+ * A call that is over waits for nobody: whatever is left of it in the line
+ * (a call handed to a colleague who had not joined yet, or one ended before
+ * an answer) leaves it. Best-effort: the console's queue reads live calls
+ * only, and the entry expires on its own.
+ */
+export async function closeQueueEntryOfEndedCall(
+  config: ServerConfig,
+  workspaceId: string,
+  callSessionId: string,
+): Promise<void> {
+  try {
+    await getServiceClient(config)
+      .from('call_queue_entries')
+      .update({ state: 'cancelled', ended_at: new Date().toISOString(), ended_reason: 'call_ended' })
+      .eq('call_session_id', callSessionId)
+      .eq('workspace_id', workspaceId)
+      .in('state', ['queued', 'offered']);
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
  * A room of a call that is over came back: LiveKit makes a room again when
  * someone joins it with a token that has not expired yet (`auto_create`,
  * docker-compose.livekit.yml), so a visitor or member keeping a call's token

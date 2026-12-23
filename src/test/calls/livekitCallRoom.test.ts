@@ -21,12 +21,23 @@ const h = vi.hoisted(() => ({
   /** Runs inside LiveKit's StartRoomCompositeEgress, before it answers. */
   whileStarting: null as null | (() => Promise<void>),
   startFails: false,
+  roomFails: false,
+  /** The write that stores the room on its call fails, as the data layer tells it: an `error`, no throw. */
+  roomNotStored: false,
   stopCode: null as string | null,
   egress: 0,
 }));
 
 const client = {
-  from: (table: string) => fakeClient.from(table),
+  from: (table: string) => {
+    const query = fakeClient.from(table);
+    const update = query.update;
+    query.update = (patch) => {
+      if (!h.roomNotStored || !('provider_room_id' in patch)) return update(patch);
+      return { eq: async () => ({ data: null, error: { message: 'connection lost' } }) } as never;
+    };
+    return query;
+  },
   rpc: async (fn: string) => {
     if (fn === 'get_workspace_role') return { data: 'agent', error: null };
     if (fn === 'acquire_owner_write_lease') return { data: { ok: true, lease_id: 'l1', lease_token: 't1' }, error: null };
@@ -42,6 +53,7 @@ vi.mock('../../../server/services/calls/livekitTwirp.js', async (importOriginal)
     ...real,
     twirp: async (call: TwirpCall) => {
       h.twirp.push({ service: call.service, method: call.method, body: call.body });
+      if (call.method === 'CreateRoom' && h.roomFails) throw new real.LiveKitTwirpError('unavailable', 'no node', 503);
       if (call.method === 'StartRoomCompositeEgress') {
         await h.whileStarting?.();
         if (h.startFails) throw new real.LiveKitTwirpError('unavailable', 'no egress worker', 503);
@@ -101,7 +113,7 @@ const live = (id: string, workspace: string, extra: Row = {}): Row => ({
 });
 
 beforeEach(() => {
-  h.twirp.length = 0; h.whileStarting = null; h.startFails = false; h.stopCode = null; h.egress = 0;
+  h.twirp.length = 0; h.whileStarting = null; h.startFails = false; h.roomFails = false; h.roomNotStored = false; h.stopCode = null; h.egress = 0;
   invalidateLiveKitConfigCache();
   db.app_runtime_config = [
     { key: 'call_control_plane', value: { enabled: true, primary_provider: 'livekit' } },
@@ -161,6 +173,18 @@ describe('a call made for a chat (POST /api/calls/create)', () => {
       expect(db.call_sessions).toEqual([]);
       expect(h.twirp).toEqual([]);
     });
+
+  it('whose room could not be made is over: it does not wait among the workspace\'s live calls', async () => {
+    h.roomFails = true;
+    expect(await create(CHAT)).toMatchObject({ status: 503, body: { error: 'provider_not_ready' } });
+    expect(callOf(NEW_CALL)).toMatchObject({ state: 'failed', end_reason: 'failed', ended_by: 'system', ended_at: expect.any(String) });
+  });
+
+  it('whose room could not be stored on it is over too: nobody could join it', async () => {
+    h.roomNotStored = true;
+    expect((await create(CHAT)).status).toBe(500);
+    expect(callOf(NEW_CALL).state).toBe('failed');
+  });
 });
 
 describe('an event moves the call whose room it names', () => {

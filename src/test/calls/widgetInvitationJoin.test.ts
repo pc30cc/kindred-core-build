@@ -28,6 +28,8 @@ const VISITOR = '66666666-6666-4666-8666-666666666666';
 
 /** Reads of the invitation answered as it was before a join landed: two joins that both saw it pending. */
 const stale: { reads: number; row: Record<string, unknown> | null } = { reads: 0, row: null };
+/** The write that stores the room on its call fails, as the data layer tells it: an `error`, no throw. */
+const roomStore = { fails: false };
 const client = {
   ...fakeClient,
   from: (table: string) => {
@@ -40,6 +42,10 @@ const client = {
         return real();
       };
     }
+    const update = q.update;
+    q.update = (patch) => (roomStore.fails && 'provider_room_id' in patch
+      ? { eq: async () => ({ data: null, error: { message: 'connection lost' } }) } as never
+      : update(patch));
     return q;
   },
 };
@@ -225,5 +231,16 @@ describe('widgetapi-7: one invitation, one call', () => {
     expect(db.call_invitations[0]).toMatchObject({ status: 'pending', call_session_id: null });
     expect(db.call_sessions.every((s) => s.state === 'failed')).toBe(true);
     expect((await join(signedAs(VISITOR))).status).toBe(200);
+  });
+
+  it('nor does a room that could not be stored on its call: the operator could not join it', async () => {
+    roomStore.fails = true;
+    try {
+      expect((await join(signedAs(VISITOR))).status).not.toBe(200);
+    } finally {
+      roomStore.fails = false;
+    }
+    expect(db.call_invitations[0]).toMatchObject({ status: 'pending', call_session_id: null });
+    expect(db.call_sessions.every((s) => s.state === 'failed')).toBe(true);
   });
 });

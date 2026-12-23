@@ -46,7 +46,7 @@ import {
   getCallNetworkBundle,
   normalizeClientWsUrl,
 } from '../services/calls/rtcResolver.js';
-import { CallProviderNotReadyError, type CallProviderId } from '../services/calls/providers/types.js';
+import { CallProviderNotReadyError, type CallProviderId, type CreateRoomResult } from '../services/calls/providers/types.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { publishConversationEvent } from '../services/realtime/publish.js';
 import { markInCall, clearInCall } from '../services/calls/availability.js';
@@ -459,19 +459,29 @@ callsRouter.post('/create', async (req, res) => {
     }
     const inserted = created.call;
 
-    const room = await provider.createRoom(config, {
-      workspaceId: body.workspace_id,
-      callSessionId: inserted.id,
-      callType: body.call_type,
-      maxParticipants: cp.max_participants,
-      recordingEnabled: recordingRequested,
-      metadata,
-    });
-
-    await sb
-      .from('call_sessions')
-      .update({ provider_room_id: room.providerRoomId })
-      .eq('id', inserted.id);
+    let room: CreateRoomResult;
+    try {
+      room = await provider.createRoom(config, {
+        workspaceId: body.workspace_id,
+        callSessionId: inserted.id,
+        callType: body.call_type,
+        maxParticipants: cp.max_participants,
+        recordingEnabled: recordingRequested,
+        metadata,
+      });
+      await mustDb(
+        await sb.from('call_sessions').update({ provider_room_id: room.providerRoomId }).eq('id', inserted.id),
+        'call_sessions.update:create.room',
+      );
+    } catch (roomErr) {
+      // Without a room of its own nobody can join the call: it is over, and
+      // no longer counts among the workspace's live calls.
+      await sb.from('call_sessions')
+        .update({ state: 'failed', ended_at: new Date().toISOString(), end_reason: 'failed', ended_by: 'system' })
+        .eq('id', inserted.id)
+        .in('state', LIVE_CALL_STATES as unknown as string[]);
+      throw roomErr;
+    }
 
     await recordEvent(sb, inserted.id, 'created', 'operator', auth.userId, {
       provider: providerId,

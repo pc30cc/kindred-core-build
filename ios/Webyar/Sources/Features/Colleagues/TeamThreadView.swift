@@ -179,6 +179,8 @@ final class TeamThreadViewModel {
     func takeBack(_ reply: UnsentReply) {
         let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         draft = isEmpty ? reply.body : reply.body + "\n" + draft
+        // Sent again as it stands, it goes with the key the banner used.
+        lastFailedSend = (reply.body, reply.clientID, nil)
         unsentReplyFailure = reply.error
     }
 

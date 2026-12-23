@@ -56,7 +56,7 @@ struct UnsentReply: Equatable, Sendable {
     let body: String
     /// The key it went out with. The first try may have reached the server
     /// although its answer never came back, so sending the same words again
-    /// uses it again (visitor chat only: team messages carry no key).
+    /// uses it again.
     let clientID: String
     let error: APIError
 }

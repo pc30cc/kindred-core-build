@@ -101,6 +101,18 @@ final class TeamThreadTests: XCTestCase {
         XCTAssertEqual(vm.draft, "")
     }
 
+    /// A reply typed on the banner may have arrived although its answer was
+    /// lost: sent again from the thread, it is still that message.
+    func testABannerReplySentAgainFromTheThreadIsTheSameMessage() async throws {
+        vm.takeBack(UnsentReply(
+            target: .colleague(workspaceID: "w1", peerID: "u2"), body: "on my way", clientID: "banner-key", error: .transport
+        ))
+        await send()
+        let keys = await api.sent.map(\.key)
+        XCTAssertEqual(keys, ["banner-key"])
+        XCTAssertEqual(vm.draft, "")
+    }
+
     func testTheSameWordsAfterASuccessAreAnotherMessage() async throws {
         for _ in 0..<2 {
             vm.draft = "ok"

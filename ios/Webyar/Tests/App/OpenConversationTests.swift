@@ -64,7 +64,7 @@ private actor ConversationAPI: TestAPIBase {
         return []
     }
 
-    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws {
+    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws {
         if let sayNowError { throw sayNowError }
     }
 }

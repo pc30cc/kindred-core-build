@@ -546,10 +546,7 @@ final class PushController {
                     // customer.
                     try await api.sendTeamMessage(
                         workspaceID: workspaceID, recipientID: peerID, body: typed,
-                        // As above: the same key when the action is replayed.
-                        clientMessageID: Self.replyKey(
-                            notification: response.notificationID, body: typed
-                        ),
+                        clientMessageID: clientID,
                         attachmentID: nil
                     )
                 case .email, .support:

@@ -595,10 +595,13 @@ export async function settleAiRun(
   const sb = getServiceClient(config);
 
   // Recompute totals from the immutable events — never from in-memory state.
-  const { data: events } = await sb
+  // A settlement is final, so an unread total is never taken as zero: the run
+  // stays unsettled and recovery settles it once the events can be read.
+  const { data: events, error: eventsError } = await sb
     .from('ai_usage_events')
     .select('provider_cost_usd, internal_cost_irr')
     .eq('run_id', ctx.runId);
+  if (eventsError) throw new AiBillingError('billing_internal_error', String(eventsError.message), 500);
 
   let providerUsd = 0n;
   let internalIrr = 0n;
@@ -694,15 +697,9 @@ export async function beginAiRunGuarded(
     const code = caught instanceof AiBillingError ? caught.code : 'billing_internal_error';
     if (code === 'idempotency_conflict' || code === 'ai_allowance_exhausted') throw caught;
 
-    let mode: BillingMode = 'METER_ONLY';
-    try {
-      mode = await getBillingMode(config);
-    } catch {
-      // Mode unknown === financial authority unreachable. ENFORCED cannot be
-      // proven, so METER_ONLY semantics (keep serving) apply — the failure is
-      // still counted below.
-    }
-    if (mode === 'ENFORCED') throw caught;
+    // A mode that cannot be read counts as the last one known, else ENFORCED
+    // (mode.ts): an unreachable financial authority never means free work.
+    if ((await getBillingMode(config)) === 'ENFORCED') throw caught;
 
     await recordBillingFailure(config, {
       stage: 'begin_run',

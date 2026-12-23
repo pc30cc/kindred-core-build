@@ -180,10 +180,12 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
 
   for (const run of (pending || []) as PendingRunRow[]) {
     try {
-      const { data: events } = await sb
+      const { data: events, error: eventsError } = await sb
         .from('ai_usage_events')
         .select('provider_cost_usd, internal_cost_irr')
         .eq('run_id', run.id);
+      // A settlement is final: an unread total is never settled as zero.
+      if (eventsError) throw new Error(eventsError.message);
       let usd = 0n;
       let irr = 0n;
       for (const e of (events || []) as UsageCostRow[]) {

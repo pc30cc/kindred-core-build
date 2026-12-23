@@ -63,7 +63,8 @@ workspace_ai_wallets
    `settle:<runId>` in `ai_billing_commands`; a replay returns the first result.
    A `SETTLED` run stays `SETTLED`: later usage, a second settlement or a late
    failure never reopen it, and a settlement that answers `replayed` puts the
-   status back.
+   status back. A settlement is final, so it is never made from totals that
+   could not be read: the run waits for recovery instead.
 4. **Reservation → settlement, never a double charge.** In `ENFORCED` mode a run
    reserves an estimate before the first billable step (sized from the route's
    first priced model), tops it up before a failover attempt
@@ -122,6 +123,10 @@ inside the one Run of the operation:
   fails closed. On exhaustion the sell policy decides:
   `CAP_AND_ABSORB` (platform absorbs the overage, recorded in
   `platform_absorbed_amount`) or `HALT_BILLABLE_EXECUTION`.
+
+No stored mode is `METER_ONLY`. A mode that cannot be read is not: the last
+value known counts, else `ENFORCED`, and the next call reads again. Nor is a
+workspace's own multiplier replaced by the GLOBAL one when it cannot be read.
 
 ## Server wiring
 

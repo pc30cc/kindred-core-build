@@ -16,6 +16,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
 import * as D from './decimal.js';
+import { AiBillingError } from './errors.js';
 
 export interface RateCardComponent {
   component_type: string;
@@ -58,12 +59,13 @@ export function resetRateCache(): void {
 // step is priced with the new card. The 15 s TTL stays as the backstop.
 onInvalidate('ai', () => resetRateCache());
 
+/** Nothing found is not kept: it may be a read that failed, or a price about to be published. */
 async function memo<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   const now = Date.now();
   if (hit && now - hit.at < CACHE_TTL_MS) return hit.value as T;
   const value = await fn();
-  cache.set(key, { at: now, value });
+  if (value !== null) cache.set(key, { at: now, value });
   return value;
 }
 
@@ -129,23 +131,17 @@ export async function resolveSellPolicy(
 ): Promise<SellPolicySnapshot | null> {
   return memo(`sp:${workspaceId}`, async () => {
     const sb = getServiceClient(config);
-    const ws = await sb
+    const open = () => sb
       .from('ai_sell_policies')
       .select('id, multiplier, overage_policy')
-      .eq('scope', 'WORKSPACE')
-      .eq('workspace_id', workspaceId)
-      .is('effective_to', null)
-      .maybeSingle();
-    const row =
-      ws.data ||
-      (
-        await sb
-          .from('ai_sell_policies')
-          .select('id, multiplier, overage_policy')
-          .eq('scope', 'GLOBAL')
-          .is('effective_to', null)
-          .maybeSingle()
-      ).data;
+      .is('effective_to', null);
+    const ws = await open().eq('scope', 'WORKSPACE').eq('workspace_id', workspaceId).maybeSingle();
+    // An unread policy is not "none of its own": the run freezes this
+    // multiplier, so the GLOBAL one must never stand in for it.
+    if (ws.error) throw new AiBillingError('billing_internal_error', String(ws.error.message), 500);
+    const global = ws.data ? null : await open().eq('scope', 'GLOBAL').maybeSingle();
+    if (global?.error) throw new AiBillingError('billing_internal_error', String(global.error.message), 500);
+    const row = ws.data || global?.data;
     if (!row) return null;
     return {
       id: row.id as string,

@@ -654,7 +654,12 @@ aiBillingRouter.post('/admin/mode', async (req, res) => {
   const schema = z.object({ mode: z.enum(['METER_ONLY', 'ENFORCED']) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_mode' });
-  await setBillingMode(cfg(req), parsed.data.mode);
+  try {
+    await setBillingMode(cfg(req), parsed.data.mode);
+  } catch (err) {
+    const e = err as ThrownErrorShape;
+    return res.status(e?.httpStatus || 500).json({ error: e?.code || 'billing_internal_error' });
+  }
   const sb = getServiceClient(cfg(req));
   await sb.from('ai_billing_audit_log').insert({
     actor_id: adminIdOf(req),

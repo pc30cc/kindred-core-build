@@ -6,11 +6,16 @@
  *                UNRESOLVED instead of failing.
  *  ENFORCED    — pricing must resolve BEFORE any billable provider execution,
  *                budget is reserved up front, and a zero balance denies the run.
+ *
+ * No stored mode is METER_ONLY. A mode that cannot be READ is not: the last one
+ * known counts, else ENFORCED, and the next call reads again. A failed read
+ * never makes AI free.
  */
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
+import { AiBillingError } from './errors.js';
 
 export type BillingMode = 'METER_ONLY' | 'ENFORCED';
 
@@ -32,16 +37,19 @@ export async function getBillingMode(config: ServerConfig): Promise<BillingMode>
   let value: BillingMode = 'METER_ONLY';
   try {
     const sb = getServiceClient(config);
-    const { data } = await sb
+    const { data, error } = await sb
       .from('app_runtime_config')
       .select('value')
       .eq('key', RUNTIME_KEY)
       .maybeSingle();
+    if (error) throw new Error(error.message);
     const stored = (data as { value?: unknown } | null)?.value;
     const raw = (stored as { mode?: unknown } | null)?.mode ?? stored;
     if (raw === 'ENFORCED' || raw === 'METER_ONLY') value = raw;
-  } catch {
-    value = 'METER_ONLY';
+  } catch (err) {
+    const kept = cached?.value ?? 'ENFORCED';
+    console.warn(`[ai-billing] billing mode not read, using ${kept}:`, (err as Error | null)?.message);
+    return kept;
   }
   cached = { value, at: now };
   return value;
@@ -49,9 +57,10 @@ export async function getBillingMode(config: ServerConfig): Promise<BillingMode>
 
 export async function setBillingMode(config: ServerConfig, mode: BillingMode): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('app_runtime_config').upsert(
+  const { error } = await sb.from('app_runtime_config').upsert(
     { key: RUNTIME_KEY, value: { mode } },
     { onConflict: 'key' },
   );
+  if (error) throw new AiBillingError('billing_internal_error', String(error.message), 500);
   cached = { value: mode, at: Date.now() };
 }

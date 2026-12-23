@@ -8,7 +8,8 @@
  *   - one visitor: at most VISITOR_PER_HOUR new calls an hour, and none within
  *     VISITOR_MIN_GAP_MS of the previous one (a double click, a script);
  *   - one address: at most IP_PER_10_MIN new calls in ten minutes and
- *     IP_PER_HOUR an hour, whatever visitor ids it shows;
+ *     IP_PER_HOUR an hour, whatever visitor ids it shows (an IPv6 one is
+ *     its network, clientAddressKey);
  *   - phones: a visitor's new call rings the phones only when that visitor
  *     has not rung them within RING_QUIET_MS. A request, cancel, request
  *     loop still queues the call (the console shows it), but the phones ring
@@ -19,6 +20,7 @@
  * share back. Counted per process, like the colleague-call ring limit
  * (routes/teamCalls.ts): one replica is the common case.
  */
+import { ipKeyGenerator } from 'express-rate-limit';
 
 export const VISITOR_MIN_GAP_MS = 3_000;
 export const VISITOR_PER_HOUR = 10;
@@ -50,6 +52,18 @@ function prune(now: number): void {
   for (const [k, t] of visitorRings) if (t <= now - RING_QUIET_MS) visitorRings.delete(k);
 }
 
+/**
+ * A client address as the call widget's limits count it: an IPv4 address
+ * itself, an IPv6 one as the first address of its /56, like every other
+ * widget limit (services/widget/security.ts rateLimitIpKey). One connection
+ * holds a whole IPv6 network, so its single addresses say nothing about how
+ * many callers there are.
+ */
+export function clientAddressKey(ip: string | null): string | null {
+  if (!ip) return null;
+  try { return ipKeyGenerator(ip, 56).split('/')[0]; } catch { return ip; }
+}
+
 /** A new call request's share of the limits, to keep or give back. */
 export interface CallRequestTicket {
   visitorKey: string | null;
@@ -64,14 +78,15 @@ export type CallRequestDecision =
 /**
  * Takes one new call request for this visitor and address, or says how long
  * to wait. `visitorKey` is the signed visitor (workspace-scoped) when there is
- * one; `ipKey` the client address the server trusts (utils/clientIp.ts).
+ * one; `clientIp` the client address the server trusts (utils/clientIp.ts).
  */
 export function takeCallRequest(
   visitorKey: string | null,
-  ipKey: string | null,
+  clientIp: string | null,
   now: number = Date.now(),
 ): CallRequestDecision {
   prune(now);
+  const ipKey = clientAddressKey(clientIp);
   let wait = 0;
   if (visitorKey) {
     const hour = recent(visitorRequests, visitorKey, now - HOUR_MS);

@@ -532,13 +532,11 @@ export function hashSubjectRef(rawSubjectRef: string, env: NodeJS.ProcessEnv = p
 // Collapses an IPv6 address to its /64 network prefix BEFORE hashing, so a
 // client that rotates through many addresses in the same /64 allocation
 // (privacy extensions / SLAAC — common default behavior, not adversarial by
-// itself) cannot mint a fresh rate-limit bucket on every request. Neither
-// of this codebase's existing IP-hashing helpers do this collapse
-// (server/utils/clientIp.ts's hashIp(), server/services/phoneVerification/
-// crypto.ts's hashIpForRateLimit() both hash the full address) — this is a
-// deliberate improvement for the generic core, documented in
-// docs/GENERIC_VERIFICATION_SECURITY.md, not a bug carried over from
-// either reference system.
+// itself) cannot mint a fresh rate-limit bucket on every request. Phone
+// verification's hashIpForRateLimit() counts by the same prefix;
+// server/utils/clientIp.ts's hashIp() is an identity, not a limit, and
+// hashes the full address. Documented in
+// docs/GENERIC_VERIFICATION_SECURITY.md.
 export function collapseIpForRateLimit(ip: string): string {
   if (ip.includes(':')) {
     // IPv6: keep the first 4 hextets (/64), zero the rest.

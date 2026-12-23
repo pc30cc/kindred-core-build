@@ -10,6 +10,8 @@
  *     of it.
  *   - a browser that keeps no cookie is one visitor through the credential the
  *     bootstrap answers with, counted once and held to the same limits;
+ *   - callback requests are limited per address and hour, an IPv6 one by its
+ *     network;
  *   - the bootstrap offers the channels a request would be accepted for: the
  *     plan's as well as the switches'.
  *
@@ -244,6 +246,30 @@ suite('the call widget\'s visitor routes on a real database', () => {
     it('a page of another site may send it: the preflight names the header', async () => {
       const allowed = await site.preflight('/api/call-widget/bootstrap');
       expect(allowed).toContain('x-widget-visitor');
+    });
+  });
+
+  describe('callback requests of one address in an hour', () => {
+    const ask = async (ips: string[]) => {
+      const out: number[] = [];
+      for (const ip of ips) {
+        site.clearCookies(); // each a new visitor
+        const { session } = await page();
+        out.push((await site.post<Dict>('/api/call-widget/callbacks/request', { name: 'Sara', phone: '+989120000000' }, { 'x-cc-session': String(session), 'x-forwarded-for': ip })).status);
+      }
+      return out;
+    };
+    beforeEach(async () => {
+      await q('DELETE FROM public.callback_requests');
+      await platform({ ...OPEN_CALLBACKS, callback_max_per_ip_per_hour: 2 });
+    });
+
+    it('an IPv4 address counts by itself', async () => {
+      expect(await ask(['185.1.2.3', '185.1.2.3', '185.1.2.4', '185.1.2.3'])).toEqual([200, 200, 200, 429]);
+    });
+
+    it('an IPv6 connection counts by its network, whichever of its addresses it uses', async () => {
+      expect(await ask(['2a01:1:2:3::1', '2a01:1:2:3::2', '2a01:1:2:3:aaaa::3', '2a01:1:9:3::1'])).toEqual([200, 200, 429, 200]);
     });
   });
 

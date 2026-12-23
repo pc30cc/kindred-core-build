@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   digestCode,
@@ -51,6 +52,16 @@ describe('otp digests', () => {
     expect(h).not.toBeNull();
     expect(h).not.toContain('203.0.113.7');
     expect(hashIpForRateLimit(null, env)).toBeNull();
+  });
+
+  it('counts an IPv6 connection by its network, and an IPv4 address by itself', () => {
+    const one = hashIpForRateLimit('2a01:1:2:3::1', env);
+    expect(hashIpForRateLimit('2a01:1:2:3:ffff:1:2:3', env)).toBe(one);
+    expect(hashIpForRateLimit('2a01:1:2:4::1', env)).not.toBe(one);
+    expect(hashIpForRateLimit('203.0.113.8', env)).not.toBe(hashIpForRateLimit('203.0.113.7', env));
+    // Unchanged for IPv4: what was counted today still counts.
+    expect(hashIpForRateLimit('203.0.113.7', env))
+      .toBe(createHmac('sha256', env.PHONE_VERIFICATION_PEPPER!).update('ip:203.0.113.7').digest('hex').slice(0, 32));
   });
 });
 

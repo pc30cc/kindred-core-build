@@ -30,7 +30,7 @@ import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/c
 import { clearInCall } from '../services/calls/availability.js';
 import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
 import { cancelEntry } from '../services/calls/queue.js';
-import { takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
+import { clientAddressKey, takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
 import type { CallProviderId } from '../services/calls/providers/types.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import {
@@ -1902,7 +1902,7 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
   const sb = getServiceClient(config);
   // 5) IP-based rate limit (per hour).
   const clientIp = getClientIp(req as ExpressRequest);
-  const ipHash = clientIp ? hashIp(clientIp) : null;
+  const ipHash = clientIp ? hashIp(clientAddressKey(clientIp)) : null;
   if (ipHash && platform.callback_max_per_ip_per_hour > 0) {
     const sinceHour = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     const { count } = await sb

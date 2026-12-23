@@ -326,6 +326,15 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
   });
 });
 
+describe('a thread\'s files are read under their own limit', () => {
+  it('GET /attachments/:id counts as attachment_read', async () => {
+    state.visitor = VISITOR;
+    const file = attachment();
+    expect((await call('GET', `/api/widget/attachments/${file.id}`)).status).toBe(200);
+    expect(state.rateCategories).toEqual(['attachment_read']);
+  });
+});
+
 describe('widgetapi-2 — POST /callback/request', () => {
   const request = (body: Row = {}) => call('POST', '/api/widget/callback/request', { channel: 'audio', ...body });
 

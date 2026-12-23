@@ -11,7 +11,6 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
 import { readInstallationSecret } from './credentials.js';
-import { ensureVisitorContact } from '../widget/anonymousContact.js';
 import { syncStoreContact } from './storeContact.js';
 import { isDirectProvider } from './providers.js';
 import { PLUGIN_DIALECTS } from './pluginDialect.js';
@@ -163,10 +162,21 @@ export async function verifyAndBindCustomerContext(
     throw new CommerceError('identity_expired', 'store customer changed; fresh visitor required');
   }
 
-  // Store identity must also upgrade an existing anonymous contact.
-  // Do this before the no-write link fast path so old installs heal on next login.
-  if (direct && (!existing || String(existing.external_customer_id) === externalCustomerId)) {
-    await syncStoreContact(config, sb, workspaceId, visitorId, payload);
+  // Being signed in to the shop IS the verification — the store already
+  // knows this person — so their conversations are filed under the real
+  // customer instead of an anonymous visitor, one started as a guest included.
+  // Before the no-write link fast path, so an old contact heals on the next
+  // page. A WooCommerce link never fails for it (best effort): the link is
+  // what makes order questions answerable, and it must not be refused because
+  // a contact row could not be written.
+  if (!existing || String(existing.external_customer_id) === externalCustomerId) {
+    try {
+      await syncStoreContact(config, sb, workspaceId, visitorId, payload);
+    } catch (err) {
+      if (direct) throw err;
+      // Another account's contact on this browser stays that account's.
+      if (!(err instanceof CommerceError)) console.warn('[commerce.identity] contact upsert failed:', err instanceof Error ? err.message : err);
+    }
   }
 
   let outcome: BindResult['outcome'];
@@ -202,27 +212,7 @@ export async function verifyAndBindCustomerContext(
     }).eq('id', row.id);
     if (error) throw new Error(`customer link write failed: ${error.message}`);
     outcome = sameCustomer ? 'refreshed' : 'switched';
-    if (sameCustomer) return { externalCustomerId, outcome };
   }
-
-  // Being signed in to the shop IS the verification — the store already
-  // knows this person — so the conversation is filed under the real customer
-  // instead of an anonymous visitor. Best effort on purpose: the link above
-  // is what makes order questions answerable, and it must not be undone
-  // because a contact row could not be written.
-  if (!direct) await ensureVisitorContact(sb, {
-    workspaceId,
-    visitorId,
-    name: payload.name ?? null,
-    email: payload.email ?? null,
-    phone: payload.phone ?? null,
-    // Signed by the installation's own secret above — a proven identity,
-    // so it may resolve the store customer's existing contact.
-    identityVerified: true,
-  }).catch((err) => {
-    console.warn('[commerce.identity] contact upsert failed:', err instanceof Error ? err.message : err);
-    return null;
-  });
 
   return { externalCustomerId, outcome };
 }

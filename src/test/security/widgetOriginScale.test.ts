@@ -53,14 +53,18 @@ vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({ from: (table: string) => makeQuery(table) }),
 }));
 
-// Entitlements: allow-list feature granted for every workspace in these tests.
-vi.mock('../../../server/services/widget/entitlements.js', () => ({
-  resolveWidgetEntitlements: async () => ({ features: { widget_domain_allowlist: true } }),
+// The plan: the allow-list feature is granted unless a test says otherwise.
+const plan = { answer: 'granted' as 'granted' | 'denied' | 'unreadable' };
+vi.mock('../../../server/middleware/featureGating.js', () => ({
+  checkEntitlementFromDB: async () => (plan.answer === 'unreadable'
+    ? { allowed: false, plan: 'error', reason: 'rpc_error' }
+    : { allowed: plan.answer === 'granted', plan: 'startup', reason: plan.answer === 'granted' ? undefined : 'not_in_plan' }),
 }));
 
 const {
   resolveWorkspaceIdFromOrigin,
   getWorkspaceOriginRules,
+  isWorkspaceOriginAllowed,
   hostSuffixCandidates,
   invalidateWorkspaceOriginCache,
   invalidateOriginHostCache,
@@ -92,6 +96,7 @@ beforeEach(() => {
   db.workspace_domains = [];
   db.widget_settings = [];
   queries.length = 0;
+  plan.answer = 'granted';
   __resetWidgetOriginCaches();
 });
 
@@ -229,6 +234,45 @@ describe('workspace origin rules', () => {
     addDomain(WS_A, 'pending.com', false);
     setSettings(WS_A, ['shop2.com']);
     expect((await getWorkspaceOriginRules(config, WS_A)).domains).toEqual(['shop2.com']);
+  });
+});
+
+// ── The plan's say over the list ─────────────────────────────────────────
+describe('the plan decides whether the allow-list applies', () => {
+  const SHOP = 'https://shop.example';
+  const OTHER = 'https://other.example';
+
+  it('a plan without the allow-list lets any site show the widget', async () => {
+    plan.answer = 'denied';
+    setSettings(WS_A, ['shop.example'], true);
+    expect(await getWorkspaceOriginRules(config, WS_A)).toEqual({ domains: [], allowSubdomains: false });
+    expect(await isWorkspaceOriginAllowed(config, WS_A, OTHER)).toBe(true);
+  });
+
+  it('a plan that cannot be read keeps the stored list', async () => {
+    plan.answer = 'unreadable';
+    setSettings(WS_A, ['shop.example'], true);
+    expect(await getWorkspaceOriginRules(config, WS_A)).toEqual({ domains: ['shop.example'], allowSubdomains: true });
+    expect(await isWorkspaceOriginAllowed(config, WS_A, SHOP)).toBe(true);
+    expect(await isWorkspaceOriginAllowed(config, WS_A, OTHER)).toBe(false);
+  });
+
+  it('and the plan is asked again within seconds, not after a whole cache lifetime', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      plan.answer = 'unreadable';
+      setSettings(WS_A, ['shop.example']);
+      expect(await isWorkspaceOriginAllowed(config, WS_A, OTHER)).toBe(false);
+      plan.answer = 'denied';
+      vi.setSystemTime(Date.now() + 5_001);
+      expect(await isWorkspaceOriginAllowed(config, WS_A, OTHER)).toBe(true);
+      // A readable answer keeps its full lifetime.
+      plan.answer = 'granted';
+      vi.setSystemTime(Date.now() + 5_001);
+      expect(await isWorkspaceOriginAllowed(config, WS_A, OTHER)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

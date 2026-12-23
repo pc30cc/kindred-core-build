@@ -17,9 +17,12 @@
  *
  * "This visitor" is the signed visitor id (the dvsid cookie or the credential
  * header, never a body field) and exactly the scope GET /conversations lists:
- * every visitor_sessions row of that id, and the contact whose metadata
- * carries it. So the live conversation here is the one the widget's list
- * makes current: the newest live row by updated_at.
+ * every visitor_sessions row of that id, the contact those sessions are
+ * linked to (a proven identity links a second device to the customer's
+ * contact, visitorContact.ts), and the contact whose metadata carries the id.
+ * So the live conversation here is the one the widget's list makes current:
+ * the newest live row by updated_at. What the scope covers, the visitor owns
+ * (verifyConversationOwnership in security.ts keeps the same rule).
  *
  * Two kinds of row are never live for this purpose:
  *   - another channel's conversation of the same contact (Telegram, WhatsApp,
@@ -97,6 +100,8 @@ export interface VisitorConversationScope {
   sessionIds: string[];
   /** The contact whose metadata carries the visitor id, if any. */
   contactId: string | null;
+  /** The contacts the visitor's sessions are linked to (one, as a rule). */
+  linkedContactIds?: string[];
 }
 
 /**
@@ -110,7 +115,7 @@ export async function resolveVisitorConversationScope(
 ): Promise<VisitorConversationScope> {
   const [{ data: sessions }, { data: contact }] = await Promise.all([
     sb.from('visitor_sessions')
-      .select('id')
+      .select('id, contact_id')
       .eq('workspace_id', workspaceId)
       .eq('visitor_id', visitorId)
       .limit(50),
@@ -121,10 +126,12 @@ export async function resolveVisitorConversationScope(
       .limit(1)
       .maybeSingle(),
   ]);
+  const sessionRows = (sessions || []) as Array<{ id?: unknown; contact_id?: unknown }>;
   return {
     visitorId,
-    sessionIds: ((sessions || []) as Array<{ id?: unknown }>).map((s) => String(s.id || '')).filter(Boolean),
+    sessionIds: sessionRows.map((s) => String(s.id || '')).filter(Boolean),
     contactId: (contact as { id?: string } | null)?.id || null,
+    linkedContactIds: [...new Set(sessionRows.map((s) => String(s.contact_id || '')).filter(Boolean))],
   };
 }
 
@@ -138,7 +145,10 @@ export function scopeOrFilter(scope: VisitorConversationScope | null | undefined
   const parts: string[] = [];
   const sessions = scope.sessionIds.filter((id) => UUID_RE.test(id));
   if (sessions.length > 0) parts.push(`visitor_session_id.in.(${sessions.join(',')})`);
-  if (scope.contactId && UUID_RE.test(scope.contactId)) parts.push(`contact_id.eq.${scope.contactId}`);
+  const contacts = [...new Set([scope.contactId, ...(scope.linkedContactIds || [])])]
+    .filter((id): id is string => !!id && UUID_RE.test(id));
+  if (contacts.length === 1) parts.push(`contact_id.eq.${contacts[0]}`);
+  else if (contacts.length > 1) parts.push(`contact_id.in.(${contacts.join(',')})`);
   return parts.length > 0 ? parts.join(',') : null;
 }
 

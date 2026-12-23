@@ -128,7 +128,8 @@ import { logRun as logAiRun } from '../services/ai-agent/logs.js';
 import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason } from '../services/ai-agent/handoffState.js';
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { ensureVisitorContact } from '../services/widget/anonymousContact.js';
-import { isContactIdentityConflict, placeUnverifiedIdentifiers } from '../services/widget/claimedIdentity.js';
+import { claimChanges, claimsOnly, isContactIdentityConflict, placeUnverifiedIdentifiers, type UnverifiedIdentifierPlacement } from '../services/widget/claimedIdentity.js';
+import { findVisitorContact } from '../services/widget/visitorContact.js';
 import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import {
   pinContactOnVisitorSessions,
@@ -1406,13 +1407,16 @@ widgetRouter.post('/conversations/:id/read', widgetRateLimit('poll'), async (req
 
     const { data: sessions } = await supabase
       .from('visitor_sessions')
-      .select('id')
+      .select('id, contact_id')
       .eq('workspace_id', workspaceId)
       .eq('visitor_id', visitorId)
       .limit(50);
     const sessionIds = new Set((sessions || []).map((s) => s.id));
 
-    let owns = !!convo.visitor_session_id && sessionIds.has(convo.visitor_session_id);
+    // Theirs as the list has it (services/widget/visitorConversations.ts):
+    // from one of their sessions, or of a contact those are linked to.
+    let owns = (!!convo.visitor_session_id && sessionIds.has(convo.visitor_session_id))
+      || (!!convo.contact_id && (sessions || []).some((s) => s.contact_id === convo.contact_id));
     if (!owns && convo.contact_id) {
       const { data: contact } = await supabase
         .from('contacts')
@@ -2349,13 +2353,9 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         if (existingConv) convId = existingConv.id;
       }
 
-      // By contact metadata
+      // By the visitor's contact (services/widget/visitorContact.ts)
       if (!convId) {
-        const { data: contact } = await supabase
-          .from('contacts').select('id')
-          .eq('workspace_id', workspaceId)
-          .contains('metadata', { visitor_id: signedVisitorId })
-          .limit(1).maybeSingle();
+        const contact = await findVisitorContact<{ id: string }>(supabase, workspaceId, signedVisitorId);
 
         if (contact) {
           // Prefer an existing open/pending thread for this contact so
@@ -2367,6 +2367,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           const { data: existingConv } = await supabase
             .from('conversations').select('id')
             .eq('workspace_id', workspaceId).eq('contact_id', contact.id)
+            // Never the contact's thread on another channel.
             .or(WIDGET_CHANNEL_FILTER)
             .in('status', INBOUND_REUSABLE_STATUSES as unknown as string[])
             .order('updated_at', { ascending: false }).limit(1).maybeSingle();
@@ -2402,10 +2403,10 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // Find or create contact. Every conversation gets one — anonymous
       // visitors get a placeholder contact that the pre-chat / identity
       // form later fills in (see services/widget/anonymousContact.ts).
-      // visitor_email / visitor_phone are unverified here (identityVerified
-      // unset): they are recorded on this visitor's own/new contact only and
-      // never select an existing contact, so the continuity cookie issued
-      // below can never point at somebody else's contact.
+      // visitor_email / visitor_phone are unverified here: they are recorded
+      // on a new contact of this visitor only and never select an existing
+      // one, so the continuity cookie issued below can never point at
+      // somebody else's contact.
       //
       // The greeting the visitor saw before writing (ai_intro, the intro
       // preview) is decided before the conversation exists, alongside the
@@ -4494,22 +4495,28 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       own = data || null;
     }
     const given = !!(typedEmail || typedPhone || typedName);
-    const placement = given
+    const placement: UnverifiedIdentifierPlacement = given
       ? await placeUnverifiedIdentifiers(supabase, workspace_id, typedEmail, typedPhone, own?.id ?? null)
-      : { email: null, phone: null, metadata: {} as Record<string, unknown> };
+      : { email: null, phone: null, metadata: {} };
 
     if (own) {
       contactId = own.id;
-      const patch: Record<string, unknown> = {};
-      if (typedName && !own.name) patch.name = typedName;
-      if (placement.email && !own.email) patch.email = placement.email;
-      if (placement.phone && !own.phone) patch.phone = placement.phone;
-      if (Object.keys(placement.metadata).length) patch.metadata = { ...(own.metadata || {}), ...placement.metadata };
+      const ownRow = own;
+      // The typed address and its claim marker change together, so an
+      // address typed here before keeps saying it is only a claim.
+      const patchFor = (free: UnverifiedIdentifierPlacement): Record<string, unknown> => {
+        const typed = claimChanges(ownRow, free);
+        return {
+          ...(typedName && !ownRow.name ? { name: typedName } : {}),
+          ...typed.columns,
+          ...(Object.keys(typed.metadata).length ? { metadata: { ...(ownRow.metadata || {}), ...typed.metadata } } : {}),
+        };
+      };
+      const patch = patchFor(placement);
       if (Object.keys(patch).length) {
         const { error: patchErr } = await supabase.from('contacts').update(patch).eq('id', contactId);
         if (patchErr && isContactIdentityConflict(patchErr)) {
-          const { email: _droppedEmail, phone: _droppedPhone, ...rest } = patch;
-          if (Object.keys(rest).length) await supabase.from('contacts').update(rest).eq('id', contactId);
+          await supabase.from('contacts').update(patchFor(claimsOnly(placement))).eq('id', contactId);
         }
       }
     } else if (given) {

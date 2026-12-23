@@ -60,7 +60,8 @@ Rules common to the three caches:
   lifetime is over, so a blip can never outlive it, even while background
   rebuilds are refused by the budget. A `widget_settings` read that failed
   does not switch the origin allow-list off: the bootstrap then reads the
-  rules itself and fails closed.
+  rules itself and fails closed. Nor does a plan that could not be read: the
+  stored list stays in force and the plan is asked again after 5 s.
 - **Single flight** per key; a build that was running when its key was
   invalidated answers the requests already waiting on it but is never stored.
 - **Rebuild budget.** Full snapshot rebuilds (~30 queries in 3 parallel waves

@@ -60,7 +60,7 @@ vi.mock('../../../server/supabase.js', () => {
 });
 vi.mock('../../../server/services/widget/entitlements.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/widget/entitlements.js')>()),
-  resolveWidgetEntitlements: async () => ({ features: { widget_domain_allowlist: true } }),
+  resolveWidgetCapability: async () => true,
 }));
 
 const { widgetCorsMiddleware } = await import('../../../server/middleware/widgetCors.js');

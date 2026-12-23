@@ -11,9 +11,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { insertContactWithVisitorCode } from '../../widget/visitorCode.js';
 import {
-  findContactByProvenIdentifiers,
   isClaimOnly,
   placeUnverifiedIdentifiers,
+  resolveProvenIdentifiers,
   unverifiedKey,
 } from '../../widget/claimedIdentity.js';
 import { CommerceError } from '../../../../shared/commerce/types.js';
@@ -54,9 +54,9 @@ async function findByUser(sb: SupabaseClient, p: Profile): Promise<Contact | nul
 }
 /** The contact that owns a confirmed address; one that only claimed it gives it up. */
 async function findByConfirmedEmail(sb: SupabaseClient, p: Profile, email: string, own: Contact | null): Promise<Contact | null> {
-  const holder = await findContactByProvenIdentifiers(sb, p.workspaceId, email, null, own?.id ?? null);
+  const { contact: holder } = await resolveProvenIdentifiers(sb, p.workspaceId, email, null, own?.id ?? null);
   if (!holder || holder.id === own?.id) return own;
-  return checked(await sb.from('contacts').select(columns).eq('workspace_id', p.workspaceId).eq('id', holder.id).maybeSingle());
+  return { id: holder.id, name: holder.name ?? null, email: holder.email ?? null, metadata: holder.metadata ?? null };
 }
 /**
  * What the profile's address changes on the contact. A confirmed one replaces

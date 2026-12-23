@@ -11,7 +11,7 @@
  *     builder, server/services/storage/keys.ts), NEVER from client input
  *   - Path format is enforced both by the builder AND by a CHECK constraint
  *     in SQL requiring the `workspace/{workspace_id}/attachments/%` prefix:
- *       workspace/{workspace_id}/attachments/chat/{yyyy}/{mm}/{uuid}-{safeFileName}
+ *       workspace/{workspace_id}/attachments/chat/{yyyy}/{mm}/{uuid}-{attachmentKeyName}
  *   - workspace_id is the server-resolved one (from token), not client-provided
  *
  * SECURITY:
@@ -38,6 +38,7 @@ import {
 } from '../services/widget/security.js';
 import { uploadFile, downloadFile, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
+import { attachmentDisplayName, attachmentKeyName } from '../services/attachmentFileName.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';
@@ -143,42 +144,17 @@ const GLOBAL_ALLOWED_MIMES = new Set([
 const AUDIO_MIMES = new Set([
   'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav',
 ]);
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'application/pdf': 'pdf',
-  'text/plain': 'txt',
-  'audio/webm': 'webm',
-  'audio/ogg': 'ogg',
-  'audio/mp4': 'm4a',
-  'audio/mpeg': 'mp3',
-  'audio/wav': 'wav',
-};
 
 // ─── Helpers ────────────────────────────────────────────────────────
 
-function safeFileName(name: string, mime: string): string {
-  const stripped = String(name || '')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 80);
-  if (stripped) return stripped;
-  const ext = EXT_BY_MIME[mime] || 'bin';
-  return `file.${ext}`;
-}
-
 /**
  * Build the canonical workspace-scoped storage path via the central
- * chatAttachmentKey() builder (server/services/storage/keys.ts) — this
- * route's own MIME-based safeFileName() fallback above is preserved and
- * fed into the builder. Backend-only. Client never picks any part of
- * this path.
+ * chatAttachmentKey() builder (server/services/storage/keys.ts), from the
+ * ASCII form of the name (services/attachmentFileName.ts). Backend-only.
+ * Client never picks any part of this path.
  */
 function buildStoragePath(workspaceId: string, fileName: string, mime: string): string {
-  return chatAttachmentKey({ workspaceId, fileName: safeFileName(fileName, mime) });
+  return chatAttachmentKey({ workspaceId, fileName: attachmentKeyName(fileName, mime) });
 }
 
 async function loadWorkspaceAttachmentSettings(config: ServerConfig, workspaceId: string) {
@@ -298,7 +274,7 @@ widgetAttachmentsRouter.post('/init', widgetRateLimit('upload'), async (req: Req
     conversation_id: convId,
     storage_provider: providerName,
     storage_path: storagePath,
-    file_name: safeFileName(data.file_name, data.mime_type),
+    file_name: attachmentDisplayName(data.file_name, data.mime_type),
     mime_type: data.mime_type,
     size_bytes: data.size_bytes,
     uploaded_by_type: 'visitor',
@@ -437,7 +413,7 @@ widgetAttachmentsRouter.post('/:id/upload', widgetRateLimit('upload'), async (re
 //   then streams bytes from the active Storage Provider.
 //   Provider URLs are NEVER returned to the client.
 // ═══════════════════════════════════════════════════════════════════
-widgetAttachmentsRouter.get('/:id', widgetRateLimit('default'), async (req: Request, res: Response) => {
+widgetAttachmentsRouter.get('/:id', widgetRateLimit('attachment_read'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = resolveWorkspaceId(req, res);
   if (res.headersSent) return;

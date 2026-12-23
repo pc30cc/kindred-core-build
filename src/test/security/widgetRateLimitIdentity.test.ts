@@ -249,6 +249,16 @@ describe('widgetRateLimit bucket arithmetic', () => {
     expect(passed).toBe(30);
   });
 
+  it('attachment_read: every file of a whole thread (200 messages) at once, without spending what the chat itself asks', () => {
+    const ip = '45.1.1.10';
+    const cookie = cookieValue('aaaaaaaa-0000-4000-8000-000000000001');
+    let passed = 0;
+    for (let i = 0; i < 300; i++) if (run('attachment_read', { ip, cookie }) === 200) passed++;
+    // Under the 300 a minute of one widget session (middleware/security.ts).
+    expect(passed).toBe(240);
+    expect(run('default', { ip, cookie })).toBe(200);
+  });
+
   it('IPv6: every address of one /56 is one address (a host cannot rotate through its /64)', () => {
     let passed = 0;
     for (let i = 0; i < 40; i++) if (run('message', { ip: `2a01:4f8:a0:${i.toString(16)}::${i + 1}` }) === 200) passed++;

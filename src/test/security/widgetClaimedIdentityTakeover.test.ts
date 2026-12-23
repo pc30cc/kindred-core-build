@@ -104,6 +104,8 @@ vi.mock('../../../server/routes/widgetAttachments.js', async (importOriginal) =>
 const { widgetIdentityRouter } = await import('../../../server/routes/widgetIdentity.js');
 const { requestContactVerification } = await import('../../../server/services/widget/contactVerification.js');
 const { ensureVisitorContact } = await import('../../../server/services/widget/anonymousContact.js');
+const { syncStoreContact } = await import('../../../server/services/commerce/storeContact.js');
+const { syncWhmcsContact } = await import('../../../server/services/commerce/whmcs/contact.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -289,11 +291,218 @@ describe('C6 — ensureVisitorContact (POST /message contact path) with a typed 
     expect(victimRow().email).toBe(VICTIM_EMAIL);
   });
 
-  it('a signed (identityVerified) store identity still resolves the existing customer', async () => {
-    const id = await ensureVisitorContact(db.client as never, {
-      workspaceId: WS, visitorId: 'shop-visitor', email: VICTIM_EMAIL, identityVerified: true,
-    });
+  it('a signed store identity still resolves the existing customer, and their messages are filed there', async () => {
+    db.rows('visitor_sessions').push({ id: 'shop-session', workspace_id: WS, visitor_id: 'shop-visitor', contact_id: null, last_seen_at: new Date().toISOString() });
+    await syncStoreContact({} as never, db.client as never, WS, 'shop-visitor', { email: VICTIM_EMAIL });
+    const id = await ensureVisitorContact(db.client as never, { workspaceId: WS, visitorId: 'shop-visitor' });
     expect(id).toBe(VICTIM_CONTACT);
+  });
+});
+
+describe('a claimed address stays a claim, whatever is typed after it', () => {
+  const contactRow = (id: unknown) => db.rows('contacts').find((c) => c.id === id) as Row;
+  const metaOf = (id: unknown) => contactRow(id).metadata as Row;
+  const address = 'future-customer@example.com';
+  const number = '+15557770000';
+
+  /** The real owner opens the shop on their own device, with a session and nothing else. */
+  function ownerSession(visitor = 'real-owner'): void {
+    db.rows('visitor_sessions').push({ id: `${visitor}-session`, workspace_id: WS, visitor_id: visitor, contact_id: null, last_seen_at: new Date().toISOString() });
+  }
+  async function ownerWrites(visitor = 'real-owner'): Promise<Row> {
+    const contactId = await ensureVisitorContact(db.client as never, { workspaceId: WS, visitorId: visitor });
+    const now = new Date().toISOString();
+    const conv: Row = { id: '77777777-7777-4777-8777-777777777777', workspace_id: WS, contact_id: contactId, visitor_session_id: `${visitor}-session`, status: 'open', metadata: {}, updated_at: now };
+    db.rows('conversations').push(conv);
+    db.rows('conversation_messages').push({ id: 'owner-msg', conversation_id: conv.id, sender_type: 'contact', body: VICTIM_SECRET, metadata: {}, created_at: now });
+    return conv;
+  }
+  async function expectSeparate(claimer: string, claimingContact: unknown): Promise<void> {
+    const conv = await ownerWrites();
+    expect(conv.contact_id).not.toBe(claimingContact);
+    expect(sessionsOf('real-owner').every((s) => s.contact_id !== claimingContact)).toBe(true);
+    const hist = await history(claimer);
+    expect(hist.body.conversation_id).not.toBe(conv.id);
+    expect(JSON.stringify(hist.body)).not.toContain(VICTIM_SECRET);
+  }
+
+  it('email: a second typed address takes the first one\'s place together with its marker', async () => {
+    const first = await prechat('claimer', { name: 'M', email: address });
+    await prechat('claimer', { name: 'M', email: 'second@example.com' });
+    const row = contactRow(first.body.contact_id);
+    expect(row.email).toBe('second@example.com');
+    expect(metaOf(row.id)).toMatchObject({ unverified_email: 'second@example.com', other_email: address });
+
+    ownerSession();
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    await expectSeparate('claimer', row.id);
+  });
+
+  it('email: a second typed address another contact holds leaves the claim and its marker as they were', async () => {
+    const first = await prechat('claimer', { name: 'M', email: address });
+    await prechat('claimer', { name: 'M', email: VICTIM_EMAIL });
+    const row = contactRow(first.body.contact_id);
+    expect(row.email).toBe(address);
+    expect(metaOf(row.id)).toMatchObject({ unverified_email: address, other_email: VICTIM_EMAIL });
+
+    ownerSession();
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    expect(contactRow(row.id).email).toBeNull();
+    await expectSeparate('claimer', row.id);
+  });
+
+  it('phone: the same for a number', async () => {
+    db.rows('widget_prechat_settings').push({
+      workspace_id: WS, ask_name: true, ask_email: false, ask_phone: true,
+      require_name: true, require_email: false, require_phone: true, verify_email: false, verify_phone: false,
+    });
+    const first = await prechat('claimer', { name: 'M', phone: number });
+    await prechat('claimer', { name: 'M', phone: VICTIM_PHONE });
+    const row = contactRow(first.body.contact_id);
+    expect(row.phone).toBe(number);
+    expect(metaOf(row.id)).toMatchObject({ unverified_phone: number, other_phone: VICTIM_PHONE });
+
+    ownerSession();
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', phone: number });
+    expect(contactRow(row.id).phone).toBeNull();
+    await expectSeparate('claimer', row.id);
+  });
+
+  it('a contact written before that rule, whose marker names another address, is not taken for a proven one', async () => {
+    const now = new Date().toISOString();
+    db.rows('contacts').push({ id: 'old-claim', workspace_id: WS, name: null, email: address, phone: null, visitor_code: 'OLD1', metadata: { visitor_id: 'claimer', unverified_email: 'second@example.com' }, updated_at: now });
+    db.rows('visitor_sessions').push({ id: 'claimer-session', workspace_id: WS, visitor_id: 'claimer', contact_id: 'old-claim', last_seen_at: now });
+
+    ownerSession();
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    expect(contactRow('old-claim').email).toBeNull();
+    // Both addresses are still on it for the operator.
+    expect(metaOf('old-claim')).toMatchObject({ unverified_email: address, other_email: 'second@example.com' });
+    await expectSeparate('claimer', 'old-claim');
+  });
+
+  it('a WHMCS sign-in releases a claim too, and its own contact carries no marker', async () => {
+    const first = await prechat('claimer', { name: 'M', email: address });
+    ownerSession();
+    const whmcs = (visitorId: string) => syncWhmcsContact(db.client as never, { workspaceId: WS, visitorId, installationId: 'abcdef0123456789', userId: '7', name: 'Real Owner', email: address, emailVerified: true });
+    const bound = await whmcs('real-owner');
+    expect(bound?.contactId).not.toBe(first.body.contact_id);
+    expect(contactRow(first.body.contact_id).email).toBeNull();
+    expect(contactRow(bound?.contactId)).toMatchObject({ email: address, name: 'Real Owner' });
+    await expectSeparate('claimer', first.body.contact_id);
+  });
+
+  it('a guest who typed the address before signing in keeps their contact, and the address is proven', async () => {
+    const first = await prechat('real-owner', { name: 'Real Owner', email: address });
+    await syncWhmcsContact(db.client as never, { workspaceId: WS, visitorId: 'real-owner', installationId: 'abcdef0123456789', userId: '7', name: 'Real Owner', email: address, emailVerified: true });
+    expect(contactRow(first.body.contact_id).email).toBe(address);
+    expect(metaOf(first.body.contact_id).unverified_email ?? null).toBeNull();
+
+    const second = await prechat('shop-owner', { name: 'S', email: 'shop-owner@example.com' });
+    await syncStoreContact({} as never, db.client as never, WS, 'shop-owner', { name: 'S', email: 'shop-owner@example.com' });
+    expect(metaOf(second.body.contact_id).unverified_email ?? null).toBeNull();
+  });
+
+  it('a signed address takes the place of another one the guest had only typed', async () => {
+    const first = await prechat('real-owner', { name: 'Real Owner', email: 'typo@example.com' });
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    expect(contactRow(first.body.contact_id)).toMatchObject({ email: address });
+    expect(metaOf(first.body.contact_id)).toMatchObject({ unverified_email: null, other_email: 'typo@example.com' });
+  });
+
+  it('a proven address is not replaced by a typed one', async () => {
+    ownerSession();
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    const id = sessionsOf('real-owner')[0].contact_id;
+    await prechat('real-owner', { name: 'Real Owner', email: 'work@example.com' });
+    expect(contactRow(id).email).toBe(address);
+    expect(metaOf(id).unverified_email ?? null).toBeNull();
+    expect(metaOf(id).other_email).toBe('work@example.com');
+  });
+
+  it('a claimed number does not stop the owner\'s sign-in, and a number somebody else owns is kept beside', async () => {
+    await prechat('claimer', { name: 'M', phone: number });
+    ownerSession();
+    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address, phone: number });
+    const own = contactRow(sessionsOf('real-owner')[0].contact_id);
+    expect(own).toMatchObject({ email: address, phone: number });
+
+    // The victim's contact owns this number; the store says this customer has it too.
+    ownerSession('other-owner');
+    db.rows('contacts').push({ id: 'imported', workspace_id: WS, name: 'Imported', email: 'imported@example.com', phone: null, visitor_code: 'IMPO', metadata: {}, updated_at: new Date().toISOString() });
+    const signIn = () => syncStoreContact({} as never, db.client as never, WS, 'other-owner', { name: 'Imported', email: 'imported@example.com', phone: VICTIM_PHONE });
+    await signIn();
+    expect(sessionsOf('other-owner')[0].contact_id).toBe('imported');
+    expect(contactRow('imported').phone).toBeNull();
+    expect(metaOf('imported').other_phone).toBe(VICTIM_PHONE);
+    expect(victimRow().phone).toBe(VICTIM_PHONE);
+    const merges = db.rows('identity_merges').length;
+    await signIn(); // settled: the next page writes nothing
+    expect(db.rows('identity_merges')).toHaveLength(merges);
+  });
+});
+
+describe('a proven identity and a concurrent request of the same person', () => {
+  it('resolves the contact the other request made first', async () => {
+    // The other page's insert lands between this one's check and its insert.
+    const winner: Row = { id: 'race-winner', workspace_id: WS, name: null, email: 'racer@example.com', phone: null, visitor_code: 'RACE', metadata: {}, updated_at: new Date().toISOString() };
+    db.rows('visitor_sessions').push({ id: 'race-session', workspace_id: WS, visitor_id: 'racer', contact_id: null, last_seen_at: new Date().toISOString() });
+    const client = db.client as unknown as { from: (t: string) => Record<string, (...a: unknown[]) => unknown>; rpc: unknown };
+    let raced = false;
+    const racing = {
+      rpc: client.rpc,
+      from(table: string) {
+        const q = client.from(table);
+        if (table !== 'contacts') return q;
+        const insert = q.insert.bind(q);
+        q.insert = (...args: unknown[]) => {
+          if (!raced) { raced = true; db.rows('contacts').push(winner); }
+          return insert(...args);
+        };
+        return q;
+      },
+    };
+    await syncStoreContact({} as never, racing as never, WS, 'racer', { name: 'Racer', email: 'racer@example.com' });
+    expect(raced).toBe(true);
+    expect(sessionsOf('racer')[0].contact_id).toBe('race-winner');
+    expect(winner.name).toBe('Racer');
+    expect(db.rows('contacts').filter((c) => c.email === 'racer@example.com')).toHaveLength(1);
+  });
+});
+
+describe('a contact saved in another spelling is the same address', () => {
+  function imported(over: Row): Row {
+    const row: Row = { id: 'imported', workspace_id: WS, name: 'Sara', email: null, phone: null, visitor_code: 'SARA', metadata: {}, updated_at: new Date().toISOString(), ...over };
+    db.rows('contacts').push(row);
+    return row;
+  }
+  beforeEach(() => {
+    db.rows('visitor_sessions').push({ id: 'shop-session', workspace_id: WS, visitor_id: 'shopper', contact_id: null, last_seen_at: new Date().toISOString() });
+  });
+
+  it('store sign-in finds it by e-mail and by phone', async () => {
+    imported({ email: ' Sara@Example.com', phone: '0912 345-6789' });
+    await syncStoreContact({} as never, db.client as never, WS, 'shopper', { name: 'Sara', email: 'sara@example.com' });
+    expect(sessionsOf('shopper')[0].contact_id).toBe('imported');
+    db.rows('visitor_sessions').push({ id: 'phone-session', workspace_id: WS, visitor_id: 'phone-shopper', contact_id: null, last_seen_at: new Date().toISOString() });
+    await syncStoreContact({} as never, db.client as never, WS, 'phone-shopper', { name: 'Sara', phone: '۰۹۱۲۳۴۵۶۷۸۹' });
+    expect(sessionsOf('phone-shopper')[0].contact_id).toBe('imported');
+  });
+
+  it('WHMCS sign-in finds it', async () => {
+    imported({ email: 'Sara@Example.com' });
+    const bound = await syncWhmcsContact(db.client as never, { workspaceId: WS, visitorId: 'shopper', installationId: 'abcdef0123456789', userId: '7', name: 'Sara', email: 'sara@example.com', emailVerified: true });
+    expect(bound?.contactId).toBe('imported');
+  });
+
+  it('pre-chat keeps the typed address as a claim on the visitor\'s own contact', async () => {
+    imported({ email: 'Sara@Example.com' });
+    const res = await prechat('shopper', { name: 'X', email: 'sara@example.com' });
+    expect(res.status).toBe(200);
+    const own = db.rows('contacts').find((c) => c.id === res.body.contact_id) as Row;
+    expect(own.id).not.toBe('imported');
+    expect(own.email).toBeNull();
+    expect((own.metadata as Row).unverified_email).toBe('sara@example.com');
   });
 });
 

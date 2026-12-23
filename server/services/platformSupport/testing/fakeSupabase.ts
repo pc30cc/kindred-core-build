@@ -2,8 +2,9 @@
  * An in-memory stand-in for the service-role Supabase client, covering just
  * the query surface platform support uses: filters, ordering, counting,
  * inserts, updates and upserts with the unique rules that matter to it, and
- * the three RPCs it calls (`is_workspace_member`, `ensure_active_conversation`
- * and `conversation_reopen_after_idle_close`, migration 284, in brief), each
+ * the RPCs it calls (`is_workspace_member`, `ensure_active_conversation`,
+ * `contact_identifier_holders`, migration 321, and
+ * `conversation_reopen_after_idle_close`, migration 284, in brief), each
  * call kept in `db.rpcs`.
  *
  * Test-only. Rows are plain objects; a column may be read as `metadata->>key`.
@@ -270,6 +271,14 @@ export function fakeSupabase(db: FakeDb) {
         });
         db.table('conversations').push(row);
         return { data: [{ id: row.id, created: true, matched_by: null }], error: null };
+      }
+      if (name === 'contact_identifier_holders') {
+        // Migration 321: compared as the unique index on contacts compares it.
+        const email = emailKey({ email: args.p_email });
+        const holder = email && db
+          .table('contacts')
+          .find((c) => c.workspace_id === args.p_workspace_id && emailKey(c) === email);
+        return { data: holder ? [{ ...structuredClone(holder), matched: 'email' }] : [], error: null };
       }
       if (name === 'patch_conversation_metadata') {
         // Migration 057: merges the patch into the row's metadata as it is now.

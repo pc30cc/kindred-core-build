@@ -7,7 +7,7 @@
  *
  * Storage path scope is server-built via the central chatAttachmentKey()
  * builder (server/services/storage/keys.ts) and identical to the visitor
- * flow: workspace/{workspace_id}/attachments/chat/{yyyy}/{mm}/{uuid}-{safeFileName}
+ * flow: workspace/{workspace_id}/attachments/chat/{yyyy}/{mm}/{uuid}-{attachmentKeyName}
  *
  * The same `conversation_attachments` table is reused. The only difference:
  *   uploaded_by_type = 'agent'
@@ -37,6 +37,7 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { uploadFile, deleteFile, downloadFileRange, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
+import { attachmentDisplayName, attachmentKeyName } from '../services/attachmentFileName.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';
@@ -104,31 +105,14 @@ const GLOBAL_ALLOWED_MIMES = new Set([
   // audio/webm, Safari audio/mp4 — mirrors the widget's allowed set.
   'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav',
 ]);
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',
-  'image/gif': 'gif', 'application/pdf': 'pdf', 'text/plain': 'txt',
-  'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a',
-  'audio/mpeg': 'mp3', 'audio/wav': 'wav',
-};
-
-function safeFileName(name: string, mime: string): string {
-  const stripped = String(name || '')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 80);
-  if (stripped) return stripped;
-  return `file.${EXT_BY_MIME[mime] || 'bin'}`;
-}
 
 // Workspace-first storage finalization: delegates the actual key
 // construction (owner root, category folder, date partition, uuid) to the
 // single central builder in server/services/storage/keys.ts instead of
-// hand-rolling it here — this route's own safeFileName() above (with its
-// MIME-based extension fallback) is preserved and fed into the builder,
-// so behavior for a genuinely unsafe/empty filename is unchanged.
+// hand-rolling it here, from the ASCII form of the name
+// (services/attachmentFileName.ts).
 function buildStoragePath(workspaceId: string, fileName: string, mime: string): string {
-  return chatAttachmentKey({ workspaceId, fileName: safeFileName(fileName, mime) });
+  return chatAttachmentKey({ workspaceId, fileName: attachmentKeyName(fileName, mime) });
 }
 
 /** Authenticate caller as a workspace member. Sends 401/403 on failure. */
@@ -232,7 +216,7 @@ conversationAttachmentsRouter.post('/init', async (req, res) => {
         conversation_id: convId,
         storage_provider: providerName,
         storage_path: storagePath,
-        file_name: safeFileName(data.file_name, data.mime_type),
+        file_name: attachmentDisplayName(data.file_name, data.mime_type),
         mime_type: data.mime_type,
         size_bytes: data.size_bytes,
         uploaded_by_type: 'agent',

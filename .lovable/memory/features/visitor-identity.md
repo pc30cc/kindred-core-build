@@ -29,6 +29,7 @@ type: feature
 - Single-use, 10min TTL, max 5 attempts, constant-time hash compare
 - Routes: `POST /api/widget/identity/verify/{request,confirm}`
 - On confirm → auto-merges identity with method=`email`|`phone`
+- `request` answers 501 `verification_delivery_unavailable` until a channel delivers the code
 
 **Layer 4 — Cross-device continuity**
 - `user_continuity_tokens` table (HMAC-SHA256 hashed, 90d TTL, revocable)

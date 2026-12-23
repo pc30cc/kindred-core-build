@@ -46,7 +46,7 @@ import {
   type ClientPlatform,
 } from './text.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
-import { findContactByProvenIdentifiers, isContactIdentityConflict } from '../widget/claimedIdentity.js';
+import { isContactIdentityConflict, resolveProvenIdentifiers } from '../widget/claimedIdentity.js';
 import { resolveAvailability } from '../widget/availability.js';
 import { applyInboundConversationLifecycle } from '../conversationLifecycle.js';
 import { patchConversationMetadata } from '../conversationMetadata.js';
@@ -394,26 +394,12 @@ async function ensureRequesterContact(sb: ServiceClient, supportWorkspaceId: str
       .limit(1)
       .maybeSingle()).data as ContactRow | null;
   /**
-   * The address as the workspace's contact spells it: the team may have typed
-   * or imported it with capitals, and a contact is unique by the address, not
-   * by its spelling.
+   * Who has their email on their contact, in whatever spelling the team typed
+   * or imported it, once a visitor's typed claim to it is given up.
    */
-  const asTheTeamSpellsIt = async (email: string): Promise<string> => {
-    const { data } = await sb
-      .from('contacts')
-      .select('email')
-      .eq('workspace_id', supportWorkspaceId)
-      // A pattern that matches this address only; `*`, which is always a
-      // wildcard in one, becomes any single character and is compared below.
-      .ilike('email', email.replace(/[\\%_]/g, '\\$&').replace(/\*/g, '_'))
-      .limit(5);
-    const rows = (data ?? []) as Array<{ email: string | null }>;
-    return rows.find((row) => row.email?.toLowerCase() === email)?.email ?? email;
-  };
-  /** Who has their email on their contact, once a visitor's typed claim to it is given up. */
   const emailHolder = async (ownContactId: string | null) =>
     requester.email
-      ? findContactByProvenIdentifiers(sb, supportWorkspaceId, await asTheTeamSpellsIt(requester.email), null, ownContactId)
+      ? (await resolveProvenIdentifiers(sb, supportWorkspaceId, requester.email, null, ownContactId)).contact
       : null;
   const findByEmail = async () => {
     const holder = await emailHolder(null);

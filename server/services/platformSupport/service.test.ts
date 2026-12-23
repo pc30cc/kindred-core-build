@@ -495,9 +495,12 @@ describe('the operator as the team\'s contact', () => {
     expect(contacts()).toHaveLength(2);
   });
 
-  it('is never a website visitor\'s, who only typed that email: theirs is a new one, and the address goes to it', async () => {
+  it.each([
+    ['who only typed that email', null],
+    ['who typed that email, then another one', 'other@customer.example'],
+  ])('is never a website visitor\'s, %s: theirs is a new one, and the address goes to it', async (_whose, typedLater) => {
     const { userId, email } = operator();
-    const visitor = addContact({ name: 'Somebody', email, metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email } });
+    const visitor = addContact({ name: 'Somebody', email, metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: typedLater ?? email } });
     const { conversation } = await say(userId, 'about my account');
     const mine = contactOf(conversation.id);
     expect(mine.id).not.toBe(visitor.id);
@@ -506,7 +509,7 @@ describe('the operator as the team\'s contact', () => {
     // The visitor keeps their own contact, and the team what they typed.
     expect(contacts().find((c) => c.id === visitor.id)).toMatchObject({
       name: 'Somebody', email: null,
-      metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email },
+      metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email, ...(typedLater ? { other_email: typedLater } : {}) },
     });
     // The next message stays with the operator's contact.
     await say(userId, 'and one more', nextId(), { conversationId: conversation.id });
@@ -515,7 +518,6 @@ describe('the operator as the team\'s contact', () => {
 
   it.each([
     ['a website visitor\'s contact', { source: 'widget', visitor_id: 'visitor-2' }],
-    ['a website visitor\'s contact that last typed another address', { source: 'widget', visitor_id: 'visitor-2', unverified_email: 'other@customer.example' }],
     ['another channel\'s contact', { source: 'telegram', channel: 'telegram', channel_identity: 'telegram:42' }],
     ['another operator\'s contact', { source: 'platform_support', channel: 'platform_support', channel_identity: 'platform_support:user-other' }],
   ])('is not %s, whoever put the email on it: that one is left as it is', async (_whose, metadata) => {

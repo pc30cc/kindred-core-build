@@ -230,6 +230,20 @@ describe('POST /api/widget/calls/:id/visitor-token', () => {
     expect(r.body.turn).toEqual(NONE);
     expect(r.body.warnings).toEqual(['turn_missing']);
   });
+
+  it.each(['ended', 'failed', 'cancelled', 'missed'])('a call that is over (%s) takes no token and no relay, as on the other token routes', async (over) => {
+    db.call_sessions[0].state = over;
+    const r = await visitorToken('visitor');
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: 'call_not_active', state: over });
+    expect(h.minted).toEqual([]);
+    expect(h.asked).toEqual([]);
+  });
+
+  it.each(['pending', 'ringing', 'connecting'])('a call still on its way (%s) does', async (live) => {
+    db.call_sessions[0].state = live;
+    expect((await visitorToken('visitor')).status).toBe(200);
+  });
 });
 
 describe('POST /api/widget/call-invitations/:id/join', () => {

@@ -1113,6 +1113,19 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
   }
 });
 
+/** The call's room goes with the call (when it has one). Best-effort: an empty room closes itself. */
+async function closeCallRoom(
+  config: ServerConfig,
+  wid: string,
+  call: { provider?: string | null; provider_room_id?: string | null },
+): Promise<void> {
+  if (!call.provider || !call.provider_room_id) return;
+  try {
+    const { provider } = await resolveEffectiveCallProvider(config, wid);
+    await provider.closeRoom(config, call.provider_room_id);
+  } catch {/* best effort */}
+}
+
 /**
  * Take a call out of the line: cancel the session, record the detailed
  * reason in `metadata.call_center_reason` and close its queue entry.
@@ -1139,6 +1152,7 @@ async function removeCallFromQueue(
   }, 'call_rejected', actorId, opts);
   // Guarded transition lost the race (call moved on, or is over) — leave it alone.
   if (!updated) return false;
+  await closeCallRoom(config, wid, updated);
   // Annotate detailed reason in metadata (constraint allows 4 canonical
   // values only). Compare-and-set so a concurrent metadata writer (notes,
   // spam flag, recording pipeline) is never clobbered.
@@ -1153,6 +1167,9 @@ async function removeCallFromQueue(
   return true;
 }
 
+/** Live states before an operator's answer (an accept makes the call `active`, or `connecting` through /api/calls). */
+const UNANSWERED_CALL_STATES: ReadonlySet<string> = new Set(['pending', 'ringing']);
+
 callCenterRouter.post('/calls/:id/reject', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1160,7 +1177,7 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
   try {
     const sb = getServiceClient(ctx.config);
     const { data: existingRaw } = await sb.from('call_sessions')
-      .select('id, entry_source, assigned_agent_id, state')
+      .select('id, entry_source, assigned_agent_id, state, connected_at')
       .eq('id', req.params.id).eq('workspace_id', wid)
       .in('entry_source', CALL_CENTER_ENTRY_SOURCES).maybeSingle();
     if (!existingRaw) return res.status(404).json({ error: 'not_found' });
@@ -1182,10 +1199,16 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
       if (sendOwnershipError(res, e)) return;
       throw e;
     }
+    // Decline is for a call nobody has answered. One in progress goes on
+    // (a queue page or a ringing banner may show it a moment longer): it is
+    // ended with /end, which counts its minutes and closes its room.
+    if (existing.connected_at || !UNANSWERED_CALL_STATES.has(prevState)) {
+      return res.status(409).json({ error: 'call_already_accepted' });
+    }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {
       callCenterReason: 'operator_rejected',
       queueEndedReason: 'rejected',
-    });
+    }, { expectedState: prevState });
     // The active call count follows the calls the operator still holds
     // (callStateGuards.ts): a pre-accept reject leaves it as it was.
     const assigned = (existing.assigned_agent_id as string | null) || null;
@@ -1240,12 +1263,7 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       ended_by: 'operator',
       ended_by_user_id: ctx.userId,
     }, 'call_ended', ctx.userId);
-    if (call.provider && call.provider_room_id) {
-      try {
-        const { provider } = await resolveEffectiveCallProvider(ctx.config, wid);
-        await provider.closeRoom(ctx.config, call.provider_room_id);
-      } catch {/* best effort */}
-    }
+    await closeCallRoom(ctx.config, wid, call);
     // The count follows the calls the operator still holds (calls-6).
     await syncAgentActiveCallCount(ctx.config, wid, (call.assigned_agent_id as string | null) || null);
     if (!ended) return res.status(409).json({ error: 'call_not_active' });

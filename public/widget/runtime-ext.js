@@ -700,14 +700,14 @@
         if (inCategories && currentCategory && articleFrom === 'category') kb.view = 'category';
         else {
           currentCategory = null;
-          kb.view = kb.query.trim() ? 'results' : 'list';
+          kb.view = kb.query.trim().length >= KB_SEARCH_MIN ? 'results' : 'list';
         }
         kb.paint();
         return true;
       }
       if (inCategories && kb.view === 'category') {
         currentCategory = null;
-        kb.view = kb.query.trim() ? 'results' : 'list';
+        kb.view = kb.query.trim().length >= KB_SEARCH_MIN ? 'results' : 'list';
         kb.paint();
         return true;
       }

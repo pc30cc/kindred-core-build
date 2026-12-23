@@ -99,11 +99,11 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(String((body as any)?.error || 'INTERNAL_ERROR')) as Error & {
+    const err = new Error(String((body as { error?: unknown } | null)?.error || 'INTERNAL_ERROR')) as Error & {
       fields?: string[]; status?: number;
     };
     err.status = res.status;
-    const fields = (body as any)?.fields;
+    const fields = (body as { fields?: unknown } | null)?.fields;
     if (Array.isArray(fields) && fields.length) err.fields = fields.map(String);
     throw err;
   }
@@ -166,14 +166,14 @@ export function InvitationManagement({
   const { data: members = [] } = useQuery({
     queryKey: ['ws-members', workspaceId],
     queryFn: async () => {
-      const { members: rows } = await api<{ members: any[] }>(`/api/workspace-members?workspaceId=${workspaceId}`);
+      const { members: rows } = await api<{ members: Array<{ user_id: string; role: string }> }>(`/api/workspace-members?workspaceId=${workspaceId}`);
       return rows;
     },
     enabled: !!workspaceId,
   });
 
   const myRole = useMemo(
-    () => members.find((m: any) => m.user_id === user?.id)?.role as string | undefined,
+    () => members.find((m) => m.user_id === user?.id)?.role,
     [members, user?.id],
   );
   const canManage = myRole === 'owner' || myRole === 'admin';
@@ -519,7 +519,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
   const { t, locale } = useTranslation();
   const { data, isLoading } = useQuery({
     queryKey: ['ws-invitation-detail', invitationId],
-    queryFn: () => api<{ invitation: any; deliveries: DeliveryRow[]; departmentIds: string[] }>(
+    queryFn: () => api<{ invitation: InvitationRow; deliveries: DeliveryRow[]; departmentIds: string[] }>(
       `/api/workspace-invitations/${invitationId}`,
     ),
   });
@@ -859,7 +859,7 @@ export function InvitationFormDialog({
                    data-testid="invitation-departments">
                 {departments.length === 0 ? (
                   <p className="p-2 text-xs text-muted-foreground">{t('invitations.noDepartmentsHint')}</p>
-                ) : departments.map((d: any) => (
+                ) : departments.map((d) => (
                   <label key={d.id} className="flex items-center gap-2 rounded p-1.5 text-xs hover:bg-muted/40">
                     <Checkbox
                       checked={departmentIds.includes(d.id)}

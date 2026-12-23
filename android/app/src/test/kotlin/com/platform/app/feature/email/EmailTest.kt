@@ -513,6 +513,54 @@ class EmailTest {
     }
 
     /**
+     * Android ends a page's renderer when it is short of memory; the view
+     * left behind never draws again, so another takes its place.
+     */
+    @Test
+    fun `a page whose renderer is gone is drawn again in a new view`() {
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            EmailReaderView("<p>Hello</p>", Language.FA, onAttachment = {}, loadInline = { null })
+        }
+        fun page(): WebView {
+            compose.waitForIdle()
+            return webView(root)!!
+        }
+        val first = page()
+
+        repeat(3) {
+            val gone = page()
+            compose.runOnUiThread { assertTrue(gone.webViewClient.onRenderProcessGone(gone, rendererGone(crashed = false))) }
+            assertTrue(gone !== page())
+            assertTrue(shadowOf(gone).wasDestroyCalled())
+            assertEquals("<p>Hello</p>", shadowOf(page()).lastLoadDataWithBaseURL.data)
+        }
+        assertTrue(first !== page())
+
+        // A page that brings its renderer down is tried once more, then only when asked.
+        repeat(2) {
+            val gone = page()
+            compose.runOnUiThread { assertTrue(gone.webViewClient.onRenderProcessGone(gone, rendererGone(crashed = true))) }
+        }
+        compose.onNodeWithText(StrEmail.pageFailed(Language.FA)).assertIsDisplayed()
+        assertEquals(null, webView(root))
+        compose.onNodeWithText(Str.retry(Language.FA)).performClick()
+        assertEquals("<p>Hello</p>", shadowOf(page()).lastLoadDataWithBaseURL.data)
+    }
+
+    private fun rendererGone(crashed: Boolean) = object : RenderProcessGoneDetail() {
+        override fun didCrash() = crashed
+        override fun rendererPriorityAtExit() = 0
+    }
+
+    private fun webView(view: View): WebView? = when (view) {
+        is WebView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { webView(view.getChildAt(it)) }
+        else -> null
+    }
+
+    /**
      * A mail written only in HTML is the common case, and showing its markup
      * would be showing the operator the tags.
      */

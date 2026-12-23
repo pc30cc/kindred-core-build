@@ -96,7 +96,6 @@ public sealed partial class ChatView : UserControl
         Start(id);
         // Nothing of the conversation before it may stand beside its messages:
         // until its own data comes (or if it never does) the header is a blank visitor's.
-        _conversation = null;
         NameText.Text = Host.Strings["unknownVisitor"];
         PlatformChip.Visibility = Visibility.Collapsed;
         StatusChip.Visibility = Visibility.Collapsed;
@@ -220,6 +219,7 @@ public sealed partial class ChatView : UserControl
     private void Start(string id)
     {
         Close();
+        _conversation = null; // before anything is drawn: the thread may be in memory already
         _id = id;
         _onScreen = this;
         DockSlot.CallKey = $"conv:{id}";
@@ -232,6 +232,7 @@ public sealed partial class ChatView : UserControl
         AiChip.Visibility = Visibility.Collapsed;
         Error.IsOpen = false;
         Composer.Text = string.Empty;
+        TakeBackDictation();
         Placeholder.Visibility = Visibility.Collapsed;
         ThreadPanel.Visibility = Visibility.Visible;
         Loading.IsActive = true;
@@ -537,8 +538,10 @@ public sealed partial class ChatView : UserControl
     /// <summary>The AI says it; the draft stays until that worked, as on iOS.</summary>
     private async Task SayNowAsync(string conversationId, string body)
     {
-        if (!_saying.Begin(conversationId)) return;
+        if (Host.Workspace is not { } ws || !_saying.Begin(conversationId)) return;
         var s = Host.Strings;
+        var me = Host.User?.Id;
+        var send = new OutgoingMessage(ws.Id, NameText.Text, null);
         SendButton.IsEnabled = false;
         try
         {
@@ -556,7 +559,13 @@ public sealed partial class ChatView : UserControl
         catch (Exception ex)
         {
             Log.Error("say now", ex);
-            if (conversationId != _id) return;
+            if (conversationId != _id)
+            {
+                if (me == Host.User?.Id) NotSaid(conversationId, body, send, ex);
+                return;
+            }
+            // Left and opened again meanwhile: the box is empty, and these words are still to be said.
+            if (string.IsNullOrWhiteSpace(Composer.Text)) Composer.Text = body;
             Error.Severity = InfoBarSeverity.Error;
             Error.Message = $"{s["sayNowFailed"]} — {ErrorText.For(ex, s)}";
             Error.ActionButton = null;
@@ -567,6 +576,31 @@ public sealed partial class ChatView : UserControl
             _saying.End(conversationId);
             UpdateSendEnabled();
         }
+    }
+
+    /// <summary>
+    /// A dictation that failed after its conversation was left: the words wait
+    /// for the composer there, and a notice says who was not told.
+    /// </summary>
+    private static void NotSaid(string conversationId, string body, OutgoingMessage send, Exception error)
+    {
+        Unsent.Dictated.Keep(conversationId, body);
+        if (_onScreen is not { } view)
+        {
+            Unsent.Notify(send, error, "conversation", conversationId);
+            return;
+        }
+        view.TakeBackDictation();
+        view.ShowError(Unsent.Notice(send, error, Host.Strings));
+    }
+
+    /// <summary>What the AI could not tell this visitor goes back into an empty composer.</summary>
+    private void TakeBackDictation()
+    {
+        if (_id is not { } id || !string.IsNullOrWhiteSpace(Composer.Text) || Unsent.Dictated.Of(id) is not { Length: > 0 } words) return;
+        Unsent.Dictated.Keep(id, string.Empty);
+        Composer.Text = words;
+        Composer.SelectionStart = words.Length;
     }
 
     private void OnComposerChanged(object sender, TextChangedEventArgs e)

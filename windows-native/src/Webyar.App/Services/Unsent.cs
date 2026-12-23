@@ -27,6 +27,9 @@ public static class Unsent
     /// <summary>Internal notes written and not added yet, by conversation id.</summary>
     public static readonly Drafts NoteDrafts = new();
 
+    /// <summary>Words for the AI to tell a visitor that failed after the conversation was left, by conversation id.</summary>
+    public static readonly Drafts Dictated = new();
+
     /// <summary>The same colleague in two workspaces is two chats.</summary>
     public static string TeamChat(string workspaceId, string peerId) => $"{workspaceId}:{peerId}";
 
@@ -37,6 +40,7 @@ public static class Unsent
         Team.Clear();
         TeamDrafts.Clear();
         NoteDrafts.Clear();
+        Dictated.Clear();
     }
 
     /// <summary>A message that was not sent, for a notice shown while another chat is open.</summary>

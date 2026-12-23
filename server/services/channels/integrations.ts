@@ -204,7 +204,7 @@ export async function claimProviderAccount(
     _external_account_id: externalAccountId,
   });
   if (error) {
-    if ((error as any).code === '23505') throw new DuplicateProviderAccountError(integration.provider);
+    if (error.code === '23505') throw new DuplicateProviderAccountError(integration.provider);
     throw new Error(`provider account claim failed: ${error.message}`);
   }
   const outcome = String(data ?? '');

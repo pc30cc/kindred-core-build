@@ -50,4 +50,47 @@ final class EmailTests: XCTestCase {
         XCTAssertTrue(html.contains("\(EmailHTML.attachmentScheme)://a2"))
         XCTAssertTrue(html.contains("\(EmailHTML.attachmentScheme)://a3"))
     }
+
+    private func page(_ html: String, _ attachments: String) throws -> String {
+        let json = #"{"thread":{"id":"t"},"messages":[{"id":"m","html_body":"\#(html)","attachments":[\#(attachments)]}]}"#
+        return EmailHTML.page(try JSON.decoder().decode(EmailThreadDetail.self, from: Data(json.utf8)), dark: false, s: Strings(.en))
+    }
+
+    func testAPictureBehindTheSignInIsDrawnInPlace() throws {
+        let id = "0a1b2c3d4e5f-p0.1~18f00ab"
+        let path = "/api/email-inbox/w1/attachments/\(id)/file"
+        let html = try page("<img src='cid:ii_abc@mail'>", #"{"id":"\#(id)","filename":"shot.png","contentType":"image/png","sizeBytes":10,"contentId":"<ii_abc@mail>","url":"\#(path)","downloadPath":"\#(path)"}"#)
+        let source = EmailHTML.pictureURL(id)
+        XCTAssertTrue(html.contains("<img src='\(source)'>"))
+        XCTAssertFalse(html.contains("cid:"))
+        XCTAssertFalse(html.contains("\(EmailHTML.attachmentScheme)://\(id)"))
+        XCTAssertEqual(EmailHTML.pictureId(try XCTUnwrap(URL(string: source))), id)
+    }
+
+    func testOnlyPicturesOfASensibleSizeAreDrawnInPlace() throws {
+        let path = #""url":"/api/f","downloadPath":"/api/f""#
+        let html = try page("<img src='cid:one'><img src='cid:two'>", """
+        {"id":"a1","filename":"page.html","contentType":"text/html","sizeBytes":10,"contentId":"one",\(path)},
+        {"id":"a2","filename":"big.png","contentType":"image/png","sizeBytes":\(EmailHTML.pictureMaxBytes + 1),"contentId":"two",\(path)}
+        """)
+        XCTAssertFalse(html.contains(EmailHTML.pictureScheme))
+        XCTAssertTrue(html.contains("\(EmailHTML.attachmentScheme)://a1"))
+        XCTAssertTrue(html.contains("\(EmailHTML.attachmentScheme)://a2"))
+    }
+
+    func testANameThatStartsAnotherIsNotTakenForIt() throws {
+        let html = try page("<img src='cid:img10'><img src='CID:img1'>", """
+        {"id":"a1","filename":"1.png","contentId":"img1","url":"https://files.example/one"},
+        {"id":"a10","filename":"10.png","contentId":"img10","url":"https://files.example/ten"}
+        """)
+        XCTAssertTrue(html.contains("<img src='https://files.example/ten'><img src='https://files.example/one'>"))
+    }
+
+    func testAPictureIsKnownByItsTypeOrItsName() throws {
+        func file(_ json: String) throws -> EmailAttachmentView { try JSON.decoder().decode(EmailAttachmentView.self, from: Data(json.utf8)) }
+        XCTAssertEqual(EmailHTML.pictureType(try file(#"{"id":"a","contentType":"Image/PNG; name=x.png"}"#)), "image/png")
+        XCTAssertEqual(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.JPG","contentType":"application/octet-stream"}"#)), "image/jpeg")
+        XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.png","contentType":"text/html"}"#)))
+        XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.pdf"}"#)))
+    }
 }

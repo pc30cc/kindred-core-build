@@ -430,6 +430,17 @@ final class EmailModel {
         }
     }
 
+    /// A picture the open message draws in place; nil when it is not one or could not be fetched.
+    func inlinePicture(_ a: EmailAttachmentView) async -> (type: String, data: Data)? {
+        guard let type = EmailHTML.pictureType(a) else { return nil }
+        do {
+            return (type, try await app.api.emailAttachmentData(a))
+        } catch {
+            Log.error("email inline picture", error)
+            return nil
+        }
+    }
+
     /// Opens (or saves) a file from a message.
     func openAttachment(_ a: EmailAttachmentView, save: Bool = false) {
         Task {

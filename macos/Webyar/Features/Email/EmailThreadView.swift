@@ -30,11 +30,13 @@ struct EmailDetail: View {
         let s = app.strings
         return ZStack {
             if let d = model.detail {
-                MailWebView(html: EmailHTML.page(d, dark: scheme == .dark, s: s)) { id in
-                    if let a = (d.messages ?? []).flatMap({ $0.attachments ?? [] }).first(where: { $0.id == id }) {
-                        model.openAttachment(a)
-                    }
-                }
+                let files = (d.messages ?? []).flatMap { $0.attachments ?? [] }
+                MailWebView(html: EmailHTML.page(d, dark: scheme == .dark, s: s), picture: { id in
+                    guard let a = files.first(where: { $0.id == id }) else { return nil }
+                    return await model.inlinePicture(a)
+                }, onAttachment: { id in
+                    if let a = files.first(where: { $0.id == id }) { model.openAttachment(a) }
+                })
             } else if let error = model.detailError {
                 EmptyState(systemImage: "exclamationmark.triangle", title: error, tint: Palette.warning)
             } else {

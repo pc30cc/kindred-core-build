@@ -22,7 +22,7 @@ Everything the Windows app does, section for section:
 - **Visitors** — who is on the site right now, on a MapKit map, with their
   pages; start a chat with one click.
 - **Contacts** and **Colleagues** (operator-to-operator messages).
-- **Email** — the workspace mailbox the web console connects (Gmail), for
+- **Email** — the workspace mailbox the web console connects (Gmail or Yahoo), for
   owners and admins when the plan has it: All / Unread / Starred, search,
   older mail page by page; the thread as one page with earlier messages
   folded, HTML mail shown as sent (scripts off, links open in the browser,

@@ -1,5 +1,5 @@
-using System.Security;
 using Microsoft.Windows.AppNotifications;
+using Webyar.Core.Inbox;
 
 namespace Webyar.App.Services;
 
@@ -84,7 +84,7 @@ public sealed class Notifier : IDisposable
         }
     }
 
-    private static string E(string s) => SecurityElement.Escape(s) ?? string.Empty;
+    private static string E(string s) => ToastText.Escape(s);
 
     private static string Icon => E(new Uri(AppPaths.Icon).AbsoluteUri);
 

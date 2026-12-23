@@ -97,6 +97,21 @@ public class InboxTests
         Assert.Equal("a b", Display.Preview(new MessagePreview("a\n b"), En));
     }
 
+    /// <summary>What a visitor pasted is always text a toast can hold.</summary>
+    [Fact]
+    public void Toast_text_is_valid_xml()
+    {
+        static string Shown(string text) =>
+            System.Xml.Linq.XElement.Parse($"<text>{ToastText.Escape(text)}</text>", System.Xml.Linq.LoadOptions.PreserveWhitespace).Value;
+
+        Assert.Equal("a b", Shown("a\u000Bb"));
+        Assert.Equal("a  b", Shown("a\u0000\u001Fb"));
+        Assert.Equal("cut ", Shown("cut \uD83D"));
+        Assert.Equal(" cut", Shown("\uDE00 cut\uFFFE"));
+        const string plain = "سلام 😀 <b>\"x\" & 'y'</b>\n\t.";
+        Assert.Equal(plain, Shown(plain));
+    }
+
     [Fact]
     public void List_stamps_use_the_persian_calendar_and_digits()
     {

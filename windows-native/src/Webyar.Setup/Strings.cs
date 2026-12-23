@@ -38,7 +38,8 @@ namespace Webyar.Setup
         }
 
         /// <summary>
-        /// The language the installer opens in when the app has none saved here, as the app itself starts: Persian for WebYar; for
+        /// The language the installer opens in when the app has none saved here,
+        /// as the app itself starts: Persian for WebYar; for
         /// RESPOK, Windows' language when it is one of ours, else English. The picker in the corner switches.
         /// </summary>
 #if BRAND_RESPOK

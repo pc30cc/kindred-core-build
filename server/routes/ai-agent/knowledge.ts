@@ -29,7 +29,7 @@ import {
   IngestError,
 } from '../../services/ai-agent/files/fileIngestion.js';
 import { SUPPORTED_MIMES, isSupportedMime } from '../../services/ai-agent/files/parsers.js';
-import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 import { resolveKbArticleQuota, isKbQuotaDenied } from '../../services/billing/kbArticleQuota.js';
@@ -404,7 +404,8 @@ knowledgeRouter.get('/learning-candidates', async (req: Request, res: Response) 
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  // A candidate is a visitor's question and an operator's answer to it.
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
   const status = String(req.query.status || 'pending');
   const sb = getServiceClient(config);

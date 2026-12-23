@@ -32,7 +32,7 @@ import {
   validateAvatarBytes,
 } from '../../services/ai-agent/customerSafe.js';
 import { getWorkspaceAiAgentCapabilities } from '../../services/ai-agent/platformSettings.js';
-import { resolveCurrentUserId, authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { resolveCurrentUserId, authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 
 export const assistantRouter: Router = express.Router();
@@ -362,7 +362,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
 
   const [settings, ai, ks, mod] = await Promise.all([
@@ -543,7 +543,7 @@ assistantRouter.get('/overview', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'missing_workspace_id' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
   try {
     const overview = await buildOverview(config, workspaceId);

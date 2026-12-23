@@ -34,7 +34,10 @@ only while unassigned).
   app icon's badge, no realtime conversation or inbox channel (403
   `inbox_not_allowed`), no contact's conversations
   (`GET /api/contacts/:id/conversations`, 403 `inbox_not_allowed`; the
-  contact itself stays readable), and no unread digest email.
+  contact itself stays readable), and no unread digest email. The AI
+  section's reads that carry what visitors wrote (its run log, overview,
+  diagnostics and learning list) are for the owner and admins only, as the
+  section is in the panel (403 `owner_or_admin_required`).
 - Supervisors (`owner`, `admin`, `team_lead`) see "All conversations" and may
   move anyone's chat. Everyone else may take an unassigned chat or transfer
   their own. The list's `assigned_to_me` takes the caller's own id; a

@@ -15,7 +15,7 @@ import { listRuns, listRunsPaged, summarize } from '../../services/ai-agent/logs
 import { takeOverConversation } from '../../services/conversationAssignment.js';
 import { authorizeInboxAccess } from '../../lib/inboxAccess.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
-import { authorizeMember, isOwnerOrAdmin, requireWorkspace, redactDeep } from './shared.js';
+import { authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace, redactDeep } from './shared.js';
 
 export const activityRouter: Router = express.Router();
 
@@ -28,7 +28,7 @@ activityRouter.get('/runs', async (req: Request, res: Response) => {
   const config = (req as ConfiguredRequest).serverConfig as ServerConfig;
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
   const limit = parseInt(String(req.query.limit || '50'), 10);
   const hasPaging = req.query.page !== undefined || req.query.pageSize !== undefined

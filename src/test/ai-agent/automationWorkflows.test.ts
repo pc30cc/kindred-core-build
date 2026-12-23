@@ -268,14 +268,14 @@ describe('a step that could not be done is not reported as done', () => {
       b.maybeSingle = async () => {
         const r = await read();
         const copy = r.data ? { data: JSON.parse(JSON.stringify(r.data)), error: null } : r;
-        // An operator takes the chat right after the read.
-        conversation().metadata = { ...conversation().metadata, ai_state: 'human_active', visitor_id: 'v1' };
+        // The widget writes keys of its own right after the read.
+        conversation().metadata = { ...conversation().metadata, routing_department: 'd1', visitor_id: 'v1' };
         return copy;
       };
       return b;
     });
     const exec = await run([{ type: 'send_message', message: 'hello' }]);
     expect(exec.executedDedupKeys).toHaveLength(1);
-    expect(conversation().metadata).toMatchObject({ ai_state: 'human_active', visitor_id: 'v1', ai_workflow_executed_keys: exec.executedDedupKeys });
+    expect(conversation().metadata).toMatchObject({ routing_department: 'd1', visitor_id: 'v1', ai_workflow_executed_keys: exec.executedDedupKeys });
   });
 });

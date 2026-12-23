@@ -221,10 +221,6 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
       // A real window (unlike limit()/order() above): readers that page until
       // an empty page (server/lib/pagedRows.ts) must reach one.
       range: (from: number, to: number) => { window = [from, to]; return builder; },
-      is: (col: string, val: unknown) => {
-        filters.push((r) => (r?.[col] ?? null) === val);
-        return builder;
-      },
       in: (col: string, vals: any[]) => {
         filters.push((r) => vals.includes(r?.[col]));
         return builder;

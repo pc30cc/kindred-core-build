@@ -187,7 +187,7 @@ describe('a store that numbers its orders itself', () => {
   it('the latest order is told and drawn by that number; its tracking is asked for by id', async () => {
     latest = { ...latest!, externalId: '5871', number: '1042' };
     const r = await ask('پیگیری سفارشم');
-    expect(r.toolResults[0]).toEqual({ name: 'commerce.get_customer_orders', data: { external_id: '1042', status: 'processing', total: '2450000', created_at: '2026-10-15T10:00:00Z' } });
+    expect(r.toolResults[0]).toEqual({ name: 'commerce.get_customer_orders', data: { external_id: '1042', status: 'processing', total: '2450000', currency: 'IRT', currency_name: 'Toman', created_at: '2026-10-15T10:00:00Z' } });
     expect(r.orderCard).toMatchObject({ number: '1042' });
     expect(trackedId).toBe('5871');
   });

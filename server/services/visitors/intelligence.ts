@@ -477,6 +477,10 @@ export async function getVisitorIntelligence(
       : emptyProfileFallback(policy);
   };
 
+  // Realtime membership first, as in the list: a connected visitor who stays
+  // on one page writes nothing to the stored row (presenceSource.ts).
+  const live = await resolveVisitorPresenceForSessions(config, workspaceId, [sessionId]);
+
   const { data: presence } = await sb
     .from('visitor_presence')
     .select(`
@@ -512,7 +516,8 @@ export async function getVisitorIntelligence(
     }
     return {
       id: session.id, visitor_id: session.visitor_id, workspace_id: session.workspace_id,
-      status: 'offline', current_page: session.current_page,
+      status: applyVisitorPresence(live, session.id, 'offline', session.last_seen_at ?? null),
+      current_page: session.current_page,
       last_activity_at: session.last_seen_at, started_at: session.started_at,
       browser: session.browser, device: session.device, os: session.os, referrer: session.referrer,
       geo: net.geo,
@@ -551,7 +556,12 @@ export async function getVisitorIntelligence(
 
   return {
     id: session.id, visitor_id: session.visitor_id, workspace_id: session.workspace_id,
-    status: mergeStatus(presence.status, presence.updated_at, session.last_seen_at),
+    status: applyVisitorPresence(
+      live,
+      session.id,
+      mergeStatus(presence.status, presence.updated_at, session.last_seen_at),
+      presence.updated_at ?? session.last_seen_at ?? null,
+    ),
     current_page: presence.current_page ?? session.current_page,
     last_activity_at: presence.updated_at ?? session.last_seen_at,
     started_at: session.started_at,

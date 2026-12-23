@@ -37,19 +37,15 @@ export function useVisitorPresenceForConversation(
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || `Presence load failed: ${res.status}`);
-      if (body.status === 'unknown' || !body.updated_at) {
+      if (!body.status || body.status === 'unknown') {
         return { status: 'unknown', current_page: body.current_page ?? null, updated_at: null };
       }
-      // Auto-degrade to "offline" only well past the server-side liveness
-      // refresh window. Heartbeats fire every 60s but the server coalesces
-      // writes to at most one per 120s, so anything below ~240s would
-      // report a false "offline" for a visitor who is still on the page.
-      const ts = new Date(body.updated_at).getTime();
-      const stale = Date.now() - ts > 240_000;
-
-      const effective: VisitorPresenceInfo['status'] = stale ? 'offline' : body.status;
+      // The server's word, never aged here again: a visitor connected in
+      // realtime writes nothing while they stay on one page, so an old
+      // `updated_at` says nothing about them (the server ages the stored
+      // status itself when realtime does not answer).
       return {
-        status: effective,
+        status: body.status as VisitorPresenceInfo['status'],
         current_page: body.current_page ?? null,
         updated_at: body.updated_at ?? null,
       };

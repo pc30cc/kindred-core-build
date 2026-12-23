@@ -141,7 +141,6 @@ async function findHolders(
 export function isClaimOnly(
   row: { metadata?: Record<string, unknown> | null },
   column: IdentifierColumn,
-  _value?: string,
 ): boolean {
   const marker = (row.metadata || {})[unverifiedKey(column)];
   return typeof marker === 'string' && marker !== '';

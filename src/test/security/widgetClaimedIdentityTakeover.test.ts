@@ -427,7 +427,7 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
     const own = contactRow(sessionsOf('real-owner')[0].contact_id);
     expect(own).toMatchObject({ email: address, phone: number });
 
-    // The victim's contact owns this number; the store says this customer has it too.
+    // Another contact owns this number; the store says this customer has it too.
     ownerSession('other-owner');
     db.rows('contacts').push({ id: 'imported', workspace_id: WS, name: 'Imported', email: 'imported@example.com', phone: null, visitor_code: 'IMPO', metadata: {}, updated_at: new Date().toISOString() });
     const signIn = () => syncStoreContact({} as never, db.client as never, WS, 'other-owner', { name: 'Imported', email: 'imported@example.com', phone: VICTIM_PHONE });

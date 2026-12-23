@@ -837,10 +837,11 @@ async function transitionCall(
  * override rather than the only way to start.
  *
  * Deliberately best-effort and non-blocking:
- *   - Every gate (platform / plan / workspace / provider / consent /
- *     entitlement ceilings) is re-checked inside startCallCenterRecording,
- *     which fails closed. We pre-check the cheap ones so a workspace with
- *     recording off never pays for the entitlement RPCs.
+ *   - Every gate (platform / plan / the Voice & Video switches / workspace /
+ *     provider / consent / entitlement ceilings) is re-checked inside
+ *     startCallCenterRecording (recording.ts has the rule), which fails
+ *     closed. We pre-check the cheap ones so a workspace with recording off
+ *     never pays for the entitlement RPCs.
  *   - It runs AFTER the accept response is written, so answering a call is
  *     never slowed down or failed by the recorder.
  *   - Only a clean `disabled` state auto-starts. A `failed` state is left
@@ -1269,6 +1270,11 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   // (voice_video ∧ call_recording ∧ runtime.recording_enabled).
   const eff = await loadEffectiveCallEntitlements(ctx.config, wid);
   if (!eff.recording_enabled) {
+    // The plan has recording but a Voice & Video switch is off: nothing to
+    // upgrade, recording is off here.
+    if (eff.plan.voice_video && eff.plan.call_recording) {
+      return res.status(409).json({ error: 'recording_disabled' });
+    }
     return res.status(403).json({
       error: 'plan_forbidden',
       capability: 'call_recording',

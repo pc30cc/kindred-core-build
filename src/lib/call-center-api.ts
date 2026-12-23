@@ -382,6 +382,8 @@ export interface CallCenterEffectiveCaps {
 export interface RecordingCapability {
   enabled_by_platform: boolean;
   enabled_by_plan: boolean;
+  /** The Voice & Video recording switches (Super Admin's and Settings → Providers). Absent from an older backend. */
+  enabled_by_channels?: boolean;
   enabled_by_workspace: boolean;
   consent_required: boolean;
   provider_supported: boolean;

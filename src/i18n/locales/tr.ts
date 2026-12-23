@@ -3635,6 +3635,7 @@ const tr: TranslationKeys = {
       reason: {
         provider_not_supported: 'Sağlayıcı kaydı desteklemiyor',
         provider_not_configured: 'Kayıt depolaması yapılandırılmamış',
+        channel_disabled: 'Ses ve Video ayarlarında kapalı',
         workspace_disabled: 'Bu çalışma alanı için kapalı',
         platform_disabled: 'Platform düzeyinde kapalı',
         plan_forbidden: 'Mevcut pakete dahil değil',
@@ -3735,6 +3736,7 @@ const tr: TranslationKeys = {
       reason: {
         platform_disabled: 'Çağrı kaydı platform seviyesinde kapalı. Platform yöneticisinden Süper Yönetici → Çağrı Merkezi bölümünde kaydı açmasını isteyin.',
         plan_forbidden: 'Çağrı kaydı bu çalışma alanının mevcut planına dahil değil. Etkinleştirmek için planı yükseltin veya platform yöneticisiyle iletişime geçin.',
+        channel_disabled: 'Ses ve Video altındaki kayıt anahtarı kapalı. Ayarlar → Sağlayıcılar bölümünden açın; orada kilitliyse platform yöneticisinden Süper Yönetici → Ses ve Video altından açmasını isteyin.',
         workspace_disabled: 'Bu çalışma alanında kayıt kapalı. Gelecekteki çağrıları kaydetmek için aşağıdaki "Kayıt etkin" anahtarını açın.',
         provider_not_supported: 'Bu çalışma alanının aktif çağrı sağlayıcısı kaydı desteklemiyor. Sağlayıcıyı Süper Yönetici → Ses ve Video altından değiştirin.',
         provider_not_configured: 'Kayıt sağlayıcısı gerekli yapılandırmaya sahip değil (örn. LiveKit egress depolama bilgileri eksik). Süper Yönetici → Ses ve Video altından yapılandırın.',
@@ -3743,6 +3745,7 @@ const tr: TranslationKeys = {
       gate: {
         platform: 'Platform kayda izin veriyor',
         plan: 'Plan çağrı kaydını içeriyor',
+        channels: 'Ses ve Video kayıt anahtarı açık',
         workspace: 'Çalışma alanı etkin',
         provider_support: 'Sağlayıcı kaydı destekliyor',
         provider_config: 'Sağlayıcı yapılandırıldı (depolama / egress)',

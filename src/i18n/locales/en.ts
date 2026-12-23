@@ -3648,6 +3648,7 @@ const en = {
       reason: {
         provider_not_supported: 'The provider does not support recording',
         provider_not_configured: 'Recording storage is not configured',
+        channel_disabled: 'Turned off under Voice & Video',
         workspace_disabled: 'Turned off for this workspace',
         platform_disabled: 'Turned off at platform level',
         plan_forbidden: 'Not included in the current plan',
@@ -3748,6 +3749,7 @@ const en = {
       reason: {
         platform_disabled: 'Recording is turned off at the platform level. Ask the platform admin to enable Call recording in super-admin → Call Center.',
         plan_forbidden: 'Call recording is not included in this workspace\'s current plan. Upgrade the plan or contact the platform admin to enable it.',
+        channel_disabled: 'The Recording switch under Voice & Video is off. Turn it on in Settings → Providers; if it is locked there, ask the platform admin to enable it in super-admin → Voice & Video.',
         workspace_disabled: 'Recording is off for this workspace. Toggle "Recording enabled" below to start capturing future calls.',
         provider_not_supported: 'The active call provider for this workspace does not support recording. Switch provider in super-admin → Voice & Video.',
         provider_not_configured: 'Recording provider is missing required configuration (e.g. LiveKit egress storage credentials). Configure it in super-admin → Voice & Video.',
@@ -3756,6 +3758,7 @@ const en = {
       gate: {
         platform: 'Platform allows recording',
         plan: 'Plan includes recording',
+        channels: 'Voice & Video recording switch is on',
         workspace: 'Workspace enabled',
         provider_support: 'Provider supports recording',
         provider_config: 'Provider configured (storage / egress)',

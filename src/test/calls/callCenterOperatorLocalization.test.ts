@@ -90,7 +90,7 @@ const RECORDING_STATES = [
 
 /** `RecordingCapability.reason` codes from `services/callCenter/recording.ts`. */
 const RECORDING_REASONS = [
-  'platform_disabled', 'plan_forbidden', 'workspace_disabled',
+  'platform_disabled', 'plan_forbidden', 'channel_disabled', 'workspace_disabled',
   'provider_not_supported', 'provider_not_configured', 'consent_missing',
 ];
 

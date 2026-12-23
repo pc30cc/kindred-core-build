@@ -33,7 +33,7 @@ suite('colleague list and spam (real PostgreSQL)', () => {
   let config: never;
   const q = async (sql: string, p: unknown[] = []) => (await chain.db.query(sql, p)).rows as Row[];
   const ws = randomUUID();
-  const [quiet, busy, silent] = [randomUUID(), randomUUID(), randomUUID()];
+  const [quiet, busy, silent, hidden] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
 
   beforeAll(async () => {
     chain = await createFullChainDatabase(DSN!, `team_colleagues_${Date.now()}`);
@@ -46,13 +46,16 @@ suite('colleague list and spam (real PostgreSQL)', () => {
       APP_BASE_URL: 'http://127.0.0.1:5173',
     });
     delete process.env.DATABASE_MODE;
-    for (const id of [me, quiet, busy, silent]) await q(`INSERT INTO public.profiles (id, email) VALUES ($1::uuid, $1::text || '@test.local')`, [id]);
+    for (const id of [me, quiet, busy, silent, hidden]) await q(`INSERT INTO public.profiles (id, email) VALUES ($1::uuid, $1::text || '@test.local')`, [id]);
     await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Shop', $2, $3)`, [ws, `shop-${ws.slice(0, 8)}`, me]);
-    for (const id of [quiet, busy, silent]) await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'agent') ON CONFLICT DO NOTHING`, [ws, id]);
+    for (const id of [me, quiet, busy, silent, hidden]) await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'agent') ON CONFLICT DO NOTHING`, [ws, id]);
     await q(`INSERT INTO public.team_messages (workspace_id, sender_id, recipient_id, body, created_at) VALUES
       ($1, $2, $3, 'first', now() - interval '2 days'), ($1, $2, $3, 'please answer', now() - interval '1 day')`, [ws, quiet, me]);
     await q(`INSERT INTO public.team_messages (workspace_id, sender_id, recipient_id, body, read_at, created_at)
       SELECT $1, $2, $3, 'busy ' || n, now(), now() - make_interval(secs => 1000 - n) FROM generate_series(1, 600) n`, [ws, busy, me]);
+    // Hidden from each other: not in the list, and their unread line is not counted.
+    await q(`INSERT INTO public.workspace_member_hidden_pairs (workspace_id, user_a, user_b) VALUES ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid))`, [ws, me, hidden]);
+    await q(`INSERT INTO public.team_messages (workspace_id, sender_id, recipient_id, body, created_at) VALUES ($1, $2, $3, 'unseen', now() - interval '3 days')`, [ws, hidden, me]);
     const { loadConfig } = await import('../../../server/config.js');
     config = loadConfig() as never;
   }, 600_000);
@@ -73,6 +76,8 @@ suite('colleague list and spam (real PostgreSQL)', () => {
     const of = (id: string) => (res.body.colleagues as Row[]).find((c) => c.user_id === id);
     expect(of(quiet)).toMatchObject({ unread: 2, last_message: { body: 'please answer', outgoing: false } });
     expect(of(busy)).toMatchObject({ unread: 0, last_message: { body: 'busy 600' } });
+    expect(of(hidden)).toBeUndefined();
+    expect(JSON.stringify(res.body)).not.toContain('unseen');
     expect(of(silent)).toMatchObject({ unread: 0, last_message: null });
     expect(res.body.total_unread).toBe(2);
     expect((res.body.colleagues as Row[])[0].user_id).toBe(quiet);

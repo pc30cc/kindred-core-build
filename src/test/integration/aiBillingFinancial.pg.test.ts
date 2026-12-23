@@ -678,7 +678,9 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
   // ── The run boundary of the server, ENFORCED ───────────────────────────
   //
   // Drives the real beginAiRun / recordStepUsage / settleAiRun / recovery
-  // through the in-process engine against this database.
+  // through the in-process engine against this database. The mode and the
+  // prices are fixed here (their reads have unit tests of their own), so
+  // nothing platform-wide is left in a database other suites share.
   describe('an operation repeated under ENFORCED', () => {
     type RunContext = typeof import('../../../server/services/ai-billing/runContext');
     type Recovery = typeof import('../../../server/services/ai-billing/recovery');
@@ -688,20 +690,23 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
     const config = {} as import('../../../server/config').ServerConfig;
 
     beforeAll(async () => {
-      await q(`CREATE TABLE IF NOT EXISTS public.app_runtime_config (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now())`);
-      await q(`GRANT SELECT, INSERT, UPDATE ON public.app_runtime_config TO service_role`);
-      await q(`INSERT INTO public.app_runtime_config(key, value) VALUES ('ai_billing_mode', '{"mode":"ENFORCED"}')
-               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
-      await q(`SELECT public.ai_publish_exchange_rate('USD', 'IRR', 1000000)`);
-      await q(`SELECT public.ai_publish_sell_policy('GLOBAL', NULL, 4, 'CAP_AND_ABSORB')`);
-      await q(`SELECT public.ai_publish_rate_card('openai', 'gpt-repeat', 'USD', $1::jsonb)`, [JSON.stringify([
-        { component_type: 'INPUT_TOKENS', unit_amount: 0.1, per_units: 1000000 },
-        { component_type: 'OUTPUT_TOKENS', unit_amount: 0.5, per_units: 1000000 },
-      ])]);
       vi.stubEnv('DATABASE_URL', DSN!);
       vi.stubEnv('DATABASE_MODE', 'postgres-only');
       vi.stubEnv('DATABASE_POOL_MAX', '2');
       vi.resetModules();
+      vi.doMock('../../../server/services/ai-billing/mode', () => ({ getBillingMode: async () => 'ENFORCED' }));
+      vi.doMock('../../../server/services/ai-billing/rates', async (original) => ({
+        ...(await original<typeof import('../../../server/services/ai-billing/rates')>()),
+        resolveSellPolicy: async () => ({ id: null, multiplier: '4', overage_policy: 'CAP_AND_ABSORB' }),
+        resolveFx: async () => ({ id: '', from_currency: 'USD', to_currency: 'IRR', rate: '1000000' }),
+        resolveRateCard: async () => ({
+          id: '', provider: 'openai', model_key: 'gpt-repeat', currency: 'USD', version: 1,
+          components: [
+            { component_type: 'INPUT_TOKENS', unit: 'TOKEN', unit_amount: '0.1', per_units: '1000000' },
+            { component_type: 'OUTPUT_TOKENS', unit: 'TOKEN', unit_amount: '0.5', per_units: '1000000' },
+          ],
+        }),
+      }));
       runs = await import('../../../server/services/ai-billing/runContext');
       recovery = await import('../../../server/services/ai-billing/recovery');
       ({ closeDataLayer } = await import('../../../server/db/index'));
@@ -709,6 +714,8 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
 
     afterAll(async () => {
       await closeDataLayer?.();
+      vi.doUnmock('../../../server/services/ai-billing/mode');
+      vi.doUnmock('../../../server/services/ai-billing/rates');
       vi.unstubAllEnvs();
     });
 

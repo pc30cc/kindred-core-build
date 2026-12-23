@@ -42,19 +42,19 @@ describe('the shared rule', () => {
   });
 
   it('matches a name ending in a credential word', () => {
-    for (const name of ['reset_token', 'client-secret', 'user_password', 'new-pwd', 'x_jwt', 'Reset_Token']) {
+    for (const name of ['reset_token', 'client-secret', 'user_password', 'new-pwd', 'x_jwt', 'Reset_Token', 'resetToken', 'accessToken', 'idToken', 'clientSecret', 'userPassword', 'oauth2Token']) {
       expect(isSensitiveUrlParam(name), name).toBe(true);
     }
   });
 
   it('keeps an ordinary parameter, and one that only contains a credential word', () => {
-    for (const name of ['q', 'step', 'utm_source', 'page', 'tokens', 'tokenizer', 'keyword', 'codec', 'emailed', 'passwordless']) {
+    for (const name of ['q', 'step', 'utm_source', 'page', 'tokens', 'tokenizer', 'keyword', 'codec', 'emailed', 'passwordless', 'pageStep', 'tokenCount', 'productKeyword']) {
       expect(isSensitiveUrlParam(name), name).toBe(false);
     }
   });
 
   it('drops the fragment and every sensitive parameter, repeated or not, and keeps the rest', () => {
-    const u = stripSensitiveUrlParts(new URL('https://shop.example/p?q=1&Token=a&token=b&reset_token=c&EMAIL=d%40e.f&step=2#access_token=z'));
+    const u = stripSensitiveUrlParts(new URL('https://shop.example/p?q=1&Token=a&token=b&reset_token=c&EMAIL=d%40e.f&resetToken=g&step=2#access_token=z'));
     expect(u.href).toBe('https://shop.example/p?q=1&step=2');
   });
 
@@ -69,6 +69,8 @@ describe('the widgets carry the same rule', () => {
       const copy = widgetCopy(src, file);
       expect(copy.list).toEqual([...SENSITIVE_URL_PARAMS]);
       expect(copy.tail).toBe(SENSITIVE_URL_PARAM_TAIL.source);
+      // `resetToken` is split before the test, as the shared rule does.
+      expect(src).toContain("replace(/([a-z0-9])([A-Z])/g, '$1_$2')");
     });
   }
 });

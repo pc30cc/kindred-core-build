@@ -213,8 +213,8 @@
       u.hash = '';
       var drop = [];
       u.searchParams.forEach(function (_v, k) {
-        var n = String(k).toLowerCase();
-        if ((SENSITIVE_QS.indexOf(n) !== -1 || SENSITIVE_QS_TAIL.test(n)) && drop.indexOf(k) === -1) drop.push(k);
+        var n = String(k).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+        if ((SENSITIVE_QS.indexOf(String(k).toLowerCase()) !== -1 || SENSITIVE_QS.indexOf(n) !== -1 || SENSITIVE_QS_TAIL.test(n)) && drop.indexOf(k) === -1) drop.push(k);
       });
       for (var i = 0; i < drop.length; i++) u.searchParams.delete(drop[i]);
       return u.toString();

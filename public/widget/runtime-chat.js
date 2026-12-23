@@ -33,8 +33,9 @@
   var SENSITIVE_QS = ['token','access_token','refresh_token','id_token','code','otp','password','session','auth','key','secret','api_key','apikey','sig','signature','jwt','email','phone','mobile'];
   var SENSITIVE_QS_TAIL = /(^|[_-])(token|secret|password|passwd|pwd|apikey|jwt)$/;
   function sensitiveParam(name) {
-    var k = String(name).toLowerCase();
-    return SENSITIVE_QS.indexOf(k) !== -1 || SENSITIVE_QS_TAIL.test(k);
+    // `resetToken` reads as `reset_token`; `apiKey` is in the list as written.
+    var k = String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    return SENSITIVE_QS.indexOf(String(name).toLowerCase()) !== -1 || SENSITIVE_QS.indexOf(k) !== -1 || SENSITIVE_QS_TAIL.test(k);
   }
   function sanitizeUrl(raw) {
     if (!raw || typeof raw !== 'string') return null;

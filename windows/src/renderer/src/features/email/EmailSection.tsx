@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Mail, MailOpen, PenSquare, RefreshCw, Search, Star, WifiOff } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, ApiError } from '@/api/client'
+import { api, ApiError, newClientMessageId } from '@/api/client'
 import type { EmailMessageView, EmailThreadSummary, GmailConnection } from '@/api/types'
 import { useApp } from '@/store/app'
 import { useT } from '@/hooks/useT'
@@ -32,6 +32,19 @@ function bodyOf(m: EmailMessageView): string {
   return m.snippet ?? ''
 }
 
+/** Sends a mail under an id of its own. The last one that failed keeps its id when it is sent again unchanged. */
+function useSendEmail(workspaceId: string) {
+  const failed = useRef<{ mail: string; id: string } | null>(null)
+  return async (p: { threadId?: string; to: string[]; subject: string; body: string }) => {
+    const mail = JSON.stringify(p)
+    const requestId = failed.current?.mail === mail ? failed.current.id : newClientMessageId()
+    failed.current = { mail, id: requestId }
+    await api.sendEmail(workspaceId, { ...p, requestId })
+    failed.current = null
+  }
+}
+
+/** One mailbox: the shell gives every workspace a section of its own. */
 export function EmailSection() {
   const t = useT()
   const language = useApp((s) => s.language)
@@ -55,18 +68,25 @@ export function EmailSection() {
     void api.gmailConnection(workspaceId).then(setConnection).catch(() => setConnection(null))
   }, [workspaceId])
 
+  // Only the answer to the newest question counts: one for an earlier search may come after it.
+  const asked = useRef(0)
   const load = useCallback(async () => {
     if (!workspaceId) return
+    const n = ++asked.current
     try {
-      setThreads(await api.emailThreads(workspaceId, search))
+      const list = await api.emailThreads(workspaceId, search)
+      if (n !== asked.current) return
+      setThreads(list)
       setError(null)
     } catch (e) {
+      if (n !== asked.current) return
       setError(e instanceof ApiError ? e : new ApiError('transport'))
     }
   }, [workspaceId, search])
 
   useEffect(() => {
     setThreads(null)
+    setError(null)
   }, [search])
   usePoll(load, 30_000, [load])
 
@@ -143,6 +163,7 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
   const [starred, setStarred] = useState(!!summary.isStarred)
   const [reply, setReply] = useState('')
   const [sending, setSending] = useState(false)
+  const sendEmail = useSendEmail(workspaceId)
 
   const load = useCallback(async () => {
     try {
@@ -169,17 +190,17 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
   }, [data, summary.participants, mailbox])
 
   async function send() {
-    if (!reply.trim() || !replyTo.length) return
+    if (sending || !reply.trim() || !replyTo.length) return
     setSending(true)
     try {
       const subject = summary.subject ? (/^re:/i.test(summary.subject) ? summary.subject : `Re: ${summary.subject}`) : ''
-      await api.sendEmail(workspaceId, { threadId: summary.id, to: replyTo, subject, body: reply.trim() })
+      await sendEmail({ threadId: summary.id, to: replyTo, subject, body: reply.trim() })
       setReply('')
       toast.success(t('emailSent'))
       await load()
       onChanged()
-    } catch {
-      toast.error(t('emailSendFailed'))
+    } catch (e) {
+      toast.error(t('emailSendFailed'), { description: errorText(e, language) })
     } finally {
       setSending(false)
     }
@@ -290,6 +311,8 @@ function EmailMessage({ message: m }: { message: EmailMessageView }) {
 
 function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; onClose: () => void; workspaceId: string; onSent: () => void }) {
   const t = useT()
+  const language = useApp((s) => s.language)
+  const sendEmail = useSendEmail(workspaceId)
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
@@ -299,15 +322,15 @@ function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; 
   async function send() {
     setSending(true)
     try {
-      await api.sendEmail(workspaceId, { to: recipients, subject, body })
+      await sendEmail({ to: recipients, subject, body })
       toast.success(t('emailSent'))
       setTo('')
       setSubject('')
       setBody('')
       onClose()
       onSent()
-    } catch {
-      toast.error(t('emailSendFailed'))
+    } catch (e) {
+      toast.error(t('emailSendFailed'), { description: errorText(e, language) })
     } finally {
       setSending(false)
     }

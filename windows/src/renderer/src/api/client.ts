@@ -231,8 +231,15 @@ export const api = {
     send('POST', `/api/email-inbox/${workspaceId}/threads/${threadId}/read`, { is_read: isRead }),
   setEmailStarred: (workspaceId: string, threadId: string, starred: boolean) =>
     send('POST', `/api/email-inbox/${workspaceId}/threads/${threadId}/star`, { starred }),
-  sendEmail: (workspaceId: string, p: { threadId?: string | null; to: string[]; subject: string; body: string }) =>
-    send('POST', `/api/email-inbox/${workspaceId}/send`, { thread_id: p.threadId ?? null, to: p.to, subject: p.subject, text_body: p.body }),
+  /** `requestId` names the mail: the server answers a repeat of it with the one it already took. */
+  sendEmail: (workspaceId: string, p: { threadId?: string | null; to: string[]; subject: string; body: string; requestId: string }) =>
+    send('POST', `/api/email-inbox/${workspaceId}/send`, {
+      thread_id: p.threadId ?? null,
+      to: p.to,
+      subject: p.subject,
+      text_body: p.body,
+      client_request_id: p.requestId,
+    }),
   gmailConnection: async (workspaceId: string) =>
     (await get<{ connection?: GmailConnection | null }>('/api/plugins/gmail/connection', { workspace_id: workspaceId })).connection ?? null,
 

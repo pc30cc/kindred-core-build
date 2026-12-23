@@ -401,27 +401,45 @@ workspaceIntegrationsRouter.put('/:workspaceId/privacy-storage', async (req, res
     });
   }
   const sb = getServiceClient(config);
-
-  // Deactivate previous overrides, then insert a fresh active row —
-  // provider_configs is generic and doesn't enforce one-row-per-type.
-  await sb
+  const { data: active, error: activeError } = await sb
     .from('provider_configs')
-    .update({ is_active: false })
+    .select('id, provider_name')
     .eq('workspace_id', req.params.workspaceId)
-    .eq('provider_type', PRIVACY_STORAGE_TYPE);
+    .eq('provider_type', PRIVACY_STORAGE_TYPE)
+    .eq('is_active', true);
+  if (activeError) return res.status(500).json({ error: activeError.message });
 
+  // The new choice is written before the former one is turned off, so a save
+  // that fails, or two at once, never leaves the workspace without a storage
+  // of its own (its exports would go to the platform's). A provider has one
+  // row per workspace: saved again, or taken up again, it is that row.
   const { data, error } = await sb
     .from('provider_configs')
-    .insert({
-      workspace_id: req.params.workspaceId,
-      provider_type: PRIVACY_STORAGE_TYPE,
-      provider_name: parsed.data.provider_name,
-      is_active: true,
-      config: parsed.data.config,
-    })
+    .upsert(
+      {
+        workspace_id: req.params.workspaceId,
+        provider_type: PRIVACY_STORAGE_TYPE,
+        provider_name: parsed.data.provider_name,
+        is_active: true,
+        config: parsed.data.config,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'workspace_id,provider_type,provider_name' },
+    )
     .select('*')
     .single();
   if (error) return res.status(500).json({ error: error.message });
+  const former = ((active ?? []) as Array<{ id: string; provider_name: string }>)
+    .filter((row) => row.provider_name !== parsed.data.provider_name)
+    .map((row) => row.id);
+  if (former.length) {
+    const { error: formerError } = await sb
+      .from('provider_configs')
+      .update({ is_active: false })
+      .eq('workspace_id', req.params.workspaceId)
+      .in('id', former);
+    if (formerError) return res.status(500).json({ error: formerError.message });
+  }
   publishCacheInvalidation([`widget:${req.params.workspaceId}`]);
   return res.json({ storage: data });
 });

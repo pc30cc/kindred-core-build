@@ -9,6 +9,8 @@
  *   - a message meant for the panel is shown once, however long the runtime
  *     takes, and only on the page it was picked for;
  *   - a new page is a new address, not every history call;
+ *   - a page is scrolled by the visitor, or short once it has settled, not
+ *     short while it still loads;
  *   - a browser that keeps nothing of the site's still runs the messages.
  *
  * @vitest-environment jsdom
@@ -269,6 +271,52 @@ describe('a new page is a new address', () => {
     page.history('replaceState', address);
     page.popstate();
     expect(page.session().pages).toBe(2);
+  });
+});
+
+describe('how far the page was scrolled', () => {
+  const deep = rule('launcher_nudge', { trigger_config: { type: 'scroll_depth', percent: 70 } });
+  function sized(height: number) {
+    const size = { height, y: 0 };
+    const browser: Visit['browser'] = (win) => {
+      Object.defineProperty(win.document.documentElement, 'scrollHeight', { get: () => size.height });
+      Object.defineProperty(win, 'pageYOffset', { get: () => size.y });
+      Object.defineProperty(win, 'innerHeight', { value: 800 });
+    };
+    return { size, browser };
+  }
+
+  it('a page still loading is short, and is not one that was read to its end', async () => {
+    const { size, browser } = sized(5_000);
+    const page = visit({ rules: [deep], browser });
+    await page.advance(2_000);
+    size.height = 600; // the route's spinner
+    page.history('pushState', '/shoes/red');
+    await page.advance(1_500);
+    size.height = 5_000;
+    await page.advance(10_000);
+    expect(page.bubbles()).toHaveLength(0);
+    // Scrolled there by the visitor, it is due; and it stays so after a scroll back up.
+    size.y = 3_500;
+    await page.advance(1_000);
+    expect(page.bubbles()).toHaveLength(1);
+  });
+
+  it('the first page loading is no different', async () => {
+    const { size, browser } = sized(600);
+    const page = visit({ rules: [deep], browser });
+    await page.advance(1_000);
+    size.height = 5_000;
+    await page.advance(10_000);
+    expect(page.bubbles()).toHaveLength(0);
+  });
+
+  it('a page that fits the window is seen whole, once it has settled', async () => {
+    const { browser } = sized(600);
+    const page = visit({ rules: [deep], browser });
+    expect(page.bubbles()).toHaveLength(0);
+    await page.advance(3_000);
+    expect(page.bubbles()).toHaveLength(1);
   });
 });
 

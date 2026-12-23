@@ -233,6 +233,7 @@ window.__gs_smart_start = function (host, config) {
   var pageStart = host.startedAt;
   var lastActivity = host.startedAt;
   var scrollPercent = 0;
+  var fitsSince = null;       // since when the whole page fits in the window
   var exitIntent = false;
   var lastSurfaceAt = null;
   var activeSurface = null;   // { ruleId, el }
@@ -243,6 +244,7 @@ window.__gs_smart_start = function (host, config) {
     pageStart = Date.now();
     lastActivity = Date.now();
     scrollPercent = 0;
+    fitsSince = null;
     exitIntent = false;
     suppressedThisPage = {};
     session.pages = (Number(session.pages) || 0) + 1;
@@ -461,9 +463,16 @@ window.__gs_smart_start = function (host, config) {
     try {
       var doc = document.documentElement;
       var max = (doc.scrollHeight || 0) - (window.innerHeight || 0);
-      if (max <= 0) { scrollPercent = 100; return; }
+      if (max <= 0) { if (fitsSince == null) fitsSince = Date.now(); return; }
+      fitsSince = null;
       scrollPercent = Math.max(scrollPercent, Math.min(100, ((window.pageYOffset || doc.scrollTop || 0) / max) * 100));
     } catch (_) {}
+  }
+
+  // A page that fits in the window is seen whole, once it has settled: one
+  // still loading is just as short, until its content arrives.
+  function seenPercent() {
+    return fitsSince != null && Date.now() - fitsSince >= 2000 ? 100 : scrollPercent;
   }
 
   function currentQuery() {
@@ -578,7 +587,7 @@ window.__gs_smart_start = function (host, config) {
       },
       signals: {
         elapsedMs: Date.now() - pageStart,
-        scrollPercent: scrollPercent,
+        scrollPercent: seenPercent(),
         inactiveMs: Date.now() - lastActivity,
         exitIntent: exitIntent,
         pageHidden: typeof document !== "undefined" ? !!document.hidden : false,

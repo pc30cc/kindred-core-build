@@ -54,7 +54,10 @@ one failed run is recorded for the slot, so the history shows why.
 
 **One at a time.** A lease in `app_runtime_config` (`database_backup_lock`), renewed
 every minute while a backup runs, so a crashed backup frees it within 5 minutes; a row
-left `running` by a stopped server is closed as `interrupted`.
+left `running` by a stopped server is closed as `interrupted` at the next check, and
+the files it left are removed. The temp directory (`.tmp` in the local backup folder)
+holds a plain copy of the database only while a backup runs: a new backup also removes
+files there older than the pg_dump limit.
 
 **Retention.** After each successful backup, files of successful backups older than the
 retention window are deleted from their destination. The newest backup is always kept,

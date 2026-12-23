@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 
 export type Row = Record<string, unknown>;
-type Op = 'select' | 'insert' | 'update' | 'delete';
+type Op = 'select' | 'insert' | 'upsert' | 'update' | 'delete';
 type Answer = { data: unknown; error: { message: string } | null; count: number | null };
 
 export class KnowledgeTables {
@@ -37,6 +37,7 @@ class Query implements PromiseLike<Answer> {
   private readonly orders: Array<{ column: string; ascending: boolean }> = [];
   private values: Row[] = [];
   private max = Infinity;
+  private conflict: string[] = [];
   private counted = false;
   private head = false;
 
@@ -48,6 +49,12 @@ class Query implements PromiseLike<Answer> {
     return this;
   }
   insert(values: Row | Row[]) { this.op = 'insert'; this.values = [values].flat(); return this; }
+  upsert(values: Row | Row[], options: { onConflict: string }) {
+    this.op = 'upsert';
+    this.values = [values].flat();
+    this.conflict = options.onConflict.split(',');
+    return this;
+  }
   update(values: Row) { this.op = 'update'; this.values = [values]; return this; }
   delete(options: { count?: string } = {}) { this.op = 'delete'; this.counted ||= !!options.count; return this; }
 
@@ -74,11 +81,16 @@ class Query implements PromiseLike<Answer> {
       return { data: null, error: { message: 'connection reset' }, count: null };
     }
     const table = this.db.table(this.name);
-    if (this.op === 'insert') {
+    if (this.op === 'insert' || this.op === 'upsert') {
       const now = new Date().toISOString();
-      const added = this.values.map((v) => ({ id: randomUUID(), created_at: now, updated_at: now, ...v }));
-      table.push(...added);
-      return { data: added, error: null, count: added.length };
+      const written = this.values.map((v) => {
+        const held = this.op === 'upsert' && table.find((row) => this.conflict.every((column) => row[column] === v[column]));
+        if (held) return Object.assign(held, v);
+        const added: Row = { id: randomUUID(), created_at: now, updated_at: now, ...v };
+        table.push(added);
+        return added;
+      });
+      return { data: written, error: null, count: written.length };
     }
     const hits = table.filter((row) => this.filters.every((keep) => keep(row)));
     if (this.op === 'update') for (const row of hits) Object.assign(row, this.values[0]);

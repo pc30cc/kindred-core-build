@@ -1,0 +1,89 @@
+// @vitest-environment node
+/**
+ * What a crawl of a website source keeps of each page
+ * (server/services/ai-agent/crawler/crawlWebsiteSource.ts), over in-memory
+ * tables: only the site's transport, robots.txt and the embeddings are stood
+ * in for; the pages' chunks are written by the real indexer.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { KnowledgeTables, type Row } from './helpers/knowledgeTables';
+
+const WS = 'ws-1';
+const SOURCE = 'aaaaaaaa-0000-4000-8000-000000000001';
+const ROOT = 'https://shop.example/';
+const text = (about: string) => `About ${about}. ${'Shipping and returns. '.repeat(20)}`;
+const html = (about: string, links: string[] = []) =>
+  `<html><head><title>${about}</title></head><body><p>${text(about)}</p>${links.map((l) => `<a href="${l}">x</a>`).join('')}</body></html>`;
+
+let db: KnowledgeTables;
+let site: Record<string, string>;
+
+vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client() }));
+vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/ai-agent/crawler/safeCrawlFetch.js')>()),
+  safeCrawlFetch: async (url: string) => (
+    site[url] ? { ok: true, status: 200, html: site[url], finalUrl: url } : { ok: false, error: 'timeout', finalUrl: url }
+  ),
+}));
+vi.mock('../../../server/services/ai-agent/crawler/robots.js', () => ({
+  getRobotsRules: async () => ({ allow: [], disallow: [] }),
+  isPathAllowedByRobots: () => true,
+}));
+vi.mock('../../../server/services/ai-agent/embeddings/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/ai-agent/embeddings/index.js')>()),
+  resolveEmbeddingProvider: async () => null,
+}));
+
+import { crawlWebsiteSource } from '../../../server/services/ai-agent/crawler/crawlWebsiteSource';
+
+const crawl = () => crawlWebsiteSource({} as never, {
+  workspaceId: WS, sourceId: SOURCE, baseUrl: ROOT, rootHost: 'shop.example',
+  include: ['/'], exclude: [], maxPages: 50, maxDepth: 2, workerId: 'w', jobId: 'j',
+});
+/** The knowledge the assistant can answer from: page address -> what its text is about. */
+const known = () => Object.fromEntries(db.table('ai_knowledge_chunks')
+  .filter((c) => c.status === 'active')
+  .map((c) => [c.source_url, String(c.content).match(/About ([^.]+)\./)?.[1]]));
+const pageRow = (url: string) => db.table('ai_source_pages').find((p) => p.url === url);
+
+beforeEach(() => {
+  db = new KnowledgeTables();
+  site = {};
+});
+
+describe('a page of a website source has knowledge of its own', () => {
+  // The two addresses had one id while ids were a 32-bit hash and the length.
+  const XAN = `${ROOT}p/xan`;
+  const XC0 = `${ROOT}p/xc0`;
+  const XAN_OLD_ID = 'ae0df7b8:1a';
+
+  it('whatever the addresses of the others are', async () => {
+    site = { [ROOT]: html('Home', [XAN, XC0]), [XAN]: html('Blue lamp'), [XC0]: html('Red chair') };
+    expect((await crawl()).pages_fetched).toBe(3);
+    expect(known()).toEqual({ [ROOT]: 'Home', [XAN]: 'Blue lamp', [XC0]: 'Red chair' });
+    expect(pageRow(XAN)?.url_hash).not.toBe(pageRow(XC0)?.url_hash);
+  });
+
+  it('under the id it already has, so nothing is indexed again', async () => {
+    const oldId: Row = { workspace_id: WS, source_id: SOURCE, url: XAN, url_hash: XAN_OLD_ID };
+    db.rows.ai_source_pages = [{ id: 'page-xan', ...oldId }];
+    site = { [ROOT]: html('Home', [XAN, XC0]), [XAN]: html('Blue lamp'), [XC0]: html('Red chair') };
+    await crawl();
+    const chunk = db.table('ai_knowledge_chunks').find((c) => c.source_url === XAN);
+    expect(chunk?.source_id).toBe(`${SOURCE}:${XAN_OLD_ID}`);
+    expect(pageRow(XAN)).toMatchObject({ id: 'page-xan', url_hash: XAN_OLD_ID, status: 'fetched' });
+    expect(known()).toEqual({ [ROOT]: 'Home', [XAN]: 'Blue lamp', [XC0]: 'Red chair' });
+
+    // A page that does not load this time keeps its knowledge under that id.
+    delete site[XAN];
+    await crawl();
+    expect(known()[XAN]).toBe('Blue lamp');
+  });
+
+  it('the ids it has cannot be read: the crawl fails before it touches a page', async () => {
+    site = { [ROOT]: html('Home') };
+    db.failOn.add('ai_source_pages:select');
+    await expect(crawl()).rejects.toThrow('source_pages_read_failed');
+    expect(db.table('ai_knowledge_chunks')).toHaveLength(0);
+  });
+});

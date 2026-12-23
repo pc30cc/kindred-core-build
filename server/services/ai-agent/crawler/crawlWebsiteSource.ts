@@ -105,6 +105,9 @@ export async function crawlWebsiteSource(
   const queue: { url: string; depth: number }[] = [{ url: root.url, depth: 0 }];
   seen.add(root.url);
 
+  const pageIds = await storedPageIds(sb, opts);
+  const pageId = (url: string) => pageIds.get(url) ?? urlHash(url);
+  const recordPage = (url: string, patch: Record<string, unknown>) => writePage(sb, opts, url, pageId(url), patch);
   const seenSourceIds: string[] = [];
   const embedder = await getEmbedderForWorkspace(config, opts.workspaceId).catch(() => null);
 
@@ -125,7 +128,7 @@ export async function crawlWebsiteSource(
     // Same-domain check (defense in depth)
     if (!isSameDomain(url, rootHost)) {
       summary.pages_skipped += 1;
-      await recordPage(sb, opts, url, { status: 'skipped', warning: 'outside_domain_skipped' });
+      await recordPage(url, { status: 'skipped', warning: 'outside_domain_skipped' });
       continue;
     }
 
@@ -133,7 +136,7 @@ export async function crawlWebsiteSource(
     const pathCheck = isPathAllowed(url, filter);
     if (!pathCheck.allowed) {
       summary.pages_skipped += 1;
-      await recordPage(sb, opts, url, { status: 'skipped', warning: pathCheck.reason || 'excluded_path' });
+      await recordPage(url, { status: 'skipped', warning: pathCheck.reason || 'excluded_path' });
       continue;
     }
 
@@ -141,7 +144,7 @@ export async function crawlWebsiteSource(
     const path = new URL(url).pathname || '/';
     if (!isPathAllowedByRobots(path, robots)) {
       summary.pages_skipped += 1;
-      await recordPage(sb, opts, url, { status: 'skipped', warning: 'robots_blocked' });
+      await recordPage(url, { status: 'skipped', warning: 'robots_blocked' });
       continue;
     }
 
@@ -151,10 +154,10 @@ export async function crawlWebsiteSource(
       // A page that failed to load this time (5xx, timeout, a bot
       // challenge) keeps its knowledge until a run reads it again or it
       // answers 404/410 (audit ai-4).
-      if (!pageIsGone(fetched.status)) seenSourceIds.push(`${opts.sourceId}:${urlHash(url)}`);
+      if (!pageIsGone(fetched.status)) seenSourceIds.push(`${opts.sourceId}:${pageId(url)}`);
       summary.pages_failed += 1;
       summary.errors.push(`${fetched.error || 'fetch_failed'}: ${url}`);
-      await recordPage(sb, opts, url, {
+      await recordPage(url, {
         status: 'failed',
         http_status: fetched.status || null,
         warning: fetched.error || 'fetch_failed',
@@ -169,7 +172,7 @@ export async function crawlWebsiteSource(
     const warning = lowText ? 'low_text_content_likely_csr' : null;
 
     // Chunk + index per page (use a stable per-page sourceId so rebuilds are surgical).
-    const pageSourceId = `${opts.sourceId}:${urlHash(url)}`;
+    const pageSourceId = `${opts.sourceId}:${pageId(url)}`;
     seenSourceIds.push(pageSourceId);
 
     let pageChunks = 0; let pageEmbeds = 0;
@@ -202,7 +205,7 @@ export async function crawlWebsiteSource(
         // it is what's blocked.
         billingDenied = true;
         summary.errors.push(`ai_billing_denied: ${err instanceof Error ? err.message : String(err)}`);
-        await recordPage(sb, opts, url, {
+        await recordPage(url, {
           status: 'failed',
           http_status: fetched.status,
           warning: 'ai_billing_denied',
@@ -213,7 +216,7 @@ export async function crawlWebsiteSource(
     }
     if (billingDenied) break;
 
-    await recordPage(sb, opts, url, {
+    await recordPage(url, {
       status: 'fetched',
       http_status: fetched.status,
       title: ex.title || null,
@@ -287,17 +290,38 @@ async function fetchPage(
   return { ok: result.ok, html: result.html, status: result.status, error: result.error };
 }
 
-async function recordPage(
+/**
+ * The ids the source's pages already have, by address. A page keeps its id
+ * for good: its chunks are stored under it, and under another one they would
+ * all be embedded (and billed) again. Only an address not seen before gets
+ * one from urlHash. Ids of before were a 32-bit hash that two addresses could
+ * share; the row, and the id, are then the address stored last.
+ */
+async function storedPageIds(
+  sb: ReturnType<typeof getServiceClient>,
+  opts: CrawlOptions,
+): Promise<Map<string, string>> {
+  const { data, error } = await readRowsByKey<{ id: string; url: string; url_hash: string }>('id', (after, size) => keyPage(sb
+    .from('ai_source_pages')
+    .select('id, url, url_hash')
+    .eq('workspace_id', opts.workspaceId)
+    .eq('source_id', opts.sourceId), 'id', after, size));
+  if (error) throw new Error(`source_pages_read_failed: ${error.message}`);
+  return new Map(data.map((page) => [page.url, page.url_hash]));
+}
+
+async function writePage(
   sb: ReturnType<typeof getServiceClient>,
   opts: CrawlOptions,
   url: string,
+  urlHashOfPage: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
   await sb.from('ai_source_pages').upsert({
     workspace_id: opts.workspaceId,
     source_id: opts.sourceId,
     url,
-    url_hash: urlHash(url),
+    url_hash: urlHashOfPage,
     last_seen_at: new Date().toISOString(),
     ...patch,
   }, { onConflict: 'source_id,url_hash' });

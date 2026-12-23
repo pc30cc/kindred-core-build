@@ -26,7 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
 import type { BusinessHoursConfig } from '@/types/models';
-import { DAY_KEYS as SUNDAY_FIRST, isValidTimeZone } from '../../../../shared/callbackSlots';
+import { DAY_KEYS as SUNDAY_FIRST, dateKey, isValidTimeZone, partsInTz } from '../../../../shared/callbackSlots';
 import { intervalsProblem, isOverrideDate, overrideProblem } from './businessHoursProblems';
 
 type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
@@ -128,8 +128,9 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
   };
 
   const addOverride = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const next = [...(hours.overrides || []), { date: today, closed: true }];
+    // Today where the hours are, not in UTC.
+    const today = partsInTz(new Date(), hours.timezone || 'UTC');
+    const next = [...(hours.overrides || []), { date: dateKey(today.y, today.mo, today.d), closed: true }];
     onChange({ ...hours, overrides: next });
   };
   const updateOverride = (idx: number, patch: Partial<Override>) => {

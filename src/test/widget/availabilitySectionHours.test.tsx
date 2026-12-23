@@ -63,6 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -162,11 +163,14 @@ describe('the chat business hours editor', () => {
   });
 
   it('a new override is today, closed; opening it starts from that weekday\'s hours, editable, never saved while invalid', () => {
+    // Today where the hours are: in Istanbul the 29th has begun, in UTC it has not.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-28T22:30:00Z') });
     const { onChange } = mount();
     fireEvent.click(screen.getByRole('button', { name: /Add override/ }));
+    vi.useRealTimers();
     const overrides = onChange.mock.calls[0][0].business_hours.overrides;
     expect(overrides).toHaveLength(2);
-    expect(overrides[1]).toEqual({ date: new Date().toISOString().slice(0, 10), closed: true });
+    expect(overrides[1]).toEqual({ date: '2026-10-29', closed: true });
     cleanup();
 
     // 2026-10-26 is a Monday: its special hours start from Monday's.

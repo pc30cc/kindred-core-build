@@ -7,6 +7,8 @@
  *     both held by RESTRICT foreign keys) is deleted, with their sessions,
  *     push devices, credentials and membership;
  *   - what they handled stays with the workspace, unattributed;
+ *   - so do the saved replies they wrote (316b), and the audit log keeps every
+ *     row of theirs as it was written, on both deletion paths;
  *   - an owner and the last platform admin are refused, nothing changed;
  *   - a deletion that fails half way leaves every row as it was;
  *   - admin_delete_user goes through the same definition and answers as before;
@@ -112,6 +114,34 @@ suite('316 — delete_own_account', () => {
     expect(await count('profiles', 'id', owner)).toBe(1);
   });
 
+  it.each(['their own account', 'a Super Admin'])('deleted by %s: the replies they wrote stay with the team, and the audit log keeps what they did', async (by) => {
+    const owner = await makeUser();
+    const workspace = await makeWorkspace(owner);
+    const member = await makeUser();
+    await joinByInvitation(workspace, owner, member);
+    const reply = String((await one(
+      `INSERT INTO public.canned_responses (workspace_id, created_by, locale, shortcut, title, body)
+       VALUES ($1, $2, 'en', 'hours', 'Opening hours', 'Nine to five') RETURNING id`, [workspace, member])).id);
+    const act = async (scope: string | null): Promise<Row> => one(
+      `INSERT INTO public.audit_logs (workspace_id, user_id, action, entity_type, new_value, ip_address)
+       VALUES ($1, $2, 'member.role_changed', 'workspace_member', '{"role": "admin"}', '192.0.2.7') RETURNING *`, [scope, member]);
+    const audits = [await act(workspace), await act(null)];
+
+    if (by === 'a Super Admin') {
+      const admin = await makeUser(true);
+      await asService(() => q(`SELECT public.admin_delete_user($1, $2)`, [admin, member]));
+    } else {
+      expect(await deleteOwn(member)).toMatchObject({ ok: true });
+    }
+
+    expect(await count('profiles', 'id', member)).toBe(0);
+    // Shared with the whole workspace: the reply stays, without an author.
+    expect(await one(`SELECT workspace_id, created_by, body, is_active FROM public.canned_responses WHERE id = $1`, [reply]))
+      .toEqual({ workspace_id: workspace, created_by: null, body: 'Nine to five', is_active: true });
+    // A record of who acted: nothing in it changes.
+    for (const row of audits) expect(await one(`SELECT * FROM public.audit_logs WHERE id = $1`, [row.id])).toEqual(row);
+  });
+
   it('refuses an owner, the last platform admin and an unknown account, and changes nothing', async () => {
     const owner = await makeUser();
     const other = await makeWorkspace(owner);
@@ -180,8 +210,13 @@ suite('316 — delete_own_account', () => {
     await check();
     const before = await defs();
     expect(before).toHaveLength(3);
+    const constraints = async () => q(`SELECT conname, pg_get_constraintdef(oid) AS d FROM pg_constraint
+      WHERE conrelid IN ('public.canned_responses'::regclass, 'public.audit_logs'::regclass) ORDER BY conname`);
+    const keys = await constraints();
     await applyMigrationSql(chain.db, readFileSync('database/migrations/316_delete_own_account.sql', 'utf8'));
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/316b_shared_rows_outlive_their_author.sql', 'utf8'));
     expect(await defs()).toEqual(before);
+    expect(await constraints()).toEqual(keys);
     await check();
   });
 });

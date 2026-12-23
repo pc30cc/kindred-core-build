@@ -1062,9 +1062,10 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * profile, by the same list a Super Admin's deletion uses. A deletion that
  * fails changes nothing: the person keeps their account, their sessions and
  * their notifications, and can try again. What does NOT go is the work: a
- * reference to them (`conversations.assigned_to`, …) is cleared, so a
- * customer's thread survives the operator who happened to answer it,
- * unattributed.
+ * reference to them (`conversations.assigned_to`, `canned_responses.created_by`,
+ * …) is cleared, so a customer's thread and the team's saved replies survive
+ * the operator who happened to write them, unattributed, and the audit log
+ * keeps its rows as they were written (migration 316b).
  */
 accountRouter.delete('/', async (req: Request, res: Response) => {
   try {

@@ -71,6 +71,28 @@ function AudioAttachmentPlayer({
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
   const [rate, setRate] = useState(1);
+  /** Looking for the length of a note whose file does not say it. */
+  const measuringRef = useRef(false);
+
+  /**
+   * Chrome records a voice note without writing its length in the file: the
+   * player then reports it as endless until it has been to the end. So go
+   * there once, before it is played, and come back to the start.
+   */
+  const readDuration = (el: HTMLAudioElement) => {
+    if (Number.isFinite(el.duration)) {
+      setDuration(el.duration);
+      endMeasuring(el);
+    } else if (el.duration === Infinity && !measuringRef.current) {
+      measuringRef.current = true;
+      el.currentTime = 1e9;
+    }
+  };
+  const endMeasuring = (el: HTMLAudioElement) => {
+    if (!measuringRef.current) return;
+    measuringRef.current = false;
+    el.currentTime = 0;
+  };
 
   const toggle = () => {
     const el = ref.current;
@@ -126,15 +148,20 @@ function AudioAttachmentPlayer({
         onWaiting={() => setLoading(true)}
         onCanPlay={() => setLoading(false)}
         onError={() => setLoading(false)}
+        onLoadStart={() => { measuringRef.current = false; setDuration(0); }}
         onLoadedMetadata={(e) => {
-          setDuration((e.target as HTMLAudioElement).duration || 0);
+          readDuration(e.currentTarget);
           setLoading(false);
         }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) readDuration(e.currentTarget);
+        }}
+        onSeeked={(e) => endMeasuring(e.currentTarget)}
         onProgress={(e) => {
           const el = e.target as HTMLAudioElement;
           if (el.buffered.length) setBuffered(el.buffered.end(el.buffered.length - 1));
         }}
-        onTimeUpdate={(e) => setCurrent((e.target as HTMLAudioElement).currentTime || 0)}
+        onTimeUpdate={(e) => { if (!measuringRef.current) setCurrent(e.currentTarget.currentTime || 0); }}
         className="hidden"
       />
       <button

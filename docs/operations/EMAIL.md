@@ -94,7 +94,9 @@ a code change or a deploy. The stored shape is
    `invalid_recipient`.
 2. A suppressed address (below) is not mailed: `suppressed`.
 3. The template of the running edition is filled in (the caller's own text
-   when the row is missing; no edition, no mail: `edition_unavailable`).
+   when the row is missing or cannot be read; with no text of its own, a
+   template that cannot be read is retried and a missing one is
+   `template_missing`; no edition, no mail: `edition_unavailable`).
 4. The provider must be ready (an adapter, its required fields, a valid From).
 5. The layout around it, with the brand as it is now (below, "The layout").
 6. One message: From as name and address, quoted by the adapter; a text part

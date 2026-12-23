@@ -156,6 +156,22 @@ describe('operator console: who is in the room', () => {
     expect(closed).not.toHaveBeenCalled();
   });
 
+  it('stays while joining again takes its time, and a refusal leaves the button', async () => {
+    await call(VISITOR);
+    await act(async () => { room().emit('Disconnected', undefined); });
+    await wait(29_000);
+    let refuse: (e: Error) => void = () => {};
+    onReconnect.mockImplementationOnce(() => new Promise((_ok, no) => { refuse = no; }));
+    fireEvent.click(screen.getByRole('button', { name: en.callCenter.console.tryAgain }));
+    await wait(10_000);
+    expect(closed).not.toHaveBeenCalled();
+    await act(async () => { refuse(new Error('network')); });
+    await wait(10_000);
+    expect(closed).not.toHaveBeenCalled();
+    await wait(20_000);
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
   it('a room the server closed ends the console at once', async () => {
     await call(VISITOR);
     await act(async () => { room().emit('Disconnected', 5); });

@@ -277,6 +277,13 @@ describe('a waiting invitation, away from its conversation', () => {
     expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: 'cancelled' });
   });
 
+  it('has its Cancel while the call was put in the window', async () => {
+    h.getInvitation.mockResolvedValue(answer({}));
+    await invited();
+    act(() => { api.setFloatingMode('minimized'); });
+    expect(screen.getByRole('button', { name: 'Cancel invitation' })).toBeTruthy();
+  });
+
   it('a join that did not go through leaves this side waiting', async () => {
     h.getInvitation.mockResolvedValue(answer({}));
     await joined();
@@ -284,6 +291,17 @@ describe('a waiting invitation, away from its conversation', () => {
     h.getInvitation.mockResolvedValue({ invitation: JOINED });
     await settle(4_000);
     expect(api.surface.phase).toBe('connected');
+  });
+});
+
+describe('an accepted invitation that could not be read at once', () => {
+  it('is read again and joined: the visitor is not left alone', async () => {
+    h.getInvitation.mockRejectedValueOnce(new Error('network'));
+    await joined();
+    expect(api.surface).toMatchObject({ phase: 'waiting', terminalStatus: null });
+    await settle(4_000);
+    expect(api.surface.phase).toBe('connected');
+    expect(h.connect).toHaveBeenCalledTimes(1);
   });
 });
 

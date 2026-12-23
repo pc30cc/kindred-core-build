@@ -718,7 +718,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'token_expired' ||
       phase === 'visitor_disconnected' ||
       phase === 'error';
-    if (!terminal) return;
+    // Joining again: the console stays until that is answered.
+    if (!terminal || reconnecting) return;
     if (firedEndedRef.current) return;
     // A phase that offers a button gives the operator time to press it.
     const delay =
@@ -732,7 +733,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       try { onEndedConfirmedRef.current?.(); } catch { /* noop */ }
     }, delay);
     return () => clearTimeout(t);
-  }, [phase]);
+  }, [phase, reconnecting]);
 
   // ── Derived UI bits ───────────────────────────────────────
   const duration = startedAt ? Math.floor((now - startedAt) / 1000) : 0;

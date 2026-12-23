@@ -603,10 +603,11 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       let callSessionId: string | null = null;
+      let unread = false;
       try {
         const fresh = await callInvitationsApi.get(inv.id)
           .then((r) => r.invitation)
-          .catch(() => inv);
+          .catch(() => { unread = true; return inv; });
         callSessionId = fresh?.call_session_id ?? null;
         if (hungUpInvitationIdRef.current === inv.id) {
           if (callSessionId) await callsApi.end(callSessionId, 'operator_ended').catch(() => undefined);
@@ -615,8 +616,9 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (cancelled) return;
-        if (!callSessionId && fresh?.status === 'pending') {
-          // Their join did not go through and the invitation is open again.
+        if (!callSessionId && (unread || fresh?.status === 'pending')) {
+          // Their join did not go through and the invitation is open again,
+          // or it could not be read: the wait goes on, and reads it again.
           startedConnectInvitationIdRef.current = null;
           setSurface((prev) => (prev.phase === 'connecting' && prev.invitation?.id === inv.id
             ? { ...prev, phase: 'waiting', invitation: { ...prev.invitation, status: 'pending' } }

@@ -170,9 +170,9 @@ export function FloatingOperatorCallWindow() {
 
   if (!showWindow) {
     // An invitation being waited for (it rings and the microphone is open),
-    // or how it ended, while its conversation's card is not on screen.
+    // or how it ended, while its conversation's card does not show it.
     const waiting = surface.phase === 'waiting';
-    if (dockVisible || (!waiting && surface.phase !== 'terminal')) return null;
+    if ((dockVisible && floatingMode === 'docked') || (!waiting && surface.phase !== 'terminal')) return null;
     const ChannelIcon = isVideo ? Video : Phone;
     const text = waiting
       ? (surface.contactName

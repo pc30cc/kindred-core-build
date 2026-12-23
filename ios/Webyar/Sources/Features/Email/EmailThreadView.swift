@@ -292,8 +292,8 @@ struct EmailThreadView: View {
     private func buildPage() async {
         guard case .loaded = model.state else { return }
         let key = pageKey
-        // A long mail's markup is cut down and rewritten by regular
-        // expressions: off the main thread, so the screen keeps moving.
+        // A long mail's markup is taken apart and written out again: off the
+        // main thread, so the screen keeps moving.
         let built = await Task.detached(priority: .userInitiated) {
             EmailReader.document(
                 subject: key.subject,

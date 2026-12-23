@@ -36,7 +36,7 @@ import {
   revokeAllSessions,
   SESSION_COOKIE_NAME,
   IMPERSONATOR_COOKIE_NAME,
-  setImpersonatorCookie,
+  setImpersonationCookies,
   clearImpersonatorCookie,
 } from '../services/auth/sessions.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
@@ -498,10 +498,13 @@ authSecurityRouter.get('/session', async (req, res) => {
     // `user: null` means "nobody is signed in", and the apps drop their
     // session on it: a failed read throws and is answered 503 below.
     const session = await validateSessionToken(config, token);
-    if (!session) return res.json({ user: null });
-
-    const identity = await findIdentityById(config, session.userId);
-    if (!identity) return res.json({ user: null });
+    const identity = session ? await findIdentityById(config, session.userId) : null;
+    if (!session || !identity) {
+      // Signed out: the admin session parked beside the one that ended
+      // ("Login as user") does not stay behind the login page.
+      if (transport === 'cookie' && req.cookies?.[IMPERSONATOR_COOKIE_NAME]) clearImpersonatorCookie(res);
+      return res.json({ user: null });
+    }
 
     // "Login as user": tell the panel who is really behind this session so
     // it can show the banner with "back to Super Admin".
@@ -587,6 +590,7 @@ authSecurityRouter.post('/logout-all', sessionActionRateLimiter, async (req, res
     const session = await validateSessionToken(config, token);
     if (!session) {
       clearSessionCookie(res);
+      clearImpersonatorCookie(res);
       return res.status(401).json({ error: 'Not authenticated' });
     }
     const revokedCount = await revokeAllSessions(config, session.userId, 'logout_all');
@@ -707,8 +711,7 @@ authSecurityRouter.post('/impersonate', sessionActionRateLimiter, async (req, re
       userAgent: (req.headers['user-agent'] as string | undefined) || null,
       ttlMs: IMPERSONATION_SESSION_TTL_MS,
     });
-    setImpersonatorCookie(res, adminToken, adminSession.expiresAt);
-    setSessionCookie(res, session.token, session.expiresAt);
+    setImpersonationCookies(res, session, { token: adminToken, expiresAt: adminSession.expiresAt });
     await logSecurityEvent(req, 'admin_impersonation', 'warn', {
       userId: identity.id,
       adminUserId: adminSession.userId,
@@ -751,10 +754,10 @@ authSecurityRouter.post('/impersonate/stop', sessionActionRateLimiter, async (re
     if (current && (!admin || current.userId !== admin.session.userId)) {
       await revokeSession(config, current.sessionId, 'logout');
     }
-    clearImpersonatorCookie(res);
 
     if (!admin) {
       clearSessionCookie(res);
+      clearImpersonatorCookie(res);
       return res.json({ success: true, restored: false, redirect: '/auth/login' });
     }
     setSessionCookie(res, admin.token, admin.session.expiresAt);

@@ -104,9 +104,17 @@ function cookieOptions(maxAgeMs?: number) {
   };
 }
 
-/** Sets the session cookie. Never call with a raw token you didn't just mint via createSession. */
+/**
+ * Sets the session cookie of someone signed in as themselves. Never call with
+ * a raw token you didn't just mint via createSession.
+ *
+ * A Super Admin session parked beside an earlier session of this browser
+ * ("Login as user", below) goes with that session: whoever signs in now is
+ * nobody's impersonation and cannot be sent "back" to it.
+ */
 export function setSessionCookie(res: CookieResponse, token: string, expiresAt: Date): void {
   res.cookie(SESSION_COOKIE_NAME, token, cookieOptions(expiresAt.getTime() - Date.now()));
+  clearImpersonatorCookie(res);
 }
 
 /** Clears the session cookie client-side (logout). Does NOT revoke the session row — call revokeSession first. */
@@ -123,8 +131,14 @@ export function clearSessionCookie(res: CookieResponse): void {
  */
 export const IMPERSONATOR_COOKIE_NAME = 'gs_impersonator';
 
-export function setImpersonatorCookie(res: CookieResponse, token: string, expiresAt: Date): void {
-  res.cookie(IMPERSONATOR_COOKIE_NAME, token, cookieOptions(expiresAt.getTime() - Date.now()));
+/** The two cookies of "Login as user", together: the user's session and, parked, the admin's own. */
+export function setImpersonationCookies(
+  res: CookieResponse,
+  user: { token: string; expiresAt: Date },
+  admin: { token: string; expiresAt: Date },
+): void {
+  res.cookie(SESSION_COOKIE_NAME, user.token, cookieOptions(user.expiresAt.getTime() - Date.now()));
+  res.cookie(IMPERSONATOR_COOKIE_NAME, admin.token, cookieOptions(admin.expiresAt.getTime() - Date.now()));
 }
 
 export function clearImpersonatorCookie(res: CookieResponse): void {

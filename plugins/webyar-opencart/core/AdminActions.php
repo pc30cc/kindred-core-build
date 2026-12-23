@@ -369,14 +369,21 @@ trait AdminActions {
 
 	/** @return array<int,array{store_id:int,name:string,url:string}> */
 	private function wyStores(): array {
-		$stores = [['store_id' => 0, 'name' => (string)$this->config->get('config_name'), 'url' => rtrim(HTTP_CATALOG, '/') . '/']];
+		$stores = [['store_id' => 0, 'name' => (string)$this->config->get('config_name'), 'url' => self::wyStoreUrl(HTTP_CATALOG, $this->wySecureUrl(null))]];
 		$this->load->model('setting/store');
 
 		foreach ($this->model_setting_store->getStores() as $store) {
-			$stores[] = ['store_id' => (int)$store['store_id'], 'name' => (string)$store['name'], 'url' => rtrim((string)$store['url'], '/') . '/'];
+			$stores[] = ['store_id' => (int)$store['store_id'], 'name' => (string)$store['name'], 'url' => self::wyStoreUrl((string)$store['url'], $this->wySecureUrl($store))];
 		}
 
 		return $stores;
+	}
+
+	/** A store connects by its https address, also where OpenCart keeps that one apart from the plain one. */
+	private static function wyStoreUrl(string $url, string $secure): string {
+		$useSecure = stripos($url, 'https://') !== 0 && stripos($secure, 'https://') === 0;
+
+		return rtrim($useSecure ? $secure : $url, '/') . '/';
 	}
 
 	private function wyStoreFromPost(): ?array {
@@ -442,6 +449,14 @@ trait AdminActions {
 	abstract protected function wyAdminLanguageKey(): string;
 
 	abstract protected function wyStoreLanguage(): string;
+
+	/**
+	 * The separate https address this OpenCart version keeps for a store.
+	 *
+	 * @param array<string,mixed>|null $store a row of OpenCart's `store` table, or null for the default store
+	 * @return string '' when it keeps none
+	 */
+	abstract protected function wySecureUrl(?array $store): string;
 
 	abstract protected function wyCallbackUrl(string $storeUrl): string;
 

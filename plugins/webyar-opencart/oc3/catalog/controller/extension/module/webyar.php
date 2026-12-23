@@ -40,8 +40,11 @@ class ControllerExtensionModuleWebyar extends Controller {
 
 		// Built by hand, not through url->link(): the SEO rewriter would look
 		// the route up in seo_url — queries on every page view for a link no
-		// visitor ever sees.
-		$contextUrl = rtrim((string)($this->config->get('config_secure') && $this->config->get('config_ssl') ? $this->config->get('config_ssl') : $this->config->get('config_url')), '/') . '/index.php?route=extension/module/webyar/context';
+		// visitor ever sees. A page served over https asks the https address
+		// even when the shop's own links are not switched to it.
+		$ssl = (string)$this->config->get('config_ssl');
+		$secure = $ssl !== '' && ($this->config->get('config_secure') || (!empty($this->request->server['HTTPS']) && stripos($ssl, 'https://') === 0));
+		$contextUrl = rtrim($secure ? $ssl : (string)$this->config->get('config_url'), '/') . '/index.php?route=extension/module/webyar/context';
 		$output = Widget::inject($output, Widget::snippet($record, $contextUrl));
 	}
 

@@ -167,7 +167,10 @@ unchanged, with these OpenCart specifics:
   `external_store_id` = OpenCart's id). Two stores of the same shop can be
   connected to two different workspaces without sharing anything.
 - **https only.** Web Yar requires the redirect origin to equal the store
-  origin, and https.
+  origin, and https. OpenCart 3 keeps two addresses per store (`HTTP_CATALOG`
+  and `HTTPS_CATALOG` in `admin/config.php` for the default store, **Store URL**
+  and **SSL URL** for the others): when the plain one is http, the store
+  connects by its https one.
 - **No admin token leaves the store.** The pairing callback is a *catalog*
   route on the store's own origin
   (`…webyar.callback` / `…webyar/callback`). The PKCE verifier stays in the
@@ -496,7 +499,7 @@ sanitized; a `tracking_url` must be http(s).
 
 | Symptom | Cause / fix |
 |---|---|
-| "The store address must use https://" | OpenCart store URL is http; switch the store to https (Settings → Server) and reconnect. |
+| "The store address must use https://" | The store has no https address. OpenCart 4.1: set the store URL to https (`HTTP_SERVER` / `HTTP_CATALOG` in `config.php` and `admin/config.php` for the default store, Settings → the store → Store URL for another one). OpenCart 3: `HTTPS_SERVER` / `HTTPS_CATALOG` in the same files, or the store's **SSL URL**. Then press Connect again. |
 | Connect says `invalid_redirect` / `unsafe_origin` | The store resolves to a private address, or its URL differs from the address the browser returns to. |
 | Update says `signature_invalid` / `package_checksum_mismatch` | The release was not signed by Web Yar or was altered on the way; nothing was installed. |
 | Update says `not_writable` | PHP cannot write the extension's folders; fix permissions or update by hand. |

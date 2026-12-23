@@ -47,6 +47,16 @@ class ControllerExtensionModuleWebyar extends Controller {
 		return (string)$this->config->get('config_language');
 	}
 
+	protected function wySecureUrl(?array $store): string {
+		// 3.0 keeps two addresses: HTTP_CATALOG and HTTPS_CATALOG in
+		// admin/config.php, `url` and `ssl` for every other store.
+		if ($store === null) {
+			return defined('HTTPS_CATALOG') ? (string)HTTPS_CATALOG : '';
+		}
+
+		return (string)($store['ssl'] ?? '');
+	}
+
 	protected function wyCallbackUrl(string $storeUrl): string {
 		return $storeUrl . 'index.php?route=extension/module/webyar/callback';
 	}

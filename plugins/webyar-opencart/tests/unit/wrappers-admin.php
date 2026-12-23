@@ -56,3 +56,31 @@ $webyar->requests();
 $shop->request(0, ['store_id' => '1'])->disconnect();
 $told = disconnected($webyar->requests());
 check('Disconnect ends one store only', $told === ['inst-1'] && array_keys($settingsOf($shop)->allConnections()) === [0], $told);
+
+// ── the address a store connects by ─────────────────────────────────
+// admin/config.php of the stand-in shop: HTTP_CATALOG is http, HTTPS_CATALOG https.
+$shop = new MiniShop([
+	['store_id' => 1, 'name' => 'Split', 'url' => 'http://split.example/', 'ssl' => 'https://split.example/shop/'],
+	['store_id' => 2, 'name' => 'Plain', 'url' => 'http://plain.example/', 'ssl' => ''],
+	['store_id' => 3, 'name' => 'Secure', 'url' => 'https://secure.example/', 'ssl' => 'https://www.secure.example/'],
+]);
+$shop->request()->install();
+$shop->request()->index();
+$urls = array_column($shop->view['stores'], 'url');
+$https = array_column($shop->view['stores'], 'https');
+$webyar->requests();
+$shop->request(0, ['store_id' => '0'])->connect();
+$first = $shop->json();
+$register = json_decode((string)($webyar->requests()[0]['body'] ?? ''), true);
+$shop->request(0, ['store_id' => '2'])->connect();
+$plain = $shop->json();
+
+if ($major === 3) {
+	check('a store with a separate https address is shown by it', $urls === ['https://shop.example/', 'https://split.example/shop/', 'http://plain.example/', 'https://secure.example/'] && $https === [true, true, false, true], $urls);
+	check('and connects by it', isset($first['redirect']) && $register['storeUrl'] === 'https://shop.example/' && $register['storeOrigin'] === 'https://shop.example' && strpos($register['redirectUri'], 'https://shop.example/index.php?route=') === 0, [$first, $register]);
+} else {
+	check('4.1 has one address per store', $urls === ['http://shop.example/', 'http://split.example/', 'http://plain.example/', 'https://secure.example/'] && $https === [false, false, false, true], $urls);
+	check('and an http one cannot connect', isset($first['error']) && $register === null, $first);
+}
+
+check('a store without any https address is asked for one', isset($plain['error']) && !isset($plain['redirect']) && $webyar->requests() === [], $plain);

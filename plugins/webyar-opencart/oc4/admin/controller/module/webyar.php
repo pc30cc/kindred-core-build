@@ -49,6 +49,10 @@ class Webyar extends \Opencart\System\Engine\Controller {
 		return (string)$this->config->get('config_language_catalog');
 	}
 
+	protected function wySecureUrl(?array $store): string {
+		return ''; // 4.1 has one address per store.
+	}
+
 	protected function wyCallbackUrl(string $storeUrl): string {
 		return $storeUrl . 'index.php?route=extension/webyar/module/webyar.callback';
 	}

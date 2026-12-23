@@ -239,6 +239,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   //     watermark.
   //   * `after_cursor` holds the in-progress walk's start time, i.e. the
   //     watermark the walk will hand over once it completes.
+  //     Between a full sync's two walks it holds that sync's job id.
   //
   // A full-sync job only resumes a full walk: resuming an interrupted
   // incremental walk mid-way would skip the start of the catalogue. An
@@ -264,10 +265,11 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   // The epoch belongs to the whole sync, not to one worker tick: a large
   // catalogue is re-queued across several runs (MAX_PAGES_PER_RUN), and the
   // sweep may only fire once the last page is in. Page 1 starts a new one,
-  // unless a finished walk left its epoch there: then this is the second walk
-  // of the same sync (below, before the sweep), and the epoch stays, so what
-  // either walk met is kept.
-  const startsSecondWalk = isFullSync && page === 1 && isIsoTimestamp(cursorRow?.sweep_epoch);
+  // unless this job's first walk left its epoch there, with the job's id:
+  // then this is its second walk (below, before the sweep), and the epoch
+  // stays, so what either walk met is kept. Another job starts over.
+  const startsSecondWalk =
+    isFullSync && page === 1 && isIsoTimestamp(cursorRow?.sweep_epoch) && cursorRow?.after_cursor === job.id;
   const sweepEpoch = isFullSync && sweepSupported
     ? (page === 1 && !startsSecondWalk ? tickStartedAt : (cursorRow?.sweep_epoch ?? null))
     : null;
@@ -374,7 +376,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       // store's own events carry its deletions) and there is no second walk.
       if (!isSecondWalk && await hasUnmetProducts(config, job.connection_id, sweepEpoch)) {
         const { error: cursorError } = await sb.from('commerce_sync_cursors').upsert(
-          { connection_id: job.connection_id, cursor_type: cursorType, page: 1, modified_after: null, after_cursor: null, sweep_epoch: sweepEpoch, updated_at: now },
+          { connection_id: job.connection_id, cursor_type: cursorType, page: 1, modified_after: null, after_cursor: job.id, sweep_epoch: sweepEpoch, updated_at: now },
           { onConflict: 'connection_id,cursor_type' },
         );
         if (cursorError) throw new Error(`sync cursor write failed: ${cursorError.message}`);

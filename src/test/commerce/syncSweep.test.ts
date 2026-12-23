@@ -310,6 +310,25 @@ describe('a product the store still sells is never removed for having been misse
     }
   });
 
+  it('a sync that ended between its two walks is not continued by the next one', async () => {
+    // Disconnected there, or out of attempts: what that sync met is old news,
+    // so the next one starts over with an epoch of its own.
+    unmetProduct = true;
+    await runSyncJobOnce(CONFIG, job());
+    const epoch = String(seen.cursorWrites[seen.cursorWrites.length - 1].sweep_epoch);
+    unmetProduct = false;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.parse(epoch) + 60_000);
+      await nextTick({ id: 'job-2' });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(sweeps()).toHaveLength(1);
+    expect(sweeps()[0].args.p_sweep_epoch).toBe(new Date(Date.parse(epoch) + 60_000).toISOString());
+  });
+
   it('an answer without a product list is an error, never an empty catalogue', async () => {
     storePages = [{ code: 'maintenance' } as unknown as (typeof storePages)[number]];
     await runSyncJobOnce(CONFIG, job({ attempts: 1 }));

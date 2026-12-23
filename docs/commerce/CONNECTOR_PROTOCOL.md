@@ -181,10 +181,11 @@ races a live update) safe.
   never arrived; an incremental one never does. The export is paged by number,
   so a product leaving an already read page moves the later ones up and one can
   go unlisted: when an indexed product was not met, the catalogue is walked a
-  second time (page 1 again, the cursor keeps `sweep_epoch`), and only what
-  neither walk met is removed. A page whose products could not be stamped as
-  seen is read again; an answer without a `products` list is an error, never an
-  empty catalogue; a product first indexed while the sync ran is left alone
+  second time (page 1 again, the cursor keeps `sweep_epoch` and names the job
+  in `after_cursor`; another job starts over), and only what neither walk met
+  is removed. A page whose products could not be stamped as seen is read again;
+  an answer without a `products` list is an error, never an empty catalogue; a
+  product first indexed while the sync ran is left alone
   (`commerce_sweep_absent_products`, migration 310b).
 - **A deletion is not final**: a listed product whose deletion was recorded
   (`commerce_deleted_entities`) before its page was asked for is taken back at

@@ -299,9 +299,25 @@ class EmailComposeViewModel(
         private val FWD = Regex("^(fwd?|ارسال|ilt)\\s*:", RegexOption.IGNORE_CASE)
 
         /**
+         * Whom the last mail of a thread nobody has answered went to, less
+         * [mailbox] itself; nobody once somebody wrote in. The server names
+         * only the sender of such a thread, which is the mailbox.
+         */
+        fun sentTo(messages: List<EmailMessageView>, mailbox: String?): List<String> {
+            val written = messages.filterNot { it.deliveryStatus == "draft" }.ifEmpty { messages }
+            if (written.any { !it.isOutbound }) return emptyList()
+            return written.lastOrNull()?.toAddresses.orEmpty()
+                .map { address(it.email) }
+                .filter { it.isNotBlank() }
+                .filterNot { mailbox != null && sameAddress(it, mailbox) }
+                .distinctBy { it.lowercase() }
+        }
+
+        /**
          * Who a reply goes to and what it is called.
          *
-         * Reply is the last person who wrote in; Reply all adds everyone else
+         * Reply is the last person who wrote in, or in a thread only ever
+         * sent to, whoever the last mail went to; Reply all adds everyone else
          * on that mail, less the mailbox itself; Forward starts a new thread
          * addressed to nobody, with the mail it forwards set out underneath.
          */
@@ -328,7 +344,9 @@ class EmailComposeViewModel(
             val fallback = thread.participants.orEmpty().map { address(it.email) }
                 .filter { it.isNotBlank() }
                 .filterNot(::isMailbox)
-            val replyTo = listOfNotNull(sender).ifEmpty { fallback.take(1) }
+            val replyTo = listOfNotNull(sender)
+                .ifEmpty { sentTo(written, mailbox) }
+                .ifEmpty { fallback.take(1) }
 
             return when (mode) {
                 EmailReplyMode.REPLY -> EmailPrefill(

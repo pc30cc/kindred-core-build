@@ -155,8 +155,8 @@ class EmailThreadViewModel(
      * Who a reply goes to.
      *
      * The last person who wrote in, which is what "reply" means to everyone
-     * who has ever used a mail client. Falling back to the thread's
-     * participants covers a thread we only ever sent to.
+     * who has ever used a mail client. In a thread we only ever sent to,
+     * whoever the last mail went to; then the thread's participants.
      */
     fun recipients(mailbox: String?): List<String> {
         // Bare addresses: Gmail's senders arrive as `Name <a@b>`, and the
@@ -170,6 +170,7 @@ class EmailThreadViewModel(
             .map { EmailComposeViewModel.address(it.email) }
             .filter { it.isNotEmpty() }
         if (mailbox == null) return all
+        EmailComposeViewModel.sentTo(messages, mailbox).takeIf { it.isNotEmpty() }?.let { return it }
         return all.filterNot { EmailComposeViewModel.sameAddress(it, mailbox) }
     }
 

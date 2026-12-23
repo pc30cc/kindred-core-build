@@ -125,6 +125,30 @@ class EmailComposeTest {
     /** Spam and Trash show messages the inbox does not: the mail answered is read where it was opened. */
     @Test
     fun `an answer from Spam reads the thread in Spam`() = runTest(dispatcher) {
+    /** Nobody has written in yet: the server names only the sender, which is the mailbox itself. */
+    @Test
+    fun `a thread nobody has answered is followed up with whoever it went to`() {
+        val sentOnly = listOf(
+            EmailMessageView(
+                id = "m-1",
+                direction = "outbound",
+                fromAddress = "Shop <$mailbox>",
+                toAddresses = listOf(EmailAddress("Deniz <deniz@example.com>"), EmailAddress("ali@example.com"), EmailAddress(mailbox)),
+                ccAddresses = listOf(EmailAddress("cfo@example.com")),
+                textBody = "Our offer.",
+            ),
+        )
+        val ours = thread.copy(participants = listOf(EmailAddress(mailbox)))
+        val reply = EmailComposeViewModel.prefill(EmailReplyMode.REPLY, ours, sentOnly, mailbox, Language.EN)
+        assertEquals(listOf("deniz@example.com", "ali@example.com"), reply.to)
+        assertTrue(reply.cc.isEmpty())
+        val all = EmailComposeViewModel.prefill(EmailReplyMode.REPLY_ALL, ours, sentOnly, mailbox, Language.EN)
+        assertEquals(listOf("deniz@example.com", "ali@example.com"), all.to)
+        assertEquals(listOf("cfo@example.com"), all.cc)
+        // Once somebody wrote in, the answer is theirs, whatever we sent after.
+        assertTrue(EmailComposeViewModel.sentTo(messages + sentOnly, mailbox).isEmpty())
+    }
+
         val asked = mutableListOf<Pair<String?, String?>>()
         val real = SampleApi()
         val api = object : ServerApi by real {

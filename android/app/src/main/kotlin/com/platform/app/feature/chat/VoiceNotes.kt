@@ -70,14 +70,14 @@ fun rememberVoiceNotes(
     // background hears only silence, and a note left recording would go on
     // filling with it — its timer still counting — until the operator comes
     // back, up to the five-minute cap.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (recordingSeconds != null) {
-            recordingSeconds = null
-            recorder.finishToFile()?.let { file ->
-                recorded = RecordedVoice(file, recorder.fileName, recorder.mimeType)
-            }
+    fun endAndKeep() {
+        if (recordingSeconds == null) return
+        recordingSeconds = null
+        recorder.finishToFile()?.let { file ->
+            recorded = RecordedVoice(file, recorder.fileName, recorder.mimeType)
         }
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { endAndKeep() }
 
     LaunchedEffect(recordingSeconds != null) {
         if (recordingSeconds == null) return@LaunchedEffect
@@ -88,7 +88,9 @@ fun rememberVoiceNotes(
     }
 
     fun begin() {
-        when (recorder.start()) {
+        // A note at its longest ends the same way: the recorder captures
+        // nothing past that, so the timer must not go on as if it did.
+        when (recorder.start(onFull = ::endAndKeep)) {
             null -> recordingSeconds = 0
             VoiceRecorder.Failure.PERMISSION_DENIED -> report(Str.microphoneDenied(language))
             VoiceRecorder.Failure.UNAVAILABLE -> report(Str.recordingFailed(language))

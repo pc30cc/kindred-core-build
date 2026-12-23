@@ -47,8 +47,11 @@ class VoiceRecorder(private val context: Context) {
      * launched a permission dialog would be a model reaching into the UI — so
      * arriving here without it is [Failure.PERMISSION_DENIED] rather than an
      * exception.
+     *
+     * [onFull] is called when the note reaches [MAX_SECONDS]: from there on
+     * nothing more is captured, so the caller finishes it.
      */
-    fun start(): Failure? {
+    fun start(onFull: () -> Unit): Failure? {
         if (isRecording) return null
         val file = File(context.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
 
@@ -73,6 +76,9 @@ class VoiceRecorder(private val context: Context) {
                 setAudioChannels(1)
                 setAudioEncodingBitRate(96_000)
                 setMaxDuration(MAX_SECONDS * 1000)
+                setOnInfoListener { full, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED && full === recorder) onFull()
+                }
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()

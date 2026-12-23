@@ -3,6 +3,7 @@ package com.platform.app.feature.chat
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
+import com.platform.app.ui.components.VoiceNotePlayer
 import java.io.File
 
 /**
@@ -61,6 +62,9 @@ class VoiceRecorder(private val context: Context) {
             MediaRecorder()
         }
 
+        // Before the microphone opens: a note playing from the speaker would
+        // be recorded along with the operator.
+        VoiceNotePlayer.microphoneOpen = true
         return try {
             instance.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -84,10 +88,12 @@ class VoiceRecorder(private val context: Context) {
         } catch (e: SecurityException) {
             instance.release()
             file.delete()
+            VoiceNotePlayer.microphoneOpen = false
             Failure.PERMISSION_DENIED
         } catch (e: Exception) {
             instance.release()
             file.delete()
+            VoiceNotePlayer.microphoneOpen = false
             Failure.UNAVAILABLE
         }
     }
@@ -139,6 +145,7 @@ class VoiceRecorder(private val context: Context) {
         // which is the whole reason this is one funnel rather than two.
         runCatching { instance.stop() }
         runCatching { instance.release() }
+        VoiceNotePlayer.microphoneOpen = false
         return file
     }
 

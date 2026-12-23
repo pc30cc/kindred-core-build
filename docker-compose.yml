@@ -128,7 +128,7 @@ services:
   # Configured via env vars; HMAC token signing shared with backend.
   # ─────────────────────────────────────────────────────────────────
   centrifugo:
-    image: centrifugo/centrifugo:v5
+    image: centrifugo/centrifugo:v5.4.5
     # No `--admin`: the admin UI is off. It used to ship enabled with a
     # published default password. Enable it (if ever) only behind a private
     # network, with CENTRIFUGO_ADMIN_PASSWORD / CENTRIFUGO_ADMIN_SECRET set.
@@ -144,22 +144,24 @@ services:
       # them rather than falling back to a public default from this file.
       # Generate each with: openssl rand -hex 32
       # Token signing — MUST match backend CENTRIFUGO_TOKEN_HMAC_SECRET.
-      - CENTRIFUGO_TOKEN_HMAC_SECRET_KEY=${CENTRIFUGO_TOKEN_HMAC_SECRET:?Set CENTRIFUGO_TOKEN_HMAC_SECRET in .env (openssl rand -hex 32)}
+      CENTRIFUGO_TOKEN_HMAC_SECRET_KEY: ${CENTRIFUGO_TOKEN_HMAC_SECRET:?Set CENTRIFUGO_TOKEN_HMAC_SECRET in .env (openssl rand -hex 32)}
       # Server-to-server API key — MUST match backend CENTRIFUGO_API_KEY.
-      - CENTRIFUGO_API_KEY=${CENTRIFUGO_API_KEY:?Set CENTRIFUGO_API_KEY in .env (openssl rand -hex 32)}
+      CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:?Set CENTRIFUGO_API_KEY in .env (openssl rand -hex 32)}
       # Explicit browser origins (space-separated), e.g. https://app.example.com
       # — no `*` default.
-      - CENTRIFUGO_ALLOWED_ORIGINS=${CENTRIFUGO_ALLOWED_ORIGINS:?Set CENTRIFUGO_ALLOWED_ORIGINS in .env (your dashboard/widget origins, space-separated)}
-      - CENTRIFUGO_PRESENCE=true
-      - CENTRIFUGO_HISTORY_SIZE=50
-      - CENTRIFUGO_HISTORY_TTL=300s
-      - CENTRIFUGO_LOG_LEVEL=info
+      CENTRIFUGO_ALLOWED_ORIGINS: ${CENTRIFUGO_ALLOWED_ORIGINS:?Set CENTRIFUGO_ALLOWED_ORIGINS in .env (your dashboard/widget origins, space-separated)}
+      # Every channel is in the namespace `ws` or `vp` (buildChannelName(),
+      # server/services/realtime/types.ts); Centrifugo refuses a channel of a
+      # namespace it was not told about. The same value as
+      # docker-compose.centrifugo.yml, which says what each option is for.
+      CENTRIFUGO_NAMESPACES: >-
+        [{"name":"ws","presence":true,"join_leave":true,"force_push_join_leave":false,"history_size":50,"history_ttl":"300s","force_recovery":true,"allow_subscribe_for_client":false,"allow_publish_for_client":false,"allow_presence_for_client":false,"allow_history_for_client":false,"subscribe_for_anonymous":false},{"name":"vp","presence":true,"join_leave":false,"history_size":0,"allow_subscribe_for_client":false,"allow_publish_for_client":false,"allow_presence_for_client":false,"allow_history_for_client":false,"subscribe_for_anonymous":false}]
+      CENTRIFUGO_CLIENT_ANONYMOUS: "false"
+      # /health, for a check from outside: the image has no shell or wget, so
+      # there is no `healthcheck:` here (docker-compose.centrifugo.yml).
+      CENTRIFUGO_HEALTH: "true"
+      CENTRIFUGO_LOG_LEVEL: "info"
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
 
   # ─────────────────────────────────────────────────────────────────
   # Channels Gateway — public webhook ingress for Telegram.

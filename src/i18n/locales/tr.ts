@@ -2123,6 +2123,8 @@ const tr: TranslationKeys = {
       charCount: '{{count}} karakter',
       slugLabel: 'Kısa ad (Slug)',
       slugHint: 'URL’de kullanılır. Boş bırakılırsa otomatik oluşturulur.',
+      slugTaken: 'Bu kısa adı başka bir makale kullanıyor. Başka bir tane yazın veya otomatik oluşturulması için boş bırakın.',
+      articleChanged: 'Bu makale siz açtıktan sonra başka bir yerde kaydedildi. Metninizi kopyalayın, sonra makaleyi yeniden açın.',
       localeLabel: 'Dil',
       authorLabel: 'Yazar',
       authorNone: 'Yazar gösterilmesin',

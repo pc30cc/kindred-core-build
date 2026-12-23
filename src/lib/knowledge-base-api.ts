@@ -25,6 +25,8 @@ export interface KnowledgeBaseArticleInput {
    * is not a member: 400 invalid_author).
    */
   author_user_id?: string | null;
+  /** On update: the `updated_at` the edit was made on; saved since, 409 article_changed. */
+  expected_updated_at?: string;
 }
 
 export type KnowledgeBaseArticleWithCategory = KnowledgeBaseArticle & {

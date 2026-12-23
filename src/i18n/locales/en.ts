@@ -2133,6 +2133,8 @@ const en = {
       charCount: '{{count}} chars',
       slugLabel: 'Slug',
       slugHint: 'Used in URL. Auto-generated if empty.',
+      slugTaken: 'Another article already uses this slug. Choose another one, or leave it empty to have it made for you.',
+      articleChanged: 'This article was saved elsewhere after you opened it. Copy your text, then open the article again.',
       localeLabel: 'Locale',
       authorLabel: 'Author',
       authorNone: 'No author shown',

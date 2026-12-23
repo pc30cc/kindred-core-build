@@ -108,6 +108,27 @@ describe('resolveAvailability({ includeSchedule })', () => {
   });
 });
 
+describe('next_open_at across a clock change', () => {
+  const berlin = (weekly: Record<string, Array<{ from: string; to: string }>>) => ({
+    enabled: true, timezone: 'Europe/Berlin', weekly, overrides: [],
+  });
+  const nextOpen = async (business_hours: ReturnType<typeof berlin>, now: string) =>
+    (await resolveAvailability({} as never, { workspaceId: 'ws', now: new Date(now), settingsRow: { business_hours } })).next_open_at;
+
+  it('names the 23-hour day itself on the evening before it', async () => {
+    const hoursInBerlin = berlin({ sun: [{ from: '10:00', to: '18:00' }], mon: [{ from: '09:00', to: '17:00' }] });
+    // Saturday 2027-03-27, 21:30 and 23:30 in Berlin; Sunday's clocks go forward at 02:00.
+    expect(await nextOpen(hoursInBerlin, '2027-03-27T20:30:00Z')).toBe('2027-03-28T08:00:00.000Z');
+    expect(await nextOpen(hoursInBerlin, '2027-03-27T22:30:00Z')).toBe('2027-03-28T08:00:00.000Z');
+  });
+
+  it('looks at every one of the 14 days when one of them has 25 hours', async () => {
+    // Sunday 2026-10-25 (25 hours), 00:15 in Berlin; the only open day is 13 days later.
+    const hoursInBerlin = { ...berlin({}), overrides: [{ date: '2026-11-07', intervals: [{ from: '10:00', to: '12:00' }] }] };
+    expect(await nextOpen(hoursInBerlin as never, '2026-10-24T22:15:00Z')).toBe('2026-11-07T09:00:00.000Z');
+  });
+});
+
 describe('get_business_hours from the panel schedule', () => {
   const availability = {
     state: 'offline',

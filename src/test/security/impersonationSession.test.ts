@@ -28,6 +28,7 @@ const sessions = new Map<string, FakeSession>();
 const identities = new Map<string, { id: string; email: string; status: string; fullName: string | null; passwordHash?: string }>();
 const tokens = new Map<string, { targetUserId: string; createdBy: string; used: boolean }>();
 const admins = new Set<string>();
+let adminLookupDown = false;
 let nextId = 1;
 
 function addSession(token: string, userId: string, email: string) {
@@ -92,7 +93,11 @@ vi.mock('../../../server/services/auth/impersonation.js', () => ({
 }));
 
 vi.mock('../../../server/middleware/adminBypass.js', () => ({
-  isGlobalAdmin: vi.fn(async (_c: unknown, userId: string) => admins.has(userId)),
+  isGlobalAdmin: vi.fn(async (_c: unknown, userId: string) => !adminLookupDown && admins.has(userId)),
+  isGlobalAdminOrThrow: vi.fn(async (_c: unknown, userId: string) => {
+    if (adminLookupDown) throw new Error('has_role failed: down');
+    return admins.has(userId);
+  }),
 }));
 
 vi.mock('../../../server/middleware/security.js', () => ({
@@ -185,6 +190,7 @@ beforeEach(() => {
   tokens.clear();
   admins.clear();
   admins.add(ADMIN);
+  adminLookupDown = false;
   identities.set(ADMIN, { id: ADMIN, email: 'admin@example.com', status: 'active', fullName: 'Admin' });
   identities.set(USER, { id: USER, email: 'user@example.com', status: 'active', fullName: 'User One' });
   identities.set(OTHER, { id: OTHER, email: 'other@example.com', status: 'active', fullName: null });
@@ -273,6 +279,23 @@ describe('login as user', () => {
     expect(jar.gs_session).toBeUndefined();
     expect(jar.gs_impersonator).toBeUndefined();
     expect(sessions.get(userToken)?.revoked).toBe(true);
+  });
+
+  it('an admin check that cannot be made closes nothing: going back can be tried again', async () => {
+    const jar: Jar = { gs_session: 'admin-token' };
+    tokens.set('t7', { targetUserId: USER, createdBy: ADMIN, used: false });
+    await call('POST', '/api/auth/impersonate', jar, { token: 't7' });
+    const userToken = jar.gs_session;
+
+    adminLookupDown = true;
+    expect((await call('GET', '/api/auth/session', jar)).json.user.id).toBe(USER);
+    expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).status).toBe(500);
+    expect(jar).toMatchObject({ gs_session: userToken, gs_impersonator: 'admin-token' });
+    expect(sessions.get(userToken)?.revoked).toBe(false);
+
+    adminLookupDown = false;
+    expect((await call('POST', '/api/auth/impersonate/stop', jar, {})).json).toMatchObject({ restored: true });
+    expect(jar.gs_session).toBe('admin-token');
   });
 
   it('stop without an impersonation leaves a normal session alone', async () => {

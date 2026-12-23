@@ -1,9 +1,8 @@
 -- 317c — A person who deletes their own account has their files deleted too.
 --
--- delete_own_account (316) deletes the account's rows. Their files, everything
--- under users/<id>/ in storage (the profile photo, the exports of their data),
--- were left where they were, on the public CDN for the photo, and with the
--- profile the only record of them was gone.
+-- delete_own_account (316) deletes the account's rows. The account's files are
+-- everything under users/<id>/ in storage (the profile photo, the exports of
+-- their data), and the profile is the only record of them.
 --
 -- A Super Admin's deletion already removes them: the deletion worker
 -- (server/services/userDeletion/worker.ts) walks every place they can be in,

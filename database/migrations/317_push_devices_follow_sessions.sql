@@ -1,13 +1,10 @@
 -- 317 — A phone whose session has ended is not notified any more.
 --
--- mobile_push_devices keeps the phones notifications are sent to. Nothing
--- tied a row to the session it was registered with, so a phone signed out
--- from elsewhere (a password change or reset, "sign out of all other
--- sessions", one session ended in Settings → Security, a password set or an
--- account blocked by the Super Admin) kept its row enabled, and went on
--- showing customers' messages until somebody opened the app there.
---
--- Now:
+-- mobile_push_devices keeps the phones notifications are sent to. A row stands
+-- on the session it was registered with, and is off once that session ends,
+-- however it ends (signing out there, a password change or reset, "sign out of
+-- all other sessions", one session ended in Settings → Security, a password
+-- set or an account blocked by the Super Admin):
 --   1. mobile_push_devices.session_id (nullable, no foreign key): the session
 --      the app registered with, written by POST /api/push/devices on every
 --      registration. NULL: registered before this file, or by a backend that

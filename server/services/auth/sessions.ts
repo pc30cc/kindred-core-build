@@ -178,7 +178,6 @@ export type RevokeReason =
   | 'password_reset'
   | 'password_changed'
   | 'account_disabled'
-  | 'account_deleted'
   | 'admin_action';
 
 function hashToken(token: string): string {

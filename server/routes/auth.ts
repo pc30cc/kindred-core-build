@@ -40,7 +40,7 @@ import {
   setImpersonationCookies,
   clearImpersonatorCookie,
 } from '../services/auth/sessions.js';
-import { isGlobalAdmin } from '../middleware/adminBypass.js';
+import { isGlobalAdmin, isGlobalAdminOrThrow } from '../middleware/adminBypass.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { allowsMobileTokenIssuance, mutationOrigins } from '../services/platformOrigins.js';
 import { checkNewWebsite } from '../services/ownerWebsite.js';
@@ -589,7 +589,8 @@ const IMPERSONATION_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
  * The Super Admin behind the current impersonation, from the
  * `gs_impersonator` cookie: their session must still be valid, belong to
  * someone other than the signed-in (impersonated) user, and that someone
- * must still be a platform admin. Anything else → null.
+ * must still be a platform admin. Anything else → null; a lookup that fails
+ * throws, so nothing is closed on the strength of it.
  */
 async function resolveImpersonator(
   config: ServerConfig,
@@ -600,7 +601,7 @@ async function resolveImpersonator(
   if (typeof raw !== 'string' || !raw) return null;
   const session = await validateSessionToken(config, raw);
   if (!session || session.userId === currentUserId) return null;
-  if (!(await isGlobalAdmin(config, session.userId))) return null;
+  if (!(await isGlobalAdminOrThrow(config, session.userId))) return null;
   return { token: raw, session };
 }
 

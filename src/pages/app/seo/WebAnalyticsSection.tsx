@@ -13,7 +13,7 @@
  * (BreakdownTable for every "group by X, count sessions" report,
  * PagesTable for every URL-keyed report).
  */
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users, Eye, Layers, TrendingUp, Globe2, Link2, Megaphone, FileText, LogIn, LogOut,
@@ -46,6 +46,7 @@ import {
   useWebAnalyticsEventPropertyKeys, useWebAnalyticsEventPropertyBreakdown,
   useFunnels, useCreateFunnel, useDeleteFunnel, useFunnelResults, useWebAnalyticsLimits,
 } from '@/hooks/useWebAnalytics';
+import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
 import {
   WebAnalyticsApiError, type BreakdownRow, type SiteStructureNode, type FunnelStep, type TrackedEventRow,
   type TrafficSourceDimension, type GeographyDimension, type BrowsersSystemsDimension,
@@ -58,19 +59,7 @@ import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
 
-// ─── Date range ─────────────────────────────────────────────────────────
-
-type RangePreset = '7d' | '28d' | '90d';
-
-function isoDate(d: Date): string { return d.toISOString().slice(0, 10); }
-
-function rangeForPreset(preset: RangePreset): { startDate: string; endDate: string } {
-  const end = new Date();
-  const days = preset === '7d' ? 7 : preset === '28d' ? 28 : 90;
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-  return { startDate: isoDate(start), endDate: isoDate(end) };
-}
+// ─── Formatting ─────────────────────────────────────────────────────────
 
 function formatCompact(v: number): string {
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
@@ -136,7 +125,7 @@ function LiveVisitorsBadge({ workspaceId }: { workspaceId: string }) {
 function WebAnalyticsInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const [preset, setPreset] = useState<RangePreset>('28d');
-  const range = useMemo(() => rangeForPreset(preset), [preset]);
+  const range = useAnalyticsRange(preset);
 
   return (
     <div className="flex flex-col gap-4">

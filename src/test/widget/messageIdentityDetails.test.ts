@@ -252,3 +252,32 @@ describe('POST /message: the details a site passes with identify()', () => {
     }
   });
 });
+
+describe('POST /message into a conversation with no contact (a message left while the team was away)', () => {
+  beforeEach(() => {
+    Object.assign(db.rows('conversations')[0], { contact_id: null, tags: ['offline'] });
+  });
+
+  it('puts the contact the visitor has by now on it', async () => {
+    Object.assign(contact(), { name: 'Sam' });
+    const res = await postMessage(VISITOR, { conversation_id: CONV, message: 'here I am' });
+    expect(res.status).toBe(200);
+    expect(res.body.conversation_id).toBe(CONV);
+    expect(db.rows('conversations')[0]).toMatchObject({ id: CONV, contact_id: CONTACT });
+  });
+
+  it('makes none when the visitor has none', async () => {
+    db.tables.contacts = db.rows('contacts').filter((c) => c.id !== CONTACT);
+    (db.rows('visitor_sessions')[0] as Row).contact_id = null;
+    const res = await postMessage(VISITOR, { conversation_id: CONV, message: 'here I am' });
+    expect(res.status).toBe(200);
+    expect(db.rows('conversations')[0]).toMatchObject({ id: CONV, contact_id: null });
+    expect(db.rows('contacts')).toHaveLength(1);
+  });
+
+  it('never replaces the contact it has', async () => {
+    (db.rows('conversations')[0] as Row).contact_id = CUSTOMER_CONTACT;
+    await postMessage(VISITOR, { conversation_id: CONV, message: 'here I am' });
+    expect(db.rows('conversations')[0]).toMatchObject({ id: CONV, contact_id: CUSTOMER_CONTACT });
+  });
+});

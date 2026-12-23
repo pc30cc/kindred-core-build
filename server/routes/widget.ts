@@ -129,6 +129,7 @@ import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { ensureVisitorContact } from '../services/widget/anonymousContact.js';
 import { storeMessageIdentity } from '../services/widget/messageIdentity.js';
+import { findVisitorContact } from '../services/widget/visitorContact.js';
 import { isContactIdentityConflict, placeUnverifiedIdentifiers } from '../services/widget/claimedIdentity.js';
 import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import {
@@ -1130,9 +1131,10 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
   try {
     // Every visitor_sessions row this browser has ever had for this
     // workspace — a visitor can accumulate more than one session row over
-    // time (new tab, cookie renewal, etc) — and the contact whose metadata
-    // carries this visitor_id: the same scope /message's guard, /poll and
-    // the intro use (services/widget/visitorConversations.ts).
+    // time (new tab, cookie renewal, etc) — with the contact whose metadata
+    // carries this visitor_id and the conversations that name it themselves:
+    // the same scope /message's guard, /poll and the intro use
+    // (services/widget/visitorConversations.ts).
     const scope = await resolveVisitorConversationScope(supabase, workspaceId, visitorId);
     const orFilter = scopeOrFilter(scope);
     if (!orFilter) {
@@ -1395,33 +1397,8 @@ widgetRouter.post('/conversations/:id/read', widgetRateLimit('poll'), async (req
 
   const supabase = getServiceClient(config);
   try {
-    const { data: convo } = await supabase
-      .from('conversations')
-      .select('id, visitor_session_id, contact_id')
-      .eq('workspace_id', workspaceId)
-      .eq('id', conversationId)
-      .maybeSingle();
-    if (!convo) return res.status(404).json({ error: 'not found' });
-
-    const { data: sessions } = await supabase
-      .from('visitor_sessions')
-      .select('id')
-      .eq('workspace_id', workspaceId)
-      .eq('visitor_id', visitorId)
-      .limit(50);
-    const sessionIds = new Set((sessions || []).map((s) => s.id));
-
-    let owns = !!convo.visitor_session_id && sessionIds.has(convo.visitor_session_id);
-    if (!owns && convo.contact_id) {
-      const { data: contact } = await supabase
-        .from('contacts')
-        .select('id')
-        .eq('workspace_id', workspaceId)
-        .eq('id', convo.contact_id)
-        .contains('metadata', { visitor_id: visitorId })
-        .maybeSingle();
-      owns = !!contact;
-    }
+    // Theirs by the one rule (verifyConversationOwnership), like the list.
+    const owns = await ownedConversation(config, req, workspaceId);
     if (!owns) return res.status(404).json({ error: 'not found' });
 
     const readAt = new Date().toISOString();
@@ -1909,6 +1886,28 @@ async function resolveCookieVisitorSessionId(
   return (data?.id as string | undefined) ?? null;
 }
 
+/** The signed visitor's own contact, on their conversation that has none. Best effort. */
+async function linkVisitorContact(
+  supabase: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  visitorId: string,
+  conversationId: string,
+): Promise<void> {
+  try {
+    const own = await findVisitorContact(supabase, workspaceId, visitorId);
+    if (!own) return;
+    const { error } = await supabase
+      .from('conversations')
+      .update({ contact_id: own.id })
+      .eq('workspace_id', workspaceId)
+      .eq('id', conversationId)
+      .is('contact_id', null);
+    if (error) throw new Error(error.message);
+  } catch (err) {
+    console.warn('[widget-message] contact link failed:', err instanceof Error ? err.message : err);
+  }
+}
+
 /**
  * `sessionId` when it is one of the signed visitor's own sessions in this
  * workspace, else null: a session id from the body proves nothing by itself.
@@ -2264,6 +2263,8 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // The conversation named cannot take this message: not this visitor's,
     // or closed.
     let namedUnusable = false;
+    // The conversation named, when it already has its contact.
+    let withContact: string | null = null;
     // The visitor's own conversation the widget named, closed: the one a
     // message racing the inactivity close goes back to
     // (liveConversationForNextMessage, migration 284).
@@ -2278,6 +2279,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         namedUnusable = true;
       } else {
         const conv = ownership.conversation;
+        if (conv.contact_id) withContact = conv.id;
         // Threads created before the session link existed carry no
         // visitor_session_id. Fill it (never overwrite) from this visitor's
         // own cookie session so the operator's presence panel can find them.
@@ -2583,6 +2585,14 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         ipAddress: getClientIp(req),
         cfCountry: getClientCountry(req),
       });
+      // A message left while away starts a conversation with no contact when
+      // the visitor has none yet: once they have one (the pre-chat form, the
+      // details above), their next message puts it there. Never another in
+      // its place, and none is made for it: that would count as the visitor
+      // having filled the pre-chat form (GET /identity/me).
+      if (!createdConversation && withContact !== convId) {
+        await linkVisitorContact(supabase, workspaceId, signedVisitorId, convId);
+      }
     }
 
     // NOTE: the "awaiting customer reply" resume runs AFTER the visitor

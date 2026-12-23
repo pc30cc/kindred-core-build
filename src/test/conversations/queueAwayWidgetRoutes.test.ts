@@ -371,6 +371,67 @@ describe('POST /offline-messages with client_message_id (the away thread)', () =
   });
 });
 
+describe('the away thread of a visitor who is not tracked (no session, no contact): theirs like any other', () => {
+  const VISITOR = '77777777-7777-4777-8777-777777777777';
+  const OTHER = '88888888-8888-4888-8888-888888888888';
+  const list = () => call('GET', `/api/widget/conversations?workspace_id=${WS}`);
+  const poll = () => call('GET', `/api/widget/poll?workspace_id=${WS}`);
+
+  /** The message left away, answered by an operator since. */
+  async function answered(): Promise<string> {
+    const res = await leave({ message: 'سلام، قیمت؟', client_message_id: 'local_1760778000000_ab12cd' });
+    const id = res.body.conversation_id as string;
+    expect(state.db.tables.conversations![0]).toMatchObject({ id, contact_id: null, visitor_session_id: null });
+    state.db.tables.conversations![0].updated_at = new Date(NOW).toISOString();
+    state.db.tables.conversation_messages!.push({
+      id: randomUUID(), conversation_id: id, sender_type: 'agent', sender_id: SARA, body: 'بفرمایید', metadata: {}, created_at: new Date(NOW + 1000).toISOString(),
+    });
+    return id;
+  }
+
+  beforeEach(() => {
+    state.visitor = VISITOR;
+    state.db.honourOr = true;
+  });
+
+  it('their list and the poll without an id find it, with the reply', async () => {
+    const id = await answered();
+    const listed = await list();
+    expect((listed.body.conversations as Row[]).map((c) => c.id)).toEqual([id]);
+    const polled = await poll();
+    expect(polled.body.conversation_id).toBe(id);
+    expect((polled.body.messages as Row[]).map((m) => m.text)).toEqual(['سلام، قیمت؟', 'بفرمایید']);
+  });
+
+  it('reading it is recorded', async () => {
+    const id = await answered();
+    const res = await call('POST', `/api/widget/conversations/${id}/read`, { workspace_id: WS });
+    expect(res.status).toBe(200);
+    expect(state.db.tables.widget_conversation_reads).toEqual([expect.objectContaining({ conversation_id: id, visitor_id: VISITOR })]);
+  });
+
+  it('what they write next while still away goes on in it', async () => {
+    const id = await answered();
+    const res = await leave({ message: 'هنوز منتظرم', client_message_id: 'local_1760778000001_zz99yy' });
+    expect(res.body).toMatchObject({ conversation_id: id, continued: true });
+    expect(state.db.tables.conversations).toHaveLength(1);
+  });
+
+  it('makes no contact: the pre-chat form is still asked where the workspace asks it', async () => {
+    await answered();
+    expect(state.db.tables.contacts || []).toHaveLength(0);
+  });
+
+  it('it is nobody else\'s', async () => {
+    const id = await answered();
+    state.visitor = OTHER;
+    expect((await list()).body.conversations).toEqual([]);
+    expect((await poll()).body.conversation_id).toBeNull();
+    expect((await call('POST', `/api/widget/conversations/${id}/read`, { workspace_id: WS })).status).toBe(404);
+    expect(state.db.tables.widget_conversation_reads || []).toHaveLength(0);
+  });
+});
+
 describe('the offline-message mail to the owners', () => {
   it('the visitor\'s name, address and message: never in the subject or the template\'s text part, escaped for the HTML and the fallback HTML', async () => {
     const evil = '<img src=x onerror="alert(1)"> & "co"';

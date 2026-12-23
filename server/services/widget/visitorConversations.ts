@@ -17,8 +17,10 @@
  *
  * "This visitor" is the signed visitor id (the dvsid cookie or the credential
  * header, never a body field) and exactly the scope GET /conversations lists:
- * every visitor_sessions row of that id, and the contact whose metadata
- * carries it. So the live conversation here is the one the widget's list
+ * every visitor_sessions row of that id, the contact whose metadata carries
+ * it, and the conversations whose own metadata names it (a message left while
+ * the team is away by a visitor who is not tracked has neither a session nor
+ * a contact). So the live conversation here is the one the widget's list
  * makes current: the newest live row by updated_at.
  *
  * Two kinds of row are never live for this purpose:
@@ -130,8 +132,10 @@ export async function resolveVisitorConversationScope(
 
 /**
  * The scope as a PostgREST `.or()` filter on conversations, or null when it
- * matches nothing. Only UUIDs reach the filter string: an id is interpolated,
- * so anything else (a comma, a parenthesis) is dropped rather than parsed.
+ * matches nothing: the same three ways a conversation is the visitor's as
+ * verifyConversationOwnership (security.ts). Only UUIDs reach the filter
+ * string: an id is interpolated, so anything else (a comma, a parenthesis)
+ * is dropped rather than parsed.
  */
 export function scopeOrFilter(scope: VisitorConversationScope | null | undefined): string | null {
   if (!scope) return null;
@@ -139,6 +143,7 @@ export function scopeOrFilter(scope: VisitorConversationScope | null | undefined
   const sessions = scope.sessionIds.filter((id) => UUID_RE.test(id));
   if (sessions.length > 0) parts.push(`visitor_session_id.in.(${sessions.join(',')})`);
   if (scope.contactId && UUID_RE.test(scope.contactId)) parts.push(`contact_id.eq.${scope.contactId}`);
+  if (UUID_RE.test(scope.visitorId)) parts.push(`metadata->>visitor_id.eq.${scope.visitorId}`);
   return parts.length > 0 ? parts.join(',') : null;
 }
 

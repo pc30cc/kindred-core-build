@@ -4,8 +4,9 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
-import { applyKbUnlockedFilter, resolveKbLock } from '../knowledge-base/locks.js';
+import { resolveKbLock } from '../knowledge-base/locks.js';
 import { articlePassage, termCoverage, tokenize } from './passages.js';
+import { matchingArticles, matchingQna } from './knowledgeSearch.js';
 
 export interface RetrievedSource {
   kind: 'qna' | 'kb_article';
@@ -41,13 +42,7 @@ export async function retrieveSources(
   const out: RetrievedSource[] = [];
 
   // 1) Q&A pairs first (locale-preferred)
-  const { data: qna } = await sb
-    .from('ai_agent_qna')
-    .select('id,question,answer,locale')
-    .eq('workspace_id', workspaceId)
-    .eq('enabled', true)
-    .limit(200);
-  for (const row of qna || []) {
+  for (const row of await matchingQna(sb, workspaceId, { message: query })) {
     const score = Math.max(
       scoreText(query, row.question) * 1.4,
       scoreText(query, row.answer) * 0.6,
@@ -68,22 +63,8 @@ export async function retrieveSources(
   // 2) Published KB articles (locale-preferred, fallback to any). Articles
   // the plan has locked (over max_kb_articles) are invisible to the AI.
   const kbLock = await resolveKbLock(config, workspaceId);
-  const tryLocaleQuery = async (loc?: string) => {
-    let q = applyKbUnlockedFilter(
-      sb
-        .from('knowledge_base_articles')
-        .select('id,slug,locale,title,excerpt,content')
-        .eq('workspace_id', workspaceId)
-        .eq('status', 'published')
-        .eq('used_by_ai', true),
-      kbLock,
-    );
-    if (loc) q = q.eq('locale', loc);
-    const { data } = await q.limit(100);
-    return data || [];
-  };
-  let articles = await tryLocaleQuery(locale);
-  if (articles.length === 0) articles = await tryLocaleQuery(undefined);
+  let articles = await matchingArticles(sb, workspaceId, { message: query }, kbLock, locale);
+  if (articles.length === 0) articles = await matchingArticles(sb, workspaceId, { message: query }, kbLock);
 
   for (const a of articles) {
     const score = Math.max(

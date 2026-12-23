@@ -74,11 +74,14 @@ platformOriginsPublicRouter.get('/origins', async (req, res) => {
 
   try {
     const sb = getServiceClient(serverConfigOf(req));
-    const { data } = await sb
+    const { data, error } = await sb
       .from('platform_domains')
       .select('api_base_url, app_base_url, public_base_url, canonical_base_url, help_center_base_url')
       .limit(1)
       .maybeSingle();
+    // A failed query is answered, not thrown: it says nothing about the
+    // addresses, so it is never kept as the answer.
+    if (error) throw new Error(error.message);
 
     const publicBaseUrl =
       toOrigin(data?.public_base_url) ?? toOrigin(data?.canonical_base_url);
@@ -108,6 +111,9 @@ platformOriginsPublicRouter.get('/origins', async (req, res) => {
     cachedAt = Date.now();
     return res.json(cache);
   } catch {
+    // The addresses already known are still the best answer; `cachedAt` stays,
+    // so the next request reads again.
+    if (cache) return res.json(cache);
     // A client that cannot be told where to go keeps going where it was. An
     // empty answer is the safe one: the app falls back to the origin it just
     // used to ask this question.

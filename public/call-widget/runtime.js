@@ -1364,14 +1364,15 @@
     };
   }
 
-  // Publishes what the early capture got, else runs `fallback` (the original call).
-  function publishEarlyOr(theRoom, pre, kind, source, fallback) {
-    if (!pre) return fallback();
+  // Publishes what the early capture got, else runs `fallback` (the original
+  // call); that never once the widget has `left` the room (a hang-up while
+  // the browser was still asking), so no device opens for a call that is over.
+  function publishEarlyOr(theRoom, pre, kind, source, left, fallback) {
     return pre.take(kind).then(function (track) {
-      if (!track) return fallback();
+      if (!track) return left() || fallback();
       return theRoom.localParticipant.publishTrack(track, { source: source }).catch(function () {
         try { track.stop(); } catch (_) {}
-        return fallback();
+        return left() || fallback();
       });
     });
   }
@@ -1428,6 +1429,17 @@
     try {
       var room = new LK.Room(lkRoomOptions());
       self.lkRoom = room;
+      var left = function () { return self.lkRoom !== room; };
+      // A device the browser hands over once the widget has left (its prompt
+      // answered after the hang-up) is closed at once: every way the client
+      // opens one goes through createTracks, and it would hold it for 15 s.
+      var lp = room.localParticipant, open = lp.createTracks;
+      if (open) lp.createTracks = function (o) {
+        return open.call(lp, o).then(function (tracks) {
+          if (left()) tracks.forEach(function (t) { t.stop(); });
+          return tracks;
+        });
+      };
       self._attachedTracks = self._attachedTracks || {};
       var wantVideo = (self.call && self.call.call_type === 'video') || self.formData.call_type === 'video';
       var SRC = (LK.Track && LK.Track.Source) || {};
@@ -1546,7 +1558,7 @@
       // room, the live status.
       var afterMic = function () {
         self.micOn = true;
-        return (wantVideo ? publishEarlyOr(room, pre, 'video', SRC.Camera, function () {
+        return (wantVideo ? publishEarlyOr(room, pre, 'video', SRC.Camera, left, function () {
           return room.localParticipant.setCameraEnabled(true);
         }).then(function (pub) {
           if (self.lkRoom === room) self._attachLocal(pub);
@@ -1574,9 +1586,9 @@
       self._afterMic = afterMic;
       room.connect(connect.server_url, info.token, relayOptions(info)).then(function () {
         if (self.lkRoom !== room) { pre.dispose(); return; }
-        return publishEarlyOr(room, pre, 'audio', SRC.Microphone, function () {
+        return publishEarlyOr(room, pre, 'audio', SRC.Microphone, left, function () {
           return room.localParticipant.setMicrophoneEnabled(true);
-        }).then(afterMic, function () {
+        }).then(function () { if (!left()) return afterMic(); }, function () {
           pre.dispose();
           if (self.lkRoom !== room) return;
           self._media('microphone_permission_denied', 'mic_denied');
@@ -1623,11 +1635,12 @@
     } catch (_) {}
   };
 
+  // (An answer that comes once the widget has left that room changes nothing.)
   CallCenterWidgetCtor.prototype.toggleMic = function () {
-    if (!this.lkRoom) return;
-    var next = !this.micOn;
-    var self = this;
-    this.lkRoom.localParticipant.setMicrophoneEnabled(next).then(function () {
+    var self = this, room = this.lkRoom, next = !this.micOn;
+    if (!room) return;
+    room.localParticipant.setMicrophoneEnabled(next).then(function () {
+      if (self.lkRoom !== room) return;
       self.micOn = next; self.render();
     }, function () {
       // Refused (permission, device gone): the button keeps its state.
@@ -1635,10 +1648,10 @@
     });
   };
   CallCenterWidgetCtor.prototype.toggleCam = function () {
-    if (!this.lkRoom) return;
-    var next = !this.camOn;
-    var self = this;
-    this.lkRoom.localParticipant.setCameraEnabled(next).then(function (pub) {
+    var self = this, room = this.lkRoom, next = !this.camOn;
+    if (!room) return;
+    room.localParticipant.setCameraEnabled(next).then(function (pub) {
+      if (self.lkRoom !== room) return;
       self.camOn = next;
       if (next) {
         self._attachLocal(pub);
@@ -1655,6 +1668,7 @@
       }
       self.render();
     }, function () {
+      if (self.lkRoom !== room) return;
       // E7: turning the camera on was refused; the call goes on without it.
       if (next) { self.cameraDenied = true; self.error = self.t('camera_denied'); }
       self.render();

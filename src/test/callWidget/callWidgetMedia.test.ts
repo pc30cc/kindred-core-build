@@ -110,3 +110,68 @@ describe('a device whose clock is wrong', () => {
     expect(m.q('[data-screen="voice"] [role="timer"]')!.textContent).toBe('2:00');
   });
 });
+
+describe('the browser\'s microphone prompt, answered after the hang-up', () => {
+  /** In the room with the prompt open; `allow()` answers it. */
+  async function asking(init: Partial<FakeLiveKitControls> = {}, type: CallServerState['type'] = 'audio') {
+    let allow!: () => void;
+    const prompt = new Promise<void>((r) => { allow = r; });
+    const p = resumed({ state: 'active', type }, { lk: { early: true, present: ['op-a'], prompt, ...init } });
+    await settle();
+    const room = p.m.lk!.room();
+    expect(room.connected).toBe(true);
+    return { ...p, room, lp: room.localParticipant, allow: async () => { allow(); await settle(); } };
+  }
+  const live = (m: Mounted) => (m.lk!.earlyTracks ?? []).filter((t) => !t.stopped);
+
+  it.each(['audio', 'video'] as const)('%s: what it opened is closed, and nothing is asked for again', async (type) => {
+    const { m, c, room, lp, allow } = await asking({}, type);
+    m.click('[data-action="end"]');
+    expect(room.disconnected).toBe(true);
+    await allow();
+    expect(live(m)).toEqual([]);
+    expect(lp.micCalls).toEqual([]);
+    expect(lp.camCalls).toEqual([]);
+    expect(lp.published).toEqual([]);
+    expect(c.micOn).toBe(false);
+  });
+
+  it('from the microphone screen\'s own retry: closed too', async () => {
+    const { m, c, lp, allow } = await asking({ earlyDenials: 2 });
+    // Refused twice (the early request, then the original one).
+    expect(c.connectStatus).toBe('microphone_permission_denied');
+    void c.retryMicrophone!();
+    m.click('[data-action="end"]');
+    await allow();
+    expect(lp.micCalls).toEqual([true, true]);
+    expect(m.lk!.earlyTracks).toHaveLength(1);
+    expect(live(m)).toEqual([]);
+  });
+
+  it.each<[string, 'toggleCam' | 'toggleMic', 'setCameraEnabled' | 'setMicrophoneEnabled']>([
+    ['camera', 'toggleCam', 'setCameraEnabled'], ['microphone', 'toggleMic', 'setMicrophoneEnabled'],
+  ])('the %s button\'s answer, come after the hang-up, says nothing about the next screen', async (_name, press, call) => {
+    for (const ok of [true, false]) {
+      const { c, m } = resumed({ state: 'active' }, { lk: { present: ['op-a'] } });
+      await settle();
+      if (press === 'toggleMic') { c.toggleMic(); await settle(); }
+      let answer!: () => void;
+      m.lk!.room().localParticipant[call] = () => new Promise((yes, no) => { answer = ok ? () => yes(null) : () => no(new Error('late')); });
+      c[press]();
+      c.cancelCall();
+      await settle();
+      expect(c.state).toBe('online_available');
+      answer();
+      await settle();
+      expect([c.error, c.cameraDenied, c.camOn, c.micOn]).toEqual([null, false, false, false]);
+    }
+  });
+
+  it('answered during the call: the microphone is on, as before', async () => {
+    const { m, c, lp, allow } = await asking();
+    await allow();
+    expect(lp.published).toEqual([{ kind: 'audio', source: 'microphone' }]);
+    expect(live(m)).toHaveLength(1);
+    expect(c.connectStatus).toBe('in_call');
+  });
+});

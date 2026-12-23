@@ -5538,6 +5538,8 @@
     // Lightweight in-panel form. Reuses the existing identity prechat backend
     // for contact details and the existing message endpoint for the message.
     // No new endpoints, no parallel submission system, no localStorage drafts.
+    var fallbackDraft = {};   // what the visitor typed into it and did not send yet
+    var fallbackHtml = null;  // the form as last drawn
     function renderContactFallback(body, identity, locale, presence, onSent) {
       // Opened because the monthly chat quota is full (phase 4): say so
       // instead of "the team is offline", and keep what the visitor typed.
@@ -5550,19 +5552,27 @@
       var formPresence = quotaDriven
         ? Object.assign({}, presence || {}, { introLabel: t('quotaFullIntro') })
         : offlineText ? Object.assign({}, presence || {}, { introLabel: offlineText }) : presence;
-      body.innerHTML = Presentation.contactFallbackHtml(
+      var html = Presentation.contactFallbackHtml(
         identity,
         (identityStore.get().contact) || {},
         locale,
         formPresence,
       );
+      if (ctx.__quotaDraft) {
+        fallbackDraft.message = ctx.__quotaDraft;
+        ctx.__quotaDraft = '';
+      } else if (html === fallbackHtml && body.querySelector('[data-fb="message"]')) {
+        // The same form is on screen: it stays, with its focus, its errors
+        // and a send under way.
+        return;
+      }
+      var focused = body.getRootNode().activeElement;
+      var focusKey = focused && body.contains(focused) ? focused.getAttribute('data-fb') : null;
+      var caret = focusKey ? [focused.selectionStart, focused.selectionEnd] : null;
+      body.innerHTML = fallbackHtml = html;
       var draftEl = body.querySelector('[data-fb="message"]');
       // As long as a chat message may be (POST /message and /offline-messages).
       if (draftEl) draftEl.maxLength = MAX_MESSAGE_CHARS;
-      if (ctx.__quotaDraft) {
-        if (draftEl) draftEl.value = ctx.__quotaDraft;
-        ctx.__quotaDraft = '';
-      }
 
       var statusEl = body.querySelector('[data-fb-status]');
       var submitBtn = body.querySelector('[data-fb-submit]');
@@ -5581,7 +5591,13 @@
       }
       ['name', 'email', 'phone', 'message'].forEach(function (k) {
         var input = body.querySelector('[data-fb="' + k + '"]');
-        if (input) input.addEventListener('input', function () { clearErr(k); });
+        if (!input) return;
+        if (fallbackDraft[k] != null) input.value = fallbackDraft[k];
+        input.addEventListener('input', function () { fallbackDraft[k] = input.value; clearErr(k); });
+        if (k !== focusKey) return;
+        input.focus();
+        // (An e-mail field has no caret to set.)
+        try { input.setSelectionRange(caret[0], caret[1]); } catch (_) {}
       });
 
       if (!submitBtn) return;
@@ -5652,6 +5668,8 @@
             });
           })
           .then(function (data) {
+            fallbackDraft = {};
+            fallbackHtml = null; // the next one is a new form
             // captured: false only happens for the honeypot path; treat
             // visually as success since the real path always returns true.
             if (data && data.conversation_id) {
@@ -11221,6 +11239,7 @@
     // Re-render body when presence flips so fallback/normal swap takes effect.
     // Never under a visitor typing into the leave-a-message form: it stays
     // (the server takes the message whatever the team's state by then).
+    // (Any other repaint keeps what is typed: renderContactFallback.)
     presenceStore.subscribe(function () {
       var at = shellStore.get().activeTab;
       if (at === 'chat' && body && Array.prototype.some.call(body.querySelectorAll('[data-fb]'), function (el) { return el.value !== (el.defaultValue || ''); })) return;

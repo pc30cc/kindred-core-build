@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import com.platform.app.core.model.SenderType
+import java.util.UUID
 
 /**
  * One open conversation: its transcript, its draft, and everything the header
@@ -560,22 +561,47 @@ class ChatViewModel(
         _sayNowVoice.value = voice
     }
 
+    /** A dictation as it was last sent, and the id it went under. */
+    private data class SayNowAttempt(
+        val conversationId: String,
+        val body: String,
+        val voice: SayNowVoice,
+        val clientMessageId: String,
+    )
+
+    /** The dictation still without an answer: sent again unchanged, it is the same one. */
+    private var sayNowAttempt: SayNowAttempt? = null
+
     fun sayNow() {
         val id = conversationId ?: return
         val body = _draft.value.trim()
         if (body.isEmpty() || _sending.value) return
         _sending.value = true
         val typed = _draft.value
+        val voice = _sayNowVoice.value
+        val attempt = sayNowAttempt
+            ?.takeIf { it.conversationId == id && it.body == body && it.voice == voice }
+            ?: SayNowAttempt(id, body, voice, UUID.randomUUID().toString())
+        sayNowAttempt = attempt
         viewModelScope.launch {
-            runCatchingUnlessCancelled { api.aiSayNow(id, body, _sayNowVoice.value) }
+            runCatchingUnlessCancelled { api.aiSayNow(id, body, voice, attempt.clientMessageId) }
                 .onSuccess {
+                    sayNowAttempt = null
                     _draft.compareAndSet(typed, "")
                     refresh("say now")
                     // Say-now hands the thread back to the AI: its row has
                     // to move to the AI's queue and its composer change.
                     sync.coordinator.onLocalChange(id, "say now", thread = false)
                 }
-                .onFailure { _notice.value = it.displayText(language()) }
+                .onFailure { error ->
+                    _notice.value = error.displayText(language())
+                    // The AI no longer holds this conversation and nothing
+                    // was sent. The words stay in the box, and the row read
+                    // again turns it into the operator's own composer.
+                    if (error is ApiError.Server && error.status == 409) {
+                        sync.coordinator.onLocalChange(id, "say now refused")
+                    }
+                }
             _sending.value = false
         }
     }

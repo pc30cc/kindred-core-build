@@ -343,8 +343,14 @@ interface ServerApi {
 
     suspend fun claim(conversationId: String, workspaceId: String)
 
-    /** Has the assistant say something, in the operator's chosen voice. */
-    suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice)
+    /**
+     * Has the assistant say something, in the operator's chosen voice.
+     *
+     * [clientMessageId] (8 to 64 characters) belongs to one dictation. Sent
+     * again with the same one, a request whose answer was lost is answered
+     * with the message already delivered rather than delivered twice.
+     */
+    suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String)
 
     /**
      * Changes whatever is named and leaves the rest alone.

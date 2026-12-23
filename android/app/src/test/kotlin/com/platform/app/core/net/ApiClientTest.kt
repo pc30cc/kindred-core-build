@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.platform.app.core.AppBrand
 import com.platform.app.core.model.EmailDraft
+import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.storage.GeneratedConfig
 import com.platform.app.core.storage.PlatformOrigin
 import com.platform.app.core.storage.SecureStore
@@ -145,5 +146,24 @@ class ApiClientTest {
         )
         val body = wire.sent.single().json()
         assertTrue(body, "\"client_request_id\":\"mail-0001\"" in body)
+    }
+
+    /**
+     * The server writes the message with a model before it answers, 40
+     * seconds and more: the 20 of an ordinary request, or a minute's
+     * silence, would call a delivered message failed.
+     */
+    @Test
+    fun `a dictation carries its id and waits for the model`() = runBlocking {
+        val wire = Wire { "{}" }
+        client(wire).aiSayNow("c-1", "We ship on Monday", SayNowVoice.SPECIALIST, "dictation-1")
+        val request = wire.sent.single()
+        val body = request.json()
+        assertTrue(body, "\"client_message_id\":\"dictation-1\"" in body)
+        val limits = request.getCapabilityOrNull(HttpTimeoutCapability)!!
+        assertEquals(90_000L, limits.requestTimeoutMillis)
+        assertEquals(90_000L, limits.socketTimeoutMillis)
+        // A host that cannot be reached is still said soon.
+        assertEquals(20_000L, limits.connectTimeoutMillis)
     }
 }

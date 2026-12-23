@@ -280,7 +280,7 @@ class SampleApi : ServerApi {
     override suspend fun takeOverConversation(conversationId: String, workspaceId: String) {}
     override suspend fun setSpam(spam: Boolean, conversationId: String, workspaceId: String) {}
     override suspend fun claim(conversationId: String, workspaceId: String) {}
-    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice) {}
+    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String) {}
 
     override suspend fun updateConversation(
         conversationId: String,

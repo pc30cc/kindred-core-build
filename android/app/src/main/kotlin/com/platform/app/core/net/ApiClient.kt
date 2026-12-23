@@ -391,9 +391,18 @@ class ApiClient(
         body: Any?,
         headers: Map<String, String>,
         transfer: Boolean = false,
+        waitMs: Long? = null,
     ) {
         this.method = method
         if (transfer) longTransfer()
+        // The answer comes in one piece at the end, so the limit on silence
+        // moves with the limit on the whole.
+        waitMs?.let {
+            timeout {
+                requestTimeoutMillis = it
+                socketTimeoutMillis = it
+            }
+        }
         header("Accept", "application/json")
         // The same thing `LoginBody.client` says, said again where a
         // serializer cannot drop it. `server/routes/auth.ts` accepts
@@ -416,10 +425,11 @@ class ApiClient(
         body: Any? = null,
         headers: Map<String, String> = emptyMap(),
         transfer: Boolean = false,
+        waitMs: Long? = null,
     ): HttpResponse {
         val url = url(path, query)
         return try {
-            http.request(url) { standard(method, body, headers, transfer) }
+            http.request(url) { standard(method, body, headers, transfer, waitMs) }
         } catch (t: Throwable) {
             // Cancellation is the caller going away, not the network failing
             // — wrapping it would turn a closed screen into an error message.
@@ -786,16 +796,22 @@ class ApiClient(
     }
 
     @Serializable
-    private data class SayNowBody(val body: String, val attribution: String)
+    private data class SayNowBody(
+        val body: String,
+        val attribution: String,
+        /** One dictation's id: repeated, it is answered with the message already delivered. */
+        val client_message_id: String,
+    )
 
-    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice) {
+    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String) {
         build(
             HttpMethod.Post,
             "/api/ai-agent/conversations/${conversationId.urlPath()}/ai-say-now",
             // The server's field is `attribution`; the app calls it a voice,
             // and renaming the wire format to match would be a server change
             // for the sake of a label.
-            body = SayNowBody(body, voice.wireValue),
+            body = SayNowBody(body, voice.wireValue, clientMessageId),
+            waitMs = SAY_NOW_TIMEOUT_MS,
         ).orThrow()
     }
 
@@ -1766,6 +1782,12 @@ class ApiClient(
 
         /** The launch's question of where the platform lives; see askOrigins. */
         const val ORIGIN_TIMEOUT_MS = 5_000L
+
+        /**
+         * The server writes the message with a model before it answers, and
+         * moves to the next model when one is slow: 40 s and more.
+         */
+        const val SAY_NOW_TIMEOUT_MS = 90_000L
 
         /**
          * Never in that log, not even in debug: a password, or a body that

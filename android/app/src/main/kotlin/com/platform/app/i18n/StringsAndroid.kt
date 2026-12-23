@@ -496,6 +496,13 @@ object StrAndroid {
         Language.TR -> "Bu fotoğraf okunamadı. Başka bir tane deneyin."
     }
 
+    /** "Send with AI" on a conversation the AI has meanwhile handed over; the words are still in the box. */
+    fun notAiManaged(l: Language): String = when (l) {
+        Language.EN -> "The AI no longer handles this conversation. Your message was not sent."
+        Language.FA -> "این گفتگو دیگر در دست هوش مصنوعی نیست. پیام شما ارسال نشد."
+        Language.TR -> "Bu görüşme artık yapay zekâda değil. Mesajınız gönderilmedi."
+    }
+
     /** A team message over the server's length limit, said before it is sent. */
     fun messageTooLong(l: Language, limit: Int): String = when (l) {
         Language.EN -> "This message is too long — ${Format.number(limit, l)} characters at most."

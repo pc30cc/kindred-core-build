@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.platform.app.core.model.CallChannel
 import com.platform.app.core.model.EffectiveBool
 import com.platform.app.core.model.Entitlements
+import com.platform.app.core.model.Workspace
 import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
@@ -87,6 +88,9 @@ class MobileAppLockStateTest {
     private class PlanApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
         val plans = mutableMapOf<String, Boolean?>()
         val failing = mutableSetOf<String>()
+        val joined = mutableListOf<Workspace>()
+
+        override suspend fun workspaces(): List<Workspace> = real.workspaces() + joined
 
         // Nothing stored: the launch's own restore signs nobody in.
         override suspend fun hasToken(): Boolean = false
@@ -325,6 +329,34 @@ class MobileAppLockStateTest {
         assertFalse(app.mobileAppLocked.value)
         assertEquals(emptySet<String>(), hooks.known)
         assertEquals(listOf(true, false), hooks.locks)
+    }
+
+    /**
+     * A ring for a workspace joined since the list was read, answered while
+     * the app stands locked over another: the shell stands still under the
+     * card, so the list is read again from here.
+     */
+    @Test
+    fun `a ring for a workspace joined since is answered there from under the lock`() = runTest(dispatcher) {
+        val api = PlanApi()
+        api.plans["ws-1"] = false
+        val app = state(api)
+        signIn(app)
+        settle()
+        assertTrue(app.mobileAppLocked.value)
+        api.joined += Workspace(id = "ws-3", name = "Third", slug = "third")
+
+        assertTrue(app.openIncomingCall(IncomingCallLink("call-1", "ws-3", CallChannel.AUDIO, "Sara", answer = true, colleagueId = "u-2")))
+        settle()
+        assertEquals("ws-3", app.selectedWorkspace.value?.id)
+        assertEquals("call-1", app.resolvePendingCall()?.callId)
+
+        app.selectWorkspace(app.workspaces.value.first { it.id == "ws-1" })
+        settle()
+        assertTrue(app.mobileAppLocked.value)
+        app.openIncomingCall(IncomingCallLink("call-2", "ws-9", CallChannel.AUDIO, "Sara", answer = true, colleagueId = "u-2"))
+        settle()
+        assertNull("one for a workspace of somebody else's is dropped", app.pendingCall.value)
     }
 
     /** What a ring that cold-starts the app reads (AppGraph): per account, and nobody else's. */

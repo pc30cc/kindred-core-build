@@ -340,7 +340,7 @@ fun AppShell(
         val call = appState.resolvePendingCall()
         if (call == null) {
             // Dropped rather than still waiting — rung for a workspace this
-            // operator's list does not have (joined since the list was read):
+            // operator does not have, by the list just read again for it:
             // no call screen will open, so none will take the app back off
             // the lock screen, which the ring's tap put it over. Left there,
             // whatever is open — an inbox, a customer's chat — shows to

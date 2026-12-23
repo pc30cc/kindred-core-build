@@ -6,11 +6,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.platform.app.core.model.Account
 import com.platform.app.core.model.AccountProfile
+import com.platform.app.core.model.CallChannel
 import com.platform.app.core.model.User
 import com.platform.app.core.model.Workspace
 import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.push.IncomingCallLink
 import com.platform.app.core.push.PushPayload
 import com.platform.app.core.storage.Preferences
 import com.platform.app.core.storage.SecureStore
@@ -214,6 +216,74 @@ class FastLaunchTest {
         api.offline = false
 
         assertNull(app.pendingLink.first { it == null })
+        app.settle()
+    }
+
+    /** An app that has read the server's list, on a clock the test moves. */
+    private suspend fun openedOnServerList(api: OfflineApi): AppState {
+        val app = AppState(api, remember(SampleApi().currentUser()), Preferences(store), nanoTime = { nanos })
+        app.avatarUrl.first { it != null }
+        return app
+    }
+
+    private var nanos = 0L
+
+    @Test
+    fun `a tap for a workspace joined since the list was read opens there`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnServerList(api)
+        api.list = SampleApi().workspaces() + third
+
+        app.openFromNotification(message)
+        assertNull("followed before the list was read again", app.resolvePendingLink())
+        app.workspaces.first { list -> list.any { it.id == "ws-3" } }
+        assertEquals(message, app.resolvePendingLink())
+        assertEquals(third, app.selectedWorkspace.value)
+
+        val ring = IncomingCallLink("call-1", "ws-4", CallChannel.AUDIO, "Sara", answer = true, colleagueId = "u-2")
+        api.list = SampleApi().workspaces() + third.copy(id = "ws-4")
+        app.openIncomingCall(ring)
+        assertNull(app.resolvePendingCall())
+        app.workspaces.first { list -> list.any { it.id == "ws-4" } }
+        assertEquals(ring, app.resolvePendingCall())
+        app.settle()
+    }
+
+    @Test
+    fun `a tap for a workspace still not listed, or that cannot be asked about, is dropped`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnServerList(api)
+        val before = app.selectedWorkspace.value
+
+        app.openFromNotification(message)
+        assertNull(app.resolvePendingLink())
+        assertNull(app.pendingLink.first { it == null })
+
+        api.offline = true
+        app.openIncomingCall(IncomingCallLink("call-1", "ws-3", CallChannel.AUDIO, "Sara", answer = true, colleagueId = "u-2"))
+        assertNull(app.resolvePendingCall())
+        assertNull("it would hold the app over the lock screen", app.pendingCall.first { it == null })
+        assertEquals(before, app.selectedWorkspace.value)
+        app.settle()
+    }
+
+    @Test
+    fun `back in the foreground, a list over five minutes old is read again`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnServerList(api)
+        val before = app.workspaces.value
+        api.list = listOf(third)
+
+        nanos += 4 * 60 * 1_000_000_000L
+        app.onForeground()
+        repeat(20) { testScheduler.runCurrent(); Thread.sleep(5) }
+        assertEquals("read again too soon", before, app.workspaces.value)
+
+        nanos += 2 * 60 * 1_000_000_000L
+        app.onForeground()
+        // The one left meanwhile is left here too.
+        assertEquals(third, app.selectedWorkspace.first { it?.id == "ws-3" })
+        assertEquals(listOf(third), app.workspaces.value)
         app.settle()
     }
 

@@ -8,7 +8,8 @@
  *     sent again on the next pass;
  *   - a message meant for the panel is shown once, however long the runtime
  *     takes, and only on the page it was picked for;
- *   - a new page is a new address, not every history call.
+ *   - a new page is a new address, not every history call;
+ *   - a browser that keeps nothing of the site's still runs the messages.
  *
  * @vitest-environment jsdom
  */
@@ -40,7 +41,14 @@ function rule(mode: Mode, over: Dict = {}) {
 const doms: JSDOM[] = [];
 afterEach(() => { while (doms.length) doms.pop()!.window.close(); });
 
-function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unknown>; url?: string } = {}) {
+interface Visit {
+  rules?: Dict[]; ai?: boolean; answer?: () => Promise<unknown>; url?: string;
+  /** Before the engine starts: the browser this page runs in. */
+  browser?: (win: Window & typeof globalThis) => void;
+  /** The runtime is there when the engine starts, and reports this. */
+  runtime?: { widgetOpen?: boolean; conversationActive?: boolean };
+}
+function visit(opts: Visit = {}) {
   const dom = new JSDOM('<!doctype html><title>Shoes</title><body></body>', { url: opts.url || 'https://shop.example/shoes', runScripts: 'outside-only', pretendToBeVisual: true });
   doms.push(dom);
   const win = dom.window as unknown as Dict & {
@@ -54,6 +62,13 @@ function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unkn
   win.setTimeout = (fn: () => void, ms = 0) => { timers.set(++seq, { at: now + ms, every: 0, fn }); return seq; };
   win.setInterval = (fn: () => void, ms: number) => { timers.set(++seq, { at: now + ms, every: ms, fn }); return seq; };
   win.clearTimeout = win.clearInterval = (id: number) => { timers.delete(id); };
+  const PageDate = win.Date as DateConstructor;
+  const opened = Date.now();
+  win.Date = class extends PageDate {
+    constructor(...at: [] | [string]) { super(at.length ? at[0] : opened + now); }
+    static now() { return opened + now; }
+  };
+  opts.browser?.(dom.window as unknown as Window & typeof globalThis);
   const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
   async function advance(ms: number) {
     const end = now + ms;
@@ -83,11 +98,14 @@ function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unkn
   const listeners: Array<() => void> = [];
   let loaded = false;
   let online = false;
+  let asked = 0;
   const surfaces: Surface[] = [];
+  let state = { widgetOpen: false, conversationActive: false, callActive: false, prechatOpen: false, visitorTyping: false, visitorReplied: false, ...opts.runtime };
+  let onChange: (s: typeof state) => void = () => {};
   const host: Dict = {
-    startedAt: Date.now() - 60_000,
+    startedAt: opened - 60_000,
     configData: { _apiBase: 'https://api.test', locale: 'fa', position: 'bottom-right', templateId: 'default', brandName: 'نیلوفر' },
-    workspaceId: 'ws-1', isOpen: () => false, runtimeLoaded: () => loaded, sessionToken: () => 'tok-1',
+    workspaceId: 'ws-1', isOpen: () => state.widgetOpen, runtimeLoaded: () => loaded, sessionToken: () => 'tok-1',
     shellContentEl: () => shell, visitorIsNew: () => false, online: () => online,
     warn: vi.fn(), log: () => {}, tracks: () => true, vh: (h: Dict) => h,
     recoverPost: vi.fn(() => Promise.resolve({ ok: true })),
@@ -96,6 +114,23 @@ function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unkn
     preloadRuntimeForSmart: vi.fn(), triggerOpen: vi.fn(),
     onHistoryChange: (cb: () => void) => { listeners.push(cb); },
   };
+  /** The runtime's files are in: it takes surfaces from now on. */
+  function runtimeArrives() {
+    loaded = true;
+    win.__gs_runtime = { _instance: {
+      // As runtime.js: never over a conversation, a call or a form.
+      showSmart: (s: Surface) => {
+        asked++;
+        if (state.conversationActive || state.callActive || state.prechatOpen) return false;
+        surfaces.push(s);
+        return true;
+      },
+      hideSmart: () => {},
+      getSmartInteractionState: () => state,
+      onSmartInteractionChange: (cb: typeof onChange) => { onChange = cb; return () => {}; },
+    } };
+  }
+  if (opts.runtime) runtimeArrives();
   win.__gs_smart_start(host, { smart: { rules: opts.rules || [], aiProactive: { enabled: !!opts.ai, mode: 'active' } } });
   return {
     advance, flush, posts,
@@ -104,16 +139,11 @@ function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unkn
     bubbles: () => Array.from(shell.querySelectorAll('.smart-nudge:not(.leaving)')) as HTMLElement[],
     surfaces,
     session: () => JSON.parse(win.sessionStorage.getItem(SESSION)!) as { pages: number; rules: Record<string, number> },
-    /** The runtime's files are in: it takes surfaces from now on. */
-    runtimeArrives() {
-      loaded = true;
-      win.__gs_runtime = { _instance: {
-        showSmart: (s: Surface) => { surfaces.push(s); return true; },
-        hideSmart: () => {},
-        getSmartInteractionState: () => ({ widgetOpen: false, conversationActive: false, callActive: false, prechatOpen: false, visitorTyping: false, visitorReplied: false }),
-        onSmartInteractionChange: () => () => {},
-      } };
-    },
+    runtimeArrives,
+    /** How often the runtime was asked to show something, refusals included. */
+    asked: () => asked,
+    /** What the runtime reports: the panel opened or closed, a conversation began. */
+    reports(next: Partial<typeof state>) { state = { ...state, ...next }; onChange(state); },
     /** A router's or a script's history call, as the loader's shared patch reports it. */
     history(fn: 'pushState' | 'replaceState', address?: string) {
       win.history[fn]({ k: Math.random() }, '', address);
@@ -239,5 +269,24 @@ describe('a new page is a new address', () => {
     page.history('replaceState', address);
     page.popstate();
     expect(page.session().pages).toBe(2);
+  });
+});
+
+describe('a browser that keeps nothing of the site\'s', () => {
+  const BLOCKED: Array<[string, (win: Window & typeof globalThis) => unknown]> = [
+    ['reading the storage throws', (win) => { throw new win.DOMException('The operation is insecure.', 'SecurityError'); }],
+    ['there is no storage', () => null],
+  ];
+  it.each(BLOCKED)('%s: the message shows, and once dismissed it is gone from the page', async (_name, get) => {
+    const page = visit({
+      rules: [rule('launcher_nudge', { frequency_config: { mode: 'always' } })],
+      browser: (win) => {
+        for (const kind of ['sessionStorage', 'localStorage']) Object.defineProperty(win, kind, { get: () => get(win) });
+      },
+    });
+    expect(page.bubbles()).toHaveLength(1);
+    (page.bubbles()[0].querySelector('[data-smart-dismiss]') as HTMLElement).click();
+    await page.advance(60_000);
+    expect(page.shownEvents()).toHaveLength(1);
   });
 });

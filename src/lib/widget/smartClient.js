@@ -155,25 +155,36 @@ window.__gs_smart_start = function (host, config) {
   function writeJson(store, key, value) {
     if (tracks()) try { store.setItem(key, JSON.stringify(value)); } catch (_) {}
   }
+  // A browser that keeps nothing of the site's throws when the storage itself
+  // is read, or has none: what is counted then lives as long as the page.
+  function storage(name) {
+    try { var kept = window[name]; kept.getItem(""); return kept; } catch (_) {}
+    var memory = {};
+    return {
+      getItem: function (key) { return memory[key] || null; },
+      setItem: function (key, value) { memory[key] = value; },
+    };
+  }
+  var sessionStore = storage("sessionStorage"), localStore = storage("localStorage");
   function dayKey() { return new Date().toISOString().slice(0, 10); }
   function weekKey() { return isoWeekKey(new Date()); }
   function ruleVersion(rule) { return rule.version || 1; }
 
   var sessionKey = buildSessionKey(WORKSPACE_ID);
-  var session = readJson(window.sessionStorage, sessionKey);
+  var session = readJson(sessionStore, sessionKey);
   if (!session.rules) session.rules = {};
   session.pages = (Number(session.pages) || 0) + 1;
   if (!session.seed) session.seed = String(Date.now()) + "-" + Math.random().toString(36).slice(2, 8);
-  writeJson(window.sessionStorage, sessionKey, session);
+  writeJson(sessionStore, sessionKey, session);
 
   // No identity data is ever stored here — only counters/flags keyed by
   // workspace + rule + rule VERSION, so publishing a new version starts
   // with a clean slate (never inherits the old version's state).
   function readRuleRecord(rule) {
-    return readJson(window.localStorage, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)));
+    return readJson(localStore, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)));
   }
   function writeRuleRecord(rule, rec) {
-    writeJson(window.localStorage, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)), rec);
+    writeJson(localStore, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)), rec);
   }
 
   function frequencyState(rule) {
@@ -198,7 +209,7 @@ window.__gs_smart_start = function (host, config) {
     rec.last = Date.now();
     writeRuleRecord(rule, rec);
     session.rules[rule.id] = (Number(session.rules[rule.id]) || 0) + 1;
-    writeJson(window.sessionStorage, sessionKey, session);
+    writeJson(sessionStore, sessionKey, session);
   }
   function markRule(rule, field) {
     var rec = readRuleRecord(rule);
@@ -237,7 +248,7 @@ window.__gs_smart_start = function (host, config) {
     session.pages = (Number(session.pages) || 0) + 1;
     navGeneration++;
     recordJourneyPage();
-    writeJson(window.sessionStorage, sessionKey, session);
+    writeJson(sessionStore, sessionKey, session);
   }
 
   // ─── AI Proactive Nudge — bounded visitor journey (additive) ──────────
@@ -265,7 +276,7 @@ window.__gs_smart_start = function (host, config) {
   }
   // Record the initial page load (subsequent navigations go through resetPageSignals above).
   recordJourneyPage();
-  writeJson(window.sessionStorage, sessionKey, session);
+  writeJson(sessionStore, sessionKey, session);
 
   function aiJourneyContext() {
     var current = session.journey.length ? session.journey[session.journey.length - 1] : { path: window.location.pathname || "/", title: document.title || "", ts: Date.now() };
@@ -363,13 +374,13 @@ window.__gs_smart_start = function (host, config) {
       function () {
         if (data.topic && session.aiFreq.dismissedTopics.indexOf(data.topic) === -1) {
           session.aiFreq.dismissedTopics.push(data.topic);
-          writeJson(window.sessionStorage, sessionKey, session);
+          writeJson(sessionStore, sessionKey, session);
         }
         reportAiEvent(data.nudgeId, "dismissed");
       },
       function () {
         session.aiFreq.lastEngaged = true;
-        writeJson(window.sessionStorage, sessionKey, session);
+        writeJson(sessionStore, sessionKey, session);
         reportAiEvent(data.nudgeId, "cta_clicked");
         runAiNudgeAction(data);
       });
@@ -378,7 +389,7 @@ window.__gs_smart_start = function (host, config) {
     session.aiFreq.lastShownAt = Date.now();
     session.aiFreq.lastTopic = data.topic || null;
     session.aiFreq.lastEngaged = false;
-    writeJson(window.sessionStorage, sessionKey, session);
+    writeJson(sessionStore, sessionKey, session);
     lastSurfaceAt = Date.now();
     reportAiEvent(data.nudgeId, "shown");
     return true;
@@ -398,7 +409,7 @@ window.__gs_smart_start = function (host, config) {
       aiNudgeInFlight = false;
       session.aiFreq.lastFingerprint = eligibility.fingerprint;
       session.aiFreq.lastEvalAt = Date.now();
-      writeJson(window.sessionStorage, sessionKey, session);
+      writeJson(sessionStore, sessionKey, session);
     }
     fetch(apiBase + "/api/widget/nudge/evaluate", {
       method: "POST",

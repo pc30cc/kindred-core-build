@@ -16,6 +16,14 @@ import { bridgeUserAgent } from './userAgent.js';
 import { SessionRelay } from './sessionRelay.js';
 import { LiveView, type BridgeLiveStep } from './live.js';
 
+/**
+ * A database that restarts or drops a connection is waited out this long; one
+ * that is still not there ends the worker, which starts afresh.
+ */
+export const DATABASE_WAIT_MS = 2 * 60_000;
+/** A visit goes on without a renewed lease (45 seconds) only while nobody else can take its site. */
+const LEASE_WAIT_MS = 30_000;
+
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
   'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline','widget_disabled','verification_required']);
@@ -138,15 +146,19 @@ export async function startWidgetBridgeWorker() {
       try {
         await withSiteDeadline((async () => {
           assertBridgeTarget(contact.url);
+          let renewedAt = Date.now();
           await store.recover(contact);
-          // A slow navigation must still renew its lease. Failure closes the
-          // context, so a partitioned worker cannot keep sending indefinitely.
+          // A slow navigation must still renew its lease. A lease that is gone, or
+          // not renewed for too long, closes the context, so a partitioned worker
+          // cannot keep sending indefinitely.
+          const leave = () => { stopped = true; void context?.close().catch(() => {}); };
           heartbeat = setInterval(() => {
+            if (Date.now() - renewedAt > LEASE_WAIT_MS) { leave(); return; }
             if (heartbeatBusy) return;
             heartbeatBusy = true;
-            void store.alive(contact).then(alive => {
-              if (!alive) { stopped = true; void context?.close().catch(() => {}); }
-            }).catch(() => { stopped = true; void context?.close().catch(() => {}); }).finally(() => { heartbeatBusy = false; });
+            const askedAt = Date.now();
+            void store.alive(contact).then(alive => { if (alive) renewedAt = askedAt; else leave(); })
+              .catch(() => {}).finally(() => { heartbeatBusy = false; });
           }, 5000);
           const storageState = contact.session_envelope
             ? JSON.parse(decryptPluginSecret(contact.session_envelope, config.encryptionKey)) : undefined;
@@ -237,6 +249,7 @@ export async function startWidgetBridgeWorker() {
     let lastHealth = 0;
     let lastRoutes = 0;
     let askingMac = false;
+    let databaseGoneAt = 0;
     while (!stopping) {
       if (Date.now() - lastRoutes > 10000) {
         lastRoutes = Date.now();
@@ -252,19 +265,31 @@ export async function startWidgetBridgeWorker() {
         await store.reportRoutes(routes).catch(() => {});
       }
       if (!browser.isConnected()) throw new Error('browser_disconnected');
-      if (Date.now() - lastReap > 10000) { await store.reap(); lastReap = Date.now(); }
-      if (active.size < maxContexts) {
-        const contact = await store.claim(routes);
-        if (contact) {
-          const job = run(contact).finally(() => active.delete(contact.id));
-          active.set(contact.id, job);
+      // What failed is asked again at the next turn: after a failure one of the
+      // two always is, so getting to the end means the database answers.
+      try {
+        if (Date.now() - lastReap > 10000) { await store.reap(); lastReap = Date.now(); }
+        if (active.size < maxContexts) {
+          const contact = await store.claim(routes);
+          if (contact) {
+            const job = run(contact).finally(() => active.delete(contact.id));
+            active.set(contact.id, job);
+          }
         }
+        if (databaseGoneAt) console.log('[widget-bridge] the database answers again');
+        databaseGoneAt = 0;
+      } catch (err) {
+        if (!databaseGoneAt) {
+          databaseGoneAt = Date.now();
+          console.warn(`[widget-bridge] the database does not answer, trying again: ${(err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 300)}`);
+        }
+        if (Date.now() - databaseGoneAt > DATABASE_WAIT_MS) throw err;
       }
       if (Date.now() - lastHealth > 10000) {
         writeFileSync('/tmp/widget-bridge-health', String(Date.now())); lastHealth = Date.now();
       }
       // Straight on to the next site when this one is done.
-      await pause(active.size ? 500 : 250);
+      await pause(databaseGoneAt ? 1000 : active.size ? 500 : 250);
     }
   } finally {
     stopping = true;

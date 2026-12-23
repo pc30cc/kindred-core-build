@@ -9,6 +9,8 @@ import type { Queryable } from '../../../server/db/postgrest/types.js';
 const world = vi.hoisted(() => ({
   pool: null as unknown as Queryable & { end: () => Promise<void> },
   onQuery: (_sql: string) => {},
+  /** Throws for a query the database never got (it is restarting). */
+  beforeQuery: (_sql: string) => {},
   crash: () => {},
   open: async (_url: string) => {},
   adapter: null as unknown as { prepare: () => Promise<void>; send: (body: string) => Promise<boolean>; receive: () => Promise<Array<{ key: string; body: string }>> },
@@ -38,7 +40,7 @@ vi.mock('../../../server/services/widgetBridge/config.js', async importOriginal 
 }));
 vi.mock('../../../worker/widget-bridge/targetGuard.js', () => ({ guardBridgePage: async () => () => {} }));
 vi.mock('../../../worker/widget-bridge/adapters.js', () => ({ makeAdapter: async () => world.adapter }));
-import { startWidgetBridgeWorker } from '../../../worker/widget-bridge/index.js';
+import { DATABASE_WAIT_MS, startWidgetBridgeWorker } from '../../../worker/widget-bridge/index.js';
 
 // Each test runs the real loop, whose own pauses add up on a busy machine.
 vi.setConfig({ testTimeout: 20000 });
@@ -51,6 +53,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(new URL('../../../deploy/widget-bridge/schema.sql', import.meta.url), 'utf8'));
   world.pool = {
     query: async <R>(sql: string, values?: unknown[]) => {
+      world.beforeQuery(sql);
       const result = await db.query<R>(sql, values); world.onQuery(sql);
       return { rows: result.rows, rowCount: result.affectedRows || 0 };
     },
@@ -75,7 +78,7 @@ beforeEach(async () => {
   vi.stubEnv('WIDGET_BRIDGE_DATABASE_URL', 'postgresql://bridge@bridge-db/widget_bridge');
   vi.stubEnv('WIDGET_BRIDGE_ENCRYPTION_KEY', 'e'.repeat(64));
   vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {});
-  world.onQuery = () => {}; world.open = async () => {};
+  world.onQuery = () => {}; world.beforeQuery = () => {}; world.open = async () => {};
   world.adapter = { prepare: vi.fn(async () => {}), send: vi.fn(async () => true), receive: vi.fn(async () => []) };
   await db.exec('TRUNCATE widget_bridge_settings CASCADE');
   await db.query('INSERT INTO widget_bridge_settings(app_id,owner_id,workspace_id,enabled,interval_seconds) VALUES($1,$2,$3,true,0)', ['webyar', owner, workspace]);
@@ -118,12 +121,12 @@ describe('stopping the bridge worker during a visit', () => {
     await start();
     expect((await message()).delivery).toBe('uncertain');
   });
-  it('keeps the message queued when the worker itself ends on an error', async () => {
+  it('keeps the message queued when the worker itself ends, its database gone for minutes', async () => {
     await site('campaign');
     world.open = () => {
-      const later = Date.now() + 11_000;
-      vi.spyOn(Date, 'now').mockReturnValue(later);
-      world.onQuery = sql => { if (sql.includes('watch_until<now()')) throw new Error('connection terminated'); };
+      let now = Date.now() + 11_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      world.onQuery = sql => { if (sql.includes('watch_until<now()')) { now += DATABASE_WAIT_MS + 1; throw new Error('connection terminated'); } };
       return new Promise<void>(() => {});
     };
     await expect(start()).rejects.toThrow('connection terminated');
@@ -140,6 +143,31 @@ describe('stopping the bridge worker during a visit', () => {
     world.open = async () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); };
     void start();
     await vi.waitFor(async () => expect(await message()).toEqual({ delivery: 'failed', error: 'widget_connection_failed' }), 15000);
+  });
+});
+
+describe('a short database restart', () => {
+  // The two queries of the worker's own loop: the reap and the claim.
+  it.each([['reap', 'watch_until<now()'], ['claim', 'WITH candidate']])('at a %s: the worker goes on and visits the site once it is back', async (_name, part) => {
+    await site('campaign');
+    let failed = 0;
+    world.beforeQuery = sql => { if (sql.includes(part) && failed < 3) { failed++; throw new Error('Connection terminated unexpectedly'); } };
+    void start();
+    await vi.waitFor(async () => expect((await message()).delivery).toBe('sent'), 15000);
+    expect(failed).toBe(3);
+    // Said once, not at every try.
+    expect(vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('Connection terminated'))).toHaveLength(1);
+  });
+  it('during a visit: the visit goes on, its site still held', async () => {
+    await site('campaign');
+    let renewals = 0;
+    world.beforeQuery = sql => {
+      if (/SET lease_until=now\(\)\+interval '45 seconds',last_seen_at/.test(sql) && ++renewals === 1) throw new Error('Connection terminated unexpectedly');
+    };
+    world.open = async () => { await vi.waitFor(() => expect(renewals).toBeGreaterThan(0), 15000); await new Promise(resolve => setTimeout(resolve, 200)); };
+    void start();
+    await vi.waitFor(async () => expect((await message()).delivery).toBe('sent'), 15000);
+    expect(await contactRow()).toMatchObject({ last_error: null });
   });
 });
 

@@ -110,7 +110,31 @@ public sealed partial class ShellPage : Page
         StopRinging();
         StopCalls();
         Inbox?.Teardown();
+        LeavePage();
     }
+
+    /// <summary>
+    /// The page on show stops its pollers, timers and handlers when it is
+    /// navigated away from, and the shell going tells it nothing: so the shell
+    /// goes to an empty page first.
+    /// </summary>
+    private void LeavePage()
+    {
+        if (ContentFrame.Content is null || IsEmptied) return;
+        try
+        {
+            ContentFrame.Navigate(typeof(Page));
+            ContentFrame.BackStack.Clear();
+        }
+        catch (Exception e)
+        {
+            // Signing out or switching goes on whatever the page did on its way out.
+            Log.Error("leave page", e);
+        }
+    }
+
+    /// <summary>The shell is going: its frame holds the empty page.</summary>
+    private bool IsEmptied => ContentFrame.Content?.GetType() == typeof(Page);
 
     /// <summary>
     /// Ctrl+1…8 go to the sections, as ⌘1…8 on the Mac: the open, pending and
@@ -541,6 +565,8 @@ public sealed partial class ShellPage : Page
 
     private void SyncSelection()
     {
+        // Not a section: selecting one would open it again.
+        if (IsEmptied) return;
         // Any inbox, queue or channel item stays selected while the inbox page shows it.
         if (ContentFrame.Content is InboxPage && Nav.SelectedItem is NavigationViewItem { Tag: string t } && (t == "inbox" || t.StartsWith("inbox/", StringComparison.Ordinal) || t.StartsWith("channel/", StringComparison.Ordinal))) return;
         object want = ContentFrame.Content switch

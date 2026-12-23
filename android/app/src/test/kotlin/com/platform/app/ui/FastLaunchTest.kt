@@ -2,18 +2,23 @@ package com.platform.app.ui
 
 import android.content.Context
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.platform.app.core.model.Account
+import com.platform.app.core.model.AccountProfile
 import com.platform.app.core.model.User
+import com.platform.app.core.model.Workspace
 import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.push.PushPayload
 import com.platform.app.core.storage.Preferences
 import com.platform.app.core.storage.SecureStore
 import com.platform.app.core.storage.SessionCache
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -66,6 +71,23 @@ class FastLaunchTest {
         val cache = SessionCache(store)
         runBlocking { if (user != null) cache.save(user) else cache.clear() }
         return cache
+    }
+
+    /**
+     * Its saves reach DataStore on threads this scheduler does not see: let
+     * them finish, then end everything it still has running.
+     */
+    private fun AppState.settle() {
+        val jobs = viewModelScope.coroutineContext[Job]!!
+        repeat(40) {
+            dispatcher.scheduler.runCurrent()
+            Thread.sleep(5)
+        }
+        jobs.cancel()
+        while (!jobs.isCompleted) {
+            dispatcher.scheduler.runCurrent()
+            Thread.sleep(5)
+        }
     }
 
     /** Signed in, with the account read answering whenever [account] completes. */
@@ -121,6 +143,104 @@ class FastLaunchTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals(Session.SignedIn(remembered), app.session.value)
+    }
+
+    /** No request gets an answer, as on a phone with no network, while [offline]. */
+    private class OfflineApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        var offline = false
+        var list: List<Workspace>? = null
+        override suspend fun hasToken(): Boolean = true
+        override suspend fun refreshOrigin() = Unit
+        override suspend fun currentUser(): User = real.currentUser().ifOnline()
+        override suspend fun workspaces(): List<Workspace> = (list ?: real.workspaces()).ifOnline()
+        override suspend fun account(): Account = Account(
+            id = "operator-1",
+            email = "sara@example.org",
+            profile = AccountProfile(id = "operator-1", avatarUrl = "https://files.example/sara.jpg"),
+        ).ifOnline()
+        private fun <T> T.ifOnline(): T = if (offline) throw ApiError.Transport() else this
+    }
+
+    @Test
+    fun `offline, the remembered operator stands in their workspace at once`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val user = SampleApi().currentUser()
+        val first = AppState(api, remember(user), Preferences(store))
+        val list = first.workspaces.first { it.isNotEmpty() }
+        first.selectWorkspace(list.last())
+        first.settle()
+
+        api.offline = true
+        val app = AppState(api, SessionCache(store), Preferences(store))
+
+        assertEquals(list.last(), app.selectedWorkspace.first { it != null })
+        assertEquals(list, app.workspaces.value)
+        app.settle()
+    }
+
+    private val message = PushPayload(type = "new_message", workspaceId = "ws-3", conversationId = "c-1", messageId = "m-1")
+    private val third = Workspace(id = "ws-3", name = "Third", slug = "third")
+
+    /** An app opened on the list a first one, online, left on the phone. */
+    private suspend fun openedOnKeptList(api: OfflineApi, hooks: SessionHooks = SessionHooks.None): AppState {
+        val first = AppState(api, remember(SampleApi().currentUser()), Preferences(store))
+        first.workspaces.first { it.isNotEmpty() }
+        first.settle()
+        api.offline = true
+        return AppState(api, SessionCache(store), Preferences(store), hooks).also { app -> app.selectedWorkspace.first { it != null } }
+    }
+
+    @Test
+    fun `the server's list replaces the one kept, and a tap for a new workspace waits for it`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnKeptList(api)
+        app.openFromNotification(message)
+        assertNull("followed before the server had said", app.resolvePendingLink())
+        assertEquals(message, app.pendingLink.value)
+
+        api.list = listOf(third)
+        api.offline = false
+        app.retryIfIncomplete()
+        assertEquals(third, app.selectedWorkspace.first { it?.id == "ws-3" })
+        assertEquals(message, app.resolvePendingLink())
+        app.settle()
+    }
+
+    @Test
+    fun `a tap for a workspace the server does not list is dropped`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnKeptList(api)
+        app.openFromNotification(message)
+        api.offline = false
+
+        assertNull(app.pendingLink.first { it == null })
+        app.settle()
+    }
+
+    @Test
+    fun `an operator the server lists no workspace for leaves the one kept`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnKeptList(api)
+        api.list = emptyList()
+        api.offline = false
+
+        assertNull(app.selectedWorkspace.first { it == null })
+        app.settle()
+        assertTrue(Preferences(store).workspaces("u-1").isEmpty())
+    }
+
+    @Test
+    fun `the list kept is one account's, and goes with its session`() = runTest(dispatcher) {
+        val api = OfflineApi()
+        val app = openedOnKeptList(api)
+        val account = SampleApi().currentUser().id
+        assertTrue(Preferences(store).workspaces(account).isNotEmpty())
+        assertTrue(Preferences(store).workspaces("somebody-else").isEmpty())
+
+        app.logOut()
+        app.session.first { it is Session.SignedOut }
+        app.settle()
+        assertTrue(Preferences(store).workspaces(account).isEmpty())
     }
 
     @Test

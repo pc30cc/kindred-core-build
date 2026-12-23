@@ -2,7 +2,9 @@ package com.platform.app.core.storage
 
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.platform.app.core.model.MobileAppConfig
+import com.platform.app.core.model.Workspace
 import com.platform.app.i18n.Language
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
@@ -22,6 +24,7 @@ class Preferences(private val store: SecureStore) {
     private val dynamicColorKey = stringPreferencesKey("prefs.dynamicColor")
     private val appConfigKey = stringPreferencesKey("prefs.appConfig")
     private val workspaceKey = stringPreferencesKey("prefs.workspace")
+    private val workspacesKey = stringPreferencesKey("session.workspaces")
     private val pendingSignOutKey = stringPreferencesKey("session.pendingSignOut")
     private val mobileAppLockedKey = stringPreferencesKey("session.mobileAppLocked")
     private val json = Json { ignoreUnknownKeys = true }
@@ -82,6 +85,27 @@ class Preferences(private val store: SecureStore) {
 
     suspend fun setWorkspace(accountId: String, workspaceId: String?) {
         if (workspaceId == null) store.remove(workspaceKey) else store.write(workspaceKey, "$accountId|$workspaceId")
+    }
+
+    /**
+     * [accountId]'s workspaces as the server last listed them, so a launch
+     * opens on the cached inbox before — or without — an answer. Never the
+     * truth: the server's list replaces it as soon as it is in. Empty for
+     * anyone else, and when nothing readable is stored.
+     */
+    suspend fun workspaces(accountId: String): List<Workspace> {
+        val (account, list) = store.read(workspacesKey)?.split('|', limit = 2)?.takeIf { it.size == 2 } ?: return emptyList()
+        if (account != accountId) return emptyList()
+        return runCatching { json.decodeFromString(ListSerializer(Workspace.serializer()), list) }.getOrDefault(emptyList())
+    }
+
+    /** What [workspaces] answers from now on; empty (or a null account) forgets it. */
+    suspend fun setWorkspaces(accountId: String?, workspaces: List<Workspace>) {
+        if (accountId == null || workspaces.isEmpty()) {
+            store.remove(workspacesKey)
+        } else {
+            store.write(workspacesKey, "$accountId|${json.encodeToString(ListSerializer(Workspace.serializer()), workspaces)}")
+        }
     }
 
     /**

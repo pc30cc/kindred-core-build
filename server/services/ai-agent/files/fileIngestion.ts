@@ -69,6 +69,11 @@ export interface IngestResult {
   page_count?: number;
 }
 
+/** What ai_file_source_create (migration 387) answers. */
+type FileSourceCreation =
+  | { verdict: 'created'; source: AiDataSourceRow & { id: string } }
+  | { verdict: 'limit_reached'; used: number; max: number };
+
 export interface QueuedIngestResult {
   source: AiDataSourceRow;
   jobId: string;
@@ -356,44 +361,36 @@ export async function queueAiFileIngest(
       maxMB: limits.effectiveMaxFileSizeMB, actualMB: Math.round(sizeMB * 100) / 100,
     });
   }
-  if (!opts.bypassPlanLimits) {
-    const used = await countActiveFileSources(config, workspaceId);
-    if (used >= limits.maxFiles) {
-      throw new IngestError('file_count_limit_reached', 403, undefined, { used, limit: limits.maxFiles });
-    }
-  }
 
   const sb = getServiceClient(config);
   const safeName = safeFileName(fileName);
   const sha = sha256Hex(buffer);
 
-  // 1. Insert ai_data_sources (status='syncing'; ai_data_sources CHECK forbids 'queued').
-  const { data: source, error: insErr } = await sb
-    .from('ai_data_sources').insert({
-      workspace_id: workspaceId,
-      source_type: 'file',
-      name: fileName.slice(0, 240),
-      base_url: null,
-      status: 'syncing',
-      include_rules: [],
-      exclude_rules: [],
-      crawl_depth: 1,
-      max_pages: 1,
-      refresh_interval: 'manual',
-      metadata: {
-        original_file_name: fileName,
-        safe_file_name: safeName,
-        mime_type: mimeType,
-        size_bytes: buffer.length,
-        sha256: sha,
-        parser,
-        uploaded_by: userId,
-        uploaded_at: new Date().toISOString(),
-        storage_provider: limits.storageProvider,
-        job_status: 'queued',
-      },
-    }).select('*').single();
-  if (insErr || !source) throw new IngestError('source_create_failed', 500, insErr?.message);
+  // 1. The source's row (status 'syncing'), written with the plan's file count
+  // under one lock (migration 387): files sent together do not pass it.
+  const { data: added, error: insErr } = await sb.rpc('ai_file_source_create', {
+    p_workspace_id: workspaceId,
+    p_name: fileName.slice(0, 240),
+    p_metadata: {
+      original_file_name: fileName,
+      safe_file_name: safeName,
+      mime_type: mimeType,
+      size_bytes: buffer.length,
+      sha256: sha,
+      parser,
+      uploaded_by: userId,
+      uploaded_at: new Date().toISOString(),
+      storage_provider: limits.storageProvider,
+      job_status: 'queued',
+    },
+    p_max_files: opts.bypassPlanLimits ? null : limits.maxFiles,
+  });
+  const creation = added as FileSourceCreation | null;
+  if (creation?.verdict === 'limit_reached') {
+    throw new IngestError('file_count_limit_reached', 403, undefined, { used: creation.used, limit: creation.max });
+  }
+  if (insErr || !creation) throw new IngestError('source_create_failed', 500, insErr?.message);
+  const source = creation.source;
 
   await logFileEvent(config, {
     workspaceId, sourceId: source.id, status: 'file_upload_received',

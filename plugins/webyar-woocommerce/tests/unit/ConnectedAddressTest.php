@@ -151,6 +151,12 @@ final class ConnectedAddressTest extends TestCase {
 		ob_start();
 		( new SettingsPage() )->address_notice();
 		$this->assertStringContainsString( 'page=webyar-woocommerce', (string) ob_get_clean() );
+
+		$GLOBALS['__webyar_test_screen'] = 'toplevel_page_webyar-woocommerce';
+		ob_start();
+		( new SettingsPage() )->address_notice();
+		unset( $GLOBALS['__webyar_test_screen'] );
+		$this->assertSame( '', ob_get_clean(), 'said once on the page itself' );
 	}
 
 	public function test_the_connected_shop_gets_no_such_notice(): void {

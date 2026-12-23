@@ -61,9 +61,11 @@ final class SettingsPage {
 		);
 	}
 
-	/** A shop that moved stops being kept up to date: whoever can connect it is told on every admin page. */
+	/** A shop that moved stops being kept up to date: whoever can connect it is told on every admin page (ours says it itself). */
 	public function address_notice(): void {
-		$text = Capabilities::current_user_can_connect() ? self::address_mismatch() : null;
+		$screen = get_current_screen();
+		$ours   = $screen && 'toplevel_page_' . self::PAGE_SLUG === $screen->id;
+		$text   = ! $ours && Capabilities::current_user_can_connect() ? self::address_mismatch() : null;
 		if ( null === $text ) {
 			return;
 		}
@@ -142,7 +144,7 @@ final class SettingsPage {
 					<h2><?php esc_html_e( 'Connected at another address', 'webyar-woocommerce' ); ?></h2>
 					<p class="webyar-sub"><?php echo esc_html( $mismatch ); ?></p>
 					<?php if ( Capabilities::current_user_can_connect() ) : ?>
-					<p class="webyar-sub"><?php esc_html_e( 'If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected.', 'webyar-woocommerce' ); ?></p>
+					<p class="webyar-sub"><?php esc_html_e( 'If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected. Connecting a copy to the same workspace would replace your store there.', 'webyar-woocommerce' ); ?></p>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 						<?php wp_nonce_field( 'webyar_wc_disconnect' ); ?>
 						<input type="hidden" name="action" value="webyar_wc_disconnect" />

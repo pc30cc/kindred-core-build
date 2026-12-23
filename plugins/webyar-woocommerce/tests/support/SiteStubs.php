@@ -28,6 +28,7 @@ if ( ! function_exists( 'home_url' ) ) {
 	function esc_html__( string $text, string $domain = '' ): string { return esc_html( $text ); }
 	function esc_html_e( string $text, string $domain = '' ): void { echo esc_html( $text ); }
 	function esc_js( string $text ): string { return addslashes( $text ); }
+	function get_current_screen() { return (object) array( 'id' => $GLOBALS['__webyar_test_screen'] ?? 'dashboard' ); }
 	function is_rtl(): bool { return false; }
 	function wp_nonce_field( $action = -1 ): void {}
 	function checked( $value ): void { echo $value ? 'checked' : ''; }

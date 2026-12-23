@@ -91,8 +91,8 @@ msgstr "Yalnızca WebYar API'sinin ayrı bir adresi varsa doldurun. Yoksa boş b
 msgid "Failed events (latest 50)"
 msgstr "Başarısız olaylar (son 50)"
 
-msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected."
-msgstr "Mağazanız bu adrese taşındıysa aşağıdan yeniden bağlayın. Bu site bir kopyaysa (deneme için), \"Bağlantıyı kes\" düğmesine basın: bağlantıyı yalnızca bu site unutur, mağazanız bağlı kalır."
+msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected. Connecting a copy to the same workspace would replace your store there."
+msgstr "Mağazanız bu adrese taşındıysa aşağıdan yeniden bağlayın. Bu site bir kopyaysa (deneme için), \"Bağlantıyı kes\" düğmesine basın: bağlantıyı yalnızca bu site unutur, mağazanız bağlı kalır. Kopyayı aynı çalışma alanına bağlarsanız orada mağazanızın yerini alır."
 
 msgid "Invalid connection callback."
 msgstr "Geçersiz bağlantı yanıtı."

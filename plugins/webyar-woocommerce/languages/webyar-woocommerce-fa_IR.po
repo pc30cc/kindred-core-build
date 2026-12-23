@@ -91,8 +91,8 @@ msgstr "فقط اگر API وب‌یار روی دامنه‌ی جداگانه‌
 msgid "Failed events (latest 50)"
 msgstr "رویدادهای ناموفق (۵۰ مورد اخیر)"
 
-msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected."
-msgstr "اگر فروشگاه شما به این نشانی منتقل شده، آن را از بخش پایین دوباره متصل کنید. اگر این سایت یک نسخه‌ی کپی (برای آزمایش) است، «قطع اتصال» را بزنید: فقط همین سایت اتصال را فراموش می‌کند و فروشگاه اصلی متصل می‌ماند."
+msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected. Connecting a copy to the same workspace would replace your store there."
+msgstr "اگر فروشگاه شما به این نشانی منتقل شده، آن را از بخش پایین دوباره متصل کنید. اگر این سایت یک نسخه‌ی کپی (برای آزمایش) است، «قطع اتصال» را بزنید: فقط همین سایت اتصال را فراموش می‌کند و فروشگاه اصلی متصل می‌ماند. اتصال نسخه‌ی کپی به همان ورک‌اسپیس، جای فروشگاه اصلی را می‌گیرد."
 
 msgid "Invalid connection callback."
 msgstr "بازگشت نامعتبر از فرآیند اتصال."

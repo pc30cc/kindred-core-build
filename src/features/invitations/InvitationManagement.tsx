@@ -363,7 +363,8 @@ export function InvitationManagement({
                   {expanded === inv.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </Button>
 
-                <DropdownMenu>
+                {/* As the database rules: another admin's invitation is the owner's to manage. */}
+                {(myRole === 'owner' || inv.role !== 'admin') && <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
@@ -412,7 +413,7 @@ export function InvitationManagement({
                     </DropdownMenuItem>
 
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
               </div>
 
               {expanded === inv.id && (

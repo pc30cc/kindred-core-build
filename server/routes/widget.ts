@@ -3903,7 +3903,8 @@ widgetRouter.get('/manifest-debug', widgetRateLimit('default'), (_req: Request, 
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     return res.json({ ok: true, diagnostics: diag });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err?.message || 'manifest_debug_failed' });
+    console.error('[widget-manifest] manifest_debug_failed:', err);
+    return res.status(500).json({ ok: false, error: 'manifest_debug_failed' });
   }
 });
 
@@ -4789,11 +4790,13 @@ widgetRouter.post('/call-queue/enqueue', widgetRateLimit('message'), async (req:
     });
     return res.json({ entry });
   } catch (err) {
-    const code = err?.message || 'enqueue_failed';
-    const status = code === 'queue_disabled' || code === 'voice_disabled' || code === 'video_disabled'
-      ? 409
-      : 500;
-    return res.status(status).json({ error: code });
+    // Of what enqueueCall throws, these three are codes for the caller.
+    const code = err?.message;
+    if (code === 'queue_disabled' || code === 'voice_disabled' || code === 'video_disabled') {
+      return res.status(409).json({ error: code });
+    }
+    console.error('[widget/call-queue/enqueue] enqueue_failed:', err);
+    return res.status(500).json({ error: 'enqueue_failed' });
   }
 });
 

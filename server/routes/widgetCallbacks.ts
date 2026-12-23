@@ -210,6 +210,7 @@ widgetCallbacksRouter.post('/request', widgetRateLimit('message'), async (req, r
     const cooldownUntil = new Date(createdMs + CALLBACK_COOLDOWN_MS).toISOString();
     res.json({ callback: cb, cooldown_until: cooldownUntil });
   } catch (e: unknown) {
-    res.status(500).json({ error: (e as { message?: string } | null)?.message || 'callback_failed' });
+    console.error('[widget/callbacks/request] callback_failed:', e);
+    res.status(500).json({ error: 'callback_failed' });
   }
 });

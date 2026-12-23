@@ -34,16 +34,10 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function getErrorMessage(error: unknown, fallback: string = 'Internal error'): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
-  return fallback;
-}
-
+/** What went wrong is for the log; the caller reads a fixed sentence. */
 function handleRouteError(res: Response, scope: string, error: unknown) {
-  const message = getErrorMessage(error);
-  console.error(scope, message, error);
-  return res.status(500).json({ error: message });
+  console.error(scope, error);
+  return res.status(500).json({ error: 'Internal error' });
 }
 
 /**

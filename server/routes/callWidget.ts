@@ -1272,7 +1272,8 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     const r = await resolveEffectiveCallProvider(config, ws.workspace_id);
     providerId = r.id;
   } catch (e) {
-    return res.status(503).json({ error: 'provider_not_configured', message: String(e?.message || e) });
+    console.error('[call-widget/calls/request] provider_not_configured:', e);
+    return res.status(503).json({ error: 'provider_not_configured' });
   }
   // Concurrency / queue limit
   const sb = getServiceClient(config);
@@ -1392,7 +1393,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
       department_id: chosenDepartmentId,
       call_type: dbCallType,
     });
-    return res.status(500).json({ error: 'call_create_failed', message: callErr?.message || 'insert_returned_no_row' });
+    return res.status(500).json({ error: 'call_create_failed' });
   }
 
   madeCall = true;
@@ -1970,7 +1971,10 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
       ip_hash: ipHash,
     },
   }).select('*').maybeSingle();
-  if (error) return res.status(500).json({ error: 'callback_create_failed', message: error.message });
+  if (error) {
+    console.error('[call-widget/callbacks/request] callback_create_failed:', error.message);
+    return res.status(500).json({ error: 'callback_create_failed' });
+  }
   await publishQueueEvent(config, ws.workspace_id, 'callback_requested', { callback_id: data!.id });
   void notifyCallbackRequest(config, {
     workspaceId: ws.workspace_id,
@@ -2002,20 +2006,22 @@ callWidgetRouter.post('/calls/:id/rate', async (req, res) => {
   const parsed = ratingSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
   const sb = getServiceClient(config);
-  const { data: call } = await sb.from('call_sessions')
+  // The data client answers a failed read or write, it does not throw it.
+  const { data: call, error: readError } = await sb.from('call_sessions')
     .select('id,workspace_id,state,connected_at').eq('id', req.params.id).maybeSingle();
+  if (readError) return res.status(500).json({ error: 'rating_failed' });
   if (!call) return res.status(404).json({ error: 'not_found' });
   // A rating is of a call the visitor was in: one nobody answered has none.
   if (!call.connected_at) return res.status(409).json({ error: 'call_not_connected' });
-  try {
-    await sb.from('call_ratings').upsert({
-      call_session_id: req.params.id,
-      workspace_id: call.workspace_id,
-      rating: parsed.data.rating,
-      comment: parsed.data.comment || null,
-    }, { onConflict: 'call_session_id' });
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: 'rating_failed', message: String(e?.message || e) });
+  const { error } = await sb.from('call_ratings').upsert({
+    call_session_id: req.params.id,
+    workspace_id: call.workspace_id,
+    rating: parsed.data.rating,
+    comment: parsed.data.comment || null,
+  }, { onConflict: 'call_session_id' });
+  if (error) {
+    console.error('[call-widget/rate] rating not saved:', error.message);
+    return res.status(500).json({ error: 'rating_failed' });
   }
+  res.json({ ok: true });
 });

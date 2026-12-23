@@ -11,6 +11,8 @@
  *     over; one the server refuses goes to polling at once;
  *   - only the socket in use is heard: one that was closed, given up or
  *     replaced may still close late, and says nothing;
+ *   - a socket whose server went silent is given up and replaced: a network
+ *     that went away closes nothing;
  *   - a driver that was disconnected opens no socket any more.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -310,5 +312,69 @@ describe('only the socket in use is heard', () => {
     expect(h.states).toEqual([]);
     expect(FakeSocket.all).toHaveLength(2);
     expect(h.acks).toHaveLength(1);
+  });
+});
+
+describe('a server that went silent', () => {
+  /** The server says how often it pings; `{}` is its ping. */
+  const pings = (every: number | undefined) => {
+    FakeSocket.reply = (f) => (f.connect ? { connect: { client: 'c1', ...(every ? { ping: every, pong: true } : {}) } } : f.subscribe ? { subscribe: {} } : {});
+  };
+
+  it('its pings stopped, so the socket is dead: a new one is opened, and the conversation subscribed on it', async () => {
+    pings(25);
+    const h = start();
+    await online(h);
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(25_000);
+      socket().push({});
+    }
+    // Alive, and every ping was answered.
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(socket().frames.filter((f) => Object.keys(f).length === 0)).toHaveLength(4);
+    h.states.length = 0;
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(h.states).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(h.states).toEqual(['reconnecting', 'connecting']);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(socket(0).readyState).toBe(2);
+    socket().open();
+    await flush();
+    expect(subscribed(socket())).toEqual([channelOf(CID)]);
+    // The browser gives the dead one up much later.
+    h.states.length = 0;
+    socket(0).closed();
+    expect(h.states).toEqual([]);
+  });
+
+  it('a message is as good as a ping', async () => {
+    pings(25);
+    const h = start();
+    await online(h);
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(20_000);
+      socket().push({ push: { channel: channelOf(CID), pub: { data: { type: 'message', payload: { id: `m${i}` } } } } });
+    }
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(h.messages).toHaveLength(6);
+  });
+
+  it('a server that does not ping is never taken for a silent one, and a disconnected driver waits for nothing', async () => {
+    pings(undefined);
+    const quiet = start();
+    await online(quiet);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(FakeSocket.all).toHaveLength(1);
+    quiet.driver.disconnect();
+
+    FakeSocket.all = [];
+    pings(25);
+    const h = start();
+    await online(h);
+    h.driver.disconnect();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(h.states[h.states.length - 1]).toBe('idle');
+    expect(FakeSocket.all).toHaveLength(1);
   });
 });

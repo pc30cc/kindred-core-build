@@ -10,7 +10,7 @@
  *
  *   Connect:
  *     → { "id": 1, "connect": { "token": "<JWT>", "name": "widget" } }
- *     ← { "id": 1, "connect": { "client": "...", "version": "...", "ttl": 600 } }
+ *     ← { "id": 1, "connect": { "client": "...", "version": "...", "ttl": 600, "ping": 25 } }
  *
  *   Subscribe (private channel needs a sub token):
  *     → { "id": 2, "subscribe": { "channel": "ws:<ws>:conv:<cid>", "token": "<JWT>" } }
@@ -23,6 +23,8 @@
  *     → { "id": 4, "publish": { "channel": "...", "data": { ... } } }
  *
  *   Ping (server → client): { } (empty object). Client replies with { }.
+ *   It comes every `ping` seconds of the connect reply. A network that went
+ *   away closes no socket, so its absence is how a dead one is known.
  *
  *   Push (server → client):
  *     ← { "push": { "channel": "...", "pub": { "data": { ... } } } }
@@ -51,7 +53,8 @@
     var manuallyClosed = false;
     var reconnectAttempt = 0;
     var reconnectTimer = null;
-    var pingTimer = null;
+    var pingTimer = null;             // runs out when the server went silent
+    var pingEveryMs = 0;              // how often this socket's server pings
     var nextCmdId = 1;
     var pending = {};                 // id → { resolve, reject, timeout }
     var subscribedChannels = {};      // channel → true
@@ -476,6 +479,21 @@
     }
 
     /**
+     * Anything the server says shows the socket is alive. When nothing comes
+     * for its ping interval and 10 seconds more, the socket is given up and
+     * a new one opened.
+     */
+    function heardFromServer() {
+      if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
+      if (!pingEveryMs) return;
+      pingTimer = setTimeout(function () {
+        log('[rt:centrifugo] no ping from the server');
+        releaseSocket('ping_timeout');
+        scheduleReconnect();
+      }, pingEveryMs + 10000);
+    }
+
+    /**
      * Lets go of the socket, closed or not: from here on nothing it says is
      * heard (its handlers compare themselves with `ws`), however late the
      * browser gets to closing it. Centrifugo needs every channel subscribed
@@ -485,7 +503,8 @@
       var old = ws;
       ws = null;
       clientId = null;
-      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      pingEveryMs = 0;
+      heardFromServer();
       stopSubscribing();
       rejectAllPending(reason);
       subscribedChannels = {};
@@ -520,6 +539,8 @@
         command('connect', { token: connectToken, name: 'widget' }, { timeoutMs: 10000 })
           .then(function (reply) {
             clientId = (reply && reply.client) || null;
+            pingEveryMs = (reply && reply.ping > 0) ? reply.ping * 1000 : 0;
+            heardFromServer();
             reconnectAttempt = 0;
             setState('online');
             // Re-subscribe to the active conversation if any.
@@ -555,6 +576,7 @@
 
       sock.onmessage = function (ev) {
         if (sock !== ws) return;
+        heardFromServer();
         var raw = ev.data;
         // Centrifugo can batch frames separated by '\n'.
         var lines = String(raw == null ? '' : raw).split('\n');

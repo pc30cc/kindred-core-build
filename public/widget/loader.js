@@ -2695,6 +2695,8 @@
     var currentWsUrl = null;
     /** Command id → reply handler (refresh / sub_refresh). */
     var pending = {};
+    var pingEveryMs = 0; // how often this socket's server pings
+    var silentTimer = null;
 
     // Per-session lease presented on every heartbeat. While it is valid AND
     // the subscription is open, the server performs no liveness write. It is
@@ -2775,18 +2777,49 @@
       if (ws) { try { ws.close(); } catch (_) {} }
     }
 
+    /**
+     * The socket is over, or given up: nothing it says later is heard.
+     * Re-negotiate rather than reusing the old tokens: they may have
+     * expired, and in app-routed mode another node may now be the right
+     * endpoint.
+     */
+    function socketGone(reason) {
+      var old = ws;
+      ws = null;
+      pending = {};
+      pingEveryMs = 0;
+      heardFromServer();
+      clearRefresh();
+      setOwns(false);
+      if (old) { try { old.close(); } catch (_) {} }
+      scheduleRetry(reason);
+    }
+
+    // A network that went away closes no socket, so nothing from the server
+    // for its ping interval and 10 seconds more is a dead one: without this
+    // the visitor would count as here only until the server forgot them, and
+    // the heartbeat would stay off.
+    function heardFromServer() {
+      if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; }
+      if (pingEveryMs) silentTimer = setTimeout(function () { socketGone('silent'); }, pingEveryMs + 10000);
+    }
+
     function open(cfg) {
+      var sock;
       try {
-        ws = new WebSocket(cfg.ws_url);
+        sock = ws = new WebSocket(cfg.ws_url);
       } catch (_) {
         return scheduleRetry('ws_ctor_failed');
       }
       currentWsUrl = cfg.ws_url;
-      ws.onopen = function () {
+      sock.onopen = function () {
+        if (sock !== ws) return;
         send({ id: cmdId++, connect: { token: cfg.token, name: 'widget-presence' } });
         send({ id: cmdId++, subscribe: { channel: cfg.channel, token: cfg.sub_token } });
       };
-      ws.onmessage = function (ev) {
+      sock.onmessage = function (ev) {
+        if (sock !== ws) return;
+        heardFromServer();
         var lines = String(ev.data || '').split('\n');
         for (var i = 0; i < lines.length; i++) {
           if (!lines[i]) continue;
@@ -2800,6 +2833,10 @@
             delete pending[frame.id];
             try { cb(frame); } catch (_) {}
             continue;
+          }
+          if (frame && frame.connect && frame.connect.ping > 0) {
+            pingEveryMs = frame.connect.ping * 1000;
+            heardFromServer();
           }
           if (frame && frame.subscribe) {
             attempt = 0;
@@ -2823,22 +2860,15 @@
           if (frame && frame.push && frame.push.pub) preloadRuntimeForSmart();
         }
       };
-      ws.onclose = function (ev) {
-        ws = null;
-        pending = {};
-        clearRefresh();
-        setOwns(false);
-        // Re-negotiate rather than reusing the old tokens: they may have
-        // expired, and in app-routed mode another node may now be the right
-        // endpoint. The close code is logged because a repeating presence
-        // retry is almost always a server-side rejection (bad token: 3500,
-        // unknown channel / namespace misconfiguration: 3501+), and without
-        // it the log says only "closed".
-        scheduleRetry(
-          'closed code=' + (ev && ev.code) + (ev && ev.reason ? ' ' + ev.reason : ''),
-        );
+      sock.onclose = function (ev) {
+        if (sock !== ws) return;
+        // The close code is logged because a repeating presence retry is
+        // almost always a server-side rejection (bad token: 3500, unknown
+        // channel / namespace misconfiguration: 3501+), and without it the
+        // log says only "closed".
+        socketGone('closed code=' + (ev && ev.code) + (ev && ev.reason ? ' ' + ev.reason : ''));
       };
-      ws.onerror = function () { setOwns(false); };
+      sock.onerror = function () { if (sock === ws) setOwns(false); };
     }
 
     /** Fetch a fresh presence config (tokens + lease). Resolves null on failure. */
@@ -2980,6 +3010,7 @@
         clearRefresh();
         try { document.removeEventListener('visibilitychange', onVisible); } catch (_) {}
         if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; }
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
       },
     };

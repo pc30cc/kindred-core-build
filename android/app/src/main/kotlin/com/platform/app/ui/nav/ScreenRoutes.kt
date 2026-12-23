@@ -703,7 +703,8 @@ fun ChatRoute(
         ) { sheet = null }
 
         ChatSheet.TRANSFER -> TransferSheet(
-            language, members, conversation?.assignedTo, chatModel::assign,
+            language, members, (appState.session.value as? Session.SignedIn)?.user?.id,
+            conversation?.assignedTo, chatModel::assign,
         ) { sheet = null }
 
         ChatSheet.TAGS -> TagsSheet(

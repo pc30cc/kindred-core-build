@@ -26,6 +26,7 @@ final class CannedTextTests: XCTestCase {
             ("{{contact.name}} welcome to {{workspace.name}}", "welcome to Acme"),
             ("Thanks,\n{{contact.name}} \nAcme", "Thanks,\n\nAcme"),
             ("Bye {{contact.name}}{{contact.email}}", "Bye"),
+            ("Dear “{{contact.name}}”", "Dear “”"),
         ]
         for (body, expected) in cases {
             XCTAssertEqual(CannedText.interpolate(body, anonymous), expected, body)
@@ -37,6 +38,14 @@ final class CannedTextTests: XCTestCase {
         blank.contactName = " \n "
         XCTAssertEqual(CannedText.interpolate("Hi {{contact.name}}, thanks", blank), "Hi, thanks")
         XCTAssertEqual(CannedText.interpolate(#"Hi {{contact.name|default:"there"}}"#, blank), "Hi there")
+    }
+
+    /// What an older anonymous contact was called is not a name to greet with.
+    func testTheWordVisitorIsNoName() {
+        var unnamed = anonymous
+        unnamed.contactName = "Visitor "
+        XCTAssertEqual(CannedText.interpolate("Hi {{contact.name}}, thanks", unnamed), "Hi, thanks")
+        XCTAssertEqual(CannedText.interpolate(#"Hi {{contact.name|default:"there"}}"#, unnamed), "Hi there")
     }
 
     func testItTakesItsDefaultInEitherQuoteStyle() {

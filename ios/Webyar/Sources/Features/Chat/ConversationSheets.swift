@@ -5,8 +5,8 @@ import SwiftUI
 /// Hands the conversation to somebody else, or back to the queue.
 ///
 /// Staff, suspended members and paused seats are left out rather than shown
-/// greyed: the server refuses them, and a row that cannot be tapped only invites the question of
-/// why not.
+/// greyed: the server refuses them, and a row that cannot be tapped only
+/// invites the question of why not.
 struct TransferSheet: View {
     @Bindable var model: ConversationActionsModel
     let language: Language

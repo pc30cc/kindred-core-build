@@ -36,6 +36,12 @@ public class CannedTextTests
     public void A_value_wins_over_the_default(string body, string expected) =>
         Assert.Equal(expected, CannedText.Interpolate(body, Known));
 
+    [Theory]
+    [InlineData("Hi {{contact.name}}, thanks", "Hi, thanks")]
+    [InlineData("Hi {{contact.name|default:\"there\"}}", "Hi there")]
+    public void The_word_an_older_anonymous_contact_was_called_is_no_name(string body, string expected) =>
+        Assert.Equal(expected, CannedText.Interpolate(body, Anonymous with { ContactName = "Visitor " }));
+
     [Fact]
     public void An_unknown_name_stays_and_is_reported_before_sending()
     {

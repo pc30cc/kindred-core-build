@@ -30,7 +30,8 @@ public static partial class CannedText
             string? value;
             switch (m.Groups[1].Value.ToLowerInvariant())
             {
-                case "contact.name": value = context.ContactName; break;
+                // Older anonymous contacts carry the literal "Visitor" as a name (the server's ANON_CONTACT_NAME): no name, as on the web.
+                case "contact.name": value = "visitor".Equals(context.ContactName?.Trim(), StringComparison.OrdinalIgnoreCase) ? null : context.ContactName; break;
                 case "contact.email": value = context.ContactEmail; break;
                 case "workspace.name": value = context.WorkspaceName; break;
                 case "agent.name": value = context.AgentName; break;

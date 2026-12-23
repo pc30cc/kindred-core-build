@@ -57,7 +57,11 @@ enum CannedText {
         func value(for name: String) -> String? {
             let resolved: String?
             switch name {
-            case "contact.name": resolved = contactName
+            // Older anonymous contacts carry the literal "Visitor" as a name
+            // (the server's ANON_CONTACT_NAME): no name, as on the web.
+            case "contact.name":
+                let trimmed = contactName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                resolved = trimmed?.lowercased() == "visitor" ? nil : trimmed
             case "contact.email": resolved = contactEmail
             case "workspace.name": resolved = workspaceName
             case "agent.name": resolved = agentName
@@ -118,7 +122,7 @@ enum CannedText {
             } else if !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 output += fallback
             } else {
-                output += gap
+                output.append(gap)
             }
         }
         output += body[cursor...]
@@ -140,7 +144,7 @@ enum CannedText {
 
     /// Stands for a placeholder that was left out while the text around it is
     /// tidied. No saved reply can hold one: Postgres text has no NUL.
-    private static let gap = "\u{0}"
+    private static let gap: Character = "\u{0}"
 
     /// The web's `closeGaps`, in its order: before a comma or a full stop (the
     /// Persian ones too), between two words, at a line's start, at its end.
@@ -159,6 +163,7 @@ enum CannedText {
                 of: "(?m)" + rule.pattern, with: rule.replacement, options: .regularExpression
             )
         }
-        return tidy.replacingOccurrences(of: gap, with: "")
+        tidy.removeAll { $0 == gap }
+        return tidy
     }
 }

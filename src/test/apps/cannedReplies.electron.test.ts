@@ -35,6 +35,11 @@ describe('saved replies in the Electron app', () => {
     expect(desktop(bodies[7], anonymous)).toBe('سلام دوست عزیز، خوش آمدید');
   });
 
+  it('does not greet with the word an older anonymous contact was called', () => {
+    expect(desktop('Hi {{contact.name}}, thanks', { contactName: 'Visitor ' })).toBe('Hi, thanks');
+    expect(desktop('Hi {{contact.name|default:"there"}}', { contactName: 'Visitor' })).toBe('Hi there');
+  });
+
   it('reads as it does on the web, whoever the visitor is', () => {
     for (const contact of people) {
       for (const body of bodies) {

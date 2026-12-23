@@ -19,7 +19,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/api/client'
 import type { Conversation, ConversationStatus, Message } from '@/api/types'
-import { useApp, currentUser, planValue, displayNameOf } from '@/store/app'
+import { useApp, currentUser, planValue } from '@/store/app'
 import { useT } from '@/hooks/useT'
 import { callChannels } from '@/lib/entitlements'
 import { contactName, dayHeader, errorText, parseDate, systemText, timeOfDay } from '@/lib/format'
@@ -182,7 +182,8 @@ export function ChatPane({ conversation }: { conversation: Conversation }) {
                     contactName: conversation.contacts?.name,
                     contactEmail: conversation.contacts?.email,
                     workspaceName: workspace.name,
-                    agentName: displayNameOf(user, profile),
+                    // The name itself: `displayNameOf` falls back to the e-mail address.
+                    agentName: profile?.full_name?.trim() || user?.fullName,
                     agentEmail: user?.email,
                   },
                 }

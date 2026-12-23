@@ -55,6 +55,12 @@ class CannedTextTest {
         assertEquals("Hi there", CannedText.interpolate("""Hi {{contact.name|default:"there"}}""", blank))
     }
 
+    @Test fun `the word an older anonymous contact was called is no name`() {
+        val unnamed = CannedText.Context(contactName = "Visitor ")
+        assertEquals("Hi, thanks", CannedText.interpolate("Hi {{contact.name}}, thanks", unnamed))
+        assertEquals("Hi there", CannedText.interpolate("""Hi {{contact.name|default:"there"}}""", unnamed))
+    }
+
     @Test fun `a name with no value takes its default, in either quote style`() {
         mapOf(
             """Hi {{contact.name|default:"there"}}, thanks!""" to "Hi there, thanks!",

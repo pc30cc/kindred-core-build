@@ -26,7 +26,9 @@ const GAP = '\u0000'
 
 function value(name: string, c: CannedContext): string {
   const map: Record<string, string | null | undefined> = {
-    'contact.name': c.contactName,
+    // Older anonymous contacts carry the literal "Visitor" as a name (the
+    // server's ANON_CONTACT_NAME): no name, as on the web.
+    'contact.name': c.contactName?.trim().toLowerCase() === 'visitor' ? null : c.contactName,
     'contact.email': c.contactEmail,
     'workspace.name': c.workspaceName,
     'agent.name': c.agentName,

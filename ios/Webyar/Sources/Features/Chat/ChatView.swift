@@ -59,7 +59,8 @@ struct ChatView: View {
                 contactName: conversation.contact?.name,
                 contactEmail: conversation.contact?.email,
                 workspaceName: appState.selectedWorkspace?.name,
-                agentName: appState.session.user?.displayName,
+                // The name itself: `displayName` falls back to the e-mail address.
+                agentName: appState.session.user?.fullName,
                 agentEmail: appState.session.user?.email
             ),
             onUsed: { id in

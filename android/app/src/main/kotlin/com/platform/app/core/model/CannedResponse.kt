@@ -59,7 +59,9 @@ object CannedText {
 
         fun value(name: String): String? {
             val resolved = when (name) {
-                "contact.name" -> contactName
+                // Older anonymous contacts carry the literal "Visitor" as a name
+                // (the server's ANON_CONTACT_NAME): no name, as on the web.
+                "contact.name" -> contactName?.takeUnless { it.trim().equals("visitor", ignoreCase = true) }
                 "contact.email" -> contactEmail
                 "workspace.name" -> workspaceName
                 "agent.name" -> agentName

@@ -30,6 +30,7 @@ const out = require('esbuild').buildSync({
   absWorkingDir: root,
   stdin: { contents: entry, resolveDir: root, loader: 'ts' },
   bundle: true, write: false, format: 'cjs', platform, target: 'es2022', jsx: 'automatic',
+  loader: { '.png': 'dataurl', '.svg': 'dataurl' },
   alias: { '@': root + '/windows/src/renderer/src' },
   packages: 'external', define: { __dirname: JSON.stringify(root + '/windows/out/main') },
   logLevel: 'error',

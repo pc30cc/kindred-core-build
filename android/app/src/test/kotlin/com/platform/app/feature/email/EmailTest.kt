@@ -330,6 +330,85 @@ class EmailTest {
         compose.onNodeWithText(Str.emailNotConnectedTitle(Language.FA)).assertIsDisplayed()
     }
 
+    /**
+     * A workspace whose mailboxes come and go, the way the server says it:
+     * with none connected its thread list is an empty page, not a refusal.
+     */
+    private class MailboxesApi(var connected: Boolean, private val real: SampleApi = SampleApi()) : ServerApi by real {
+        var threads = listOf(EmailThreadSummary("t-1"))
+        override suspend fun emailMailboxes(workspaceId: String) =
+            if (connected) listOf(EmailMailbox("gmail", "support@example.org", "connected", 0)) else emptyList()
+        override suspend fun emailThreadsPage(
+            workspaceId: String,
+            folder: EmailFolder,
+            search: String?,
+            before: String?,
+            mailbox: String?,
+            mailFolder: String?,
+        ) = EmailThreadsResponse(if (connected) threads else emptyList())
+        override suspend fun emailFolders(workspaceId: String, mailbox: String?): List<EmailMailFolder> =
+            if (connected) EmailMailFolder.FALLBACK else throw ApiError.Server(409, "email_not_connected")
+    }
+
+    @Test
+    fun `with no mailbox connected the set-up step is shown, and the mail once one is`() = runTest(dispatcher) {
+        val api = MailboxesApi(connected = false)
+        val email = EmailInboxViewModel(api) { Language.FA }
+        email.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(email.notConnected.value)
+        assertEquals(emptyList<String>(), ids(email.state.value))
+
+        // Asked again, it is still so.
+        email.refresh()
+        testScheduler.advanceUntilIdle()
+        assertTrue(email.notConnected.value)
+        assertFalse(email.refreshing.value)
+
+        // Connected on the web, and back in the app.
+        api.connected = true
+        email.refreshMailboxes()
+        testScheduler.advanceUntilIdle()
+        assertFalse(email.notConnected.value)
+        assertEquals("gmail", email.provider.value)
+        assertEquals(listOf("t-1"), ids(email.state.value))
+
+        // Disconnected: nothing read from it stays.
+        email.rememberThread("gmail", api.emailThread("ws-1", "t-1", null, null))
+        api.connected = false
+        email.refreshMailboxes()
+        testScheduler.advanceUntilIdle()
+        assertTrue(email.notConnected.value)
+        assertEquals(emptyList<String>(), ids(email.state.value))
+        assertEquals(null, email.cachedThread("t-1", "gmail", api.emailThread("ws-1", "t-1", null, null).thread.version))
+
+        // The same mailbox again.
+        api.connected = true
+        email.refreshMailboxes()
+        testScheduler.advanceUntilIdle()
+        assertFalse(email.notConnected.value)
+        assertEquals(listOf("t-1"), ids(email.state.value))
+    }
+
+    /** The inbox's menu counts the mailboxes before the mailbox is opened. */
+    @Test
+    fun `mailboxes counted before the list is opened decide the empty state`() = runTest(dispatcher) {
+        val none = EmailInboxViewModel(MailboxesApi(connected = false)) { Language.FA }
+        none.track("ws-1")
+        testScheduler.advanceUntilIdle()
+        none.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(none.notConnected.value)
+
+        val empty = EmailInboxViewModel(MailboxesApi(connected = true).apply { threads = emptyList() }) { Language.FA }
+        empty.track("ws-1")
+        testScheduler.advanceUntilIdle()
+        empty.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertFalse(empty.notConnected.value)
+        assertEquals(emptyList<String>(), ids(empty.state.value))
+    }
+
     @Test
     fun `a connected but empty mailbox says something else`() {
         compose.setContent {

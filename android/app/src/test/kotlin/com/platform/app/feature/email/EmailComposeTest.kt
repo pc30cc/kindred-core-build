@@ -13,9 +13,12 @@ import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Language
+import com.platform.app.core.sync.EmailSignal
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -122,9 +125,6 @@ class EmailComposeTest {
         assertFalse(forward.body.contains("Half a sentence"))
     }
 
-    /** Spam and Trash show messages the inbox does not: the mail answered is read where it was opened. */
-    @Test
-    fun `an answer from Spam reads the thread in Spam`() = runTest(dispatcher) {
     /** Nobody has written in yet: the server names only the sender, which is the mailbox itself. */
     @Test
     fun `a thread nobody has answered is followed up with whoever it went to`() {
@@ -149,6 +149,9 @@ class EmailComposeTest {
         assertTrue(EmailComposeViewModel.sentTo(messages + sentOnly, mailbox).isEmpty())
     }
 
+    /** Spam and Trash show messages the inbox does not: the mail answered is read where it was opened. */
+    @Test
+    fun `an answer from Spam reads the thread in Spam`() = runTest(dispatcher) {
         val asked = mutableListOf<Pair<String?, String?>>()
         val real = SampleApi()
         val api = object : ServerApi by real {
@@ -354,6 +357,55 @@ class EmailComposeTest {
         email.selectFolder(EmailFolder.STARRED)
         testScheduler.advanceUntilIdle()
         assertEquals(EmailFolder.STARRED to null, api.asked.last())
+    }
+
+    /** A mailbox whose Unread filter answers when the test says so. */
+    private class SlowFilterApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        val filtered = mutableListOf<CompletableDeferred<EmailThreadsResponse>>()
+        private fun row(id: String, at: Long, read: Boolean) =
+            EmailThreadSummary(id, lastMessageAt = java.time.Instant.ofEpochSecond(at), isRead = read)
+        val unread = EmailThreadsResponse(listOf(row("new", 300, read = false)))
+        override suspend fun emailThreadsPage(
+            workspaceId: String,
+            folder: EmailFolder,
+            search: String?,
+            before: String?,
+            mailbox: String?,
+            mailFolder: String?,
+        ): EmailThreadsResponse =
+            if (folder == EmailFolder.INBOX) {
+                EmailThreadsResponse(listOf(row("new", 300, read = false), row("old", 200, read = true)), nextBefore = "all-2")
+            } else {
+                CompletableDeferred<EmailThreadsResponse>().also { filtered += it }.await()
+            }
+    }
+
+    /** Switches to Unread, and has a change signal ask again before the first answer is here. */
+    private fun TestScope.filterThenSignal(answer: (CompletableDeferred<EmailThreadsResponse>, SlowFilterApi) -> Unit): EmailInboxViewModel {
+        val api = SlowFilterApi()
+        val email = EmailInboxViewModel(api) { Language.EN }
+        email.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        email.selectFolder(EmailFolder.UNREAD)
+        email.onSignal(EmailSignal("ws-1", null, null))
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, api.filtered.size)
+        answer(api.filtered.last(), api)
+        testScheduler.advanceUntilIdle()
+        return email
+    }
+
+    @Test
+    fun `a filter lists only its own rows, also when a change is read meanwhile`() = runTest(dispatcher) {
+        val email = filterThenSignal { page, api -> page.complete(api.unread) }
+        assertEquals(listOf("new"), (email.state.value as EmailInboxState.Loaded).threads.map { it.id })
+        assertFalse(email.hasMore)
+    }
+
+    @Test
+    fun `a filter that could not be read says so, also when a change is read meanwhile`() = runTest(dispatcher) {
+        val email = filterThenSignal { page, _ -> page.completeExceptionally(ApiError.Server(500, null)) }
+        assertTrue(email.state.value is EmailInboxState.Failed)
     }
 
     @Test

@@ -71,7 +71,7 @@ to avoid breaking deploy scripts and image caches. See `NAMING.md`.
 ## Backend stack
 
 - Node + Express 4 (`server/index.ts`)
-- TypeScript (compiled by `tsc -p tsconfig.server.json`, output to `dist/server/`)
+- TypeScript, run directly by `tsx` (no compiled output); `tsc` only checks types
 - Helmet, CORS, cookie-parser, express-rate-limit
 - PostgreSQL over `DATABASE_URL` (`pg` pool). Queries are built with the
   supabase-js API and run by an in-process PostgREST-compatible engine
@@ -281,7 +281,8 @@ Centrifugo and LiveKit are deployed as separate services — see
 - `npm run typecheck:all` — frontend + server typecheck.
 - `npm run lint` — ESLint.
 - `npm test` — Vitest.
-- Server build: `cd server && npm run build && npm start`.
+- Server: `cd server && npm install && npm start` (`tsx index.ts`; there is no
+  compile step, and `npm run build` there only checks types).
 
 ---
 

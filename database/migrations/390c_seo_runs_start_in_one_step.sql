@@ -38,8 +38,9 @@
 --     keyword removed and added again. The ticker deletes rows older than 60
 --     days (server/services/seo/rankTrackingTicker.ts).
 --
--- It adds two functions and one empty table, writes no data and may run
--- twice. Server-only: RLS on, EXECUTE and the table for service_role only.
+-- It adds two functions and one empty table, names that table in 331's list of
+-- operational tables, writes no data and may run twice. Server-only: RLS on,
+-- EXECUTE and the table for service_role only.
 --
 -- Applied by hand on WebYar's database BEFORE the merge of the code that calls
 -- them (CLAUDE.md, "Migrations": a dry run inside BEGIN … ROLLBACK first);
@@ -281,5 +282,24 @@ BEGIN
     END IF;
   END IF;
 END $acl$;
+
+-- ─── What a purge does with these times (migration 331) ───────────────────
+-- Every table is named in one of 331's lists. This one goes with the other
+-- operational rows: it is added to the list as it stands, where there is one.
+DO $purge$
+DECLARE
+  v_tables text[];
+BEGIN
+  IF to_regprocedure('public.admin_reset_operational_tables()') IS NULL THEN
+    RETURN;
+  END IF;
+  EXECUTE 'SELECT public.admin_reset_operational_tables()' INTO v_tables;
+  IF NOT ('seo_rank_check_times' = ANY (v_tables)) THEN
+    EXECUTE format(
+      'CREATE OR REPLACE FUNCTION public.admin_reset_operational_tables() RETURNS text[]
+       LANGUAGE sql IMMUTABLE SET search_path = public AS $list$ SELECT %L::text[] $list$',
+      array_append(v_tables, 'seo_rank_check_times'));
+  END IF;
+END $purge$;
 
 RESET lock_timeout;

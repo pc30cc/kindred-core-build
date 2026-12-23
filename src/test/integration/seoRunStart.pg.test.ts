@@ -241,6 +241,18 @@ suite('SEO runs and keyword checks within the plan', () => {
                              (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.seo_rank_check_times'::regclass) AS rls`)).toEqual({ backend: true, member: false, rls: true });
   });
 
+  it('a purge of operational data takes the times too, beside the tables it already names', async () => {
+    const sql = readFileSync(resolve(process.cwd(), 'database/migrations/390c_seo_runs_start_in_one_step.sql'), 'utf8');
+    await q(`CREATE OR REPLACE FUNCTION public.admin_reset_operational_tables() RETURNS text[] LANGUAGE sql IMMUTABLE SET search_path = public
+             AS $$ SELECT array['seo_crawls','seo_rank_checks']::text[] $$`);
+    await q(`REVOKE ALL ON FUNCTION public.admin_reset_operational_tables() FROM PUBLIC`);
+    for (let run = 0; run < 2; run++) {
+      await q(sql);
+      expect((await one(`SELECT public.admin_reset_operational_tables() AS tables`)).tables).toEqual(['seo_crawls', 'seo_rank_checks', 'seo_rank_check_times']);
+    }
+    expect((await one(`SELECT has_function_privilege('anon', 'public.admin_reset_operational_tables()', 'EXECUTE') AS anyone`)).anyone).toBe(false);
+  });
+
   // ─── Tracked keywords ──────────────────────────────────────────────────
   const ranks = () => import('../../../server/services/seo/rankTrackingService.js');
   const track = async (keyword: string): Promise<string> =>

@@ -193,6 +193,9 @@ msgstr "Güncellemeler"
 msgid "WebYar URL"
 msgstr "WebYar adresi"
 
+msgid "WebYar cannot read the store while its permalinks are set to “Plain”. Choose another structure in Settings → Permalinks, then connect again."
+msgstr "Kalıcı bağlantılar “Düz” (Plain) olarak ayarlıyken WebYar mağazayı okuyamaz. Ayarlar → Kalıcı Bağlantılar bölümünde başka bir yapı seçin ve yeniden bağlanın."
+
 msgid "WebYar dashboard"
 msgstr "WebYar paneli"
 

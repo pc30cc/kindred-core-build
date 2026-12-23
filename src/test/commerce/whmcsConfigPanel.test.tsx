@@ -81,6 +81,12 @@ describe('each panel shows its own provider', () => {
     expect(screen.queryByText('https://billing.example.com')).toBeNull();
   });
 
+  it('a shop installed in a folder is named with it', async () => {
+    connections = [{ ...WOO, store_id: 'https://shop.example.com/store' }];
+    renderWith(<WooCommerceConfigPanel workspaceId={WS} />);
+    expect(await screen.findByText('https://shop.example.com/store')).toBeTruthy();
+  });
+
   it('with no WHMCS connection it offers the addon download, even when a shop is connected', async () => {
     connections = [WOO];
     renderWith(<WhmcsConfigPanel workspaceId={WS} />);

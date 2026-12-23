@@ -40,10 +40,11 @@ function sha256Base64Url(input: string): string {
 }
 
 /**
- * A billing system such as WHMCS is often installed under a path
- * (https://example.com/billing). The origin alone cannot address its API, so
- * the base URL is captured too — but it must live on the very origin being
- * paired, carry no query/fragment/credentials, and use a plain path.
+ * A shop or a billing system is often installed under a path
+ * (https://example.com/shop, https://example.com/billing). The origin alone
+ * cannot address its API, so the base URL is captured too — but it must live
+ * on the very origin being paired, carry no query/fragment/credentials, and
+ * use a plain path.
  */
 export function normalizeStoreBaseUrl(storeOrigin: string, storeBaseUrl: string | null | undefined): string {
   const origin = new URL(storeOrigin).origin;
@@ -74,7 +75,7 @@ export async function registerPairingRequest(
     redirectUri: string;
     storeOrigin: string;
     provider?: string;
-    /** Path-addressed providers: WHMCS System URL, OpenCart store base URL. */
+    /** WHMCS System URL, OpenCart store base URL, WooCommerce shop address (plugin 1.2.7+). */
     storeBaseUrl?: string | null;
     /** OpenCart: which store of the installation, and its version. */
     externalStoreId?: string | null;
@@ -106,10 +107,9 @@ export async function registerPairingRequest(
   const ssrf = await checkOutboundUrl(input.storeOrigin);
   if (ssrf.ok === false) throw new PairingError('unsafe_origin', `store_origin rejected: ${ssrf.reason}`);
 
-  // Only a provider that is addressed by path (WHMCS) records a base URL. The
-  // WooCommerce insert stays byte-for-byte what it was, so a database that
-  // has not run the WHMCS migration yet keeps pairing stores unchanged.
-  const normalizedBase = provider === 'woocommerce' ? null : normalizeStoreBaseUrl(origin.origin, input.storeBaseUrl);
+  // A WooCommerce plugin older than 1.2.7 names no address: its shop is known
+  // by its origin, as before.
+  const normalizedBase = provider === 'woocommerce' && !input.storeBaseUrl ? null : normalizeStoreBaseUrl(origin.origin, input.storeBaseUrl);
   // OpenCart builds `<base>index.php?route=…` URLs, so its base keeps the
   // trailing slash.
   const baseUrl = provider === 'opencart' && normalizedBase ? `${normalizedBase}/` : normalizedBase;
@@ -338,9 +338,7 @@ export async function exchangePairingCode(
   // The store this pairing claims (see storeId below), checked before the
   // code is consumed: a store another workspace holds and has proven is
   // refused here, and a claim nobody ever proved is lifted.
-  const claimedStoreId = descriptor.usesCatalogIndex
-    ? String(data.requested_origin)
-    : String(data.requested_base_url || data.requested_origin);
+  const claimedStoreId = String(data.requested_base_url || data.requested_origin);
   await clearUnprovenStoreClaims(config, {
     providerType: descriptor.providerType,
     storeId: claimedStoreId,
@@ -370,12 +368,12 @@ export async function exchangePairingCode(
   const installationSecret = base64url(randomBytes(32));
   await storeInstallationSecret(config, installation.id, installationSecret, 'live');
 
-  // One store (origin) = one active connection. store_id is the approved
-  // origin itself — stable, unique per site, and requires no plugin-side
-  // identifier generation. A provider without a catalogue index (WHMCS,
-  // OpenCart) uses its base URL instead, which is still on — and re-checked
-  // against — that origin; for OpenCart that keeps two stores of one install
-  // on one host apart, with the numeric OpenCart store id alongside.
+  // One store (address) = one active connection. store_id is the base URL the
+  // store named, which is on — and re-checked against — the approved origin,
+  // or that origin itself: stable, unique per site, and no plugin-side
+  // identifier is generated. It keeps two shops in two folders of one host
+  // apart, as it does two OpenCart stores of one install (with the numeric
+  // OpenCart store id alongside).
   const storeId = claimedStoreId;
   // Which build of the plugin is pairing (pluginDialect.ts): its callback URL
   // names its module code. Every later call to the store uses that dialect;

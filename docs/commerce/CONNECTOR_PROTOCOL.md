@@ -43,6 +43,12 @@ POST /wp-json/webyar/v1/orders/verify-contact
 GET  /wp-json/webyar/v1/catalog/export
 ```
 
+A route is requested at the shop's recorded address
+(`commerce_connections.store_id`, `server/services/commerce/storeAddress.ts`),
+which may name a folder (`https://example.com/shop/wp-json/…`). The signed
+path is always the one above: the plugin signs its route and never sees the
+folder.
+
 Every route: `permission_callback` requires a valid signed request (never
 `__return_true`), Zod-equivalent PHP schema validation on input, a fixed
 response shape (never a raw WooCommerce object dump), and per-route rate

@@ -39,9 +39,12 @@ import { commerceHttpRequest } from '../httpClient.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, type PluginDialect } from '../pluginDialect.js';
 import { sanitizeCommerceText, sanitizeUrl, boundedArray } from '../sanitize.js';
+import { wooStoreBase } from '../storeAddress.js';
 
 export interface WooCommerceTransport {
   origin: string;
+  /** The connection's recorded address (../storeAddress.ts); the origin when absent. */
+  baseUrl?: string | null;
   installationId: string;
   secret: string;
   /**
@@ -202,16 +205,18 @@ export class WooCommerceConnector implements CommerceConnector {
   readonly providerType = 'woocommerce';
 
   private readonly dialect: Readonly<PluginDialect>;
+  private readonly base: string;
 
   constructor(private readonly transport: WooCommerceTransport) {
     this.dialect = dialectForProtocol(transport.protocolVersion);
+    this.base = wooStoreBase(transport.origin, transport.baseUrl);
   }
 
   /** `route` is relative to the plugin's REST base (e.g. `/health`). */
   private async call(ctx: CommerceConnectorContext, method: 'GET' | 'POST', route: string, body?: unknown): Promise<Wire | null> {
     const path = `${wooRestBase(this.dialect)}${route}`;
     const bodyStr = body !== undefined ? JSON.stringify(body) : '';
-    const url = `${this.transport.origin}${path}`;
+    const url = `${this.base}${path}`;
     const headers = buildSignedHeaders(this.transport.secret, this.transport.installationId, method, path, bodyStr, this.dialect);
     headers[headerName(this.dialect, 'Correlation')] = ctx.correlationId;
 
@@ -241,7 +246,7 @@ export class WooCommerceConnector implements CommerceConnector {
     return {
       name: sanitizeCommerceText(data?.store_name, 200) ?? 'Store',
       currency: typeof data?.currency === 'string' ? data.currency : 'USD',
-      url: sanitizeUrl(data?.store_url) ?? this.transport.origin,
+      url: sanitizeUrl(data?.store_url) ?? this.base,
       catalogReady: data?.catalog_ready === true,
       productCount: typeof data?.product_count === 'number' ? data.product_count : null,
     };

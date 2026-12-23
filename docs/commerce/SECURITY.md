@@ -113,7 +113,9 @@ The Commerce Gateway reuses `shared/net/hostGuard.ts` unmodified:
 - Exactly one **approved origin** per installation (scheme+host+port),
   captured at pairing time and re-validated on every call — no
   per-request caller-supplied URL, no path traversal past the plugin's
-  fixed `/wp-json/webyar/v1/*` routes.
+  fixed `/wp-json/webyar/v1/*` routes. The folder a shop is installed in is
+  captured at pairing time too, as a plain path on that origin
+  (`normalizeStoreBaseUrl`); an address on any other origin is not used.
 - Hostname block-list (`localhost`, `*.internal`, cloud metadata hosts)
   plus IPv4/IPv6 private/loopback/link-local/multicast/reserved ranges,
   enforced both syntactically and after DNS resolution (`checkOutboundUrl`

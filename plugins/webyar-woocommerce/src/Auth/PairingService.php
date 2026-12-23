@@ -102,6 +102,11 @@ final class PairingService {
 		}
 		self::require_https( self::app_base_url() );
 		self::require_https( self::api_base_url() );
+		if ( '' === (string) get_option( 'permalink_structure', '' ) ) {
+			// Web Yar reads the store at /wp-json/, where WordPress answers
+			// nothing without a permalink structure.
+			throw new \RuntimeException( __( 'WebYar cannot read the store while its permalinks are set to “Plain”. Choose another structure in Settings → Permalinks, then connect again.', 'webyar-woocommerce' ) );
+		}
 
 		$state          = self::base64url( random_bytes( 24 ) );
 		$code_verifier  = self::base64url( random_bytes( 32 ) );
@@ -130,6 +135,7 @@ final class PairingService {
 						'codeChallenge' => $code_challenge,
 						'redirectUri'   => $redirect_uri,
 						'storeOrigin'   => $store_origin,
+						'storeBaseUrl'  => self::store_base_url( $store_origin ),
 					)
 				),
 			)
@@ -235,5 +241,17 @@ final class PairingService {
 			$origin .= ':' . $parts['port'];
 		}
 		return $origin;
+	}
+
+	/**
+	 * Where the REST API answers, up to `/wp-json/`: the folder WordPress is
+	 * installed in, and `/index.php` where the shop's links carry it. The
+	 * folder is that of the site as it was set up: a multilingual plugin adds
+	 * its language to home_url().
+	 */
+	private static function store_base_url( string $store_origin ): string {
+		$folder  = untrailingslashit( (string) wp_parse_url( CredentialStore::site_address(), PHP_URL_PATH ) );
+		$through = 0 === strpos( ltrim( (string) get_option( 'permalink_structure', '' ), '/' ), 'index.php' );
+		return $store_origin . $folder . ( $through ? '/index.php' : '' );
 	}
 }

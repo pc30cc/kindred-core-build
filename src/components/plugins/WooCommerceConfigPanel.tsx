@@ -190,7 +190,7 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-sm text-muted-foreground" dir="ltr">{connection.approved_origin}</p>
+        <p className="text-sm text-muted-foreground" dir="ltr">{connection.store_id || connection.approved_origin}</p>
       </div>
 
       <Card>

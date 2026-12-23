@@ -190,6 +190,9 @@ msgstr "برای به‌روزرسانی، توابع sodium در PHP لازم �
 msgid "Updates"
 msgstr "به‌روزرسانی‌ها"
 
+msgid "WebYar cannot read the store while its permalinks are set to “Plain”. Choose another structure in Settings → Permalinks, then connect again."
+msgstr "وب‌یار فروشگاهی را که پیوندهای یکتای آن روی «ساده» (Plain) است نمی‌تواند بخواند. در «تنظیمات ← پیوندهای یکتا» ساختار دیگری انتخاب کنید و دوباره وصل شوید."
+
 msgid "WebYar for WooCommerce refused an update that did not match the WebYar release signature (%s). The installed version was kept. If this repeats, check the WebYar URL in the plugin settings and contact WebYar."
 msgstr "افزونه‌ی وب‌یار برای ووکامرس یک به‌روزرسانی را که با امضای رسمی وب‌یار نمی‌خواند رد کرد (%s). نسخه‌ی نصب‌شده باقی ماند. اگر این پیام تکرار شد، آدرس وب‌یار را در تنظیمات افزونه بررسی کنید و با پشتیبانی وب‌یار تماس بگیرید."
 

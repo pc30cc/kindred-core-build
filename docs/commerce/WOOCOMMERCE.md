@@ -45,6 +45,21 @@ dependencies beyond the autoloader — native PHP crypto
 fallback), WordPress APIs, WooCommerce CRUD, and Action Scheduler (already
 a WooCommerce dependency, not a new one).
 
+## Where the shop answers
+
+Connecting sends the shop's address (`storeBaseUrl`, 1.2.7+) beside its
+origin: the folder WordPress is installed in, and `/index.php` where the
+shop's links carry it. Web Yar keeps it as the connection's `store_id`, asks
+for every REST route there, and tells it as the shop's address. The folder
+comes from the `home` option, never from `home_url()`, to which a multilingual
+plugin adds its language. A shop connected by an older build is known by its
+origin: one installed in a folder was never reachable, and works once it is
+connected again with 1.2.7.
+
+With the permalink structure "Plain" WordPress answers nothing at `/wp-json/`,
+so the plugin does not start connecting and says what to change (Settings →
+Permalinks).
+
 ## Which products leave the store
 
 Only what the shop shows every visitor: published, listed in the catalogue

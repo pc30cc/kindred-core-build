@@ -206,6 +206,14 @@ describe('a full sync sweeps what the store no longer has', () => {
     expect(seen.softDeleted).toEqual([]);
   });
 
+  it('reads a shop installed in a folder of its domain from that folder', async () => {
+    connectionRow = { ...connectionRow, store_id: 'https://shop.example.com/store' };
+    await runSyncJobOnce(CONFIG, job());
+
+    expect(seen.requestedPaths[0]).toMatch(/^https:\/\/shop\.example\.com\/store\/wp-json\/webyar\/v1\/catalog\/export\?/);
+    expect(seen.jobUpdates).toContainEqual({ status: 'succeeded' });
+  });
+
   it('still finishes the job when the store has everything', async () => {
     sweptCount = 0;
     await runSyncJobOnce(CONFIG, job());

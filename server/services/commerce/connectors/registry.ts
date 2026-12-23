@@ -28,7 +28,7 @@ export type ProviderFamily = 'store' | 'billing';
 export interface ConnectionTransport {
   /** Approved origin (scheme://host[:port]). */
   origin: string;
-  /** Provider base URL. WooCommerce: the origin. WHMCS: the System URL (may carry a path). */
+  /** Provider base URL, which may carry a path. WooCommerce: the shop's address. WHMCS: the System URL. */
   baseUrl: string;
   installationId: string;
   secret: string;
@@ -175,7 +175,7 @@ function openCartConnector(transport: ConnectionTransport): OpenCartConnector {
 }
 
 function toWooTransport(transport: ConnectionTransport | WooCommerceTransport): WooCommerceTransport {
-  return { origin: transport.origin, installationId: transport.installationId, secret: transport.secret, protocolVersion: transport.protocolVersion ?? null };
+  return { origin: transport.origin, baseUrl: transport.baseUrl, installationId: transport.installationId, secret: transport.secret, protocolVersion: transport.protocolVersion ?? null };
 }
 
 /**
@@ -188,8 +188,8 @@ export function resolveConnector(providerType: string, transport: WooCommerceTra
     case 'woocommerce':
       return new WooCommerceConnector(toWooTransport(transport));
     case 'opencart':
-      if (!('baseUrl' in transport)) throw new CommerceError('commerce_not_connected', 'opencart connection has no store scope');
-      return openCartConnector(transport);
+      if (!transport.baseUrl) throw new CommerceError('commerce_not_connected', 'opencart connection has no store scope');
+      return openCartConnector({ ...transport, baseUrl: transport.baseUrl });
     default:
       throw new Error(`no store connector registered for provider_type "${providerType}"`);
   }

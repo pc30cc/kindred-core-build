@@ -58,7 +58,9 @@ const FAB_CSS = read('public/widget/runtime-fab.css');
 const SMART_CSS = (vm.runInNewContext(/var SMART_CSS = (\[[\s\S]*?\])\.join\(""\);/.exec(read('src/lib/widget/smartClient.js'))![1]) as string[]).join('');
 const SMART_REDUCED = /@media\(prefers-reduced-motion:reduce\)\{([\s\S]*)\}$/.exec(SMART_CSS)![1];
 const SMART_MAIN = SMART_CSS.slice(0, SMART_CSS.indexOf('@media(prefers-reduced-motion:reduce){'));
-const withoutSmart = (css: string | null) => (css == null ? css : css.replace(SMART_MAIN, '').replace(SMART_REDUCED, ''));
+/** The bubble's button as the starting commit had it, before it took the readable accent and its ink. */
+const SMART_MAIN_THEN = SMART_MAIN.replace('color:var(--gs-on-primary,#fff);', 'color:#fff;').replace('var(--gs-primary-aa,var(--gs-primary,#3b82f6))', 'var(--gs-primary,#3b82f6)');
+const withoutSmart = (css: string | null) => (css == null ? css : css.replace(SMART_MAIN_THEN, '').replace(SMART_REDUCED, ''));
 /** The phone shell's rules, behind `max-width: 640px` in the starting commit. */
 const PHONE_SHELL = '.shell.gs-mobile-open{top:0;left:0;right:0;bottom:auto;width:100vw;height:var(--gs-vvh,100dvh);}'
   + '.shell.gs-mobile-open .launcher,.shell.gs-mobile-open .fab-label,.shell.gs-mobile-open .smart-nudge{display:none!important;}';

@@ -3,13 +3,16 @@
  * that page is (public/widget/presentation-*.css, each template's stylesheet
  * then its skin):
  *   - a help article's code block and table scroll on their own when they are
- *     wider than the panel, whose own scroller hides what is past its edge.
+ *     wider than the panel, whose own scroller hides what is past its edge;
+ *   - a colour comes from a custom property somebody defines;
+ *   - a button filled with the accent has the accent's ink, so a light brand
+ *     colour stays readable.
  * The same in Chromium, on a page with such CSS: e2e/widgetHostPage.spec.ts.
  *
  * @vitest-environment node
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import postcss from 'postcss';
 import { CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
@@ -18,6 +21,7 @@ const DIR = 'public/widget';
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
 const templates = (Object.values(CHAT_WIDGET_TEMPLATES) as Array<{ id: string; style: string; skin: string | null }>)
   .map((t) => ({ id: t.id, sheets: [t.style, ...(t.skin ? [t.skin] : [])] }));
+const sheets = [...new Set(templates.flatMap((t) => t.sheets)), 'runtime.css', 'runtime-fab.css'];
 
 /** The declarations the stylesheets give `selector` itself, outside any at-rule; a later one wins. */
 function declared(files: string[], selector: string): Record<string, string> {
@@ -46,4 +50,36 @@ describe('a help article wider than the panel', () => {
       expect(table).toMatchObject({ display: 'block', 'overflow-x': 'auto', 'max-width': '100%' });
     });
   }
+});
+
+describe('custom properties', () => {
+  it('a stylesheet reads only properties that a stylesheet or a script of the widget defines', () => {
+    const bare = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '');
+    const files = readdirSync(DIR).filter((f) => /\.(css|js)$/.test(f));
+    const defined = new Set(files.flatMap((f) => {
+      const src = bare(read(`${DIR}/${f}`));
+      return [...src.matchAll(/(--[a-z][\w-]*)\s*:/gi), ...src.matchAll(/setProperty\(\s*['"](--[\w-]+)/g)].map((m) => m[1]);
+    }));
+    const missing = sheets.flatMap((f) => [...new Set([...bare(read(`${DIR}/${f}`)).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))]
+      .filter((name) => !defined.has(name)).map((name) => `${f}: ${name}`));
+    expect(missing).toEqual([]);
+  });
+});
+
+describe('default and intl: what stands on the accent wears its ink (--wy-on-accent)', () => {
+  const DEFAULT = ['presentation-default.css'];
+
+  it('the voice player follows the brand colour, in both bubbles', () => {
+    expect(declared(DEFAULT, '.wy-ap-play')).toMatchObject({ background: 'var(--wy-accent)', color: 'var(--wy-on-accent)' });
+    expect(declared(DEFAULT, '.wy-ap-progress').background).toBe('var(--wy-accent)');
+    // The visitor's bubble is the accent: the player there is its ink.
+    expect(declared(DEFAULT, '.msg.visitor .wy-ap-play')).toMatchObject({ background: 'var(--wy-on-accent)', color: 'var(--wy-accent)' });
+    expect(declared(DEFAULT, '.msg.visitor .wy-ap-progress').background).toBe('var(--wy-on-accent)');
+    expect(declared(DEFAULT, '.msg.visitor .msg-att-loading').color).toBe('var(--wy-on-accent)');
+  });
+
+  it('a Smart Engagement button: home card, chat message and the bubble beside the launcher', () => {
+    expect(declared(DEFAULT, '.smart-cta').color).toBe('var(--wy-on-accent)');
+    expect(declared(DEFAULT, '.smart-nudge .smart-cta')).toMatchObject({ background: 'var(--wy-accent)', color: 'var(--wy-on-accent)' });
+  });
 });

@@ -128,6 +128,34 @@ describe('the visitor side, started with a host', () => {
     expect(JSON.parse(shown!.init.body)).toMatchObject({ workspace_id: 'ws-1', rule_id: 'r1', event_type: 'shown' });
   });
 
+  it('the bubble\'s button is readable before the panel\'s runtime is there: a light brand colour gets dark ink, any other white', () => {
+    const matched = {
+      evaluateSmartRule: () => ({ outcome: 'matched', reasons: [] }),
+      resolveSmartContent: () => ({ title: '', body: 'Hi', cta_label: 'Chat' }),
+      renderSmartTemplate: (s: string) => s,
+      isSafeSmartUrl: () => true,
+    };
+    const inkFor = (accent: string, already = '') => {
+      const p = page({ engine: matched });
+      p.shell.style.setProperty('--gs-primary', accent);
+      if (already) p.shell.style.setProperty('--gs-on-primary', already);
+      p.start();
+      expect(p.shell.querySelector('.smart-nudge .smart-cta')!.textContent).toBe('Chat');
+      return p.shell.style.getPropertyValue('--gs-on-primary');
+    };
+    for (const light of ['#F5C518', '#fc0', ' #FFFFFF ']) expect(inkFor(light), light).toBe('#1c2024');
+    // White is the sheet's own fallback, as every other colour always had.
+    for (const other of ['#3B82F6', '#0B7D6C', '#C2185B', 'red', '']) expect(inkFor(other), other).toBe('');
+    // What the runtime put there (Util.readableAccent) stays.
+    expect(inkFor('#F5C518', '#ffffff')).toBe('#ffffff');
+    // The same tokens as the panel's stylesheet, so the bubble looks the same after it lands.
+    expect(CLIENT).toContain('font-size:12.5px;color:var(--gs-on-primary,#fff);margin-top:4px;');
+    expect(CLIENT).toContain('"background:var(--gs-primary-aa,var(--gs-primary,#3b82f6));');
+    // And the same rule as the runtime's: its threshold and its ink.
+    const rule = /readableAccent: function \(hex\) \{([\s\S]*?)\n {4}\},/.exec(read('public/widget/runtime.js'))![1];
+    expect(rule).toContain("if (lum(rgb) > 0.3) return { bg: '#' + h.toLowerCase(), ink: '#1c2024' };");
+  });
+
   it('stores its session state only while the page tracks (consent)', () => {
     const KEY = 'gs:smart:v1:ws-1:session';
     const off = page({ tracking: false, engine: { evaluateSmartRule: () => ({ outcome: 'not_matched', reasons: [] }) } });

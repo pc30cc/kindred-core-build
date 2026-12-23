@@ -607,8 +607,8 @@ window.__gs_smart_start = function (host, config) {
     ".smart-nudge .smart-title{font-weight:700;font-size:13.5px;line-height:1.6;}",
     ".smart-nudge .smart-body{color:#475569;font-weight:700;white-space:pre-wrap;word-break:break-word;}",
     ".smart-nudge .smart-cta{align-self:flex-start;border:none;cursor:pointer;padding:8px 16px;",
-    "border-radius:999px;font:inherit;font-weight:700;font-size:12.5px;color:#fff;margin-top:4px;",
-    "background:var(--gs-primary,#3b82f6);box-shadow:0 6px 16px -8px var(--gs-primary,#3b82f6);",
+    "border-radius:999px;font:inherit;font-weight:700;font-size:12.5px;color:var(--gs-on-primary,#fff);margin-top:4px;",
+    "background:var(--gs-primary-aa,var(--gs-primary,#3b82f6));box-shadow:0 6px 16px -8px var(--gs-primary,#3b82f6);",
     "transition:filter .15s ease,transform .15s ease;}",
     ".smart-nudge .smart-cta:hover{filter:brightness(1.06);transform:translateY(-1px);}",
     /* Close control always sits OUTSIDE the bubble, top-right, in every dir. */
@@ -1266,6 +1266,21 @@ window.__gs_smart_start = function (host, config) {
     });
   }
 
+  // The accent's ink for the bubble's button. The panel's runtime puts it on
+  // the shell (`--gs-on-primary`, runtime.js Util.readableAccent), but the
+  // bubble comes before that one: until then a light colour (luminance over
+  // 0.3) gets the same dark ink here, any other keeps the sheet's white.
+  function accentInk(shell) {
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(shell.style.getPropertyValue("--gs-primary").trim());
+    if (!hex || shell.style.getPropertyValue("--gs-on-primary")) return;
+    var h = hex[1].length === 3 ? hex[1].replace(/./g, "$&$&") : hex[1];
+    var v = [0, 2, 4].map(function (i) {
+      var x = parseInt(h.substr(i, 2), 16) / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    if (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] > 0.3) shell.style.setProperty("--gs-on-primary", "#1c2024");
+  }
+
   // One bubble beside the launcher: a rule's nudge, an AI nudge, the
   // preview of a rule meant for the panel. A live region (role=status: a
   // screen reader hears it once it is filled), in the widget's language
@@ -1278,6 +1293,7 @@ window.__gs_smart_start = function (host, config) {
     el.setAttribute("role", "status");
     el.lang = lang;
     el.dir = ["fa", "ar", "he", "ur"].indexOf(lang) >= 0 ? "rtl" : "ltr";
+    accentInk(host.shellContentEl());
     host.shellContentEl().appendChild(el);
     el.innerHTML = surfaceHtml(content, dismissible);
     // Drop the intro class once it has played so a late-arriving template

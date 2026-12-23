@@ -14,13 +14,14 @@ import {
   CALL_WIDGET_DOMAINS_LIMIT_KEY, canAddDomain, cleanDomainEntry, domainSlotsUsed, isValidDomainEntry,
 } from '../../../../shared/callCenter/callWidgetDomains';
 
-function validateDomain(d: string): string | null {
-  if (!d) return 'empty';
-  if (/[\s]/.test(d)) return 'no whitespace allowed';
-  if (/^https?:/i.test(d)) return 'no protocol (http/https)';
-  if (d.includes('/')) return 'no slashes';
+/** What is wrong with a row, or null. A row not filled in yet is not saved, so it is not wrong. */
+function domainError(d: string): 'whitespace' | 'protocol' | 'slashes' | 'invalid' | null {
+  if (!d) return null;
+  if (/[\s]/.test(d)) return 'whitespace';
+  if (/^https?:/i.test(d)) return 'protocol';
+  if (d.includes('/')) return 'slashes';
   // The rule the server applies to an added entry (shared/callCenter/callWidgetDomains.ts).
-  if (!isValidDomainEntry(cleanDomainEntry(d))) return 'invalid domain';
+  if (!isValidDomainEntry(cleanDomainEntry(d))) return 'invalid';
   return null;
 }
 
@@ -45,7 +46,8 @@ export default function InstallPage() {
     : null;
 
   const [domains, setDomains] = useState<string[]>([]);
-  const [errors, setErrors] = useState<Record<number, string>>({});
+  // By the rows as they are: a removed or corrected row takes its error along.
+  const errors = domains.map((d) => domainError(d.trim()));
 
   useEffect(() => {
     if (data?.settings?.allowed_domains) setDomains([...data.settings.allowed_domains]);
@@ -55,8 +57,6 @@ export default function InstallPage() {
 
   function updateDomain(i: number, v: string) {
     const next = [...domains]; next[i] = v.trim(); setDomains(next);
-    const err = validateDomain(next[i]);
-    setErrors((e) => ({ ...e, [i]: err || '' }));
   }
   // The call widget's sites (owner, 2026-11-28): the registered website counts
   // as one of the plan's max_call_widget_domains (-1 = unlimited), this list
@@ -67,16 +67,11 @@ export default function InstallPage() {
   const slotsUsed = domainSlotsUsed(registered, domains);
   const mayAdd = canAddDomain(registered, domains, maxDomains);
   function addDomain() { if (mayAdd) setDomains([...domains, '']); }
-  function removeDomain(i: number) {
-    setDomains(domains.filter((_, idx) => idx !== i));
-    setErrors((e) => { const c = { ...e }; delete c[i]; return c; });
-  }
+  function removeDomain(i: number) { setDomains(domains.filter((_, idx) => idx !== i)); }
 
   async function saveDomains() {
     const cleaned = domains.map((d) => d.trim()).filter(Boolean);
-    const errs: Record<number, string> = {};
-    cleaned.forEach((d, i) => { const e = validateDomain(d); if (e) errs[i] = e; });
-    if (Object.keys(errs).length) { setErrors(errs); toast({ title: t('callCenter.install.fixInvalidDomains'), variant: 'destructive' }); return; }
+    if (errors.some(Boolean)) { toast({ title: t('callCenter.install.fixInvalidDomains'), variant: 'destructive' }); return; }
     try {
       await update.mutateAsync({ allowed_domains: cleaned });
       toast({ title: t('callCenter.install.allowedDomainsSaved') });
@@ -145,7 +140,7 @@ export default function InstallPage() {
                 <Input value={d} onChange={(e) => updateDomain(i, e.target.value)} placeholder="example.com" className={cn(errors[i] && 'border-destructive')} />
                 <Button variant="ghost" size="icon" onClick={() => removeDomain(i)}><Trash2 className="h-4 w-4" /></Button>
               </div>
-              {errors[i] && <p className="text-xs text-destructive">{errors[i]}</p>}
+              {errors[i] && <p className="text-xs text-destructive">{t(`callCenter.install.domainErrors.${errors[i]}` as 'callCenter.install.domainErrors.invalid')}</p>}
             </div>
           ))}
         </div>
@@ -158,7 +153,7 @@ export default function InstallPage() {
           {mayAdd && (
             <Button variant="outline" size="sm" onClick={addDomain} data-add-domain><Plus className="h-3.5 w-3.5 me-1" />{t('callCenter.install.addDomain')}</Button>
           )}
-          <Button onClick={saveDomains} disabled={update.isPending || Object.values(errors).some(Boolean)}>{t('callCenter.common.save')}</Button>
+          <Button onClick={saveDomains} disabled={update.isPending || errors.some(Boolean)}>{t('callCenter.common.save')}</Button>
         </div>
       </Panel>
     </div>

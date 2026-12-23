@@ -4092,6 +4092,12 @@ const tr: TranslationKeys = {
       domainsOfPlan: 'Planınızın {{max}} alan adından {{used}} tanesi',
       domainLimitReached: 'Planınız {{max}} alan adına izin veriyor. Daha fazlası için planınızı değiştirin.',
       addDomain: 'Alan ekle',
+      domainErrors: {
+        whitespace: 'Alan adında boşluk olmaz.',
+        protocol: 'http:// veya https:// olmadan yazın.',
+        slashes: 'Yalnızca alan adını yazın, yol olmadan.',
+        invalid: 'Bu geçerli bir alan adı değil.',
+      },
       fixInvalidDomains: 'Önce geçersiz alanları düzeltin',
       allowedDomainsSaved: 'İzinli alanlar kaydedildi',
     },

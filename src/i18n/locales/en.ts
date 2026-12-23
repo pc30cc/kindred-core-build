@@ -4105,6 +4105,12 @@ const en = {
       domainsOfPlan: '{{used}} of {{max}} domains in your plan',
       domainLimitReached: 'Your plan allows {{max}} domain(s). To add more, change your plan.',
       addDomain: 'Add domain',
+      domainErrors: {
+        whitespace: 'No spaces in a domain.',
+        protocol: 'Without http:// or https://.',
+        slashes: 'Only the domain, without a path.',
+        invalid: 'This is not a valid domain.',
+      },
       fixInvalidDomains: 'Fix invalid domains first',
       allowedDomainsSaved: 'Allowed domains saved',
     },

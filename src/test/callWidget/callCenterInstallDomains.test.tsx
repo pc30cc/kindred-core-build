@@ -126,6 +126,24 @@ describe('the allowed domains of the call widget', () => {
     expect(addButton()).toBeNull();
   });
 
+  it('a row\'s error goes with the row: removed or corrected, Save works again', async () => {
+    state.max = -1;
+    state.allowed = ['a.com', 'bad/'];
+    mount();
+    const rows = () => screen.getAllByPlaceholderText('example.com') as HTMLInputElement[];
+    const save = () => screen.getByRole('button', { name: fa.callCenter.common.save }) as HTMLButtonElement;
+    expect(screen.getAllByText(I.domainErrors.slashes)).toHaveLength(1);
+    fireEvent.click(rows()[0].parentElement!.querySelector('button')!);
+    expect(rows().map((r) => r.value)).toEqual(['bad/']);
+    expect(screen.getAllByText(I.domainErrors.slashes)).toHaveLength(1);
+    expect(save().disabled).toBe(true);
+    fireEvent.change(rows()[0], { target: { value: 'good.com' } });
+    expect(screen.queryByText(I.domainErrors.slashes)).toBeNull();
+    fireEvent.click(addButton()!); // a row not filled in is not saved
+    fireEvent.click(save());
+    await waitFor(() => expect(state.patches).toEqual([{ allowed_domains: ['good.com'] }]));
+  });
+
   it('a refusal past the number says what the plan allows', async () => {
     state.max = 2;
     state.saveError = { code: 'plan_limit' };

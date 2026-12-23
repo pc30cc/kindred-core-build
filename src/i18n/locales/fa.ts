@@ -4088,6 +4088,12 @@ const fa: TranslationKeys = {
       domainsOfPlan: '{{used}} از {{max}} دامنهٔ پلن شما',
       domainLimitReached: 'پلن شما {{max}} دامنه اجازه می‌دهد. برای دامنهٔ بیشتر، پلن را عوض کنید.',
       addDomain: 'افزودن دامنه',
+      domainErrors: {
+        whitespace: 'دامنه فاصله ندارد.',
+        protocol: 'بدون http:// یا https:// وارد کنید.',
+        slashes: 'فقط دامنه را وارد کنید، بدون مسیر.',
+        invalid: 'این دامنه معتبر نیست.',
+      },
       fixInvalidDomains: 'ابتدا دامنه‌های نامعتبر را اصلاح کنید',
       allowedDomainsSaved: 'دامنه‌های مجاز ذخیره شد',
     },

@@ -786,10 +786,25 @@ export const billingWebhookRateLimiter = createBillingWebhookRateLimiter();
 
 // ─── Brute Force Protection ─────────────────────────────────────
 
-const loginAttemptTracker = new Map<string, { count: number; firstAttempt: number; lockedUntil?: number }>();
+interface LoginFailures {
+  /** Failures since `firstAttempt`. */
+  count: number;
+  firstAttempt: number;
+  /** When the last lock ends (or ended); 0 before the first one. */
+  lockedUntil: number;
+  /** Locks so far: each one lasts twice as long as the one before. */
+  locks: number;
+}
+const loginAttemptTracker = new Map<string, LoginFailures>();
 const BRUTE_FORCE_WINDOW = 15 * 60_000; // 15 min
 const MAX_FAILURES = 5;
 const LOCK_DURATION_BASE = 5 * 60_000; // 5 min base, doubles each lock
+const LOCK_DURATION_MAX = 60 * 60_000; // ... up to an hour
+
+/** Nothing left to remember: the counting window is over, and a window has passed since the last lock ended. */
+function loginFailuresForgotten(t: LoginFailures, now: number): boolean {
+  return now - Math.max(t.firstAttempt, t.lockedUntil) > BRUTE_FORCE_WINDOW;
+}
 
 /**
  * The brute-force tracker key: the client address as its rate-limit bucket
@@ -821,25 +836,12 @@ export async function checkBruteForce(req: Request, email: string): Promise<Brut
     accountRetryAfter: account.retryAfter,
   };
 
+  // A lock that has ended lets the next try through to the password check:
+  // only recordLoginAttempt starts one, so asking never makes anybody wait.
   const tracker = loginAttemptTracker.get(key);
-  if (tracker) {
-    // Check if locked
-    if (tracker.lockedUntil && tracker.lockedUntil > now) {
-      const retryAfter = Math.ceil((tracker.lockedUntil - now) / 1000);
-      return { blocked: true, retryAfter, failCount: tracker.count, ...accountFields };
-    }
-    // Reset if window expired
-    if (now - tracker.firstAttempt > BRUTE_FORCE_WINDOW) {
-      loginAttemptTracker.delete(key);
-      return { blocked: false, ...accountFields };
-    }
-    if (tracker.count >= MAX_FAILURES) {
-      // Progressive lockout: 5min, 10min, 20min...
-      const lockMultiplier = Math.pow(2, Math.floor(tracker.count / MAX_FAILURES) - 1);
-      const lockDuration = LOCK_DURATION_BASE * lockMultiplier;
-      tracker.lockedUntil = now + lockDuration;
-      return { blocked: true, retryAfter: Math.ceil(lockDuration / 1000), failCount: tracker.count, ...accountFields };
-    }
+  if (tracker && tracker.lockedUntil > now) {
+    const retryAfter = Math.ceil((tracker.lockedUntil - now) / 1000);
+    return { blocked: true, retryAfter, failCount: tracker.count, ...accountFields };
   }
 
   return { blocked: false, ...accountFields };
@@ -898,11 +900,21 @@ export function recordLoginAttempt(req: Request, email: string, success: boolean
   }
   recordAccountFailure(email);
 
-  const tracker = loginAttemptTracker.get(key);
-  if (tracker && now - tracker.firstAttempt < BRUTE_FORCE_WINDOW) {
-    tracker.count++;
-  } else {
-    loginAttemptTracker.set(key, { count: 1, firstAttempt: now });
+  let tracker = loginAttemptTracker.get(key);
+  if (!tracker || loginFailuresForgotten(tracker, now)) {
+    tracker = { count: 0, firstAttempt: now, lockedUntil: 0, locks: 0 };
+    loginAttemptTracker.set(key, tracker);
+  } else if (now - tracker.firstAttempt >= BRUTE_FORCE_WINDOW) {
+    tracker.count = 0;
+    tracker.firstAttempt = now;
+  }
+  tracker.count++;
+
+  // Progressive lockout: 5min, 10min, 20min... Tries that were already on
+  // their way when a lock started do not add to it.
+  if (tracker.lockedUntil <= now && tracker.count % MAX_FAILURES === 0) {
+    tracker.lockedUntil = now + Math.min(LOCK_DURATION_BASE * 2 ** tracker.locks, LOCK_DURATION_MAX);
+    tracker.locks++;
   }
 }
 
@@ -1102,14 +1114,21 @@ export function abuseDetectionMiddleware() {
 
 // ─── Cleanup stale tracking data periodically ───────────────────
 
+function sweepLoginTrackers(now = Date.now()): void {
+  for (const [key, val] of loginAttemptTracker) {
+    if (loginFailuresForgotten(val, now)) loginAttemptTracker.delete(key);
+  }
+}
+
+/** Test seam: what the timer below does to the login trackers. */
+export function __sweepLoginTrackersForTests(): void {
+  sweepLoginTrackers();
+}
+
 setInterval(() => {
   const now = Date.now();
   // Clean login attempt tracker
-  for (const [key, val] of loginAttemptTracker) {
-    if (now - val.firstAttempt > BRUTE_FORCE_WINDOW * 2) {
-      loginAttemptTracker.delete(key);
-    }
-  }
+  sweepLoginTrackers(now);
   // Clean per-account login failures
   for (const [key, val] of accountFailureTracker) {
     if (now - val.windowStart > ACCOUNT_WINDOW) {

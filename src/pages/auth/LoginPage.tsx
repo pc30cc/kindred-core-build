@@ -7,6 +7,7 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/lib/toast';
@@ -87,13 +88,13 @@ export default function LoginPage() {
           });
           return;
         }
-        toast.error(t('auth.loginFailed'), { description: error.message });
+        toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });
         return;
       }
       toast.success(t('auth.welcomeBack'));
       navigate(destination);
     } catch (err: unknown) {
-      toast.error(t('auth.loginFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }
@@ -206,7 +207,7 @@ export default function LoginPage() {
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       className="text-muted-foreground hover:text-foreground transition-colors p-1 -mr-1"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                       tabIndex={-1}
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

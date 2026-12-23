@@ -90,14 +90,15 @@ export const selfHostedAuthProvider: AuthProvider = {
       // session; the server runs the identical security flow and returns the
       // opaque token in the body instead of a cookie.
       const native = isNativePlatform();
-      const { ok, json } = await postJson('/api/auth/login', {
+      const { ok, status, json } = await postJson('/api/auth/login', {
         email,
         password,
         ...(native ? { client: 'mobile' as const } : {}),
       });
       if (!ok) {
         const message = json?.error || 'Login failed';
-        const err = new Error(message) as Error & { passwordSetupRequired?: boolean };
+        const err: Error & { status?: number; passwordSetupRequired?: boolean } = new Error(message);
+        err.status = status;
         if (json?.passwordSetupRequired) err.passwordSetupRequired = true;
         return { session: null, error: err };
       }

@@ -781,6 +781,16 @@ const fa: TranslationKeys = {
     loginTitle: 'خوش آمدید',
     loginSubtitle: 'وارد حساب کاربری خود شوید',
     loginFailed: 'ورود ناموفق بود',
+    showPassword: 'نمایش رمز عبور',
+    hidePassword: 'پنهان کردن رمز عبور',
+    errWrongCredentials: 'ایمیل یا رمز عبور درست نیست.',
+    errTooManyAttempts: 'تعداد تلاش‌ها زیاد بود. چند دقیقه صبر کنید و دوباره تلاش کنید.',
+    errAccountDisabled: 'این حساب غیرفعال شده است.',
+    errNotAllowed: 'دسترسی از این شبکه مجاز نیست. لطفاً با پشتیبانی تماس بگیرید.',
+    errInvalidInput: 'اطلاعات وارد‌شده را بررسی کنید و دوباره تلاش کنید.',
+    errGeneric: 'مشکلی پیش آمد. کمی بعد دوباره تلاش کنید.',
+    signupLoginManually: 'حالا با حساب جدیدتان وارد شوید.',
+    resetLinkExpired: 'این لینک منقضی یا قبلاً استفاده شده است. لطفاً دوباره درخواست بازیابی رمز بدهید.',
     passwordSetupRequiredTitle: 'تعیین رمز عبور جدید لازم است',
     passwordSetupRequiredDesc: 'برای این حساب باید یک‌بار رمز عبور جدید تعیین کنید.',
     setPasswordAction: 'تنظیم رمز عبور',
@@ -2671,6 +2681,12 @@ const fa: TranslationKeys = {
       phone_verification_unavailable: 'تأیید موقتاً در دسترس نیست. بعداً تلاش کنید.',
       phone_call_unavailable: 'تماس صوتی در حال حاضر در دسترس نیست. لطفاً از پیامک استفاده کنید.',
     },
+  },
+
+  workspaceNotFound: {
+    title: 'فضای کاری پیدا نشد',
+    description: 'این فضای کاری وجود ندارد یا به آن دسترسی ندارید. نشانی را بررسی کنید یا به فضاهای کاری خود برگردید.',
+    action: 'رفتن به فضاهای کاری من',
   },
 
   workspaceRedirect: {

@@ -14,7 +14,7 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
     body: JSON.stringify(body),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `API error: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `API error: ${res.status}`), { status: res.status });
   return data;
 }
 

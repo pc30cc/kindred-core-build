@@ -4,6 +4,7 @@ import { BrandLogo } from '@/components/brand/BrandLogo';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,7 +44,7 @@ export default function ResetPasswordPage() {
 
     try {
       if (!token) {
-        toast.error(t('auth.error'), { description: 'No reset token provided.' });
+        toast.error(t('auth.error'), { description: t('auth.resetLinkExpired') });
         setLoading(false);
         return;
       }
@@ -56,19 +57,11 @@ export default function ResetPasswordPage() {
       navigate('/auth/login', { replace: true });
       return;
 
-    } catch (err: any) {
-      // The backend answers "Invalid or expired token" for links that are
-      // expired, already used, or superseded by a newer reset email. Show
-      // that in the user's own language instead of the raw English string.
-      const raw = String(err?.message || '');
-      const expired = /invalid or expired token/i.test(raw);
-      const description = expired
-        ? locale === 'fa'
-          ? 'این لینک منقضی یا قبلاً استفاده شده است. لطفاً دوباره درخواست بازیابی رمز بدهید.'
-          : locale === 'tr'
-          ? 'Bu bağlantının süresi dolmuş veya daha önce kullanılmış. Lütfen yeni bir sıfırlama bağlantısı isteyin.'
-          : 'This link has expired or was already used. Please request a new reset link.'
-        : raw;
+    } catch (err) {
+      // "Invalid or expired token": the link expired, was used already, or a
+      // newer reset e-mail replaced it.
+      const expired = err instanceof Error && /invalid or expired token/i.test(err.message);
+      const description = expired ? t('auth.resetLinkExpired') : authErrorText(err, t);
       toast.error(t('auth.error'), { description });
     }
 

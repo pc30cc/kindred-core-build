@@ -779,6 +779,16 @@ const en = {
     loginTitle: 'Welcome back',
     loginSubtitle: 'Sign in to your account',
     loginFailed: 'Login failed',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
+    errWrongCredentials: 'The email or password is not correct.',
+    errTooManyAttempts: 'Too many attempts. Wait a few minutes and try again.',
+    errAccountDisabled: 'This account has been disabled.',
+    errNotAllowed: 'Access from this network is not allowed. Please contact support.',
+    errInvalidInput: 'Check what you entered and try again.',
+    errGeneric: 'Something went wrong. Please try again shortly.',
+    signupLoginManually: 'Now sign in with your new account.',
+    resetLinkExpired: 'This link has expired or was already used. Please request a new reset link.',
     passwordSetupRequiredTitle: 'Password setup required',
     passwordSetupRequiredDesc: 'This account needs a new password to be set once before you can sign in.',
     setPasswordAction: 'Set password',
@@ -2685,6 +2695,12 @@ const en = {
       phone_verification_unavailable: 'Verification is temporarily unavailable. Please try again later.',
       phone_call_unavailable: 'Voice call isn\'t available right now. Please use SMS.',
     },
+  },
+
+  workspaceNotFound: {
+    title: 'Workspace not found',
+    description: "This workspace doesn't exist or you don't have access to it. Check the address or go back to your workspaces.",
+    action: 'Go to my workspaces',
   },
 
   workspaceRedirect: {

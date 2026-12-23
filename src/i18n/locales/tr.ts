@@ -781,6 +781,16 @@ const tr: TranslationKeys = {
     loginTitle: 'Tekrar hoş geldiniz',
     loginSubtitle: 'Hesabınıza giriş yapın',
     loginFailed: 'Giriş başarısız',
+    showPassword: 'Şifreyi göster',
+    hidePassword: 'Şifreyi gizle',
+    errWrongCredentials: 'E-posta veya şifre doğru değil.',
+    errTooManyAttempts: 'Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.',
+    errAccountDisabled: 'Bu hesap devre dışı bırakılmış.',
+    errNotAllowed: 'Bu ağdan erişime izin verilmiyor. Lütfen destekle iletişime geçin.',
+    errInvalidInput: 'Girdiğiniz bilgileri kontrol edip tekrar deneyin.',
+    errGeneric: 'Bir sorun oluştu. Kısa süre sonra tekrar deneyin.',
+    signupLoginManually: 'Şimdi yeni hesabınızla giriş yapın.',
+    resetLinkExpired: 'Bu bağlantının süresi dolmuş veya daha önce kullanılmış. Lütfen yeni bir sıfırlama bağlantısı isteyin.',
     passwordSetupRequiredTitle: 'Şifre belirlemeniz gerekiyor',
     passwordSetupRequiredDesc: 'Bu hesap için bir kez yeni bir şifre belirlemeniz gerekiyor.',
     setPasswordAction: 'Şifre belirle',
@@ -2675,6 +2685,12 @@ const tr: TranslationKeys = {
       phone_verification_unavailable: 'Doğrulama geçici olarak kullanılamıyor. Daha sonra deneyin.',
       phone_call_unavailable: 'Sesli arama şu anda kullanılamıyor. Lütfen SMS kullanın.',
     },
+  },
+
+  workspaceNotFound: {
+    title: 'Çalışma alanı bulunamadı',
+    description: 'Bu çalışma alanı yok veya erişim izniniz yok. Adresi kontrol edin ya da çalışma alanlarınıza dönün.',
+    action: 'Çalışma alanlarıma git',
   },
 
   workspaceRedirect: {

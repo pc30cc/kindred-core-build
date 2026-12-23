@@ -204,7 +204,17 @@ export async function loadAiAgentRuntimeConfig(
         .eq('workspace_id', workspaceId),
     ]);
 
-  const knowledgeStatus: KnowledgeStatusSummary = {
+  // A list that could not be read is not an empty one: the last known list
+  // stands in for it, and nothing of this load is kept, so the next turn
+  // reads again.
+  const partial = [guidanceRes, routingRes, topicsRes, triggersRes, workflowsRes, toolsRes, allEnabledToolsRes, kbStatsRes]
+    .some((r) => r.error);
+  if (partial) {
+    warnings.push('runtime_config_partial');
+    console.warn('[ai-agent.runtime] config not read in full', { workspaceId });
+  }
+
+  const knowledgeStatus: KnowledgeStatusSummary = kbStatsRes.error && hit ? hit.knowledgeStatus : {
     totalChunks: kbStatsRes.count || 0,
     totalSources: 0,
     hasEmbeddings: (kbStatsRes.count || 0) > 0,
@@ -213,13 +223,13 @@ export async function loadAiAgentRuntimeConfig(
   if (!knowledgeStatus.hasEmbeddings) warnings.push('no_knowledge_chunks_indexed');
   if (!settings.enabled) warnings.push('agent_disabled');
 
-  const workflows = (workflowsRes.data || []) as WorkflowRecord[];
+  const workflows = workflowsRes.error && hit ? hit.workflows : (workflowsRes.data || []) as WorkflowRecord[];
   if (workflows.length) warnings.push('workflows_planned_only');
   const externalEnabledTools = ((allEnabledToolsRes.data || []) as Array<{ tool_type: string | null }>).filter(
     (t) => t.tool_type && t.tool_type !== 'internal',
   );
   if (externalEnabledTools.length) warnings.push('external_tools_runtime_disabled');
-  const triggersList = (triggersRes.data || []) as MessageTrigger[];
+  const triggersList = triggersRes.error && hit ? hit.messageTriggers : (triggersRes.data || []) as MessageTrigger[];
   const SUPPORTED_TRIGGER_ACTIONS = new Set([
     'send_message', 'handoff', 'start_workflow', 'assign', 'tag', 'internal_note',
   ]);
@@ -232,17 +242,17 @@ export async function loadAiAgentRuntimeConfig(
   const out: AiAgentRuntimeConfig = {
     settings,
     instructions,
-    guidanceRules: ((guidanceRes.data || []) as GuidanceRuleRow[]).map(toGuidanceRule),
-    routingRules: (routingRes.data || []) as RoutingRule[],
-    topics: (topicsRes.data || []) as TopicRecord[],
+    guidanceRules: guidanceRes.error && hit ? hit.guidanceRules : ((guidanceRes.data || []) as GuidanceRuleRow[]).map(toGuidanceRule),
+    routingRules: routingRes.error && hit ? hit.routingRules : (routingRes.data || []) as RoutingRule[],
+    topics: topicsRes.error && hit ? hit.topics : (topicsRes.data || []) as TopicRecord[],
     messageTriggers: triggersList,
     workflows,
-    internalTools: (toolsRes.data || []) as InternalToolRecord[],
+    internalTools: toolsRes.error && hit ? hit.internalTools : (toolsRes.data || []) as InternalToolRecord[],
     knowledgeStatus,
     warnings,
     loadedAt: Date.now(),
   };
 
-  cache.set(workspaceId, out);
+  if (!partial) cache.set(workspaceId, out);
   return out;
 }

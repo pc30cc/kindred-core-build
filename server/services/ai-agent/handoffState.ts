@@ -81,18 +81,6 @@ export async function clearAiManagementForPlatformOff(
   const meta = ((data as { metadata?: unknown } | null)?.metadata || {}) as Record<string, unknown>;
   const previousAiState = (meta.ai_state as string) || null;
 
-  // Build a new metadata object explicitly omitting `ai_state` so the
-  // generated `conversations.ai_state` column becomes NULL and Main Inbox
-  // surfaces this conversation again.
-  const next: Record<string, unknown> = { ...meta };
-  delete next.ai_state;
-  next.managed_by_ai = false;
-  next.ai_managed_by_ai = false;
-  next.ai_handoff_requested = false;
-  next.ai_handoff_reason = null;
-  next.ai_platform_disabled_at = new Date().toISOString();
-  next.ai_platform_disabled_reason = args.reason;
-
   const wasManaged =
     previousAiState === 'ai_managed' ||
     meta.managed_by_ai === true ||
@@ -109,10 +97,18 @@ export async function clearAiManagementForPlatformOff(
     return { changed: false, previousAiState };
   }
 
-  await sb
-    .from('conversations')
-    .update({ metadata: next, updated_at: new Date().toISOString() })
-    .eq('id', args.conversationId);
+  // These keys only, on the row as it is now. A null `ai_state` makes the
+  // generated `conversations.ai_state` column NULL, so the Main Inbox
+  // surfaces this conversation again.
+  await patchMeta(config, args.conversationId, {
+    ai_state: null,
+    managed_by_ai: false,
+    ai_managed_by_ai: false,
+    ai_handoff_requested: false,
+    ai_handoff_reason: null,
+    ai_platform_disabled_at: new Date().toISOString(),
+    ai_platform_disabled_reason: args.reason,
+  }, args.workspaceId);
 
   if (wasManaged) {
     try {

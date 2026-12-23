@@ -22,6 +22,7 @@ import {
   getTrackedEvents, getEventPropertyKeys, getEventPropertyBreakdown,
   listFunnels, createFunnel, deleteFunnel, computeFunnel, FunnelValidationError,
 } from '../services/webAnalytics/eventsService.js';
+import { analyticsTimeZone, defaultRange } from '../services/webAnalytics/days.js';
 import { isValidYmdDate } from '../lib/dateInput.js';
 
 export const webAnalyticsRouter = Router();
@@ -36,7 +37,7 @@ function configOf(req: Request): ServerConfig {
 }
 
 /** Defaults to the last 28 days (ending "yesterday", matching the GSC Insights convention) when not given. */
-function parseRange(req: Request): DateRange | null {
+async function parseRange(req: Request): Promise<DateRange | null> {
   const q = req.query as Record<string, string | undefined>;
   if (q.startDate && q.endDate) {
     // Real calendar dates only: the services call toISOString() on them,
@@ -44,11 +45,7 @@ function parseRange(req: Request): DateRange | null {
     if (!isValidYmdDate(q.startDate) || !isValidYmdDate(q.endDate)) return null;
     return { startDate: q.startDate, endDate: q.endDate };
   }
-  const end = new Date();
-  end.setUTCDate(end.getUTCDate() - 1);
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - 27);
-  return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
+  return defaultRange(await analyticsTimeZone(configOf(req)));
 }
 
 webAnalyticsRouter.get('/:workspaceId/limits', async (req, res) => {
@@ -71,7 +68,7 @@ webAnalyticsRouter.get('/:workspaceId/overview', requireModule('web_analytics'),
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const stats = await getOverview(configOf(req), workspaceId, range);
   res.json(stats);
@@ -82,7 +79,7 @@ webAnalyticsRouter.get('/:workspaceId/traffic-sources', requireModule('web_analy
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   const dimension = String(req.query.dimension || 'channel');
   if (!range || !TRAFFIC_SOURCE_DIMENSIONS.has(dimension)) return res.status(400).json({ error: 'invalid_query_params' });
   const result = await getTrafficSources(configOf(req), workspaceId, range, dimension as TrafficSourceDimension);
@@ -94,7 +91,7 @@ webAnalyticsRouter.get('/:workspaceId/geography', requireModule('web_analytics')
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   const dimension = String(req.query.dimension || 'country');
   if (!range || !GEOGRAPHY_DIMENSIONS.has(dimension)) return res.status(400).json({ error: 'invalid_query_params' });
   const result = await getGeography(configOf(req), workspaceId, range, dimension as GeographyDimension);
@@ -106,7 +103,7 @@ webAnalyticsRouter.get('/:workspaceId/browsers-systems', requireModule('web_anal
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   const dimension = String(req.query.dimension || 'browser');
   if (!range || !BROWSERS_SYSTEMS_DIMENSIONS.has(dimension)) return res.status(400).json({ error: 'invalid_query_params' });
   const result = await getBrowsersSystems(configOf(req), workspaceId, range, dimension as BrowsersSystemsDimension);
@@ -118,7 +115,7 @@ webAnalyticsRouter.get('/:workspaceId/pages', requireModule('web_analytics'), as
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   const kind = String(req.query.kind || 'top');
   if (!range || !PAGES_KINDS.has(kind)) return res.status(400).json({ error: 'invalid_query_params' });
   const result = await getPages(configOf(req), workspaceId, range, kind as PagesKind);
@@ -129,7 +126,7 @@ webAnalyticsRouter.get('/:workspaceId/pages/cloned', requireModule('web_analytic
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getClonedPages(configOf(req), workspaceId, range);
   res.json(result);
@@ -139,7 +136,7 @@ webAnalyticsRouter.get('/:workspaceId/pages/site-structure', requireModule('web_
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getSiteStructure(configOf(req), workspaceId, range);
   res.json(result);
@@ -149,7 +146,7 @@ webAnalyticsRouter.get('/:workspaceId/pages/possible-404', requireModule('web_an
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getPossible404s(configOf(req), workspaceId, range);
   res.json(result);
@@ -159,7 +156,7 @@ webAnalyticsRouter.get('/:workspaceId/events', requireModule('web_analytics'), a
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await getTrackedEvents(configOf(req), workspaceId, range);
   res.json(result);
@@ -169,7 +166,7 @@ webAnalyticsRouter.get('/:workspaceId/events/properties', requireModule('web_ana
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   const eventName = typeof req.query.eventName === 'string' ? req.query.eventName : '';
   if (!range || !eventName) return res.status(400).json({ error: 'invalid_query_params' });
   const keys = await getEventPropertyKeys(configOf(req), workspaceId, range, eventName);
@@ -180,7 +177,7 @@ webAnalyticsRouter.get('/:workspaceId/events/properties/values', requireModule('
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const range = parseRange(req);
+  const range = await parseRange(req);
   const eventName = typeof req.query.eventName === 'string' ? req.query.eventName : '';
   const propertyKey = typeof req.query.propertyKey === 'string' ? req.query.propertyKey : '';
   if (!range || !eventName || !propertyKey) return res.status(400).json({ error: 'invalid_query_params' });
@@ -229,7 +226,7 @@ webAnalyticsRouter.get('/:workspaceId/funnels/:funnelId/results', requireModule(
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(funnelId)) return res.status(400).json({ error: 'invalid_funnel_id' });
-  const range = parseRange(req);
+  const range = await parseRange(req);
   if (!range) return res.status(400).json({ error: 'invalid_date_range' });
   const result = await computeFunnel(configOf(req), workspaceId, funnelId, range);
   if (!result) return res.status(404).json({ error: 'funnel_not_found' });

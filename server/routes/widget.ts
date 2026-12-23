@@ -3118,10 +3118,10 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
       // P-01: nothing at all while consent is asked for (the workspace's
       // setting, or the browser's Global Privacy Control) and was not given;
       // the path, its query string only when the workspace keeps it, and the
-      // referrer without its own.
+      // referrer without its own (none when it is the same site).
       if (!trackingAllowed(req, privacy, req.body?.consent)) return res.json({ ok: true, tracked: false });
       const normalizedPageUrl = trackedPage(page_url || current_page, privacy.keepQuery);
-      const referrer = trackedReferrer(rawReferrer);
+      const referrer = trackedReferrer(rawReferrer, getRequestOrigin(req));
       const ipRawForStorage = storeRawIp ? clientIp : null;
 
       let previousIpHash: string | null = null;

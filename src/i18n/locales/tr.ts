@@ -13087,7 +13087,7 @@ const tr: TranslationKeys = {
         limit_reached: 'Bu günlük, planınızın işleyebileceği maksimum satır sayısını aşıyor.',
         bot_import_too_large: 'Bu dosya çok büyük. Lütfen daha küçük bir günlük yükleyin (15MB altı).',
         bot_import_empty: 'Bu dosya boş.',
-        bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Bunun bir User-Agent alanı içeren ham erişim günlüğü olduğunu kontrol edin.',
+        bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Her satırında zaman ve User-Agent bulunan ham bir erişim günlüğü olduğunu kontrol edin.',
         generic: 'Bu istek işlenemedi. Lütfen tekrar deneyin.',
       },
       column: {
@@ -13157,7 +13157,6 @@ const tr: TranslationKeys = {
       column: {
         term: 'Terim',
         name: 'İsim',
-        position: 'Konum',
         rankingUrl: 'Sıralama URL\'si',
         checkedAt: 'Kontrol edildi',
         clicks: 'Tıklamalar',
@@ -13165,6 +13164,8 @@ const tr: TranslationKeys = {
         ctr: 'TO',
         avgPosition: 'Ort. Konum',
         aiMentionRate: 'AI Bahsedilme Oranı',
+        yourPosition: 'Sitenizin konumu',
+        yourClicks: 'Sitenize tıklamalar',
       },
       stat: {
         aiMentionRate: 'AI Bahsedilme Oranı',
@@ -13194,7 +13195,7 @@ const tr: TranslationKeys = {
         runPartialErrors: '{{count}} konu başarısız oldu — ayrıntılar için konsola bakın.',
       },
       webVisibility: {
-        description: 'Marka adınız ve her takip edilen rakip için, Rank Tracker\'ın kullandığı aynı sıralama takibi sağlayıcısından gerçek organik sıralama konumu.',
+        description: 'Marka adınız veya takip edilen bir rakibin adı arandığında kendi sitenizin gerçek organik sonuçlardaki konumu; Rank Tracker\'ın kullandığı aynı sıralama takibi sağlayıcısından.',
         empty: 'Henüz web görünürlük kontrolü yok. Yukarıdaki "Şimdi Kontrol Et" düğmesine tıklayın.',
         notConfiguredTitle: 'Web sıralama kontrolleri henüz kullanılamıyor',
         notConfigured: 'Bu platform henüz bir sıralama takibi sağlayıcısı yapılandırmadı. Bunu etkinleştirmek için lütfen destek ile iletişime geçin.',
@@ -13207,7 +13208,7 @@ const tr: TranslationKeys = {
         notConnected: 'Arama Talebi, bağlı Google Search Console mülkünüzü okur. Bu raporu etkinleştirmek için GSC Insights\'tan birini bağlayın.',
       },
       competitors: {
-        description: 'Markanız ile her takip edilen rakip için AI bahsedilme oranı, web sıralama konumu ve marka adı arama tıklamalarının yan yana karşılaştırması.',
+        description: 'Markanız ve takip edilen her rakip yan yana: AI yanıtlarının bu addan ne sıklıkla bahsettiği, bu ad arandığında kendi sitenizin kaçıncı sırada çıktığı ve kaç tıklama aldığı.',
         empty: 'Burada bir karşılaştırma görmek için Ayarlar\'da rakip ekleyin.',
       },
       settings: {
@@ -13219,7 +13220,7 @@ const tr: TranslationKeys = {
         competitorPlaceholder: 'Bir rakip adı ekleyin…',
         siteLabel: 'Site (Web Görünürlüğü için)',
         sitePlaceholder: 'Kayıtlı bir site seçin',
-        siteHint: 'Markanızın ve rakip adlarının bu site için organik arama sonuçlarında nerede sıralandığını kontrol etmek için kullanılır.',
+        siteHint: 'Marka ve rakip adları arandığında bu sitenin organik arama sonuçlarında nerede sıralandığını kontrol etmek için kullanılır.',
         save: 'Kaydet',
         saved: 'Ayarlar kaydedildi.',
         topicsTitle: 'AI Görünürlük Konuları',

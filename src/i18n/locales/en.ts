@@ -13106,7 +13106,7 @@ const en = {
         limit_reached: 'This log exceeds the maximum number of lines your plan can process.',
         bot_import_too_large: 'This file is too large. Please upload a smaller log (under 15MB).',
         bot_import_empty: 'This file is empty.',
-        bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a User-Agent field.',
+        bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a time and a User-Agent on every line.',
         generic: 'Could not process this request. Please try again.',
       },
       column: {
@@ -13176,7 +13176,6 @@ const en = {
       column: {
         term: 'Term',
         name: 'Name',
-        position: 'Position',
         rankingUrl: 'Ranking URL',
         checkedAt: 'Checked',
         clicks: 'Clicks',
@@ -13184,6 +13183,8 @@ const en = {
         ctr: 'CTR',
         avgPosition: 'Avg. Position',
         aiMentionRate: 'AI Mention Rate',
+        yourPosition: 'Your site\'s position',
+        yourClicks: 'Clicks to your site',
       },
       stat: {
         aiMentionRate: 'AI Mention Rate',
@@ -13213,7 +13214,7 @@ const en = {
         runPartialErrors: '{{count}} topic(s) failed — see console for details.',
       },
       webVisibility: {
-        description: 'Real organic ranking position for your brand name and each tracked competitor, from the same rank-tracking provider Rank Tracker uses.',
+        description: 'Where your own site ranks in real organic results when people search for your brand name or a tracked competitor\'s name, from the same rank-tracking provider Rank Tracker uses.',
         empty: 'No web-visibility checks yet. Click "Run Checks Now" above.',
         notConfiguredTitle: 'Web ranking checks aren\'t available yet',
         notConfigured: 'This platform hasn\'t configured a rank-tracking provider yet. Please contact support to enable this.',
@@ -13226,7 +13227,7 @@ const en = {
         notConnected: 'Search Demand reads your connected Google Search Console property. Connect one from GSC Insights to enable this report.',
       },
       competitors: {
-        description: 'Side-by-side comparison of AI mention rate, web ranking position, and brand-name search clicks for your brand vs. each tracked competitor.',
+        description: 'Your brand and each tracked competitor side by side: how often AI answers mention the name, and where your own site ranks and how many clicks it gets when people search for that name.',
         empty: 'Add competitors in Settings to see a comparison here.',
       },
       settings: {
@@ -13238,7 +13239,7 @@ const en = {
         competitorPlaceholder: 'Add a competitor name…',
         siteLabel: 'Site (for Web Visibility)',
         sitePlaceholder: 'Select a registered site',
-        siteHint: 'Used to check where your brand and competitor names rank in organic search results for this site.',
+        siteHint: 'Used to check where this site ranks in organic search results for your brand and competitor names.',
         save: 'Save',
         saved: 'Settings saved.',
         topicsTitle: 'AI Visibility Topics',

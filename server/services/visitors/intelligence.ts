@@ -28,7 +28,7 @@ import {
   resolveVisitorPresenceMode,
   applyVisitorPresence,
 } from './presenceSource.js';
-import { listVisitorCandidates } from './candidateIndex.js';
+import { CANDIDATE_WINDOW_MS, listVisitorCandidates } from './candidateIndex.js';
 import { hydrateContactAvatars } from '../storage/urlResolver.js';
 import { isContactLocked, resolveContactChatLocks } from '../contactChatLocks.js';
 import { redactContact } from '../billing/locks/redact.js';
@@ -49,23 +49,6 @@ type VisitorSessionRow = {
   started_at: string | null;
   last_seen_at: string | null;
 };
-
-/**
- * Durable candidate horizon used in realtime mode: sessions that produced a
- * durable write (creation, navigation, message) within this window are the
- * pool whose live status realtime is asked about.
- *
- * SEMANTICS: this is a DEGRADED-MODE horizon only. Silent-but-connected
- * visitors are normally discovered through the ephemeral candidate index
- * (`./candidateIndex.ts`), which costs PostgreSQL nothing. This wide window is
- * used solely when no index could answer (no Redis configured in Mode 2/3, or
- * the index is momentarily unreadable), so degraded discovery never silently
- * loses visitors. Neither the liveness heartbeat nor a PostgreSQL "candidacy
- * touch" is coming back.
- */
-const CANDIDATE_WINDOW_MS = 6 * 60 * 60_000;
-
-
 
 import { type GeoResult } from '../geo/index.js';
 import { selectInChunks } from '../../lib/chunkedIn.js';

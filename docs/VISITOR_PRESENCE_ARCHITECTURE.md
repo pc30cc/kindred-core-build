@@ -50,7 +50,8 @@ v2 inverts the direction: **Postgres proposes, Centrifugo confirms.**
 
 There is exactly one resolver. The Visitors list and
 `/api/visitors/presence-by-conversation` both go through
-`resolveVisitorPresenceForSessions()` + `applyVisitorPresence()`.
+`resolveVisitorPresenceForSessions()` + `applyVisitorPresence()`, and Web
+Analytics' live visitor count asks the same resolver.
 
 ## Write discipline is per session, not per workspace
 

@@ -196,6 +196,8 @@ final class ChatViewModel {
                 state = .failed(error)
                 return
             }
+            // A read that went with its screen says nothing about the connection.
+            guard !Task.isCancelled else { return }
             if state.isLoaded {
                 syncStatus = error == .transport ? .offline : .failed(error)
             } else {
@@ -203,7 +205,7 @@ final class ChatViewModel {
             }
         } catch {
             thread.fetchFailed(transport: true)
-            guard isCurrentScope else { return }
+            guard isCurrentScope, !Task.isCancelled else { return }
             if state.isLoaded { syncStatus = .offline } else { state = .failed(.transport) }
         }
     }
@@ -411,12 +413,14 @@ final class ChatViewModel {
         }
     }
 
-    /// One read for a burst of events.
+    /// One read for a burst of events. Only the wait starts over with each of
+    /// them: a read already on its way is followed by another, never cut short.
     private func readShortly() {
         readSoon?.cancel()
         readSoon = Task {
             try? await Task.sleep(nanoseconds: UInt64(CachePolicy.realtimeDeltaDelay * 1_000_000_000))
             guard !Task.isCancelled else { return }
+            readSoon = nil
             await read()
         }
     }

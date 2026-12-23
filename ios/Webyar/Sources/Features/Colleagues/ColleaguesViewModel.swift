@@ -55,10 +55,10 @@ final class ColleaguesViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch let error as APIError {
-            guard self.workspaceID == workspaceID, state.value == nil else { return }
+            guard self.workspaceID == workspaceID, state.value == nil, !Task.isCancelled else { return }
             state = .failed(error)
         } catch {
-            guard self.workspaceID == workspaceID, state.value == nil else { return }
+            guard self.workspaceID == workspaceID, state.value == nil, !Task.isCancelled else { return }
             state = .failed(.transport)
         }
     }

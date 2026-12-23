@@ -82,8 +82,11 @@ final class TeamThreadViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch let error as APIError {
+            // Gone with its screen, not failed: the next visit reads again.
+            guard !Task.isCancelled else { return }
             state = .failed(error)
         } catch {
+            guard !Task.isCancelled else { return }
             state = .failed(.transport)
         }
     }

@@ -2,6 +2,20 @@ import Foundation
 import XCTest
 @testable import Webyar
 
+/// Threads read over a connection that takes its time: as with the real one,
+/// a request whose task is cancelled ends at once, as one that never arrived.
+private actor SlowThreadAPI: TestAPIBase {
+    private(set) var reads = 0
+    private var delay: UInt64 = 0
+    func setDelay(_ nanoseconds: UInt64) { delay = nanoseconds }
+
+    func messagePage(conversationID: String, request: ThreadSync.Request) async throws -> ThreadPage {
+        reads += 1
+        do { try await Task.sleep(nanoseconds: delay) } catch { throw APIError.transport }
+        return ThreadPage(messages: [], delta: request.since != nil, cursor: "2026-09-25T10:00:00.000Z")
+    }
+}
+
 /// The thread screen end to end against a scripted server: the saved copy
 /// first, deltas after, and one message per message whatever brings it back.
 @MainActor
@@ -267,6 +281,40 @@ final class ChatViewModelTests: XCTestCase {
         try await Task.sleep(nanoseconds: 800_000_000)
         let after = await api.threadReadCount
         XCTAssertEqual(after, before + 1)
+    }
+
+    func testAnEventDuringAReadFollowsItInsteadOfCuttingItShort() async throws {
+        let slow = SlowThreadAPI()
+        let vm = ChatViewModel(conversation: try conversation("c1"), api: slow, sync: sync)
+        await vm.load(appState: appState)
+        let listening = Task { await vm.listen() }
+        defer { listening.cancel() }
+        _ = await eventually { self.sync.listenerCount >= 1 }
+        await slow.setDelay(700_000_000)
+
+        sync.emit(.conversationChanged(conversationID: "c1"))
+        let asked = await eventually { await slow.reads == 2 }
+        XCTAssertTrue(asked)
+        sync.emit(.message(conversationID: "c1", message: msg("rt", at: 1)))
+        let lost = await eventually(timeout: 1) { vm.syncStatus != .idle }
+        XCTAssertFalse(lost, "the connection was never gone")
+        let followed = await eventually { await slow.reads == 3 }
+        XCTAssertTrue(followed, "and what the second event was about is read after")
+    }
+
+    func testAReadThatLeavesWithItsScreenIsNotALostConnection() async throws {
+        let slow = SlowThreadAPI()
+        await slow.setDelay(5_000_000_000)
+        let vm = ChatViewModel(conversation: try conversation("c1"), api: slow, sync: sync)
+        let loading = Task { await vm.load(appState: appState) }
+        _ = await eventually { await slow.reads == 1 }
+        loading.cancel()
+        await loading.value
+        guard case .loading = vm.state else { return XCTFail("no error screen waits for the next visit") }
+
+        await slow.setDelay(0)
+        await vm.load(appState: appState)
+        XCTAssertTrue(vm.state.isLoaded)
     }
 
     // 15./16./17. An answer for a scope that is no longer open is dropped

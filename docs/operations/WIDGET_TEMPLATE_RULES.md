@@ -354,9 +354,10 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   reply-time lines there). The state a browser without it keeps must read
   right (`templateRules.test.ts` checks every template stylesheet,
   `e2e/widgetHasFallback.spec.ts` the chat header).
-- A chat stylesheet's lengths are px, never `rem`: `rem` is the font size of
-  the customer's `<html>` (62.5% in many themes), also inside a shadow root,
-  so a part sized in it shrinks beside its px text. A custom property it
+- A chat stylesheet's lengths (and those of the rules the loader and Smart
+  Engagement write) are px, never `rem`: `rem` is the font size of the
+  customer's `<html>` (62.5% in many themes), also inside a shadow root, so a
+  part sized in it shrinks beside its px text. A custom property it
   reads is one a stylesheet or script of the widget defines. A help article's
   code block and table, wider than the panel, scroll in their own box: the
   panel's scroller hides what is past its edge

@@ -695,7 +695,7 @@ export function WidgetLivePreview({
   .gs-hidden-note{position:fixed;inset:auto 24px 24px 24px;padding:14px 16px;border-radius:14px;border:1px dashed #94A3B8;background:rgba(255,255,255,.86);color:#334155;font-size:13px;line-height:1.6;text-align:center;}
   .fab-label{position:absolute;bottom:0;z-index:2;display:flex;flex-direction:column;justify-content:center;
     --gs-fab-exit:calc(var(--gs-fab-size,56px) + 56px);
-    height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:.9rem;background:#fff;white-space:nowrap;
+    height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:14.4px;background:#fff;white-space:nowrap;
     box-shadow:0 8px 20px rgba(0,0,0,.12);pointer-events:none;
     ${pos === 'bottom-left' ? `left:${fabSize + 10}px` : `right:${fabSize + 10}px`};
     transition:transform .62s cubic-bezier(.33,1,.68,1);transform:translateY(0);}

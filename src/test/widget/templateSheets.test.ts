@@ -157,4 +157,8 @@ describe('lengths', () => {
     });
     expect(found).toEqual([]);
   });
+
+  it.each(['loader.js', 'smart-engine.js'])('%s: neither do the rules its script writes', (f) => {
+    expect(read(`${DIR}/${f}`)).not.toMatch(/\d(?:\.\d+)?rem\b/);
+  });
 });

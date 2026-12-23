@@ -634,7 +634,7 @@
        slides down + fades out together when the panel opens. */
     ".gs-fab-label{position:absolute;bottom:0;z-index:2;display:flex;flex-direction:column;justify-content:center;",
     "--gs-fab-exit:calc(var(--gs-fab-size,56px) + 56px);",
-    "height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:.9rem;background:#fff;",
+    "height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:14.4px;background:#fff;",
     "box-shadow:0 8px 20px rgba(0,0,0,.12);white-space:nowrap;font-family:inherit;pointer-events:none;",
     "transition:transform .62s cubic-bezier(.33,1,.68,1);transform:translateY(0);}",
     ".gs-fab-label .label-title{font-size:13px;font-weight:600;color:#1c2024;line-height:1.3;}",

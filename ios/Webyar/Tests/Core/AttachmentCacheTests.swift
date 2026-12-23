@@ -218,6 +218,27 @@ final class AttachmentCacheTests: XCTestCase {
         XCTAssertNil(idle)
     }
 
+    /// The same where the folder is reached through a link, as a phone's
+    /// caches folder is (`/var`).
+    func testAFileInUseIsKeptInAFolderReachedThroughALink() async throws {
+        let real = root.appendingPathComponent("real", isDirectory: true)
+        let link = root.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let disk = AttachmentDiskCache(root: link.appendingPathComponent("Attachments", isDirectory: true), limit: 10_000)
+        let playing = await disk.store(Data([1]), id: "playing", fileExtension: "m4a", scope: scope)
+        _ = await disk.store(Data([2]), id: "idle", fileExtension: "m4a", scope: scope)
+        if let playing { await disk.pin(playing) }
+        await disk.trim(toBytes: 0)
+        let afterTrim = await disk.existing(id: "playing", fileExtension: "m4a", scope: scope)
+        XCTAssertNotNil(afterTrim)
+        await disk.removeAll()
+        let afterClear = await disk.existing(id: "playing", fileExtension: "m4a", scope: scope)
+        let idle = await disk.existing(id: "idle", fileExtension: "m4a", scope: scope)
+        XCTAssertNotNil(afterClear)
+        XCTAssertNil(idle)
+    }
+
     // 35. Memory pressure: NSCache lets go, the disk still answers
 
     func testWhatMemoryLetsGoIsReadFromDiskNotTheNetwork() async throws {

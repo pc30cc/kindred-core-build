@@ -463,12 +463,14 @@ final class SyncCoordinator {
     /// pictures on this phone. Not the server, not the session, not a
     /// preference. What is on screen stays, and is read again.
     func clearCache() async {
-        let keep = scope.flatMap { stores[$0] }
+        // Every store that is open, not only this workspace's: one visited
+        // earlier keeps its connection until the account changes.
+        let open = Array(stores.values)
         let root = storeRoot
         await Task.detached(priority: .userInitiated) {
-            LocalStore.removeAll(except: keep?.url, root: root)
+            LocalStore.removeAll(except: open.map { $0.url }, root: root)
         }.value
-        await keep?.reset()
+        for store in open { await store.reset() }
         await AttachmentDiskCache.shared.removeAll()
         await AttachmentStore.shared.clearMemory()
         ImageCache.shared.clearAll()

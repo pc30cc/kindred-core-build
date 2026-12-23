@@ -124,6 +124,10 @@ struct ChatView: View {
                 guard PushController.shared.viewing == conversation.id else { return }
                 PushController.shared.viewing = nil
             }
+            .takesUnsentReplies(
+                for: .conversation(workspaceID: conversation.workspaceId, conversationID: conversation.id),
+                language: language, failure: $model.unsentReplyFailure, take: model.takeBack
+            )
             .navigationBarTitleDisplayMode(.inline)
             // A custom principal item rather than `navigationTitle`: the
             // header carries the visitor's avatar, which is what tells an

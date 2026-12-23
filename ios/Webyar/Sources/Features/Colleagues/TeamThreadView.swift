@@ -26,6 +26,8 @@ final class TeamThreadViewModel {
     /// Goes up each time the operator sends something, so the transcript
     /// follows it down.
     private(set) var sentCount = 0
+    /// Why a reply typed on a banner did not go; its words are in the composer.
+    var unsentReplyFailure: APIError?
     var draft = ""
 
     /// The file whose send just failed — a voice note exists nowhere else once
@@ -170,6 +172,14 @@ final class TeamThreadViewModel {
             lastFailedSend = (body, clientID, attachmentID)
             sendFailure = SendFailure(error)
         }
+    }
+
+    /// A reply typed on this colleague's banner that did not go: back in the
+    /// composer, above anything already being written.
+    func takeBack(_ reply: UnsentReply) {
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        draft = isEmpty ? reply.body : reply.body + "\n" + draft
+        unsentReplyFailure = reply.error
     }
 
     /// Puts a picked photo in the composer and starts uploading it.
@@ -326,6 +336,10 @@ struct TeamThreadView: View {
                 guard PushController.shared.viewingColleague == colleague.userId else { return }
                 PushController.shared.viewingColleague = nil
             }
+            .takesUnsentReplies(
+                for: workspaceID.map { .colleague(workspaceID: $0, peerID: colleague.userId) },
+                language: language, failure: $model.unsentReplyFailure, take: model.takeBack
+            )
             .task(id: colleague.userId) {
                 await model.load(
                     workspaceID: workspaceID, peerID: colleague.userId, appState: appState

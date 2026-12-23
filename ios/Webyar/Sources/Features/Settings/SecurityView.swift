@@ -35,6 +35,10 @@ final class SecurityViewModel {
         isLoading = false
     }
 
+    /// What the server answers a wrong current password with, in English in
+    /// every language. Its other 400s are about the new password.
+    private static let wrongCurrentPassword = "Current password is incorrect"
+
     func changePassword(appState: AppState) async {
         guard newPassword.count >= 8 else {
             banner = .init(text: Str.passwordTooShort(appState.language), tone: .failure)
@@ -54,14 +58,19 @@ final class SecurityViewModel {
         } catch APIError.unauthorized {
             // A 401 here is the session, not the typing: the server answers a
             // wrong current password with 400 and its own sentence
-            // (`server/routes/account.ts`), which the case below shows. Saying
+            // (`server/routes/account.ts`), which the case below reads. Saying
             // "wrong password" to somebody whose session had simply ended sent
             // them retyping a password that was right.
             isChangingPassword = false
             await appState.handleUnauthorized()
             return
-        } catch let APIError.server(_, message) {
-            banner = .init(text: message ?? Str.saveFailed(appState.language), tone: .failure)
+        } catch APIError.server(400, Self.wrongCurrentPassword) {
+            banner = .init(text: Str.currentPasswordWrong(appState.language), tone: .failure)
+        } catch let APIError.server(status, message) where (400..<500).contains(status) {
+            // Refused for another reason: trying the same again cannot help.
+            banner = .init(
+                text: APIError.server(status: status, message: message).text(appState.language), tone: .failure
+            )
         } catch {
             banner = .init(text: Str.saveFailed(appState.language), tone: .failure)
         }

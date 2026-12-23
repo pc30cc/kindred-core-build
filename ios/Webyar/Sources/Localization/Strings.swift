@@ -1515,6 +1515,16 @@ enum Str {
         }
     }
 
+    /// The server refused a password change because of the first field.
+    static func currentPasswordWrong(_ l: Language) -> String {
+        switch l {
+        case .en: "The current password is not right."
+        case .fa: "رمز عبور فعلی درست نیست."
+        case .tr: "Mevcut parola doğru değil."
+        case .ar: "كلمة المرور الحالية غير صحيحة."
+        }
+    }
+
     static func activeSessions(_ l: Language) -> String {
         switch l {
         case .en: "Signed-in devices"

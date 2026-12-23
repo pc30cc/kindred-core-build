@@ -1105,7 +1105,10 @@ actor APIClient {
                 URLQueryItem(name: "content_type", value: contentType),
             ] + Self.mailboxQuery(mailbox)
         )
-        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // Bytes, whatever the file is: its own type travels in `content_type`,
+        // and a body labelled with it is read by the server as what the label
+        // says — a .json file as a JSON request instead of a file.
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         request.timeoutInterval = 120
         return try await perform(request, as: StagedEmailAttachment.self)
@@ -1348,21 +1351,47 @@ actor APIClient {
         var contact_ids: [String]?
     }
 
+    /// The ids once each, in the order given, in requests of a size the
+    /// server takes: its batch route refuses more than 500 ids at once.
+    static func visitorIntelBatches(_ ids: [String], size: Int = 500) -> [[String]] {
+        var seen = Set<String>()
+        let unique = ids.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return stride(from: 0, to: unique.count, by: size).map {
+            Array(unique[$0..<min($0 + size, unique.count)])
+        }
+    }
+
+    /// Every batch's answer together. One that fails keeps what the ones
+    /// before it said, unless it is the first.
+    private func visitorIntel(
+        _ ids: [String],
+        body: ([String]) -> VisitorIntelBody,
+        answer: (VisitorIntelResponse) -> [String: VisitorProfile]?
+    ) async throws -> [String: VisitorProfile] {
+        var profiles: [String: VisitorProfile] = [:]
+        for (index, batch) in Self.visitorIntelBatches(ids).enumerated() {
+            do {
+                let request = try makeRequest("POST", "/api/visitor-intel/network/batch", body: body(batch))
+                let response = try await perform(request, as: VisitorIntelResponse.self)
+                profiles.merge(answer(response) ?? [:]) { _, new in new }
+            } catch where index > 0 {
+                break
+            }
+        }
+        return profiles
+    }
+
     /// Fetches the visitor device and location behind a page of conversations.
     ///
     /// Batched on purpose — one request per page, never one per row — and the
     /// result is decorative: the inbox renders fine without it, so callers
     /// treat a failure as "no extra detail" rather than as an error.
     func visitorIntel(workspaceID: String, conversationIDs: [String]) async throws -> [String: VisitorProfile] {
-        let ids = Array(Set(conversationIDs.filter { !$0.isEmpty })).prefix(500)
-        guard !ids.isEmpty else { return [:] }
-
-        let request = try makeRequest(
-            "POST",
-            "/api/visitor-intel/network/batch",
-            body: VisitorIntelBody(workspace_id: workspaceID, conversation_ids: Array(ids))
+        try await visitorIntel(
+            conversationIDs,
+            body: { VisitorIntelBody(workspace_id: workspaceID, conversation_ids: $0) },
+            answer: \.byConversation
         )
-        return try await perform(request, as: VisitorIntelResponse.self).byConversation ?? [:]
     }
 
     /// The same read, keyed by contact instead.
@@ -1372,15 +1401,11 @@ actor APIClient {
     /// screen and not another. Same endpoint, same server-side privacy policy
     /// — the console's Contacts page reads it exactly this way.
     func visitorIntel(workspaceID: String, contactIDs: [String]) async throws -> [String: VisitorProfile] {
-        let ids = Array(Set(contactIDs.filter { !$0.isEmpty })).prefix(500)
-        guard !ids.isEmpty else { return [:] }
-
-        let request = try makeRequest(
-            "POST",
-            "/api/visitor-intel/network/batch",
-            body: VisitorIntelBody(workspace_id: workspaceID, contact_ids: Array(ids))
+        try await visitorIntel(
+            contactIDs,
+            body: { VisitorIntelBody(workspace_id: workspaceID, contact_ids: $0) },
+            answer: \.byContact
         )
-        return try await perform(request, as: VisitorIntelResponse.self).byContact ?? [:]
     }
 
     // MARK: - Account
@@ -1514,7 +1539,9 @@ actor APIClient {
             "/api/account/change-password",
             body: PasswordBody(currentPassword: current, newPassword: new)
         )
-        try await performIgnoringBody(request)
+        // With the server's reason, which the screen tells apart: a wrong
+        // current password is not a failure to save.
+        _ = try await exchange(request)
     }
 
     // MARK: - Notifications
@@ -1887,19 +1914,28 @@ actor APIClient {
     /// owns. The console's private-guidance calls are deliberately not here:
     /// nothing on iOS reaches them, and an API method with no caller reads
     /// like a live path to whoever finds it next.
+    ///
+    /// `clientMessageID` names this dictation: a request repeated after a lost
+    /// answer carries the same one, and the server answers it with the message
+    /// it already delivered.
     func aiSayNow(
         conversationID: String,
         body: String,
-        voice: SayNowVoice
+        voice: SayNowVoice,
+        clientMessageID: String
     ) async throws {
-        let request = try makeRequest(
+        var request = try makeRequest(
             "POST",
             "/api/ai-agent/conversations/\(conversationID)/ai-say-now",
             // The server's field is still `attribution`; only the app's name
             // for it changed, and renaming the wire format to match would be
             // a server change for a label.
-            body: SayNowBody(body: body, attribution: voice.rawValue)
+            body: SayNowBody(body: body, attribution: voice.rawValue, client_message_id: clientMessageID)
         )
+        // The answer comes when the AI has written the message, and the server
+        // may try a second model first: 40 s and more without a byte, which is
+        // work and not a dead connection.
+        request.timeoutInterval = 90
         try await performIgnoringBody(request)
     }
 
@@ -1912,6 +1948,7 @@ actor APIClient {
     private struct SayNowBody: Encodable, Sendable {
         let body: String
         let attribution: String
+        let client_message_id: String
     }
 
 

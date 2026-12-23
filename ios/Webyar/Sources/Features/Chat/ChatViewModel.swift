@@ -46,6 +46,8 @@ final class ChatViewModel {
     var sendFailed: Bool { sendFailure != nil }
     /// Device and location behind this thread, for the header avatar.
     private(set) var visitor: VisitorProfile?
+    /// Why a reply typed on a banner did not go; its words are in the composer.
+    var unsentReplyFailure: APIError?
     /// The photo waiting in the composer, if any.
     let photos: PhotoStager
     /// Goes up each time the operator sends something: the transcript
@@ -311,6 +313,7 @@ final class ChatViewModel {
         let delivered = Set(thread.messages.compactMap(\.clientMessageID))
         outbox.removeAll { delivered.contains($0.clientID) }
         if let failed = lastFailedSend, delivered.contains(failed.clientID) {
+            unsentReplyFailure = nil
             // The send that "failed" had reached the server after all: its
             // words are on screen, so they leave the composer.
             draft = Self.taken(failed.body, outOf: draft)
@@ -426,6 +429,17 @@ final class ChatViewModel {
     }
 
     // MARK: - Sending
+
+    /// A reply typed on this thread's banner that did not go: back in the
+    /// composer, above anything already being written, with the key it went out
+    /// with — unless it did arrive and only the answer was lost.
+    func takeBack(_ reply: UnsentReply) {
+        guard !thread.messages.contains(where: { $0.clientMessageID == reply.clientID }) else { return }
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        draft = isEmpty ? reply.body : reply.body + "\n" + draft
+        lastFailedSend = (reply.body, reply.clientID, nil)
+        unsentReplyFailure = reply.error
+    }
 
     /// Advisory, and deliberately fire-and-forget: the count only orders the
     /// picker, so a failure to record one must never surface to the operator

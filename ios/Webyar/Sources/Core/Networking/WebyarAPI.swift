@@ -64,8 +64,9 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     /// Moves a conversation to the Spam box, with its contact's other
     /// conversations, or takes this one back out.
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws
-    /// The operator's words, in the AI's writing, to the visitor, now.
-    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws
+    /// The operator's words, in the AI's writing, to the visitor, now. The
+    /// same `clientMessageID` again is the same dictation, never a second one.
+    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws
     func claim(conversationID: String, workspaceID: String) async throws
     func inboxCounts(workspaceID: String, scope: String) async throws -> InboxCounts
     // Email Inbox — a real mailbox, on its own `/api/email-inbox` surface:

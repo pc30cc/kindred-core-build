@@ -311,7 +311,8 @@ uncounted time.
   the brand's deep tone, the caller's photo blurred), never the app behind.
 - Minimise: the chevron shrinks the call's window to a draggable floating view
   (`TeamCallBubble`) so the rest of the app works; a tap, PiP's return or the
-  app's return from the background opens the call full again.
+  app's return from the background opens the call full again. A video call
+  keeps the phone from locking in both forms (`TeamCallLayer`).
 - Picture-in-picture on a video call (colleague or visitor): the remote video
   in iOS's video-call PiP (`CallPictureInPicture`, LiveKit's `VideoView` in
   sample-buffer mode), started automatically when the app goes to the

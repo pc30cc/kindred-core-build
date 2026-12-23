@@ -102,7 +102,12 @@ struct ChatView: View {
                     contactAvatarURL: conversation.contact?.avatarURL,
                     visitor: model.visitor,
                     language: language,
-                    onClose: { actions.pendingInvitation = nil }
+                    // An ended call's screen closes itself two seconds later:
+                    // never a call placed since.
+                    onClose: {
+                        guard actions.pendingInvitation?.id == invitation.id else { return }
+                        actions.pendingInvitation = nil
+                    }
                 )
             }
             .background(Theme.Palette.background)

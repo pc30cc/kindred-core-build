@@ -247,7 +247,13 @@ actor SampleAPI: WebyarAPI {
         )
     }
 
-    func cancelInvitation(id: String) async throws {}
+    func cancelInvitation(id: String) async throws -> CallInvitation {
+        CallInvitation(
+            id: id, status: "cancelled", channel: "audio",
+            conversationId: "c-1", callSessionId: nil,
+            expiresAt: Date().addingTimeInterval(120)
+        )
+    }
 
     /// The sample visitor always accepts, so the call screen can be laid out
     /// and screenshotted without a browser open somewhere.

@@ -788,9 +788,9 @@ actor APIClient {
         return try await perform(request, as: CallInvitationResponse.self).invitation
     }
 
-    func cancelInvitation(id: String) async throws {
+    func cancelInvitation(id: String) async throws -> CallInvitation {
         let request = try makeRequest("POST", "/api/call-invitations/\(id)/cancel")
-        try await performIgnoringBody(request)
+        return try await perform(request, as: CallInvitationResponse.self).invitation
     }
 
     /// Re-reads an invitation, which is how the operator learns the visitor

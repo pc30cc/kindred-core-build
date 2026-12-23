@@ -62,7 +62,7 @@ extension TestAPIBase {
     func addNote(conversationID: String, workspaceID: String, body: String) async throws { throw APIError.transport }
     func deleteNote(conversationID: String, workspaceID: String, noteID: String) async throws { throw APIError.transport }
     func inviteToCall(conversationID: String, workspaceID: String, channel: CallChannel) async throws -> CallInvitation { throw APIError.transport }
-    func cancelInvitation(id: String) async throws { throw APIError.transport }
+    func cancelInvitation(id: String) async throws -> CallInvitation { throw APIError.transport }
     func invitation(id: String) async throws -> CallInvitation { throw APIError.transport }
     func callToken(callSessionID: String, displayName: String?) async throws -> CallToken { throw APIError.transport }
     func hangUp(callSessionID: String) async throws { throw APIError.transport }

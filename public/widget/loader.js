@@ -566,7 +566,10 @@
   // This is the ONLY style emitted before runtime.css loads. It lives inside
   // the Shadow DOM so host-page CSS cannot leak in.
   var SHELL_CSS = [
-    ":host{all:initial;contain:layout style;}",
+    // The host element has no box: a flex or grid <body> would turn one into
+    // an item of the page, and with containment the shell would be fixed to
+    // that item instead of the screen (e2e/widgetHostLayout.spec.ts).
+    ":host{all:initial;display:contents;}",
     "*,*::before,*::after{box-sizing:border-box;}",
     /* ── Shared corner anchor ──
        The shell is a ZERO-SIZE fixed box pinned to the configured corner.

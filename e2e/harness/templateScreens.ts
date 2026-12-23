@@ -1888,7 +1888,7 @@ async function routeApi(page: Page, fixture: Fixture, fontsFile: string | null, 
  * SHELL_CSS): a zero-size corner anchor, or the whole screen on a phone.
  */
 const SHELL_CSS = [
-  ':host{all:initial;contain:layout style;}',
+  ':host{all:initial;display:contents;}',
   '*,*::before,*::after{box-sizing:border-box;}',
   ".shell{font-family:var(--gs-presentation-font,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif);",
   'color:#1F2937;position:fixed;z-index:2147483646;width:0;height:0;}',

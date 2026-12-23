@@ -61,6 +61,8 @@ const SMART_MAIN = SMART_CSS.slice(0, SMART_CSS.indexOf('@media(prefers-reduced-
 /** The bubble's button as the starting commit had it, before it took the readable accent and its ink. */
 const SMART_MAIN_THEN = SMART_MAIN.replace('color:var(--gs-on-primary,#fff);', 'color:#fff;').replace('var(--gs-primary-aa,var(--gs-primary,#3b82f6))', 'var(--gs-primary,#3b82f6)');
 const withoutSmart = (css: string | null) => (css == null ? css : css.replace(SMART_MAIN_THEN, '').replace(SMART_REDUCED, ''));
+/** The host element's rule: no box, so a flex or grid <body> cannot hold the shell. */
+const HOST_RULE = ':host{all:initial;display:contents;}';
 /** The phone shell's rules, behind `max-width: 640px` in the starting commit. */
 const PHONE_SHELL = '.shell.gs-mobile-open{top:0;left:0;right:0;bottom:auto;width:100vw;height:var(--gs-vvh,100dvh);}'
   + '.shell.gs-mobile-open .launcher,.shell.gs-mobile-open .fab-label,.shell.gs-mobile-open .smart-nudge{display:none!important;}';
@@ -188,9 +190,11 @@ describe('without a style, the launcher is the starting commit\'s, byte for byte
     // to the open panel (V-27), a rule about the bubble, not the launcher.
     // And the bubble's own rules are no longer the loader's: they come with
     // Smart Engagement (smartClient.js), on a page that has active rules.
+    // And the host element has no box of its own: a rule about the page
+    // around the widget (e2e/widgetHostLayout.spec.ts), not the launcher.
     // And the badge's Persian face goes by the widgets' own family name first,
     // and the text card's corner is in px (0.9rem at 16px), whatever the page's <html> font size.
-    expect(after.styles.map((s) => s!.replace('.launcher.lk-kit.square{border-radius:18px;}', '')
+    expect(after.styles.map((s) => s!.replace(HOST_RULE, ':host{all:initial;contain:layout style;}').replace('.launcher.lk-kit.square{border-radius:18px;}', '')
       .replace('.launcher.open~.smart-nudge{display:none!important;}', '')
       .replace(PHONE_SHELL, `@media(max-width:640px){${PHONE_SHELL}}`)
       .replace('24px IRANSansWY,IRANSans,', '24px IRANSans,')

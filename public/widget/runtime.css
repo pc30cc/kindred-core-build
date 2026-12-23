@@ -2,17 +2,13 @@
    These styles are injected INSIDE the <gs-widget> shadow root by loader.js.
    No host-page selectors. No global resets that leak out.
    Embed-safe: :host uses `all: initial` (set by shell CSS) so the host page
-   cannot push styles in. We re-establish only what we need.
+   cannot push styles in. No containment, transform or filter on :host: the
+   shell is fixed to the screen, and any of them would fix it to the host.
 
    TYPOGRAPHY-NEUTRAL: this Core stylesheet must NEVER declare a font-family
    or load a webfont. Typography belongs 100% to the Presentation layer
    (presentation-default.css). Only reset / layout / focus lives here.
 */
-
-:host {
-  /* Re-enable layout + style isolation */
-  contain: layout style;
-}
 
 /* The two avatar glyphs every template draws (owner, 2026-10-24): a person
    without a photo (an operator, a team member) is this silhouette and a

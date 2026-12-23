@@ -2764,8 +2764,8 @@ const en = {
     },
     soon: {
       cms: 'Native plugin coming soon. The HTML snippet works on this platform today.',
-      email: 'Inbound email channels are coming soon. We will email you when ready.',
-      oauth: 'OAuth-based channel — coming soon.',
+      email: 'This mailbox is coming soon.',
+      messaging: 'This channel is coming soon.',
       sdk: 'Native SDK coming soon.',
     },
     html: {
@@ -12429,6 +12429,8 @@ const en = {
       accessTokenSecret: 'Access token secret',
     },
     whatsapp: {
+      name: 'WhatsApp',
+      description: 'Receive and reply to WhatsApp messages right in your Inbox.',
       phoneNumberId: "Phone Number ID",
       phoneNumberIdHint: "Found in Meta dashboard ▸ WhatsApp ▸ API Setup.",
       accessToken: "Permanent access token",

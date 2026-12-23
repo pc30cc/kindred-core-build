@@ -2750,8 +2750,8 @@ const fa: TranslationKeys = {
     },
     soon: {
       cms: 'افزونه اختصاصی به‌زودی منتشر می‌شود. اسنیپت HTML همین حالا روی این پلتفرم کار می‌کند.',
-      email: 'کانال‌های دریافت ایمیل به‌زودی فعال می‌شوند. هنگام آماده شدن اطلاع‌رسانی می‌کنیم.',
-      oauth: 'کانال مبتنی بر OAuth — به‌زودی.',
+      email: 'این صندوق ایمیل به‌زودی اضافه می‌شود.',
+      messaging: 'این کانال به‌زودی اضافه می‌شود.',
       sdk: 'SDK نیتیو به‌زودی منتشر می‌شود.',
     },
     html: {
@@ -12408,6 +12408,8 @@ const fa: TranslationKeys = {
       accessTokenSecret: 'رمز توکن دسترسی',
     },
     whatsapp: {
+      name: 'واتساپ',
+      description: 'پیام‌های واتساپ را مستقیم در صندوق ورودی دریافت کنید و پاسخ دهید.',
       phoneNumberId: "شناسه شماره تلفن (Phone Number ID)",
       phoneNumberIdHint: "در داشبورد Meta ▸ WhatsApp ▸ API Setup قابل مشاهده است.",
       accessToken: "توکن دسترسی دائمی",

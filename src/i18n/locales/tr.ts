@@ -2754,8 +2754,8 @@ const tr: TranslationKeys = {
     },
     soon: {
       cms: 'Yerel eklenti yakında. HTML kodu bu platformda bugün çalışır.',
-      email: 'Gelen e-posta kanalları yakında. Hazır olunca size haber veririz.',
-      oauth: 'OAuth tabanlı kanal — yakında.',
+      email: 'Bu posta kutusu yakında.',
+      messaging: 'Bu kanal yakında.',
       sdk: 'Yerel SDK yakında.',
     },
     html: {
@@ -12410,6 +12410,8 @@ const tr: TranslationKeys = {
       accessTokenSecret: 'Erişim belirteci sırrı',
     },
     whatsapp: {
+      name: 'WhatsApp',
+      description: 'WhatsApp mesajlarını doğrudan Gelen Kutunuzda alın ve yanıtlayın.',
       phoneNumberId: "Telefon Numarası Kimliği",
       phoneNumberIdHint: "Meta panosu ▸ WhatsApp ▸ API Setup bölümünde bulunur.",
       accessToken: "Kalıcı erişim belirteci",

@@ -8,7 +8,8 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
-import { resolveRankTrackingLimits, countActiveTrackedKeywords } from './rankTrackingLimits.js';
+import { resolveRankTrackingLimits } from './rankTrackingLimits.js';
+import { checkOneKeyword, MANUAL_RANK_CHECK_COOLDOWN_HOURS } from './rankTrackingTicker.js';
 import { cooldownRetryAfterSeconds } from './cooldown.js';
 import { readRows } from '../../lib/pagedRows.js';
 
@@ -33,9 +34,10 @@ export class TrackedKeywordLimitError extends Error {
  * A manual "check now" of one tracked keyword is a synchronous paid SERP
  * call, so it is throttled (audit ai-3): once per keyword per hour, counted
  * from its last check (the ticker's included), and never two at once. The
- * schedule (`seo_rank_tracking_check_frequency_hours`) stays the ticker's.
+ * keyword is its text on this website and device, not its row: removed and
+ * added again it is the same keyword (rankCheckTimes.ts). The schedule
+ * (`seo_rank_tracking_check_frequency_hours`) stays the ticker's.
  */
-export const MANUAL_RANK_CHECK_COOLDOWN_HOURS = 1;
 const manualChecksInFlight = new Set<string>();
 
 export interface SeoTrackedKeywordRow {
@@ -70,31 +72,27 @@ export async function addTrackedKeyword(
   if (!keyword) throw new TrackedKeywordLimitError('duplicate_keyword', 'Keyword is required');
   const device = args.device === 'mobile' ? 'mobile' : 'desktop';
 
-  const activeCount = await countActiveTrackedKeywords(config, site.id);
-  if (activeCount >= limits.seo_rank_tracking_max_keywords) {
-    throw new TrackedKeywordLimitError('max_keywords_reached', `This plan allows up to ${limits.seo_rank_tracking_max_keywords} tracked keywords per site`);
-  }
-
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('seo_tracked_keywords')
-    .insert({
-      workspace_id: args.workspaceId,
-      website_id: site.id,
-      keyword,
-      device,
-      created_by: args.userId,
-      next_check_at: new Date().toISOString(),
-    })
-    .select('*')
-    .single();
+  // Counted and written in one step, under the website's lock (migration 390c).
+  const { data, error } = await getServiceClient(config).rpc('seo_tracked_keyword_add', {
+    p_workspace_id: args.workspaceId,
+    p_website_id: site.id,
+    p_keyword: keyword,
+    p_device: device,
+    p_created_by: args.userId,
+    p_max_keywords: limits.seo_rank_tracking_max_keywords,
+  });
   if (error) {
     if ((error as { code?: string }).code === '23505') {
       throw new TrackedKeywordLimitError('duplicate_keyword', 'This keyword is already tracked for this site and device');
     }
     throw new Error(`add_tracked_keyword_failed: ${error.message}`);
   }
-  return data as SeoTrackedKeywordRow;
+  const answer = data as { verdict?: string; keyword?: SeoTrackedKeywordRow } | null;
+  if (answer?.verdict === 'max_keywords_reached') {
+    throw new TrackedKeywordLimitError('max_keywords_reached', `This plan allows up to ${limits.seo_rank_tracking_max_keywords} tracked keywords per site`);
+  }
+  if (!answer?.keyword) throw new Error('add_tracked_keyword_failed: no row');
+  return answer.keyword;
 }
 
 /**
@@ -120,22 +118,25 @@ export async function checkTrackedKeywordNow(
   if (wait > 0) {
     throw new TrackedKeywordLimitError('frequency_limit', 'This keyword was checked too recently', wait);
   }
-  if (manualChecksInFlight.has(kw.id)) {
+  const subject = `${kw.website_id}|${kw.device}|${kw.keyword.toLowerCase()}`;
+  if (manualChecksInFlight.has(subject)) {
     throw new TrackedKeywordLimitError('frequency_limit', 'This keyword is being checked', 60);
   }
-  manualChecksInFlight.add(kw.id);
+  manualChecksInFlight.add(subject);
   try {
-    const { checkOneKeyword } = await import('./rankTrackingTicker.js');
-    await checkOneKeyword(config, {
-      id: kw.id,
-      workspace_id: kw.workspace_id,
-      website_id: kw.website_id,
-      keyword: kw.keyword,
-      device: kw.device,
-      location_code: kw.location_code,
-    });
+    const result = await checkOneKeyword(config, kw, { manual: true });
+    switch (result.outcome) {
+      case 'checked':
+        break;
+      case 'checked_recently':
+        throw new TrackedKeywordLimitError('frequency_limit', 'This keyword was checked too recently', result.retryAfterSeconds);
+      case 'max_keywords_reached':
+        throw new TrackedKeywordLimitError('max_keywords_reached', 'This keyword is beyond the number the plan tracks for this site');
+      default:
+        throw new TrackedKeywordLimitError('module_not_available', 'Rank tracking is not available on this plan');
+    }
   } finally {
-    manualChecksInFlight.delete(kw.id);
+    manualChecksInFlight.delete(subject);
   }
   const { data: fresh } = await sb.from('seo_tracked_keywords').select('*').eq('id', keywordId).maybeSingle();
   return (fresh || kw) as SeoTrackedKeywordRow;

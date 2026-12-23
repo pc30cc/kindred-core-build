@@ -268,6 +268,16 @@ describe('a manual rank check is throttled', () => {
     expect(rankChecks).toEqual([KEYWORD]);
   });
 
+  it('a check the plan or the keyword\'s own clock refuses is an error, not a check', async () => {
+    TABLES.seo_tracked_keywords[0].last_checked_at = null;
+    rankOutcome = { outcome: 'checked_recently', retryAfterSeconds: 1200 };
+    await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason: 'frequency_limit', retryAfterSeconds: 1200 });
+    for (const reason of ['module_not_available', 'max_keywords_reached']) {
+      rankOutcome = { outcome: reason };
+      await expect(checkTrackedKeywordNow(CONFIG, WS, KEYWORD)).rejects.toMatchObject({ reason });
+    }
+  });
+
   it('an unknown keyword is not found, not a duplicate', async () => {
     await expect(checkTrackedKeywordNow(CONFIG, WS, '55555555-5555-4555-8555-555555555555'))
       .rejects.toMatchObject({ reason: 'keyword_not_found' });

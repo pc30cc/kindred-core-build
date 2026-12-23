@@ -1858,13 +1858,15 @@
   //   loadHistory({ onResult })
   //   sendTyping({ conversationId })
   //   on(event, fn) → off()
-  //     events: 'message' | 'typing' | 'presence' | 'reconnect' | 'connectionstate'
+  //     events: 'message' | 'typing' | 'presence' | 'reconnect' | 'subscribed' |
+  //             'connectionstate'
   //
   // The polling driver implements message/connectionstate/reconnect for real,
   // and exposes typing/presence as no-op hooks that future drivers can fulfill.
   // ════════════════════════════════════════════════════════════════════
   function createTransport(ctx, transportStore, fsm, isPanelOpen) {
-    var subs = { message: [], typing: [], presence: [], reconnect: [], connectionstate: [], seen: [], live: [] };
+    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [] };
+    var waysBack = 0; // 'reconnect' events so far
     function on(event, fn) {
       if (!subs[event]) return function () {};
       subs[event].push(fn);
@@ -1874,6 +1876,7 @@
       };
     }
     function emit(event, payload) {
+      if (event === 'reconnect') waysBack += 1;
       // P0-4 — ONE choke point for inbound conversation frames, whatever
       // produced them (centrifugo, supabase broadcast, polling, replay).
       // `messages` = frames the ACTIVE conversation owns (safe to merge into
@@ -2502,9 +2505,14 @@
                     // Only complete if this ack is for the active conversation
                     // (or the driver didn't tell us which one — be permissive).
                     if (e && e.conversationId && activeCid && e.conversationId !== activeCid) return;
+                    var before = waysBack;
                     if (cur === 'subscribing' || cur === 'reconnecting' || cur === 'waking' || cur === 'degraded') {
                       fsm.transition('connected', 'driver:subscribed');
                     }
+                    // Live from here on. What was published between the
+                    // thread's history and this ack is in neither: the UI
+                    // reads it, unless a 'reconnect' has it read anyway.
+                    if (activeCid && !(e && e.reconnected) && before === waysBack) emit('subscribed', { conversationId: activeCid });
                   },
                   fallbackToPolling: fallback,
                 };
@@ -11559,6 +11567,16 @@
         });
         else chatUI.bootstrapHistory(repaint);
       }
+    });
+    // The open thread's channel is live: its history is read once more, for a
+    // reply published before that (with polling off nothing else brings it).
+    transport.on('subscribed', function (e) {
+      if (isPastChat() || String(chatStore.get().conversationId) !== String(e.conversationId)) return;
+      chatUI.loadConversationHistory(e.conversationId, function () {
+        var rows = chatStore.get().messages;
+        if (rows.length && rows[rows.length - 1].sender !== 'visitor') hideThinkingIndicator();
+        repaintChat();
+      });
     });
     // A live conversation /poll names while a fresh thread waits for its first message.
     transport.on('live', function (e) { adoptLive(e.conversationId, e.status); });

@@ -66,16 +66,18 @@
     var clientId = null;
     /**
      * `firstConnectDone` flips to true the FIRST time the Centrifugo
-     * `connect` reply lands. Without it, the very first successful
-     * connect would fire `hooks.onReconnect()` — which the runtime
-     * transport treats as a real reconnect and re-runs `bootstrapHistory`,
-     * producing the duplicate "transport reconnect — refreshing history"
-     * log on a healthy first load AND racing with the initial subscribe.
+     * `connect` reply lands; from then on a connect is a way back.
      *
      * Semantics: `onReconnect` MUST mean "we were connected, dropped, and
-     * came back". It must NOT fire on initial connect.
+     * came back, and the conversation is live again". The runtime reads the
+     * thread then, for what was published meanwhile, so it fires after the
+     * conversation's subscribe ack (`cameBack` waits for it): a read at the
+     * connect reply would miss what is published before the ack. It must NOT
+     * fire on the initial connect; the first ack is `onSubscribed` alone
+     * (`reconnected: false`).
      */
     var firstConnectDone = false;
+    var cameBack = false;
 
     // ── Widget-session auth accounting (Fix 6) ────────────────────────
     // A 401/403 from /api/realtime/connect is NOT a transport problem: the
@@ -543,19 +545,12 @@
             heardFromServer();
             reconnectAttempt = 0;
             setState('online');
-            // Re-subscribe to the active conversation if any.
+            if (firstConnectDone) cameBack = true;
+            firstConnectDone = true;
+            // Re-subscribe to the active conversation if any: its ack tells
+            // the runtime we are back, else this does.
             if (subscribedConversation) doSubscribe(subscribedConversation);
-            // ONLY fire onReconnect on a real reconnect, never on the
-            // first successful connect. The transport layer interprets
-            // onReconnect → re-run bootstrapHistory; if we fire it on
-            // initial connect we get a redundant history fetch racing
-            // with the boot-sequence one (and the visible duplicate
-            // "transport reconnect — refreshing history" log).
-            if (firstConnectDone) {
-              if (hooks.onReconnect) hooks.onReconnect();
-            } else {
-              firstConnectDone = true;
-            }
+            else reportReconnect();
           })
           .catch(function (err) {
             if (sock !== ws) return; // closed meanwhile, and dealt with
@@ -663,8 +658,15 @@
       // stays in 'subscribing' forever after refresh, leaving the
       // composer non-sendable even though incoming pushes work.
       if (hooks.onSubscribed) {
-        try { hooks.onSubscribed({ channel: channel, conversationId: job.cid }); } catch (_) {}
+        try { hooks.onSubscribed({ channel: channel, conversationId: job.cid, reconnected: cameBack }); } catch (_) {}
       }
+      reportReconnect();
+    }
+
+    function reportReconnect() {
+      if (!cameBack) return;
+      cameBack = false;
+      if (hooks.onReconnect) hooks.onReconnect();
     }
 
     function doUnsubscribe(cid) {

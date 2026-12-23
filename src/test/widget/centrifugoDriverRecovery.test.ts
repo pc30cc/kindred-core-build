@@ -9,6 +9,8 @@
  *   - a subscription that failed in passing (a 5xx, a 429, a dropped request,
  *     a rejected or unanswered command) is tried again, then polling takes
  *     over; one the server refuses goes to polling at once;
+ *   - "back again" is said once the conversation is live again, never before:
+ *     the runtime reads the thread on it, for what was published meanwhile;
  *   - only the socket in use is heard: one that was closed, given up or
  *     replaced may still close late, and says nothing;
  *   - a socket whose server went silent is given up and replaced: a network
@@ -258,6 +260,49 @@ describe('a conversation whose subscription fails', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(h.subscribes).toHaveLength(1);
     expect(h.fallbacks).toEqual([]);
+  });
+});
+
+describe('the way back', () => {
+  it('is reported after the subscribe ack, and never for the first connect', async () => {
+    const h = start();
+    await online(h);
+    expect(h.acks).toEqual([{ channel: channelOf(CID), conversationId: CID, reconnected: false }]);
+    expect(h.reconnects()).toBe(0);
+
+    socket().closed();
+    await vi.advanceTimersByTimeAsync(2_500);
+    let ack: (() => void) | null = null;
+    FakeSocket.reply = (f) => {
+      if (f.connect) return { connect: { client: 'c2' } };
+      if (f.subscribe) { const s = socket(); ack = () => s.push({ id: f.id, subscribe: {} }); }
+      return null;
+    };
+    socket().open();
+    await flush();
+    // Connected, and not subscribed yet: what is published now would be missed.
+    expect(subscribed(socket())).toEqual([channelOf(CID)]);
+    expect(h.reconnects()).toBe(0);
+    ack!();
+    await flush();
+    expect(h.acks[1]).toMatchObject({ conversationId: CID, reconnected: true });
+    expect(h.reconnects()).toBe(1);
+  });
+
+  it('with no conversation open is reported at the connect', async () => {
+    const h = start();
+    await online(h, null);
+    expect(h.reconnects()).toBe(0);
+    socket().closed();
+    await vi.advanceTimersByTimeAsync(2_500);
+    socket().open();
+    await flush();
+    expect(h.reconnects()).toBe(1);
+    // The conversation opened later is new here, not back.
+    h.driver.subscribeConversation(CID);
+    await flush();
+    expect(h.acks).toEqual([{ channel: channelOf(CID), conversationId: CID, reconnected: false }]);
+    expect(h.reconnects()).toBe(1);
   });
 });
 

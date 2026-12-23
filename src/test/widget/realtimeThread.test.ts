@@ -125,3 +125,71 @@ describe('a subscription that fails', () => {
     expect(t.sent()).toEqual(['something else']);
   });
 });
+
+describe('a reply published before the conversation is live', () => {
+  /** /subscribe answers when the test says so. */
+  function held() {
+    let release: () => void = () => {};
+    const gate = { open: false };
+    return {
+      subscribe: () => (gate.open ? subscribed() : new Promise<ApiAnswer>((r) => { release = () => r(subscribed()); })),
+      release: () => release(),
+      hold: (on: boolean) => { gate.open = !on; },
+    };
+  }
+
+  it('is in the thread after the ack, on a page load', async () => {
+    const gate = held();
+    const t = start({ subscribe: gate.subscribe });
+    await tick(300);
+    expect(t.shows('first')).toBe(1);
+    expect(t.reads()).toBe(1);
+    t.thread.push(agent('m2', 'second'));
+    await tick(300);
+    expect(t.shows('second')).toBe(0);
+    gate.release();
+    await tick(300);
+    expect(t.shows('second')).toBe(1);
+    expect(t.shows('first')).toBe(1);
+    // Read once more, not again and again.
+    await tick(60_000);
+    expect(t.reads()).toBe(2);
+  });
+
+  it('is in the thread after the ack, when the socket dropped', async () => {
+    const gate = held();
+    gate.hold(false);
+    const t = start({ subscribe: gate.subscribe });
+    await tick(300);
+    expect(t.state()).toBe('online');
+    const reads = t.reads();
+    gate.hold(true);
+    sockets[0].closed();
+    await tick(2_500);
+    expect(sockets).toHaveLength(2);
+    t.thread.push(agent('m2', 'second'));
+    await tick(300);
+    gate.release();
+    await tick(300);
+    expect(t.state()).toBe('online');
+    expect(t.shows('second')).toBe(1);
+    await tick(60_000);
+    expect(t.reads()).toBe(reads + 1);
+  });
+
+  it('is in the thread after the ack, in a conversation the visitor has just started', async () => {
+    const gate = held();
+    const t = start({ subscribe: gate.subscribe, boot: { conversations: [] } });
+    await tick(300);
+    t.h.runtime.__test.startNew();
+    await tick(10);
+    t.h.runtime.__test.send('hello');
+    await tick(300);
+    expect(t.sent()).toEqual(['hello']);
+    t.thread.push(agent('m2', 'second'));
+    gate.release();
+    await tick(300);
+    expect(t.shows('second')).toBe(1);
+    expect(t.shows('hello')).toBe(1);
+  });
+});

@@ -43,6 +43,8 @@ export interface FakeServiceDb {
   deletes: Array<{ table: string; row: Row }>;
   /** `.or()` filters (any of its terms), instead of being ignored. */
   honourOr?: boolean;
+  /** Inserts into a table that answer this error, its reads and other writes going on. */
+  failInserts?: Record<string, { code: string; message: string }>;
   /** Columns a table does not have yet (a database before their migration): a write naming one answers 42703. */
   missingColumns?: Record<string, string[]>;
 }
@@ -159,6 +161,7 @@ export function fakeServiceClient(db: FakeServiceDb) {
         };
         return { data: rows.map(project), error: null, count: counting ? rows.length : null };
       }
+      if (mode === 'insert' && db.failInserts?.[table]) return { data: null, error: { details: null, ...db.failInserts[table] }, count: null };
       if (mode === 'insert' || mode === 'upsert') {
         const list = (db.tables[table] ||= []);
         const out: Row[] = [];

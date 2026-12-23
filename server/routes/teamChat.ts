@@ -50,6 +50,7 @@ import { notifyTeamMessage } from '../services/push/index.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
 import { teamCallChatViews } from '../services/calls/teamCallChat.js';
 import { hiddenMembersFor, areHiddenFromEachOther } from '../services/teamVisibility.js';
+import { cutText } from '../../shared/cutText.js';
 
 export const teamChatRouter = Router();
 
@@ -212,7 +213,7 @@ teamChatRouter.get('/colleagues', async (req, res) => {
           unread: unreadByPeer.get(m.user_id) ?? 0,
           last_message: last
             ? {
-                body: String(last.body || '').slice(0, 160),
+                body: cutText(String(last.body || ''), 160),
                 created_at: last.created_at,
                 outgoing: last.sender_id === auth.userId,
                 attachment_kind: last.attachment_id

@@ -31,6 +31,7 @@ import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { YahooError } from '../../../server/services/channels/yahoo/types.js';
 import { SMTP_TIMEOUTS } from '../../../server/services/email/providers/smtp.js';
+import { cutText } from '../../../shared/cutText.js';
 
 export const YAHOO_TIMEOUT_MS = 20_000;
 export const YAHOO_AUTH_URL = 'https://api.login.yahoo.com/oauth2/request_auth';
@@ -238,22 +239,26 @@ function toIsoDate(value: Date | string | null | undefined): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt: Date | string | undefined): YahooParsedMessage {
+/** Some mailers leave NULs in a text (UTF-16 declared as something else): they say nothing, and no database keeps them. */
+const withoutNul = (value: string | undefined): string => (value ?? '').split('\u0000').join('');
+
+export function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt?: Date | string): YahooParsedMessage {
   const referencesRaw = parsed.references;
+  const text = withoutNul(parsed.text) || null;
   const references = Array.isArray(referencesRaw) ? referencesRaw : referencesRaw ? [referencesRaw] : [];
   return {
     uid,
     messageIdHeader: parsed.messageId || null,
     inReplyTo: Array.isArray(parsed.inReplyTo) ? parsed.inReplyTo[0] || null : parsed.inReplyTo || null,
     references,
-    subject: parsed.subject || null,
+    subject: withoutNul(parsed.subject) || null,
     fromAddress: flattenAddresses(parsed.from)[0] || null,
     toAddresses: flattenAddresses(parsed.to),
     ccAddresses: flattenAddresses(parsed.cc),
     bccAddresses: flattenAddresses(parsed.bcc),
-    textBody: parsed.text || null,
-    htmlBody: typeof parsed.html === 'string' ? parsed.html : null,
-    snippet: (parsed.text || '').slice(0, 200) || null,
+    textBody: text,
+    htmlBody: typeof parsed.html === 'string' ? withoutNul(parsed.html) : null,
+    snippet: cutText(text ?? '', 200) || null,
     date: toIsoDate(receivedAt) ?? toIsoDate(parsed.date),
     attachments: (parsed.attachments || []).map((att) => ({
       filename: att.filename || 'attachment',

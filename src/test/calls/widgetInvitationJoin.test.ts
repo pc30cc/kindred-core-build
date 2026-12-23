@@ -272,7 +272,9 @@ describe('a cancel or a decline that meets a join', () => {
     const before = events();
     seen.pending = pending;
     const r = await act[what]();
-    expect(r).toMatchObject({ ok: true, invitation: { status: 'joined', call_session_id: joined.body.call_id } });
+    expect(r).toMatchObject({ ok: true, invitation: { status: 'joined' } });
+    // The operator's answer names the call; the visitor's is their card only.
+    if (what === 'cancel') expect(r.invitation).toMatchObject({ call_session_id: joined.body.call_id });
     expect(card().status).toBe('joined');
     expect(events()).toEqual(before);
   });
@@ -290,5 +292,19 @@ describe('a cancel or a decline that meets a join', () => {
     expect(db.call_invitations[0].status).toBe('pending');
     expect(card().status).toBe('pending');
     expect(events()).toEqual([]);
+  });
+});
+
+describe('POST /:id/decline: what the visitor is told', () => {
+  it('the invitation as their card shows it, never whose it is', async () => {
+    const decline = () => post('/api/widget/call-invitations/inv-1/decline', { workspace_id: WS }, signedAs(VISITOR));
+    const first = await decline();
+    expect(first.status).toBe(200);
+    expect(first.body.status).toBe('declined');
+    expect(first.body.invitation).toEqual({ id: 'inv-1', status: 'declined', channel: 'audio', expires_at: db.call_invitations[0].expires_at });
+    // A second click finds it declined already.
+    const again = await decline();
+    expect(again.status).toBe(200);
+    expect(JSON.stringify(again.body)).not.toContain('op-1');
   });
 });

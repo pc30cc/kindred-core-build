@@ -37,6 +37,7 @@ import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/service
 import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
 import { elements, lastMatch, removeElements, startTags, stripTags } from '../../shared/markupScan.js';
+import { cutText } from '../../shared/cutText.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
@@ -95,7 +96,7 @@ function hash(s: string): string {
 
 export function stripHtml(html: string): { text: string; title: string; links: string[] } {
   const [titleElement] = elements(html, 'title');
-  const title = (titleElement?.inner || '').trim().slice(0, 200);
+  const title = cutText((titleElement?.inner || '').trim(), 200);
   const links: string[] = [];
   for (const attrs of startTags(html, 'a')) {
     const href = lastMatch(attrs, /href\s*=\s*["']([^"']+)["']/gi);
@@ -396,9 +397,9 @@ If the source is thin, still produce a useful article from what is there — nev
   return {
     ok: true,
     draft: {
-      title: String(v.title).slice(0, 200),
+      title: cutText(String(v.title), 200),
       slug: String(v.slug || '').slice(0, 80),
-      excerpt: String(v.excerpt || '').slice(0, 300),
+      excerpt: cutText(String(v.excerpt || ''), 300),
       content_md: normalizeArticleHtml(rawContent),
       confidence: Number(v.confidence) || 0.7,
       model: res.model,

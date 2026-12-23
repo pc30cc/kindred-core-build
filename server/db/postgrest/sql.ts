@@ -3,6 +3,8 @@
  * here and nowhere else; every request value travels as a bind parameter.
  */
 
+import { wholeJson } from '../../../shared/wholeJson.js';
+
 export function qi(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
@@ -16,12 +18,31 @@ export function qtable(schema: string, name: string): string {
   return `${qi(schema)}.${qi(name)}`;
 }
 
-/** Bind parameters of one statement. `add` returns the `$n` placeholder. */
+/**
+ * A string can hold two things PostgreSQL's text cannot: a NUL, and half of a
+ * character outside the BMP. One of them anywhere made the server refuse the
+ * whole statement, and the same text comes again on every retry. Both are
+ * bound as U+FFFD: the driver's UTF-8 encoding does it for half a character,
+ * this for a NUL, and shared/wholeJson.ts for JSON text, whose parser refuses
+ * the escapes themselves.
+ */
+function storableText(value: unknown): unknown {
+  if (typeof value === 'string') return value.includes('\u0000') ? value.replaceAll('\u0000', '\ufffd') : value;
+  return Array.isArray(value) ? value.map(storableText) : value;
+}
+
+/** Bind parameters of one statement. `add` and `addJson` return the `$n` placeholder. */
 export class Params {
   readonly values: unknown[] = [];
 
   add(value: unknown): string {
-    this.values.push(value);
+    this.values.push(storableText(value));
+    return `$${this.values.length}`;
+  }
+
+  /** A value for a `::json` or `::jsonb` cast. */
+  addJson(value: unknown): string {
+    this.values.push(wholeJson(value));
     return `$${this.values.length}`;
   }
 }

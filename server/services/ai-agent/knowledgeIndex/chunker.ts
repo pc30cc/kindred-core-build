@@ -3,6 +3,7 @@
  * on paragraph boundaries, then on sentences as a fallback. Conservative —
  * favours a few well-sized chunks over many tiny ones.
  */
+import { cutPoint, cutText } from '../../../../shared/cutText.js';
 
 import { removeElements, stripTags } from '../../../../shared/markupScan.js';
 
@@ -51,7 +52,7 @@ export function chunkText(raw: string, opts: { targetChars?: number } = {}): Chu
     } else {
       chunks.push(buf);
       // soft overlap from tail of previous chunk
-      const tail = buf.slice(Math.max(0, buf.length - SOFT_OVERLAP));
+      const tail = buf.slice(cutPoint(buf, Math.max(0, buf.length - SOFT_OVERLAP)));
       buf = (tail ? tail + '\n\n' : '') + p;
     }
   }
@@ -63,8 +64,10 @@ export function chunkText(raw: string, opts: { targetChars?: number } = {}): Chu
     if (c.length <= target * 1.5) {
       final.push(c);
     } else {
-      for (let i = 0; i < c.length; i += target) {
-        final.push(c.slice(i, i + target));
+      for (let i = 0; i < c.length;) {
+        const end = Math.max(cutPoint(c, i + target), i + 1);
+        final.push(c.slice(i, end));
+        i = end;
       }
     }
   }
@@ -81,7 +84,7 @@ export function chunkQna(question: string, answer: string): Chunk[] {
 export function chunkBusinessProfile(text: string): Chunk[] {
   const cleaned = normalizeWhitespace(stripHtml(text));
   if (!cleaned) return [];
-  return [{ index: 0, content: cleaned.slice(0, target_safe()) }];
+  return [{ index: 0, content: cutText(cleaned, target_safe()) }];
 }
 
 function target_safe() { return TARGET_CHARS; }

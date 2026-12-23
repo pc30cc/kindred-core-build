@@ -35,6 +35,7 @@ import {
   type AiProactiveFrequencyState,
   type SmartEvalContext,
 } from '../../../../src/lib/widget/smartEngine.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export interface NudgeEvaluateInput {
   workspaceId: string;
@@ -433,7 +434,7 @@ export async function evaluateAiProactiveNudge(
     return SUPPRESS;
   }
 
-  const message = decision.message.slice(0, policy.maxMessageLength);
+  const message = cutText(decision.message, policy.maxMessageLength);
   let cta: NudgeEvaluateResult['cta'] = null as any;
   if (decision.cta && decision.cta.action !== 'none') {
     if (decision.cta.action === 'open_url' && !isSafeSmartUrl(decision.cta.url)) {
@@ -462,9 +463,9 @@ export async function evaluateAiProactiveNudge(
         visitor_id: input.visitorId,
         session_id: input.sessionId,
         session_key: trustedSessionKey,
-        topic: decision.topic.slice(0, 60),
+        topic: cutText(decision.topic, 60),
         message,
-        cta_label: cta?.label ? cta.label.slice(0, 60) : null,
+        cta_label: cta?.label ? cutText(cta.label, 60) : null,
         cta_action: cta?.action || null,
         cta_url: cta?.url || null,
         page_path: journey.current.path,

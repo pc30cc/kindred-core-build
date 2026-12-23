@@ -234,7 +234,14 @@ widgetCallbacksRouter.post('/request', widgetRateLimit('message'), async (req, r
     }
     const createdMs = new Date(cb.created_at).getTime();
     const cooldownUntil = new Date(createdMs + CALLBACK_COOLDOWN_MS).toISOString();
-    res.json({ callback: cb, cooldown_until: cooldownUntil });
+    // The request as the visitor made it: the row also says who works on it.
+    res.json({
+      callback: {
+        id: cb.id, status: cb.status, channel: cb.channel,
+        requested_at: cb.requested_at, scheduled_for: cb.scheduled_for, created_at: cb.created_at,
+      },
+      cooldown_until: cooldownUntil,
+    });
   } catch (e: unknown) {
     res.status(500).json({ error: (e as { message?: string } | null)?.message || 'callback_failed' });
   }

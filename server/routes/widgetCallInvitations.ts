@@ -163,9 +163,11 @@ widgetCallInvitationsRouter.post(
     if (!result.ok) {
       return res.status(409).json({ error: result.reason || 'decline_failed' });
     }
+    // As the visitor's card shows it: the row also says whose invitation it is.
+    const inv = result.invitation;
     return res.json({
-      invitation: result.invitation,
-      status: result.invitation?.status,
+      invitation: inv ? { id: inv.id, status: inv.status, channel: inv.channel, expires_at: inv.expires_at } : undefined,
+      status: inv?.status,
     });
   },
 );

@@ -22,6 +22,7 @@ import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
 import { detectInputLanguage } from '../language.js';
 import { normalizeQuestion } from './normalize.js';
 import { isAnswerLearnable, isQuestionLearnable } from './safety.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export type CandidateReason =
   | 'no_answer'
@@ -172,7 +173,7 @@ export async function generatePendingCandidates(
       locale,
       status: 'pending',
       confidence_score: confidence,
-      suggested_title: question.slice(0, 120),
+      suggested_title: cutText(question, 120),
       suggested_answer: suggestedAnswer,
       reason: effectiveReason,
       metadata: {

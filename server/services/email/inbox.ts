@@ -52,6 +52,7 @@ import {
   listGmailFolders,
 } from './gmailLive.js';
 import { TABLE_FOLDERS, type EmailFolder, type MailFolderSummary, type SystemFolder } from './folders.js';
+import { cutText } from '../../../shared/cutText.js';
 
 /** A mailbox provider the inbox can serve; `?provider=` on every `/api/email-inbox` route. */
 export type EmailProvider = 'gmail' | 'yahoo';
@@ -924,7 +925,7 @@ export async function composeReply(
         bcc_addresses: (input.bcc ?? []).map((email) => ({ email })),
         text_body: input.textBody,
         html_body: input.htmlBody ?? null,
-        snippet: input.textBody.slice(0, 200),
+        snippet: cutText(input.textBody, 200),
         is_read: true,
         sent_by: userId,
         sent_at: sentAt,

@@ -23,9 +23,9 @@ import request from 'supertest';
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key-track-privacy';
 
 type Row = Record<string, unknown>;
-interface Op { table: string; kind: 'select' | 'insert' | 'update'; columns: string; payload?: Row; filters: Array<[string, unknown]> }
+interface Op { table: string; kind: 'select' | 'insert' | 'update'; columns: string; returning?: boolean; payload?: Row; filters: Array<[string, unknown]> }
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, Row[]>, ops: [] as Op[], noPrivacyColumns: false, settingsFailOnce: false }));
+const db = vi.hoisted(() => ({ tables: {} as Record<string, Row[]>, ops: [] as Op[], noPrivacyColumns: false, settingsFailOnce: false, presenceUpdateFails: false }));
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -36,6 +36,12 @@ vi.mock('@supabase/supabase-js', () => ({
         db.ops.push(op);
         if (op.kind !== 'select') {
           if (op.kind === 'insert' && table === 'visitor_sessions') return { data: { id: 'sess-new' }, error: null };
+          if (op.kind === 'update' && table === 'visitor_presence') {
+            if (db.presenceUpdateFails) return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } };
+            // The rows it changed, when it asks for them.
+            const hit = (db.tables[table] || []).filter((r) => op.filters.every(([c, v]) => r[c] === v));
+            return { data: op.returning ? hit : null, error: null };
+          }
           return { data: null, error: null };
         }
         if (table === 'widget_settings' && db.settingsFailOnce) {
@@ -55,7 +61,7 @@ vi.mock('@supabase/supabase-js', () => ({
         return { data: rows.length ? pick(rows[0]) : null, error: null };
       };
       const b: Record<string, unknown> = {
-        select(cols?: string) { if (op.kind === 'select') op.columns = cols || '*'; return b; },
+        select(cols?: string) { if (op.kind === 'select') op.columns = cols || '*'; else op.returning = true; return b; },
         insert(payload: Row) { op.kind = 'insert'; op.payload = payload; return b; },
         update(payload: Row) { op.kind = 'update'; op.payload = payload; return b; },
         eq(c: string, v: unknown) { op.filters.push([c, v]); return b; },
@@ -124,6 +130,7 @@ function settings(over: Row = {}) {
 beforeEach(() => {
   db.noPrivacyColumns = false;
   db.settingsFailOnce = false;
+  db.presenceUpdateFails = false;
   db.tables = { visitor_sessions: [], workspaces: [{ id: WS, name: 'Shop' }] };
   settings();
 });
@@ -154,6 +161,33 @@ describe('POST /track: what a page is', () => {
     const res = await track({});
     expect(res.body.session_id).toBe('sess-new');
     expect(written('visitor_sessions')).toMatchObject({ current_page: '/shop/checkout' });
+  });
+});
+
+describe('POST /track: how long a value may be', () => {
+  // Every open panel reads these back for each live visitor.
+  const long = 'x'.repeat(8_000);
+
+  it('a new session: the same limits as POST /api/visitors/track', async () => {
+    const res = await track({ visitor_id: long, browser: long, device: long, os: long, current_page: `/${long}`, referrer: `https://a.test/${long}` });
+    expect(res.status).toBe(200);
+    const row = written('visitor_sessions') as Record<string, string>;
+    expect({
+      visitor_id: row.visitor_id.length, browser: row.browser.length, device: row.device.length, os: row.os.length,
+      current_page: row.current_page.length, referrer: row.referrer.length,
+    }).toEqual({ visitor_id: 255, browser: 100, device: 100, os: 100, current_page: 2048, referrer: 2048 });
+    expect((written('visitor_presence') as Record<string, string>).current_page).toHaveLength(2048);
+  });
+
+  it('a known session, found by the same shortened id, and only text is a value', async () => {
+    db.tables.visitor_sessions = [{ id: 'sess-1', workspace_id: WS, visitor_id: 'x'.repeat(255), current_page: '/old', browser: 'Chrome', device: 'Desktop', os: 'Linux', last_seen_at: new Date().toISOString() }];
+    const res = await track({ visitor_id: long, browser: long, device: { a: long }, os: long, current_page: `/${long}` });
+    expect(res.body.session_id).toBe('sess-1');
+    const row = written('visitor_sessions', 'update') as Record<string, string | undefined>;
+    expect(row.browser).toHaveLength(100);
+    expect(row.os).toHaveLength(100);
+    expect(row.device).toBeUndefined();
+    expect(row.current_page).toHaveLength(2048);
   });
 });
 
@@ -189,6 +223,34 @@ describe('POST /track: consent', () => {
     expect(writes()).toEqual([]);
     const given = await track({ consent: true }, { 'Sec-GPC': '1' });
     expect(given.body.session_id).toBe('sess-new');
+  });
+});
+
+describe('POST /track: a session another form made', () => {
+  // The pre-chat form makes the session of a visitor who is not tracked yet,
+  // without a presence row: the Visitors list starts from that row.
+  const session = { id: 'sess-1', workspace_id: WS, visitor_id: VISITOR, current_page: null, browser: null, device: null, os: null, last_seen_at: new Date().toISOString() };
+
+  it('has its presence row from the first tracked page on, and only one', async () => {
+    settings({ tracking_requires_consent: true });
+    db.tables.visitor_sessions = [session];
+    const res = await track({ consent: true });
+    expect(res.body.session_id).toBe('sess-1');
+    expect(written('visitor_presence')).toEqual({ workspace_id: WS, visitor_session_id: 'sess-1', status: 'online', current_page: '/shop/checkout' });
+
+    db.tables.visitor_presence = [{ id: 'pres-1', workspace_id: WS, visitor_session_id: 'sess-1', status: 'offline', current_page: null }];
+    await track({ consent: true });
+    expect(written('visitor_presence', 'update')).toMatchObject({ status: 'online', current_page: '/shop/checkout' });
+    expect(written('visitor_presence')).toBeUndefined();
+  });
+
+  it('no row is added when the update failed: it may have one', async () => {
+    db.tables.visitor_sessions = [session];
+    db.presenceUpdateFails = true;
+    const res = await track({});
+    expect(res.status).toBe(200);
+    expect(res.body.session_id).toBe('sess-1');
+    expect(written('visitor_presence')).toBeUndefined();
   });
 });
 

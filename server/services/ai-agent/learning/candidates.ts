@@ -20,6 +20,7 @@ import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
 import { detectInputLanguage } from '../language.js';
 import { normalizeQuestion } from './normalize.js';
 import { isAnswerLearnable, isQuestionLearnable } from './safety.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export interface MaybeCreateCandidateInput {
   workspaceId: string;
@@ -126,7 +127,7 @@ export async function maybeCreateLearningCandidateFromOperatorReply(
     if (existing?.id) return { created: false, reason: 'duplicate' };
 
     // 7. Insert.
-    const suggestedTitle = visitorBody.slice(0, 120);
+    const suggestedTitle = cutText(visitorBody, 120);
     const { data: inserted, error } = await sb
       .from('ai_agent_learning_candidates')
       .insert({

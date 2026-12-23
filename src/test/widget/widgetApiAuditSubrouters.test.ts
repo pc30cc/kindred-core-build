@@ -91,7 +91,8 @@ vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({
 vi.mock('../../../server/services/calls/callbacks.js', () => ({
   createCallbackRequest: async (_c: unknown, input: Record<string, unknown>) => {
     state.callbacks.push(input);
-    return { id: randomUUID(), created_at: new Date().toISOString(), ...input };
+    // As the service answers: the whole row, here one a team member already works on.
+    return { id: 'cb-1', created_at: new Date().toISOString(), requested_at: '2026-11-04T08:00:00.000Z', status: 'in_progress', scheduled_for: null, handled_by: 'operator-account-id', ...input };
   },
 }));
 vi.mock('../../../server/services/calls/queue.js', () => ({ markEntryAsCallback: async () => {} }));
@@ -391,6 +392,16 @@ describe('widgetapi-2 — POST /callback/request', () => {
     const mine = conversation({ metadata: { visitor_id: VISITOR } });
     expect((await request({ conversation_id: mine.id })).status).toBe(200);
     expect(state.callbacks[0]).toMatchObject({ visitorSessionId: SESSION, conversationId: mine.id });
+  });
+
+  it('answers the request as the visitor made it, never who works on it', async () => {
+    state.visitor = VISITOR;
+    const answer = await request();
+    expect(answer.status).toBe(200);
+    expect(answer.body.callback).toEqual({
+      id: 'cb-1', status: 'in_progress', channel: 'audio', requested_at: '2026-11-04T08:00:00.000Z', scheduled_for: null, created_at: expect.any(String),
+    });
+    expect(answer.body.cooldown_until).toEqual(expect.any(String));
   });
 });
 

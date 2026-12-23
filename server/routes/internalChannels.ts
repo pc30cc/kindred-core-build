@@ -79,6 +79,7 @@ import { notifyEmailMessage } from '../services/push/index.js';
 import { scheduleYahooMailboxChanged } from '../services/email/yahooChangeNotifier.js';
 import { isComposeAttachmentKey, isOwnLegacyEmailAttachmentKey } from '../services/email/inbox.js';
 import { checkStorageUpload, isProviderStopped } from '../services/billing/planStops.js';
+import { cutText } from '../../shared/cutText.js';
 
 export const internalChannelsRouter = Router();
 
@@ -520,7 +521,7 @@ function notifyNewEmail(
     messageId,
     from: data.message.from_address ?? null,
     subject: data.subject ?? null,
-    snippet: data.message.snippet ?? data.message.text_body?.slice(0, 300) ?? null,
+    snippet: data.message.snippet ?? (data.message.text_body ? cutText(data.message.text_body, 300) : null),
     provider,
   });
 }

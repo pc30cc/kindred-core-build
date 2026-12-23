@@ -6,12 +6,16 @@
  *     header line or a MIME part;
  *   - inbound: decoded RFC 2047 words cannot smuggle CR/LF into a subject;
  *   - inbound: a file or picture without a filename is an attachment too;
+ *   - inbound: Gmail's HTML-escaped snippets are plain text once read, for
+ *     the thread list and for a thread, and no client decodes them again;
  *   - sync checkpoint: never advances past a message that failed to land,
  *     unless the job is on its final attempt (bounded blocking).
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildRawGmailMessage,
+  createGmailAdapter,
   encodeHeaderWord,
   mimeFilenameParams,
   parseGmailMessage,
@@ -141,6 +145,24 @@ describe('Gmail inbound attachments', () => {
   });
 });
 
+describe('Gmail snippets', () => {
+  const escaped = 'We&#39;re open &quot;24&#x2F;7&quot; &lt;b&gt; R&amp;D &amp;lt; &nope; &#0; &#xFFFFFFF; سلام';
+  const plain = 'We\'re open "24/7" <b> R&D &lt; &nope; &#0; &#xFFFFFFF; سلام';
+
+  it('are plain text, decoded once, in a thread and in the list', async () => {
+    expect(parseGmailMessage({ id: 'm', threadId: 't', snippet: escaped, payload: {} }).snippet).toBe(plain);
+    const fetchImpl = (async () => new Response(JSON.stringify({ threads: [{ id: 't1', snippet: escaped }, { id: 't2' }] }), { status: 200 })) as typeof fetch;
+    const gmail = createGmailAdapter({ clientId: 'c', clientSecret: 's', redirectUri: 'https://x/cb' }, { fetchImpl });
+    expect((await gmail.listThreads('token')).threads.map((t) => t.snippet)).toEqual([plain, null]);
+  });
+
+  it('are drawn by the web as they come', () => {
+    const page = readFileSync('src/pages/app/email/EmailInboxPage.tsx', 'utf8');
+    expect(page).toContain('{thread.lastMessageSnippet}</div>');
+    expect(page).not.toContain('decodeEntities');
+  });
+});
+
 describe('Gmail history checkpoint', () => {
   it('advances only when every message landed', () => {
     expect(gmailCheckpointDecision({ failedCount: 0, attemptCount: 1, maxAttempts: 8 })).toBe('advance');
@@ -159,8 +181,7 @@ describe('Gmail history checkpoint', () => {
     expect(isGmailMessageGone(new Error('Gmail 404'))).toBe(false);
   });
 
-  it('is no longer used: the worker imports no Gmail content (docs/EMAIL_INBOX_ARCHITECTURE.md)', async () => {
-    const { readFileSync } = await import('node:fs');
+  it('is no longer used: the worker imports no Gmail content (docs/EMAIL_INBOX_ARCHITECTURE.md)', () => {
     const worker = readFileSync('worker/channels/index.ts', 'utf8');
     expect(worker).not.toContain('/internal/channels/gmail/upsert-thread-message');
     expect(worker).not.toContain('/internal/channels/gmail/attachment-ingest');

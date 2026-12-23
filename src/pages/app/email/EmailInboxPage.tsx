@@ -95,14 +95,6 @@ function avatarToneOf(raw: string): number {
   return personTone(email, name);
 }
 
-// Gmail snippets arrive HTML-escaped ("We&#39;re").
-function decodeEntities(text: string): string {
-  if (!text || !text.includes('&')) return text;
-  const el = document.createElement('textarea');
-  el.innerHTML = text;
-  return el.value;
-}
-
 function formatListDate(iso: string | null, locale: string): string {
   if (!iso) return '';
   const date = new Date(iso);
@@ -201,7 +193,7 @@ function ThreadListItem({
           {thread.subject || t('emailInbox.noSubject')}
         </div>
         {thread.lastMessageSnippet && (
-          <div dir="auto" className="line-clamp-1 break-all text-xs text-muted-foreground">{decodeEntities(thread.lastMessageSnippet)}</div>
+          <div dir="auto" className="line-clamp-1 break-all text-xs text-muted-foreground">{thread.lastMessageSnippet}</div>
         )}
       </div>
     </button>
@@ -609,7 +601,7 @@ function readerDocument(messages: EmailMessageView[], dir: string, locale: strin
       const m = messages[i];
       const from = parseAddress(m.fromAddress);
       const tint = tintOf(m.fromAddress);
-      const snippet = decodeEntities(m.snippet || m.textBody || '').replace(/\s+/g, ' ').trim();
+      const snippet = (m.snippet || m.textBody || '').replace(/\s+/g, ' ').trim();
       out.push(
         '<details><summary>',
         // Our own mailbox's messages wear the person silhouette, never

@@ -201,6 +201,21 @@ function getHeader(headers: GmailHeader[], name: string): string | null {
   return found ? found.value : null;
 }
 
+const SNIPPET_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/**
+ * A snippet as plain text. The Gmail API hands it over HTML-escaped
+ * ("We&#39;re"); it is decoded here, once, so every client draws it as it is.
+ */
+function snippetText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  return value.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-z]{2,4}));/g, (entity, dec, hex, name) => {
+    if (name) return SNIPPET_ENTITIES[name] ?? entity;
+    const code = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+  });
+}
+
 /**
  * Decodes an RFC 2047 encoded-word ("=?UTF-8?B?...?=" / "=?UTF-8?Q?...?=")
  * that may appear inside a Subject or a display name. Defensive: any
@@ -357,7 +372,7 @@ export function parseGmailMessage(raw: Record<string, unknown>): ParsedGmailMess
     references: referencesRaw ? referencesRaw.split(/\s+/).filter(Boolean) : [],
     textBody: acc.textBody.length ? acc.textBody.join('\n') : null,
     htmlBody: acc.htmlBody.length ? acc.htmlBody.join('\n') : null,
-    snippet: typeof raw.snippet === 'string' ? raw.snippet : null,
+    snippet: snippetText(raw.snippet),
     attachments: acc.attachments,
     labelIds: Array.isArray(raw.labelIds) ? (raw.labelIds as unknown[]).map(String) : [],
   };
@@ -890,7 +905,7 @@ export function createGmailAdapter(config: GmailOAuthConfig, options: GmailAdapt
         .filter((t) => typeof t.id === 'string')
         .map((t) => ({
           id: t.id as string,
-          snippet: typeof t.snippet === 'string' ? t.snippet : null,
+          snippet: snippetText(t.snippet),
           historyId: t.historyId != null ? String(t.historyId) : null,
         })),
       nextPageToken: typeof json.nextPageToken === 'string' ? json.nextPageToken : null,

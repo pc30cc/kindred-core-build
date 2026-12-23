@@ -73,6 +73,8 @@ Flow:
    a consent link sent to someone else connects nothing).
 2. **List:** `threads.list` (25 per page) + `threads.get?format=metadata` per
    row. The response carries `nextPageToken` and a `historyId` cursor.
+   Snippets are plain text: the server decodes Gmail's HTML entities once, for
+   the list and for a thread, and no client decodes them.
 3. **Open:** `threads.get?format=full` (drafts are left out). Attachments are
    named by their MIME part id (Gmail's attachmentId changes on every read)
    and listed with `url` = `downloadPath` = a signed-in API path; bytes are

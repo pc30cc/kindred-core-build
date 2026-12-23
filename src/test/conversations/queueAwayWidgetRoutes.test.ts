@@ -401,6 +401,12 @@ describe('POST /offline-messages: the department the visitor chose', () => {
     }
     expect(stored()).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
+
+  it('the departments could not be read: the choice is kept, and routing checks it', async () => {
+    state.db.failing.add('workspace_departments');
+    expect((await leave({ message: 'سلام', email: 'ali@example.com', department_id: BILLING })).status).toBe(200);
+    expect(stored()).toEqual([BILLING]);
+  });
 });
 
 describe('the offline-message mail to the owners', () => {

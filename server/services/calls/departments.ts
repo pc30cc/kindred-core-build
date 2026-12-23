@@ -12,6 +12,12 @@
  *
  * All resolvers are cached per workspace for 30s. Cache is invalidated
  * by mutation paths (admin endpoints) — not by this module.
+ *
+ * A read that failed is never cached: until the next one succeeds the last
+ * answer stands, however old, so a short database fault does not empty a
+ * department or the team. With no earlier answer it reads as none. Not so
+ * for chat routing (`known`): it takes a chat from its operator, or gives a
+ * department's chat to the team, on such a "none", so it is told instead.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -51,8 +57,19 @@ interface MemberRow {
   receives_chats: boolean;
 }
 
-function fresh<T>(e: CacheEntry<T> | undefined): e is CacheEntry<T> {
-  return !!e && Date.now() - e.ts < CACHE_TTL_MS;
+function fresh(e: CacheEntry<unknown>): boolean {
+  return Date.now() - e.ts < CACHE_TTL_MS;
+}
+
+/**
+ * The lookup's value, unless it failed and there is no earlier answer: then
+ * it throws. (Every answer is remembered and a failed read is not, so a
+ * lookup that leaves no entry has never been answered.)
+ */
+async function known<T>(cache: ReadonlyMap<string, CacheEntry<T>>, key: string, lookup: Promise<T>): Promise<T> {
+  const value = await lookup;
+  if (!cache.has(key)) throw new Error('routing lookup unavailable');
+  return value;
 }
 
 /** Drop all cached lookups for a workspace. Call from mutation routes. */
@@ -73,10 +90,10 @@ export async function resolveDepartments(
   workspaceId: string,
 ): Promise<DepartmentRow[]> {
   const hit = deptCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_departments')
     .select('id, workspace_id, name, enabled, chat_enabled, audio_enabled, video_enabled, sort_order')
     .eq('workspace_id', workspaceId)
@@ -84,9 +101,15 @@ export async function resolveDepartments(
     .order('sort_order', { ascending: true })
     .order('name', { ascending: true });
 
+  if (error) return hit?.value ?? [];
   const value = (data ?? []) as DepartmentRow[];
   deptCache.set(workspaceId, { value, ts: Date.now() });
   return value;
+}
+
+/** resolveDepartments, throwing when nothing is known of them (see `known`). */
+export async function resolveKnownDepartments(config: ServerConfig, workspaceId: string): Promise<DepartmentRow[]> {
+  return known(deptCache, workspaceId, resolveDepartments(config, workspaceId));
 }
 
 /** Return user_ids belonging to a specific department. */
@@ -95,14 +118,15 @@ export async function resolveDepartmentMembers(
   departmentId: string,
 ): Promise<string[]> {
   const hit = memberCache.get(departmentId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_department_members')
     .select('user_id')
     .eq('department_id', departmentId);
 
+  if (error) return hit?.value ?? [];
   const value = (data ?? []).map((r: { user_id: string | null }) => r.user_id as string).filter(Boolean);
   memberCache.set(departmentId, { value, ts: Date.now() });
   return value;
@@ -115,8 +139,13 @@ export async function resolveDepartmentMembers(
  * pool share this one read).
  */
 async function resolveMemberRows(config: ServerConfig, workspaceId: string): Promise<MemberRow[]> {
+  return (await readMemberRows(config, workspaceId)).rows;
+}
+
+/** The rows, and whether they are current: `read` is false when the read failed. */
+async function readMemberRows(config: ServerConfig, workspaceId: string): Promise<{ rows: MemberRow[]; read: boolean }> {
   const hit = memberRowsCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return { rows: hit.value, read: true };
   // Before migration 278 there is no receives_chats: everyone receives
   // (calls never needed it), rather than a pool read as empty.
   const sb = getServiceClient(config);
@@ -126,6 +155,7 @@ async function resolveMemberRows(config: ServerConfig, workspaceId: string): Pro
     'user_id, suspended_at, role',
     ['receives_chats'],
   );
+  if (error) return { rows: hit?.value ?? [], read: false };
   const value = ((data ?? []) as Array<{
     user_id?: string | null;
     suspended_at?: string | null;
@@ -139,9 +169,8 @@ async function resolveMemberRows(config: ServerConfig, workspaceId: string): Pro
       role: r.role ?? null,
       receives_chats: r.receives_chats !== false,
     }));
-  // An unreadable list is not cached: the next lookup reads it again.
-  if (!error) memberRowsCache.set(workspaceId, { value, ts: Date.now() });
-  return value;
+  memberRowsCache.set(workspaceId, { value, ts: Date.now() });
+  return { rows: value, read: true };
 }
 
 /**
@@ -153,18 +182,19 @@ export async function resolveGeneralPool(
   workspaceId: string,
 ): Promise<string[]> {
   const hit = generalCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
-  const [members, { data: assignments }] = await Promise.all([
-    resolveMemberRows(config, workspaceId),
+  const [members, { data: assignments, error }] = await Promise.all([
+    readMemberRows(config, workspaceId),
     sb.from('workspace_department_members').select('user_id').eq('workspace_id', workspaceId),
   ]);
+  if ((error || !members.read) && hit) return hit.value;
 
   const inDept = new Set((assignments ?? []).map((r: { user_id: string | null }) => r.user_id as string));
-  const value = members.map((m) => m.user_id).filter((id) => id && !inDept.has(id));
+  const value = members.rows.map((m) => m.user_id).filter((id) => id && !inDept.has(id));
 
-  generalCache.set(workspaceId, { value, ts: Date.now() });
+  if (!error && members.read) generalCache.set(workspaceId, { value, ts: Date.now() });
   return value;
 }
 
@@ -258,32 +288,37 @@ export async function resolveRoutingCandidates(
  *               enabled and takes chats; null otherwise.
  *
  * Calls keep resolveRoutingCandidates above: their pool is unchanged.
+ * Throws when the members or the departments could not be read (see `known`).
  */
 export async function resolveChatRoutingPool(
   config: ServerConfig,
   workspaceId: string,
   departmentId?: string | null,
 ): Promise<{ team: string[]; department: string[] | null }> {
-  const rows = await resolveMemberRows(config, workspaceId);
+  const rows = await known(memberRowsCache, workspaceId, resolveMemberRows(config, workspaceId));
   const receiving = rows
     .filter((r) => !r.suspended && r.receives_chats && isRoutableChatRole(r.role))
     .map((r) => r.user_id);
   const team = await routableMembers(config, workspaceId, receiving);
   if (!departmentId) return { team, department: null };
-  const dept = (await resolveDepartments(config, workspaceId))
+  const dept = (await resolveKnownDepartments(config, workspaceId))
     .find((d) => d.id === departmentId && departmentSupportsChannel(d, 'chat'));
   if (!dept) return { team, department: null };
-  const inDept = new Set(await resolveDepartmentMembers(config, dept.id));
+  const inDept = new Set(await known(memberCache, dept.id, resolveDepartmentMembers(config, dept.id)));
   return { team, department: team.filter((id) => inDept.has(id)) };
 }
 
-/** One member's chat-routing row (role, suspension, switch), from the same cache. */
+/**
+ * One member's chat-routing row (role, suspension, switch), from the same
+ * cache; null: not a member. Throws when the members could not be read.
+ */
 export async function resolveChatRoutingMember(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
 ): Promise<{ role: string | null; suspended: boolean; receivesChats: boolean } | null> {
-  const row = (await resolveMemberRows(config, workspaceId)).find((r) => r.user_id === userId);
+  const rows = await known(memberRowsCache, workspaceId, resolveMemberRows(config, workspaceId));
+  const row = rows.find((r) => r.user_id === userId);
   return row ? { role: row.role, suspended: row.suspended, receivesChats: row.receives_chats } : null;
 }
 

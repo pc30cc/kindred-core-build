@@ -26,6 +26,7 @@ import { getServiceClient } from '../supabase.js';
 import { isRoutableChatRole } from '../../shared/chatRoles.js';
 import { isSeatLocked } from '../lib/workspaceAuth.js';
 import { supervisesInbox } from '../lib/inboxAccess.js';
+import { mustDb } from '../utils/mustDb.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
 import { publishOperatorEvent } from './realtime/publish.js';
 import { notifyAssignment } from './push/index.js';
@@ -300,7 +301,7 @@ export function publishAssigneeChange(
  * over). Otherwise the operator has it (on the timeline, method take_over,
  * and in the inboxes) and the AI stops (human takeover). `assignToMe` false:
  * the AI stops, whoever holds it. The caller has checked that the actor may
- * use the Inbox.
+ * use the Inbox. Throws when taking it could not be written: the AI goes on.
  */
 export async function takeOverConversation(
   config: ServerConfig,
@@ -318,15 +319,18 @@ export async function takeOverConversation(
     let holder: string | null = a.assignedTo;
     let took = false;
     if (!holder) {
-      const { data: taken } = await sb.from('conversations')
+      const taken = await mustDb(await sb.from('conversations')
         .update({ assigned_to: a.actorId })
         .eq('id', a.conversationId)
         .eq('workspace_id', a.workspaceId)
         .is('assigned_to', null)
-        .select('id');
+        .select('id'), 'conversations.take_over');
       took = Array.isArray(taken) && taken.length > 0;
       if (!took) {
-        const { data: now } = await sb.from('conversations').select('assigned_to').eq('id', a.conversationId).maybeSingle();
+        const now = await mustDb(
+          await sb.from('conversations').select('assigned_to').eq('id', a.conversationId).eq('workspace_id', a.workspaceId).maybeSingle(),
+          'conversations.take_over_holder',
+        );
         holder = (now as { assigned_to?: string | null } | null)?.assigned_to ?? null;
       }
     }

@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n';
 import {
   useProviderSummary, useRegisteredProviders, providerRegistry,
-  getGlobalDefaultProvider, setGlobalDefaultProvider, removeGlobalDefaultProvider,
+  getGlobalDefaultProvider, getBillingGatewayConfig, setGlobalDefaultProvider, removeGlobalDefaultProvider,
   testProviderConnection, getFallbackLog,
   type ProviderTypeKey, type ProviderHealth,
 } from '@/providers';
@@ -215,6 +215,22 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   // saved, never filled in (they never reach the browser).
   const savedSecretKeys = useMemo(() => new Set(globalConfig?.secretKeysSet ?? []), [globalConfig]);
 
+  // Several billing gateways are active at once and each keeps its own saved
+  // settings, so the form shows the selected gateway's, never a blank one: a
+  // save replaces every setting that is not a credential. Nothing is kept
+  // between two openings (gcTime), so the form never starts from an old copy.
+  // Every other type stores one vendor only: the configured one, above.
+  const isBilling = type === 'billing';
+  const gateway = useQuery({
+    queryKey: ['billing-gateway', selectedVendor],
+    queryFn: () => getBillingGatewayConfig(selectedVendor),
+    enabled: isBilling && !!selectedVendor,
+    gcTime: 0,
+  });
+  const formSource = isBilling
+    ? gateway.data
+    : configuredVendor === selectedVendor ? globalConfig : undefined;
+
   const saveConfig = useMutation({
     mutationFn: async ({ vendor, config }: { vendor: string; config: Record<string, string> }) => {
       const result = await setGlobalDefaultProvider(type, vendor, config);
@@ -226,6 +242,8 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
         description: t('adminProviders.panel.savedDesc', { vendor: vars.vendor }),
       });
       qc.invalidateQueries({ queryKey: ['global-provider', type] });
+      // Reset, not only refetched: the form opens on what was just saved.
+      if (isBilling) void qc.resetQueries({ queryKey: ['billing-gateway', vars.vendor] });
       setSection('overview');
     },
     onError: (err: Error) => {
@@ -313,14 +331,13 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const fallbackEvents = getFallbackLog().filter((e) => e.type === type).slice().reverse();
 
   const initialValues = useMemo(() => {
-    if (!configuredVendor || configuredVendor !== selectedVendor) return {};
-    const raw = (globalConfig?.config ?? {}) as Record<string, unknown>;
+    const raw = (formSource?.config ?? {}) as Record<string, unknown>;
     const mapped: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw)) {
       mapped[k] = typeof v === 'boolean' ? String(v) : String(v ?? '');
     }
     return mapped;
-  }, [configuredVendor, selectedVendor, globalConfig]);
+  }, [formSource]);
 
   if (!schema) return null;
 
@@ -658,12 +675,29 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                           {t('adminProviders.panel.comingSoonDesc')}
                         </p>
                       </div>
+                    ) : isBilling && !gateway.data ? (
+                      gateway.isError ? (
+                        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                          <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+                          <p className="text-xs text-muted-foreground flex-1 min-w-[12rem]">
+                            {t('adminProviders.panel.settingsLoadFailed')}
+                          </p>
+                          <Button variant="outline" size="sm" onClick={() => gateway.refetch()} disabled={gateway.isFetching}>
+                            <RefreshCw className={cn('h-3.5 w-3.5 me-1.5', gateway.isFetching && 'animate-spin')} />
+                            {t('adminProviders.panel.retry')}
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex justify-center py-8" role="status" aria-busy="true">
+                          <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
+                        </div>
+                      )
                     ) : (
                       <ProviderConfigForm
                         key={`${type}:${activeVendorSchema.name}:${configuredVendor ?? ''}`}
                         vendor={activeVendorSchema}
                         initialValues={initialValues}
-                        savedSecretKeys={activeVendorSchema.name === configuredVendor ? [...savedSecretKeys] : undefined}
+                        savedSecretKeys={formSource?.secretKeysSet}
                         dense
                         hideVendorHeader
                         isPending={saveConfig.isPending}

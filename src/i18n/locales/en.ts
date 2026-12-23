@@ -11357,6 +11357,8 @@ const en = {
       empty: 'No fallback event recorded',
     },
     panel: {
+      settingsLoadFailed: 'The saved settings could not be loaded, so nothing can be edited yet.',
+      retry: 'Try again',
       tabs: {
         overview: 'Overview',
         vendors: 'Vendors & keys',

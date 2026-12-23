@@ -466,6 +466,8 @@ export interface FakeLiveKitControls {
   earlyDenials?: number;
   /** Every track the early capture opened. */
   earlyTracks?: FakeTrack[];
+  /** With `early`: the browser's prompt, answered when this resolves. The client then opens its devices through `createTracks`, as livekit-client does. */
+  prompt?: Promise<void>;
 }
 export interface FakeLiveKit extends FakeLiveKitControls {
   rooms: FakeRoom[];
@@ -524,6 +526,7 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
         created: [], published: [],
         setMicrophoneEnabled(on) {
           local.micCalls.push(on);
+          if (on && lk.prompt && local.createTracks) return local.createTracks({ audio: true });
           if (on && lk.micDenials > 0) { lk.micDenials -= 1; return Promise.reject(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })); }
           return Promise.resolve({ track: null });
         },
@@ -552,7 +555,7 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
             (lk.earlyTracks ||= []).push(t);
             out.push(t);
           }
-          return Promise.resolve(out);
+          return lk.prompt ? lk.prompt.then(() => out) : Promise.resolve(out);
         };
         local.publishTrack = (t, o) => {
           local.published.push({ kind: t.kind, source: o.source });

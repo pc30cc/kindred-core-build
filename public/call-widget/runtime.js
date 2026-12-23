@@ -1171,8 +1171,11 @@
   CallCenterWidgetCtor.prototype.startPolling = function () {
     var self = this;
     this.stopPolling();
-    this.poll = setInterval(function () { self.pollOnce(); }, 5000);
-    self.pollOnce();
+    // No answer (no connection, a page that is not JSON): the next poll asks
+    // again; never an error on the customer's page.
+    var ask = function () { var p = self.pollOnce(); if (p) p.catch(noop); };
+    this.poll = setInterval(ask, 5000);
+    ask();
   };
   CallCenterWidgetCtor.prototype.stopPolling = function () { clearInterval(this.poll); this.poll = null; };
 

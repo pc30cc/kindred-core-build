@@ -4,8 +4,8 @@
  *
  * The mail of a Yahoo mailbox is stored under its `channel_integrations` row,
  * so one row is one address: another address gets a row of its own, the
- * address connected before is let go of (its row disconnected), and the same address connected again finds its own row, with its
- * mail and its threads.
+ * address connected before is let go of (its row disconnected), and the same
+ * address connected again finds its own row, with its mail and its threads.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config';

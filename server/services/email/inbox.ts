@@ -685,10 +685,10 @@ export function isOwnLegacyEmailAttachmentKey(workspaceId: string, key: string):
 /**
  * The files a reply names must be ones this workspace staged, or files of the
  * same conversation or of the same request (a new mail changed since its first
- * try) being sent on again. The key comes from the client, and
- * it decides what the Worker reads from storage and mails out, and what the
- * download route serves: any other key would let a member mail or download
- * a file they were never given.
+ * try) being sent on again. The key comes from the client, and it decides what
+ * the Worker reads from storage and mails out, and what the download route
+ * serves: any other key would let a member mail or download a file they were
+ * never given.
  */
 async function assertComposeAttachments(
   sb: ReturnType<typeof getServiceClient>,

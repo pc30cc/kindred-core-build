@@ -177,7 +177,6 @@ describe('"Conversations assigned to me" (push_scope assigned, as the apps that 
     expect(await who({ eventType: 'internal_note' })).toEqual([OTHER]);
     expect(await who({ eventType: 'internal_note', assignedTo: AGENT })).toEqual([AGENT]);
   });
-
 });
 
 describe('the connected mailbox (an owner/admin section in every app)', () => {

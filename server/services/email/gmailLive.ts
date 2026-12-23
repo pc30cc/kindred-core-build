@@ -555,10 +555,10 @@ export interface GmailSendInput {
 // asks Gmail for the copy carrying this send's Message-ID, sending again only
 // when there is none. It stays uncertain until a retry gets an answer it can
 // return: whatever a later attempt fails on, the one after it asks again.
-// The Message-ID is derived from the request id and the
-// mail itself, so even a retry this process cannot see (another backend, or
-// after a deploy) goes out with the same Message-ID, which a recipient's mail
-// service treats as the same message.
+// The Message-ID is derived from the request id and the mail itself, so even a
+// retry this process cannot see (another backend, or after a deploy) goes out
+// with the same Message-ID, which a recipient's mail service treats as the
+// same message.
 const SEND_REPLAY_MS = 10 * 60 * 1000;
 type ReplayEntry = { at: number; result: Promise<{ messageId: string; threadId: string }>; uncertain: boolean };
 const recentSends = new Map<string, ReplayEntry>();

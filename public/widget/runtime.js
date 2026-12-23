@@ -2923,8 +2923,8 @@
   //     via the shell's shadowRoot). No browser Notifications API.
   //   - Sound only after a real user interaction (browser autoplay policy).
   //     Disabled by default; toggled via uiPrefsStore.soundEnabled.
-  //   - document.title is the only host-page surface we touch, and it is
-  //     fully restored when unread → 0. We snapshot the original title once.
+  //   - document.title is the only host-page surface we touch: the count goes
+  //     in front of the page's own title and is taken off when unread → 0.
   // ════════════════════════════════════════════════════════════════════
   function createNotify(ctx, transportStore, notifyStore, uiPrefsStore, shellStore, t) {
     var bannerEl = null;
@@ -2933,24 +2933,21 @@
     var shadowRoot = (ctx.shell && ctx.shell.shadowRoot) ||
       (ctx.shell && ctx.shell.shellEl && ctx.shell.shellEl.shadowRoot) || null;
 
-    // ─── document.title snapshot (restore on unread = 0) ───
-    var originalTitle = (typeof document !== 'undefined' && document.title) ? document.title : '';
-    var titleHasPrefix = false;
+    // ─── document.title: the count in front of the page's own title ───
+    var originalTitle = '';
+    var countedTitle = null; // the title as it read with our count on it, null without one
     function applyTitle(unread) {
       if (typeof document === 'undefined') return;
+      var ours = countedTitle !== null && document.title === countedTitle;
+      // Anything else is the page's own (a single-page site wrote its next
+      // page's meanwhile): the count goes in front of that one from now on.
+      if (!ours) originalTitle = document.title;
       if (unread > 0) {
-        var prefix = '(' + (unread > 9 ? '9+' : unread) + ') ';
-        // If we previously prefixed, strip our prefix before re-applying so
-        // we never stack "(1) (2) Original Title".
-        var base = titleHasPrefix ? originalTitle : document.title;
-        // If the host page mutated the title since we snapshotted, refresh
-        // the snapshot so we restore the *current* title later.
-        if (!titleHasPrefix) originalTitle = document.title;
-        document.title = prefix + base;
-        titleHasPrefix = true;
-      } else if (titleHasPrefix) {
-        document.title = originalTitle;
-        titleHasPrefix = false;
+        document.title = '(' + (unread > 9 ? '9+' : unread) + ') ' + originalTitle;
+        countedTitle = document.title;
+      } else {
+        if (ours) document.title = originalTitle;
+        countedTitle = null;
       }
     }
 

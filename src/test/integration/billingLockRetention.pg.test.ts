@@ -183,7 +183,7 @@ suite('billing locks: locked-data export and retention deletion against the real
     app.use('/api/billing/account', billingLockExportRouter);
     for (const id of [owner, agent]) tokens[id] = (await createSession(config, { userId: id, email: `${id}@test.local` })).token;
     expect(await state.readLocksEnabled(config)).toBe(false);
-  });
+  }, 60_000);
 
   it('switch off: nothing is observed or sent, and an episode left open is removed', async () => {
     await q(`INSERT INTO public.billing_lock_clocks (workspace_id, kind, episode_key, since, notice_30_at)

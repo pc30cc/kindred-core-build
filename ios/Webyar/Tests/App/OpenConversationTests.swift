@@ -193,6 +193,88 @@ final class OpenConversationTests: XCTestCase {
         XCTAssertTrue(readAgain, "read once more when the change has its answer")
     }
 
+    // MARK: - Tags
+
+    /// A tag is added to the list the server has now, not to the one the chat
+    /// was opened with: a colleague, or the AI, may have added others since.
+    func testAddingATagKeepsTheOnesAddedElsewhere() async throws {
+        let api = ConversationAPI(try openRow(ai: nil, tags: ["old", "vip"]))
+        let actions = model(try openRow(ai: nil, tags: ["old"]), api)
+        await actions.addTag("Refund", appState: appState)
+        let sent = await api.sentTags
+        XCTAssertEqual(sent, [["old", "vip", "refund"]])
+        XCTAssertEqual(actions.tags, ["old", "vip", "refund"])
+        XCTAssertFalse(actions.saveFailed)
+    }
+
+    func testRemovingATagKeepsTheOnesAddedElsewhere() async throws {
+        let api = ConversationAPI(try openRow(ai: nil, tags: ["old", "vip"]))
+        let actions = model(try openRow(ai: nil, tags: ["old"]), api)
+        await actions.removeTag("old", appState: appState)
+        let sent = await api.sentTags
+        XCTAssertEqual(sent, [["vip"]])
+        XCTAssertEqual(actions.tags, ["vip"])
+    }
+
+    func testATagAlreadyThereOnTheServerIsNotSentAgain() async throws {
+        let api = ConversationAPI(try openRow(ai: nil, tags: ["vip"]))
+        let actions = model(try openRow(ai: nil), api)
+        await actions.addTag("vip", appState: appState)
+        let sent = await api.sentTags
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(actions.tags, ["vip"])
+    }
+
+    func testTwoQuickTagsAreBothKept() async throws {
+        let api = ConversationAPI(try openRow(ai: nil))
+        await api.setSaveDelay(100_000_000)
+        let actions = model(try openRow(ai: nil), api)
+        let first = Task { await actions.addTag("a", appState: appState) }
+        _ = await eventually { actions.tags == ["a"] }
+        let second = Task { await actions.addTag("b", appState: appState) }
+        _ = await eventually { actions.tags == ["a", "b"] }
+        await first.value
+        XCTAssertEqual(actions.tags, ["a", "b"], "the second stays on screen while it is on its way")
+        await second.value
+        let kept = await api.row.tags
+        XCTAssertEqual(kept, ["a", "b"])
+        XCTAssertEqual(actions.tags, ["a", "b"])
+    }
+
+    /// Without the server's list there is nothing safe to add to.
+    func testATagWhoseConversationCannotBeReadIsNotSaved() async throws {
+        let row = try openRow(ai: nil, tags: ["old"])
+        let api = ConversationAPI(row)
+        await api.setReadFails(true)
+        let actions = model(row, api)
+        await actions.addTag("new", appState: appState)
+        let sent = await api.sentTags
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(actions.tags, ["old"])
+        XCTAssertTrue(actions.saveFailed)
+    }
+
+    func testARefusedTagLeavesTheList() async throws {
+        let row = try openRow(ai: nil, tags: ["old"])
+        let api = ConversationAPI(row)
+        await api.setSaveError(.server(status: 500, message: nil))
+        let actions = model(row, api)
+        await actions.addTag("new", appState: appState)
+        XCTAssertEqual(actions.tags, ["old"])
+        XCTAssertTrue(actions.saveFailed)
+    }
+
+    func testAFullListTakesNoMore() async throws {
+        let full = (1...20).map { "t\($0)" }
+        let api = ConversationAPI(try openRow(ai: nil, tags: full))
+        let actions = model(try openRow(ai: nil), api)
+        await actions.addTag("one-more", appState: appState)
+        let sent = await api.sentTags
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(actions.tags, full, "what the server has, once read")
+        XCTAssertTrue(actions.saveFailed)
+    }
+
     // MARK: - Send with AI on a conversation the AI let go of
 
     func testSendWithAIKeepsTheTextAndReadsTheConversationAgain() async throws {

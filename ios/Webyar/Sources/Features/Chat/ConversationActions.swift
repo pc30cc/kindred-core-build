@@ -56,6 +56,8 @@ final class ConversationActionsModel {
 
     /// `tags` in the conversation update schema: `z.string().max(50)`.
     static let maxTagLength = 50
+    /// And `.max(20)` of them.
+    static let maxTags = 20
 
     private let conversationID: String
     private let workspaceID: String
@@ -71,6 +73,11 @@ final class ConversationActionsModel {
     @ObservationIgnored private var saving = 0
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private var readAfterSaving = false
+    /// The tags the server last said it has. `tags` runs ahead of them while
+    /// a change is on its way.
+    @ObservationIgnored private var savedTags: [String]
+    @ObservationIgnored private var tagEdits = 0
+    @ObservationIgnored private var lastTagEdit: Task<Void, Never>?
 
     init(conversation: Conversation, api: any WebyarAPI = Backend.current, sync: SyncCoordinator = .shared) {
         self.conversationID = conversation.id
@@ -79,6 +86,7 @@ final class ConversationActionsModel {
         self.priority = conversation.priority ?? .normal
         self.assignedTo = conversation.assignedTo
         self.tags = conversation.tags ?? []
+        self.savedTags = conversation.tags ?? []
         self.aiState = AIState.resolve(conversation)
         self.isSpam = conversation.isSpam ?? false
         self.api = api
@@ -193,7 +201,8 @@ final class ConversationActionsModel {
         status = row.status
         priority = row.priority ?? .normal
         assignedTo = row.assignedTo
-        tags = row.tags ?? []
+        savedTags = row.tags ?? []
+        if tagEdits == 0 { tags = savedTags }
         aiState = AIState.resolve(row)
         isSpam = row.isSpam ?? false
     }
@@ -257,7 +266,7 @@ final class ConversationActionsModel {
 
     func addTag(_ raw: String, appState: AppState) async {
         let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !tag.isEmpty, !tags.contains(tag), tags.count < 20 else { return }
+        guard !tag.isEmpty, !tags.contains(tag), tags.count < Self.maxTags else { return }
         // The server takes at most fifty characters a tag, and refuses the
         // whole update over one that is longer — every other tag with it.
         // Counted in UTF-16 because that is what a JavaScript string's
@@ -266,23 +275,48 @@ final class ConversationActionsModel {
             saveFailed = true
             return
         }
-        await setTags(tags + [tag], appState: appState)
+        await editTags(appState: appState) { $0.contains(tag) ? $0 : $0 + [tag] }
     }
 
     func removeTag(_ tag: String, appState: AppState) async {
-        await setTags(tags.filter { $0 != tag }, appState: appState)
+        await editTags(appState: appState) { $0.filter { $0 != tag } }
     }
 
-    private func setTags(_ new: [String], appState: AppState) async {
-        let previous = tags
-        tags = new
-        await save(appState: appState, revert: { self.tags = previous }) {
-            try await self.api.updateConversation(
-                conversationID: self.conversationID,
-                workspaceID: self.workspaceID,
-                status: nil, priority: nil, assignedTo: nil, tags: new
-            )
+    /// One tag more or one less, on the list the server has now.
+    ///
+    /// The server stores the whole list as it is sent, and this screen is not
+    /// its only writer: a colleague tags from the web, and so does the AI.
+    /// So the list is read just before it is sent, never taken from what the
+    /// chat was opened with. One change at a time, so two made quickly are
+    /// both kept.
+    private func editTags(appState: AppState, _ edit: @escaping @MainActor ([String]) -> [String]) async {
+        tags = edit(tags)
+        tagEdits += 1
+        let earlier = lastTagEdit
+        let task = Task {
+            await earlier?.value
+            await save(appState: appState, revert: {}) {
+                guard let row = try await self.api.conversation(id: self.conversationID, workspaceID: self.workspaceID) else {
+                    throw APIError.server(status: 404, message: nil)
+                }
+                let current = row.tags ?? []
+                self.savedTags = current
+                let new = edit(current)
+                guard new != current else { return }
+                guard new.count <= Self.maxTags else { throw APIError.server(status: 400, message: nil) }
+                try await self.api.updateConversation(
+                    conversationID: self.conversationID,
+                    workspaceID: self.workspaceID,
+                    status: nil, priority: nil, assignedTo: nil, tags: new
+                )
+                self.savedTags = new
+            }
+            tagEdits -= 1
+            // While another change waits, the screen keeps showing it.
+            if tagEdits == 0 { tags = savedTags }
         }
+        lastTagEdit = task
+        await task.value
     }
 
     // MARK: - Notes

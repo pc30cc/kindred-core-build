@@ -1051,13 +1051,16 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * phone should be able to do behind a password field. The response names the
  * workspaces so the operator knows exactly what to hand over first.
  *
- * WHAT ACTUALLY GOES. One DELETE of the profile row. Everything personal
- * cascades from it — credentials, workspace memberships, notification
- * preferences, availability, push devices, roles, phone verifications — which
- * is why this is one statement rather than a list that would drift from the
- * schema. What does NOT go is the work: `conversations.assigned_to` and the
- * AI guidance tables are ON DELETE SET NULL, so a customer's thread survives
- * the operator who happened to answer it, unattributed.
+ * WHAT ACTUALLY GOES. Everything personal, in ONE transaction:
+ * `delete_own_account` (migration 316) deletes the account's own rows —
+ * credentials, sessions, push devices, workspace memberships with their
+ * details and consents, preferences, roles, phone verifications — then the
+ * profile, by the same list a Super Admin's deletion uses. A deletion that
+ * fails changes nothing: the person keeps their account, their sessions and
+ * their notifications, and can try again. What does NOT go is the work: a
+ * reference to them (`conversations.assigned_to`, …) is cleared, so a
+ * customer's thread survives the operator who happened to answer it,
+ * unattributed.
  */
 accountRouter.delete('/', async (req: Request, res: Response) => {
   try {
@@ -1076,22 +1079,22 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       .select('password_hash')
       .eq('user_id', user.id)
       .maybeSingle();
-    if (credErr) return res.status(500).json({ error: credErr.message });
+    if (credErr) throw new Error(`user_credentials read failed: ${credErr.message}`);
     if (!cred?.password_hash || !(await verifyPassword(cred.password_hash, parsed.data.password))) {
       return res.status(400).json({ error: 'Password is incorrect' });
     }
 
-    const { data: owned, error: ownedErr } = await sb
-      .from('workspaces')
-      .select('id, name')
-      .eq('owner_id', user.id);
-    if (ownedErr) return res.status(500).json({ error: ownedErr.message });
-
-    if ((owned ?? []).length) {
-      return res.status(409).json({
-        error: 'owns_workspaces',
-        workspaces: (owned as Array<{ id: string; name: string }>).map((w) => w.name),
-      });
+    const ownedWorkspaces = async (): Promise<string[]> => {
+      const { data: owned, error: ownedErr } = await sb
+        .from('workspaces')
+        .select('id, name')
+        .eq('owner_id', user.id);
+      if (ownedErr) throw new Error(`workspaces read failed: ${ownedErr.message}`);
+      return ((owned ?? []) as Array<{ id: string; name: string }>).map((w) => w.name);
+    };
+    const workspaces = await ownedWorkspaces();
+    if (workspaces.length) {
+      return res.status(409).json({ error: 'owns_workspaces', workspaces });
     }
 
     // Their colleague calls end now, while the account the calls name still
@@ -1106,24 +1109,26 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       console.warn('[account] delete: ending team calls failed', errorMessage(err, 'unknown'));
     }
 
-    // Sessions first. If the delete then fails, the operator is signed out of
-    // an account that still exists — recoverable. The other order can leave a
-    // deleted account with live session rows pointing at nothing.
-    await revokeAllSessions(config, user.id, 'account_deleted');
+    const { data, error: deleteErr } = await sb.rpc('delete_own_account', { _user_id: user.id });
+    if (deleteErr) throw new Error(`delete_own_account failed: ${deleteErr.message}`);
+    const result = data as { ok?: boolean; error?: string } | null;
+    if (!result?.ok) {
+      if (result?.error === 'owns_workspaces') {
+        // One became theirs since the check above.
+        return res.status(409).json({ error: 'owns_workspaces', workspaces: await ownedWorkspaces() });
+      }
+      if (result?.error === 'last_platform_admin') {
+        return res.status(409).json({ error: 'last_platform_admin' });
+      }
+      // Already gone (a second tap): deleted is what was asked for.
+      if (result?.error !== 'user_not_found') throw new Error(`delete_own_account refused: ${result?.error ?? 'unknown'}`);
+    }
 
-    // `mobile_push_devices.user_id` carries no foreign key to `profiles`, so
-    // nothing cascades it. Left behind, the rows are an address list for an
-    // account that no longer exists — harmless, because recipients are
-    // resolved through `workspace_members` which DOES cascade, and still
-    // somebody's device tokens sitting in a table after they asked to be
-    // removed.
-    await sb.from('mobile_push_devices').delete().eq('user_id', user.id);
-
-    const { error: deleteErr } = await sb.from('profiles').delete().eq('id', user.id);
-    if (deleteErr) return res.status(500).json({ error: deleteErr.message });
-
+    // Their name leaves every widget's team stack now, on every process.
+    publishCacheInvalidation([`user:${user.id}`]);
     return res.json({ deleted: true });
   } catch (err) {
-    return res.status(500).json({ error: errorMessage(err, 'Failed to delete account') });
+    console.error('[account] delete failed:', errorMessage(err, 'unknown'));
+    return res.status(500).json({ error: 'Failed to delete account' });
   }
 });

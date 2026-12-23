@@ -40,7 +40,8 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCapabilities: () => ({ data: undefined }),
   useUpdateCallCenterSettings: () => ({ isPending: false }),
 }));
-vi.mock('@/lib/call-center-api', () => ({
+vi.mock('@/lib/call-center-api', async (original) => ({
+  ...(await original<typeof import('@/lib/call-center-api')>()),
   callCenterApi: { endCall: h.end, listCallRecordings: async () => ({ recordings: [] }) },
 }));
 vi.mock('@/hooks/useEntitlements', () => ({ usePlanAccess: () => ({ status: 'ready', module: () => true, feature: () => true, channel: () => true, limit: () => null }) }));

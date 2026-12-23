@@ -45,7 +45,7 @@ extension TestAPIBase {
     func channelInboxes(workspaceID: String) async throws -> [ChannelInbox] { throw APIError.transport }
     func colleagues(workspaceID: String) async throws -> ColleaguesResponse { throw APIError.transport }
     func teamThread(workspaceID: String, peerID: String) async throws -> TeamThreadResponse { throw APIError.transport }
-    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, attachmentID: String?) async throws { throw APIError.transport }
+    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?) async throws { throw APIError.transport }
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws { throw APIError.transport }
     func cannedResponses(workspaceID: String, locale: String, query: String) async throws -> [CannedResponse] { throw APIError.transport }
     func trackCannedResponseUse(id: String, workspaceID: String) async throws { throw APIError.transport }

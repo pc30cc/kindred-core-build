@@ -41,7 +41,9 @@ final class ChatViewModel {
     /// with a notice instead of replacing it with an error.
     private(set) var syncStatus: SyncStatus = .idle
     private(set) var isSending = false
-    private(set) var sendFailed = false
+    /// Why the last send did not go, for the alert that says so.
+    private(set) var sendFailure: SendFailure?
+    var sendFailed: Bool { sendFailure != nil }
     /// Device and location behind this thread, for the header avatar.
     private(set) var visitor: VisitorProfile?
     /// The photo waiting in the composer, if any.
@@ -194,6 +196,8 @@ final class ChatViewModel {
                 state = .failed(error)
                 return
             }
+            // A read that went with its screen says nothing about the connection.
+            guard !Task.isCancelled else { return }
             if state.isLoaded {
                 syncStatus = error == .transport ? .offline : .failed(error)
             } else {
@@ -201,7 +205,7 @@ final class ChatViewModel {
             }
         } catch {
             thread.fetchFailed(transport: true)
-            guard isCurrentScope else { return }
+            guard isCurrentScope, !Task.isCancelled else { return }
             if state.isLoaded { syncStatus = .offline } else { state = .failed(.transport) }
         }
     }
@@ -309,12 +313,12 @@ final class ChatViewModel {
         if let failed = lastFailedSend, delivered.contains(failed.clientID) {
             // The send that "failed" had reached the server after all: its
             // words are on screen, so they leave the composer.
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == failed.body { draft = "" }
+            draft = Self.taken(failed.body, outOf: draft)
             if let attachmentID = failed.attachmentID, photos.attachmentID == attachmentID {
                 photos.discard()
             }
             lastFailedSend = nil
-            sendFailed = false
+            sendFailure = nil
         }
         let me = appState?.session.user
         let pending = outbox.map { outgoing in
@@ -409,12 +413,14 @@ final class ChatViewModel {
         }
     }
 
-    /// One read for a burst of events.
+    /// One read for a burst of events. Only the wait starts over with each of
+    /// them: a read already on its way is followed by another, never cut short.
     private func readShortly() {
         readSoon?.cancel()
         readSoon = Task {
             try? await Task.sleep(nanoseconds: UInt64(CachePolicy.realtimeDeltaDelay * 1_000_000_000))
             guard !Task.isCancelled else { return }
+            readSoon = nil
             await read()
         }
     }
@@ -448,7 +454,7 @@ final class ChatViewModel {
         lastFailedSend = nil
 
         isSending = true
-        sendFailed = false
+        sendFailure = nil
 
         // Clear the field straight away — a composer that stays full while a
         // request is in flight invites a second tap and a duplicate message —
@@ -498,14 +504,33 @@ final class ChatViewModel {
                 // Hand the text and the photo back so nothing the operator
                 // put in is lost — and keep the key for when they press Send
                 // again. The photo is already uploaded; it does not go again.
-                if draft.isEmpty { draft = body }
+                // The next message may have been begun meanwhile: it stays,
+                // under the one that did not go.
+                draft = Self.handedBack(body, to: draft)
                 if let photo { photos.putBack(photo) }
                 lastFailedSend = (body, clientID, attachmentID)
-                sendFailed = true
+                sendFailure = SendFailure(error)
             }
         }
 
         isSending = false
+    }
+
+    /// The composer's text once the words of a send that failed are back in
+    /// it: above whatever was typed since, which is not theirs to replace.
+    static func handedBack(_ failed: String, to draft: String) -> String {
+        guard !failed.isEmpty else { return draft }
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return failed }
+        return failed + "\n" + draft
+    }
+
+    /// The composer's text without words handed back earlier, once they are
+    /// on their way or in the thread after all. Anything else in it stays.
+    private static func taken(_ failed: String, outOf draft: String) -> String {
+        guard !failed.isEmpty else { return draft }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == failed { return "" }
+        guard draft.hasPrefix(failed + "\n") else { return draft }
+        return String(draft.dropFirst(failed.count + 1))
     }
 
     // MARK: - A photo in the composer
@@ -520,7 +545,7 @@ final class ChatViewModel {
                 fileName: fileName, mimeType: mimeType, data: data, onProgress: onProgress
             )
         }
-        if !staged { sendFailed = true }
+        if !staged { sendFailure = .unreadablePhoto }
     }
 
     /// Sends a file, with whatever is in the composer as its caption.
@@ -536,6 +561,8 @@ final class ChatViewModel {
         appState: AppState
     ) async {
         let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isSending else { return }
+        draft = ""
         // One key for this message, whatever happens between the steps.
         let pending = PendingAttachment(data: data, fileName: fileName, mimeType: mimeType, caption: caption, clientID: UUID().uuidString)
         await send(pending, appState: appState)
@@ -546,7 +573,7 @@ final class ChatViewModel {
         guard let pending = failedAttachment else { return }
         failedAttachment = nil
         // The caption handed back to the composer goes with the file, not twice.
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == pending.caption { draft = "" }
+        draft = Self.taken(pending.caption, outOf: draft)
         Task { await send(pending, appState: appState) }
     }
 
@@ -558,9 +585,8 @@ final class ChatViewModel {
         let clientID = pending.clientID
 
         isSending = true
-        sendFailed = false
+        sendFailure = nil
         failedAttachment = nil
-        draft = ""
 
         do {
             let attachmentID: String
@@ -589,9 +615,9 @@ final class ChatViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch {
-            if draft.isEmpty { draft = caption }
+            draft = Self.handedBack(caption, to: draft)
             failedAttachment = pending
-            sendFailed = true
+            sendFailure = SendFailure(error)
         }
 
         isSending = false
@@ -605,9 +631,45 @@ final class ChatViewModel {
     }
 
     func dismissSendError() {
-        sendFailed = false
+        sendFailure = nil
         // Cancel on the alert lets the file go: the operator chose not to retry.
         failedAttachment = nil
+    }
+}
+
+/// Why something did not go from a composer, in the words its alert uses.
+///
+/// Shared by the visitor chat and the colleague chat. The connection is named
+/// only when it was the reason: said over a refusal, it sends the operator to
+/// check a connection that works, and to try again what cannot succeed.
+enum SendFailure: Equatable, Sendable {
+    /// Asked and failed.
+    case request(APIError)
+    /// The file picked as a photo could not be read as a picture: nothing was asked.
+    case unreadablePhoto
+
+    init(_ error: any Error) {
+        self = .request(error as? APIError ?? .transport)
+    }
+
+    func title(_ language: Language) -> String {
+        switch self {
+        case .request(.transport): Str.offlineTitle(language)
+        case .request: Str.sayNowFailed(language)
+        case .unreadablePhoto: Str.attachmentFailed(language)
+        }
+    }
+
+    func message(_ language: Language) -> String? {
+        switch self {
+        case .request(.server(413, _)): Str.fileTooLarge(language)
+        case .request(.server(415, _)): Str.fileTypeNotAllowed(language)
+        // By its status, never in the server's words: a plan's limit is
+        // written there for the web panel, where it can be changed.
+        case .request(.server(let status, _)): APIError.server(status: status, message: nil).text(language)
+        case .request(let error): error.text(language)
+        case .unreadablePhoto: nil
+        }
     }
 }
 
@@ -617,7 +679,7 @@ struct PendingAttachment {
     let fileName: String
     let mimeType: String
     let caption: String
-    /// The message key (visitor chat); the same on every try.
+    /// The message key; the same on every try.
     let clientID: String
     /// Set once the upload went through, so a retry only sends the message.
     var attachmentID: String?

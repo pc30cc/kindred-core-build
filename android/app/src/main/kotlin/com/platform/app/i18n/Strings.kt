@@ -10,7 +10,7 @@ package com.platform.app.i18n
 // product never reads the device language — the operator picks one and it
 // sticks — so locale resolution is not wanted here either.
 //
-// 465 of 485 strings are generated.
+// 466 of 486 strings are generated.
 // These are hand-written in StringsManual.kt because they are logic rather
 // than copy:
 //   resetSentDetail — takes more than a language
@@ -2175,6 +2175,13 @@ object Str {
         Language.EN -> "Could not send the message"
         Language.FA -> "ارسال پیام ممکن نشد"
         Language.TR -> "Mesaj gönderilemedi"
+    }
+
+    /** The AI let go of the conversation before the operator's words went. */
+    fun sayNowNotManaged(l: Language): String = when (l) {
+        Language.EN -> "The AI no longer handles this conversation. Your message was not sent."
+        Language.FA -> "این گفتگو دیگر در دست هوش مصنوعی نیست. پیام شما ارسال نشد."
+        Language.TR -> "Bu görüşme artık yapay zekâda değil. Mesajınız gönderilmedi."
     }
 
     /**

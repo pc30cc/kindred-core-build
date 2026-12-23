@@ -1212,6 +1212,7 @@ actor APIClient {
         let workspace_id: String
         let recipient_id: String
         let body: String
+        let client_message_id: String
         let attachment_id: String?
     }
 
@@ -1219,6 +1220,7 @@ actor APIClient {
         workspaceID: String,
         recipientID: String,
         body: String,
+        clientMessageID: String,
         attachmentID: String?
     ) async throws {
         let request = try makeRequest(
@@ -1227,6 +1229,7 @@ actor APIClient {
                 workspace_id: workspaceID,
                 recipient_id: recipientID,
                 body: body,
+                client_message_id: clientMessageID,
                 attachment_id: attachmentID
             )
         )

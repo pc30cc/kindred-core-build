@@ -2,6 +2,25 @@ import Foundation
 import XCTest
 @testable import Webyar
 
+/// Threads read over a connection that takes its time: as with the real one,
+/// a request whose task is cancelled ends at once, as one that never arrived.
+private actor SlowThreadAPI: TestAPIBase {
+    private(set) var reads = 0
+    /// Reads that ended before their answer.
+    private(set) var cut = 0
+    private var delay: UInt64 = 0
+    func setDelay(_ nanoseconds: UInt64) { delay = nanoseconds }
+
+    func messagePage(conversationID: String, request: ThreadSync.Request) async throws -> ThreadPage {
+        reads += 1
+        do { try await Task.sleep(nanoseconds: delay) } catch {
+            cut += 1
+            throw APIError.transport
+        }
+        return ThreadPage(messages: [], delta: request.since != nil, cursor: "2026-09-25T10:00:00.000Z")
+    }
+}
+
 /// The thread screen end to end against a scripted server: the saved copy
 /// first, deltas after, and one message per message whatever brings it back.
 @MainActor
@@ -166,6 +185,70 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertNotEqual(keys[0], keys[1])
     }
 
+    /// The next message was begun while the first was on its way: both are in
+    /// the composer after the first fails.
+    func testAFailedMessageComesBackAboveWhatWasTypedMeanwhile() async throws {
+        await api.setPages("c1", [ThreadPage(messages: [], delta: false, cursor: nil)])
+        await api.setSendFailures([.beforeInsert])
+        await api.setSendDelay(200_000_000)
+        let vm = try model()
+        await vm.load(appState: appState)
+
+        vm.draft = "first"
+        let sending = Task { await vm.send(appState: appState) }
+        _ = await eventually { vm.isSending && vm.draft.isEmpty }
+        vm.draft = "second"
+        await sending.value
+
+        XCTAssertTrue(vm.sendFailed)
+        XCTAssertEqual(vm.draft, "first\nsecond", "nothing typed is lost")
+    }
+
+    /// The same, when only the answer was lost: once the message turns up in
+    /// the thread, its words leave the composer and the others stay.
+    func testAMessageThatHadArrivedLeavesOnlyWhatWasTypedMeanwhile() async throws {
+        await api.setPages("c1", [ThreadPage(messages: [], delta: false, cursor: nil)])
+        await api.setSendFailures([.afterInsert])
+        await api.setSendDelay(200_000_000)
+        let vm = try model()
+        await vm.load(appState: appState)
+
+        vm.draft = "first"
+        let sending = Task { await vm.send(appState: appState) }
+        _ = await eventually { vm.isSending && vm.draft.isEmpty }
+        vm.draft = "second"
+        await sending.value
+        XCTAssertEqual(vm.draft, "first\nsecond")
+
+        await vm.reload(appState: appState)
+        XCTAssertEqual(vm.state.value?.map(\.body), ["first"])
+        XCTAssertEqual(vm.draft, "second")
+        XCTAssertFalse(vm.sendFailed)
+    }
+
+    /// A file's caption is handed back the same way, and "Try again" takes it
+    /// out of the composer again without touching the rest.
+    func testAFailedFilesCaptionComesBackAndGoesWithTheRetry() async throws {
+        await api.setPages("c1", [ThreadPage(messages: [], delta: false, cursor: nil)])
+        await api.setUploadFailures(1)
+        await api.setUploadDelay(200_000_000)
+        let vm = try model()
+        await vm.load(appState: appState)
+
+        vm.draft = "caption"
+        let sending = Task { await vm.sendAttachment(data: Data("x".utf8), fileName: "a.pdf", mimeType: "application/pdf", appState: appState) }
+        _ = await eventually { vm.isSending && vm.draft.isEmpty }
+        vm.draft = "next"
+        await sending.value
+        XCTAssertEqual(vm.draft, "caption\nnext")
+
+        await api.setUploadDelay(0)
+        vm.retryFailedAttachment(appState: appState)
+        let sent = await eventually { vm.state.value?.map(\.body) == ["caption"] && !vm.isSending }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(vm.draft, "next")
+    }
+
     // 10. Push for a message already here: nothing is read for it
 
     func testAPushForAMessageAlreadyShownReadsNothing() async throws {
@@ -203,6 +286,42 @@ final class ChatViewModelTests: XCTestCase {
         try await Task.sleep(nanoseconds: 800_000_000)
         let after = await api.threadReadCount
         XCTAssertEqual(after, before + 1)
+    }
+
+    func testAnEventDuringAReadFollowsItInsteadOfCuttingItShort() async throws {
+        let slow = SlowThreadAPI()
+        let vm = ChatViewModel(conversation: try conversation("c1"), api: slow, sync: sync)
+        await vm.load(appState: appState)
+        let listening = Task { await vm.listen() }
+        defer { listening.cancel() }
+        _ = await eventually { self.sync.listenerCount >= 1 }
+        await slow.setDelay(700_000_000)
+
+        sync.emit(.conversationChanged(conversationID: "c1"))
+        let asked = await eventually { await slow.reads == 2 }
+        XCTAssertTrue(asked)
+        sync.emit(.message(conversationID: "c1", message: msg("rt", at: 1)))
+        let lost = await eventually(timeout: 1) { vm.syncStatus != .idle }
+        XCTAssertFalse(lost, "the connection was never gone")
+        let followed = await eventually { await slow.reads == 3 }
+        XCTAssertTrue(followed, "and what the second event was about is read after")
+        let cut = await slow.cut
+        XCTAssertEqual(cut, 0, "the read on its way was left to finish")
+    }
+
+    func testAReadThatLeavesWithItsScreenIsNotALostConnection() async throws {
+        let slow = SlowThreadAPI()
+        await slow.setDelay(5_000_000_000)
+        let vm = ChatViewModel(conversation: try conversation("c1"), api: slow, sync: sync)
+        let loading = Task { await vm.load(appState: appState) }
+        _ = await eventually { await slow.reads == 1 }
+        loading.cancel()
+        await loading.value
+        guard case .loading = vm.state else { return XCTFail("no error screen waits for the next visit") }
+
+        await slow.setDelay(0)
+        await vm.load(appState: appState)
+        XCTAssertTrue(vm.state.isLoaded)
     }
 
     // 15./16./17. An answer for a scope that is no longer open is dropped

@@ -9,7 +9,7 @@
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   GET  /api/team-chat/colleagues?workspace_id=  → directory + unread + last msg
  *   GET  /api/team-chat/thread?workspace_id=&peer_id=[&limit=]
- *   POST /api/team-chat/messages   { workspace_id, recipient_id, body }
+ *   POST /api/team-chat/messages   { workspace_id, recipient_id, body[, attachment_id, reply_to_id, client_message_id] }
  *   POST /api/team-chat/read       { workspace_id, peer_id }
  *
  * A colleague call leaves one line in the two members' thread, written by
@@ -28,11 +28,17 @@
  * is also pushed to the recipient's phones, which realtime does not reach
  * once the app is closed; that never holds up the response either.
  *
+ * A client may name a send with `client_message_id` and repeat it after an
+ * answer it never got: the repeat is answered with the message as it was
+ * stored, and announces and pushes nothing. The name decides the row's id, so
+ * the primary key is what keeps two copies of one send apart from two messages.
+ *
  * Two members a pair hides from each other (services/teamVisibility.ts,
  * migration 295) are not in each other's colleague list, and the thread and
  * a send between them answer as if the other were not a member.
  */
 
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
@@ -295,9 +301,26 @@ const sendSchema = z.object({
   attachment_id: z.string().uuid().nullable().optional(),
   /** An earlier message between the same two operators that this one answers. */
   reply_to_id: z.string().uuid().nullable().optional(),
+  /** One id per message, the same on every try (the rule of routes/conversations.ts). */
+  client_message_id: z.string().min(8).max(64).optional(),
 }).refine((v) => v.body.length > 0 || !!v.attachment_id, {
   message: 'body or attachment_id required',
 });
+
+/**
+ * The row id of a message its client named. Of this sender, recipient and
+ * workspace, so nobody else's name for a message leads to the same row.
+ */
+function sentMessageId(workspaceId: string, senderId: string, recipientId: string, clientMessageId: string): string {
+  const b = crypto.createHash('sha256')
+    .update(JSON.stringify(['team-message', workspaceId, senderId, recipientId, clientMessageId]))
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x80; // version 8: an id of our own making (RFC 9562)
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = b.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 teamChatRouter.post('/messages', async (req, res) => {
   try {
@@ -368,11 +391,34 @@ teamChatRouter.post('/messages', async (req, res) => {
 
     // Exactly these columns: a line of a call (`call_session_id`) is the
     // server's to write, never a member's (the schema above drops any other key).
+    const clientMessageId = parsed.data.client_message_id;
+    const id = clientMessageId ? sentMessageId(workspace_id, auth.userId, recipient_id, clientMessageId) : null;
     const { data: inserted, error } = await sb
       .from('team_messages')
-      .insert({ workspace_id, sender_id: auth.userId, recipient_id, body, attachment_id: attachmentId, reply_to_id: replyTo })
-      .select('id, sender_id, recipient_id, body, attachment_id, reply_to_id, read_at, created_at')
+      .insert({
+        ...(id ? { id } : {}),
+        workspace_id, sender_id: auth.userId, recipient_id, body, attachment_id: attachmentId, reply_to_id: replyTo,
+      })
+      .select(MESSAGE_COLUMNS_BEFORE_294)
       .single();
+    if (id && (error as { code?: string } | null)?.code === '23505') {
+      // The first try had arrived: answered as it was, and told to nobody twice.
+      const { data: sent } = await sb
+        .from('team_messages')
+        .select(MESSAGE_COLUMNS_BEFORE_294)
+        .eq('id', id)
+        .eq('workspace_id', workspace_id)
+        .eq('sender_id', auth.userId)
+        .eq('recipient_id', recipient_id)
+        .maybeSingle();
+      if (sent) {
+        const atts = await hydrateAttachments(sb, workspace_id, sent.attachment_id ? [sent.attachment_id] : []);
+        return res.json({
+          ok: true,
+          message: { ...sent, attachment: atts.get(String(sent.attachment_id)) ?? null, call: null },
+        });
+      }
+    }
     if (error || !inserted) return res.status(500).json({ error: error?.message || 'Insert failed' });
 
     if (attachmentId) {

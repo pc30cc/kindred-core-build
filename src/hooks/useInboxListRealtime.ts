@@ -292,9 +292,13 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
           if (matched && patched) qc.setQueryData(key, patched);
           else allMatched = false;
         }
-        // A list the patch could not update (the row is not in it, or the
-        // event moved it between tabs) re-reads just this conversation.
-        if (!allMatched) {
+        // A list the patch could not update (the row is not in it) re-reads
+        // just this conversation. So does one that was patched when the
+        // status or the assignee changed: the row may belong to another tab
+        // now, which the server decides.
+        const changes = payload.changes as ConversationChanges | undefined;
+        const mayHaveMoved = changes?.status !== undefined || changes?.assigned_to !== undefined;
+        if (!allMatched || mayHaveMoved) {
           refreshConversations(qc, workspaceId, [payload.conversation_id]);
         }
         invalidateThrottled(qc, ['inbox-counts', workspaceId]);

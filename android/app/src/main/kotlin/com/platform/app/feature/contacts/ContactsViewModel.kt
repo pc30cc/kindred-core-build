@@ -113,10 +113,11 @@ class ContactsViewModel(
      * The same endpoint the inbox uses, keyed by contact rather than by
      * conversation — so a visitor cannot appear as an Android phone from
      * Türkiye on one screen and as bare initials on the next. Decorative: a
-     * failure leaves the list rendering exactly as it is.
+     * failure leaves the list rendering exactly as it is. A locked contact is
+     * not asked about: its row shows nothing of it.
      */
     private fun loadIntel(workspace: String, contacts: List<Contact>) {
-        val ids = contacts.map { it.id }
+        val ids = contacts.filterNot { it.locked }.map { it.id }
         if (ids.isEmpty()) return
         intelJob?.cancel()
         intelJob = viewModelScope.launch {

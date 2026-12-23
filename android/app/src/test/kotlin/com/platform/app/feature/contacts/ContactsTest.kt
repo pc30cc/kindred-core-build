@@ -1,12 +1,17 @@
 package com.platform.app.feature.contacts
 
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import com.platform.app.core.model.Contact
 import com.platform.app.core.model.InboxFilter
 import com.platform.app.core.net.SampleApi
+import com.platform.app.core.net.ServerApi
 import com.platform.app.core.model.VisitorProfile
 import java.time.Instant
 import com.platform.app.i18n.Language
@@ -20,6 +25,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -132,7 +138,55 @@ class ContactsTest {
         assertEquals("macOS", byContact[contactId]?.device?.os)
     }
 
+    /** Over the plan's limit: no name, address or number, and `locked`. */
+    private class LockedApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        val asked = mutableListOf<List<String>>()
+
+        override suspend fun contacts(workspaceId: String): List<Contact> =
+            real.contacts(workspaceId).map {
+                if (it.id == "p-3") Json.decodeFromString("{\"id\":\"p-3\",\"visitor_code\":\"8F••••\",\"locked\":true}") else it
+            }
+
+        override suspend fun visitorIntelByContact(workspaceId: String, contactIds: List<String>): Map<String, VisitorProfile> {
+            asked += contactIds
+            return real.visitorIntelByContact(workspaceId, contactIds)
+        }
+    }
+
+    @Test
+    fun `a locked contact is not asked about`() = runTest(dispatcher) {
+        val api = LockedApi()
+        val contacts = ContactsViewModel(api) { Language.FA }
+        contacts.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(true, contacts.contact("p-3")?.locked)
+        assertEquals(listOf(listOf("p-1", "p-2", "p-4", "p-5")), api.asked)
+    }
+
     // MARK: - The screens
+
+    @Test
+    fun `a locked contact says so and opens nothing`() = runTest {
+        val all = LockedApi().contacts("ws-1")
+        var opened: String? = null
+        compose.setContent { ContactsScreen(ContactsState.Loaded(all), Language.EN, { opened = it.id }) }
+
+        compose.onNodeWithText(Str.contactLocked(Language.EN)).assertIsDisplayed()
+        compose.onNodeWithText(Str.contactLockedReason(Language.EN)).assertIsDisplayed()
+        compose.onNodeWithTag(A11y.contactRow("p-3")).assertHasNoClickAction().performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(null, opened)
+    }
+
+    @Test
+    fun `the detail of a locked contact says it is locked`() = runTest {
+        val locked = LockedApi().contacts("ws-1").first { it.id == "p-3" }
+        compose.setContent { ContactDetailScreen(locked, Language.EN) }
+
+        compose.onNodeWithText(Str.contactLocked(Language.EN)).assertIsDisplayed()
+        compose.onNodeWithTag(A11y.CONTACT_DETAIL).assertDoesNotExist()
+    }
 
     @Test
     fun `the list draws a row per contact`() = runTest {

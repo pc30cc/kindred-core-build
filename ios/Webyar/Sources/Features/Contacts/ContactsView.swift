@@ -62,11 +62,14 @@ final class ContactsViewModel {
     /// inbox follows, and the same endpoint, so a visitor cannot appear as an
     /// Android phone from Türkiye on one screen and as a bare silhouette on
     /// the next. Decorative: a failure leaves the list rendering exactly as it is.
+    /// A locked contact is not asked about: its row shows nothing of it.
     private func loadVisitors(_ contacts: [Contact], workspaceID: String) async {
-        visitors = (try? await api.visitorIntel(
-            workspaceID: workspaceID,
-            contactIDs: contacts.map(\.id)
-        )) ?? [:]
+        let ids = contacts.filter { !$0.isLocked }.map(\.id)
+        guard !ids.isEmpty else {
+            visitors = [:]
+            return
+        }
+        visitors = (try? await api.visitorIntel(workspaceID: workspaceID, contactIDs: ids)) ?? [:]
     }
 }
 
@@ -147,12 +150,18 @@ struct ContactsView: View {
                     .listRowSeparator(.hidden)
                 } else {
                     ForEach(Array(model.visible.enumerated()), id: \.element.id) { index, contact in
-                        NavigationLink(value: contact) {
-                            ContactRow(
-                                contact: contact,
-                                language: language,
-                                visitor: model.visitors[contact.id]
-                            )
+                        Group {
+                            if contact.isLocked {
+                                LockedContactRow(language: language)
+                            } else {
+                                NavigationLink(value: contact) {
+                                    ContactRow(
+                                        contact: contact,
+                                        language: language,
+                                        visitor: model.visitors[contact.id]
+                                    )
+                                }
+                            }
                         }
                         // The first row is what the list rests on.
                         .id(contact.id)
@@ -224,6 +233,38 @@ struct ContactRow: View {
             }
         }
         .padding(.vertical, Theme.Space.xs)
+    }
+}
+
+/// A contact over the plan's limit, as the dashboard shows it: a lock, that it
+/// is locked and why, and nothing to open. It says nothing of how to change
+/// the plan (App Review).
+struct LockedContactRow: View {
+    let language: Language
+
+    var body: some View {
+        HStack(spacing: Theme.Space.md) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.Palette.labelTertiary)
+                .frame(width: Theme.Size.avatarMedium, height: Theme.Size.avatarMedium)
+                .background(Circle().fill(Theme.Palette.surfaceElevated))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(Str.contactLocked(language))
+                    .font(Theme.Typo.rowTitle)
+                    .foregroundStyle(Theme.Palette.labelSecondary)
+                    .lineLimit(1)
+
+                Text(Str.contactLockedReason(language))
+                    .font(Theme.Typo.rowSubtitle)
+                    .foregroundStyle(Theme.Palette.labelSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.vertical, Theme.Space.xs)
+        .accessibilityElement(children: .combine)
     }
 }
 

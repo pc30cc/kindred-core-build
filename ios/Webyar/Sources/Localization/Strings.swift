@@ -1156,6 +1156,26 @@ enum Str {
         }
     }
 
+    /// A contact over the plan's limit: its row, in place of the name.
+    static func contactLocked(_ l: Language) -> String {
+        switch l {
+        case .en: "Locked contact"
+        case .fa: "مخاطب قفل‌شده"
+        case .tr: "Kilitli kişi"
+        case .ar: "جهة اتصال مقفلة"
+        }
+    }
+
+    /// Why, under it. Nothing about changing the plan (App Review).
+    static func contactLockedReason(_ l: Language) -> String {
+        switch l {
+        case .en: "Over your plan’s contact limit"
+        case .fa: "بیش از سقف مخاطبان پلن شما"
+        case .tr: "Planınızın kişi sınırının üzerinde"
+        case .ar: "تتجاوز حد جهات الاتصال في باقتك"
+        }
+    }
+
     static func noResults(_ l: Language) -> String {
         switch l {
         case .en: "No results"

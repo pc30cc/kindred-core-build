@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,6 +71,17 @@ fun ContactDetailScreen(
             icon = Icons.Filled.Person,
             title = Str.contactsEmptyTitle(language),
             body = null,
+            modifier = modifier.fillMaxSize(),
+        )
+        return
+    }
+    if (contact.locked) {
+        // The list opens no locked contact, but a chat can, and so can a
+        // detail restored after the plan changed.
+        EmptyState(
+            icon = Icons.Filled.Lock,
+            title = Str.contactLocked(language),
+            body = Str.contactLockedReason(language),
             modifier = modifier.fillMaxSize(),
         )
         return

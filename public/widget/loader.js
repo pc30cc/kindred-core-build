@@ -292,10 +292,12 @@
         .catch(function () { return null; });
     };
 
-    /** Drop an unusable credential so it can never be replayed or refreshed. */
-    bus.discard = function () {
-      try { bus.set(''); } catch (_) {}
-    };
+    /**
+     * Drop an unusable credential so it can never be replayed or refreshed.
+     * Written straight to the holder: `set()` takes new tokens only, and
+     * nobody has to hear about this one (they ask for the next).
+     */
+    bus.discard = function () { bus._value = ''; };
 
     /**
      * opts.discardToken — the current token is structurally unusable for this

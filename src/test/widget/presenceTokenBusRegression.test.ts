@@ -44,7 +44,8 @@ function jsonResponse(payload: unknown, ok = true, status = 200) {
 interface SessionBus {
   __canonicalSession?: boolean;
   refresh: () => Promise<unknown>;
-  recover: () => Promise<unknown>;
+  recover: (opts?: { discardToken?: boolean }) => Promise<unknown>;
+  discard: () => void;
   bootstrap: () => Promise<unknown>;
   configure: (opts: { apiBase: string; workspaceId: string; token: string }) => void;
   get: () => unknown;
@@ -154,6 +155,41 @@ describe('canonical session bus — single-flight authority (no dual refresh eng
     expect(x).toBe('tok-rebootstrapped');
     expect(y).toBe('tok-rebootstrapped');
     expect(bus.get()).toBe('tok-rebootstrapped');
+  });
+
+  it('a token the server refused is dropped: no later recovery sends it again', async () => {
+    const refreshedWith: unknown[] = [];
+    let bootstraps = 0;
+    let up = false;
+    const bus = bootBus((url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/api/widget/session/refresh')) {
+        refreshedWith.push((init?.headers as Record<string, string>)['X-Widget-Token']);
+        return Promise.resolve(jsonResponse({}, false, 401));
+      }
+      if (u.includes('/api/widget/boot')) {
+        bootstraps += 1;
+        return Promise.resolve(up ? jsonResponse({ session_token: 'tok-new', protocol: 2 }) : jsonResponse({}, false, 500));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    bus.configure({ apiBase: 'https://api.test', workspaceId: 'ws-test', token: 'tok-old' });
+
+    expect(await bus.recover()).toBeNull();
+    expect(bus.get()).toBe('');
+    expect(await bus.recover()).toBeNull();
+    expect(refreshedWith).toEqual(['tok-old']);
+
+    // The next bootstrap brings the new one, past the cooldown of the failed one.
+    up = true;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 20_000);
+    expect(await bus.recover()).toBe('tok-new');
+    expect(bus.get()).toBe('tok-new');
+    expect(refreshedWith).toEqual(['tok-old']);
+    expect(bootstraps).toBeGreaterThan(0);
+
+    bus.discard();
+    expect(bus.get()).toBe('');
   });
 
   it('runtime.js TokenManager delegates to the SAME bus instead of opening its own refresh engine when the bus is present', () => {

@@ -20,7 +20,7 @@ import { getServiceClient } from '../../../supabase.js';
 import { emitMetric } from '../../observability/metrics.js';
 import { getOrCreateSettings } from '../../ai-agent/settings.js';
 import { retrieveSources } from '../../ai-agent/retrieval.js';
-import { executeAICompletion } from '../../ai/index.js';
+import { executeAICompletion, resolveAIConfig, routeEntriesOf } from '../../ai/index.js';
 import { beginAiRunGuarded, settleAiRun, failAiRun, type AiRunContext } from '../../ai-billing/runContext.js';
 import { isAllowanceExhausted } from '../../ai-billing/errors.js';
 import { resolveEffectiveAiNudgePolicy } from './policy.js';
@@ -28,7 +28,6 @@ import { acquireAiNudgeEvaluation } from './sessionState.js';
 import { parseAiNudgeDecision, type AiNudgeDecision } from './contract.js';
 import {
   evaluateAiProactiveEligibility,
-  isSafeSmartUrl,
   normalizeTopicFromPath,
   type AiJourneyContext,
   type AiJourneyPreviousNudge,
@@ -181,6 +180,18 @@ function buildNudgeUserPrompt(journey: AiJourneyContext, sources: Awaited<Return
   return lines.join('\n');
 }
 
+/** What the model may answer with; its one attempt's size. */
+const NUDGE_MAX_TOKENS = 300;
+
+/**
+ * The bubble's button: the chat, always. The prompt offers the model nothing
+ * else, and the page titles it reads are not the workspace's own words, so an
+ * address in its answer (or in a row stored earlier) is never a link here.
+ */
+function nudgeCta(label: string | null | undefined): NonNullable<NudgeEvaluateResult['cta']> {
+  return { label: label || '', action: 'open_chat' };
+}
+
 export async function evaluateAiProactiveNudge(
   config: ServerConfig,
   input: NudgeEvaluateInput,
@@ -306,7 +317,7 @@ export async function evaluateAiProactiveNudge(
           nudgeId: row.id,
           message: row.message,
           topic: row.topic,
-          cta: row.cta_action ? { label: row.cta_label || '', action: row.cta_action, url: row.cta_url || undefined } : undefined,
+          cta: row.cta_action ? nudgeCta(row.cta_label) : undefined,
         };
       }
     } catch { /* treated the same as "not found yet" below — never falls through to execution */ }
@@ -358,6 +369,13 @@ export async function evaluateAiProactiveNudge(
   // response instead of a second provider call — belt-and-suspenders on
   // top of the AI Run resumption above, at zero extra infrastructure cost.
   const aiRequestId = `ai-nudge:${evaluationId}`;
+  // Under ENFORCED a Run opens only with an estimate that names its model:
+  // the workspace's route, its fallbacks behind it.
+  const aiConfig = await resolveAIConfig(config, workspaceId).catch(() => null);
+  if (!aiConfig) {
+    emitMetric(config, { metric: 'ai_nudge.provider_unavailable', workspaceId, source: 'widget' });
+    return SUPPRESS;
+  }
   let runCtx: AiRunContext | null = null;
   try {
     runCtx = await beginAiRunGuarded(config, {
@@ -366,6 +384,13 @@ export async function evaluateAiProactiveNudge(
       payload: { workspaceId, topic: eligibility.topicBucket, page: journey.current.path },
       entryPoint: 'proactive_nudge',
       channel: 'widget',
+      estimate: {
+        promptChars: systemPrompt.length + userPrompt.length,
+        maxTokens: NUDGE_MAX_TOKENS,
+        provider: aiConfig.provider,
+        model: aiConfig.model,
+        candidates: routeEntriesOf(aiConfig).slice(1).map((e) => ({ provider: e.provider, model: e.model })),
+      },
     });
   } catch (err: any) {
     if (isAllowanceExhausted(err)) {
@@ -385,7 +410,7 @@ export async function evaluateAiProactiveNudge(
         prompt: userPrompt,
         systemPrompt,
         jsonMode: true,
-        maxTokens: 300,
+        maxTokens: NUDGE_MAX_TOKENS,
         temperature: 0.4,
         requestId: aiRequestId,
         billing: {
@@ -435,16 +460,7 @@ export async function evaluateAiProactiveNudge(
   }
 
   const message = cutText(decision.message, policy.maxMessageLength);
-  let cta: NudgeEvaluateResult['cta'] = null as any;
-  if (decision.cta && decision.cta.action !== 'none') {
-    if (decision.cta.action === 'open_url' && !isSafeSmartUrl(decision.cta.url)) {
-      cta = { label: decision.cta.label, action: 'open_chat' };
-    } else {
-      cta = { label: decision.cta.label, action: decision.cta.action, url: decision.cta.action === 'open_url' ? decision.cta.url : undefined };
-    }
-  } else {
-    cta = { label: '', action: 'open_chat' };
-  }
+  const cta = nudgeCta(decision.cta && decision.cta.action !== 'none' ? decision.cta.label : '');
 
   // ─── Persist as GENERATED, not shown. The browser only earns a "shown"
   // transition once it acknowledges the bubble actually attached to the
@@ -465,9 +481,9 @@ export async function evaluateAiProactiveNudge(
         session_key: trustedSessionKey,
         topic: cutText(decision.topic, 60),
         message,
-        cta_label: cta?.label ? cutText(cta.label, 60) : null,
-        cta_action: cta?.action || null,
-        cta_url: cta?.url || null,
+        cta_label: cta.label ? cutText(cta.label, 60) : null,
+        cta_action: cta.action,
+        cta_url: null,
         page_path: journey.current.path,
         confidence: decision.confidence,
         ai_run_id: runCtx?.runId || null,
@@ -497,7 +513,7 @@ export async function evaluateAiProactiveNudge(
             nudgeId: row.id,
             message: row.message,
             topic: row.topic,
-            cta: row.cta_action ? { label: row.cta_label || '', action: row.cta_action, url: row.cta_url || undefined } : undefined,
+            cta: row.cta_action ? nudgeCta(row.cta_label) : undefined,
           };
         }
         return SUPPRESS;
@@ -512,5 +528,5 @@ export async function evaluateAiProactiveNudge(
 
   emitMetric(config, { metric: 'ai_nudge.generated', workspaceId, source: 'widget', tags: { topic: decision.topic.slice(0, 40) } });
 
-  return { decision: 'show', nudgeId, message, topic: decision.topic, cta: cta || undefined };
+  return { decision: 'show', nudgeId, message, topic: decision.topic, cta };
 }

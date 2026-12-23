@@ -17,7 +17,7 @@ export const AI_NUDGE_TOPIC_MAX = 60;
 export const aiNudgeCtaSchema = z.object({
   label: z.string().trim().min(1).max(AI_NUDGE_CTA_LABEL_MAX),
   action: z.enum(['open_chat', 'open_url', 'none']),
-  /** Only meaningful for action:'open_url'; validated further (isSafeSmartUrl) before use. */
+  /** Never used: the button always opens the chat (evaluate.ts, nudgeCta). */
   url: z.string().max(1000).optional().nullable(),
 });
 

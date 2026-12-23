@@ -577,6 +577,18 @@ callCenterRouter.put('/settings', async (req, res) => {
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const ALLOWED_AVATAR_MIME = ['image/png', 'image/jpeg', 'image/webp'];
 
+/**
+ * What picture the bytes are, by their signature; null for anything else. A
+ * file host may serve a file by the ending of its name, so the stored name
+ * and type come from the bytes, never from what the upload calls itself.
+ */
+function avatarImageType(bytes: Buffer): { mime: string; ext: string } | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { mime: 'image/png', ext: 'png' };
+  if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
+  return null;
+}
+
 callCenterRouter.post('/settings/avatar', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   if (!wid) return res.status(400).json({ error: 'workspaceId_required' });
@@ -588,6 +600,8 @@ callCenterRouter.post('/settings/avatar', async (req, res) => {
   let buffer: Buffer;
   try { buffer = Buffer.from(String(data), 'base64'); } catch { return res.status(400).json({ error: 'invalid_data' }); }
   if (buffer.length === 0 || buffer.length > MAX_AVATAR_BYTES) return res.status(413).json({ error: 'file_too_large' });
+  const image = avatarImageType(buffer);
+  if (!image) return res.status(415).json({ error: 'unsupported_media_type' });
   // Verify a storage provider is actually configured. uploadFile would
   // otherwise silently fall back to local + fail with publicUrl errors.
   const storageConfig = await resolveStorageConfig(ctx.config, wid);
@@ -604,15 +618,14 @@ callCenterRouter.post('/settings/avatar', async (req, res) => {
     .eq('workspace_id', wid)
     .maybeSingle();
   const previousPath = (prevRow?.avatar_storage_path as string | null | undefined) ?? null;
-  const safe = String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
   // Workspace-first storage finalization: now routed through the central
   // callCenterAvatarKey() builder (server/services/storage/keys.ts) —
   // supabase/migrations/20260915091500_call_center_settings_avatar_scope.sql's
   // CHECK constraint already accepts this shape alongside the prior
   // ad-hoc one, specifically anticipating this fix.
-  const fileKey = callCenterAvatarKey({ workspaceId: wid, fileName: safe });
+  const fileKey = callCenterAvatarKey({ workspaceId: wid, fileName: `avatar.${image.ext}` });
   const result = await uploadFile(ctx.config, {
-    workspaceId: wid, fileKey, data: buffer, contentType: String(contentType),
+    workspaceId: wid, fileKey, data: buffer, contentType: image.mime,
   });
   if (!result.success || !result.url) {
     return res.status(500).json({ error: 'avatar_upload_failed' });
@@ -1997,7 +2010,11 @@ callCenterRouter.put('/admin/platform', async (req, res) => {
 });
 
 const MAX_RINGBACK_AUDIO_BYTES = 12 * 1024 * 1024;
-const ALLOWED_RINGBACK_AUDIO_MIME = new Set(['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac']);
+/** The audio types taken, and the ending each is stored under (never the upload's own). */
+const RINGBACK_AUDIO_EXT: ReadonlyMap<string, string> = new Map([
+  ['audio/mpeg', 'mp3'], ['audio/mp3', 'mp3'], ['audio/wav', 'wav'], ['audio/x-wav', 'wav'],
+  ['audio/ogg', 'ogg'], ['audio/webm', 'webm'], ['audio/mp4', 'm4a'], ['audio/aac', 'aac'],
+]);
 const ringbackAudioUploadSchema = z.object({
   kind: z.enum(['music', 'announcement', 'queue']),
   queue_position: z.number().int().min(1).max(6).optional(),
@@ -2013,13 +2030,13 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   const input = parsed.data;
   if (input.kind === 'queue' && !input.queue_position) return res.status(400).json({ error: 'queue_position_required' });
-  if (!ALLOWED_RINGBACK_AUDIO_MIME.has(input.contentType)) return res.status(415).json({ error: 'unsupported_audio_type' });
+  const ext = RINGBACK_AUDIO_EXT.get(input.contentType);
+  if (!ext) return res.status(415).json({ error: 'unsupported_audio_type' });
   let buffer: Buffer;
   try { buffer = Buffer.from(input.data, 'base64'); } catch { return res.status(400).json({ error: 'invalid_data' }); }
   if (buffer.length === 0 || buffer.length > MAX_RINGBACK_AUDIO_BYTES) return res.status(413).json({ error: 'file_too_large' });
   const storage = await resolveGlobalStorageConfig(ctx.config);
   if (!storage) return res.status(500).json({ error: 'global_storage_not_configured' });
-  const safe = input.fileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
   const slot = input.kind === 'queue' ? `queue-${input.queue_position}` : input.kind;
   // Workspace-first storage finalization: routed through the central
   // platformCallCenterRingbackKey() builder. This object is genuinely
@@ -2027,7 +2044,7 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   // the previous all-zero-UUID sentinel workspaceId was dead code
   // (uploadWithConfig() never reads it for key construction or scope
   // enforcement) and is removed rather than perpetuated.
-  const fileKey = platformCallCenterRingbackKey({ slot, fileName: safe });
+  const fileKey = platformCallCenterRingbackKey({ slot, fileName: `${slot}.${ext}` });
   const uploaded = await uploadWithConfig(storage, { fileKey, data: buffer, contentType: input.contentType });
   // The link is derived, never persisted — see resolvePlatformRingbackUrls.
   const url = getFileUrlWithConfig(storage, fileKey);

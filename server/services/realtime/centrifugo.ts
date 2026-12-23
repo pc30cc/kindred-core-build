@@ -80,6 +80,13 @@ export function normalizeCentrifugoNodeInfo(raw: unknown): CentrifugoNodeInfo[] 
 const CENTRIFUGO_JWT_ISSUER = 'lovable-realtime';
 const CENTRIFUGO_JWT_AUDIENCE = 'centrifugo';
 
+export interface CentrifugoCommandResult {
+  ok: boolean;
+  error?: string;
+  /** This node did not answer, or answered 5xx: another node of the cluster may. */
+  nodeDown?: boolean;
+}
+
 export class CentrifugoDriver {
   constructor(private readonly cfg: CentrifugoConfig) {}
 
@@ -412,16 +419,16 @@ export class CentrifugoDriver {
   }
 
   /** Server-to-server publish (used by backend to broadcast new messages, optional). */
-  publish(channel: string, data: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  publish(channel: string, data: Record<string, unknown>): Promise<CentrifugoCommandResult> {
     return this.command('publish', { channel, data });
   }
 
   /** Closes every connection of `user` on the whole cluster; `disconnect.code` tells the client whether to come back. */
-  disconnect(user: string, disconnect: { code: number; reason: string }): Promise<{ ok: boolean; error?: string }> {
+  disconnect(user: string, disconnect: { code: number; reason: string }): Promise<CentrifugoCommandResult> {
     return this.command('disconnect', { user, disconnect });
   }
 
-  private async command(method: string, params: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  private async command(method: string, params: Record<string, unknown>): Promise<CentrifugoCommandResult> {
     if (!this.cfg.api_url || !this.cfg.api_key) {
       return { ok: false, error: 'Centrifugo API not configured' };
     }
@@ -438,7 +445,7 @@ export class CentrifugoDriver {
         signal: ctrl.signal,
       });
       clearTimeout(timeout);
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, nodeDown: res.status >= 500 };
       const json: unknown = await res.json().catch(() => null);
       if (isCentrifugoApiResponse(json) && !!json.error) {
         const err = json.error;
@@ -449,7 +456,7 @@ export class CentrifugoDriver {
       }
       return { ok: true };
     } catch (err: any) {
-      return { ok: false, error: err?.message || `${method} failed` };
+      return { ok: false, error: err?.message || `${method} failed`, nodeDown: true };
     }
   }
 }

@@ -25,6 +25,7 @@ import { SupabaseRealtimePublisher } from './publishers/supabase.js';
 import { NoopPublisher } from './publishers/noop.js';
 import type { ServerRealtimePublisher } from './publishers/types.js';
 import { rtDebug, rtWarn } from './debug.js';
+import { resolveCentrifugoApiEndpoints } from './apiEndpoints.js';
 import { resolveActiveVendor } from './activeTransport.js';
 
 const SUPPORTED_OVERRIDE_VENDORS = new Set(['centrifugo', 'supabase']);
@@ -64,6 +65,9 @@ async function fetchWorkspaceOverride(
   }
 }
 
+const centrifugoPublisher = (config: ServerConfig) =>
+  new CentrifugoPublisher(async () => (await resolveCentrifugoApiEndpoints(config)).map((e) => e.driver));
+
 async function buildPublisher(
   config: ServerConfig,
   vendor: 'centrifugo' | 'supabase' | string,
@@ -71,7 +75,7 @@ async function buildPublisher(
   if (vendor === 'centrifugo') {
     const driver = await getCentrifugoDriver(config);
     if (!driver) return new NoopPublisher();
-    return new CentrifugoPublisher(driver);
+    return centrifugoPublisher(config);
   }
   if (vendor === 'supabase') {
     // Supabase Realtime is an optional transport of a Supabase project, not
@@ -111,7 +115,7 @@ export async function resolvePublisher(
       // clients that joined before the switch keep their socket until it
       // closes, so what is published still reaches them.
       const earlier = vendor === 'polling_builtin' ? await getCentrifugoDriver(config) : null;
-      if (earlier) publisher = new NoopPublisher(new CentrifugoPublisher(earlier));
+      if (earlier) publisher = new NoopPublisher(centrifugoPublisher(config));
       source = 'fallback';
     } else {
       source = 'global_default';

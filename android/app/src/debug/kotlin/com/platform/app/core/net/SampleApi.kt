@@ -749,7 +749,8 @@ class SampleApi : ServerApi {
         expiresAt = Instant.now().plusSeconds(120),
     )
 
-    override suspend fun cancelInvitation(id: String) {}
+    override suspend fun cancelInvitation(id: String): CallInvitation =
+        CallInvitation(id = id, status = "cancelled", channel = "audio")
 
     override suspend fun invitation(id: String): CallInvitation =
         CallInvitation(id = id, status = "pending", channel = "audio")

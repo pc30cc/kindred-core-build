@@ -3,12 +3,14 @@ package com.platform.app.feature.call
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.platform.app.core.model.CallChannel
+import com.platform.app.core.model.CallInvitation
 import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.ServerApi
 import com.platform.app.core.runCatchingUnlessCancelled
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.displayText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
 
@@ -115,6 +118,21 @@ class CallSession(
     /** Set for a call-centre call this phone was rung for: whose queue it is in. */
     private var centerWorkspaceId: String? = null
 
+    /** The call centre's answer to this phone's accept, once Answer was pressed ([accept]). */
+    private var accepting: Deferred<Result<Unit>>? = null
+
+    /** End was pressed on an invitation still out, and it is being taken back ([takeBack]). */
+    private var takingBack = false
+
+    /** This phone is in the room; the visitor may not be yet. */
+    private var joined = false
+
+    /** The visitor has been in the room, whether or not they still are. */
+    private var visitorSeen = false
+
+    /** Gives up on a visitor who does not come into the room ([VISITOR_WAIT_MILLIS]). */
+    private var visitorWait: Job? = null
+
     /** Who the call is with, as the ongoing notification names them ([describe]). */
     private var peerName: String = ""
     private var peerAvatarUrl: String? = null
@@ -205,7 +223,7 @@ class CallSession(
                     )
                 }.onSuccess { made ->
                     invitationId = made.id
-                    if (!_phase.value.isLive) runCatchingUnlessCancelled { api.cancelInvitation(made.id) }
+                    if (!_phase.value.isLive) withdraw(made.id)
                 }
             }
             val invitation = created.await().getOrElse { error ->
@@ -274,6 +292,10 @@ class CallSession(
      * and stops every other phone — and then the room is joined like any
      * other. A call somebody else took first, or that the caller has given
      * up on, is said to be exactly that.
+     *
+     * The accept is the teardown's, not the screen's: once sent it may have
+     * given this operator the call whatever this screen does next, and the
+     * end of the call waits for what it did.
      */
     fun answer() {
         if (_phase.value != CallPhase.Ringing) return
@@ -282,22 +304,49 @@ class CallSession(
         _phase.value = CallPhase.Connecting
         // As for a dial: while Answer has the app in front.
         showForeground()
+        val sending = teardown.async { accept(workspaceId, sessionId) }
+        accepting = sending
         callJob = viewModelScope.launch {
-            runCatchingUnlessCancelled {
-                api.acceptCenterCall(workspaceId = workspaceId, callSessionId = sessionId)
-            }.onFailure { error ->
-                _phase.value = CallPhase.Ended(
-                    if ((error as? ApiError.Server)?.status in GONE_STATUSES) {
-                        CallOutcome.NoLongerWaiting
-                    } else {
-                        CallOutcome.Failed(error.displayText(language))
-                    }
-                )
-                return@launch
+            val error = sending.await().exceptionOrNull()
+            when {
+                error == null -> join(sessionId)
+                isTakenOrGone(error) -> _phase.value = CallPhase.Ended(CallOutcome.NoLongerWaiting)
+                isRefusal(error) -> _phase.value = CallPhase.Ended(CallOutcome.Failed(error.displayText(language)))
+                // No word on what the accept did: ended as any call ends, so
+                // a call it did give this operator is not left standing.
+                else -> finish(CallOutcome.Failed(error.displayText(language)))
             }
-            join(sessionId)
         }
     }
+
+    /**
+     * Asks the call centre for the call, and asks again when no answer came
+     * back: the accept may have gone through, and one repeated by the
+     * operator who has the call is answered as the first was. A refusal is
+     * an answer, and is asked once.
+     */
+    private suspend fun accept(workspaceId: String, sessionId: String): Result<Unit> {
+        var asked = 0
+        while (true) {
+            val answer = runCatchingUnlessCancelled {
+                api.acceptCenterCall(workspaceId = workspaceId, callSessionId = sessionId)
+            }
+            asked++
+            val error = answer.exceptionOrNull()
+            if (error == null || isRefusal(error) || asked == ACCEPT_TRIES) return answer
+            delay(ACCEPT_RETRY_MILLIS)
+            // Hung up meanwhile: the end settles it.
+            if (!_phase.value.isLive) return answer
+        }
+    }
+
+    /** The server said no, rather than nothing, or that it failed. */
+    private fun isRefusal(error: Throwable): Boolean =
+        error is ApiError.Unauthorized || (error as? ApiError.Server)?.status in 400..499
+
+    /** The call is not there to answer any more: over, or a colleague's. */
+    private fun isTakenOrGone(error: Throwable): Boolean =
+        error is ApiError.Server && (error.status in GONE_STATUSES || error.serverMessage == TAKEN_BY_ANOTHER)
 
     /**
      * Declined here: this phone is done with the call, which stays on offer
@@ -413,7 +462,10 @@ class CallSession(
             return
         }
 
-        val result = room.connect(url, credentials, wantsVideo = channel == CallChannel.VIDEO)
+        // The camera as the operator left it, which they may have turned off
+        // while this connected.
+        val wantsVideo = channel == CallChannel.VIDEO && _cameraOn.value
+        val result = room.connect(url, credentials, wantsVideo = wantsVideo)
         when (result) {
             is CallRoom.Result.Failed -> {
                 // Ended as any call ends — the room left, the server told —
@@ -425,6 +477,7 @@ class CallSession(
                 return
             }
             is CallRoom.Result.Joined -> {
+                joined = true
                 // Publishing is best-effort, deliberately. A camera that will
                 // not start — none at all on an emulator, permission refused,
                 // another app holding it — is a reason to carry on without
@@ -439,16 +492,50 @@ class CallSession(
                     // made then is applied now — never shown muted and sending.
                     room.setMicrophone(enabled = false)
                 }
-                if (channel == CallChannel.VIDEO && !result.camera) {
+                if (wantsVideo && !result.camera) {
                     _cameraOn.value = false
                     if (_degraded.value == null) _degraded.value = CallDegradation.NO_CAMERA
+                } else if (_cameraOn.value != wantsVideo) {
+                    // Pressed while the room was being joined.
+                    if (!room.setCamera(enabled = _cameraOn.value)) _cameraOn.value = false
                 }
                 room.setSpeaker(_speakerOn.value)
-                _phase.value = CallPhase.Connected
-                _connectedAt.value = Instant.now()
-                // Its timer, and the camera as it came up.
-                showForeground()
+                when {
+                    // Whoever joins second finds the other already there,
+                    // which no event will say.
+                    room.hasRemoteParticipant -> goLive()
+                    // They were here, and left while this phone was still
+                    // switching its microphone on.
+                    visitorSeen -> finish(CallOutcome.VisitorLeft)
+                    else -> waitInTheRoom()
+                }
             }
+        }
+    }
+
+    /** Both sides are in: the call is on, and its timer starts. */
+    private fun goLive() {
+        if (_phase.value != CallPhase.Connecting || !joined) return
+        visitorWait?.cancel()
+        _visitorPresent.value = true
+        _phase.value = CallPhase.Connected
+        _connectedAt.value = Instant.now()
+        // Its timer, and the camera as it came up.
+        showForeground()
+    }
+
+    /**
+     * In the room, and the visitor is not: their page may still be joining.
+     * It may also have been closed, which nothing will ever say, so the wait
+     * has an end.
+     */
+    private fun waitInTheRoom() {
+        if (_phase.value != CallPhase.Connecting) return
+        // The camera as it came up.
+        showForeground()
+        visitorWait = viewModelScope.launch {
+            delay(VISITOR_WAIT_MILLIS)
+            if (_phase.value == CallPhase.Connecting) finish(CallOutcome.VisitorLeft)
         }
     }
 
@@ -456,6 +543,10 @@ class CallSession(
         when (event) {
             is CallRoom.Event.VisitorPresenceChanged -> {
                 _visitorPresent.value = event.present
+                if (event.present) {
+                    visitorSeen = true
+                    goLive()
+                }
                 // The visitor leaving the room IS the call ending. Waiting for
                 // the server to notice would leave the operator looking at a
                 // live-looking screen with nobody on the other end.
@@ -464,11 +555,11 @@ class CallSession(
                 }
             }
             is CallRoom.Event.Disconnected -> {
-                // Only once in. While connecting, the join itself says how it
+                // Only once in. Before that, the join itself says how it
                 // went — a room that refuses us disconnects on the way out,
                 // and ending the call here would stop the join before it
                 // could say why, leaving "call ended" where the reason goes.
-                if (_phase.value == CallPhase.Connected) finish(CallOutcome.VisitorLeft)
+                if (joined) finish(CallOutcome.VisitorLeft)
             }
         }
     }
@@ -490,9 +581,9 @@ class CallSession(
         val press = ++micPress
         viewModelScope.launch {
             val ok = room.setMicrophone(enabled = !next)
-            // Before the call is live there is no microphone in a room yet:
+            // Before the room is joined there is no microphone in it yet:
             // the choice is applied when it joins.
-            if (press != micPress || !(_phase.value == CallPhase.Connected) || next) return@launch
+            if (press != micPress || !joined || !_phase.value.isLive || next) return@launch
             if (!ok) {
                 // A microphone that would not start: shown muted, never live
                 // and silent.
@@ -506,15 +597,18 @@ class CallSession(
     }
 
     fun toggleCamera() {
-        if (channel != CallChannel.VIDEO || !(_phase.value == CallPhase.Connected)) return
+        if (channel != CallChannel.VIDEO) return
+        if (_phase.value != CallPhase.Connecting && _phase.value != CallPhase.Connected) return
         val next = !_cameraOn.value
         _cameraOn.value = next
         // The service holds the camera only while it is on.
         if (inForeground) showForeground()
+        // Applied when the room is joined.
+        if (!joined) return
         val press = ++cameraPress
         viewModelScope.launch {
             val ok = room.setCamera(enabled = next)
-            if (press != cameraPress || !(_phase.value == CallPhase.Connected) || !next) return@launch
+            if (press != cameraPress || !_phase.value.isLive || !next) return@launch
             if (!ok) {
                 // A camera that would not start (no permission, another app
                 // has it): the button and the service say so, rather than
@@ -534,8 +628,60 @@ class CallSession(
         room.setSpeaker(next)
     }
 
-    /** Ends the call for both sides. */
-    fun hangUp() = finish(CallOutcome.HungUp)
+    /**
+     * Ends the call for both sides. An invitation the visitor has not
+     * answered, as far as this phone knows, is taken back first
+     * ([takeBack]); pressed again meanwhile, the call ends here at once.
+     */
+    fun hangUp() {
+        val invitation = invitationId
+        if (_phase.value == CallPhase.Waiting && invitation != null && !takingBack) {
+            takeBack(invitation)
+        } else {
+            finish(CallOutcome.HungUp)
+        }
+    }
+
+    /**
+     * Cancels the invitation, and goes by what the server says it is: the
+     * visitor's answer can be up to a poll old before this phone hears it,
+     * and a visitor who has joined is in a call. That call is joined, not
+     * shown as ended. The server gets a moment to say so; past it, or on a
+     * failure, the call ends here, and one that turns out joined is hung up.
+     */
+    private fun takeBack(invitation: String) {
+        takingBack = true
+        callJob?.cancel()
+        // The teardown's: a closed screen must not lose the answer.
+        val asking = teardown.async {
+            val sessionId = runCatchingUnlessCancelled { api.cancelInvitation(invitation) }
+                .getOrNull()?.liveSession ?: return@async null
+            if (_phase.value.isLive) {
+                // From here on, ending the call hangs up on this session.
+                callSessionId = sessionId
+            } else {
+                runCatchingUnlessCancelled { api.hangUp(sessionId) }
+            }
+            sessionId
+        }
+        callJob = viewModelScope.launch {
+            val sessionId = withTimeoutOrNull(TAKE_BACK_WAIT_MILLIS) { asking.await() }
+            if (sessionId != null) join(sessionId) else finish(CallOutcome.HungUp)
+        }
+    }
+
+    /**
+     * Cancels an invitation whose call is already over here. A visitor who
+     * accepted it first is in a call nobody will come to, so it is hung up.
+     */
+    private suspend fun withdraw(invitation: String) {
+        runCatchingUnlessCancelled {
+            api.cancelInvitation(invitation).liveSession?.let { api.hangUp(it) }
+        }
+    }
+
+    /** The call this invitation became, if the visitor joined it. */
+    private val CallInvitation.liveSession: String? get() = callSessionId?.takeIf { isJoined }
 
     private fun finish(outcome: CallOutcome) {
         if (!_phase.value.isLive) return
@@ -551,9 +697,11 @@ class CallSession(
         // inside the room is cancelled with it and left by the disconnect
         // below.
         callJob?.cancel()
+        visitorWait?.cancel()
         val sessionId = callSessionId
-        val invitation = invitationId
+        val invitation = invitationId.takeUnless { takingBack }
         val center = centerWorkspaceId
+        val accept = accepting
         teardown.launch {
             room.disconnect()
             // Told to the server last and best-effort: the local side is
@@ -561,9 +709,14 @@ class CallSession(
             // staring at a call they have finished with.
             when {
                 // A call-centre call ends through the call centre, which also
-                // frees this operator's line for the next caller.
+                // frees this operator's line for the next caller. After the
+                // accept has had its answer: an end that overtook it would
+                // find a call not yet this operator's, and one that was
+                // refused leaves nothing of theirs to end.
                 center != null && sessionId != null ->
-                    runCatchingUnlessCancelled { api.endCenterCall(workspaceId = center, callSessionId = sessionId) }
+                    if (accept?.await()?.exceptionOrNull()?.let(::isRefusal) != true) {
+                        runCatchingUnlessCancelled { api.endCenterCall(workspaceId = center, callSessionId = sessionId) }
+                    }
                 // Idempotent server-side, which is what makes it safe to send
                 // even when the visitor hung up first and the call is already
                 // over as far as the server is concerned.
@@ -572,7 +725,7 @@ class CallSession(
                 // withdraw. Leaving it standing is not harmless — the offer
                 // lives five minutes, so a visitor whose widget the operator
                 // has already given up on goes on being rung by it.
-                invitation != null -> runCatchingUnlessCancelled { api.cancelInvitation(invitation) }
+                invitation != null -> withdraw(invitation)
             }
         }
     }
@@ -628,7 +781,24 @@ class CallSession(
         /** How often a ring on screen checks that it still rings. */
         const val RING_WATCH_MILLIS = 1_000L
 
-        /** The call centre's "not there to answer any more": gone, or no longer active. */
+        /** The call centre's "not there to answer any more": gone, taken, or no longer active. */
         val GONE_STATUSES = setOf(404, 409)
+
+        /** The 403 an operator gets for a call that is already a colleague's. */
+        const val TAKEN_BY_ANOTHER = "call_assigned_to_another_operator"
+
+        /** How often an accept nobody answered is asked, and how far apart. */
+        const val ACCEPT_TRIES = 3
+        const val ACCEPT_RETRY_MILLIS = 1_500L
+
+        /** How long End waits for the server's word on the invitation. */
+        const val TAKE_BACK_WAIT_MILLIS = 3_000L
+
+        /**
+         * How long the visitor has to come into the room: longer than a
+         * colleague's 30 s, as their page may still be loading the call and
+         * connecting through a relay. The iPhone waits the same.
+         */
+        const val VISITOR_WAIT_MILLIS = 45_000L
     }
 }

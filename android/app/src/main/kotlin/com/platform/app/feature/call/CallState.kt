@@ -16,7 +16,7 @@ sealed interface CallPhase {
     data object Ringing : CallPhase
     /** The invitation is out; the visitor has not answered. */
     data object Waiting : CallPhase
-    /** They answered; we are joining the room. */
+    /** They answered; we are joining the room, or waiting in it for them. */
     data object Connecting : CallPhase
     /** Both sides are in. */
     data object Connected : CallPhase

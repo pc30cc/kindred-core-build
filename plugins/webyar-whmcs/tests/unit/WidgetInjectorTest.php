@@ -65,6 +65,54 @@ final class WidgetInjectorTest extends TestCase
         $this->assertArrayNotHasKey('name', $payload);
     }
 
+    /** The assertion's payload for a signed-in user with these model attributes. */
+    private function payloadFor($user): array
+    {
+        CurrentUser::$state['user'] = $user;
+        CurrentUser::$state['client'] = (object) array('id' => 10);
+        $assertion = $this->attr(WidgetInjector::render(array()), 'data-commerce-assertion');
+        return json_decode(base64_decode(strtr(explode('.', $assertion)[1], '-_', '+/')), true);
+    }
+
+    public function test_the_address_is_called_verified_only_when_whmcs_says_so(): void
+    {
+        $user = array('id' => 1, 'email' => 'alice@example.com', 'fullName' => 'Alice');
+        foreach (array(null, '', '0000-00-00 00:00:00', '-0001-11-30 00:00:00') as $never) {
+            $payload = $this->payloadFor((object) ($user + array('email_verified_at' => $never)));
+            $this->assertSame('alice@example.com', $payload['email'], 'the team still sees the address');
+            $this->assertArrayNotHasKey('email_verified', $payload, var_export($never, true));
+        }
+        $this->assertArrayNotHasKey('email_verified', $this->payloadFor((object) $user), 'a WHMCS that does not say');
+
+        $payload = $this->payloadFor((object) ($user + array('email_verified_at' => '2026-05-04 10:11:12')));
+        $this->assertSame('alice@example.com', $payload['email']);
+        $this->assertTrue($payload['email_verified']);
+    }
+
+    public function test_the_user_model_may_answer_for_itself(): void
+    {
+        $this->assertTrue($this->payloadFor(new WhmcsUserFake(true))['email_verified']);
+        $this->assertArrayNotHasKey('email_verified', $this->payloadFor(new WhmcsUserFake(false)));
+    }
+
+    public function test_nothing_is_said_about_an_address_that_is_not_sent(): void
+    {
+        Settings::set('share_contact', '0');
+        $payload = $this->payloadFor((object) array('id' => 1, 'email' => 'alice@example.com', 'fullName' => 'Alice', 'email_verified_at' => '2026-05-04 10:11:12'));
+        $this->assertArrayNotHasKey('email_verified', $payload);
+        Settings::set('share_contact', '1');
+        $payload = $this->payloadFor((object) array('id' => 1, 'email' => 'not an address', 'fullName' => 'Alice', 'email_verified_at' => '2026-05-04 10:11:12'));
+        $this->assertArrayNotHasKey('email', $payload);
+        $this->assertArrayNotHasKey('email_verified', $payload);
+    }
+
+    public function test_a_long_name_stays_within_what_the_platform_accepts(): void
+    {
+        $payload = $this->payloadFor((object) array('id' => 1, 'email' => 'alice@example.com', 'fullName' => str_repeat('نام ', 60)));
+        $this->assertSame(120, mb_strlen($payload['name'], 'UTF-8'));
+        $this->assertSame(str_repeat('n', 119), $this->payloadFor((object) array('id' => 1, 'fullName' => str_repeat('n', 119)))['name']);
+    }
+
     public function test_an_admin_logged_in_as_the_client_is_not_introduced_as_them(): void
     {
         CurrentUser::$state = array('user' => (object) array('id' => 1, 'email' => 'a@b.c', 'fullName' => 'A'), 'client' => (object) array('id' => 10), 'masquerading' => true);
@@ -85,5 +133,24 @@ final class WidgetInjectorTest extends TestCase
         $html = WidgetInjector::script('https://x/loader.js', 'ws"</script><script>alert(1)</script>', 'https://api', array('data-x' => "</script>'\""));
         $this->assertStringNotContainsString('</script><script>', $html);
         $this->assertSame(1, substr_count($html, '</script>'));
+    }
+}
+
+/** A WHMCS User model that answers emailVerified() itself. */
+final class WhmcsUserFake
+{
+    public $id = 1;
+    public $email = 'alice@example.com';
+    public $fullName = 'Alice';
+    private $verified;
+
+    public function __construct($verified)
+    {
+        $this->verified = $verified;
+    }
+
+    public function emailVerified()
+    {
+        return $this->verified;
     }
 }

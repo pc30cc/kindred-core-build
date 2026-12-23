@@ -82,10 +82,27 @@ final class WidgetInjector
         $name = isset($user->fullName) ? $user->fullName : null;
         $email = isset($user->email) ? $user->email : null;
         return array(
-            'assertion' => Identity::issue($credential, $grantId, $user->id, $client->id, $name, $email),
+            'assertion' => Identity::issue($credential, $grantId, $user->id, $client->id, $name, $email, self::emailVerified($user)),
             'subject' => Identity::subject($credential['secret'], $user->id),
             'binding' => Identity::binding($credential['secret'], $grantId),
         );
+    }
+
+    /**
+     * Whether WHMCS says this user has confirmed their address: the date it
+     * keeps on tblusers, or the User model's own answer. A WHMCS user can sign
+     * in without confirming, so anything unclear is "no".
+     */
+    private static function emailVerified($user)
+    {
+        try {
+            if (isset($user->email_verified_at) && Text::date($user->email_verified_at) !== null) {
+                return true;
+            }
+            return method_exists($user, 'emailVerified') && $user->emailVerified() === true;
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /** @param array<string,string> $attributes */

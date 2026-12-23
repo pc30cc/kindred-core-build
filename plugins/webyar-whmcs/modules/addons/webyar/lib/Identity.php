@@ -14,7 +14,9 @@ namespace WebYar\Whmcs;
  *
  * Only the User's own name/email travel (never the client account's), and
  * only when the administrator left "share contact details" on — so the two
- * users of one shared company account stay two separate contacts.
+ * users of one shared company account stay two separate contacts. The address
+ * counts as proven only with `email_verified`, sent when WHMCS says the User
+ * has confirmed it (1.2.4+); without it Web Yar treats the address as a claim.
  */
 final class Identity
 {
@@ -29,7 +31,7 @@ final class Identity
     /**
      * @param array{installation_id:string,secret:string,workspace_id:string} $credential
      */
-    public static function issue(array $credential, $grantId, $userId, $clientId, $name, $email)
+    public static function issue(array $credential, $grantId, $userId, $clientId, $name, $email, $emailVerified = false)
     {
         $now = Platform::now();
         $payload = array(
@@ -47,12 +49,16 @@ final class Identity
             'sub' => self::subject($credential['secret'], $userId),
         );
         if (Settings::shareContact()) {
-            $cleanName = Text::clean($name, 120);
+            // 120 characters is what Web Yar accepts, the ellipsis included.
+            $cleanName = Text::clean($name, 119);
             if ($cleanName !== null) {
                 $payload['name'] = $cleanName;
             }
             if (is_string($email) && filter_var($email, FILTER_VALIDATE_EMAIL) && strlen($email) <= 254) {
                 $payload['email'] = $email;
+                if ($emailVerified) {
+                    $payload['email_verified'] = true;
+                }
             }
         }
         $signed = self::PREFIX . '.' . self::base64url(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));

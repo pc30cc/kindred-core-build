@@ -26,7 +26,7 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
   getDisplayName,
-  getCompanyFromMetadata, getLocalizedLocation,
+  getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier,
 } from '@/features/contacts/utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { ContactEditDialog, type ContactEditValues } from '@/features/contacts/ContactEditDialog';
@@ -237,6 +237,8 @@ export default function ContactDetailPage() {
   }
 
   const company = getCompanyFromMetadata(contact);
+  const otherEmail = getUnconfirmedIdentifier(contact, 'email');
+  const otherPhone = getUnconfirmedIdentifier(contact, 'phone');
   const { label: location } = getLocalizedLocation(contact, locale, networkProfile?.geo ?? null);
   const BackIcon = rtl ? ArrowRight : ArrowLeft;
   const billingHref = `/${wsSlug}/billing`;
@@ -354,7 +356,9 @@ export default function ContactDetailPage() {
                 <ChannelIdentityCard metadata={contact.metadata} t={t as (k: string) => string} dir={dir === 'rtl' ? 'rtl' : 'ltr'} className="mb-3" />
                 <div className="space-y-3.5">
                   <Row icon={Mail} label={t('contacts.email')} value={contact.email} latin />
+                  {otherEmail && <Row icon={Mail} label={t('contacts.emailUnconfirmed')} value={otherEmail} latin />}
                   <Row icon={Phone} label={t('contacts.phone')} value={contact.phone} latin />
+                  {otherPhone && <Row icon={Phone} label={t('contacts.phoneUnconfirmed')} value={otherPhone} latin />}
                   <Row icon={Building2} label={t('contacts.company')} value={company} latin />
                   <Row icon={MapPin} label={t('contacts.location')} value={location} />
                   <Row icon={Calendar} label={t('contacts.createdAt')} value={contact.created_at ? formatDateTime(contact.created_at) : null} />

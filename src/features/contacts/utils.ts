@@ -92,6 +92,22 @@ export function getCompanyFromMetadata(c: Contact): string | null {
   return company || null;
 }
 
+/**
+ * An e-mail or phone this person gave (in the chat, or in the shop they signed
+ * in to) that is not in the contact's own field, because another contact holds
+ * it or this one has a confirmed one: the server keeps it in the metadata
+ * (server/services/widget/claimedIdentity.ts). Null when there is none.
+ */
+export function getUnconfirmedIdentifier(c: Contact, field: 'email' | 'phone'): string | null {
+  const meta = (c.metadata ?? {}) as Record<string, unknown>;
+  const norm = (v: string) => (field === 'email' ? v.trim().toLowerCase() : v.replace(/[^0-9+]/g, ''));
+  const own = norm(c[field] ?? '');
+  for (const value of [meta[`unverified_${field}`], meta[`other_${field}`]]) {
+    if (typeof value === 'string' && norm(value) && norm(value) !== own) return value;
+  }
+  return null;
+}
+
 export function getLocationFromMetadata(c: Contact): { city?: string; country?: string; flag?: string; countryCode?: string } {
   const meta = (c.metadata ?? {}) as Record<string, unknown>;
   return {

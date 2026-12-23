@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, Mail, Phone, MapPin, Building2, Calendar, Me
 import { useTranslation } from '@/i18n';
 import { useContact, useContactConversations } from '@/hooks/useContacts';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
-import { getDisplayName, getCompanyFromMetadata, getLocalizedLocation } from '@/features/contacts/utils';
+import { getDisplayName, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from '@/features/contacts/utils';
 import { formatDate, formatRelative } from '@/lib/date';
 import { isPlaceholderSubject } from '../../shared/conversationSubject';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -33,6 +33,8 @@ export default function MobileContactDetailPage() {
   const BackIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
   const name = contact ? getDisplayName(contact, t, null, locale) : '';
   const company = contact ? getCompanyFromMetadata(contact) : null;
+  const otherEmail = contact ? getUnconfirmedIdentifier(contact, 'email') : null;
+  const otherPhone = contact ? getUnconfirmedIdentifier(contact, 'phone') : null;
   const location = contact ? getLocalizedLocation(contact, locale) : null;
 
   return (
@@ -87,8 +89,14 @@ export default function MobileContactDetailPage() {
             {contact.email && (
               <MobileRow icon={Mail} label={t('contacts.email')} value={<span dir="ltr">{contact.email}</span>} />
             )}
+            {otherEmail && (
+              <MobileRow icon={Mail} label={t('contacts.emailUnconfirmed')} value={<span dir="ltr">{otherEmail}</span>} />
+            )}
             {contact.phone && (
               <MobileRow icon={Phone} label={t('contacts.phone')} value={<span dir="ltr">{contact.phone}</span>} />
+            )}
+            {otherPhone && (
+              <MobileRow icon={Phone} label={t('contacts.phoneUnconfirmed')} value={<span dir="ltr">{otherPhone}</span>} />
             )}
             {company && <MobileRow icon={Building2} label={t('contacts.company')} value={company} />}
             {location?.label && <MobileRow icon={MapPin} label={t('contacts.location')} value={`${location.flag ?? ''} ${location.label ?? ''}`.trim()} />}

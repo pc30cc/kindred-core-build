@@ -1,4 +1,5 @@
-/* f7-help stage: the camera (one transform on <body>) and the mouse cursor, drawn per frame.
+/* f7-help stage: the camera (one transform on .story and the widget), the opening's big field,
+   the marker strokes, the field's caret and the mouse cursor, drawn per frame.
    capture.cjs calls __stage.setup(plan) once (geometry measured on the real
    launcher and panel, and the timeline), then __stage.frame(t) before every
    screenshot; frame() returns where the cursor's tip is, so the real mouse
@@ -160,5 +161,150 @@
     return { cursor: visible && tip ? { x: tip.x, y: tip.y } : null };
   }
 
-  window.__stage = { measure: measure, setup: setup, frame: frame, flight: flight, camera: camera };
+
+  // ─── The opening's big field, the world's entrance, the marker strokes and the field's caret ───
+  // plan.hook: { big: { cx, cy, w, u }, real: { cx, cy, w, u } (the real label.sr at the
+  // landing, story px, camera at rest), m: [t0, t1] (the shrink), world: [t0, t1] (the page
+  // and the widget fade in), swap: [t0, t1] (big field out, real field in), chars: [{ t, s }]
+  // (the text typed by t), placeholder, font: { family, weight }, line, halo (colours) }
+  var pill = document.querySelector('.qpill');
+  var psr = pill && pill.querySelector('.qsr');
+  var pIcon = pill && pill.querySelector('.qi');
+  var pTx = pill && pill.querySelector('.qtx');
+  var pT = pill && pill.querySelector('.qt');
+  var pPh = pill && pill.querySelector('.qph');
+  var pC = pill && pill.querySelector('.qc');
+  var veil = document.querySelector('.veil');
+  var shrink = bez(.7, 0, .2, 1);
+  var revealEase = bez(.4, 0, .2, 1);
+  function typedAt(t) {
+    var H = plan.hook, s = '', last = -1;
+    for (var i = 0; i < H.chars.length; i++) { if (H.chars[i].t <= t + 1e-6) { s = H.chars[i].s; last = H.chars[i].t; } else break; }
+    return { s: s, last: last };
+  }
+  /** A caret that stays lit while typing and blinks (0.53 s) once idle. */
+  function caretOn(t, last) {
+    if (last < 0) return Math.floor(t / 0.53) % 2 === 0;
+    var idle = t - last;
+    return idle < 0.5 || Math.floor((idle - 0.5) / 0.53) % 2 === 1;
+  }
+  function hook(t) {
+    var H = plan && plan.hook;
+    if (!H || !pill) return { world: 1 };
+    // the world is revealed from the field outwards: the veil (the backdrop) opens a soft circle
+    var world = 1;
+    if (veil) {
+      var rv = prog(t, H.world[0], H.world[1]);
+      if (rv >= 1) veil.style.visibility = 'hidden';
+      else {
+        var R = 1700 * revealEase(rv), F = 220 + 260 * rv;
+        var mx = H.real.cx.toFixed(1) + 'px ' + H.real.cy.toFixed(1) + 'px';
+        var g = rv <= 0 ? 'none' : 'radial-gradient(circle at ' + mx + ', transparent ' + R.toFixed(1) + 'px, #000 ' + (R + F).toFixed(1) + 'px)';
+        veil.style.visibility = 'visible';
+        veil.style.webkitMaskImage = g; veil.style.maskImage = g;
+      }
+    }
+    if (t >= H.swap[1]) { pill.style.visibility = 'hidden'; return { world: world, qop: 1 }; }
+    var k = shrink(prog(t, H.m[0], H.m[1]));
+    // the scale eases in log space, so the shrink reads even
+    var u = Math.exp(lerp(Math.log(H.big.u), Math.log(H.real.u), k));
+    var w = lerp(H.big.w, H.real.w, k);
+    var cx = lerp(H.big.cx, H.real.cx, k), cy = lerp(H.big.cy, H.real.cy, k);
+    // the opening's own small gesture: the field settles from 96 % in the first 0.5 s
+    var pop = 0.96 + 0.04 * out(prog(t, 0, 0.5));
+    var h = 44 * u;
+    pill.style.visibility = 'visible';
+    pill.style.width = w.toFixed(2) + 'px';
+    pill.style.height = h.toFixed(2) + 'px';
+    pill.style.transform = 'translate(' + (cx - w / 2).toFixed(2) + 'px,' + (cy - h / 2).toFixed(2) + 'px) scale(' + pop.toFixed(4) + ')';
+    pill.style.transformOrigin = '50% 50%';
+    pill.style.opacity = String(1 - prog(t, H.swap[0], H.swap[1]));
+    psr.style.borderRadius = (14 * u).toFixed(2) + 'px';
+    psr.style.padding = '0 ' + (14 * u).toFixed(2) + 'px';
+    psr.style.gap = (10 * u).toFixed(2) + 'px';
+    // focused, as the real one: an inset accent line and a soft halo; a card shadow while big
+    var lift = 1 - k;
+    psr.style.boxShadow = 'inset 0 0 0 ' + (1.5 * u).toFixed(2) + 'px ' + H.line + ', 0 0 0 ' + (4 * u).toFixed(2) + 'px ' + H.halo +
+      ', 0 ' + (34 * lift).toFixed(1) + 'px ' + (80 * lift).toFixed(1) + 'px rgba(11,125,108,' + (0.16 * lift).toFixed(3) + ')';
+    pIcon.style.width = pIcon.style.height = (18 * u).toFixed(2) + 'px';
+    pTx.style.fontSize = (14 * u).toFixed(2) + 'px';
+    pTx.style.height = h.toFixed(2) + 'px';
+    if (H.font) { pTx.style.fontFamily = H.font.family; pTx.style.fontWeight = H.font.weight; }
+    var ty = typedAt(t);
+    pT.textContent = ty.s;
+    pPh.textContent = ty.s ? '' : H.placeholder;
+    // the caret: at the end of the text (its left, in RTL), gone once the field starts to shrink
+    var showC = t < H.m[0] + 0.15 && caretOn(t, ty.last);
+    pC.style.visibility = showC ? 'visible' : 'hidden';
+    pC.style.width = Math.max(2, 1.6 * u).toFixed(2) + 'px';
+    pC.style.height = (14 * u * 1.25).toFixed(2) + 'px';
+    pC.style[H.dir === 'ltr' ? 'marginLeft' : 'marginRight'] = (ty.s ? 1.2 * u : 0).toFixed(2) + 'px';
+    var side = H.dir === 'ltr' ? 'left' : 'right';
+    if (!ty.s) { pC.style.position = 'absolute'; pC.style[side] = (-3 * u).toFixed(2) + 'px'; } else { pC.style.position = ''; pC.style[side] = ''; }
+    return { world: world, qop: prog(t, H.swap[0] - 0.02, H.swap[1]) };
+  }
+
+  var markEls = Array.prototype.slice.call(document.querySelectorAll('.marks i'));
+  var fcaret = document.querySelector('.fcaret');
+  /** The on-screen boxes of `word` inside the first visible element matching sel (shadow root). */
+  function wordBoxes(sel, word) {
+    var host = document.querySelector('gs-widget');
+    var sr = host && host.shadowRoot;
+    if (!sr) return null;
+    var els = sr.querySelectorAll(sel);
+    for (var e = 0; e < els.length; e++) {
+      var el = els[e], br = el.getBoundingClientRect();
+      if (!(br.width > 0 && br.height > 0)) continue;
+      var tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n;
+      while ((n = tw.nextNode())) {
+        var i = n.nodeValue.indexOf(word);
+        if (i < 0) continue;
+        var r = document.createRange();
+        r.setStart(n, i); r.setEnd(n, i + word.length);
+        var b = r.getBoundingClientRect();
+        if (b.width > 0) return { x: b.left, y: b.top, w: b.width, h: b.height };
+      }
+    }
+    return null;
+  }
+  function marks(t) {
+    var M = (plan && plan.marks) || [];
+    for (var i = 0; i < markEls.length; i++) {
+      var el = markEls[i], m = M[i];
+      var p = m ? prog(t, m.t0, m.t1) : 0;
+      var b = p > 0 && t < (m.until || 1e9) ? wordBoxes(m.sel, m.word) : null;
+      if (!b) { el.style.visibility = 'hidden'; continue; }
+      var k = glide(p);
+      var padX = b.h * 0.16, top = b.y + b.h * 0.14, hh = b.h * 0.74;
+      var w = b.w + 2 * padX;
+      el.style.visibility = 'visible';
+      el.style.width = w.toFixed(2) + 'px';
+      el.style.height = hh.toFixed(2) + 'px';
+      el.style.borderRadius = (hh * 0.22).toFixed(2) + 'px';
+      // the stroke runs the way the line reads (right to left in Persian, plan.dir)
+      el.style.transformOrigin = (m.dir === 'ltr' ? '0' : '100%') + ' 50%';
+      el.style.transform = 'translate(' + (b.x - padX).toFixed(2) + 'px,' + top.toFixed(2) + 'px) scaleX(' + k.toFixed(4) + ')';
+      el.style.opacity = m.fade ? String(1 - prog(t, m.fade[0], m.fade[1])) : '';
+    }
+    // the real field's caret: the visitor is still typing there
+    var C = plan && plan.fieldCaret;
+    var host = document.querySelector('gs-widget');
+    var f = C && t >= C.t0 && t < C.t1 && host && host.shadowRoot && host.shadowRoot.querySelector('input[data-kb-search]');
+    if (!f) { if (fcaret) fcaret.style.visibility = 'hidden'; return; }
+    var fr = f.getBoundingClientRect(), z = fr.width / (f.offsetWidth || 1);
+    var cs = getComputedStyle(f);
+    var cv = marks.cv || (marks.cv = document.createElement('canvas').getContext('2d'));
+    cv.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+    var tw = cv.measureText(f.value).width * z;
+    var fs = parseFloat(cs.fontSize) * z;
+    var rtl = cs.direction === 'rtl';
+    var x = rtl ? fr.right - parseFloat(cs.paddingRight) * z - tw - 1.4 * z - 1.5 : fr.left + parseFloat(cs.paddingLeft) * z + tw + 1.4 * z;
+    var ch = fs * 1.25;
+    fcaret.style.visibility = caretOn(t, typedAt(t).last) ? 'visible' : 'hidden';
+    fcaret.style.height = ch.toFixed(2) + 'px';
+    fcaret.style.width = Math.max(2, 1.6 * z).toFixed(2) + 'px';
+    fcaret.style.transform = 'translate(' + x.toFixed(2) + 'px,' + (fr.top + fr.height / 2 - ch / 2).toFixed(2) + 'px)';
+  }
+
+  window.__stage = { measure: measure, setup: setup, frame: frame, flight: flight, camera: camera, hook: hook, marks: marks };
 })();

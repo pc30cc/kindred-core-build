@@ -7,12 +7,15 @@
 <link rel="stylesheet" href="stage.css">
 </head>
 <body>
-<!-- f7-help: the help center (knowledge base) inside WebYar's REAL chat widget. No logo
-     intro: the story opens cold on the widget's own help search, zoomed in until it reads
-     as one giant search field, and pulls back only once the answer is already listed.
-     This page draws the white backdrop, the shop's page, the queue chip that stays at
-     zero, a white veil for the first frames, the mouse cursor, and the lockup that is
-     built only at the end (the series' final hold). -->
+<!-- f7-help: the help center (knowledge base) inside WebYar's REAL chat widget. One idea:
+     the question meets its answer. The story opens on the brand backdrop with one big search
+     field (the widget's own field, drawn larger) where the visitor's question types itself;
+     the field then shrinks into its place in the real widget on a shop's page, where the
+     real search-as-you-type has already listed the answer. The words that matched light up,
+     the visitor opens the article, the camera leans in and «۷ روز» lights up: the answer.
+     All the while a big counter above the window keeps the support queue at zero. The page
+     draws the backdrop, the shop's page, the counter, the big field, the marker strokes, the
+     field's caret and the mouse cursor, and the lockup built at the end (the final hold). -->
 <div class="story theme-light bg-light bg-grid grain">
   <i class="orb o1"></i><i class="orb o2"></i>
 
@@ -80,13 +83,6 @@
     </div>
   </div>
 
-  <!-- the queue chip (the story's device): the support queue, which stays at zero -->
-  <div class="chip" data-safe="chip" data-m="chip">
-    <span class="qi" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2.5 19a5.5 5.5 0 0 1 11 0"/><path d="M10.5 19a5.5 5.5 0 0 1 11 0"/></svg></span>
-    <span class="ql">در صف پشتیبانی</span>
-    <span class="qn"><b>۰</b></span>
-  </div>
-
   <!-- the logo: the colour lockup (webyar-logo-fa-color.svg), split into its pieces so each can move (s1's) -->
   <div class="logo" data-safe="logo" data-m="logo">
     <i class="halo"></i>
@@ -137,10 +133,29 @@
   <p class="title" data-safe="title" data-m="title"><span class="disc" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.3 5.2 7.6 4.6 3.5 4.8v13.4c4.1-.2 6.8.4 8.5 1.7 1.7-1.3 4.4-1.9 8.5-1.7V4.8c-4.1-.2-6.8.4-8.5 1.7z"/><path d="M12 6.5v13.4"/></svg></span><span class="tt">پایگاه دانش، <b class="accent">جواب قبل از سؤال</b></span></p>
 </div>
 
-<!-- the first frames: white, while the panel opens behind it -->
-<i class="veil" aria-hidden="true"></i>
+<!-- the counter (the story's device, fixed on the screen, not under the camera): the
+     support queue, which stays at zero while the answer arrives -->
+<div class="counter" data-safe="counter">
+  <span class="cn"><b>۰</b></span>
+  <span class="cl"><span class="c1">نفر در صف پشتیبانی</span><span class="c2"><i class="live"></i>همین حالا</span><span class="c3"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l4.6 4.6L19.5 6.8"/></svg>پاسخ پیدا شد</span></span>
+</div>
 
-\1 (a macOS-style arrow: screenshots never show the OS cursor) and its click ripple -->
+<!-- the opening's backdrop over the page: it opens from the field outwards (stage.js) -->
+<div class="veil theme-light bg-light bg-grid" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i></div>
+
+<!-- the big search field of the opening: the widget's own field (t1's label.sr), drawn per
+     frame at a larger scale, which shrinks into the real one -->
+<div class="qpill" aria-hidden="true"><span class="qsr">
+  <svg class="qi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <span class="qtx"><span class="qph"></span><span class="qt"></span><i class="qc"></i></span>
+</span></div>
+
+<!-- the marker strokes over the words that matched (drawn per frame on the measured words) -->
+<div class="marks" aria-hidden="true"><i></i><i></i><i></i></div>
+<!-- the field's caret once the question is in the real field -->
+<i class="fcaret" aria-hidden="true"></i>
+
+<!-- the mouse cursor (a macOS-style arrow: screenshots never show the OS cursor) and its click ripple -->
 <i class="ripple" aria-hidden="true"></i>
 <svg class="cursor" viewBox="0 0 30 44" aria-hidden="true">
   <path d="M3.2 2.6 L3.2 33.2 L10.4 26.4 L15.1 37.9 Q15.6 39 16.7 38.6 L20 37.2 Q21.1 36.7 20.6 35.6 L15.9 24.5 L25.6 24.5 Z" fill="#12141F" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>

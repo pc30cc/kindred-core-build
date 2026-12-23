@@ -32,6 +32,7 @@ import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone, parseHHMM } from '../
 import { uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { widgetAssetKey } from '../services/storage/keys.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
+import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { PLATFORM_TUNING_RANGES } from '../../shared/platformTuning.js';
@@ -589,6 +590,9 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   }
   if (buffer.length === 0) return res.status(400).json({ error: 'empty_file' });
   if (buffer.length > FAB_IMAGE_MAX_BYTES) return res.status(413).json({ error: 'file_too_large' });
+  // The image counts toward storage_mb: over the plan's limit no new file is
+  // stored (simple billing phase 4; only while billing locks are on).
+  if (!(await storageUploadAllowed(config, workspaceId, res))) return;
 
   const sb = getServiceClient(config);
   const { data: previous } = await sb

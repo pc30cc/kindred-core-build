@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { enforceModule } from '../middleware/featureGating.js';
+import { storageUploadAllowed } from '../services/billing/planStops.js';
 import {
   EmailInboxError,
   listThreads,
@@ -290,6 +291,9 @@ emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25
       };
       return res.json(inline);
     }
+    // A staged file counts toward storage_mb: over the plan's limit no new
+    // one is stored (simple billing phase 4; only while billing locks are on).
+    if (!(await storageUploadAllowed(serverConfigOf(req), workspaceId, res))) return;
     const staged = await stageComposeAttachment(serverConfigOf(req), workspaceId, filename, contentType, bytes);
     res.json(staged);
   } catch (err) {

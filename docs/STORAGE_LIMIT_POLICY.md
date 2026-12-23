@@ -80,6 +80,14 @@ inline, after auth/path/size validation, immediately before
 `uploadFile()`. Plans with `storage_mb = -1` (unlimited) skip the usage
 comparison.
 
+Uploads that had no gate of their own ask `storageUploadAllowed` (or
+`checkStorageUpload`, `server/services/billing/planStops.ts`) in the same
+place: the same `requireLimit`, applied only while the billing locks are on.
+They are the workspace icon, the call center's and the AI assistant's avatar,
+the widget's launcher image, AI files, a file staged for a mail
+(`POST /api/email-inbox/:ws/attachments`, table-backed mailboxes; a live
+Gmail inbox stores nothing) and inbound mail attachments.
+
 For widget uploads, `workspace_id` is the server-resolved one from the
 validated widget token (X-Widget-Token + cookie); it is injected into
 `req.body.workspace_id` solely so the shared `extractWorkspaceId()`

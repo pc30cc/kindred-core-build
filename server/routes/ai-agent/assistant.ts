@@ -26,6 +26,7 @@ import { randomUUID } from 'crypto';
 import { uploadFile, deleteFile } from '../../services/storage/index.js';
 import { aiAgentAvatarKey } from '../../services/storage/keys.js';
 import { createStorageUrlResolver } from '../../services/storage/urlResolver.js';
+import { storageUploadAllowed } from '../../services/billing/planStops.js';
 import {
   toCustomerSafeAiAgentSettings,
   validateAvatarBytes,
@@ -254,6 +255,9 @@ assistantRouter.post('/settings/avatar', async (req: Request, res: Response) => 
     const code = v.error === 'file_too_large' ? 413 : 400;
     return res.status(code).json({ error: v.error || 'invalid_image' });
   }
+  // The avatar counts toward storage_mb: over the plan's limit no new file is
+  // stored (simple billing phase 4; only while billing locks are on).
+  if (!(await storageUploadAllowed(config, workspaceId, res))) return;
   const ext = v.ext!;
   const finalMime = v.mime!;
 

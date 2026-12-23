@@ -7772,6 +7772,7 @@ const tr: TranslationKeys = {
       save: 'Kaydet',
       planAssigned: 'Plan atandı',
       planAssignFailed: 'Plan atanamadı',
+      planLoadFailed: 'Bu çalışma alanının planı yüklenemedi',
       planRevoked: 'Plan iptal edildi',
       planRevokeFailed: 'Plan iptal edilemedi',
       revokeConfirm: 'Bu çalışma alanının mevcut planı iptal edilsin mi? Ücretsiz plana düşürülecek.',

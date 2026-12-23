@@ -7770,6 +7770,7 @@ const fa: TranslationKeys = {
       save: 'ذخیره',
       planAssigned: 'پلن تخصیص داده شد',
       planAssignFailed: 'تخصیص پلن ناموفق بود',
+      planLoadFailed: 'پلن این فضای کاری بارگذاری نشد',
       planRevoked: 'پلن لغو شد',
       planRevokeFailed: 'لغو پلن ناموفق بود',
       revokeConfirm: 'پلن فعلی این فضای کاری لغو شود؟ به پلن رایگان بازخواهد گشت.',

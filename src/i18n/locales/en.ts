@@ -7789,6 +7789,7 @@ const en = {
       save: 'Save',
       planAssigned: 'Plan assigned',
       planAssignFailed: 'Failed to assign plan',
+      planLoadFailed: 'Could not load this workspace’s plan',
       planRevoked: 'Plan revoked',
       planRevokeFailed: 'Failed to revoke plan',
       revokeConfirm: 'Revoke the current plan for this workspace? It will fall back to Free.',

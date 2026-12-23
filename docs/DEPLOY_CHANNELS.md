@@ -111,5 +111,9 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   and 503 requeue it without spending a retry. Calls to Core time out after
   30 s (`CHANNELS_CORE_CALL_TIMEOUT_MS`; uploads 90 s,
   `CHANNELS_CORE_UPLOAD_TIMEOUT_MS`).
+- A WhatsApp receipt (sent, delivered, read, failed) finds its message by the
+  provider's id, through `conversation_messages_channel_message_id_idx`
+  (migration 382, applied before the code). One the database did not take is
+  answered with an error, and Meta sends the body again.
 - Opening the webhook path in a browser returns `404`/`401` — that is correct;
   it only accepts `POST` with Telegram's secret header.

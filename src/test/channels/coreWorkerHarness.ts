@@ -24,7 +24,7 @@ export type RunningCore = { url: string; close: () => Promise<void> };
 /** Mounts the internal router the way production does. */
 export function startCore(router: Router): Promise<RunningCore> {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '5mb' }));
   app.use((req, _res, next) => {
     (req as unknown as { serverConfig: ServerConfig }).serverConfig = coreConfig;
     next();

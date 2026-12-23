@@ -219,6 +219,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
     // receipts, not customer content: they must never enter the inbound job
     // pipeline (no conversation resume, no unread, no AI routing). Handled
     // inline because Core owns the write and no provider call is needed.
+    let receiptsNotSaved: unknown = null;
     if (dialect === 'whatsapp-cloud') {
       const statuses = extractWhatsAppDeliveryStatuses(body);
       if (statuses.length) {
@@ -227,7 +228,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
           workspaceId: integration.workspace_id,
           integrationId: integration.id,
           statuses,
-        });
+        }).catch((err: unknown) => { receiptsNotSaved = err ?? new Error('delivery receipts not saved'); });
       }
     }
 
@@ -247,6 +248,11 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
     if (updates.length) {
       await updateIntegration(config, integration.id, { last_inbound_at: new Date().toISOString() });
     }
+
+    // The customer's messages are safe by now. A receipt the database did not
+    // take is not: answered with an error, Meta sends the body again. What was
+    // saved is left as it is then (a known message, a repeated receipt).
+    if (receiptsNotSaved) throw receiptsNotSaved;
 
     res.status(202).json({ status: 'queued' });
 

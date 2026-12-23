@@ -51,8 +51,9 @@ export type FakeSecret = {
 
 const UNIQUE_VIOLATION = '23505';
 
-/** A column, or one key of a JSON column (`payload->>operation_id`). */
+/** A column, one key of a JSON column (`payload->>operation_id`), or a column of an embedded row (`conversations.workspace_id`). */
 function valueOf(row: any, column: string): unknown {
+  if (column.includes('.')) return column.split('.').reduce((value: any, key) => value?.[key], row);
   const [name, key] = column.split('->>');
   if (key === undefined) return row[name];
   const value = row[name]?.[key];
@@ -64,18 +65,27 @@ export class FakeChannelsDb {
   secrets: FakeSecret[] = [];
   operations: any[] = [];
   jobs: any[] = [];
+  /** `conversation_messages`, each with its conversation embedded: `{ id, conversation_id, metadata, conversations: { workspace_id } }`. */
+  messages: any[] = [];
+  /** How often each table was read. */
+  reads: Record<string, number> = {};
   /** Forces the next update of a table to fail (DB transition failure tests). */
   failNextUpdate: string | null = null;
   /** Forces the next insert into a table to fail. */
   failNextInsert: string | null = null;
+  /** Forces the next read of a table to fail. */
+  failNextSelect: string | null = null;
 
   reset() {
     this.integrations = [];
     this.secrets = [];
     this.operations = [];
     this.jobs = [];
+    this.messages = [];
+    this.reads = {};
     this.failNextUpdate = null;
     this.failNextInsert = null;
+    this.failNextSelect = null;
   }
 
   newIntegration(input: Partial<FakeIntegration> & { workspace_id: string; installation_id: string }): FakeIntegration {
@@ -125,6 +135,7 @@ export class FakeChannelsDb {
     if (table === 'plugin_secrets') return this.secrets;
     if (table === 'channel_provider_operations') return this.operations;
     if (table === 'channel_jobs') return this.jobs;
+    if (table === 'conversation_messages') return this.messages;
     if (table === 'channel_delivery_attempts') return [];
     throw new Error(`FakeChannelsDb: unsupported table ${table}`);
   }
@@ -204,15 +215,24 @@ export class FakeChannelsDb {
         rows() {
           return db.rowsFor(table).filter((row) => filters.every((f) => f(row))).map(project);
         },
+        /** A failed read, once, when the test asked for one. */
+        failure() {
+          db.reads[table] = (db.reads[table] ?? 0) + 1;
+          if (db.failNextSelect !== table) return null;
+          db.failNextSelect = null;
+          return { data: null, error: { message: 'simulated read failure' } };
+        },
         async maybeSingle() {
-          return { data: api.rows()[0] ?? null, error: null };
+          return api.failure() ?? { data: api.rows()[0] ?? null, error: null };
         },
         async single() {
+          const failure = api.failure();
+          if (failure) return failure;
           const row = api.rows()[0];
           return row ? { data: row, error: null } : { data: null, error: { message: 'not found' } };
         },
         then(resolve: (v: any) => void) {
-          resolve({ data: api.rows(), error: null });
+          resolve(api.failure() ?? { data: api.rows(), error: null });
         },
       };
       return api;

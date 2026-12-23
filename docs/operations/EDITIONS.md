@@ -128,7 +128,9 @@ them from the panel:
   language; the delivery failure the inviter reads stays in theirs
   (`server/services/invitations/worker.ts`).
 - The installed web app's manifest follows the dashboard's languages
-  (`server/routes/manifest.ts`), like the dashboard itself.
+  (`server/routes/manifest.ts`), like the dashboard itself. While the
+  branding cannot be read it answers 503, so a browser keeps the manifest it
+  has.
 
 The phone country stays Iran (+98) in the Iranian edition whatever the
 dashboard's language (`src/lib/phone-countries.ts`, `EDITION_PROFILE`).
@@ -223,7 +225,8 @@ creates its row. Every server read and write names the edition
 (`server/services/editionSettings.ts`): the apps' loaders serve the defaults
 without a read while the edition cannot be told, and Super Admin answers 503
 (`EDITION_UNAVAILABLE`) rather than show or write a guessed edition's row.
-Caches are kept per edition. 257 put the rows that existed in the edition the
+Caches are kept per edition; when the row itself cannot be read, the one last
+read stays in force and is read again after 5 seconds. 257 put the rows that existed in the edition the
 deployment ran when it was applied; `public.platform_edition()` (the same
 rule as `resolveEdition`) is the column's default, for code that does not name
 the edition. The App Review demo account is one per database: its status

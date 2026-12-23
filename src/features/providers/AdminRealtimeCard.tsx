@@ -6,7 +6,7 @@
  * No workspace-level overrides in this phase.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -33,22 +33,15 @@ import { RealtimeTopologyTab } from './RealtimeTopologyTab';
 
 const SECRET_PLACEHOLDER = '••••••••';
 
-function hasMaskedSecret(value?: string) {
-  return typeof value === 'string' && value.includes('•');
-}
-
-function toSecretInputValue(value?: string) {
-  return value ? SECRET_PLACEHOLDER : '';
-}
-
 export function AdminRealtimeCard() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [configOpen, setConfigOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ status: string; message?: string } | null>(null);
 
-  const { data: config, isLoading } = useQuery({
+  const { data: config, isLoading, refetch } = useQuery({
     queryKey: ['admin-realtime-config'],
     queryFn: realtimeAdminApi.getConfig,
   });
@@ -66,6 +59,13 @@ export function AdminRealtimeCard() {
         description: r.message || `Status: ${r.status}`,
         variant: r.status === 'healthy' ? 'default' : 'destructive',
       });
+    } catch (err) {
+      setTestResult(null);
+      toast({
+        title: t('adminProviders.panel.testFailed'),
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'destructive',
+      });
     } finally {
       setTesting(false);
     }
@@ -75,6 +75,21 @@ export function AdminRealtimeCard() {
     return (
       <Card className="bg-card border-border">
         <CardContent className="py-6 text-center text-muted-foreground text-xs">Loading realtime config…</CardContent>
+      </Card>
+    );
+  }
+
+  // Without the saved settings there is nothing true to show or to edit.
+  if (!config) {
+    return (
+      <Card className="bg-card border-destructive/30">
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p role="alert" className="text-sm text-destructive">{t('adminProviders.panel.settingsLoadFailed')}</p>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            <RefreshCw className="h-3.5 w-3.5 me-1.5" />
+            {t('adminProviders.panel.retry')}
+          </Button>
+        </CardContent>
       </Card>
     );
   }
@@ -185,7 +200,7 @@ function RealtimeConfigDialog({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  config?: RealtimeAdminConfig;
+  config: RealtimeAdminConfig;
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
@@ -193,17 +208,25 @@ function RealtimeConfigDialog({
   const [enabled, setEnabled] = useState(true);
   const [fallbackPolicy, setFallbackPolicy] = useState<'lenient' | 'strict'>('lenient');
   const [centrifugo, setCentrifugo] = useState<NonNullable<RealtimeAdminConfig['centrifugo']>>({});
+  // As typed: a list parsed on every key would swallow the comma just typed.
+  const [originsText, setOriginsText] = useState('');
 
+  // Filled once per opening: a refresh in the background keeps what is typed.
+  const seeded = useRef(false);
   useEffect(() => {
-    if (!open || !config) return;
+    if (!open) { seeded.current = false; return; }
+    if (seeded.current) return;
+    seeded.current = true;
     setVendor(config.vendor);
     setEnabled(config.enabled);
     setFallbackPolicy(config.fallback_policy);
     setCentrifugo({
       ...(config.centrifugo ?? {}),
-      api_key: toSecretInputValue(config.centrifugo?.api_key),
-      token_hmac_secret: toSecretInputValue(config.centrifugo?.token_hmac_secret),
+      // Saved secrets show as dots behind an empty field; blank keeps them.
+      api_key: '',
+      token_hmac_secret: '',
     });
+    setOriginsText((config.centrifugo?.allowed_origins ?? []).join(', '));
   }, [open, config]);
 
   const save = useMutation({
@@ -212,10 +235,13 @@ function RealtimeConfigDialog({
         vendor, enabled, fallback_policy: fallbackPolicy,
       };
       if (vendor === 'centrifugo') {
-        // Strip masked secrets — empty string means "do not change".
-        const c: typeof centrifugo = { ...centrifugo };
-        if (!c.api_key || hasMaskedSecret(c.api_key)) delete c.api_key;
-        if (!c.token_hmac_secret || hasMaskedSecret(c.token_hmac_secret)) delete c.token_hmac_secret;
+        const c: typeof centrifugo = {
+          ...centrifugo,
+          allowed_origins: originsText.split(',').map((s) => s.trim()).filter(Boolean),
+        };
+        // Blank means "do not change".
+        if (!c.api_key?.trim()) delete c.api_key;
+        if (!c.token_hmac_secret?.trim()) delete c.token_hmac_secret;
         payload.centrifugo = c;
       }
       return realtimeAdminApi.saveConfig(payload);
@@ -312,8 +338,8 @@ function RealtimeConfigDialog({
                 className="bg-input border-border text-foreground" />
             </FieldRow>
             <FieldRow label="Allowed Origins (CSV)">
-              <Input value={(centrifugo.allowed_origins ?? []).join(',')}
-                onChange={(e) => updateC('allowed_origins', e.target.value.split(',').map(s => s.trim()).filter(Boolean))}
+              <Input value={originsText}
+                onChange={(e) => setOriginsText(e.target.value)}
                 placeholder="https://app.yourdomain.com,https://*.yourdomain.com"
                 className="bg-input border-border text-foreground" />
             </FieldRow>
@@ -388,7 +414,8 @@ function FieldRow({ label, hint, children }: { label: string; hint?: string; chi
 
 // ─── Audit dialog ───────────────────────────────────────────────────
 function RealtimeAuditDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { data: entries = [], isLoading } = useQuery({
+  const { t } = useTranslation();
+  const { data: entries = [], isLoading, isError } = useQuery({
     queryKey: ['admin-realtime-audit'],
     queryFn: realtimeAdminApi.audit,
     enabled: open,
@@ -402,6 +429,8 @@ function RealtimeAuditDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         </DialogHeader>
         {isLoading ? (
           <div className="text-xs text-muted-foreground py-4 text-center">Loading…</div>
+        ) : isError && entries.length === 0 ? (
+          <div role="alert" className="text-xs text-destructive py-4 text-center">{t('adminProviders.panel.changeLogLoadFailed')}</div>
         ) : entries.length === 0 ? (
           <div className="text-xs text-muted-foreground py-4 text-center">No audit entries yet.</div>
         ) : (

@@ -45,7 +45,7 @@ export async function readRealtimeConfig(config: ServerConfig): Promise<Realtime
   }
 
   // Stored shape from existing setGlobalDefaultProvider(): { provider_name, config }
-  const raw = data.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> & { centrifugo?: any } } | RealtimeProviderConfig;
+  const raw = data.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> } | RealtimeProviderConfig;
   const merged = normalize(raw);
   cache = { value: merged, loadedAt: Date.now() };
   return merged;
@@ -97,14 +97,14 @@ export async function saveRealtimeConfig(
 }
 
 function normalize(
-  raw: { provider_name?: string; config?: any } | RealtimeProviderConfig
+  raw: { provider_name?: string; config?: Partial<RealtimeProviderConfig> } | RealtimeProviderConfig
 ): RealtimeProviderConfig {
   // Two possible shapes:
   //   (a) modern: { vendor, enabled, fallback_policy, ... }
   //   (b) legacy: { provider_name, config: { ... } }
-  let src: any = raw;
-  if (src && 'provider_name' in src) {
-    src = { vendor: src.provider_name, ...(src.config || {}) };
+  let src = raw as Omit<Partial<RealtimeProviderConfig>, 'vendor'> & { vendor?: string };
+  if (raw && 'provider_name' in raw) {
+    src = { vendor: raw.provider_name, ...(raw.config || {}) };
   }
   const vendor = (src?.vendor === 'centrifugo' || src?.vendor === 'supabase' || src?.vendor === 'disabled' || src?.vendor === 'polling_builtin')
     ? src.vendor
@@ -124,7 +124,7 @@ function normalize(
  * and no `nodes` — it normalizes to `single_memory` with an empty registry,
  * so every existing installation keeps working with zero manual changes.
  */
-function normalizeCentrifugo(raw: any): RealtimeProviderConfig['centrifugo'] {
+function normalizeCentrifugo(raw: RealtimeProviderConfig['centrifugo']): RealtimeProviderConfig['centrifugo'] {
   if (!raw || typeof raw !== 'object') return undefined;
   const nodes = normalizeNodes(raw.nodes);
   return {

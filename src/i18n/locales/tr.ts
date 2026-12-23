@@ -11505,6 +11505,7 @@ const tr: TranslationKeys = {
       editRule: 'Akıllı eylemi düzenle',
       noRules: 'Henüz akıllı eylem yok. İlkini oluşturun; widget sohbetleri sizin yerinize başlatsın.',
       statusLabel: { draft: 'Taslak', active: 'Aktif', paused: 'Duraklatıldı' },
+      unpublishedChanges: 'Yayınlanmamış değişiklikler',
       steps: { trigger: 'Tetikleyici', audience: 'Hedef kitle', message: 'Mesaj', schedule: 'Zamanlama ve sıklık', review: 'Gözden geçir' },
       fields: {
         name: 'Dahili ad',
@@ -11635,6 +11636,7 @@ const tr: TranslationKeys = {
           elapsedOf: '{{required}} sn içinde {{elapsed}} sn',
           scrollOf: '%{{required}} içinde %{{current}}',
           shownOf: '{{cap}} içinde {{shown}} gösterim',
+          hoursOf: '{{cap}} saat içinde {{elapsed}} saat',
         },
         timeline: {
           idle: 'Sayfa yüklendi',

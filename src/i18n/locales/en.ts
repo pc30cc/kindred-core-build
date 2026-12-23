@@ -11522,6 +11522,7 @@ const en = {
       editRule: 'Edit smart action',
       noRules: 'No smart action yet. Create your first one to let the widget start conversations for you.',
       statusLabel: { draft: 'Draft', active: 'Active', paused: 'Paused' },
+      unpublishedChanges: 'Unpublished changes',
       steps: { trigger: 'Trigger', audience: 'Audience', message: 'Message', schedule: 'Schedule & frequency', review: 'Review' },
       fields: {
         name: 'Internal name',
@@ -11654,6 +11655,7 @@ const en = {
           elapsedOf: '{{elapsed}}s of {{required}}s',
           scrollOf: '{{current}}% of {{required}}%',
           shownOf: 'shown {{shown}} of {{cap}}',
+          hoursOf: '{{elapsed}}h of {{cap}}h',
         },
         timeline: {
           idle: 'Page loaded',

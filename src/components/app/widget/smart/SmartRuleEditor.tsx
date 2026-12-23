@@ -18,15 +18,13 @@ import { cn } from '@/lib/utils';
 import {
   SMART_ACTIONS, SMART_CONDITION_FIELDS, SMART_FREQUENCY_MODES, SMART_LIMITS,
   SMART_OPERATORS, SMART_PRESENTATIONS, SMART_TRIGGERS, SMART_VARIABLES,
-  validateSmartRuleForPublish, withoutEmptyLanguages, type SmartRuleDraft,
+  operatorFitsField, operatorForField, validateSmartRuleForPublish, withoutEmptyLanguages, type SmartRuleDraft,
 } from '@/lib/widget/smartRules';
 import { isSafeSmartUrl } from '@/lib/widget/smartEngine';
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
 
 const STEPS = ['trigger', 'audience', 'message', 'schedule', 'review'] as const;
 type Step = (typeof STEPS)[number];
-
-const NUMERIC_FIELDS = new Set(['session_page_count']);
 
 const FIELD_CHOICES: Partial<Record<string, string[]>> = {
   device: ['desktop', 'mobile', 'tablet'],
@@ -209,7 +207,10 @@ export function SmartRuleEditor({
                 };
                 return (
                   <div key={index} className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/60 p-2">
-                    <Select value={cond.field} onValueChange={(v) => update({ field: v as typeof cond.field, value: '' })}>
+                    <Select value={cond.field} onValueChange={(v) => {
+                      const field = v as typeof cond.field;
+                      update({ field, operator: operatorForField(field, cond.operator), value: '' });
+                    }}>
                       <SelectTrigger className="h-9 w-[190px] text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {SMART_CONDITION_FIELDS.map((f) => (
@@ -221,7 +222,7 @@ export function SmartRuleEditor({
                       <SelectTrigger className="h-9 w-[150px] text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {SMART_OPERATORS
-                          .filter((op) => NUMERIC_FIELDS.has(cond.field) ? true : op !== 'gt' && op !== 'lt')
+                          .filter((op) => operatorFitsField(cond.field, op))
                           .map((op) => (
                             <SelectItem key={op} value={op}>{t(`widgetPage.smart.audience.operators.${op}` as TranslationKey)}</SelectItem>
                           ))}

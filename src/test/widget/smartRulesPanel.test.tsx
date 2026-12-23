@@ -6,7 +6,11 @@
  *     neither keeps the rule from being published;
  *   - only variables the visitor's page fills are offered;
  *   - duplicating or removing a rule and changing an AI nudge setting say
- *     when they failed.
+ *     when they failed;
+ *   - saving a rule changes what is written, never whether visitors get it:
+ *     only publishing, unpublishing and the switch do, and a live rule with
+ *     changes nobody published says so;
+ *   - "greater than" and "less than" are for numbers.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
@@ -28,7 +32,7 @@ vi.mock('@/components/app/widget/smart/SmartRulePreviewStudio', () => ({ SmartRu
 
 import { SmartRuleEditor } from '@/components/app/widget/smart/SmartRuleEditor';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
-import { SMART_VARIABLES, createEmptySmartRule, type SmartRuleDraft } from '@/lib/widget/smartRules';
+import { SMART_VARIABLES, createEmptySmartRule, operatorForField, validateSmartRuleForPublish, type SmartRuleDraft } from '@/lib/widget/smartRules';
 
 const LOCALES = { en: 'English', fa: 'Persian', tr: 'Turkish' };
 const ready = (locales: Record<string, { title: string; body: string; cta_label: string }> = {}): SmartRuleDraft => {
@@ -85,6 +89,27 @@ describe('the languages of a message', () => {
     expect(Object.keys(current.content_config.locales)).toEqual(['en']);
     expect(publish().disabled).toBe(true);
   });
+});
+
+describe('a condition that compares numbers', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const withCondition = (field: string, operator: string, value: string) => ({
+    ...ready(), id: ID, workspace_id: ID, status: 'active',
+    audience_config: { match: 'all', conditions: [{ field, operator, value }], groups: [] },
+  }) as unknown as SmartRuleDraft;
+
+  it('is published for the pages of a session, not for text', () => {
+    expect(validateSmartRuleForPublish(withCondition('session_page_count', 'gt', '3'))).toEqual([]);
+    for (const operator of ['gt', 'lt']) {
+      expect(validateSmartRuleForPublish(withCondition('page_path', operator, '/pricing')))
+        .toEqual([{ path: 'audience_config.conditions.0.operator', message: 'number_field_only' }]);
+    }
+  });
+
+  it.each([['gt', 'page_path', 'equals'], ['gt', 'session_page_count', 'gt'], ['contains', 'page_path', 'contains']])(
+    'with "%s", a change of the field to %s leaves "%s"', (operator, field, left) => {
+      expect(operatorForField(field as 'page_path', operator as 'gt')).toBe(left);
+    });
 });
 
 describe('the variables offered', () => {
@@ -149,5 +174,65 @@ describe('an action that fails', () => {
     fireEvent.click((await rowButtons())[0]);
     fireEvent.click(screen.getAllByRole('button', { name: /^5/ })[0]);
     expect((screen.getByRole('button', { name: /publish/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('saving a rule', () => {
+  const stored = (status: 'draft' | 'active' | 'paused', over = {}) => ({
+    ...ready(), id: '11111111-1111-4111-8111-111111111111', workspace_id: '22222222-2222-4222-8222-222222222222', status, ...over,
+  });
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const writes: Array<{ method: string; path: string; body: Record<string, unknown> | null }> = [];
+
+  const open = (rules: unknown[], answer: (path: string) => Response = () => json({ rule: rules[0] })) => {
+    writes.length = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^.*\/smart-rules/, '');
+      if (init?.method) {
+        writes.push({ method: init.method, path, body: init.body ? JSON.parse(String(init.body)) : null });
+        return answer(path);
+      }
+      if (/ai-nudge-settings/.test(url)) return json({ settings: null, effective: null, error: 'x' }, 503);
+      return json(/stats$/.test(url) ? { stats: {} } : { rules });
+    }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SmartRulesTab workspaceId="ws-1" masterEnabled onToggleMaster={() => {}} locale="en" locales={['en']} localeLabels={LOCALES} />
+      </QueryClientProvider>,
+    );
+  };
+  const edit = async (button: RegExp) => {
+    const card = (await screen.findByText('Pricing help')).closest('.card-elevated')!;
+    fireEvent.click([...card.querySelectorAll('button')].slice(-3)[0]);
+    fireEvent.change(screen.getByDisplayValue('Pricing help'), { target: { value: 'Pricing, new' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /^5/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+  };
+
+  it.each(['active', 'paused'] as const)('%s: a saved draft writes what changed and leaves its delivery alone', async (status) => {
+    open([stored(status)]);
+    await edit(/save draft/i);
+    expect(writes.map((w) => w.method)).toEqual(['PATCH']);
+    expect(writes[0].body).toMatchObject({ name: 'Pricing, new' });
+    expect(writes[0].body).not.toHaveProperty('status');
+  });
+
+  it('a live rule is not taken down on the way to its next version', async () => {
+    open([stored('active')], (path) => (/publish$/.test(path) ? json({ error: 'internal_error' }, 500) : json({ rule: stored('active') })));
+    await edit(/publish/i);
+    expect(writes.map((w) => `${w.method} ${w.path.split('/').slice(2).join('/')}`)).toEqual(['PATCH ', 'POST publish']);
+    expect(writes[0].body).not.toHaveProperty('status');
+  });
+
+  it('a live rule with changes nobody published says so', async () => {
+    open([stored('active', { unpublished_changes: true })]);
+    expect(await screen.findByText('Unpublished changes')).toBeTruthy();
+  });
+
+  it('one without, and one that is not live, do not', async () => {
+    open([stored('active', { unpublished_changes: false }), stored('paused', { id: '33333333-3333-4333-8333-333333333333', unpublished_changes: true })]);
+    await waitFor(() => expect(screen.getAllByText('Pricing help')).toHaveLength(2));
+    expect(screen.queryByText('Unpublished changes')).toBeNull();
   });
 });

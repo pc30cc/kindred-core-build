@@ -178,6 +178,11 @@ export function SmartRulesTab({
                         >
                           {t(`widgetPage.smart.statusLabel.${rule.status}` as TranslationKey)}
                         </Badge>
+                        {rule.status === 'active' && rule.unpublished_changes && (
+                          <Badge variant="outline" className="border-warning/40 bg-warning/10 text-[10px] text-warning">
+                            {t('widgetPage.smart.unpublishedChanges')}
+                          </Badge>
+                        )}
                       </div>
                       <p className="mt-1 truncate text-[11px] text-muted-foreground">
                         {t(`widgetPage.smart.trigger.${rule.trigger_config?.type}` as TranslationKey)}

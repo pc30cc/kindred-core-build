@@ -11503,6 +11503,7 @@ const fa: TranslationKeys = {
       editRule: 'ویرایش حرکت هوشمند',
       noRules: 'هنوز هیچ حرکت هوشمندی نساخته‌اید. اولین مورد را بسازید تا ویجت به‌جای شما گفتگو را شروع کند.',
       statusLabel: { draft: 'پیش‌نویس', active: 'فعال', paused: 'متوقف' },
+      unpublishedChanges: 'تغییرات منتشرنشده',
       steps: { trigger: 'محرک', audience: 'مخاطب', message: 'پیام', schedule: 'زمان‌بندی و تکرار', review: 'بازبینی' },
       fields: {
         name: 'نام داخلی',
@@ -11633,6 +11634,7 @@ const fa: TranslationKeys = {
           elapsedOf: '{{elapsed}} از {{required}} ثانیه',
           scrollOf: '{{current}}٪ از {{required}}٪',
           shownOf: '{{shown}} از {{cap}} نمایش',
+          hoursOf: '{{elapsed}} از {{cap}} ساعت',
         },
         timeline: {
           idle: 'بارگذاری صفحه',

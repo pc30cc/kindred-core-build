@@ -18,6 +18,8 @@ import { getServiceClient } from '../supabase.js';
 import {
   resolveRealtimeProvider,
   loadRealtimeConfig,
+  readRealtimeConfig,
+  settingsErrorStatus,
   saveRealtimeConfig,
   maskedConfig,
   getCentrifugoDriver,
@@ -1236,8 +1238,12 @@ realtimeRouter.get('/admin/visitor-presence', requireAdmin, async (req, res) => 
 
 realtimeRouter.get('/admin/config', requireAdmin, async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
-  const cfg = await loadRealtimeConfig(config, true);
-  res.json({ config: maskedConfig(cfg) });
+  try {
+    res.json({ config: maskedConfig(await readRealtimeConfig(config)) });
+  } catch (err) {
+    console.error('[realtime/admin/config GET] error:', err);
+    res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
+  }
 });
 
 const adminUpdateSchema = z.object({
@@ -1269,7 +1275,7 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
     const parsed = adminUpdateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid payload', details: parsed.error.flatten() });
 
-    const prev = await loadRealtimeConfig(config, true);
+    const prev = await readRealtimeConfig(config);
 
     // Merge: keep previously stored secrets if the new payload omits them
     // (so admins can update non-secret fields without re-entering keys).
@@ -1326,7 +1332,7 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
     res.json({ ok: true, config: maskedConfig(next) });
   } catch (err) {
     console.error('[realtime/admin/config PUT] error:', err);
-    res.status(500).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1454,7 +1460,7 @@ async function auditNodeAction(
 realtimeRouter.get('/admin/nodes', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     const nodes = await listNodes(config);
     const health = nodes.length
       ? await getClusterHealth(nodes, cfg.centrifugo?.api_key || '', { force: req.query.refresh === '1' })
@@ -1482,7 +1488,7 @@ realtimeRouter.post('/admin/nodes', requireAdmin, async (req, res) => {
     await auditNodeAction(req, res, 'node_add', { id: parsed.data.id ?? null, ws_url: parsed.data.ws_url });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1495,7 +1501,7 @@ realtimeRouter.put('/admin/nodes/:id', requireAdmin, async (req, res) => {
     await auditNodeAction(req, res, 'node_update', { id: req.params.id, patch: parsed.data });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1506,7 +1512,7 @@ realtimeRouter.delete('/admin/nodes/:id', requireAdmin, async (req, res) => {
     await auditNodeAction(req, res, 'node_remove', { id: req.params.id });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1523,7 +1529,7 @@ realtimeRouter.post('/admin/nodes/:id/drain', requireAdmin, async (req, res) => 
     await auditNodeAction(req, res, draining ? 'node_drain' : 'node_resume', { id: req.params.id });
     res.json({ ok: true, nodes });
   } catch (err) {
-    res.status(400).json({ error: errMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 400)).json({ error: errMessage(err) || 'Internal error' });
   }
 });
 
@@ -1531,7 +1537,7 @@ realtimeRouter.post('/admin/nodes/:id/drain', requireAdmin, async (req, res) => 
 realtimeRouter.post('/admin/nodes/:id/test', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     const nodes = await listNodes(config);
     const node = nodes.find((n) => n.id === req.params.id);
     if (!node) return res.status(404).json({ error: 'Node not found' });
@@ -1546,7 +1552,7 @@ realtimeRouter.post('/admin/nodes/:id/test', requireAdmin, async (req, res) => {
 realtimeRouter.post('/admin/nodes/test-all', requireAdmin, async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const cfg = await loadRealtimeConfig(config, true);
+    const cfg = await readRealtimeConfig(config);
     const nodes = await listNodes(config);
     const health = await getClusterHealth(nodes, cfg.centrifugo?.api_key || '', { force: true });
     res.json({ health });

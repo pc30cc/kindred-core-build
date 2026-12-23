@@ -16,13 +16,15 @@ import { getServiceClient } from '../supabase.js';
 import { getClientIp } from '../utils/clientIp.js';
 import {
   loadControlPlane,
+  readControlPlane,
   saveControlPlane,
   diffControlPlane,
   DEFAULT_CONTROL_PLANE,
   type RealtimeControlPlaneConfig,
   type RealtimeProviderId,
 } from '../services/realtime/controlPlane.js';
-import { resolveRealtimeProvider, loadRealtimeConfig } from '../services/realtime/index.js';
+import { resolveRealtimeProvider, readRealtimeConfig, settingsErrorStatus } from '../services/realtime/index.js';
+import { resolveEffectivePolicy, SAFE_DEFAULT_POLICY_VERSION } from '../services/realtime/effectivePolicy.js';
 import { loadFailoverState } from '../services/realtime/failoverState.js';
 import { runFailoverTickOnce } from '../services/realtime/failoverTicker.js';
 import { recordRealtimeProviderAudit } from '../services/realtime/providerAudit.js';
@@ -85,9 +87,9 @@ realtimeControlRouter.get('/', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const [settings, resolved, provider] = await Promise.all([
-      loadControlPlane(config, true),
+      readControlPlane(config),
       resolveRealtimeProvider(config, { skipHealth: true }),
-      loadRealtimeConfig(config, true),
+      readRealtimeConfig(config),
     ]);
     res.json({
       settings,
@@ -102,8 +104,22 @@ realtimeControlRouter.get('/', async (req, res) => {
     });
   } catch (err) {
     console.error('[realtime/admin/control GET]', err);
-    res.status(500).json({ error: errorMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errorMessage(err) || 'Internal error' });
   }
+});
+
+/**
+ * GET /api/realtime/admin/control/effective
+ * The realtime policy every connect answers with right now. It is the
+ * platform's, not a workspace's, so it needs no workspace. The permissive
+ * fallback of a failed read is not reported as the live policy.
+ */
+realtimeControlRouter.get('/effective', async (req, res) => {
+  const policy = await resolveEffectivePolicy(serverConfigOf(req));
+  if (policy.policy_version === SAFE_DEFAULT_POLICY_VERSION) {
+    return res.status(503).json({ error: 'The realtime policy could not be read. Try again.' });
+  }
+  res.json({ policy });
 });
 
 /**
@@ -121,7 +137,7 @@ realtimeControlRouter.put('/', async (req, res) => {
         .status(400)
         .json({ error: 'Invalid payload', details: parsed.error.flatten() });
     }
-    const prev = await loadControlPlane(config, true);
+    const prev = await readControlPlane(config);
     const merged: RealtimeControlPlaneConfig = { ...prev, ...parsed.data } as RealtimeControlPlaneConfig;
     const next = await saveControlPlane(config, merged);
     const diff = diffControlPlane(prev, next);
@@ -139,7 +155,7 @@ realtimeControlRouter.put('/', async (req, res) => {
     res.json({ ok: true, settings: next });
   } catch (err) {
     console.error('[realtime/admin/control PUT]', err);
-    res.status(500).json({ error: errorMessage(err) || 'Internal error' });
+    res.status(settingsErrorStatus(err, 500)).json({ error: errorMessage(err) || 'Internal error' });
   }
 });
 

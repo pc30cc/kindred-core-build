@@ -26,6 +26,7 @@ import { isMissingRpcError } from '../widget/visitorLiveness.js';
 let storedConfig: any = null;
 vi.mock('./store.js', () => ({
   loadRealtimeConfig: async () => storedConfig,
+  readRealtimeConfig: async () => storedConfig,
   saveRealtimeConfig: async () => {},
   invalidateRealtimeCache: () => {},
 }));

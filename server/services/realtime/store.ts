@@ -8,6 +8,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { RuntimeSettingsReadError } from './settingsReadError.js';
 import { normalizeNodes, resolveDeploymentMode, type RealtimeProviderConfig } from './types.js';
 
 const CACHE_TTL_MS = 30_000;
@@ -22,14 +23,13 @@ const DEFAULT_CONFIG: RealtimeProviderConfig = {
   fallback_vendor: 'polling_builtin',
 };
 
-export async function loadRealtimeConfig(
-  config: ServerConfig,
-  forceRefresh = false
-): Promise<RealtimeProviderConfig> {
-  if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
-    return cache.value ?? DEFAULT_CONFIG;
-  }
-
+/**
+ * The stored settings for a screen that shows them or a save that merges a
+ * change into them: read now, and a failed read throws. The lenient loader
+ * below answers with defaults instead, which a save would then write over the
+ * real settings, credentials and nodes included.
+ */
+export async function readRealtimeConfig(config: ServerConfig): Promise<RealtimeProviderConfig> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('app_runtime_config')
@@ -37,11 +37,7 @@ export async function loadRealtimeConfig(
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
 
-  if (error) {
-    console.warn('[Realtime] failed to load config:', error.message);
-    cache = { value: null, loadedAt: Date.now() };
-    return DEFAULT_CONFIG;
-  }
+  if (error) throw new RuntimeSettingsReadError('realtime', error.message);
 
   if (!data || !data.value) {
     cache = { value: null, loadedAt: Date.now() };
@@ -53,6 +49,24 @@ export async function loadRealtimeConfig(
   const merged = normalize(raw);
   cache = { value: merged, loadedAt: Date.now() };
   return merged;
+}
+
+/** For the connect and publish paths: never throws, a failed read is the defaults. */
+export async function loadRealtimeConfig(
+  config: ServerConfig,
+  forceRefresh = false
+): Promise<RealtimeProviderConfig> {
+  if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
+    return cache.value ?? DEFAULT_CONFIG;
+  }
+  try {
+    return await readRealtimeConfig(config);
+  } catch (err) {
+    if (!(err instanceof RuntimeSettingsReadError)) throw err;
+    console.warn('[Realtime] failed to load config:', err.detail);
+    cache = { value: null, loadedAt: Date.now() };
+    return DEFAULT_CONFIG;
+  }
 }
 
 export function invalidateRealtimeCache(): void {

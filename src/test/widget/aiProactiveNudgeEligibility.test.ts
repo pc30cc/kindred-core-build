@@ -81,6 +81,62 @@ describe('matchesPathPattern', () => {
   it('does not match a wildcard prefix for an unrelated path', () => {
     expect(matchesPathPattern('/about', '/features*')).toBe(false);
   });
+  it.each<[string, string, boolean]>([
+    // A closing "/*" is that page and everything under it, not its namesakes.
+    ['/shop', '/shop/*', true],
+    ['/shop/', '/shop/*', true],
+    ['/shop/shoes/red', '/shop/*', true],
+    ['/shopping', '/shop/*', false],
+    ['/shop-policy', '/shop/*', false],
+    ['/shopping', '/shop*', true],
+    ['/', '/*', true],
+    ['/anything/at/all', '/*', true],
+    ['/anything/at/all', '*', true],
+    // "*" holds wherever it stands in the line.
+    ['/fa/checkout', '*/checkout', true],
+    ['/checkout', '*/checkout', true],
+    ['/fa/checkout/', '*/checkout/', true],
+    ['/fa/checkout/done', '*/checkout', false],
+    ['/fa/checkout/done', '*/checkout/*', true],
+    ['/fa/checkouts', '*/checkout/*', false],
+    ['/fa/12/pay', '/fa/*/pay', true],
+    ['/fa/pay', '/fa/*/pay', false],
+    ['/en/12/pay', '/fa/*/pay', false],
+    ['/fa/my-checkout-page', '*checkout*', true],
+    ['/fa/cart', '*checkout*', false],
+    ['/a/b/c/b', '/a*b', true],
+    ['/aba', '/ab*ba', false],
+    ['/shop/x', '/shop/**', true],
+    ['/shop', '/shop?*', true],
+    ['/fa/سفارش/12/پرداخت', '/fa/*/پرداخت', true],
+    // Anything else in the line is itself.
+    ['/a.b', '/a.b*', true],
+    ['/axb', '/a.b*', false],
+    ['/a(b', '/a(b*', true],
+    // A page named without its first slash.
+    ['/pricing', 'pricing', true],
+    ['/pricing/pro', 'pricing/*', true],
+    ['/fa/pricing', 'pricing', false],
+    ['/pricing', '', false],
+  ])('%s on the line %s: %s', (path, pattern, expected) => {
+    expect(matchesPathPattern(path, pattern)).toBe(expected);
+    expect(matchesPathPattern(new URL(path, 'https://shop.example').pathname, pattern)).toBe(expected);
+  });
+  it('a long address and a line full of stars are settled at once', () => {
+    const started = Date.now();
+    expect(matchesPathPattern(`/${'a'.repeat(500)}`, `/${'*a'.repeat(140)}*b`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+  it('an exclusion with a star in front keeps the AI nudge off those pages', () => {
+    const on = (path: string) => evaluateAiProactiveEligibility(
+      { mode: 'active', maxPerSession: 2, cooldownSeconds: 60, excludePaths: ['*/checkout'] },
+      baseCtx({ visitor: { isReturning: true, sessionPageCount: 3 }, signals: { elapsedMs: 60_000, scrollPercent: 80, inactiveMs: 0, exitIntent: false } }),
+      baseJourney({ current: { path, ts: 1 } }),
+      undefined,
+    ).reasons[0];
+    expect(on('/fa/checkout')).toBe('AI_PATH_EXCLUDED');
+    expect(on('/fa/cart')).toBe('AI_ELIGIBLE');
+  });
 });
 
 describe('computeAiProactiveScore', () => {

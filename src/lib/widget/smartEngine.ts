@@ -788,16 +788,32 @@ export function normalizeTopicFromPath(path: string): string {
   return seg.toLowerCase().slice(0, 40);
 }
 
-/** `*` suffix = prefix match, otherwise exact path match (leading slash normalized). */
+/** `*` in `glob` is any text, wherever it stands; everything else is itself. */
+function matchesGlob(text: string, glob: string): boolean {
+  const parts = glob.split('*');
+  if (parts.length === 1) return text === glob;
+  if (!text.startsWith(parts[0])) return false;
+  let at = parts[0].length;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const found = text.indexOf(parts[i], at);
+    if (found === -1) return false;
+    at = found + parts[i].length;
+  }
+  const last = parts[parts.length - 1];
+  return text.length - last.length >= at && text.endsWith(last);
+}
+
+/**
+ * One line of a page list, against the page's path: that page alone, or with
+ * `*` as a wildcard (`/features*`). A line that closes with a slash and a `*`
+ * is that page and everything under it. The first slash may be left out.
+ */
 export function matchesPathPattern(path: string, pattern: string): boolean {
   const p = normalizePath(path);
   const raw = String(pattern || '').trim();
   if (!raw) return false;
-  if (raw.endsWith('*')) {
-    const prefix = normalizePath(raw.slice(0, -1) || '/');
-    return p === prefix || p.startsWith(prefix === '/' ? '/' : prefix + '/') || p.startsWith(prefix);
-  }
-  return p === normalizePath(raw);
+  const glob = normalizePath(/^[/*]/.test(raw) ? raw : `/${raw}`).replace(/\*{2,}/g, '*');
+  return matchesGlob(p, glob) || (glob.endsWith('/*') && matchesGlob(p, glob.slice(0, -2)));
 }
 
 function isPathTargeted(path: string, config: AiProactiveConfig): boolean {

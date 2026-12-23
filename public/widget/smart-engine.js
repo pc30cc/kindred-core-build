@@ -423,15 +423,25 @@ var __gs_smart_engine_module = (() => {
     const seg = p.split("/").filter(Boolean)[0] || "home";
     return seg.toLowerCase().slice(0, 40);
   }
+  function matchesGlob(text, glob) {
+    const parts = glob.split("*");
+    if (parts.length === 1) return text === glob;
+    if (!text.startsWith(parts[0])) return false;
+    let at = parts[0].length;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const found = text.indexOf(parts[i], at);
+      if (found === -1) return false;
+      at = found + parts[i].length;
+    }
+    const last = parts[parts.length - 1];
+    return text.length - last.length >= at && text.endsWith(last);
+  }
   function matchesPathPattern(path, pattern) {
     const p = normalizePath(path);
     const raw = String(pattern || "").trim();
     if (!raw) return false;
-    if (raw.endsWith("*")) {
-      const prefix = normalizePath(raw.slice(0, -1) || "/");
-      return p === prefix || p.startsWith(prefix === "/" ? "/" : prefix + "/") || p.startsWith(prefix);
-    }
-    return p === normalizePath(raw);
+    const glob = normalizePath(/^[/*]/.test(raw) ? raw : `/${raw}`).replace(/\*{2,}/g, "*");
+    return matchesGlob(p, glob) || glob.endsWith("/*") && matchesGlob(p, glob.slice(0, -2));
   }
   function isPathTargeted(path, config) {
     const excludes = config.excludePaths || [];

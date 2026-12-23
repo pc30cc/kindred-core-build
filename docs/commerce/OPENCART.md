@@ -435,11 +435,23 @@ store responses. `commerce_products` stays empty for OpenCart connections.
 ## 8. Tracking extension point
 
 Another extension can supply shipment tracking without modifying this one.
-Register an OpenCart event on trigger `webyar/order/tracking`, then append
-shipments to the second argument:
+Register an OpenCart event on trigger `catalog/webyar/order/tracking`
+(`catalog/respok/order/tracking` for the RESPOK package), then append
+shipments to the second argument. The `catalog/` in front is required: a
+storefront loads only the events whose trigger starts with it, and listens to
+them without it.
 
 ```php
-// OpenCart 4.1 — catalog controller method of YOUR extension
+// In YOUR extension's admin install() — OpenCart 4.1
+$this->load->model('setting/event');
+$this->model_setting_event->addEvent([
+	'code' => 'my_extension_tracking', 'description' => '', 'trigger' => 'catalog/webyar/order/tracking',
+	'action' => 'extension/my_extension/module/my_extension.webyarTracking', 'status' => 1, 'sort_order' => 0,
+]);
+// OpenCart 3.0
+$this->model_setting_event->addEvent('my_extension_tracking', 'catalog/webyar/order/tracking', 'extension/module/my_extension/webyarTracking', 1, 0);
+
+// OpenCart 4.1 — catalog controller method of YOUR extension (3.0: without the types)
 public function webyarTracking(array &$order, array &$shipments): void {
 	// $order = ['order_id' => int, 'store_id' => int, 'order_status_id' => int, 'shipping_method' => ?string]
 	$shipments[] = [

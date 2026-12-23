@@ -113,3 +113,34 @@ foreach (['products/search' => [], 'products/get' => ['ids' => [42]]] as $op => 
 $answer = $ask($db, 'products/search', ['sort' => 'rating'], $off);
 check('sorting by rating is reported as not supported then', $answer['status'] === 200 && $answer['body']['unsupported_filters'] === ['sort:reviews_turned_off'], $answer);
 check('and the review table is not read at all', array_filter($db->log, fn ($sql) => strpos($sql, 'oc_review`') !== false) === []);
+
+// ── the schema flags follow the OpenCart that is running ──────────────
+// Installed on 4.1.0.0 (SKU in `product`), upgraded to 4.1.0.4 (`product_code`); FakePlatform runs 4.1.0.4.
+$db = new FakeStoreDb(['product_code', 'return', 'product_discount.special']);
+$settings = new Settings(new Db($db, 'oc_'));
+$settings->set(0, 'schema', ['version' => '4.1.0.0', 'product_sku' => true, 'product_code' => false, 'connector' => Protocol::CONNECTOR_VERSION]);
+$answer = $ask($db, 'products/search', ['terms' => ['ABC1']]);
+$search = array_values(array_filter($db->log, fn ($sql) => strpos($sql, 'FROM `oc_product_to_store`') !== false));
+check('after an OpenCart upgrade a code is looked up where the new version keeps it', $answer['status'] === 200 && strpos($search[0] ?? '', '`oc_product_code`') !== false, $answer);
+$stored = $settings->get(0, 'schema');
+check('the new flags are stored, and the settings page still has its own upgrade steps to do', $stored['version'] === '4.1.0.4' && $stored['product_code'] === true && $stored['product_sku'] === false && !isset($stored['connector']), $stored);
+$db->log = [];
+$answer = $ask($db, 'health');
+$checks = fn () => count(array_filter($db->log, fn ($sql) => strpos($sql, 'information_schema') !== false));
+check('the next call reads the stored flags', in_array('returns.read', $answer['body']['capabilities'], true) && $checks() === 0, $checks());
+
+// The files of an upgrade are in place before its tables are changed.
+$db = new FakeStoreDb(['product.sku']);
+$settings = new Settings(new Db($db, 'oc_'));
+$ask($db, 'products/search', ['terms' => ['ABC1']]);
+$db->has = ['product_code'];
+$settings->set(0, 'schema', ['detected_at' => time() - 3600] + (array)$settings->get(0, 'schema'));
+$answer = $ask($db, 'products/search', ['terms' => ['ABC1']]);
+check('flags read in the middle of an upgrade do not stay', $answer['status'] === 200 && $settings->get(0, 'schema')['product_code'] === true, $answer);
+
+$db = new FakeStoreDb(['product_code']);
+$settings = new Settings(new Db($db, 'oc_'));
+$settings->set(0, 'schema', ['version' => '4.1.0.4', 'product_code' => true, 'connector' => Protocol::CONNECTOR_VERSION]);
+$db->log = [];
+$ask($db, 'products/search', ['terms' => ['ABC1']]);
+check('a shop that was not upgraded is not checked again', $checks() === 0, $checks());

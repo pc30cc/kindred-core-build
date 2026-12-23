@@ -134,6 +134,12 @@ the table, records the schema flags and re-registers the widget event
 versions, including that the files really changed
 (`tests/integration/upgrade_check.sh`).
 
+An OpenCart upgrade re-runs the same steps on the first admin visit. The
+machine endpoint does not wait for that visit: a call that finds another
+OpenCart version than the recorded one reads the schema flags again and
+stores them (again after 10 minutes until the visit, because an upgrade
+replaces the files before it changes the tables).
+
 **Uninstall** (Modules → Web Yar → Uninstall) removes only what the extension
 created:
 
@@ -541,7 +547,7 @@ sanitized; a `tracking_url` must be http(s).
 | Web Yar connector + gateway + identity bridge + AI stage against the store (17 steps incl. timeout, circuit and a one-store workspace) | `src/test/commerce/opencartLive.e2e.test.ts` (opt-in: `OPENCART_E2E_BASE`) | **Real** store; Web Yar DB is an in-memory **counting** stand-in; SSRF guard allows loopback |
 | Connector, cache/breaker, direct stage, identity binding, pairing, intents, panel, loader | `src/test/commerce/opencart*.test.ts`, `liveGuard.test.ts`, `openCartConfigPanel.test.tsx`, `src/test/widget/commerceLazyContext.test.ts` | Unit tests with stand-ins |
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
-| Signed calls against the store's own settings (reviews turned off in OpenCart) | `plugins/webyar-opencart/tests/unit/api.php`, run by `run.php` | The real endpoint on a stand-in store database |
+| Signed calls against the store's own settings and version (reviews turned off in OpenCart, an OpenCart upgrade) | `plugins/webyar-opencart/tests/unit/api.php`, run by `run.php` | The real endpoint on a stand-in store database |
 | The 3.0 and 4.1 controllers themselves (uninstall, store addresses, widget switch, page snippet) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
 Reproduce everything above on one machine (loopback only, fictitious data):

@@ -126,6 +126,20 @@ check('a connected store without a choice of its own shows what its storefront r
 $pair($shop, 1);
 check('reconnecting does not take a running widget away', $live($shop, 1) === 1);
 
+// ── the steps after an OpenCart upgrade ─────────────────────────────
+$shop = new MiniShop();
+$shop->request()->install();
+$registered = function (MiniShop $shop): int {
+	$shop->request()->index();
+
+	return count(array_filter($shop->registry->get('model_setting_event')->calls, fn ($call) => $call[0] === 'addEvent'));
+};
+$before = $registered($shop);
+// The flags as the machine endpoint stores them when it notices the upgrade first.
+$settingsOf($shop)->set(0, 'schema', ['version' => VERSION, 'detected_at' => time()]);
+$after = [$registered($shop), $registered($shop)];
+check('the first visit after an upgrade registers the widget again, once', $before === 0 && $after === [1, 0], [$before, $after]);
+
 // ── text the page shows ─────────────────────────────────────────────
 // The page writes a message with textContent and escapes a store's name
 // itself; OpenCart keeps names already escaped. Each is handed over plain.

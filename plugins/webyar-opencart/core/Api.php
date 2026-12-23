@@ -132,6 +132,8 @@ final class Api {
 			}
 		}
 
+		$this->schema = (new Schema($this->db, $this->platform->databaseName()))->current($this->schema, $this->platform->version(), $this->settings);
+
 		if ($op === 'health') {
 			return $this->health($conn);
 		}

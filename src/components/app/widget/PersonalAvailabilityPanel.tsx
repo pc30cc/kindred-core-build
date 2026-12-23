@@ -326,6 +326,9 @@ export function PersonalAvailabilityPanel() {
   const status = data?.status;
   const scheduleLocked = prefs.force_offline;
   const intervalsLocked = scheduleLocked || !prefs.schedule_enabled;
+  // The operator's own zone may be none of the list's: the saved one (the
+  // server starts from the browser's) and this browser's are offered too.
+  const zones = [...new Set([...TIMEZONES, prefs.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone])].filter(Boolean);
 
   return (
     <div className="space-y-5" dir={dir}>
@@ -470,7 +473,7 @@ export function PersonalAvailabilityPanel() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {TIMEZONES.map((tz) => (
+              {zones.map((tz) => (
                 <SelectItem key={tz} value={tz}>
                   {tzLabel(tz, locale)} <span dir="ltr">({formatTzOffset(tz)})</span>
                 </SelectItem>

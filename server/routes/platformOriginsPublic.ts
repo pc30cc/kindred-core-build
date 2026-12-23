@@ -86,6 +86,7 @@ platformOriginsPublicRouter.get('/origins', async (req, res) => {
     const publicBaseUrl =
       toOrigin(data?.public_base_url) ?? toOrigin(data?.canonical_base_url);
     const helpCenterUrl = toLink(data?.help_center_base_url);
+    const panelUrl = toOrigin(data?.app_base_url);
 
     cache = {
       apiBaseUrl: toOrigin(data?.api_base_url),
@@ -103,10 +104,12 @@ platformOriginsPublicRouter.get('/origins', async (req, res) => {
       // the iOS build script appended `/contact`, which is not a route this
       // app has ever served, while the app itself opened the bare origin.
       //
-      // `/help` is the real route (see src/App.tsx). It is only a fallback:
-      // set `help_center_base_url` in Super Admin → Branding → Domains and
-      // that wins, path and all, without a redeploy.
-      supportUrl: helpCenterUrl ?? (publicBaseUrl ? `${publicBaseUrl}/help` : null),
+      // `/help` is the real route (see src/App.tsx), a page of the panel, so
+      // it is under the app's address and not the public site's, which is
+      // another application. It is only a fallback: set `help_center_base_url`
+      // in Super Admin → Branding → Domains and that wins, path and all,
+      // without a redeploy.
+      supportUrl: helpCenterUrl ?? (panelUrl ? `${panelUrl}/help` : null),
     };
     cachedAt = Date.now();
     return res.json(cache);

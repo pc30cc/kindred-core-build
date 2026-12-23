@@ -5,7 +5,8 @@
  *
  * A failed read is no answer: it never replaces the addresses already known
  * and is never kept, so the first request after the database is back reads
- * them again.
+ * them again. The help centre is a page of the panel (`/help` in
+ * src/App.tsx), so without an address of its own it is under the app's host.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -75,5 +76,26 @@ describe('a failed read of the platform\'s addresses', () => {
     maybeSingle.mockClear();
     await origins();
     expect(maybeSingle).not.toHaveBeenCalled();
+  });
+});
+
+describe('where "Contact support" goes', () => {
+  it('is the panel\'s help centre when no address of its own is set', async () => {
+    maybeSingle.mockResolvedValue({ data: DOMAINS, error: null });
+    expect(await origins()).toMatchObject({
+      publicBaseUrl: 'https://example.com',
+      helpCenterUrl: null,
+      supportUrl: 'https://app.example.com/help',
+    });
+  });
+
+  it('is the help centre\'s own address when one is set, path and all', async () => {
+    maybeSingle.mockResolvedValue({ data: { ...DOMAINS, help_center_base_url: 'https://help.example.com/center/' }, error: null });
+    expect((await origins()).supportUrl).toBe('https://help.example.com/center');
+  });
+
+  it('is not guessed while the panel\'s address is unknown', async () => {
+    maybeSingle.mockResolvedValue({ data: { ...DOMAINS, app_base_url: null }, error: null });
+    expect(await origins()).toMatchObject({ publicBaseUrl: 'https://example.com', supportUrl: null });
   });
 });

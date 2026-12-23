@@ -7920,7 +7920,7 @@ const tr: TranslationKeys = {
       target_unreachable: 'Bu portta yanıt yok. Alan adı bir CDN arkasındaysa (ör. Cloudflare proxy) 5432 portu iletilmez; proxy olmayan bir alt alan adı veya doğrudan IP kullanın.',
       target_auth_failed: 'Veritabanı kullanıcı adı veya parolası hatalı.',
       target_database_missing: 'Hedef sunucuda bu adda bir veritabanı yok.',
-      target_tls_error: 'Güvenli (TLS) bağlantı kurulamadı. Bağlantı dizesine sslmode=disable eklemeyi deneyin.',
+      target_tls_error: 'Güvenli (TLS) bağlantı kurulamadı. sslmode=require kendinden imzalı sertifikayı da kabul eder. sslmode=disable her şeyi şifresiz gönderir; yalnızca özel ağda kullanın.',
       target_connect_failed: 'Hedef veritabanına bağlanılamadı.',
       migrationBackendNotDeployed: 'Güncel sunucu henüz dağıtılmadı. Express sunucusunu yeniden dağıtıp tekrar deneyin.',
       savePath: 'Kayıt Yolu',

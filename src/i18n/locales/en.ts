@@ -7937,7 +7937,7 @@ const en = {
       target_unreachable: 'No answer on that port. If the domain sits behind a CDN (e.g. Cloudflare proxy), port 5432 is not forwarded — use an unproxied subdomain or the direct IP and open the firewall.',
       target_auth_failed: 'Wrong database username or password.',
       target_database_missing: 'No database with that name exists on the target server.',
-      target_tls_error: 'Secure (TLS) connection failed. Try adding sslmode=disable to the connection string.',
+      target_tls_error: 'Secure (TLS) connection failed. sslmode=require also accepts a self-signed certificate. sslmode=disable sends everything unencrypted, so use it only on a private network.',
       target_connect_failed: 'Could not connect to the target database.',
       migrationBackendNotDeployed: 'The updated server has not been deployed yet. Redeploy the Express server, then try again.',
       savePath: 'Save Path',

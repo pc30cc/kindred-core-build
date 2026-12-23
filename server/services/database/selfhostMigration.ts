@@ -59,32 +59,50 @@ export function describeTargetError(err: unknown): { code: string; detail: strin
   return { code: 'target_connect_failed', detail };
 }
 
+/** node-postgres's own `ssl=` parameter, as an sslmode. */
+const SSL_FLAG: Record<string, string | undefined> = { true: 'require', '1': 'require', 'no-verify': 'no-verify', false: 'disable', '0': 'disable' };
+
+/**
+ * The connection strings to try, in order. sslmode means what it means in
+ * libpq (server/db/pool.ts does the same for DATABASE_URL): node-postgres
+ * reads `require` and `prefer` as verify-full, which refuses the self-signed
+ * certificate a self-hosted server usually has. What the string says wins
+ * over the client's own options, so it is said in the string.
+ */
+function targetAttempts(connectionString: string): string[] {
+  const at = connectionString.indexOf('?');
+  const base = at < 0 ? connectionString : connectionString.slice(0, at);
+  const query = at < 0 ? '' : connectionString.slice(at + 1);
+  const params = new URLSearchParams(query);
+  const rest = query.split('&').filter((p) => p && !/^(ssl|sslmode|uselibpqcompat)=/i.test(p));
+  const as = (mode: 'no-verify' | 'disable') => `${base}?${[...rest, `sslmode=${mode}`].join('&')}`;
+
+  const mode = (params.get('sslmode') || SSL_FLAG[params.get('ssl') ?? ''] || 'prefer').toLowerCase();
+  if (mode === 'disable') return [as('disable')];
+  // A certificate authority of its own asks for a check against it.
+  if (!params.has('sslrootcert')) {
+    if (mode === 'require' || mode === 'no-verify') return [as('no-verify')];
+    if (mode === 'prefer' || mode === 'allow') return [as('no-verify'), as('disable')];
+  }
+  return [connectionString];
+}
+
+async function openTarget(connectionString: string): Promise<Client> {
+  const client = new Client({ connectionString, statement_timeout: 300_000, connectionTimeoutMillis: 15_000 });
+  await client.connect();
+  return client;
+}
+
 export async function connectTarget(connectionString: string): Promise<Client> {
-  const trimmed = connectionString.trim();
-  const disableSsl = /sslmode=disable/i.test(trimmed);
-  const client = new Client({
-    connectionString: trimmed,
-    // Self-hosted instances usually terminate TLS with a self-signed cert.
-    ssl: disableSsl ? undefined : { rejectUnauthorized: false },
-    statement_timeout: 300_000,
-    connectionTimeoutMillis: 15_000,
-  });
+  const [first, plain] = targetAttempts(connectionString.trim());
   try {
-    await client.connect();
+    return await openTarget(first);
   } catch (err) {
-    const { code } = describeTargetError(err);
     // Only a TLS negotiation problem is worth a second, plaintext attempt —
     // retrying an unreachable host just doubles the wait before the error.
-    if (disableSsl || code !== 'target_tls_error') throw err;
-    const plain = new Client({
-      connectionString: trimmed,
-      statement_timeout: 300_000,
-      connectionTimeoutMillis: 15_000,
-    });
-    await plain.connect();
-    return plain;
+    if (!plain || describeTargetError(err).code !== 'target_tls_error') throw err;
+    return openTarget(plain);
   }
-  return client;
 }
 
 export async function inspectTarget(connectionString: string) {

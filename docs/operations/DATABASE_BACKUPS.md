@@ -162,6 +162,9 @@ above are the ones to rely on.
   reason is in the backend's log.
 - The one-click migration's "empty the target first" empties every table once,
   before the first row is copied.
+- `sslmode` in the target's address means what it means in libpq: `require`
+  encrypts and takes a self-signed certificate, `verify-full` checks it, and only
+  `disable`, `prefer` or an address without it may end up on a plain connection.
 
 ### The JSON restore
 

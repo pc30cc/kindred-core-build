@@ -12,7 +12,8 @@ is informational only; the workspace storage resolver is canonical).
 
 ## Retention clock
 
-Stamped **once on insert** at `egress_started`:
+Stamped **once on insert** at `egress_started` (or at the recording's first
+later egress event, when that one never arrived):
 
 ```
 retention_expires_at = created_at + effective_recording_retention_days

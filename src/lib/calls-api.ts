@@ -159,7 +159,8 @@ export const callsApi = {
     );
   },
   startRecording(callId: string) {
-    return jsonFetch<{ recording_id: string; status: string }>(
+    // Asked again while a recording runs: `idempotent`, with its id once known.
+    return jsonFetch<{ recording_id: string | null; status: string; idempotent?: boolean }>(
       '/api/calls/' + callId + '/recording/start',
       { method: 'POST' },
     );

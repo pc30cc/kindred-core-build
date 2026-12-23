@@ -66,6 +66,7 @@ import { resolveStorageConfig } from '../services/storage/index.js';
 import { assertCallRecordingKey, StorageKeyError } from '../services/storage/keys.js';
 import { mustDb } from '../utils/mustDb.js';
 import { parseParticipantIdentity, resolveParticipantId } from '../services/calls/operatorIdentity.js';
+import { livekitRoomName } from '../services/calls/providers/livekitProvider.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import {
   closeRoomOfFinishedTeamCall,
@@ -113,7 +114,8 @@ export interface LiveKitWebhookEvent {
     roomName?: string;
     status?: string;
     error?: string;
-    fileResults?: Array<{ filename?: string; size?: number; duration?: number }>;
+    /** int64 fields: protojson sends them as strings; `duration` is in nanoseconds. */
+    fileResults?: Array<{ filename?: string; size?: number | string; duration?: number | string }>;
   };
   track?: { sid?: string; type?: string };
 }
@@ -159,8 +161,35 @@ function parseRoomMetadata(raw: string | undefined): {
  * retryable and returns non-2xx) actually fires.
  */
 
+interface WebhookCall {
+  id: string;
+  workspace_id: string;
+  provider: string;
+  entry_source: string | null;
+  provider_room_id: string | null;
+}
+
+const WEBHOOK_CALL_COLUMNS = 'id, workspace_id, provider, entry_source, provider_room_id';
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** The room an event is about. Egress events carry no `room`: theirs is `egressInfo.roomName`. */
+function eventRoomName(ev: LiveKitWebhookEvent): string | null {
+  return ev.room?.name || ev.egressInfo?.roomName || null;
+}
+
 /**
- * Resolve a call session by either provider_room_id or metadata-embedded id.
+ * Whether `roomName` is the call's room: the one stored on it, or, in the
+ * moment between the room's creation and that write, the one its ids name.
+ */
+function isRoomOfCall(call: WebhookCall, roomName: string): boolean {
+  return (call.provider_room_id || livekitRoomName(call.workspace_id, call.id)) === roomName;
+}
+
+/**
+ * The call an event is about: the one whose room the event names. The room's
+ * metadata carries the call id (createRoom), which finds the row by its key
+ * and before the room is stored on it; a call found that way counts only when
+ * the event's room is its own. Else the call is looked up by its stored room.
  *
  * Sixth corrective pass, P0 #3: both lookups previously destructured only
  * `data`, discarding `error` — a transient DB failure on this SELECT was
@@ -176,34 +205,30 @@ function parseRoomMetadata(raw: string | undefined): {
 async function resolveCallSession(
   config: ServerConfig,
   ev: LiveKitWebhookEvent,
-): Promise<{ id: string; workspace_id: string; provider: string; entry_source: string | null } | null> {
+): Promise<WebhookCall | null> {
+  const roomName = eventRoomName(ev);
+  if (!roomName) return null;
   const sb = getServiceClient(config);
-  // Prefer the metadata-embedded id (deterministic, set at createRoom).
   const meta = parseRoomMetadata(ev.room?.metadata);
-  if (meta.call_session_id) {
+  if (meta.call_session_id && UUID.test(meta.call_session_id)) {
     const data = await mustDb(
       await sb
         .from('call_sessions')
-        .select('id, workspace_id, provider, entry_source')
+        .select(WEBHOOK_CALL_COLUMNS)
         .eq('id', meta.call_session_id)
         .maybeSingle(),
       'call_sessions.select:resolveCallSession.byId',
-    );
-    if (data) return data;
+    ) as WebhookCall | null;
+    if (data && isRoomOfCall(data, roomName)) return data;
   }
-  // Fall back to provider_room_id (the room name we set in createRoom).
-  if (ev.room?.name) {
-    const data = await mustDb(
-      await sb
-        .from('call_sessions')
-        .select('id, workspace_id, provider, entry_source')
-        .eq('provider_room_id', ev.room.name)
-        .maybeSingle(),
-      'call_sessions.select:resolveCallSession.byRoomName',
-    );
-    if (data) return data;
-  }
-  return null;
+  return await mustDb(
+    await sb
+      .from('call_sessions')
+      .select(WEBHOOK_CALL_COLUMNS)
+      .eq('provider_room_id', roomName)
+      .maybeSingle(),
+    'call_sessions.select:resolveCallSession.byRoomName',
+  ) as WebhookCall | null;
 }
 
 /** The call's state and room, read fresh: whether it is over decides what an event may move. */
@@ -220,6 +245,100 @@ async function loadCallStateRow(
       .maybeSingle(),
     'call_sessions.select:loadCallStateRow',
   ) as Promise<{ state: string | null; provider: string | null; provider_room_id: string | null } | null>;
+}
+
+/** `call_recordings.metadata.status` of an egress that still writes. */
+const RUNNING_EGRESS: ReadonlySet<unknown> = new Set(['recording', 'EGRESS_STARTING', 'EGRESS_ACTIVE', 'EGRESS_ENDING']);
+/** ... and of one that is over. */
+const FINISHED_EGRESS: ReadonlySet<unknown> = new Set([
+  'EGRESS_COMPLETE', 'EGRESS_LIMIT_REACHED', 'EGRESS_FAILED', 'EGRESS_ABORTED', 'rejected',
+]);
+
+/**
+ * The call_recordings row of an egress of this call, made when it is not there
+ * yet: by egress_started, or by the first later event when that one was lost.
+ *
+ * Sixth corrective pass, P0: the lookup gates whether we INSERT — a swallowed
+ * `{error}` would be misread as "no existing row" and risk a duplicate insert
+ * (or, worse, silently skip the row that egress_ended needs to update). Fail
+ * closed.
+ */
+async function ensureCallRecording(
+  config: ServerConfig,
+  session: WebhookCall,
+  egId: string,
+): Promise<Record<string, unknown>> {
+  const sb = getServiceClient(config);
+  const existing = await mustDb(
+    await sb
+      .from('call_recordings')
+      .select('id, metadata')
+      .eq('call_session_id', session.id)
+      .eq('provider_recording_id', egId)
+      .maybeSingle(),
+    'call_recordings.select:ensureCallRecording',
+  );
+  if (existing) return (existing.metadata as Record<string, unknown> | null) ?? {};
+  // Stamp retention_expires_at at insert time using the workspace's
+  // currently-effective recording_retention_days. This locks
+  // retention at recording creation — subsequent plan changes do
+  // NOT re-stamp existing rows (documented in
+  // docs/CALL_RECORDING_RETENTION.md). -1 / unlimited → NULL,
+  // which the partial index + janitor query both treat as
+  // "never expires".
+  const eff = await resolveEffectiveRecordingRetentionDays(config, session.workspace_id);
+  const createdAtIso = new Date().toISOString();
+  const retentionExpiresAt = computeRetentionExpiresAt(createdAtIso, eff.days);
+  // Stamp storage_provider with the workspace's currently-effective
+  // selected storage provider (canonical resolveStorageConfig path —
+  // same resolver the read/playback/download/archive/janitor flows
+  // use). Never hardcode a vendor here: doing so misreports the
+  // backing store on multi-provider deployments and prevents
+  // accurate provider audits. Legacy rows that pre-date this fix
+  // keep their historical tag; read paths route by workspace
+  // resolution, not by this column.
+  let resolvedProvider = 'local';
+  try {
+    const sc = await resolveStorageConfig(config, session.workspace_id);
+    if (sc?.provider) resolvedProvider = sc.provider;
+  } catch {
+    // Fall through with 'local' default — never block recording
+    // ingest on provider resolution failure.
+  }
+  const metadata = {
+    status: 'recording',
+    retention_source: eff.source,
+    storage_provider_source: 'workspace_effective',
+  };
+  await mustDb(
+    await sb.from('call_recordings').insert({
+      call_session_id: session.id,
+      workspace_id: session.workspace_id,
+      provider: session.provider,
+      provider_recording_id: egId,
+      recording_type: 'composite',
+      storage_provider: resolvedProvider,
+      storage_path: '', // populated on egress_ended with file path
+      retention_policy: eff.days < 0 ? 'unlimited' : `${eff.days}d`,
+      retention_expires_at: retentionExpiresAt,
+      metadata,
+    }),
+    'call_recordings.insert:ensureCallRecording',
+  );
+  return metadata;
+}
+
+/** Whether another recording of the call is still being made: the call is recorded until the last one is over. */
+async function hasOtherRunningRecording(config: ServerConfig, callId: string, egId: string): Promise<boolean> {
+  const rows = await mustDb(
+    await getServiceClient(config)
+      .from('call_recordings')
+      .select('provider_recording_id, metadata')
+      .eq('call_session_id', callId),
+    'call_recordings.select:hasOtherRunningRecording',
+  );
+  return (rows ?? []).some((r) => r.provider_recording_id !== egId
+    && RUNNING_EGRESS.has((r.metadata as { status?: unknown } | null)?.status));
 }
 
 /**
@@ -444,70 +563,14 @@ export async function applyEvent(
     case 'egress_started': {
       const egId = ev.egressInfo?.egressId;
       if (egId) {
-        await mustDb(
-          await sb.from('call_sessions').update({ recording_state: 'recording' }).eq('id', session.id),
-          'call_sessions.update:egress_started',
-        );
-        // Upsert by provider_recording_id when known. Sixth corrective
-        // pass, P0: this lookup gates whether we INSERT a new
-        // call_recordings row — a swallowed `{error}` here would be
-        // misread as "no existing row" and risk a duplicate insert (or,
-        // worse, silently skip the row that egress_ended later needs to
-        // update). Fail closed.
-        const existing = await mustDb(
-          await sb
-            .from('call_recordings')
-            .select('id')
-            .eq('call_session_id', session.id)
-            .eq('provider_recording_id', egId)
-            .maybeSingle(),
-          'call_recordings.select:egress_started.existing',
-        );
-        if (!existing) {
-          // Stamp retention_expires_at at insert time using the workspace's
-          // currently-effective recording_retention_days. This locks
-          // retention at recording creation — subsequent plan changes do
-          // NOT re-stamp existing rows (documented in
-          // docs/CALL_RECORDING_RETENTION.md). -1 / unlimited → NULL,
-          // which the partial index + janitor query both treat as
-          // "never expires".
-          const eff = await resolveEffectiveRecordingRetentionDays(config, session.workspace_id);
-          const createdAtIso = new Date().toISOString();
-          const retentionExpiresAt = computeRetentionExpiresAt(createdAtIso, eff.days);
-          // Stamp storage_provider with the workspace's currently-effective
-          // selected storage provider (canonical resolveStorageConfig path —
-          // same resolver the read/playback/download/archive/janitor flows
-          // use). Never hardcode a vendor here: doing so misreports the
-          // backing store on multi-provider deployments and prevents
-          // accurate provider audits. Legacy rows that pre-date this fix
-          // keep their historical tag; read paths route by workspace
-          // resolution, not by this column.
-          let resolvedProvider = 'local';
-          try {
-            const sc = await resolveStorageConfig(config, session.workspace_id);
-            if (sc?.provider) resolvedProvider = sc.provider;
-          } catch {
-            // Fall through with 'local' default — never block recording
-            // ingest on provider resolution failure.
-          }
+        const recording = await ensureCallRecording(config, session, egId);
+        // Not over a stop already asked for, nor again for a recording that
+        // is over: either way this event only arrived late.
+        if (!FINISHED_EGRESS.has(recording.status)) {
           await mustDb(
-            await sb.from('call_recordings').insert({
-              call_session_id: session.id,
-              workspace_id: session.workspace_id,
-              provider: session.provider,
-              provider_recording_id: egId,
-              recording_type: 'composite',
-              storage_provider: resolvedProvider,
-              storage_path: '', // populated on egress_ended with file path
-              retention_policy: eff.days < 0 ? 'unlimited' : `${eff.days}d`,
-              retention_expires_at: retentionExpiresAt,
-              metadata: {
-                status: 'recording',
-                retention_source: eff.source,
-                storage_provider_source: 'workspace_effective',
-              },
-            }),
-            'call_recordings.insert:egress_started',
+            await sb.from('call_sessions').update({ recording_state: 'recording' }).eq('id', session.id)
+              .neq('recording_state', 'finalizing'),
+            'call_sessions.update:egress_started',
           );
         }
       }
@@ -537,32 +600,45 @@ export async function applyEvent(
           rejectedFilename = err instanceof StorageKeyError ? err.message : 'invalid_filename';
         }
       }
+      // LiveKit stopped it at its own duration or size limit: it is over, and
+      // what was recorded until then is a recording like any other.
+      if (status === 'EGRESS_LIMIT_REACHED') {
+        isComplete = !!fileResult?.filename;
+        isFailed = !isComplete;
+      }
 
       if (egId) {
         const patch: Record<string, unknown> = {};
         if (fileResult?.filename && !rejectedFilename) patch.storage_path = fileResult.filename;
-        if (fileResult?.size) patch.size_bytes = fileResult.size;
-        if (fileResult?.duration) patch.duration_seconds = Math.round(fileResult.duration);
+        const size = Number(fileResult?.size);
+        if (size > 0) patch.size_bytes = size;
+        const nanoseconds = Number(fileResult?.duration);
+        if (nanoseconds > 0) patch.duration_seconds = Math.round(nanoseconds / 1e9);
         if (rejectedFilename) {
           isFailed = true;
           isComplete = false;
         }
         if (Object.keys(patch).length || isComplete || isFailed) {
+          // The recording whose start never reached us is stored here.
+          const recording = await ensureCallRecording(config, session, egId);
           await mustDb(
             await sb
               .from('call_recordings')
               .update({
                 ...patch,
-                metadata: rejectedFilename
-                  ? { status: 'rejected', error: 'untrusted_filename', reason: rejectedFilename }
-                  : { status, error: ev.egressInfo?.error ?? null },
+                metadata: {
+                  ...recording,
+                  ...(rejectedFilename
+                    ? { status: 'rejected', error: 'untrusted_filename', reason: rejectedFilename }
+                    : { status, error: ev.egressInfo?.error ?? null }),
+                },
               })
               .eq('call_session_id', session.id)
               .eq('provider_recording_id', egId),
             'call_recordings.update:egress_ended',
           );
         }
-        if (isComplete || isFailed) {
+        if ((isComplete || isFailed) && !(await hasOtherRunningRecording(config, session.id, egId))) {
           // Fifth corrective pass, P0 #3: this write is THE terminal
           // signal workspaceDeletion/worker.ts's quiesceLiveKitEgress()
           // waits on. A silently-swallowed `{error}` here (unchecked
@@ -711,7 +787,7 @@ livekitWebhookRouter.post(
           event_id: dedupKey,
           event_type: ev.event,
           raw: ev as unknown as Record<string, unknown>,
-          room_name: ev.room?.name ?? null,
+          room_name: eventRoomName(ev),
           participant_identity: ev.participant?.identity ?? null,
           egress_id: ev.egressInfo?.egressId ?? null,
           signature_valid: true,

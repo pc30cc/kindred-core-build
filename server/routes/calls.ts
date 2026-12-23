@@ -66,6 +66,13 @@ import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import { mustDb } from '../utils/mustDb.js';
 import { isMemberParticipantType, publicMemberName } from '../services/calls/operatorIdentity.js';
+import {
+  RECORDING_RUNNING_STATES,
+  RecordingStartRefused,
+  claimRecordingStart,
+  isRecordingRunning,
+  recordingIdOf,
+} from '../services/calls/recordingStart.js';
 import { LIVE_CALL_STATES, isTerminalCallState } from '../services/calls/callStateGuards.js';
 import {
   OPERATOR_ROLES,
@@ -325,6 +332,16 @@ const createSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
 });
 
+/** What only the server writes in a call's metadata: whose call it is, and the recording it runs. */
+const SERVER_CALL_METADATA_KEYS = ['workspace_id', 'call_session_id', 'call_type', 'recording_enabled', 'recording'];
+
+/** The caller's own metadata, without the keys the server speaks for. */
+function callerCallMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(metadata ?? {}).filter(([key]) => !SERVER_CALL_METADATA_KEYS.includes(key)),
+  );
+}
+
 callsRouter.post('/create', async (req, res) => {
   try {
     const body = createSchema.parse(req.body);
@@ -396,6 +413,7 @@ callsRouter.post('/create', async (req, res) => {
     );
 
     const sb = getServiceClient(config);
+    const metadata = callerCallMetadata(body.metadata);
     // Canonical visitor-session link. Operator-initiated calls always start
     // from a conversation, so the exact session that produced that thread is
     // the same one Inbox/Visitors resolve — reuse that helper instead of
@@ -418,8 +436,9 @@ callsRouter.post('/create', async (req, res) => {
       initiated_by: auth.userId,
       initiated_by_type: 'operator',
       recording_enabled: recordingRequested,
-      recording_state: recordingRequested ? 'pending' : 'disabled',
-      metadata: body.metadata ?? {},
+      // Nothing is recorded until a start claims it (recording/start).
+      recording_state: 'disabled',
+      metadata,
     }, conc.limit);
     if (created.verdict === 'limit_reached') {
       return res.status(429).json(planConcurrencyDenialBody(planConcurrencyLimitReached(conc, created)));
@@ -435,7 +454,7 @@ callsRouter.post('/create', async (req, res) => {
       callType: body.call_type,
       maxParticipants: cp.max_participants,
       recordingEnabled: recordingRequested,
-      metadata: body.metadata,
+      metadata,
     });
 
     await sb
@@ -742,6 +761,14 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
   const ctx = await loadSessionWithMembership(req, res, (req as unknown as ReqWithConfig).serverConfig, req.params.id);
   if (!ctx) return;
   if (refuseFinishedCall(res, ctx.session)) return;
+  // One recording at a time: asked again, the start answers with the one
+  // there is (and no limit is counted for it).
+  if (isRecordingRunning(ctx.session.recording_state) || ctx.session.recording_state === 'finalizing') {
+    return answerRecordingStartRefused(res, new RecordingStartRefused(
+      ctx.session.recording_state, recordingIdOf(ctx.session.metadata),
+    ));
+  }
+  let claimed = false;
   try {
     // Phase: Call Route Enforcement Expansion — strict deny-on-create.
     // Recording start is a pure new-action boundary; recording stop and
@@ -851,11 +878,10 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
         // called. mustDb throws on a resolved `{error}` — livekitProvider.ts's
         // startRecording() awaits onStarting() sequentially before
         // issuing the Twirp call, so a thrown error here means Egress is
-        // never started with no durable intent on record.
-        await mustDb(
-          await ctx.sb.from('call_sessions').update({ recording_state: 'pending' }).eq('id', ctx.session.id),
-          'call_sessions.update:onStarting',
-        );
+        // never started with no durable intent on record. It is also the
+        // claim: of two starts at once, one goes on to the provider.
+        await claimRecordingStart(ctx.sb, ctx.session.id);
+        claimed = true;
       },
       onStarted: persistRecordingStart,
     });
@@ -869,6 +895,7 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     });
     res.json({ recording_id: handle.recordingId, status: handle.status });
   } catch (err) {
+    if (err instanceof RecordingStartRefused) return answerRecordingStartRefused(res, err);
     // Fifth corrective pass: onStarting's 'pending' marker (above) must
     // never be left stuck if startRecording() throws before onStarted
     // ever runs (e.g. egress disabled, storage misconfigured) — clean it
@@ -879,10 +906,12 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     // may still be running): clearing the marker there would hide a
     // genuinely unresolved recording from quiesceLiveKitEgress()'s
     // provider-side discovery. Best-effort either way: this is cleanup,
-    // not the write barrier itself.
-    if (!(err instanceof CallProviderNotReadyError && err.needsReconciliation)) {
+    // not the write barrier itself. Only this start's own claim is given
+    // back: a start that failed before it never touches the state.
+    if (claimed && !(err instanceof CallProviderNotReadyError && err.needsReconciliation)) {
       try {
-        await ctx.sb.from('call_sessions').update({ recording_state: 'failed' }).eq('id', ctx.session.id);
+        await ctx.sb.from('call_sessions').update({ recording_state: 'failed' }).eq('id', ctx.session.id)
+          .in('recording_state', [...RECORDING_RUNNING_STATES]);
       } catch { /* */ }
     }
     try {
@@ -898,14 +927,21 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
   }
 });
 
+/** A start that found a recording already there: 200 with that one while it runs, 409 while it is being saved. */
+function answerRecordingStartRefused(res: Response, refused: RecordingStartRefused) {
+  if (isRecordingRunning(refused.state)) {
+    return res.json({ recording_id: refused.recordingId, status: refused.state, idempotent: true });
+  }
+  return res.status(409).json({ error: 'recording_finalizing' });
+}
+
 /** Whether `recordingId` is a recording of this call: the one its start stored, or one of its call_recordings rows. */
 async function isRecordingOfCall(
   sb: ReturnType<typeof getServiceClient>,
   session: { id: string; metadata?: Record<string, unknown> | null },
   recordingId: string,
 ): Promise<boolean> {
-  const stored = (session.metadata?.recording as { recording_id?: unknown } | undefined)?.recording_id;
-  if (typeof stored === 'string' && stored === recordingId) return true;
+  if (recordingIdOf(session.metadata) === recordingId) return true;
   const { data } = await sb
     .from('call_recordings')
     .select('id')
@@ -929,8 +965,16 @@ callsRouter.post('/:id/recording/stop', async (req, res) => {
     }
     const provider = resolveCallProvider(ctx.session.provider);
     const handle = await provider.stopRecording((req as unknown as ReqWithConfig).serverConfig, body.recording_id);
-    await ctx.sb.from('call_sessions').update({ recording_state: 'finalizing' })
-      .eq('id', ctx.session.id);
+    // The call's own state follows its current recording: being saved from
+    // here on, unless its end was told already (LiveKit's webhook) or the
+    // provider has no such recording any more.
+    const current = recordingIdOf(ctx.session.metadata);
+    if (!current || current === body.recording_id) {
+      await ctx.sb.from('call_sessions')
+        .update({ recording_state: handle.status === 'available' ? 'available' : 'finalizing' })
+        .eq('id', ctx.session.id)
+        .in('recording_state', [...RECORDING_RUNNING_STATES]);
+    }
     await recordEvent(ctx.sb, ctx.session.id, 'recording_stop', 'operator', ctx.userId, { recording_id: body.recording_id });
     emitCallMetric((req as unknown as ReqWithConfig).serverConfig, {
       metric: 'call.recording.stop.success',

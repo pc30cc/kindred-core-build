@@ -49,6 +49,7 @@ import {
   PROOF_COOKIE_NAME,
   CONTEXT_COOKIE_NAME,
 } from '../services/invitations/tokens.js';
+import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import { isEmailVerified } from '../services/auth/identity.js';
 import { returnEmailQuota, takeEmailQuota, type EmailQuota, type EmailQuotaVerdict } from '../services/email/sendQuota.js';
 import {
@@ -1043,7 +1044,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
   return res.json({ ok: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000), replayed: outcome.replayed });
 });
 
-const otpVerifySchema = tokenBody.extend({ code: z.string().trim().regex(/^\d{6}$/) });
+const otpVerifySchema = tokenBody.extend({ code: z.string().trim().transform(toAsciiDigits).pipe(z.string().regex(/^\d{6}$/)) });
 
 workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, otpLimiter, async (req, res) => {
   const parsed = otpVerifySchema.safeParse(req.body);

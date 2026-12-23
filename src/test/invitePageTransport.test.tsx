@@ -130,6 +130,14 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     }
   });
 
+  it('takes the code as a Persian keyboard types it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(PREVIEW_OK)));
+    render(<InvitePage />);
+    const input = await screen.findByLabelText(/code/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '۱۲۳۴۵۶' } });
+    expect(input.value).toBe('123456');
+  });
+
   it('keeps nothing in browser storage', () => {
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);

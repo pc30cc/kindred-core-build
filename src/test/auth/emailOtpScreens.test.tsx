@@ -85,6 +85,13 @@ describe.each([['the page', page], ['the dialog', dialog]])('%s', (_name, ui) =>
     expect(asked('verify')[0].body.handle).toBe('h1');
   });
 
+  it.each(['۱۲۳۴۵۶', '١٢٣٤٥٦', '123 456'])('takes the code as the keyboard types it (%s)', async (typed) => {
+    answer = (path) => (path === 'verify' ? { status: 400, body: { reason: 'invalid_code' } } : challenge('h1'));
+    await show(ui());
+    await enter(typed);
+    expect(asked('verify')[0].body.code).toBe('123456');
+  });
+
   it('shows how long to wait for the next code after a reload', async () => {
     // Within the cooldown the server refuses a second request.
     answer = (_path, nth) => (nth > 1

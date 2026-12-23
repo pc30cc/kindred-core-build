@@ -50,7 +50,7 @@ import { getServiceClient } from '../../supabase.js';
 import { sendEmail, sendPlatformEmail, type SendResult } from '../email/index.js';
 import { localNumbers } from '../email/layout.js';
 import { sendSmsVerification } from '../sms/index.js';
-import { toProviderFormat } from '../phoneVerification/phone.js';
+import { toAsciiDigits, toProviderFormat } from '../phoneVerification/phone.js';
 import {
   assertChannelAllowed,
   assertPolicyBindings,
@@ -622,7 +622,7 @@ export async function verifyVerificationChallenge(
 
   const candidateDigest = candidateOtpDigest(
     { purpose: input.purpose, channel: input.channel, challengeHandle: input.handle, generation: chal.generation, destinationHash: chal.destination_hash },
-    input.code,
+    toAsciiDigits(input.code), // typed on a Persian or Arabic keyboard
     chal.key_version,
   );
 

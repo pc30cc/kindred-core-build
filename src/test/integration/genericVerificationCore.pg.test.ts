@@ -526,7 +526,9 @@ suite('Generic Verification Core v1 — real PostgreSQL acceptance', () => {
     );
 
     const result = await svc.verifyVerificationChallenge(config, {
-      handle: req.handle, code, purpose: 'signup_phone', channel: 'sms', requestId: newRequestId(), requester: { ipAddress: '203.0.113.4' },
+      // As a Persian keyboard types it.
+      handle: req.handle, code: code.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]),
+      purpose: 'signup_phone', channel: 'sms', requestId: newRequestId(), requester: { ipAddress: '203.0.113.4' },
     });
     expect(result.ok).toBe(true);
     expect(result.proofToken).toBeTruthy();

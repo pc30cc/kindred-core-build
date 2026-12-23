@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { toast } from '@/lib/toast';
 import {
   EmailOtpError, keepOtpChallenge, readOtpChallenge, resendEmailOtp, startEmailOtp, verifyEmailOtp,
@@ -130,7 +131,7 @@ export function useEmailOtp({ active, onVerified }: { active: boolean; onVerifie
   return {
     email: user?.email,
     code,
-    setCode: (typed: string) => setCodeState(typed.replace(/\D/g, '').slice(0, OTP_LENGTH)),
+    setCode: (typed: string) => setCodeState(toAsciiDigits(typed).replace(/\D/g, '').slice(0, OTP_LENGTH)),
     starting,
     submitting,
     canSubmit,

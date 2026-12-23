@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { inAppRedirect } from '@/lib/inAppRedirect';
 import { API_BASE } from '@/lib/apiBase';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { toast } from '@/lib/toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { invitationErrorKey } from '@/features/invitations/errors';
@@ -547,7 +548,7 @@ export default function InvitePage() {
             <div className="space-y-2">
               <Label htmlFor="otp">{t('invite.code')}</Label>
               <Input id="otp" inputMode="numeric" maxLength={6} value={otpCode}
-                     onChange={(e) => { bumpRev('otp_verify'); setOtpCode(e.target.value.replace(/\D/g, '')); }} />
+                     onChange={(e) => { bumpRev('otp_verify'); setOtpCode(toAsciiDigits(e.target.value).replace(/\D/g, '')); }} />
             </div>
             <Button className="w-full" disabled={otpCode.length !== 6} onClick={verifyOtp}>
               {t('invite.verify')}

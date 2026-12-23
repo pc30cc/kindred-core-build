@@ -112,6 +112,19 @@ describe('a history that keeps failing', () => {
     expect(reads(h)).toBe(1);
   });
 
+  it('and when they come back to the page with the chat open', async () => {
+    const h = await openThread(4);
+    await tick(60_000);
+    expect(asked(h)).toBe(4);
+    expect(retryBtn(h)).toBeTruthy();
+    // (The widgets earlier tests left on this page hear it too.)
+    document.dispatchEvent(new Event('visibilitychange'));
+    await tick(0);
+    expect(asked(h)).toBeGreaterThan(4);
+    expect(h.body.textContent).toContain('it ships today');
+    expect(retryBtn(h)).toBeNull();
+  });
+
   it('is not asked for once the visitor opened another conversation', async () => {
     const h = await openThread(1);
     h.runtime.__test.startNew();

@@ -11927,6 +11927,7 @@
         var sh = shellStore.get();
         if (sh.isOpen) refreshListSoon(sh.activeTab);
         if (!sh.isOpen || sh.activeTab !== 'chat') return;
+        chatUI.retryThread();
         var cid = chatStore.get().conversationId;
         clearUnreadForActive();
         if (cid && unreadWhileHiddenCid === cid) markConversationRead(cid);

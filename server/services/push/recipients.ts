@@ -391,6 +391,34 @@ async function readPrefs(
 }
 
 /**
+ * Which of these operators turned on "Pause all notifications" for their
+ * phones. A ring asks this before it goes out: it is not an alert and does
+ * not pass through [resolveRecipients], and the screen says that nothing at
+ * all is sent while the switch is on. Settings that cannot be read pause
+ * nobody: a call that rings is better than one nobody hears.
+ */
+export async function operatorsWithPhonesPaused(
+  config: ServerConfig,
+  userIds: string[],
+): Promise<Set<string>> {
+  if (!userIds.length) return new Set();
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('user_notification_prefs')
+      .select('user_id')
+      .in('user_id', userIds)
+      .eq('platform', SURFACE)
+      .is('workspace_id', null)
+      .eq('disable_all', true);
+    if (error) throw new Error(error.message);
+    return new Set(((data ?? []) as Array<{ user_id: string }>).map((row) => String(row.user_id)));
+  } catch (err) {
+    console.warn('[push] pause lookup failed; ringing anyway:', err instanceof Error ? err.message : err);
+    return new Set();
+  }
+}
+
+/**
  * Who is connected right now, or null when the answer cannot be trusted.
  *
  * Both presence switches default to on, so for nearly every workspace the

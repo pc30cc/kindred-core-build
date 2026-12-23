@@ -383,9 +383,9 @@ object Str {
     }
 
     fun pushQuietFooter(l: Language): String = when (l) {
-        Language.EN -> "Nothing arrives inside this window, except someone mentioning you by name."
-        Language.FA -> "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد."
-        Language.TR -> "Bu aralıkta, biri adınızı anmadıkça hiçbir şey ulaşmaz."
+        Language.EN -> "Nothing arrives inside this window, except mentions of your name, messages from colleagues, calls, and replies from support."
+        Language.FA -> "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد، همکاری پیام بدهد، تماسی بیاید یا پشتیبانی پاسخ بدهد."
+        Language.TR -> "Bu aralıkta adınızın anılması, ekip arkadaşlarınızın mesajları, aramalar ve destek yanıtları dışında hiçbir şey ulaşmaz."
     }
 
     fun pushThisDevice(l: Language): String = when (l) {
@@ -613,9 +613,9 @@ object Str {
     }
 
     fun availabilityWhenUsingAppHint(l: Language): String = when (l) {
-        Language.EN -> "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel, the desktop app or the Android app is open. Off: you are invisible, and no chats are given to you automatically."
-        Language.FA -> "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ یا اندروید باز است، گفتگو می‌تواند خودکار به شما سپرده شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
-        Language.TR -> "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel, masaüstü uygulaması ya da Android uygulaması açıkken size otomatik sohbet verilebilir. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
+        Language.EN -> "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel or the desktop app is open; having this app open does not count. Off: you are invisible, and no chats are given to you automatically."
+        Language.FA -> "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ باز است، گفتگو می‌تواند خودکار به شما سپرده شود؛ باز بودن این اپلیکیشن حساب نمی‌شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
+        Language.TR -> "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel ya da masaüstü uygulaması açıkken size otomatik sohbet verilebilir; bu uygulamanın açık olması sayılmaz. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
     }
 
     fun availabilitySchedule(l: Language): String = when (l) {
@@ -1100,9 +1100,9 @@ object Str {
     }
 
     fun shortcutsEmptyBody(l: Language): String = when (l) {
-        Language.EN -> "Add them in the console under Settings → Shortcuts. Everyone in the workspace can use them."
-        Language.FA -> "در کنسول، از تنظیمات ← میان‌برها اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
-        Language.TR -> "Konsolda Ayarlar → Kısayollar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
+        Language.EN -> "Add them in the console under Settings → Canned Responses. Everyone in the workspace can use them."
+        Language.FA -> "در کنسول، از تنظیمات ← پاسخ‌های آماده اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
+        Language.TR -> "Konsolda Ayarlar → Hazır Yanıtlar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
     }
 
     fun shortcutsUnavailableTitle(l: Language): String = when (l) {

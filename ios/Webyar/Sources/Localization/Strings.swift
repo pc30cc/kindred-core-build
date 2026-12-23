@@ -565,10 +565,10 @@ enum Str {
 
     static func pushQuietFooter(_ l: Language) -> String {
         switch l {
-        case .en: "Nothing arrives inside this window, except someone mentioning you by name."
-        case .fa: "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد."
-        case .tr: "Bu aralıkta, biri adınızı anmadıkça hiçbir şey ulaşmaz."
-        case .ar: "لا يصل أي شيء خلال هذه الفترة، باستثناء الإشارة إليك بالاسم."
+        case .en: "Nothing arrives inside this window, except mentions of your name, messages from colleagues, calls, and replies from support."
+        case .fa: "در این بازه چیزی نمی‌رسد، مگر اینکه کسی نام شما را ببرد، همکاری پیام بدهد، تماسی بیاید یا پشتیبانی پاسخ بدهد."
+        case .tr: "Bu aralıkta adınızın anılması, ekip arkadaşlarınızın mesajları, aramalar ve destek yanıtları dışında hiçbir şey ulaşmaz."
+        case .ar: "لا يصل أي شيء خلال هذه الفترة، باستثناء الإشارة إليك بالاسم ورسائل الزملاء والمكالمات وردود الدعم."
         }
     }
 
@@ -909,10 +909,10 @@ enum Str {
 
     static func availabilityWhenUsingAppHint(_ l: Language) -> String {
         switch l {
-        case .en: "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel, the desktop app or the Android app is open. Off: you are invisible, and no chats are given to you automatically."
-        case .fa: "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ یا اندروید باز است، گفتگو می‌تواند خودکار به شما سپرده شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
-        case .tr: "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel, masaüstü uygulaması ya da Android uygulaması açıkken size otomatik sohbet verilebilir. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
-        case .ar: "مفعّل: يراك الزوار متاحًا (ضمن جدولك فقط إن فعّلته)، ويمكن أن تُسند إليك المحادثات تلقائيًا ما دامت اللوحة أو تطبيق سطح المكتب أو تطبيق أندرويد مفتوحًا. معطّل: تكون غير مرئي ولا تُسند إليك أي محادثة تلقائيًا."
+        case .en: "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel or the desktop app is open; having this app open does not count. Off: you are invisible, and no chats are given to you automatically."
+        case .fa: "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ باز است، گفتگو می‌تواند خودکار به شما سپرده شود؛ باز بودن این اپلیکیشن حساب نمی‌شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
+        case .tr: "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel ya da masaüstü uygulaması açıkken size otomatik sohbet verilebilir; bu uygulamanın açık olması sayılmaz. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
+        case .ar: "مفعّل: يراك الزوار متاحًا (ضمن جدولك فقط إن فعّلته)، ويمكن أن تُسند إليك المحادثات تلقائيًا ما دامت اللوحة أو تطبيق سطح المكتب مفتوحًا؛ ولا يُحتسب فتح هذا التطبيق. معطّل: تكون غير مرئي ولا تُسند إليك أي محادثة تلقائيًا."
         }
     }
 
@@ -1669,9 +1669,9 @@ enum Str {
 
     static func shortcutsEmptyBody(_ l: Language) -> String {
         switch l {
-        case .en: "Add them in the console under Settings → Shortcuts. Everyone in the workspace can use them."
-        case .fa: "در کنسول، از تنظیمات ← میان‌برها اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
-        case .tr: "Konsolda Ayarlar → Kısayollar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
+        case .en: "Add them in the console under Settings → Canned Responses. Everyone in the workspace can use them."
+        case .fa: "در کنسول، از تنظیمات ← پاسخ‌های آماده اضافه‌شان کنید. همهٔ اعضای فضای کاری می‌توانند از آن‌ها استفاده کنند."
+        case .tr: "Konsolda Ayarlar → Hazır Yanıtlar altından ekleyin. Çalışma alanındaki herkes kullanabilir."
         case .ar: "أضفها من لوحة التحكم ضمن الإعدادات ← الردود الجاهزة. يمكن لكل من في مساحة العمل استخدامها."
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
+import com.platform.app.i18n.StrAndroid
 import com.platform.app.ui.components.PillTone
 import com.platform.app.ui.components.QuietRow
 import com.platform.app.ui.components.StatusPill
@@ -85,7 +86,7 @@ fun AvailabilitySection(
                 index = 2,
                 count = count,
                 title = Str.availabilityWhenUsingApp(language),
-                hint = Str.availabilityWhenUsingAppHint(language),
+                hint = StrAndroid.availabilityWhenUsingAppHint(language),
                 checked = prefs.availableWhenUsingApp,
                 // A decision overrides the rules, so while "force offline" is
                 // on these two cannot change anything and say so by being

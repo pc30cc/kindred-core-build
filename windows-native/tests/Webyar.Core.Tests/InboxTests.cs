@@ -180,6 +180,13 @@ public class SystemTextTests
     }
 
     [Fact]
+    public void ASupportRatingIsInTheOperatorsDigits()
+    {
+        var fa = new Webyar.Core.Localization.Strings(Webyar.Core.Localization.Language.Fa);
+        Assert.Equal("به این گفتگو ۴ از ۵ امتیاز داد", Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"support_rating","score":4}"""), fa));
+    }
+
+    [Fact]
     public void DurationUsesPersianDigits()
     {
         Assert.Equal("۰۱:۰۲:۰۹", Webyar.Core.Inbox.SystemText.Duration(3729, Webyar.Core.Localization.Language.Fa));

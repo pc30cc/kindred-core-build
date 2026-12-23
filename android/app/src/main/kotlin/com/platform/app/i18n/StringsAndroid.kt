@@ -1112,6 +1112,20 @@ object StrAndroid {
         Language.TR -> "Yalnızca sesle yanıtla"
     }
 
+    // MARK: - Availability
+
+    /**
+     * Under "show me as available". This app being open counts for automatic
+     * chats (docs/operations/CHAT_ROUTING.md, "Available means") and the
+     * iPhone's does not, so the two apps say it differently and the generated
+     * `Str` line of this name is iOS's alone.
+     */
+    fun availabilityWhenUsingAppHint(l: Language): String = when (l) {
+        Language.EN -> "On: visitors see you as available (only within your schedule, if you turn it on), and chats can be given to you automatically while the panel, the desktop app or the Android app is open. Off: you are invisible, and no chats are given to you automatically."
+        Language.FA -> "روشن: بازدیدکنندگان شما را در دسترس می‌بینند (اگر زمان‌بندی را روشن کنید، فقط در ساعت‌های آن) و تا وقتی پنل یا اپلیکیشن دسکتاپ یا اندروید باز است، گفتگو می‌تواند خودکار به شما سپرده شود. خاموش: نامرئی هستید و هیچ گفتگویی خودکار به شما سپرده نمی‌شود."
+        Language.TR -> "Açık: ziyaretçiler sizi müsait görür (programı açarsanız yalnızca program saatlerinde) ve panel, masaüstü uygulaması ya da Android uygulaması açıkken size otomatik sohbet verilebilir. Kapalı: görünmezsiniz ve size otomatik sohbet verilmez."
+    }
+
     // MARK: - Password fields
 
     /** The eye at the end of a password field, while the password is hidden. */

@@ -46,6 +46,7 @@ import { sendVoipPush, isVoipConfigured } from './apnsVoip.js';
 import { sendFcmData, isPushConfigured } from './fcm.js';
 import { disableToken, forgetVoipToken } from './devices.js';
 import { mobileAppAllowed } from '../mobileApp/planGate.js';
+import { operatorsWithPhonesPaused } from './recipients.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import type { Edition } from '../../../shared/edition.js';
 import {
@@ -227,7 +228,8 @@ export function teamCallPushStampsRang(
  * addressed over FCM (when Firebase is). The caller has checked the callee is
  * an active member; a suspended or seat-locked one is never rung. None at
  * all when [workspaceId]'s plan has the mobile app off (a plan that cannot
- * be read rings as before). Never throws: an unreadable device list rings
+ * be read rings as before), or when the callee paused all notifications on
+ * their phones. Never throws: an unreadable device list rings
  * nobody.
  */
 export async function teamCallRingTargets(
@@ -239,6 +241,8 @@ export async function teamCallRingTargets(
   const fcm = isPushConfigured();
   if (!voip && !fcm) return { ios: [], android: [] };
   if (!(await mobileAppAllowed(config, workspaceId))) return { ios: [], android: [] };
+  // The callee paused everything on their phones: a ring is one of the things.
+  if ((await operatorsWithPhonesPaused(config, [calleeId])).has(calleeId)) return { ios: [], android: [] };
   try {
     const sb = getServiceClient(config);
     const [iosRead, androidRead] = await Promise.all([

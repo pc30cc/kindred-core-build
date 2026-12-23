@@ -123,6 +123,22 @@ describe('the chat business hours editor', () => {
     ]);
   });
 
+  it('a special day whose date was cleared stays a draft until it has one again', () => {
+    const { onChange, view } = mount();
+    fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="date"]')!, { target: { value: '' } });
+    expect(onChange.mock.calls).toEqual([
+      [{ business_hours: { ...normalised, overrides: [{ date: '', closed: true }] } }, { delay: 500, draftOnly: true }],
+    ]);
+  });
+
+  it('turning the hours off drops a special day without a date: the save is not refused for it', () => {
+    const { onChange } = mount({ ...HOURS, overrides: [{ date: '', closed: true }, { date: '2026-10-29', closed: true }] });
+    fireEvent.click(screen.getByRole('switch', { name: A.enableHours }));
+    expect(onChange.mock.calls).toEqual([
+      [{ business_hours: { ...normalised, enabled: false } }, { delay: 0, draftOnly: false }],
+    ]);
+  });
+
   it('editing a time and copying Monday to Friday write the same shape', () => {
     const { onChange, view } = mount();
     const mon = view.container.querySelector<HTMLElement>('[data-hours-day="mon"]')!;

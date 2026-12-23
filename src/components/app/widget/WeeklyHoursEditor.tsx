@@ -27,7 +27,7 @@ import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
 import type { BusinessHoursConfig } from '@/types/models';
 import { DAY_KEYS as SUNDAY_FIRST, isValidTimeZone } from '../../../../shared/callbackSlots';
-import { intervalsProblem } from './businessHoursProblems';
+import { intervalsProblem, isOverrideDate, overrideProblem } from './businessHoursProblems';
 
 type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 type Interval = { from: string; to: string };
@@ -254,7 +254,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
         </div>
         <div className="space-y-2">
           {(hours.overrides || []).map((ov, idx) => {
-            const problem = ov.closed ? null : intervalsProblem(ov.intervals);
+            const problem = overrideProblem(ov);
             return (
               <div
                 key={idx}
@@ -265,6 +265,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
                   <Input
                     type="date"
                     value={ov.date}
+                    aria-invalid={isOverrideDate(ov.date) ? undefined : true}
                     onChange={(e) => updateOverride(idx, { date: e.target.value })}
                     disabled={disabled}
                     className="w-44"
@@ -318,10 +319,10 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
                       disabled={disabled}
                       onChange={(next) => setOverrideIntervals(idx, next)}
                     />
-                    {problem && (
-                      <p className="text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
-                    )}
                   </div>
+                )}
+                {problem && (
+                  <p className="text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
                 )}
               </div>
             );

@@ -12025,6 +12025,7 @@ const tr: TranslationKeys = {
       addInterval: 'Aralık ekle',
       to: '-',
       invalidTime: 'Geçersiz saat biçimi',
+      invalidDate: 'Bir tarih seçin.',
       endAfterStart: 'Bitiş saati başlangıçtan sonra olmalı. Gece yarısını geçen saatler için bu günü 23:59\'da bitirin ve sonraki günü 00:00\'da başlatın.',
       overrides: 'Tarih istisnaları (tatiller / özel günler)',
       addOverride: 'İstisna ekle',

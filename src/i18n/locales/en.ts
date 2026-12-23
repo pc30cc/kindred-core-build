@@ -12044,6 +12044,7 @@ const en = {
       addInterval: 'Add interval',
       to: 'to',
       invalidTime: 'Invalid time format',
+      invalidDate: 'Choose a date.',
       endAfterStart: 'End time must be after start time. For hours past midnight, end this day at 23:59 and start the next day at 00:00.',
       overrides: 'Date overrides (holidays / special days)',
       addOverride: 'Add override',

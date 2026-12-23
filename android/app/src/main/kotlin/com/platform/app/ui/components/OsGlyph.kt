@@ -49,16 +49,17 @@ enum class OsKind {
 /**
  * The brand gradients, transcribed from `OS_GRADIENT` in `ContactAvatar.tsx`.
  *
- * Written as HSV here because that is how the web states them and how the iOS
- * port states them; converting to hex would make the next person diff three
+ * Written as HSL here because that is how the web states them and how the iOS
+ * port states them (HSV is another scale: the same numbers read as HSV come
+ * out much darker); converting to hex would make the next person diff three
  * lists of opaque numbers to check they still agree.
  */
 internal fun OsKind.brush(size: Float): Brush {
     val stops = when (this) {
-        OsKind.APPLE -> Color.hsv(220f, 0.08f, 0.42f) to Color.hsv(220f, 0.12f, 0.16f)
-        OsKind.WINDOWS -> Color.hsv(201f, 0.92f, 0.56f) to Color.hsv(217f, 0.90f, 0.44f)
-        OsKind.LINUX -> Color.hsv(38f, 0.96f, 0.58f) to Color.hsv(22f, 0.90f, 0.48f)
-        OsKind.ANDROID -> Color.hsv(150f, 0.68f, 0.50f) to Color.hsv(142f, 0.72f, 0.34f)
+        OsKind.APPLE -> Color.hsl(220f, 0.08f, 0.42f) to Color.hsl(220f, 0.12f, 0.16f)
+        OsKind.WINDOWS -> Color.hsl(201f, 0.92f, 0.56f) to Color.hsl(217f, 0.90f, 0.44f)
+        OsKind.LINUX -> Color.hsl(38f, 0.96f, 0.58f) to Color.hsl(22f, 0.90f, 0.48f)
+        OsKind.ANDROID -> Color.hsl(150f, 0.68f, 0.50f) to Color.hsl(142f, 0.72f, 0.34f)
     }
     return Brush.linearGradient(
         colors = listOf(stops.first, stops.second),

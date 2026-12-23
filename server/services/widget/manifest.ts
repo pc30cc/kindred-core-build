@@ -95,7 +95,7 @@ let cachedManifest: WidgetManifest | null = null;
 let lastReadTime = 0;
 let lastSource: string = 'unresolved';
 // Task 5 — very short TTL so a fresh deploy converges within a couple of
-// seconds even if the deploy hook (manifest-invalidate) didn't fire. The
+// seconds without a restart of this process. The
 // remote fetch is conditional (If-None-Match) so a 304 response is cheap
 // — we trade a few extra HEAD-equivalent round trips for near-zero
 // staleness after Cloudflare cache purges.
@@ -451,10 +451,14 @@ export function getRuntimeAssetName(locale: RuntimeLocale): string {
   return runtimeAssetNameFor(syncLoadManifest(), locale);
 }
 
+/**
+ * Marks the manifest old: the next read fetches it anew, unconditionally.
+ * The last good one stays in place until then. It is one copy for every
+ * workspace, and dropping it would put all their widgets on the unhashed
+ * fallback, without skin or fonts, for the length of a fetch.
+ */
 export function invalidateManifestCache(): void {
-  cachedManifest = null;
   lastReadTime = 0;
-  lastSource = 'unresolved';
   lastRemoteEtag = null;
   lastRemoteStatus = 'unset';
 }

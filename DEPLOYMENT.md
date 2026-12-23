@@ -160,9 +160,10 @@ regression).
 4. After a deploy, the new hashed URLs flow into bootstrap responses
    automatically (subject to the 2 s manifest cache + any CDN cache
    in front of `/api/widget/config`).
-5. The `manifest-invalidate` deploy hook (called via
-   `invalidateManifestCache()` in `server/index.ts`) is the
-   recommended belt-and-braces step.
+5. The backend also reads the manifest anew when it starts
+   (`invalidateManifestCache()` in `server/index.ts`). There is no
+   endpoint for it: the manifest is shared by every workspace, and the
+   last good one is served until the new one has arrived.
 
 ### Stale-asset failure modes (and why they happen)
 

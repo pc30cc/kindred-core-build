@@ -65,7 +65,7 @@ import { perfHttpMiddleware } from '../services/observability/perf.js';
 import { kbSuggestGlobalCeiling } from '../middleware/security.js';
 import { applyWidgetCorsHeaders } from '../middleware/widgetCors.js';
 import { handleKbSuggest } from './widgetKbSuggest.js';
-import { getWidgetAssetName, getManifestDiagnostics, invalidateManifestCache } from '../services/widget/manifest.js';
+import { getWidgetAssetName, getManifestDiagnostics } from '../services/widget/manifest.js';
 import { attachmentPreviewKind, type AttachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import {
   DEFAULT_WIDGET_SETTINGS,
@@ -3898,14 +3898,6 @@ widgetRouter.get('/manifest-debug', widgetRateLimit('default'), (_req: Request, 
   } catch (err) {
     return res.status(500).json({ ok: false, error: err?.message || 'manifest_debug_failed' });
   }
-});
-
-// POST /manifest-invalidate — force a refresh on the next request. Useful
-// after a deploy if you cannot wait for the 15s TTL. No-ops if called more
-// than once per second. Token-secured.
-widgetRouter.post('/manifest-invalidate', widgetRateLimit('default'), (_req: Request, res: Response) => {
-  invalidateManifestCache();
-  return res.json({ ok: true });
 });
 
 // ═══════════════════════════════════════════════

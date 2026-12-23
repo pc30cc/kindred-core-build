@@ -16,6 +16,11 @@ function moneyMinor(m: Money | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** A failed write, with the database's own code: the sync tells a product it refuses from a database it cannot reach. */
+function indexWriteError(what: 'product' | 'variant', error: { message: string; code?: string }): Error {
+  return Object.assign(new Error(`${what} index upsert failed: ${error.message}`), { code: error.code });
+}
+
 export async function upsertProductInIndex(
   config: ServerConfig,
   workspaceId: string,
@@ -46,7 +51,7 @@ export async function upsertProductInIndex(
     p_is_downloadable: product.isDownloadable,
     p_entity_version: product.updatedAt,
   });
-  if (error) throw new Error(`product index upsert failed: ${error.message}`);
+  if (error) throw indexWriteError('product', error);
   const row = Array.isArray(data) ? data[0] : data;
   const productId = row?.product_id ?? null;
 
@@ -82,7 +87,7 @@ export async function upsertVariantInIndex(
     p_image_url: variant.imageUrl,
     p_entity_version: variant.updatedAt,
   });
-  if (error) throw new Error(`variant index upsert failed: ${error.message}`);
+  if (error) throw indexWriteError('variant', error);
 }
 
 export async function tombstoneProductInIndex(

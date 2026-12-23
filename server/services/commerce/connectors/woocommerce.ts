@@ -111,6 +111,19 @@ function toStockState(raw: unknown): StockState {
   return raw === 'in_stock' || raw === 'out_of_stock' || raw === 'backorder' ? raw : 'unknown';
 }
 
+const MAX_STOCK_QUANTITY = 2_147_483_647; // the index keeps an integer
+
+/**
+ * Stock in whole units, rounded down: a shop that sells by the metre or the
+ * kilo sends 2.5, and the index counts pieces. Less than one is still
+ * something, so it is an unknown quantity (the stock state says the rest),
+ * never none.
+ */
+function toStockQuantity(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || (raw > 0 && raw < 1)) return null;
+  return Math.min(Math.max(Math.floor(raw), -MAX_STOCK_QUANTITY), MAX_STOCK_QUANTITY);
+}
+
 function normalizeTaxonomy(value: unknown): CommerceTaxonomy | null {
   if (!value || typeof value !== 'object') return null;
   const raw = wire(value);
@@ -150,7 +163,7 @@ function normalizeVariant(value: unknown, currency: string): CommerceVariant | n
     salePrice: toMoney(raw.salePrice, currency),
     effectivePrice: toMoney(raw.effectivePrice, currency),
     stockState: toStockState(raw.stockState),
-    stockQuantity: typeof raw.stockQuantity === 'number' ? raw.stockQuantity : null,
+    stockQuantity: toStockQuantity(raw.stockQuantity),
     imageUrl: sanitizeUrl(raw.imageUrl),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date(0).toISOString(),
   };
@@ -177,7 +190,7 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
     salePrice: toMoney(raw.salePrice, currency),
     effectivePrice: toMoney(raw.effectivePrice, currency),
     stockState: toStockState(raw.stockState),
-    stockQuantity: typeof raw.stockQuantity === 'number' ? raw.stockQuantity : null,
+    stockQuantity: toStockQuantity(raw.stockQuantity),
     categories: wireList(raw.categories, 20).map(normalizeTaxonomy).filter((v): v is CommerceTaxonomy => !!v),
     tags: wireList(raw.tags, 20).map(normalizeTaxonomy).filter((v): v is CommerceTaxonomy => !!v),
     attributes: wireList(raw.attributes, 20).map(normalizeAttribute).filter((v): v is CommerceAttribute => !!v),

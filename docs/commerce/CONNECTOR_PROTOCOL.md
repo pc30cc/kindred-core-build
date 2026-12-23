@@ -140,6 +140,10 @@ See `shared/commerce/types.ts` for the authoritative TypeScript types
 `ProductReader` produces the equivalent JSON shape server-side so Web Yar
 never has to guess field names per WooCommerce version.
 
+The index counts stock in whole units, rounded down (2.5 metres is 2; less
+than one is an unknown quantity, with its stock state). A product the index
+refuses for what it says is logged and passed over; the ones after it are read.
+
 ## Events
 
 ```ts

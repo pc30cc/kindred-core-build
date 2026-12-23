@@ -8,6 +8,9 @@
  *        there: a shop whose walk takes many runs takes its turn, and the
  *        shop paired after it is synced in between.
  *
+ * And one product never stands in the way of the others: a stock of 2.5 is
+ * kept as 2, and a product the database refuses is passed over.
+ *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +138,31 @@ suite('the commerce sync queue (real PostgreSQL)', () => {
     expect(await turn()).toBeNull();
     expect(fetched).toHaveLength(5);
     expect(await jobOf(empty)).toMatchObject({ status: 'dead_letter', last_error_code: 'commerce_invalid_response' });
+  });
+
+  it('a shop that sells by the metre gets its whole catalogue', async () => {
+    const conn = await shop('fabric', () => ({
+      products: [product('A'), product('B', { stockQuantity: 2.5, type: 'variable', variants: [{ externalId: 'B1', stockQuantity: 0.75, stockState: 'in_stock', updatedAt: '2026-06-01T10:00:00+00:00' }] }), product('C')],
+      has_more: false,
+    }));
+    await sync.enqueueSyncJob(config, ws, conn, 'initial_sync');
+    await turn();
+    expect(await jobOf(conn)).toMatchObject({ status: 'succeeded', last_error_code: null });
+    expect(await kept(conn)).toEqual([{ external_id: 'A', stock_quantity: 3 }, { external_id: 'B', stock_quantity: 2 }, { external_id: 'C', stock_quantity: 3 }]);
+    expect(await q('SELECT external_id, stock_quantity FROM public.commerce_product_variants WHERE connection_id = $1', [conn])).toEqual([{ external_id: 'B1', stock_quantity: null }]);
+    expect(await q('SELECT catalog_ready FROM public.commerce_connections WHERE id = $1', [conn])).toEqual([{ catalog_ready: true }]);
+  });
+
+  it('a product the database refuses is passed over, and an earlier copy of it stays', async () => {
+    let sku = 'SKU-1';
+    const conn = await shop('odd', () => ({ products: [product('A'), product('B', { sku, updatedAt: `2026-06-0${sku.length}T10:00:00+00:00` }), product('C')], has_more: false }));
+    await sync.enqueueSyncJob(config, ws, conn, 'initial_sync');
+    await turn();
+    sku = 'SKU\u00001'; // a character PostgreSQL text cannot hold
+    await sync.enqueueSyncJob(config, ws, conn, 'manual_resync');
+    await turn();
+    expect(await jobOf(conn)).toMatchObject({ status: 'succeeded', last_error_code: null });
+    expect((await q('SELECT external_id, sku FROM public.commerce_products WHERE connection_id = $1 ORDER BY external_id', [conn])).map((r) => [r.external_id, r.sku])).toEqual([['A', null], ['B', 'SKU-1'], ['C', null]]);
   });
 
   it('a claim leases the job, counts the attempt and is for the server only', async () => {

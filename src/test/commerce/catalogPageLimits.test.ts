@@ -11,7 +11,9 @@
  *   - a run stops for the next shop once its time is used, however few pages
  *     that was;
  *   - a walk ends: at an empty page that promises more, at 200,000 products
- *     read, and at 200,000 products kept.
+ *     read, and at 200,000 products kept;
+ *   - one product the index refuses does not hold up the others; an index that
+ *     cannot be reached does.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -23,13 +25,17 @@ let indexed: string[] = [];
 let cursorRow: Row | null = null;
 /** Products of the shop already in the index. */
 let kept = 0;
+/** What the index answers for a product, when not yes. */
+let refusal: (externalId: string) => (Error & { code?: string }) | null = () => null;
+/** The ids stamped as met by a full walk. */
+let stamped: string[] = [];
 
 function fakeClient() {
   const make = (table: string) => {
     let patch: Row | null = null;
     const b: Record<string, unknown> = {};
     Object.assign(b, {
-      select: () => b, eq: () => b, in: () => b,
+      select: () => b, eq: () => b, in: (_col: string, vals: string[]) => { if (table === 'commerce_products' && patch) stamped.push(...vals); return b; },
       update: (p: Row) => { patch = p; return b; },
       upsert: async (row: Row) => { if (table === 'commerce_sync_cursors') cursorWrites.push(row); return { data: null, error: null }; },
       maybeSingle: async () => ({
@@ -51,7 +57,12 @@ function fakeClient() {
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({ readInstallationSecret: async () => 'secret' }));
 vi.mock('../../../server/services/commerce/productIndex.js', () => ({
-  upsertProductInIndex: async (_c: unknown, _w: string, _conn: string, p: { externalId: string }) => { indexed.push(p.externalId); return p.externalId; },
+  upsertProductInIndex: async (_c: unknown, _w: string, _conn: string, p: { externalId: string }) => {
+    const error = refusal(p.externalId);
+    if (error) throw error;
+    indexed.push(p.externalId);
+    return p.externalId;
+  },
 }));
 
 const { runSyncJobOnce } = await import('../../../server/services/commerce/sync.js');
@@ -76,6 +87,7 @@ const ids = (from: number, to: number) => Array.from({ length: Math.max(0, to - 
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   cursorWrites = []; jobUpdates = []; indexed = []; cursorRow = null; kept = 0; asked = [];
+  refusal = () => null; stamped = [];
   shop = { count: 60, weight: 0 };
   trouble = () => null;
   globalThis.fetch = vi.fn(async (url: string) => {
@@ -233,5 +245,28 @@ describe('a walk that would not end', () => {
     jobUpdates = [];
     await runSyncJobOnce(CONFIG, job({ job_type: 'incremental_sync' }));
     expect(jobUpdates).toEqual([{ status: 'succeeded' }]);
+  });
+});
+
+describe('a product the index does not take', () => {
+  const refused = (code?: string) => Object.assign(new Error('product index upsert failed'), { code });
+
+  it.each(['22P02', '22003', '22021', '23502', '23514'])('for what it says (%s) is passed over, and still counts as met', async (code) => {
+    shop = { count: 3, weight: 0 };
+    refusal = (id) => (id === '2' ? refused(code) : null);
+    await runSyncJobOnce(CONFIG, job());
+    expect(indexed).toEqual(['1', '3']);
+    expect(stamped).toEqual(['1', '2', '3']);
+    expect(jobUpdates).toEqual([{ status: 'succeeded' }]);
+  });
+
+  it.each([undefined, '08006', '57014', '53300', '23503'])('because it cannot be written now (%s) is tried again later, with the ones after it', async (code) => {
+    shop = { count: 3, weight: 0 };
+    refusal = (id) => (id === '2' ? refused(code) : null);
+    await runSyncJobOnce(CONFIG, job());
+    expect(indexed).toEqual(['1']);
+    expect(jobUpdates).toHaveLength(1);
+    expect(jobUpdates[0]).toMatchObject({ status: 'running', leased_by: null });
+    expect(cursorWrites).toEqual([]);
   });
 });

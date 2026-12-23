@@ -1024,7 +1024,7 @@ aiKbRouter.get('/worker/diagnostics', async (req: Request, res: Response) => {
 });
 
 // ──────────────────────────────────────────────────────────────
-//  POST /api/ai-kb/jobs/test — admin-only dry-run job
+//  POST /api/ai-kb/jobs/test — dry-run job, platform admins only
 //  Creates a tiny queued job (maxPages=1, maxArticles configurable)
 //  to verify the worker claim & crawl path without burning credits.
 // ──────────────────────────────────────────────────────────────
@@ -1044,20 +1044,9 @@ aiKbRouter.post('/jobs/test', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
 
-  // Require workspace owner/admin role for this admin-only debug path.
-  const sb = getServiceClient(config);
-  if (!auth.isAdmin) {
-    const { data: roleRow } = await sb
-      .from('workspace_members')
-      .select('role')
-      .eq('workspace_id', workspaceId)
-      .eq('user_id', auth.userId)
-      .maybeSingle();
-    const role = (roleRow as { role?: string | null } | null)?.role;
-    if (role !== 'owner' && role !== 'admin') {
-      return res.status(403).json({ error: 'admin_required' });
-    }
-  }
+  // Platform admins only: a test job skips the plan's monthly cap and shares
+  // the worker's queue with every customer's scans.
+  if (!auth.isAdmin) return res.status(403).json({ error: 'admin_required' });
 
   if (!(await gateAiKb(res, config, workspaceId, auth, {
     permissions: ['can_manage_knowledge_base'],
@@ -1097,6 +1086,7 @@ aiKbRouter.post('/jobs/test', async (req: Request, res: Response) => {
     },
   };
 
+  const sb = getServiceClient(config);
   const { data: job, error } = await sb
     .from('ai_kb_jobs')
     .insert({

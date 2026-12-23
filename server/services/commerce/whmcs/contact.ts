@@ -91,10 +91,13 @@ export async function syncWhmcsContact(sb: SupabaseClient, p: Profile): Promise<
     throw new CommerceError('identity_expired', 'a new visitor is required for a different WHMCS user');
   }
   const own = visitorContact && belongsToThisUser(visitorContact, p) ? visitorContact : await findByUser(sb, p) || visitorContact;
-  const confirmed = !!email && p.emailVerified === true;
-  const byEmail = confirmed ? await findByConfirmedEmail(sb, p, email, own) : null;
+  let confirmed = !!email && p.emailVerified === true;
+  let byEmail = confirmed && email ? await findByConfirmedEmail(sb, p, email, own) : null;
   if (byEmail && belongsToAnotherUser(byEmail, p)) {
-    throw new CommerceError('identity_expired', 'contact belongs to another WHMCS user');
+    // It stays that user's contact and keeps the address. This user is still
+    // recognised, on their own contact, where the address is only noted.
+    byEmail = null;
+    confirmed = false;
   }
   // Prefer the contact that owns the confirmed address if there is one. Move only THIS visitor's
   // guest history, never other visitors' conversations or another verified user.

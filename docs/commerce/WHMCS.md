@@ -499,13 +499,14 @@ separate people.
 
 **Which contact.** A WHMCS login proves the user id, so a returning customer is
 found by it (`contacts.metadata.whmcs_installation_id` / `whmcs_user_id`, index
-of migration 313), on any device. The address in the profile is only what the
-user typed in WHMCS, who may sign in without confirming it:
+of migration 313), on any device. The address in the profile is what the user
+typed in WHMCS, which lets them sign in without confirming it:
 
 - with `email_verified` (WHMCS says it is confirmed; addon 1.2.4+) the address
   is proven: if another contact owns it, this visitor's sessions and
   conversations (and no one else's) are attached to that contact; a contact
-  that only claimed the address gives it up;
+  that only claimed the address gives it up, and one that belongs to another
+  WHMCS user keeps it (the address is then only noted, as below);
 - without it (an unconfirmed address, and every addon before 1.2.4) the address
   is a claim, like one typed in the chat (`server/services/widget/claimedIdentity.ts`):
   it is stored on the visitor's own contact, marked `metadata.unverified_email`,

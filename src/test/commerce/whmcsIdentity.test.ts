@@ -423,6 +423,16 @@ describe('an address WHMCS has not confirmed', () => {
     expect(db.tables.contacts.find((c) => c.id === contactOfVisitor(VISITOR_B))).toMatchObject({ name: 'Alice Example', email: 'alice@example.com', metadata: { whmcs_user_id: '1' } });
   });
 
+  it('a confirmed address another WHMCS user’s contact holds stays there, and its user is still recognised', async () => {
+    known({ metadata: { whmcs_user_id: '99', whmcs_installation_id: INSTALL } });
+    const before = structuredClone(db.tables.contacts[0]);
+    expect((await verifyAndBindWhmcsIdentity(CONFIG, WS, VISITOR_A, assertion({ email_verified: true }))).linked).toBe(true);
+    expect(db.tables.contacts[0]).toEqual(before);
+    const own = db.tables.contacts.find((c) => c.id === contactOfVisitor(VISITOR_A));
+    expect(own).toMatchObject({ name: 'Alice Example', email: null, metadata: { whmcs_user_id: '1', unverified_email: 'alice@example.com' } });
+    expect((await verifyAndBindWhmcsIdentity(CONFIG, WS, VISITOR_A, assertion({ email_verified: true }))).changed).toBe(false);
+  });
+
   it('a concurrent insert that took the address leaves it as a claim', async () => {
     known();
     db.tables.contacts = [];

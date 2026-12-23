@@ -34,10 +34,11 @@ export interface ActionPipelineResult {
 }
 
 const CLAIM_PATTERNS = [
-  /i(?:'ve| have) (?:marked|tagged|escalated|flagged|created|assigned|added)/i,
+  /i(?:['’]ve| have) (?:marked|tagged|escalated|flagged|created|assigned|added)/i,
   /(?:marked|escalated) (?:this|it) as (?:urgent|high)/i,
   /connecting you (?:now|to)/i,
-  /(?:علامت|ثبت|ارجاع) (?:زدم|شد|کردم)/,
+  // What the assistant says it did itself («ارجاع دادم»), not a fact it repeats («سفارش شما ثبت شد»).
+  /(?:علامت|برچسب|ثبت|ارجاع|منتقل|وصل)(?:تان|تون)? (?:زدم|کردم|دادم|می[\s\u200c]?(?:زنم|کنم|دهم))/,
 ];
 
 export function containsCompletionClaim(text: string): boolean {
@@ -46,9 +47,12 @@ export function containsCompletionClaim(text: string): boolean {
 }
 
 export function stripUnverifiedClaims(text: string, fallback: string): string {
-  const sentences = String(text || '').split(/(?<=[.!?؟\n])\s+/);
-  const kept = sentences.filter((s) => !containsCompletionClaim(s));
-  const out = kept.join(' ').replace(/\s{2,}/g, ' ').trim();
+  // Line by line, so a list keeps its lines; only the claiming sentence goes.
+  const lines = String(text || '').split('\n').map((line) => {
+    if (!containsCompletionClaim(line)) return line;
+    return line.split(/(?<=[.!?؟])(?=\s)/).filter((s) => !containsCompletionClaim(s)).join('').trim() || null;
+  });
+  const out = lines.filter((line) => line !== null).join('\n').trim();
   return out || fallback;
 }
 
@@ -107,7 +111,10 @@ export async function runActionPipeline(input: ActionPipelineInput): Promise<Act
   }
 
   let text = plan.text;
-  if (!anySideEffectExecuted && containsCompletionClaim(text)) {
+  // Only a reply that wanted something done can wrongly report it as done; one
+  // that proposed nothing tells what it knows and is left as it is.
+  const wantedSideEffect = !!plan.parseError || decisions.some((d) => !d.readOnly);
+  if (wantedSideEffect && !anySideEffectExecuted && containsCompletionClaim(text)) {
     text = stripUnverifiedClaims(text, input.fallbackText);
   }
 

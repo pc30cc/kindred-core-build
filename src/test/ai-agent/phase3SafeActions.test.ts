@@ -232,6 +232,27 @@ describe('Phase 3 — pipeline ordering, truthfulness, observability (3.8, 3.10,
   });
 });
 
+describe('a reply that only tells what it knows', () => {
+  const block = '<ai_actions>{"actions":[{"name":"handoff_to_operator","arguments":{}}]}</ai_actions>';
+  const run = (rawText: string, gate = baseGate()) => runActionPipeline({
+    rawText, gate, runner: okRunner(), idempotency: createMemoryIdempotencyStore(), fallbackText: 'fallback',
+  }).then((r) => r.text);
+
+  it('is delivered as written when it proposed no action', async () => {
+    for (const text of [
+      'سفارش شماره ۱۲۳۴ در تاریخ ۳ دی ثبت شد. وضعیت آن در حال پردازش است.',
+      "I've added the steps below:\n1. Open settings.\n2. Click save.",
+    ]) expect(await run(text)).toBe(text);
+  });
+
+  it('beside a blocked action only the claim goes, and a list keeps its lines', async () => {
+    const held = baseGate({ humanTakeover: true });
+    expect(await run(`سفارش شما ثبت شد. گفتگو را ارجاع دادم.\n- مرحله اول\n- مرحله دوم ${block}`, held))
+      .toBe('سفارش شما ثبت شد.\n- مرحله اول\n- مرحله دوم');
+    expect(await run(`شما را به همکارم وصل می‌کنم. ${block}`, held)).toBe('fallback');
+  });
+});
+
 describe('Phase 3 — read-only tool results are data only (3.7)', () => {
   it('detects business-hours questions', () => {
     expect(wantsBusinessHours('are you open now?')).toBe(true);

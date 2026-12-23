@@ -296,6 +296,9 @@
     };
   }
 
+  // What the camera is asked for, on the first capture and on a switch.
+  var CAMERA_RESOLUTION = { width: 1280, height: 720, frameRate: 30 };
+
   // Never rejects: a refusal is reported by the fallback at publish time,
   // which is the original setMicrophoneEnabled/setCameraEnabled call.
   function precaptureMedia(theRoom, wantAudio, videoOpts) {
@@ -428,7 +431,7 @@
       var nextRoom = new LK.Room(lkRoomOptions());
       room = nextRoom;
       closeLateDevices(nextRoom);
-      var camCapture = { facingMode: 'user', resolution: { width: 1280, height: 720, frameRate: 30 } };
+      var camCapture = { facingMode: 'user', resolution: CAMERA_RESOLUTION };
       var pre = precaptureMedia(nextRoom, publishMic, publishCamera ? camCapture : null);
       precaptured = pre;
 
@@ -810,15 +813,12 @@
       var ms = t.mediaStreamTrack;
       if (ms && typeof ms.getSettings === 'function') {
         var s = ms.getSettings() || {};
+        if (s.deviceId) currentCameraDeviceId = s.deviceId;
         if (s.facingMode === 'environment' || s.facingMode === 'user') return s.facingMode;
         if (s.deviceId) {
           for (var i = 0; i < availableCameras.length; i++) {
-            if (availableCameras[i].deviceId === s.deviceId) {
-              currentCameraDeviceId = s.deviceId;
-              return availableCameras[i].facing || '';
-            }
+            if (availableCameras[i].deviceId === s.deviceId) return availableCameras[i].facing || '';
           }
-          currentCameraDeviceId = s.deviceId;
         }
       }
     } catch (_) {}
@@ -849,34 +849,38 @@
     switchInFlight = true;
     dlog('switch camera requested', { from: currentCameraFacing || 'unknown' });
 
+    var theRoom = room;
     return enumerateCameras().then(function () {
       var currentFacing = currentCameraFacing || detectCurrentFacing() || 'user';
       var nextFacing = currentFacing === 'environment' ? 'user' : 'environment';
-      var lp = room.localParticipant;
+      var track = getCurrentCameraTrack();
 
-      // Strategy 1 — facingMode exact via setCameraEnabled toggle.
-      // LiveKit will release the prior camera track and create a new one
-      // with the requested facingMode without renegotiating the room.
-      function tryFacing(mode, exact) {
-        var constraints = exact
-          ? { facingMode: { exact: mode } }
-          : { facingMode: mode };
-        return lp.setCameraEnabled(false).then(function () {
-          return lp.setCameraEnabled(true, constraints);
+      // The live track is restarted with the camera it should have.
+      // setCameraEnabled(true, constraints) would not do: with a camera
+      // already published it only unmutes it, which opens the same camera
+      // again, and never reads the constraints. No options: the camera it
+      // had last. Nothing opens once the call is over, and a camera turned
+      // off meanwhile is closed again.
+      function reopen(options) {
+        if (room !== theRoom || !track) return Promise.reject(makeErr('call_cancelled', 'No camera to switch.'));
+        return track.restartTrack(options).then(function () {
+          if (track.isMuted) track.mediaStreamTrack.stop();
+        });
+      }
+      // Resolves once the other camera is in: a browser that takes
+      // `facingMode` as a hint may answer with the one it had.
+      function restart(options) {
+        options.resolution = CAMERA_RESOLUTION;
+        return reopen(options).then(function () {
+          var facing = detectCurrentFacing();
+          if (facing && facing !== nextFacing) throw makeErr('camera_switch_failed', 'The browser kept the same camera.');
         });
       }
 
-      // Strategy 2 — explicit deviceId from enumerated cameras.
-      function tryDeviceId(deviceId) {
-        return lp.setCameraEnabled(false).then(function () {
-          return lp.setCameraEnabled(true, { deviceId: { exact: deviceId } });
-        });
-      }
-
-      return tryFacing(nextFacing, true)
+      return restart({ facingMode: { exact: nextFacing } })
         .catch(function (e1) {
           dlog('switch camera facing exact failed; retrying ideal', describeError(e1));
-          return tryFacing(nextFacing, false);
+          return restart({ facingMode: nextFacing });
         })
         .catch(function (e2) {
           dlog('switch camera facing ideal failed; trying deviceId', describeError(e2));
@@ -889,9 +893,10 @@
             if (!candidate) candidate = c;
           }
           if (!candidate) throw e2;
-          return tryDeviceId(candidate.deviceId);
+          return restart({ deviceId: { exact: candidate.deviceId } });
         })
         .then(function () {
+          if (room !== theRoom) return currentCameraFacing;
           currentCameraFacing = nextFacing;
           cameraEnabled = !!room.localParticipant.isCameraEnabled;
           emitter.emit('cameraEnabled', cameraEnabled);
@@ -906,19 +911,23 @@
           return nextFacing;
         })
         .catch(function (err) {
-          switchInFlight = false;
+          if (room !== theRoom) return currentCameraFacing;
           dlog('switch camera failed', describeError(err));
-          // Best-effort: re-enable original camera so the call doesn't go dark.
-          try {
-            room.localParticipant.setCameraEnabled(true).then(function () {
-              cameraEnabled = !!room.localParticipant.isCameraEnabled;
-              emitter.emit('cameraEnabled', cameraEnabled);
-              var LK = window.LivekitClient;
-              if (LK) emitLocalVideo(LK);
-            }, function () { /* swallow */ });
-          } catch (_) {}
-          emitter.emit('error', { code: 'camera_switch_failed', message: (err && err.message) || 'Camera switch failed.' });
-          return currentCameraFacing;
+          // A restart stops the camera first, so the one the call had is
+          // opened again; if that fails too, the camera shows as off, and
+          // its button opens it.
+          return reopen().catch(function () {
+            if (room === theRoom) return theRoom.localParticipant.setCameraEnabled(false);
+          }).catch(function () { /* swallow */ }).then(function () {
+            if (room !== theRoom) return currentCameraFacing;
+            switchInFlight = false;
+            cameraEnabled = !!room.localParticipant.isCameraEnabled;
+            emitter.emit('cameraEnabled', cameraEnabled);
+            var LK = window.LivekitClient;
+            if (LK) emitLocalVideo(LK);
+            emitter.emit('error', { code: 'camera_switch_failed', message: (err && err.message) || 'Camera switch failed.' });
+            return currentCameraFacing;
+          });
         });
     });
   }

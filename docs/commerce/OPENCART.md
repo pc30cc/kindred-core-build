@@ -536,7 +536,7 @@ sanitized; a `tracking_url` must be http(s).
 | Web Yar connector + gateway + identity bridge + AI stage against the store (17 steps incl. timeout, circuit and a one-store workspace) | `src/test/commerce/opencartLive.e2e.test.ts` (opt-in: `OPENCART_E2E_BASE`) | **Real** store; Web Yar DB is an in-memory **counting** stand-in; SSRF guard allows loopback |
 | Connector, cache/breaker, direct stage, identity binding, pairing, intents, panel, loader | `src/test/commerce/opencart*.test.ts`, `liveGuard.test.ts`, `openCartConfigPanel.test.tsx`, `src/test/widget/commerceLazyContext.test.ts` | Unit tests with stand-ins |
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
-| The 3.0 and 4.1 controllers themselves (uninstall, store list) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
+| The 3.0 and 4.1 controllers themselves (uninstall, store addresses, widget switch, page snippet) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
 Reproduce everything above on one machine (loopback only, fictitious data):
 

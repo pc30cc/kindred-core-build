@@ -54,6 +54,7 @@ function disconnected(array $requests): array {
 	return $out;
 }
 
+putenv('NO_PROXY=127.0.0.1'); // the loopback server is never behind a proxy
 $dir = '';
 $webyar = null;
 

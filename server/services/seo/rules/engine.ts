@@ -163,6 +163,10 @@ export async function evaluateAndPersistIssues(
   const rawIssues: RawIssue[] = runAllRules(ctx);
   const now = new Date().toISOString();
 
+  // What an earlier attempt at this crawl wrote is replaced, not added to.
+  const { error: clearError } = await sb.from('seo_issues').delete().eq('crawl_id', args.crawlId);
+  if (clearError) throw new Error(`seo_issues_clear_failed: ${clearError.message}`);
+
   for (const raw of rawIssues) {
     const status = prevTypes.has(raw.issueType) ? 'persistent' : 'new';
     const { data: inserted, error } = await sb

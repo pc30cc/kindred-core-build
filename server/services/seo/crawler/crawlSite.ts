@@ -113,6 +113,9 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     deadline: (startedAt + deadline) / 2,
   });
   const sitemapResults = found.sitemaps;
+  // What an earlier attempt at this crawl wrote is replaced, not added to.
+  const { error: clearError } = await sb.from('seo_sitemaps').delete().eq('crawl_id', args.crawlId);
+  if (clearError) throw new Error(`seo_sitemaps_clear_failed: ${clearError.message}`);
   if (sitemapResults.length) {
     await sb.from('seo_sitemaps').insert(
       sitemapResults.map((sm) => ({

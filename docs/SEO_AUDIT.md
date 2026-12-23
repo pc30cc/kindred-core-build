@@ -155,6 +155,16 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
 `SEO_CRAWLER_USER_AGENT`, `SEO_WORKER_INTERVAL_MS`,
 `SEO_WORKER_LOCK_TTL_SECONDS` (all optional, sane defaults).
 
+### A run and its job
+
+- The worker holds a job for as long as its run lasts: a timer renews the lease
+  (`server/services/jobs/lease.ts`), so a slow site or a long write is never
+  started a second time beside the first. Every claim has a holder id of its
+  own, also within one process: a run that lost its job stops, without ending
+  the job or writing results.
+- A crawl that is run again (its worker died) replaces the issues and sitemaps
+  of the attempt before it.
+
 ## Backlinks module (plan-gated, provider-agnostic)
 
 A second, independently plan-gated module living alongside the crawler,

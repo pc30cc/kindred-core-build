@@ -16,6 +16,7 @@
  *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap;
  *   · whatever a crawl downloads counts in its byte limit, and sitemaps leave
  *     half of it to the pages;
+ *   · a crawl that is run again has each of its issues and sitemaps once;
  *   · the stored duration is the crawl's own.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -329,6 +330,27 @@ describe('the byte limit of a crawl', () => {
 
     limits.seo_max_total_bytes = 1100;
     expect(Object.keys((await crawlTheSite()).pages)).toEqual(['/', '/a', '/b']);
+  });
+});
+
+describe('a crawl that is run again', () => {
+  it('replaces what the first attempt wrote', async () => {
+    robots.sitemaps = [`${ORIGIN}/map.xml`];
+    site = { '/': page('/dead'), '/map.xml': sitemap('/') };
+    const { id, sitemaps } = await crawlTheSite();
+    const issues = () => tables.seo_issues.filter((i) => i.crawl_id === id).map((i) => i.issue_type).sort();
+    const once = issues();
+    expect(once).toContain('broken_internal_links');
+
+    // The worker died after its last write: the job is claimed again.
+    const crawl = tables.seo_crawls.find((c) => c.id === id)!;
+    const job = tables.background_jobs.find((j) => j.id === crawl.job_id)!;
+    Object.assign(job, { status: 'processing', lock_expires_at: new Date(0).toISOString() });
+    await claimNextJob(config, { jobTypes: ['seo_crawl'], workerId: 'worker-1', lockTtlSeconds: 120 });
+    await processCrawl(config, job.id, { ...crawl } as Parameters<typeof processCrawl>[2]);
+    expect(crawl.status).toBe('completed');
+    expect(issues()).toEqual(once);
+    expect(tables.seo_sitemaps.filter((s) => s.crawl_id === id)).toHaveLength(sitemaps.length);
   });
 });
 

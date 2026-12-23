@@ -2097,7 +2097,10 @@ fun SettingsRoute(
     // Not while its own first ask is still on the way.
     LifecycleResumeEffect(settings) {
         if (settings.availability.value !is AvailabilityState.Loading) settings.load()
-        onPauseOrDispose { }
+        // A failed save was said on this visit, and the next one reads the
+        // switches again. Taken away on leaving, not on coming back: a save
+        // that fails while the operator is elsewhere is still news then.
+        onPauseOrDispose { settings.dismissSaveFailure() }
     }
     val appearance by appState.appearance.collectAsStateWithLifecycle()
     val workspaces by appState.workspaces.collectAsStateWithLifecycle()

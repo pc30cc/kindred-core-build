@@ -35,6 +35,9 @@ public sealed partial class EmailPage : Page
 
     private enum ReadState { Placeholder, Thread, Error, New }
 
+    /// <summary>What was in the composer when Send was pressed. The body is as the box had it, a forward's quoted message included.</summary>
+    private sealed record Draft(ComposeMode Mode, string To, string Subject, string Body, string? ForwardPrefill);
+
     /// <summary>The address the reader's page has when it is too long for a string; no server answers there.</summary>
     private const string LongPageHost = "https://mail-page.invalid/";
 
@@ -57,6 +60,7 @@ public sealed partial class EmailPage : Page
     private bool _loading;
     private ComposeMode _mode = ComposeMode.Reply;
     private string? _forwardPrefill;
+    private readonly MailComposer<Draft> _composer = new();
     private int _longPages;
     private string? _longPageUri;
     private Windows.Storage.Streams.InMemoryRandomAccessStream? _longPage;
@@ -300,6 +304,7 @@ public sealed partial class EmailPage : Page
     {
         if (Host.Workspace is not { } ws) return;
         var s = Host.Strings;
+        _composer.Turn();
         ExitNewMode();
         _forwardPrefill = null;
         BodyBox.Text = string.Empty;
@@ -335,6 +340,9 @@ public sealed partial class EmailPage : Page
             if (!ReferenceEquals(_openRow, row)) return;
             _open = detail;
             ShowDetail(detail, row);
+            StartCompose(ComposeMode.Reply, focus: false);
+            ComposerHost.Visibility = Visibility.Visible;
+            RestoreUnsent(row.Id);
             await RenderAsync(detail);
             if (!ReferenceEquals(_openRow, row)) return;
             if (row.IsUnread)
@@ -416,8 +424,6 @@ public sealed partial class EmailPage : Page
 
         SetActionsEnabled(_latest is not null);
         ReplyAllButton.Visibility = ReplyAllRecipients().Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        StartCompose(ComposeMode.Reply, focus: false);
-        ComposerHost.Visibility = Visibility.Visible;
     }
 
     private void SetActionsEnabled(bool on)
@@ -620,7 +626,7 @@ public sealed partial class EmailPage : Page
         catch (Exception ex)
         {
             Log.Error("email star", ex);
-            StarButton.IsChecked = !starred;
+            if (ReferenceEquals(_openRow, row)) StarButton.IsChecked = !starred;
             ShowNotice(ErrorText.For(ex, Host.Strings), InfoBarSeverity.Error);
         }
     }
@@ -632,6 +638,10 @@ public sealed partial class EmailPage : Page
         {
             await Host.Api.SetEmailReadAsync(ws.Id, row.Id, false);
             row.Update(row.Thread with { IsRead = false }, _me, Host.Strings);
+            UpdateHeader();
+            // Something else was opened meanwhile: it stays.
+            if (!ReferenceEquals(_openRow, row)) return;
+            _composer.Turn();
             _openRow = null;
             _open = null;
             _latest = null;
@@ -639,7 +649,6 @@ public sealed partial class EmailPage : Page
             List.SelectedItem = null;
             _suppressSelect = false;
             ShowState(ReadState.Placeholder);
-            UpdateHeader();
         }
         catch (Exception ex)
         {
@@ -706,6 +715,7 @@ public sealed partial class EmailPage : Page
     private void BeginNewMail()
     {
         if (Host.Workspace is null) return;
+        _composer.Turn();
         _openRow = null;
         _open = null;
         _latest = null;
@@ -716,6 +726,7 @@ public sealed partial class EmailPage : Page
         _forwardPrefill = null;
         BodyBox.Text = string.Empty;
         StartCompose(ComposeMode.New, focus: true);
+        RestoreUnsent(null);
     }
 
     /// <summary>New mail: the composer takes the whole reading pane.</summary>
@@ -906,53 +917,120 @@ public sealed partial class EmailPage : Page
             subject = SubjectBox.Text.Trim();
         }
 
+        var draft = new Draft(mode, ToBox.Text, SubjectBox.Text, MailText.Normalize(BodyBox.Text), _forwardPrefill);
+        var draftThread = mode == ComposeMode.New ? null : _openRow?.Id;
+        var ticket = _composer.Current;
         _sending = true;
         UpdateSendEnabled();
         SetStatus(s["sending"]);
         try
         {
             await Host.Api.SendEmailAsync(ws.Id, threadId, recipients, subject, body);
-            _forwardPrefill = null;
-            BodyBox.Text = string.Empty;
-            SubjectBox.Text = string.Empty;
-            SetStatus(null);
-            ShowNotice(s["emailSent"], InfoBarSeverity.Success);
-            if (mode == ComposeMode.New)
-            {
-                ExitNewMode();
-                ShowState(ReadState.Placeholder);
-            }
-            else if (threadId is not null && _openRow is { } row && row.Id == threadId)
-            {
-                var detail = await Host.Api.EmailThreadAsync(ws.Id, threadId);
-                if (ReferenceEquals(_openRow, row))
-                {
-                    _open = detail;
-                    ShowDetail(detail, row);
-                    await RenderAsync(detail);
-                }
-            }
-            else
-            {
-                StartCompose(ComposeMode.Reply, focus: false);
-            }
-            _sending = false;
-            await LoadAsync();
         }
         catch (Exception ex)
         {
             Log.Error("email send", ex);
-            SetStatus($"{s["emailSendFailed"]} — {ErrorText.For(ex, s)}", error: true);
+            var failed = $"{s["emailSendFailed"]} — {ErrorText.For(ex, s)}";
+            if (_composer.Holds(ticket)) SetStatus(failed, error: true);
+            else KeepUnsent(draftThread, draft, subject, failed);
+            return;
         }
         finally
         {
             _sending = false;
             UpdateSendEnabled();
         }
+
+        // The mail is out: nothing after this line may say otherwise.
+        ShowNotice(s["emailSent"], InfoBarSeverity.Success);
+        if (_composer.Holds(ticket)) ClearSent(draft);
+        if (threadId is not null && _openRow is { } row && row.Id == threadId) await ReloadOpenAsync(ws.Id, row);
+        await LoadAsync();
+    }
+
+    /// <summary>Empties the composer of a mail that has gone out; what was written since stays.</summary>
+    private void ClearSent(Draft sent)
+    {
+        SetStatus(null);
+        if (sent.Mode == ComposeMode.New)
+        {
+            _composer.Turn();
+            BodyBox.Text = string.Empty;
+            SubjectBox.Text = string.Empty;
+            ExitNewMode();
+            ShowState(ReadState.Placeholder);
+            return;
+        }
+        var rest = MailDraftText.AfterSend(sent.Body, MailText.Normalize(BodyBox.Text));
+        if (_mode != sent.Mode)
+        {
+            // The same thread, but another kind of mail was started while this one was on its way.
+            BodyBox.Text = rest;
+            return;
+        }
+        _forwardPrefill = null;
+        SubjectBox.Text = string.Empty;
+        BodyBox.Text = rest.TrimStart('\r');
+        BodyBox.SelectionStart = BodyBox.Text.Length;
+        StartCompose(ComposeMode.Reply, focus: false);
+    }
+
+    /// <summary>The open thread again, with the reply just sent. The composer is left as it is.</summary>
+    private async Task ReloadOpenAsync(string workspaceId, EmailRow row)
+    {
+        try
+        {
+            var detail = await Host.Api.EmailThreadAsync(workspaceId, row.Id);
+            // Left since, or opened again and still on its way.
+            if (!ReferenceEquals(_openRow, row) || _open is null) return;
+            _open = detail;
+            ShowDetail(detail, row);
+            await RenderAsync(detail);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("email reload", ex);
+        }
+    }
+
+    /// <summary>
+    /// A mail that did not go out, after its composer was given to something
+    /// else: back in the boxes when its thread is on show and nothing is
+    /// written there, else kept until it is opened again.
+    /// </summary>
+    private void KeepUnsent(string? threadId, Draft draft, string subject, string failed)
+    {
+        var s = Host.Strings;
+        _composer.Keep(threadId, draft);
+        var onShow = threadId is null
+            ? NewHeader.Visibility == Visibility.Visible
+            : _open is not null && _openRow?.Id == threadId;
+        if (onShow && string.IsNullOrWhiteSpace(BodyBox.Text))
+        {
+            RestoreUnsent(threadId);
+            ShowNotice(failed, InfoBarSeverity.Error);
+            return;
+        }
+        var kept = threadId is null
+            ? s["emailDraftKeptNew"]
+            : s.Get("emailDraftKept", "subject", subject.Length > 0 ? subject : s["emailNoSubject"]);
+        ShowNotice($"{failed}\n{kept}", InfoBarSeverity.Error);
+    }
+
+    private void RestoreUnsent(string? threadId)
+    {
+        if (_composer.Take(threadId) is not { } draft) return;
+        StartCompose(draft.Mode, focus: false);
+        _forwardPrefill = draft.ForwardPrefill;
+        ToBox.Text = draft.To;
+        SubjectBox.Text = draft.Subject;
+        BodyBox.Text = draft.Body;
+        BodyBox.SelectionStart = BodyBox.Text.Length;
     }
 
     private void OnDiscard(object sender, RoutedEventArgs e)
     {
+        _composer.Turn();
         _forwardPrefill = null;
         BodyBox.Text = string.Empty;
         SubjectBox.Text = string.Empty;

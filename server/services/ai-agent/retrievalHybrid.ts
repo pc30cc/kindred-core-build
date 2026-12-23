@@ -4,7 +4,8 @@
  * Pipeline:
  *   1. Keyword retrieval over Q&A + KB articles + ai_knowledge_chunks.
  *   2. Vector retrieval over ai_knowledge_chunks (when embeddings available).
- *   3. Merge by (source_type, source_id) keeping best chunk.
+ *   3. Merge by (source_type, source_id): the text is its best chunk's
+ *      (passages.ts), an article's is read from the article as it is now.
  *   4. Final score = 0.35*keyword + 0.45*vector + 0.15*priority + 0.05*locale.
  *
  * Always returns a result. Falls back to keyword-only when vector unavailable
@@ -44,6 +45,7 @@ import {
 } from './sourcePolicy.js';
 import { diversifySources } from './sourceDiversity.js';
 import { applyKbUnlockedFilter, lockedKbIdsOf, resolveKbLock } from '../knowledge-base/locks.js';
+import { articlePassage, passageScore, termCoverage, tokenize, type PassageQuery } from './passages.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 
 export type HybridSourceKind = 'qna' | 'kb_article' | 'learned_qna' | 'business_profile' | 'web_page' | 'file';
@@ -217,14 +219,6 @@ function computeTopicBoost(topics: TopicKey[], a: { title: string; content: stri
   return { topic: topicBoost, url: urlBoost };
 }
 
-function tokenize(text: string): string[] {
-  return (text || '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
-}
-
 function keywordScore(query: string, text: string): number {
   if (!text) return 0;
   const qTokens = new Set(tokenize(query));
@@ -259,6 +253,15 @@ interface Aggregated {
   metadata: Record<string, unknown>;
   keywordScore: number;
   vectorScore: number;
+  /**
+   * How well this text answers, among the texts of its source: the source
+   * keeps the best one. A Q&A's own answer is always kept (Infinity).
+   */
+  textRank: number;
+  /** The article as it is now: its text is cut from it at the end. */
+  article?: { title: string | null; content: string | null };
+  /** An indexed chunk of the article was found: the part to send. */
+  matchedChunk?: string;
   // Set by the scoring step (3) for every merged candidate.
   finalScore?: number;
   topicBoost?: number;
@@ -293,6 +296,11 @@ export async function retrieveHybridSources(
   // Never throws; nothing is locked while billing locks are off or unreadable.
   const kbLock = await resolveKbLock(config, input.workspaceId);
 
+  const passageQuery: PassageQuery = { message: input.originalMessage, expanded: queryForKeyword };
+  /** A chunk's place among the chunks of its source: its words, and its meaning when it is known. */
+  const chunkRank = (content: string, vectorScore = 0) =>
+    0.32 * passageScore(passageQuery, content) + 0.40 * vectorScore;
+
   const aggregated = new Map<string, Aggregated>();
   const upsert = (a: Aggregated) => {
     const prev = aggregated.get(a.key);
@@ -302,9 +310,18 @@ export async function retrieveHybridSources(
     }
     prev.keywordScore = Math.max(prev.keywordScore, a.keywordScore);
     prev.vectorScore = Math.max(prev.vectorScore, a.vectorScore);
-    if (!prev.content && a.content) prev.content = a.content;
-    if (!prev.excerpt && a.excerpt) prev.excerpt = a.excerpt;
     if (!prev.title && a.title) prev.title = a.title;
+    if (a.textRank > prev.textRank && a.content) {
+      // This chunk answers better: the source is told by it.
+      prev.textRank = a.textRank;
+      prev.id = a.id;
+      prev.content = a.content;
+      prev.metadata = a.metadata;
+      if (prev.article) prev.matchedChunk = a.content;
+      else prev.excerpt = a.excerpt;
+    } else if (!prev.excerpt && a.excerpt) {
+      prev.excerpt = a.excerpt;
+    }
   };
 
   // ── E2C — page-aware injection. Always-on, separate from keyword/vector.
@@ -368,6 +385,7 @@ export async function retrieveHybridSources(
           // no other signal — final scoring still adds url boost on top.
           keywordScore: 0,
           vectorScore: 0,
+          textRank: chunkRank((c.content as string) || ''),
         });
       }
       pageDebug.page_matched_source_ids = pageMatchedIds;
@@ -417,6 +435,7 @@ export async function retrieveHybridSources(
         metadata: {},
         keywordScore: Math.min(1, score),
         vectorScore: 0,
+        textRank: Infinity,
       });
     }
 
@@ -434,7 +453,8 @@ export async function retrieveHybridSources(
       const score = Math.max(
         keywordScore(queryForKeyword, a.title) * 1.2,
         keywordScore(queryForKeyword, a.excerpt || '') * 0.8,
-        keywordScore(queryForKeyword, ((a.content || '') as string).slice(0, 4000)) * 0.6,
+        // The whole article, so its words count wherever they are.
+        termCoverage(queryForKeyword, (a.content as string) || '') * 0.6,
       );
       if (score <= 0) continue;
       upsert({
@@ -451,6 +471,9 @@ export async function retrieveHybridSources(
         metadata: {},
         keywordScore: Math.min(1, score),
         vectorScore: 0,
+        // Any indexed chunk of it says better which part answers.
+        textRank: -1,
+        article: { title: (a.title as string) || null, content: (a.content as string) || null },
       });
     }
 
@@ -482,6 +505,7 @@ export async function retrieveHybridSources(
         metadata: (c.metadata as Record<string, unknown> | null) || {},
         keywordScore: Math.min(1, score),
         vectorScore: 0,
+        textRank: chunkRank((c.content as string) || ''),
       });
     }
 
@@ -544,6 +568,7 @@ export async function retrieveHybridSources(
             metadata: (row.metadata as Record<string, unknown> | null) || {},
             keywordScore: 0,
             vectorScore: Math.min(1, sim),
+            textRank: chunkRank((row.content as string) || '', Math.min(1, sim)),
           });
         }
         result.vectorUsed = true;
@@ -757,6 +782,7 @@ export async function retrieveHybridSources(
   const diversityDebug = diversified.debug;
 
   const top = diversified.selected.map((m) => {
+    if (m.article) m.content = articlePassage(m.article, passageQuery, m.matchedChunk) || m.content;
     const isFile = m.source_type === 'file';
     return {
       id: m.id,

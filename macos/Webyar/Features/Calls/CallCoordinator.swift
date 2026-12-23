@@ -70,6 +70,13 @@ final class CallCoordinator {
         return call
     }
 
+    /// The desk call with this id, when it was handed to a colleague and this operator is still in it:
+    /// they can leave it, no longer end it.
+    func handedOn(deskCallId: String) -> LiveCall? {
+        guard let call, call.transferredTo != nil, call.desk?.callId == deskCallId else { return nil }
+        return call
+    }
+
     /// Raised when a call answered from the call-center queue ends; carries the call id.
     @ObservationIgnored let deskCallEnded = Signal<String>()
 

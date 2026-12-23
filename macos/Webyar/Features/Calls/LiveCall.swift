@@ -39,6 +39,12 @@ enum CallOutcome: Equatable {
         case .transferred: return "callTransferredOut"
         }
     }
+
+    /// Whether the server is told to end the call. Once it was handed on (`handedOn`) it is the
+    /// colleague's, whatever ended this page: a lost connection here must not end it for them.
+    func endsCall(handedOn: Bool) -> Bool {
+        self != .transferred && !handedOn
+    }
 }
 
 /// A note shown beside the call: the call's own notes on the desk, the
@@ -408,7 +414,7 @@ final class LiveCall {
     fileprivate func roomDisconnected() {
         // Any live call whose room is gone is over — including one still finishing its connect.
         guard !ended, room != nil, phase == .connected || phase == .connecting else { return }
-        finish(.visitorLeft, nil)
+        finish(transferredTo == nil ? .visitorLeft : .transferred, nil)
     }
 
     /// Re-reads which cameras are actually sending. A muted publication counts as no picture.
@@ -655,7 +661,7 @@ final class LiveCall {
     private func tellServer(_ outcome: CallOutcome) async {
         // Ending is idempotent server-side, so a race with the visitor's own hang-up is harmless.
         do {
-            if outcome == .transferred {
+            if !outcome.endsCall(handedOn: transferredTo != nil) {
                 // Handed on: the call is the colleague's now, and it goes on without this operator.
             } else if let desk {
                 try await app.api.endCall(workspaceId: workspaceId, callId: desk.callId)

@@ -225,10 +225,11 @@ fun AppShell(
     LaunchedEffect(workspace?.id) { workspace?.id?.let(conversations::bind) }
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val plan by appState.entitlements.collectAsStateWithLifecycle()
+    val teamChatAllowed = plan.value?.featureEnabled("inbox_team_chat") == true
     val teamUnread = rememberTeamUnread(
         api = api,
         workspaceId = workspace?.id,
-        teamChat = plan.value?.featureEnabled("inbox_team_chat") == true,
+        teamChat = teamChatAllowed,
         signals = rememberTeamSignals(),
     )
     val inboxBadge = inboxBadgeCount(openUnread, teamUnread.value)
@@ -640,7 +641,13 @@ fun AppShell(
             SecurityRoute(api = api, language = language, onBack = { navigator.back() })
         }
         entry<NotificationsKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
-            NotificationsRoute(api = api, language = language, onBack = { navigator.back() })
+            NotificationsRoute(
+                api = api,
+                language = language,
+                onBack = { navigator.back() },
+                teamChat = teamChatAllowed,
+                emailInbox = emailAllowed,
+            )
         }
         entry<SupportChatKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
             SupportChatRoute(

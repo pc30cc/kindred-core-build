@@ -76,6 +76,10 @@ fun NotificationsScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    /** The workspace has team chat: its switch has something to silence. */
+    teamChat: Boolean = true,
+    /** This operator is sent the shared inbox's mail: an owner or admin, on a plan with it. */
+    emailInbox: Boolean = true,
 ) {
     val prefs = state.prefs
 
@@ -273,6 +277,65 @@ fun NotificationsScreen(
             }
         }
 
+        // MARK: - Events
+        //
+        // Everything that is not a customer's message, each kind with its
+        // own switch, and each only where it can happen: see [teamChat] and
+        // [emailInbox].
+        val events = listOfNotNull(
+            prefs.pushTeamChat?.takeIf { teamChat }?.let { "team" },
+            prefs.pushAssignments?.let { "assignments" },
+            prefs.pushEmail?.takeIf { emailInbox }?.let { "email" },
+        )
+        if (events.isNotEmpty()) {
+            item { GroupHeader(Str.pushEventsTitle(language)) }
+        }
+        if ("team" in events) {
+            item {
+                SwitchRow(
+                    index = events.indexOf("team"),
+                    count = events.size,
+                    title = Str.pushTeamChat(language),
+                    checked = prefs.pushTeamChat == true,
+                    enabled = live,
+                    tag = A11y.NOTIFICATIONS_TEAM_CHAT,
+                    onChange = { value ->
+                        onSet({ it.copy(pushTeamChat = value) }, NotificationPrefsUpdate(pushTeamChat = value))
+                    },
+                )
+            }
+        }
+        if ("assignments" in events) {
+            item {
+                SwitchRow(
+                    index = events.indexOf("assignments"),
+                    count = events.size,
+                    title = Str.pushAssignments(language),
+                    hint = Str.pushAssignmentsFooter(language),
+                    checked = prefs.pushAssignments == true,
+                    enabled = live,
+                    tag = A11y.NOTIFICATIONS_ASSIGNMENTS,
+                    onChange = { value ->
+                        onSet({ it.copy(pushAssignments = value) }, NotificationPrefsUpdate(pushAssignments = value))
+                    },
+                )
+            }
+        }
+        if ("email" in events) {
+            item {
+                SwitchRow(
+                    index = events.indexOf("email"),
+                    count = events.size,
+                    title = Str.pushEmail(language),
+                    checked = prefs.pushEmail == true,
+                    enabled = live,
+                    tag = A11y.NOTIFICATIONS_EMAIL,
+                    onChange = { value ->
+                        onSet({ it.copy(pushEmail = value) }, NotificationPrefsUpdate(pushEmail = value))
+                    },
+                )
+            }
+        }
 
         // MARK: - Quiet hours
         prefs.quietHoursEnabled?.let { quiet ->
@@ -491,7 +554,7 @@ private fun PermissionBanner(language: Language, permission: SystemNotificationP
 }
 
 @Composable
-private fun GroupHeader(title: String, hint: String) {
+private fun GroupHeader(title: String, hint: String? = null) {
     Column(
         Modifier.padding(
             start = Space.xxl,
@@ -502,11 +565,13 @@ private fun GroupHeader(title: String, hint: String) {
         verticalArrangement = Arrangement.spacedBy(Space.xxs),
     ) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text(
-            hint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (hint != null) {
+            Text(
+                hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

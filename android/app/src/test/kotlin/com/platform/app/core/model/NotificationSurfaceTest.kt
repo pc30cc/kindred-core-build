@@ -42,6 +42,23 @@ class NotificationSurfaceTest {
         assertEquals("""{"platform":"mobile","push_scope":"none"}""", body)
     }
 
+    /** The three event switches, by the names `server/routes/notifications.ts` reads and answers with. */
+    @Test
+    fun theEventSwitchesTravelUnderTheServersNames() {
+        val prefs = json.decodeFromString(
+            NotificationPrefs.serializer(),
+            """{"push_team_chat":false,"push_assignments":true,"push_email":false}""",
+        )
+        assertEquals(NotificationPrefs(pushTeamChat = false, pushAssignments = true, pushEmail = false), prefs)
+        assertEquals(
+            """{"platform":"mobile","push_team_chat":true,"push_assignments":false,"push_email":true}""",
+            json.encodeToString(
+                NotificationPrefsUpdate.serializer(),
+                NotificationPrefsUpdate(pushTeamChat = true, pushAssignments = false, pushEmail = true),
+            ),
+        )
+    }
+
     /** An empty update still names the surface, and still carries nothing else. */
     @Test
     fun theSurfaceIsTheOnlyThingAnEmptyUpdateSends() {

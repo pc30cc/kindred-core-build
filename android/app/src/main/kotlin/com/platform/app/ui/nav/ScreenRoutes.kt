@@ -2299,12 +2299,12 @@ fun ProfileRoute(
             nameEditable = config.profileNameEditable,
             phoneEditable = config.profilePhoneEditable,
             photoEditable = config.profilePhotoEditable,
-        )
-    }
-}
             loaded = form.loaded,
             loadError = form.loadError,
             onRetryLoad = model::loadProfile,
+        )
+    }
+}
 
 /**
  * How this operator wants to be told that something happened.
@@ -2319,6 +2319,8 @@ fun NotificationsRoute(
     api: ServerApi,
     language: Language,
     onBack: () -> Unit,
+    teamChat: Boolean,
+    emailInbox: Boolean,
 ) {
     val model: NotificationsViewModel =
         viewModel(factory = liveLanguage(language).let { l -> viewModelFactory { NotificationsViewModel(api, l) } })
@@ -2372,6 +2374,8 @@ fun NotificationsRoute(
             onSet = model::set,
             onRetry = model::load,
             modifier = Modifier.padding(padding),
+            teamChat = teamChat,
+            emailInbox = emailInbox,
         )
     }
 }

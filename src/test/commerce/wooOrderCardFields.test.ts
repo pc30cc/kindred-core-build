@@ -63,3 +63,29 @@ describe('getTracking', () => {
     expect((await woo().getTracking(ctx(), lookup)).estimatedDelivery).toBe('2026-10-24T12:00:00Z');
   });
 });
+
+describe('the number a customer knows the order by', () => {
+  it('is read beside the id where the plugin sends it (1.2.7+)', async () => {
+    answers.push({ status: 200, json: { orders: [{ external_id: '5871', number: 'WC-1042', status: 'processing', currency: 'IRT', total: '1' }] } });
+    answers.push({ status: 200, json: { found: true, external_id: '5871', number: 'WC-1042', status: 'processing', currency: 'IRT', total: '1' } });
+    expect((await woo().getCustomerOrders(ctx(), customer))[0]).toMatchObject({ externalId: '5871', number: 'WC-1042' });
+    // Asked for by its number, the order still answers with the store's id.
+    expect(await woo().getOrder(ctx(), { ...lookup, externalOrderId: '1042' })).toMatchObject({ externalId: '5871', number: 'WC-1042' });
+  });
+
+  it('an older build sends none: the order is what was asked for, and has no new key', async () => {
+    answers.push({ status: 200, json: { found: true, status: 'processing', currency: 'IRT', total: '1' } });
+    const o = await woo().getOrder(ctx(), lookup);
+    expect(o.externalId).toBe('48213');
+    expect(o).not.toHaveProperty('number');
+  });
+
+  it('is store text: cleaned and capped', async () => {
+    answers.push({ status: 200, json: { orders: [{ external_id: '1', number: `<b>A</b>${'9'.repeat(90)}` }, { external_id: '2', number: 1042 }, { external_id: '3', number: { a: 1 } }] } });
+    const [a, b, c] = await woo().getCustomerOrders(ctx(), { ...customer, limit: 3 });
+    expect(a.number).not.toContain('<');
+    expect(a.number!.length).toBeLessThanOrEqual(33);
+    expect(b.number).toBe('1042');
+    expect(c).not.toHaveProperty('number');
+  });
+});

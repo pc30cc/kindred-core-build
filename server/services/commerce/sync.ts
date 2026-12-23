@@ -14,6 +14,7 @@ import { getProviderDescriptor } from './connectors/registry.js';
 import { takeBackDeletedProducts, upsertProductInIndex } from './productIndex.js';
 import { commerceHttpRequest } from './httpClient.js';
 import { buildSignedHeaders } from './signing.js';
+import { wooStoreBase } from './storeAddress.js';
 import { dialectForProtocol } from './pluginDialect.js';
 import { catalogExportPaths, PAGE_SIZE, SMALL_PAGE_SIZE } from './catalogPaths.js';
 
@@ -238,7 +239,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   const sb = getServiceClient(config);
   const { data: connection, error: connError } = await sb
     .from('commerce_connections')
-    .select('id, workspace_id, installation_id, approved_origin, revoked_at, provider_type, protocol_version')
+    .select('id, workspace_id, installation_id, approved_origin, store_id, revoked_at, provider_type, protocol_version')
     .eq('id', job.connection_id)
     .maybeSingle();
   if (connError) throw new Error(connError.message);
@@ -375,7 +376,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   let hasMore = true;
   const runStartedAt = performance.now();
   const readPage = catalogPageReader((n, perPage) => fetchProductPage(
-    config, job.connection_id, connection.installation_id, connection.approved_origin, secret, n, modifiedAfter,
+    config, job.connection_id, connection.installation_id, wooStoreBase(connection.approved_origin, connection.store_id), secret, n, modifiedAfter,
     (connection as { protocol_version?: string | null }).protocol_version ?? null, perPage,
   ));
 

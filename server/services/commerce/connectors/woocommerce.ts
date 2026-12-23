@@ -39,9 +39,12 @@ import { commerceHttpRequest } from '../httpClient.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, type PluginDialect } from '../pluginDialect.js';
 import { sanitizeCommerceText, sanitizeUrl, boundedArray } from '../sanitize.js';
+import { wooStoreBase } from '../storeAddress.js';
 
 export interface WooCommerceTransport {
   origin: string;
+  /** The connection's recorded address (../storeAddress.ts); the origin when absent. */
+  baseUrl?: string | null;
   installationId: string;
   secret: string;
   /**
@@ -76,6 +79,14 @@ function wireList(value: unknown, max: number): unknown[] {
 
 function str(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
+}
+
+const MAX_ORDER_NUMBER = 32; // as long as the order card draws
+
+/** The order's `number`, for a plugin build that sends one; no key otherwise. */
+function orderNumber(raw: unknown): { number?: string } {
+  const number = sanitizeCommerceText(typeof raw === 'number' ? String(raw) : raw, MAX_ORDER_NUMBER);
+  return number ? { number } : {};
 }
 
 /**
@@ -207,16 +218,18 @@ export class WooCommerceConnector implements CommerceConnector {
   readonly providerType = 'woocommerce';
 
   private readonly dialect: Readonly<PluginDialect>;
+  private readonly base: string;
 
   constructor(private readonly transport: WooCommerceTransport) {
     this.dialect = dialectForProtocol(transport.protocolVersion);
+    this.base = wooStoreBase(transport.origin, transport.baseUrl);
   }
 
   /** `route` is relative to the plugin's REST base (e.g. `/health`). */
   private async call(ctx: CommerceConnectorContext, method: 'GET' | 'POST', route: string, body?: unknown): Promise<Wire | null> {
     const path = `${wooRestBase(this.dialect)}${route}`;
     const bodyStr = body !== undefined ? JSON.stringify(body) : '';
-    const url = `${this.transport.origin}${path}`;
+    const url = `${this.base}${path}`;
     const headers = buildSignedHeaders(this.transport.secret, this.transport.installationId, method, path, bodyStr, this.dialect);
     headers[headerName(this.dialect, 'Correlation')] = ctx.correlationId;
 
@@ -254,7 +267,7 @@ export class WooCommerceConnector implements CommerceConnector {
     return {
       name: sanitizeCommerceText(data?.store_name, 200) ?? 'Store',
       currency: typeof data?.currency === 'string' ? data.currency : 'USD',
-      url: sanitizeUrl(data?.store_url) ?? this.transport.origin,
+      url: sanitizeUrl(data?.store_url) ?? this.base,
       catalogReady: data?.catalog_ready === true,
       productCount: typeof data?.product_count === 'number' ? data.product_count : null,
     };
@@ -352,7 +365,9 @@ export class WooCommerceConnector implements CommerceConnector {
     if (!data || data.found === false) throw new CommerceError('order_not_found', 'order not found');
     const currency = typeof data.currency === 'string' ? data.currency : 'USD';
     return {
-      externalId: input.externalOrderId,
+      // Asked for by the number the customer gave, the order has an id of its own.
+      externalId: str(data.external_id) || input.externalOrderId,
+      ...orderNumber(data.number),
       // The plugin maps WooCommerce statuses onto OrderStatus (OrderReader::map_status).
       status: (str(data.status) ?? 'unknown') as OrderStatus,
       currency,
@@ -417,6 +432,7 @@ export class WooCommerceConnector implements CommerceConnector {
       const itemCount = Number(o.item_count);
       return {
         externalId: String(o.external_id ?? o.id ?? ''),
+        ...orderNumber(o.number),
         status: (str(o.status) ?? 'unknown') as OrderStatus,
         total: toMoney(o.total, currency) ?? { amountMinor: '0', currency },
         createdAt: str(o.created_at) ?? new Date(0).toISOString(),

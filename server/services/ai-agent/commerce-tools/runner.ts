@@ -449,7 +449,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
             c.getCustomerOrders(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, limit: 1 }));
           const latest = orders?.[0];
           if (latest) {
-            results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, created_at: latest.createdAt } });
+            results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.number ?? latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, created_at: latest.createdAt } });
             let tracking: TrackingResult | null = null;
             if (connection.permissions?.tracking) {
               tracking = await callGateway<TrackingResult>('commerce.get_tracking', 'tracking', 'tracking.read', (c, ctx) =>
@@ -465,7 +465,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           const order = await callGateway<CommerceOrder>('commerce.get_order_status', 'order_status', 'orders.read', (c, ctx) =>
             c.getOrder(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, externalOrderId: orderNumber }));
           if (order) {
-            results.push({ name: 'commerce.get_order_status', data: { external_id: order.externalId, status: order.status, total: order.total?.amountMinor ?? null } });
+            results.push({ name: 'commerce.get_order_status', data: { external_id: order.number ?? order.externalId, status: order.status, total: order.total?.amountMinor ?? null } });
             // No tracking call here: v1 adds no store call to a turn.
             orderCard = orderCardFromStore(order, null);
           }

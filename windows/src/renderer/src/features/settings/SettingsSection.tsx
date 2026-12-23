@@ -106,7 +106,7 @@ function AccountPage() {
   async function save() {
     setSaving(true)
     try {
-      const updated = await api.updateProfile(name.trim() || null, null)
+      const updated = await api.updateProfile(name.trim() || null)
       setAccount(updated)
       adoptProfile(updated.profile ?? null)
       toast.success(t('saved'))

@@ -4,8 +4,8 @@
  *
  *   1. the contact their visitor sessions are linked to. That link is made
  *      for the visitor's own contact, and moves to an existing one only on a
- *      proof (a signed store identity, a verified address, the signed
- *      continuity cookie), so a customer signed in on a second device has it
+ *      proof (the store's signed customer id, a verified address, the
+ *      signed continuity cookie), so a customer signed in on a second device has it
  *      while the contact's metadata still names the first device;
  *   2. the contact whose metadata carries the visitor id (made before the
  *      visitor had a session row).

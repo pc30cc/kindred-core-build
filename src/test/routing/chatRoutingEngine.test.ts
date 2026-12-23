@@ -309,7 +309,7 @@ describe('who routing asks chat_route_claim for', () => {
     __resetGlobalAdvancedRoutingCache();
     const waits = await route({ department_id: 'd-sales' });
     expect(state.claims.map((x) => x.p_pool_key)).toEqual(['d-sales']);
-    expect(waits.res).toEqual({ outcome: 'all_agents_busy', assignedTo: null });
+    expect(waits.res).toEqual({ outcome: 'all_agents_busy', assignedTo: null, departmentPoolOnly: true });
     expect(notices(waits.c.id)).toEqual(['routing_in_queue']);
     expect(state.db.rpcs.find((r) => r.fn === 'chat_routing_wait' && r.args.p_conversation_id === waits.c.id)?.args.p_reason).toBe('all_busy');
   });
@@ -471,6 +471,18 @@ describe('the routing ticker', () => {
     expect(waiting2.assigned_to).toBe(ALI);
     expect(timedOut.assigned_to).toBe(ALI);
   });
+
+  it('a chat only an absent department may take does not hold back the workspace\'s other chats', async () => {
+    state.db.tables.workspace_departments = [{ id: 'd-sales', workspace_id: WS, name: 'Sales', enabled: true, chat_enabled: true, sort_order: 0 }];
+    state.db.tables.workspace_department_members = [{ workspace_id: WS, department_id: 'd-sales', user_id: CYRUS }];
+    state.presence.set(ALI, here());
+    const forSales = conversation({ routing_notice_sent: true, department_id: 'd-sales', routing_department_only: true });
+    const forAnyone = conversation({ routing_notice_sent: true });
+    dueRows([forSales, forAnyone].map((c) => ({ due_conversation_id: c.id, due_workspace_id: WS, due_kind: 'waiting', due_assignee: null })));
+    expect(await runChatRoutingOnce(config)).toEqual({ prechat: 0, waiting: 2, timeout: 0, assigned: 1 });
+    expect(forSales.assigned_to).toBeNull();
+    expect(forAnyone.assigned_to).toBe(ALI);
+  });
 });
 
 describe('R-08 the AI\'s hand-over line follows who routing can give the visitor', () => {
@@ -604,7 +616,7 @@ describe('what a routing run leaves behind', () => {
     state.presence.set(OWNER, here());
     const c = conversation({ department_id: 'd-sales', routing_department_only: true });
     expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string }))
-      .toEqual({ outcome: 'no_eligible_agent', assignedTo: null });
+      .toEqual({ outcome: 'no_eligible_agent', assignedTo: null, departmentPoolOnly: true });
     expect(state.claims).toEqual([]);
     state.presence.set(CYRUS, here());
     expect(await routing.routeConversationToOperator(config, { workspaceId: WS, conversationId: c.id as string }))

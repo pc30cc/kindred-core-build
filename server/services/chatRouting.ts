@@ -97,6 +97,8 @@ export type AssignmentMethod = 'auto' | 'round_robin' | 'last_agent' | 'owner_fa
 export interface RouteResult {
   outcome: RoutingOutcome;
   assignedTo: string | null;
+  /** Set when nobody was found among the chat's department only: it says nothing about the workspace's other chats. */
+  departmentPoolOnly?: boolean;
 }
 
 /** An away operator (connected, idle ≥5 min) gets a chat only while idle less than this. */
@@ -787,6 +789,8 @@ interface PickResult {
   userId: string | null;
   method: AssignmentMethod | null;
   waitReason: WaitReason;
+  /** Nobody could take it, of its department only: the rest of the team was not asked. */
+  departmentPoolOnly?: boolean;
 }
 
 /**
@@ -889,7 +893,10 @@ async function pickOperator(config: ServerConfig, a: PickArgs): Promise<PickResu
     }
   }
 
-  return { outcome: 'none', userId: null, method: null, waitReason: anyOnline ? 'all_busy' : 'nobody_online' };
+  return {
+    outcome: 'none', userId: null, method: null, waitReason: anyOnline ? 'all_busy' : 'nobody_online',
+    ...(pools.some((p) => p.key === 'team') ? {} : { departmentPoolOnly: true }),
+  };
 }
 
 function assignedOutcome(method: AssignmentMethod, mode: AssignmentMode): RoutingOutcome {
@@ -1181,7 +1188,7 @@ export async function routeConversationToOperator(
         { ...pending, ...(noticeAlreadySent ? {} : { routing_notice_sent: true }) },
       );
     }
-    return { outcome, assignedTo: null };
+    return { outcome, assignedTo: null, ...(pick.departmentPoolOnly ? { departmentPoolOnly: true } : {}) };
   } catch (err) {
     console.warn('[chat-routing] routeConversationToOperator failed:', err instanceof Error ? err.message : err);
     return { outcome: 'error', assignedTo: null };

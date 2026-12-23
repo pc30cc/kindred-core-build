@@ -301,8 +301,9 @@ tickers) and asks `chat_routing_due()` for up to 100 due rows of each kind:
 - `prechat`: the pre-chat wait ran out (two minutes): route anyway;
 - `waiting`: a chat nobody could take: try again. The rows whose retry fell
   due longest ago go first, so more than 100 waiting chats take turns; a
-  pass's rows are tried oldest wait first, and a workspace where nobody was
-  online is skipped for the rest of that pass. A wait that saw activity (the
+  pass's rows are tried oldest wait first, and a workspace where nobody of
+  the whole team was online is skipped for the rest of that pass (a chat only
+  its department may take, whose members are away, holds back no other). A wait that saw activity (the
   visitor wrote, the chat was handed back) in the last hour is retried every
   25 seconds, an older one every 2 minutes; one that nothing but the ticker
   touched for 24 hours is forgotten (it stays in Unassigned, and the

@@ -453,7 +453,14 @@ export default function InboxPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
-  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos } = useConversations(
+  const {
+    data: listedConversations,
+    isLoading: isLoadingConvos,
+    isPlaceholderData: isStaleConvos,
+    hasOlder: listHasOlder,
+    loadingOlder: listLoadingOlder,
+    loadOlder: loadOlderConversations,
+  } = useConversations(
     workspace?.id,
     filter === 'all' ? undefined : filter === 'resolved' ? 'resolved,closed' : filter,
     queue,
@@ -466,6 +473,8 @@ export default function InboxPage() {
       : { scope },
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
+  // How many are listed; "+" while the list goes on past the pages read.
+  const listedCount = `${conversations?.length || 0}${listHasOlder ? '+' : ''}`;
   // A chat locked by the plan's retention (phase 4) is never read: the server
   // answers 403 conversation_locked, and the thread shows the locked panel.
   const selectedLocked = !!conversations?.find((c) => c.id === selectedId)?.locked_by_retention;
@@ -1531,7 +1540,7 @@ export default function InboxPage() {
               <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
               <h2 className="text-[15px] font-bold text-foreground">{t('inbox.title') || 'Inbox'}</h2>
               <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
               {totalUnread > 0 && (
                 <span
@@ -1620,7 +1629,7 @@ export default function InboxPage() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>{t('inbox.deleteAllTitle') || 'Delete all conversations?'}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {(t('inbox.deleteAllDesc') || 'This will permanently delete all {{count}} conversation(s).').replace('{{count}}', String(conversations?.length || 0))}
+                      {(t('inbox.deleteAllDesc') || 'This will permanently delete all {{count}} conversation(s).').replace('{{count}}', listedCount)}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -1659,7 +1668,7 @@ export default function InboxPage() {
                 </>
               )}
               <span className="ms-auto text-[11px] bg-secondary text-foreground/70 px-1.5 py-0.5 rounded-full font-bold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
             </div>
           )}
@@ -2066,6 +2075,21 @@ export default function InboxPage() {
                 </div>
               );
             })
+          )}
+          {/* The list's further pages. Also under a search or a filter that
+              matches nothing yet: it looks through the rows read so far. */}
+          {listHasOlder && (
+            <div className="flex justify-center py-3" data-inbox="list-load-older">
+              <button
+                type="button"
+                className="rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-muted-foreground hover:bg-secondary/60 disabled:opacity-60"
+                disabled={listLoadingOlder}
+                onClick={() => { void loadOlderConversations(); }}
+              >
+                {listLoadingOlder ? <Loader2 className="inline h-3 w-3 animate-spin" aria-hidden /> : null}
+                <span className={listLoadingOlder ? 'ms-1.5' : undefined}>{t('inbox.loadOlderConversations')}</span>
+              </button>
+            </div>
           )}
         </ScrollArea>
 

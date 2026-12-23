@@ -59,7 +59,7 @@ export default function MobileInboxPage() {
 
   const active = QUEUES[filter];
   const queryClient = useQueryClient();
-  const { data: conversations, isLoading } = useConversations(
+  const { data: conversations, isLoading, hasOlder, loadingOlder, loadOlder } = useConversations(
     workspace?.id,
     active.status,
     active.queue,
@@ -248,6 +248,20 @@ export default function MobileInboxPage() {
             );
           })}
         </ul>
+      )}
+      {/* The list's further pages, also under a search that matches nothing
+          yet: it looks through the rows read so far. */}
+      {hasOlder && (
+        <div className="flex justify-center py-4">
+          <button
+            type="button"
+            className="rounded-full border border-border/60 bg-card px-4 py-1.5 text-[13px] text-muted-foreground active:bg-muted disabled:opacity-60"
+            disabled={loadingOlder}
+            onClick={() => { void loadOlder(); }}
+          >
+            {t('inbox.loadOlderConversations')}
+          </button>
+        </div>
       )}
     </MobileScreen>
   );

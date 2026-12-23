@@ -23,6 +23,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
+import { databaseSettings } from '../db/pool.js';
 import { getClientIp } from '../utils/clientIp.js';
 import {
   publishConversationEvent,
@@ -1744,6 +1745,15 @@ const listQuerySchema = z.object({
   scope: z.enum(['mine', 'all']).optional().default('mine'),
 });
 
+/** Conversations per page of the list (under the default DATABASE_MAX_ROWS). */
+export const LIST_PAGE = 1000;
+
+/**
+ * The list a page at a time, newest activity first (updated_at, ties by id):
+ * `?limit=<n>` (1 to LIST_PAGE, which is also the default) and
+ * `?before=<updated_at>&before_id=<id>`, exactly as the page before gave them
+ * in `older`. `older` is null once the end of the list is reached.
+ */
 conversationsRouter.get('/', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
@@ -1757,6 +1767,10 @@ conversationsRouter.get('/', async (req, res) => {
     if (idsParsed.ok === false) {
       return res.status(400).json({ error: 'Invalid query', details: { ids: [idsParsed.error] } });
     }
+    const before = parseThreadBefore(req.query.before, req.query.before_id);
+    if (before === 'invalid') return res.status(400).json({ error: 'invalid_before' });
+    const limit = parseThreadLimit(req.query.limit);
+    if (limit === 'invalid') return res.status(400).json({ error: 'invalid_limit' });
     const auth = await authorizeWorkspaceMember(req, res, config, workspace_id);
     if (!auth) return;
     // Supervisors (owner, admin, team lead: shared/chatRoles.ts) keep the
@@ -1779,11 +1793,15 @@ conversationsRouter.get('/', async (req, res) => {
       assignedToMe: assigned_to_me,
       canSeeAllAssignments,
       ids: idsParsed.ids,
+      before: before ? { updatedAt: before.createdAt, id: before.id } : null,
+      limit,
     });
     if (listed.error) return res.status(500).json({ error: listed.error });
     // The ids are echoed so a client can tell this answer from an older
     // server's, which ignores `ids` and sends the whole queue.
-    return res.json(idsParsed.ids ? { conversations: listed.rows, ids: idsParsed.ids } : { conversations: listed.rows });
+    return res.json(idsParsed.ids
+      ? { conversations: listed.rows, ids: idsParsed.ids }
+      : { conversations: listed.rows, older: listed.older });
   } catch (err) {
     console.error('[conversations list] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -1801,6 +1819,43 @@ interface ListOptions {
   canSeeAllAssignments: boolean;
   /** Narrow to these conversations (`?ids=`, or one id for `GET /:id`). */
   ids: string[] | null;
+  /** The page before this row: the last one of the page a client holds. */
+  before?: { updatedAt: string; id: string } | null;
+  /** Rows per page (LIST_PAGE without one). */
+  limit?: number | null;
+}
+
+/** Where a list's next page starts, as the route hands it back. */
+type ListOlder = { before: string; before_id: string } | null;
+
+/**
+ * The ids of the page, when a finished conversation's owner decides
+ * who sees it (conversation_inbox_page, migration 325): the cut then falls on
+ * the operator's own rows. Null when it cannot be read; the list then reads
+ * its newest rows and leaves out what is not theirs, as before 325.
+ */
+async function readOwnInboxPage(
+  sb: ReturnType<typeof getServiceClient>,
+  args: {
+    p_workspace_id: string; p_user_id: string; p_statuses: string[] | null; p_needs_human: boolean; p_with_ai: boolean;
+    p_assigned_to: string | null; p_before: string | null; p_before_id: string | null; p_limit: number;
+  },
+): Promise<string[] | null> {
+  const { data, error } = await sb.rpc('conversation_inbox_page', args);
+  if (error) {
+    if (error.code !== 'PGRST202' && error.code !== '42883') {
+      console.warn('[conversations] inbox page read failed, reading the newest rows instead:', error.message);
+    }
+    return null;
+  }
+  return Array.isArray(data) ? data.map((r: { id: string }) => r.id) : null;
+}
+
+/** Whether a read came back full, so the list may go on past it. */
+function pageIsFull(rows: number, asked: number): boolean {
+  // The data layer returns no more rows than its own cap, whatever was asked.
+  const cap = databaseSettings()?.maxRows ?? LIST_PAGE;
+  return rows > 0 && rows >= (cap > 0 ? Math.min(asked, cap) : asked);
 }
 
 /**
@@ -1814,9 +1869,10 @@ async function listConversationRows(
   config: ServerConfig,
   auth: { userId: string },
   opts: ListOptions,
-): Promise<{ rows: Array<Record<string, unknown>>; error: string | null }> {
+): Promise<{ rows: Array<Record<string, unknown>>; older: ListOlder; error: string | null }> {
   const { workspaceId, queue, status, needsHuman, assignedToMe, canSeeAllAssignments } = opts;
   const onlyIds = opts.ids;
+  const pageSize = opts.limit ?? LIST_PAGE;
   const sb = getServiceClient(config);
   // The plan's locks (phase 4) are read alongside the list; the contact join
   // also reads what its lock is judged by (dropped again below).
@@ -1825,7 +1881,12 @@ async function listConversationRows(
     .from('conversations')
     .select(`*, contacts(avatar_url, avatar_storage_key, visitor_code, ${CONTACT_LOCK_COLUMNS})`)
     .eq('workspace_id', workspaceId)
-    .order('updated_at', { ascending: false });
+    .order('updated_at', { ascending: false })
+    .order('id', { ascending: false });
+
+  // The ids of an operator's own page, when who handled a finished
+  // conversation decides it (below); the rows are read by id then.
+  let ownPage: string[] | null = null;
 
   // A targeted read: the same query, narrowed to the rows a client named.
   if (onlyIds && onlyIds.length > 0) q = q.in('id', onlyIds);
@@ -1857,20 +1918,50 @@ async function listConversationRows(
       // team leads still get the full workspace view.
       q = q.or(`assigned_to.is.null,assigned_to.eq.${auth.userId}`);
     }
+    let wanted: string[] | null = null;
     if (status && status !== 'all') {
       const parts = status.split(',').map((x) => x.trim()).filter(Boolean);
       // "Resolved" is the finished tab: resolved and closed, as the tab's
       // count (/inbox-tab-counts) and the desktop console ('resolved,closed')
       // already read it. iOS, windows-native, Electron and the web mobile
       // inbox ask for 'resolved' alone and would never list a closed one.
-      const wanted = parts.length === 1 && parts[0] === 'resolved' ? ['resolved', 'closed'] : parts;
+      wanted = parts.length === 1 && parts[0] === 'resolved' ? ['resolved', 'closed'] : parts;
       q = wanted.length > 1 ? q.in('status', wanted) : q.eq('status', wanted[0]);
     }
+    // A finished conversation belongs to who handled it (the rule at the end
+    // of this function). Where one can be listed, the page is cut from the
+    // operator's own rows, never from everyone's.
+    if (!onlyIds && !canSeeAllAssignments && (!wanted || wanted.some((s) => s === 'resolved' || s === 'closed'))) {
+      ownPage = await readOwnInboxPage(sb, {
+        p_workspace_id: workspaceId,
+        p_user_id: auth.userId,
+        p_statuses: wanted,
+        p_needs_human: needsHuman,
+        p_with_ai: closedOnly,
+        p_assigned_to: assignedToMe ?? null,
+        p_before: opts.before?.updatedAt ?? null,
+        p_before_id: opts.before?.id ?? null,
+        p_limit: pageSize,
+      });
+    }
+  }
+  if (ownPage) {
+    if (ownPage.length === 0) return { rows: [], older: null, error: null };
+    q = q.in('id', ownPage);
+  } else if (!onlyIds) {
+    if (opts.before) q = q.lte('updated_at', opts.before.updatedAt).or(listedBefore(opts.before.updatedAt, opts.before.id));
+    q = q.limit(pageSize);
   }
 
   const [{ data, error }, locks] = await Promise.all([q, locksPending]);
-  if (error) return { rows: [], error: error.message };
+  if (error) return { rows: [], older: null, error: error.message };
   const convos = (data || []);
+  // Where the next page starts: after the last row READ, whatever the queue's
+  // rules below leave out of this one.
+  const last = onlyIds ? undefined : convos[convos.length - 1];
+  const older: ListOlder = last?.updated_at && pageIsFull((ownPage ?? convos).length, pageSize)
+    ? { before: String(last.updated_at), before_id: String(last.id) }
+    : null;
   // Plan locks (phase 4). A chat past the plan's retention is listed, marked
   // `locked_by_retention`, without its preview; a contact over the plan's
   // limit is joined redacted with `locked: true` (D4: the chat stays usable,
@@ -2044,7 +2135,12 @@ async function listConversationRows(
     c.waiting_since = null;
   }
 
-  return { rows: result, error: null };
+  return { rows: result, older, error: null };
+}
+
+/** The rows after (updated_at, id) in list order (newest first), as a PostgREST `or`. */
+function listedBefore(updatedAt: string, id: string): string {
+  return `updated_at.lt."${updatedAt}",and(updated_at.eq."${updatedAt}",id.lt.${id})`;
 }
 
 // ─── Inbox counters: one query for both counter endpoints ────────────

@@ -415,7 +415,9 @@ export const conversationsApi = {
      * parameter and returns the whole queue) can be told apart.
      */
     ids?: string[];
-  }): Promise<{ conversations: unknown[]; ids?: string[] }> {
+    /** The page after this one: `older` as the page before it answered. */
+    before?: { before: string; before_id: string };
+  }): Promise<{ conversations: unknown[]; ids?: string[]; older?: { before: string; before_id: string } | null }> {
     const q = new URLSearchParams({ workspace_id: params.workspace_id });
     if (params.ids && params.ids.length) q.set('ids', params.ids.join(','));
     if (params.queue) q.set('queue', params.queue);
@@ -423,6 +425,10 @@ export const conversationsApi = {
     if (params.needsHuman) q.set('needs_human', 'true');
     if (params.assignedToMe) q.set('assigned_to_me', params.assignedToMe);
     if (params.scope) q.set('scope', params.scope);
+    if (params.before) {
+      q.set('before', params.before.before);
+      q.set('before_id', params.before.before_id);
+    }
     const res = await fetch(`${API_BASE}/api/conversations?${q}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || `List failed: ${res.status}`);

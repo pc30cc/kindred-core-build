@@ -49,6 +49,21 @@ only while unassigned).
   busy conversation used to blank the others). `needs_reply` is the newest
   turn's (`needsReply.ts`: a customer who writes again after an answer is
   owed), `waiting_since` the first customer turn after the last answer.
+- The list answers a page at a time, newest activity first (`updated_at`,
+  ties by `id`): 1000 conversations (fewer when `DATABASE_MAX_ROWS` is
+  lower), or `?limit=1…1000`, with `older: { before, before_id }` while the
+  list goes on; the same query with `?before=…&before_id=…` reads the next
+  page. A targeted read (`?ids=`) has no `older`. A finished conversation
+  belongs to who handled it: an operator lists it only when nobody else
+  holds it and either no operator wrote in it or they did themselves.
+  Migration 325's `conversation_inbox_page()` applies that rule before the
+  page is cut (the same condition as the Resolved tab's number,
+  `conversation_inbox_counters`), so colleagues' finished conversations
+  never crowd an operator's own out of their list; without the function the
+  route reads the newest rows and leaves out the ones that are not theirs.
+  The web panel shows "Load earlier conversations" under the list
+  (`useConversations`: `hasOlder`, `loadOlder`; a refetch reads every page
+  loaded). The native apps read the first page only.
 - A thread (`GET /api/conversations/:id/messages`) answers its newest 1000
   messages (fewer when `DATABASE_MAX_ROWS` is lower), in thread order, with
   `older: { before, before_id }` while there are earlier ones; the same

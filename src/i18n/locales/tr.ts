@@ -1303,6 +1303,7 @@ const tr: TranslationKeys = {
     reactionTeam: '{{count}} ekip arkadaşı',
     reactionFailed: 'Tepki kaydedilemedi',
     loadOlder: 'Önceki mesajları yükle',
+    loadOlderConversations: 'Önceki sohbetleri yükle',
     today: 'Bugün',
     yesterday: 'Dün',
     mainInbox: 'Ana gelen kutusu',

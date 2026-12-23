@@ -30,6 +30,9 @@ const db = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   calls: [] as string[],
   takeOverFails: false,
+  /** The list goes on past the rows it holds; the pages asked for. */
+  hasOlder: false,
+  pagesAsked: 0,
 }));
 function changed() {
   db.version += 1;
@@ -107,7 +110,7 @@ vi.mock('@/hooks/useConversations', () => ({
       .map((r) => ({ ...r })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version, status]);
-    return { data, isLoading: false, isPlaceholderData: false };
+    return { data, isLoading: false, isPlaceholderData: false, hasOlder: db.hasOlder, loadingOlder: false, loadOlder: async () => { db.pagesAsked += 1; } };
   },
   useConversationMessages: () => ({ data: [] }),
   useSendMessage: () => ({ mutate: () => undefined, isPending: false }),
@@ -174,6 +177,8 @@ afterEach(() => {
   db.rows = [];
   db.calls = [];
   db.takeOverFails = false;
+  db.hasOlder = false;
+  db.pagesAsked = 0;
   toastSpy.mockClear();
 });
 
@@ -219,5 +224,29 @@ describe('Inbox Reopen on a closed conversation the AI held with nobody on it', 
     await act(async () => { fireEvent.click(container.querySelector('button[aria-label="inbox.reopen"]') as HTMLButtonElement); });
     await waitFor(() => expect(db.calls).toEqual(['patch c-mine open', 'patch c-plain open']));
     expect(container.querySelector('[data-conv-id="c-plain"][data-state="selected"]')).toBeTruthy();
+  });
+});
+
+describe('the Inbox list past the rows it holds', () => {
+  it('offers the next page under the rows, and under a search that matches none of them', async () => {
+    db.rows = [row('c-1', {})];
+    db.hasOlder = true;
+    const { container } = mount();
+    const more = () => container.querySelector('[data-inbox="list-load-older"] button') as HTMLButtonElement | null;
+    expect(more()).toBeTruthy();
+    expect(container.querySelector('[data-inbox="list-count"]')!.textContent).toBe('1+');
+    fireEvent.click(more()!);
+    expect(db.pagesAsked).toBe(1);
+
+    fireEvent.change(container.querySelector('[data-inbox="search"] input') as HTMLInputElement, { target: { value: 'nobody by this name' } });
+    await waitFor(() => expect(container.querySelector('[data-conv-id]')).toBeNull());
+    expect(more()).toBeTruthy();
+  });
+
+  it('offers nothing at the end of the list', () => {
+    db.rows = [row('c-1', {})];
+    const { container } = mount();
+    expect(container.querySelector('[data-inbox="list-load-older"]')).toBeNull();
+    expect(container.querySelector('[data-inbox="list-count"]')!.textContent).toBe('1');
   });
 });

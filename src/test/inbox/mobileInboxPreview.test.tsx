@@ -8,7 +8,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import fa from '@/i18n/locales/fa';
@@ -26,9 +26,9 @@ vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1
 vi.mock('@/hooks/useInboxListRealtime', () => ({ useInboxListRealtime: () => undefined }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 
-const rows = vi.hoisted(() => ({ list: [] as unknown[] }));
+const rows = vi.hoisted(() => ({ list: [] as unknown[], hasOlder: false, loadOlder: vi.fn() }));
 vi.mock('@/hooks/useConversations', () => ({
-  useConversations: () => ({ data: rows.list, isLoading: false }),
+  useConversations: () => ({ data: rows.list, isLoading: false, hasOlder: rows.hasOlder, loadingOlder: false, loadOlder: rows.loadOlder }),
   useUpdateConversation: () => ({ mutate: () => undefined }),
 }));
 
@@ -87,5 +87,22 @@ describe('the mobile inbox list preview', () => {
   it('still shows a reply body with its marker', () => {
     rows.list = [conversation('c1', { sender_type: 'agent', sender_id: 'me', body: 'سلام' })];
     expect(previews()).toEqual(['↩ سلام']);
+  });
+});
+
+describe('the mobile inbox list past its first page', () => {
+  it('offers the next page while there is one, also when nothing read so far is shown', () => {
+    const more = (hasOlder: boolean, list: unknown[]) => {
+      Object.assign(rows, { hasOlder, list });
+      previews();
+      return screen.queryByRole('button', { name: fa.inbox.loadOlderConversations });
+    };
+    const one = [conversation('c1', { sender_type: 'contact', body: 'سلام' })];
+    expect(more(false, one)).toBeNull();
+    cleanup();
+    expect(more(true, [])).not.toBeNull();
+    cleanup();
+    fireEvent.click(more(true, one)!);
+    expect(rows.loadOlder).toHaveBeenCalledTimes(1);
   });
 });

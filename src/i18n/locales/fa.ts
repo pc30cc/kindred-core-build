@@ -1299,6 +1299,7 @@ const fa: TranslationKeys = {
     reactionTeam: '{{count}} همکار',
     reactionFailed: 'واکنش ثبت نشد',
     loadOlder: 'نمایش پیام‌های قبلی',
+    loadOlderConversations: 'نمایش گفتگوهای قبلی',
     today: 'امروز',
     yesterday: 'دیروز',
     mainInbox: 'صندوق اصلی',

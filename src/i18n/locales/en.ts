@@ -1299,6 +1299,7 @@ const en = {
     reactionTeam: '{{count}} teammates',
     reactionFailed: "Couldn't save the reaction",
     loadOlder: "Load earlier messages",
+    loadOlderConversations: 'Load earlier conversations',
     today: 'Today',
     yesterday: 'Yesterday',
     mainInbox: 'Main inbox',

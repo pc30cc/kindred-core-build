@@ -3,8 +3,9 @@
  *
  * Pipeline (all bounded by job.plan_snapshot):
  *   1. Crawl: BFS within job.source_domain only, http/https only,
- *      max pages / depth from snapshot. Blocks private IPs, redirects
- *      outside the allowed domain, non-text/html, oversized bodies.
+ *      max pages / depth from snapshot, and a limit on the tries and the
+ *      time one scan may take. Blocks private IPs, redirects outside the
+ *      allowed domain, non-text/html, oversized bodies.
  *   2. Extract: strip HTML to plain text; respect maxChars.
  *   3. Generate: for each page (or merged chunk), call the existing
  *      backend AI provider through the workspace's resolved AI config.
@@ -32,12 +33,25 @@ import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.js';
 import { workerLog } from './index.js';
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/services/ai-agent/crawler/safeCrawlFetch.js';
+import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
 const USER_AGENT = process.env.CRAWLER_USER_AGENT || 'AiKbBuilder/1.0 (+self-hosted)';
 const MAX_REDIRECTS = 5;
+
+/**
+ * How far one scan goes. Only pages that could be read count against the
+ * plan's pages; dead links and slow answers have limits of their own, because
+ * every workspace's scans share this worker's few places
+ * (AI_KB_WORKER_MAX_CONCURRENT).
+ */
+const CRAWL_TRIES_PER_PAGE = 5;
+const CRAWL_MIN_TRIES = 25;
+const CRAWL_BUDGET_MS = intFromEnv(process.env.CRAWLER_JOB_BUDGET_MS, 15 * 60_000, 60_000, 2 * 60 * 60_000);
+/** Links to files: the crawler reads pages, so they are not asked for. */
+const FILE_PATH = /\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|xml|json|zip|rar|7z|gz|tar|exe|msi|dmg|apk|jpe?g|png|gif|webp|avif|svg|ico|bmp|mp4|webm|mov|avi|mp3|wav|ogg|css|js|woff2?|ttf|eot)$/i;
 
 // SSRF policy: every fetch goes through the shared hardened crawler transport
 // (safeCrawlFetch). It validates EVERY redirect hop (scheme, same-root-domain,
@@ -50,6 +64,27 @@ const MAX_REDIRECTS = 5;
 
 function sameOrSubdomain(host: string, root: string): boolean {
   return host === root || host.endsWith('.' + root);
+}
+
+const withoutWww = (host: string): string => host.replace(/^www\./, '');
+
+/** One page, one key: the scheme and `www.` do not make another page of it. */
+function pageKey(url: string): string {
+  const u = new URL(url);
+  return `${withoutWww(u.host)}${u.pathname}${u.search}`;
+}
+
+/**
+ * The address the page asked for at `asked` was read from, once its redirects
+ * ended at `reached`: its links are relative to it. When only `www.` or the
+ * scheme differs it is the same site, and the host stays as it was asked, so
+ * a page keeps the one address its earlier drafts are stored under.
+ */
+function addressRead(asked: string, reached: string | undefined): string {
+  const a = new URL(asked);
+  const b = new URL(reached || asked);
+  const origin = withoutWww(a.host) === withoutWww(b.host) ? a.origin : b.origin;
+  return `${origin}${b.pathname}${b.search}`;
 }
 
 function hash(s: string): string {
@@ -94,6 +129,8 @@ export async function fetchPage(
   deps: Pick<SafeCrawlFetchOptions, 'fetchImpl' | 'lookupImpl'> = {},
 ): Promise<{
   ok: boolean; status?: number; html?: string; bytes?: number; reason?: string; detail?: string;
+  /** Where the redirects ended (a page that was read). */
+  finalUrl?: string;
 }> {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return { ok: false, reason: 'invalid_url' }; }
@@ -129,6 +166,7 @@ export async function fetchPage(
     status: result.status,
     html: result.html,
     bytes: Buffer.byteLength(result.html, 'utf8'),
+    finalUrl: result.finalUrl,
   };
 }
 
@@ -457,16 +495,22 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
 
   // BFS crawl
   const crawlQueue: Array<{ url: string; depth: number }> = [{ url: seedUrl, depth: 0 }];
-  const seen = new Set<string>();
-  const fetched: Array<{ url: string; html: string; title: string; text: string }> = [];
+  const fetched: Array<{ url: string; title: string; text: string }> = [];
   const maxPages = Math.max(1, snap.maxPages || 3);
   const maxDepth = Math.max(0, snap.maxDepth || 1);
+  /** Every page queued so far (pageKey), each once: never more than maxTries, so the scan ends. */
+  const known = new Set<string>([pageKey(seedUrl)]);
+  const maxTries = Math.max(CRAWL_MIN_TRIES, maxPages * CRAWL_TRIES_PER_PAGE);
+  /** The pages that were read, by the address asked for and by the one it redirected to. */
+  const read = new Set<string>();
+  const crawlUntil = Date.now() + CRAWL_BUDGET_MS;
+  let tried = 0;
 
-  while (crawlQueue.length && fetched.length < maxPages) {
+  while (crawlQueue.length && fetched.length < maxPages && Date.now() < crawlUntil) {
     const { url, depth } = crawlQueue.shift()!;
+    if (read.has(pageKey(url))) continue; // a redirect led here already
     const urlHash = hash(url);
-    if (seen.has(urlHash)) continue;
-    seen.add(urlHash);
+    tried += 1;
 
     try {
       await sb.from('ai_kb_job_pages').insert({
@@ -483,16 +527,24 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
           error_message: r.detail ? `${r.reason}: ${r.detail}`.slice(0, 500) : r.reason,
         })
         .eq('job_id', job.id).eq('url_hash', urlHash);
-      await sb.from('ai_kb_jobs').update({ pages_failed: (job.pages_failed || 0) + 1 }).eq('id', job.id);
       pagesBlocked += 1;
+      await sb.from('ai_kb_jobs').update({ pages_failed: pagesBlocked }).eq('id', job.id);
       workerLog('page blocked', { jobId: job.id, url, reason: r.reason, detail: r.detail, status: r.status });
       await jobQueue.recordEvent(job.id, job.workspace_id, 'warn', 'Page blocked', {
         url, reason: r.reason, detail: r.detail, status: r.status,
       });
       continue;
     }
+    const address = addressRead(url, r.finalUrl);
+    if (read.has(pageKey(address))) {
+      // Another address of a page this scan has: one draft is enough.
+      await sb.from('ai_kb_job_pages').update({ status: 'fetched', http_status: r.status })
+        .eq('job_id', job.id).eq('url_hash', urlHash);
+      continue;
+    }
+    read.add(pageKey(url)).add(pageKey(address));
     const { text, title, links } = stripHtml(r.html);
-    fetched.push({ url, html: r.html, title, text });
+    fetched.push({ url, title, text });
     pagesFetched += 1;
     workerLog('page fetched', { jobId: job.id, url, status: r.status, textLength: text.length });
     await sb.from('ai_kb_job_pages').update({
@@ -502,21 +554,30 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
 
     if (depth < maxDepth) {
       for (const href of links) {
+        if (known.size >= maxTries) break;
         try {
-          const next = new URL(href, url).toString().split('#')[0];
+          const next = new URL(href, address).toString().split('#')[0];
           const np = new URL(next);
-          if (sameOrSubdomain(np.hostname, root) && /^https?:$/.test(np.protocol)) {
-            crawlQueue.push({ url: next, depth: depth + 1 });
-          }
+          if (!sameOrSubdomain(np.hostname, root) || !/^https?:$/.test(np.protocol)) continue;
+          if (FILE_PATH.test(np.pathname) || known.has(pageKey(next))) continue;
+          known.add(pageKey(next));
+          crawlQueue.push({ url: next, depth: depth + 1 });
         } catch { /* skip */ }
       }
     }
 
     await jobQueue.updateJob(job.id, {
-      pages_discovered: seen.size,
+      pages_discovered: tried,
       pages_crawled: fetched.length,
       progress: Math.min(50, 5 + Math.floor((fetched.length / maxPages) * 45)),
     });
+  }
+
+  if (Date.now() >= crawlUntil) {
+    await jobQueue.recordEvent(job.id, job.workspace_id, 'warn', 'Crawl stopped at its time limit', {
+      tried, pagesCrawled: pagesFetched,
+    });
+    workerLog('crawl stopped at its time limit', { jobId: job.id, tried, pagesCrawled: pagesFetched });
   }
 
   // ── Crawl-only test job: maxArticles explicitly 0 → no generation. ──

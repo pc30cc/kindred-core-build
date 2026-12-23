@@ -1,0 +1,224 @@
+/* f11-apps: the mobile apps. One idea: the desk goes in your pocket. The web panel's
+   window folds down into a phone; the screen is off, then a visitor's message wakes it
+   (dark to light) as a notification; one tap opens the conversation and the reply is sent
+   from the phone. The screen goes dark again, and a colleague's call rings it anyway, full
+   screen. The phone steps back over the four apps, and the series' lockup holds.
+   CSS animations only: kit/render.cjs (or ./render.cjs, the same with a per-frame check)
+   pauses every animation and seeks it, so every delay below is a story second.
+   R (the lockup's rebuild) is 18.9 s: stage.js adds it to the lockup's own delays. */
+.story { direction: ltr; }
+:root { --R: 18.9s; --sp: cubic-bezier(.34,1.45,.5,1); --io: cubic-bezier(.65,0,.35,1); }
+.endset { position: absolute; inset: 0; z-index: 3; animation: showAt .01s steps(1) var(--R) both; }
+@keyframes showAt { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+
+/* ---------- the captions over the device (one at a time, y 282) ---------- */
+.cap { position: absolute; left: 72px; right: 72px; top: 282px; z-index: 6; text-align: center; white-space: nowrap;
+  font-size: 54px; line-height: 76px; letter-spacing: -.01em; font-weight: 700; color: #16142B; opacity: 0; }
+.cap b { font-weight: 700; }
+@keyframes capIn { from { opacity: 0; transform: translateY(34px); } to { opacity: 1; transform: none; } }
+@keyframes capOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-22px); } }
+.cap.c1 { animation: capIn .6s var(--ease-out) .15s both, capOut .35s ease-in 2.1s forwards; }
+.cap.c2 { animation: capIn .6s var(--ease-out) 2.75s both, capOut .35s ease-in 5.85s forwards; }
+.cap.c3 { animation: capIn .6s var(--ease-out) 6.3s both, capOut .35s ease-in 10.95s forwards; }
+.cap.c4 { animation: capIn .6s var(--ease-out) 11.35s both, capOut .35s ease-in 15.45s forwards; }
+.cap.c5 { animation: capIn .6s var(--ease-out) 15.95s both, capOut .4s ease-in 18.3s forwards; }
+
+/* ---------- act 1: the web panel's window (0 – 2.7 s), folding into the phone ---------- */
+.win { position: absolute; z-index: 2; left: 96px; top: 470px; width: 888px; height: 900px; border-radius: 34px; overflow: hidden;
+  background: #fff; box-shadow: 0 0 0 1.5px rgba(18,20,31,.06), 0 40px 100px rgba(22,20,43,.13), 0 10px 28px rgba(18,20,31,.07);
+  animation: winIn .55s var(--ease-out) 0s both, fold .8s var(--io) 1.85s forwards, fadeOut .01s linear 2.7s forwards; }
+@keyframes winIn { from { opacity: 0; transform: translateY(30px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes fold { to { left: 238px; top: 385px; width: 605px; height: 1187px; border-radius: 99px; } }
+.win .wbar { height: 60px; display: flex; align-items: center; justify-content: center; position: relative;
+  background: linear-gradient(180deg, #FDFEFE, #F4F7F7); border-bottom: 1.5px solid rgba(18,20,31,.06); }
+.win .lights { position: absolute; left: 26px; top: 0; bottom: 0; display: flex; align-items: center; gap: 10px; direction: ltr; }
+.win .lights i { width: 14px; height: 14px; border-radius: 50%; background: #E3E8E8; }
+.win .url { display: inline-flex; align-items: center; height: 38px; padding: 0 24px; border-radius: 19px; background: #fff;
+  border: 1.5px solid rgba(18,20,31,.07); color: #6A7282; font: 500 21px/1 Figtree, sans-serif; direction: ltr; }
+.win .wbody { position: absolute; inset: 60px 0 0 0; display: flex; }
+.win .side { width: 330px; border-right: 1.5px solid rgba(18,20,31,.06); padding: 26px 22px; background: #FBFCFC; }
+.win .side h4 { margin: 0 0 18px; font-size: 26px; font-weight: 700; color: #16142B; }
+.row { display: flex; align-items: center; gap: 14px; padding: 14px 12px; border-radius: 18px; margin-bottom: 6px; }
+.row .av { flex: none; width: 54px; height: 54px; border-radius: 50%; background: #E6EBEB; display: grid; place-items: center; }
+.row .av svg { width: 30px; height: 30px; fill: #A4AEB0; }
+.row .rt { flex: 1; min-width: 0; }
+.row .rn { display: block; font-size: 21px; font-weight: 700; color: #16142B; line-height: 30px; }
+.row .rp { display: block; font-size: 18px; color: #6A7282; line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .sk { display: block; height: 14px; border-radius: 7px; background: #EDF0F0; margin: 8px 0; }
+.row.new { background: rgba(255,90,60,.10); box-shadow: inset 0 0 0 1.5px rgba(48,44,89,.22);
+  animation: rowIn .55s var(--sp) .75s both; }
+.row.new .un { flex: none; width: 14px; height: 14px; border-radius: 50%; background: #FF5A3C; box-shadow: 0 0 0 5px rgba(255,90,60,.18); }
+@keyframes rowIn { from { opacity: 0; transform: translateY(-30px) scale(.94); } to { opacity: 1; transform: none; } }
+.rows-old { animation: pushDown .55s var(--sp) .75s both; }
+@keyframes pushDown { from { transform: translateY(-88px); } to { transform: none; } }
+.win .main { flex: 1; padding: 30px 34px; position: relative; }
+.win .main .sk { display: block; height: 18px; border-radius: 9px; background: #EEF1F1; margin-bottom: 18px; }
+.win .main .wb { display: block; } .win .main .wb { height: 70px; border-radius: 22px; background: #F1F4F4; margin: 34px auto 0 0; width: 62%; }
+.win .main .wb.o { margin: 22px 0 0 auto; width: 48%; background: rgba(22,20,43,.14); }
+.win .main .cmp { position: absolute; left: 34px; right: 34px; bottom: 30px; height: 70px; border-radius: 22px; border: 1.5px solid #E6EBEB; }
+
+/* ---------- the phone (from 2.4 s): a plain, stylised device ---------- */
+.phone { position: absolute; z-index: 2; left: 270px; top: 385px; transform: scale(1.12); width: 540px; height: 1060px; border-radius: 88px;
+  background: #0F1119; box-shadow: 0 0 0 2px #2A2E3A inset, 0 50px 110px rgba(22,20,43,.20), 0 14px 34px rgba(18,20,31,.14);
+  transform-origin: 50% 0;
+  animation: fadeIn .15s linear 2.55s both, buzz .42s linear 3.95s, buzz .42s linear 12.45s, buzz .42s linear 13.45s,
+    shrink .75s var(--io) 15.75s forwards, phoneOut .55s cubic-bezier(.55,0,.75,.2) 18.3s forwards; }
+@keyframes buzz { 0%,100% { translate: 0 0; } 12% { translate: -7px 0; } 25% { translate: 7px 0; } 37% { translate: -6px 0; }
+  50% { translate: 6px 0; } 62% { translate: -4px 0; } 75% { translate: 4px 0; } 87% { translate: -2px 0; } }
+@keyframes shrink { from { transform: scale(1.12); } to { transform: translateY(-10px) scale(.78); } }
+@keyframes phoneOut { from { opacity: 1; transform: translateY(-10px) scale(.78); } to { opacity: 0; transform: translateY(30px) scale(.72); } }
+.phone .side-btn { position: absolute; width: 6px; border-radius: 3px; background: #1F2330; }
+.phone .sb1 { right: -5px; top: 250px; height: 120px; } .phone .sb2 { left: -5px; top: 210px; height: 70px; } .phone .sb3 { left: -5px; top: 300px; height: 70px; }
+.screen { position: absolute; left: 18px; top: 18px; width: 504px; height: 1024px; border-radius: 72px; overflow: hidden; background: #05060A; }
+.island { position: absolute; z-index: 20; left: 50%; top: 18px; width: 132px; height: 38px; margin-left: -66px; border-radius: 19px; background: #000; }
+.layer { position: absolute; inset: 0; }
+
+/* status bar (on the light screens) */
+.sbar { position: absolute; z-index: 15; left: 0; right: 0; top: 0; height: 74px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 46px; direction: ltr; font: 700 22px/1 Figtree, sans-serif; color: #16142B; }
+.sbar .bat { display: flex; align-items: center; gap: 8px; }
+.sbar .bat i { display: block; width: 34px; height: 17px; border-radius: 5px; border: 2px solid currentColor; position: relative; }
+.sbar .bat i::after { content: ''; position: absolute; inset: 2px 8px 2px 2px; border-radius: 2px; background: currentColor; }
+.sbar .bars { display: flex; align-items: flex-end; gap: 3px; height: 17px; }
+.sbar .bars b { display: block; width: 5px; border-radius: 1.5px; background: currentColor; }
+
+/* the lock screen: it wakes from black to light (3.3 s), the notification lands (3.9 s) */
+.lock { opacity: 0; animation: fadeIn .8s ease-out 3.25s both, fadeOut .01s linear 6.25s forwards; }
+.lock .wall { position: absolute; inset: 0;
+  background: radial-gradient(120% 70% at 85% 8%, rgba(255,90,60,.55), transparent 60%),
+              radial-gradient(110% 70% at 10% 95%, rgba(48,44,89,.35), transparent 62%),
+              linear-gradient(180deg, #F1F0F7 0%, #FAFAFC 55%, #EDECF4 100%); }
+.lock .date { position: absolute; left: 0; right: 0; top: 128px; text-align: center; font-size: 30px; font-weight: 500; color: #3D3B55;
+  animation: capIn .6s var(--ease-out) 3.45s both; }
+.lock .clock { position: absolute; left: 0; right: 0; top: 166px; text-align: center; font-size: 150px; line-height: 1.1; font-weight: 700; color: #16142B;
+  letter-spacing: -2px; animation: capIn .7s var(--ease-out) 3.4s both; }
+.lock .lk { position: absolute; left: 50%; top: 86px; width: 30px; margin-left: -15px; color: #3D3B55; animation: fadeIn .4s 3.4s both; }
+.noti { position: absolute; left: 20px; right: 20px; top: 430px; padding: 22px 24px 24px; border-radius: 34px;
+  background: rgba(255,255,255,.86); box-shadow: 0 18px 40px rgba(22,20,43,.16), 0 0 0 1.5px rgba(255,255,255,.9) inset;
+  display: flex; gap: 18px; align-items: flex-start;
+  animation: notiIn .7s var(--sp) 3.9s both, notiTap .3s ease 5.35s; }
+@keyframes notiIn { from { opacity: 0; transform: translateY(-240px) scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes notiTap { 50% { transform: scale(.965); } }
+.appic { flex: none; width: 76px; height: 76px; border-radius: 20px; display: grid; place-items: center;
+  background: #16142B; box-shadow: 0 6px 14px rgba(22,20,43,.25); }
+.appic img { width: 46px; height: 46px;  }
+.noti .nt { flex: 1; min-width: 0; }
+.noti .nh { display: flex; justify-content: space-between; font-size: 20px; color: #5B6B68; line-height: 30px; }
+.noti .nn { display: block; font-size: 27px; font-weight: 700; color: #16142B; line-height: 40px; margin-top: 2px; }
+.noti .nb { display: block; font-size: 25px; color: #2A3140; line-height: 38px; }
+.lock .hint { position: absolute; left: 0; right: 0; bottom: 30px; display: flex; justify-content: center; }
+.lock .hint i { width: 160px; height: 8px; border-radius: 4px; background: rgba(18,20,31,.55); }
+
+/* the touch: a turquoise ring (no finger, no hand) */
+.touch { position: absolute; z-index: 18; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%;
+  border: 4px solid rgba(255,90,60,.9); background: rgba(255,90,60,.22); opacity: 0; }
+@keyframes touch { 0% { opacity: 0; transform: scale(1.5); } 30% { opacity: 1; transform: scale(.8); } 60% { opacity: 1; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.4); } }
+.t1 { left: 250px; top: 540px; animation: touch .7s ease-out 5.1s both; }
+.t2 { left: 440px; top: 618px; animation: touch .7s ease-out 8.55s both; }
+.t3 { left: 358px; top: 868px; animation: touch .7s ease-out 14.0s both; }
+
+/* the app: the conversation, opened from the notification (5.6 s) */
+.app { background: #fff; clip-path: inset(430px 20px 424px 20px round 34px); opacity: 0;
+  animation: appIn .6s var(--io) 5.6s both, fadeOut .3s ease-in 11.3s forwards; }
+@keyframes appIn { 0% { opacity: 0; clip-path: inset(430px 20px 424px 20px round 34px); } 15% { opacity: 1; } 100% { opacity: 1; clip-path: inset(0 0 0 0 round 72px); } }
+.app .hd { position: absolute; left: 0; right: 0; top: 74px; height: 110px; display: flex; align-items: center; gap: 16px; padding: 0 26px;
+  border-bottom: 1.5px solid #EEF1F1; }
+.app .back { width: 34px; height: 34px; color: #16142B; flex: none; transform: scaleX(-1); }
+.app .hav { width: 66px; height: 66px; border-radius: 50%; background: #E6EBEB; display: grid; place-items: center; flex: none; }
+.app .hav svg { width: 38px; height: 38px; fill: #A4AEB0; }
+.app .hn { display: block; font-size: 28px; font-weight: 700; color: #16142B; line-height: 40px; }
+.app .ch { display: inline-flex; align-items: center; gap: 8px; font-size: 19px; color: #5B6B68; line-height: 28px; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: #FF5A3C; }
+.app .msgs { position: absolute; left: 0; right: 0; top: 200px; padding: 0 22px; }
+.bub { max-width: 410px; padding: 16px 22px; border-radius: 28px; font-size: 27px; line-height: 42px; }
+.bub .tm { display: block; font-size: 17px; line-height: 24px; margin-top: 4px; opacity: .7; }
+.bub.v { margin-left: 0; margin-right: auto; background: #F1F4F4; color: #16142B; border-bottom-left-radius: 10px; }
+.bub.o { margin-right: 0; margin-left: auto; margin-top: 18px; background: #16142B; color: #fff; border-bottom-right-radius: 10px;
+  animation: bubIn .45s var(--sp) 9.0s both; }
+.bub.o .tm { display: flex; gap: 6px; align-items: center; }
+.bub.o .tk { width: 26px; height: 16px; }
+.bub.o .tk2 { animation: fadeIn .25s 9.6s both; }
+@keyframes bubIn { from { opacity: 0; transform: translateY(30px) scale(.9); } to { opacity: 1; transform: none; } }
+.daychip { text-align: center; margin: 20px 0 22px; } .daychip span { display: inline-block; padding: 4px 16px; border-radius: 14px; background: #F4F6F6; color: #6A7282; font-size: 18px; line-height: 28px; }
+/* the composer and the keyboard */
+.dock { position: absolute; left: 0; right: 0; bottom: 0; height: 132px; background: #fff;
+  animation: dockUp .45s var(--ease-out) 6.55s both, dockDown .45s var(--ease-out) 10.15s both; }
+@keyframes dockUp { from { transform: none; } to { transform: translateY(-330px); } }
+@keyframes dockDown { from { transform: translateY(-330px); } to { transform: none; } }
+.cmp { position: absolute; left: 18px; right: 18px; top: 14px; height: 74px; border-radius: 37px; background: #F4F6F6; display: flex; align-items: center; padding: 0 12px 0 26px; gap: 12px; }
+.cmp .ph, .cmp .ty { position: absolute; left: 28px; right: 90px; font-size: 23px; line-height: 74px; white-space: nowrap; overflow: hidden; }
+.cmp .ph { color: #8A939C; animation: fadeOut .01s linear 7.0s forwards; }
+.cmp .ty { color: #16142B; clip-path: inset(0 100% 0 0);
+  animation: typeIn 1.45s steps(26) 7.0s both, fadeOut .01s linear 8.85s forwards; }
+@keyframes typeIn { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.cmp .send { position: absolute; right: 10px; width: 56px; height: 56px; border-radius: 50%; background: #16142B; display: grid; place-items: center; }
+.cmp .send svg { width: 26px; height: 26px; color: #fff; }
+.kb { position: absolute; left: 0; right: 0; bottom: -330px; height: 330px; background: #E9EDEE; padding: 22px 10px 0;
+  animation: dockUp .45s var(--ease-out) 6.55s both, dockDown .45s var(--ease-out) 10.15s both; }
+.kb .kr { display: flex; justify-content: center; gap: 9px; margin-bottom: 14px; }
+.kb .kr i { display: block; width: 39px; height: 56px; border-radius: 10px; background: #fff; box-shadow: 0 2px 0 rgba(18,20,31,.12); }
+.kb .kr i.w { width: 230px; } .kb .kr i.m { width: 68px; background: #D3D9DB; }
+
+/* the screen off again (11.35 s), then the ring (12.2 s) */
+.off { background: #05060A; opacity: 0; animation: fadeIn .35s ease-in 11.35s both; z-index: 12; }
+.call { z-index: 13; opacity: 0; animation: fadeIn .5s ease-out 12.2s both;
+  background: radial-gradient(90% 55% at 50% 30%, rgba(255,90,60,.28), transparent 70%), linear-gradient(170deg, #2A2650 0%, #1A1834 55%, #110F22 100%); }
+.call .sbar { color: #fff; }
+.call .cav { position: absolute; left: 50%; top: 250px; width: 196px; height: 196px; margin-left: -98px; border-radius: 50%;
+  background: #2B3B3D; display: grid; place-items: center; }
+.call .cav svg { width: 120px; height: 120px; fill: #8FA3A5; }
+.call .ring { position: absolute; inset: -6px; border-radius: 50%; border: 3px solid rgba(255,90,60,.7); opacity: 0;
+  animation: ringOut 1.6s ease-out 12.5s 2 both; }
+.call .ring.r2 { animation-delay: 13.0s; }
+@keyframes ringOut { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
+.call .cn { position: absolute; left: 0; right: 0; top: 486px; text-align: center; font-size: 46px; font-weight: 700; color: #fff; line-height: 66px; }
+.call .cl { position: absolute; left: 0; right: 0; top: 556px; text-align: center; font-size: 26px; color: rgba(255,255,255,.72); line-height: 40px; }
+.call .cl span { position: absolute; left: 0; right: 0; }
+.call .cl .s0 { animation: fadeOut .2s linear 14.3s forwards; }
+.call .cl .s1, .call .cl .s2, .call .cl .s3 { opacity: 0; }
+.call .cl .s1 { animation: fadeIn .2s 14.35s both, fadeOut .01s 15.35s forwards; }
+.call .cl .s2 { animation: fadeIn .01s 15.35s both, fadeOut .01s 16.35s forwards; }
+.call .cl .s3 { animation: fadeIn .01s 16.35s both; }
+.call .btns { position: absolute; left: 0; right: 0; top: 790px; display: flex; justify-content: space-around; padding: 0 40px; }
+.call .btn { display: flex; flex-direction: column; align-items: center; gap: 14px; font-size: 22px; color: #fff; line-height: 32px; }
+.call .btn i { width: 132px; height: 132px; border-radius: 50%; display: grid; place-items: center; }
+.call .btn svg { width: 56px; height: 56px; color: #fff; }
+.call .btn.dec i { background: #E5484D; } .call .btn.dec svg { transform: rotate(135deg); }
+.call .btn.acc i { background: #16B36A; animation: accPulse 1s ease-in-out 12.5s 2 both; }
+@keyframes accPulse { 50% { transform: scale(1.08); } }
+.call .rbtns { animation: fadeOut .25s ease-in 14.3s forwards; }
+.call .live { position: absolute; left: 0; right: 0; top: 790px; display: flex; justify-content: center; gap: 46px; opacity: 0;
+  animation: fadeIn .35s ease-out 14.4s both; }
+.call .live i { width: 108px; height: 108px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); }
+.call .live i.end { background: #E5484D; }
+.call .live svg { width: 46px; height: 46px; color: #fff; }
+.call .live i.end svg { transform: rotate(135deg); }
+
+/* ---------- act 6: the four apps (16.2 s) ---------- */
+.plats { position: absolute; z-index: 4; left: 72px; right: 72px; top: 1318px; display: flex; justify-content: center; gap: 18px; }
+.chip { display: inline-flex; align-items: center; gap: 12px; height: 72px; padding: 0 28px; border-radius: 36px; background: #fff;
+  font-size: 30px; font-weight: 700; color: #16142B; box-shadow: 0 0 0 1.5px rgba(48,44,89,.18), 0 12px 26px rgba(22,20,43,.10); }
+.chip .dot { width: 14px; height: 14px; }
+.chip { animation: chipIn .55s var(--sp) both, chipOut .4s ease-in 18.35s forwards; }
+.chip:nth-child(1) { animation-delay: 16.25s, 18.35s; } .chip:nth-child(2) { animation-delay: 16.37s, 18.4s; }
+.chip:nth-child(3) { animation-delay: 16.49s, 18.45s; } .chip:nth-child(4) { animation-delay: 16.61s, 18.5s; }
+@keyframes chipIn { from { opacity: 0; transform: translateY(40px) scale(.85); } to { opacity: 1; transform: none; } }
+@keyframes chipOut { to { opacity: 0; transform: translateY(24px); } }
+.chip.c-on .dot { background: #FF5A3C; }
+/* RESPOK: the title line at 44 px (SERIES-FIX §1's fallback: at 46 px it passes the 72 px margins),
+   the notification's body on one line, Decline left / Answer right as phones draw it in LTR */
+.story .title { font-size: 44px; }
+.noti .nb { font-size: 22px; white-space: nowrap; }
+.call .rbtns { flex-direction: row-reverse; }
+
+/* the screen as the window lands: still white (the panel), then it goes dark (screen off) */
+.wake0 { z-index: 16; background: #fff; animation: fadeOut .45s ease-in 2.7s forwards; }
+.screen { clip-path: inset(0 round 72px); isolation: isolate; }
+/* the bezel drawn over the screen's edge, so no layer's corner can show past the glass */
+.phone::after { content: ''; position: absolute; inset: 0; border-radius: 88px; border: 19px solid #0F1119; box-shadow: 0 0 0 2px #2A2E3A inset; pointer-events: none; z-index: 30; }
+.phone .island { z-index: 31; }
+/* the screen turns off as screens do: the white panel collapses to a line and goes (no grey fade) */
+.wake0 { animation: powerOff .32s cubic-bezier(.6,0,.4,1) 2.75s forwards; transform-origin: 50% 50%; }
+@keyframes powerOff { 0% { transform: none; opacity: 1; } 70% { transform: scaleY(.006); opacity: 1; } 100% { transform: scaleY(.006) scaleX(0); opacity: 0; } }

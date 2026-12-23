@@ -198,7 +198,7 @@ export async function resolvePrivacyStoragePolicy(
   if (platform?.provider && platform?.config) {
     return {
       provider: platform.provider,
-      config: mapDBConfigToStorage(platform.provider, platform.config),
+      config: { ...mapDBConfigToStorage(platform.provider, platform.config), privateOnly: true },
       source: 'platform_default',
       allowAttachmentFallback,
     };

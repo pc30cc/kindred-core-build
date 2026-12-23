@@ -53,6 +53,11 @@ export interface StorageConfig {
    * network and hand the body back to the caller.
    */
   untrustedEndpoint?: boolean;
+  /**
+   * What is stored here is only ever read through the backend (privacy
+   * exports), never linked to: the local disk needs no public_url for it.
+   */
+  privateOnly?: boolean;
 }
 
 /** The bytes a provider handler actually needs — never carries ownership context. */
@@ -711,6 +716,7 @@ async function localUpload(config: StorageConfig, req: ProviderUploadRequest): P
   ensureLocalDir(path.dirname(filePath));
   fs.writeFileSync(filePath, req.data);
   const base = (config.publicUrl || '').trim().replace(/\/+$/, '');
+  if (!base && config.privateOnly) return { success: true, fileKey: req.fileKey };
   if (!base) {
     // Fail loud rather than silently link visitors to localhost on a
     // production deploy. The local provider must be configured with a

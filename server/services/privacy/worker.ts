@@ -57,6 +57,10 @@ const MAX_IDLE_POLL_MS = 60_000;
 const STUCK_AFTER_MS = 10 * 60_000;
 const HEARTBEAT_EVERY_MS = 2 * 60_000;
 const RECOVER_EVERY_MS = 5 * 60_000;
+/** No job works this long: one that still runs then hangs, and stops saying it is alive. */
+const MAX_RUN_MS = 6 * 60 * 60_000;
+/** Room for a whole archive: the storage's own limit is for one file a person uploads. */
+const MAX_ZIP_MB = 1024;
 const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60_000; // 7 days
 
 let started = false;
@@ -74,14 +78,20 @@ export async function recoverStuckJobs(config: ServerConfig): Promise<void> {
 }
 
 /** Says every HEARTBEAT_EVERY_MS that `jobId` is being worked on; returns how to stop. */
-function keepAlive(config: ServerConfig, jobId: string): () => void {
-  const timer = setInterval(() => {
-    void getServiceClient(config)
+export function keepAlive(config: ServerConfig, jobId: string): () => void {
+  let beats = 0;
+  const beat = async () => {
+    const { error } = await getServiceClient(config)
       .from('privacy_jobs')
       .update({ started_at: new Date().toISOString() })
       .eq('id', jobId)
-      .eq('status', 'running')
-      .then(({ error }) => { if (error) console.warn('[privacy worker] heartbeat failed:', error.message); });
+      .eq('status', 'running');
+    if (error) throw new Error(error.message);
+  };
+  const timer = setInterval(() => {
+    if (++beats * HEARTBEAT_EVERY_MS > MAX_RUN_MS) return clearInterval(timer);
+    // A missed one is not the end: a job is silent after ten minutes.
+    beat().catch((e) => console.warn('[privacy worker] heartbeat failed:', e instanceof Error ? e.message : e));
   }, HEARTBEAT_EVERY_MS);
   timer.unref?.();
   return () => clearInterval(timer);
@@ -129,6 +139,11 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
 
   // 1. Resolve identity (canonical) and persist on the job.
   const resolved = await resolveSubject(config, job.workspace_id, job.subject_type, job.subject_id);
+  // A visitor id is a browser: with more than one contact it is not one
+  // person, and the job would hand out, or erase, all of them.
+  if (job.subject_type === 'visitor' && resolved.contact_ids.length > 1) {
+    throw new Error('This visitor belongs to more than one contact: ask for the contact itself');
+  }
   await sb
     .from('privacy_jobs')
     .update({ resolved_identity: resolved as unknown as Record<string, unknown> })
@@ -151,7 +166,7 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
     // every other workspace-owned write gets, so an export that was
     // already in flight when deletion began cannot write a new object
     // into a workspace whose storage scopes have already been swept.
-    const upload = await uploadWithConfigForOwner(config, owner, policy.config, {
+    const upload = await uploadWithConfigForOwner(config, owner, { ...policy.config, maxFileSizeMB: MAX_ZIP_MB }, {
       fileKey: objectKey,
       data: buffer,
       contentType: 'application/zip',
@@ -185,6 +200,7 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
       .from('privacy_jobs')
       .update({
         status: 'completed',
+        error_message: null, // left by a recovery that took the job for lost
         completed_at: new Date().toISOString(),
         artifact_path: objectKey, // logical path (kept for compatibility)
         artifact_storage_provider: policy.provider,
@@ -231,7 +247,7 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
     await forgetIdentity(config, job);
     const { error: completeError } = await sb
       .from('privacy_jobs')
-      .update({ status: 'completed', completed_at: new Date().toISOString(), resolved_identity: NO_IDENTITY, scope: { ...(job.scope || {}), summary } as unknown as Record<string, unknown> })
+      .update({ status: 'completed', error_message: null, completed_at: new Date().toISOString(), resolved_identity: NO_IDENTITY, scope: { ...(job.scope || {}), summary } as unknown as Record<string, unknown> })
       .eq('id', job.id);
     if (completeError) throw new Error(`saving the finished deletion failed: ${completeError.message}`);
     await writePrivacyAudit(config, {

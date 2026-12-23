@@ -16,7 +16,15 @@
  *   S7  the job: the identity goes once the erasure is done, a silent job is
  *       failed, a finished export that cannot be saved leaves no file;
  *   S8  the downloaded export keeps its key until its file is gone;
- *   S9  migration 404 brings older rows in line and can run twice.
+ *   S9  migration 404 brings older rows in line and can run twice;
+ *   S10 what only a shared browser's id leads to stays with the contact who
+ *       has that browser now, and a visitor id of two contacts is refused;
+ *   S11 the same address and visitor id in another workspace stay;
+ *   S12 a run that broke off in the middle of the calls finishes the rest;
+ *   S13 a recording put on hold while the job runs stays, and is due when the
+ *       hold is lifted;
+ *   S14 a job that is worked on says so;
+ *   S15 an account's own erasure clears its phone number.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -37,12 +45,16 @@ type Answer = { success: boolean; error?: string; httpStatus?: number };
 
 const storage = vi.hoisted(() => ({
   deleted: [] as string[],
+  /** What happens in the database while a file is being deleted. */
+  meanwhile: undefined as Promise<unknown> | undefined,
+  uploadLimit: undefined as number | undefined,
   answer: (() => ({ success: true })) as (key: string) => { success: boolean; error?: string; httpStatus?: number },
 }));
 vi.mock('../../../server/services/storage/index.js', async (orig) => {
   const real = await orig<typeof import('../../../server/services/storage/index.js')>();
   const del = async (key: string): Promise<Answer> => {
     const result = storage.answer(key);
+    await storage.meanwhile;
     if (result.success) storage.deleted.push(key);
     return result;
   };
@@ -52,7 +64,10 @@ vi.mock('../../../server/services/storage/index.js', async (orig) => {
     deleteWithConfig: (_c: unknown, key: string) => del(key),
     downloadFile: async (_c: unknown, _w: string, key: string) => ({ success: true, data: Buffer.from(`bytes of ${key}`) }),
     downloadWithConfig: async (_c: unknown, key: string) => ({ success: true, data: Buffer.from(`bytes of ${key}`) }),
-    uploadWithConfigForOwner: async (_c: unknown, _o: unknown, _s: unknown, req: { fileKey: string }) => ({ success: true, fileKey: req.fileKey }),
+    uploadWithConfigForOwner: async (_c: unknown, _o: unknown, store: { maxFileSizeMB?: number }, req: { fileKey: string }) => {
+      storage.uploadLimit = store.maxFileSizeMB;
+      return { success: true, fileKey: req.fileKey };
+    },
   };
 });
 vi.mock('../../../server/services/calls/recordingStorageResolver.js', async (orig) => ({
@@ -61,7 +76,7 @@ vi.mock('../../../server/services/calls/recordingStorageResolver.js', async (ori
 }));
 vi.mock('../../../server/services/privacy/storageResolver.js', async (orig) => ({
   ...await orig<typeof import('../../../server/services/privacy/storageResolver.js')>(),
-  resolvePrivacyStoragePolicy: async () => ({ provider: 'local', config: { provider: 'local' }, source: 'platform_default', allowAttachmentFallback: false }),
+  resolvePrivacyStoragePolicy: async () => ({ provider: 'local', config: { provider: 'local', maxFileSizeMB: 1 }, source: 'platform_default', allowAttachmentFallback: false }),
 }));
 
 /** The files of a store-only zip, by name. */
@@ -331,6 +346,7 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
     const chat = await conversation(nora, null, { assigned_to: owner, metadata: { channel: 'telegram', ai_memory: { x: 'TEAM-MEMORY' } } });
     await message(chat, 'hello');
     await message(chat, 'TEAM-LINE', 'system', { metadata: { internal: true, actor_id: owner } });
+    await message(chat, 'TEAM-RESOLVED', 'system', { metadata: { kind: 'conversation_closed', status: 'resolved' } });
     await insert('conversation_notes', { workspace_id: ws, conversation_id: chat, author_id: owner, body: 'TEAM-CHAT-NOTE' });
     const event = (event_type: string, payload: Row) => insert('conversation_events', { workspace_id: ws, conversation_id: chat, event_type, actor_type: 'agent', actor_id: owner, payload });
     await event('note_added', { note_id: 'n', preview: 'TEAM-CHAT-NOTE' });
@@ -353,7 +369,7 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
   it('S6b files past the budget are listed, not packed', async () => {
     const vida = await contact('Vida');
     const chat = await conversation(vida, null);
-    for (const [name, megabytes] of [['small', 1], ['large', 501]] as const) {
+    for (const [name, megabytes] of [['small', 1], ['large', 101]] as const) {
       await q('UPDATE public.conversation_attachments SET size_bytes = $2 WHERE id = $1', [await attachment(chat, 'visitor', `workspace/${ws}/attachments/${name}.bin`), megabytes * 1024 * 1024]);
     }
     const { files, json, counts } = await exportOf('contact', vida);
@@ -392,6 +408,13 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
       await q('ALTER TABLE public.privacy_jobs DROP CONSTRAINT no_artifact');
     }
     expect(storage.deleted).toEqual([expect.stringContaining(lost)]);
+    // The limit of one uploaded file is not the archive's.
+    expect(storage.uploadLimit).toBeGreaterThan(200);
+
+    // A recovery took a working job for lost: its end says how it went.
+    const late = await jobRow({ subject_id: pari, action: 'export', status: 'failed', error_message: 'Worker restarted while running' });
+    await processJob(config, await one('privacy_jobs', late) as unknown as PrivacyJobRow);
+    expect(await one('privacy_jobs', late)).toMatchObject({ status: 'completed', error_message: null });
   });
 
   it('S8 a downloaded export keeps its key until its file is gone', async () => {
@@ -435,5 +458,182 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
       expect(await one('privacy_jobs', kept)).toMatchObject({ resolved_identity: known });
       expect(await one('audit_logs', log)).toMatchObject({ new_value: { subject_id: 'c-erased', resolved: { contacts: 1, visitors: 2, emails: 1 } } });
     }
+  });
+
+  const callOf = (more: Row) => insert('call_sessions', {
+    workspace_id: ws, provider: 'livekit', call_type: 'audio', context_type: 'internal', state: 'ended', initiated_by_type: 'visitor', ...more,
+  });
+
+  it('S10 a shared browser: what names nobody stays with the contact who has it now', async () => {
+    const [first, second] = [await contact('First'), await contact('Second')];
+    const link = (visitor: string, id: string, days: number) =>
+      insert('identity_merges', { workspace_id: ws, visitor_id: visitor, contact_id: id, method: 'token', merged_at: new Date(Date.now() - days * 86_400_000).toISOString() });
+    // One browser with a session that names Second, one whose newest link does.
+    for (const visitor of ['v-ten', 'v-old']) {
+      await link(visitor, second, 1);
+      await link(visitor, first, 2);
+    }
+    await session('v-ten', second);
+    const loose = await session('v-ten', null);
+    const looseChat = await conversation(null, loose);
+    const said = await message(looseChat, 'SECOND-WORDS');
+    const read = await insert('widget_conversation_reads', { workspace_id: ws, conversation_id: looseChat, visitor_id: 'v-old' });
+    // A chat with no session or contact, by the id it carries: First's own browser, and the shared one.
+    await link('v-first', first, 1);
+    const ownChat = await conversation(null, null, { metadata: { visitor_id: 'v-first', extra: { email: 'first@example.com', kept: 1 } } });
+    const ownWords = await message(ownChat, 'FIRST-WORDS');
+    const sharedChat = await conversation(null, null, { metadata: { visitor_id: 'v-ten' } });
+    const code = (visitor: string, identifier: string) => insert('contact_verifications', {
+      workspace_id: ws, visitor_id: visitor, channel: 'email', identifier, token_hash: randomUUID(), nonce: 'n', expires_at: new Date().toISOString(),
+    });
+    await q(`UPDATE public.contacts SET email = 'second@example.com' WHERE id = $1`, [second]);
+    await code('v-first', 'second@example.com');
+    await code('v-first', 'first@example.com');
+    const token = await insert('user_continuity_tokens', { workspace_id: ws, contact_id: first, token_hash: randomUUID(), expires_at: new Date().toISOString() });
+    const secondToken = await insert('user_continuity_tokens', { workspace_id: ws, contact_id: second, token_hash: randomUUID(), expires_at: new Date().toISOString() });
+
+    const exported = await exportOf('contact', first);
+    expect(exported.all).not.toContain('SECOND-WORDS');
+    expect(exported.all).toContain('FIRST-WORDS');
+    expect(exported.all).not.toContain('second@example.com');
+    expect(exported.all).not.toContain(second);
+    expect(exported.counts).toMatchObject({ visitor_sessions: 0, conversations: 1, verifications: 1, shared_visitor_ids_left_out: 2 });
+
+    expect(await erase('contact', first)).toMatchObject({ contact_messages_redacted: 1, visitor_sessions_anonymized: 0, shared_visitor_ids_kept: 2, identity_merges_deleted: 3 });
+    expect(await one('conversation_messages', said)).toMatchObject({ body: 'SECOND-WORDS' });
+    expect(await one('visitor_sessions', loose)).toMatchObject({ visitor_id: 'v-ten', ip_raw: '203.0.113.7' });
+    expect(await one('widget_conversation_reads', read)).toBeTruthy();
+    expect(await one('conversations', sharedChat)).toMatchObject({ metadata: { visitor_id: 'v-ten' } });
+    expect(await one('conversation_messages', ownWords)).toMatchObject({ body: '[deleted by user request]' });
+    expect(await one('conversations', ownChat)).toMatchObject({ metadata: { visitor_id: null, extra: { email: null, kept: 1 } } });
+    expect(await one('user_continuity_tokens', token)).toBeUndefined();
+    expect(await one('user_continuity_tokens', secondToken)).toBeTruthy();
+    expect(await q(`SELECT contact_id FROM public.identity_merges WHERE visitor_id IN ('v-ten', 'v-old')`)).toEqual([{ contact_id: second }, { contact_id: second }]);
+
+    // Nothing of First is left on the browser: now it is Second's alone.
+    expect(await erase('contact', second)).toMatchObject({ visitor_sessions_anonymized: 2, contact_messages_redacted: 1, shared_visitor_ids_kept: 0 });
+
+    const { processJob } = await import('../../../server/services/privacy/worker.js');
+    const [one1, two] = [await contact('One'), await contact('Two')];
+    await link('v-both', one1, 2);
+    await link('v-both', two, 1);
+    for (const action of ['export', 'delete']) {
+      const id = await jobRow({ subject_type: 'visitor', subject_id: 'v-both', action, status: 'running' });
+      await expect(processJob(config, await one('privacy_jobs', id) as unknown as PrivacyJobRow)).rejects.toThrow(/more than one contact/);
+    }
+    expect(await one('contacts', one1)).toMatchObject({ name: 'One' });
+  });
+
+  it('S11 the same person in another workspace is that workspace\'s', async () => {
+    const there = randomUUID();
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Other', $2, $3)`, [there, `other-${there.slice(0, 8)}`, owner]);
+    const email = 'zoe@example.com';
+    const zoe = await contact('Zoe', { email });
+    await insert('identity_merges', { workspace_id: ws, visitor_id: 'v-zoe', contact_id: zoe, method: 'token' });
+    const away = { workspace_id: there };
+    const kept: Array<[string, string]> = [];
+    const keep = async (table: string, row: Row) => { const id = await insert(table, { ...away, ...row }); kept.push([table, id]); return id; };
+    const twin = await keep('contacts', { name: 'Zoe', email });
+    const visit = await keep('visitor_sessions', { visitor_id: 'v-zoe', contact_id: null, ip_raw: '203.0.113.7' });
+    const chat = await keep('conversations', { contact_id: twin, visitor_session_id: visit, metadata: { visitor_id: 'v-zoe' } });
+    await keep('identity_merges', { visitor_id: 'v-zoe', contact_id: twin, method: 'token' });
+    await keep('email_logs', { recipient_email: email, template_slug: 'x', status: 'sent' });
+    await keep('callback_requests', { contact_email: email });
+    await keep('contact_verifications', { visitor_id: 'v-zoe', channel: 'email', identifier: email, token_hash: randomUUID(), nonce: 'n', expires_at: new Date().toISOString() });
+    await keep('call_sessions', { provider: 'livekit', call_type: 'audio', context_type: 'internal', state: 'ended', initiated_by_type: 'visitor', visitor_email: email, metadata: { visitor_id: 'v-zoe' } });
+    const words = await message(chat, 'ELSEWHERE');
+    const before = await Promise.all(kept.map(([table, id]) => one(table, id)));
+    expect((await exportOf('contact', zoe)).all).not.toContain('ELSEWHERE');
+    await erase('contact', zoe);
+    // A contact of the other workspace named in this one leads nowhere.
+    await erase('contact', twin);
+    expect(await Promise.all(kept.map(([table, id]) => one(table, id)))).toEqual(before);
+    expect(await one('conversation_messages', words)).toMatchObject({ body: 'ELSEWHERE' });
+  });
+
+  it('S12 a run that broke off among the calls is finished by the next', async () => {
+    const email = 'tara@example.com';
+    const tara = await contact('Tara', { email });
+    // Found by its address only.
+    const call = await callOf({ visitor_name: 'Tara', visitor_email: email });
+    const event = await insert('call_events', { call_session_id: call, event_type: 'call_requested', payload: { page_url: '/tara' } });
+    await q(`CREATE FUNCTION public.test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`);
+    await q('CREATE TRIGGER test_refuse BEFORE UPDATE ON public.call_events FOR EACH ROW EXECUTE FUNCTION public.test_refuse()');
+    try {
+      await expect(erase('contact', tara)).rejects.toThrow(/refused/);
+    } finally {
+      await q('DROP TRIGGER test_refuse ON public.call_events');
+    }
+    await erase('contact', tara);
+    expect(await one('call_events', event)).toMatchObject({ payload: { page_url: null } });
+    expect(await one('call_sessions', call)).toMatchObject({ visitor_name: null, visitor_email: null });
+  });
+
+  it('S13 a recording put on hold while the job runs stays', async () => {
+    const nika = await contact('Nika');
+    const call = await callOf({ metadata: { contact_id: nika } });
+    const chat = await conversation(nika, null);
+    await attachment(chat, 'visitor', `workspace/${ws}/attachments/nika.jpg`);
+    const held = await insert('call_recordings', {
+      workspace_id: ws, call_session_id: call, provider: 'livekit', recording_type: 'audio', storage_provider: 'livekit',
+      storage_path: `workspace/${ws}/calls/recordings/${call}/n.ogg`, retention_policy: 'default',
+    });
+    const other = await insert('call_recordings', {
+      workspace_id: ws, call_session_id: call, provider: 'livekit', recording_type: 'audio', storage_provider: 'livekit',
+      storage_path: `workspace/${ws}/calls/recordings/${call}/m.ogg`, retention_policy: 'default',
+    });
+    // The hold comes when the first of the two recordings goes.
+    let second = '';
+    storage.answer = (key) => {
+      if (key.includes('/calls/') && !second) {
+        second = key.endsWith('n.ogg') ? other : held;
+        storage.meanwhile = q('UPDATE public.call_recordings SET legal_hold = true WHERE id = $1', [second]);
+      }
+      return { success: true };
+    };
+    expect(await erase('contact', nika)).toMatchObject({ recordings_deleted: 1, recordings_on_legal_hold: 1 });
+    expect(storage.deleted.filter((key) => key.includes('/calls/'))).toHaveLength(1);
+    const row = await one('call_recordings', second);
+    expect(row).toMatchObject({ legal_hold: true });
+    expect(Date.parse(String(row.retention_expires_at))).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('S14 a job that is worked on says so, until it ends', async () => {
+    const { keepAlive, recoverStuckJobs } = await import('../../../server/services/privacy/worker.js');
+    const old = new Date(Date.now() - 11 * 60_000).toISOString();
+    const long = await jobRow({ subject_id: 'c-long', action: 'export', status: 'running', started_at: old });
+    const silence = () => q('UPDATE public.privacy_jobs SET started_at = $2 WHERE id = $1', [long, old]);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const stop = keepAlive(config, long);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      await vi.waitFor(async () => expect(Date.parse(String((await one('privacy_jobs', long)).started_at))).toBeGreaterThan(Date.now() - 60_000), { timeout: 20_000 });
+      await recoverStuckJobs(config);
+      expect(await one('privacy_jobs', long)).toMatchObject({ status: 'running' });
+      // Ended: no more word of it.
+      stop();
+      expect(vi.getTimerCount()).toBe(0);
+      // One that hangs stops saying it as well.
+      keepAlive(config, long);
+      await vi.advanceTimersByTimeAsync(7 * 60 * 60_000);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(async () => {
+      await silence();
+      await recoverStuckJobs(config);
+      expect(await one('privacy_jobs', long)).toMatchObject({ status: 'failed' });
+    }, { timeout: 20_000 });
+  });
+
+  it('S15 erasing one\'s own account clears the phone number too', async () => {
+    const user = randomUUID();
+    await q(`INSERT INTO public.profiles (id, email, full_name, phone) VALUES ($1, 'user@test.local', 'User', '+989120000009')`, [user]);
+    await q(`INSERT INTO public.user_phone_verifications (user_id, phone_e164) VALUES ($1, '+989120000009')`, [user]);
+    const { runAnonymize } = await import('../../../server/services/privacy/anonymizer.js');
+    await runAnonymize(config, { ...await jobFor('contact', randomUUID(), 'delete'), workspace_id: null, subject_type: 'user', subject_id: user } as PrivacyJobRow);
+    expect(await q('SELECT full_name, phone FROM public.profiles WHERE id = $1', [user])).toEqual([{ full_name: null, phone: null }]);
+    expect(await q('SELECT 1 FROM public.user_phone_verifications WHERE user_id = $1', [user])).toEqual([]);
   });
 });

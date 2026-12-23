@@ -5,8 +5,10 @@
  * A browser can be shared: its visitor id is then linked to more than one
  * contact (identity_merges keeps the older link). A session, conversation,
  * call or callback that names another contact is that contact's, whatever
- * visitor id or session it came through, and a visitor id whose sessions
- * belong to another contact now no longer stands for the subject.
+ * visitor id or session it came through. A visitor id another contact has
+ * now does not stand for the subject: what carries only that id (a visit or
+ * a chat with no contact, a nudge, a read marker) may be the other person's,
+ * so it is left alone, and the job says how many such ids there were.
  *
  * Every read is paged by key to the end, and its error fails the job.
  */
@@ -70,31 +72,55 @@ function isOwn(subject: ResolvedSubject, contactId: unknown): boolean {
   return contactId === null || contactId === undefined || subject.contact_ids.includes(String(contactId));
 }
 
+/**
+ * Which of `ids` another contact has now: their sessions name it (as the
+ * widget reads it, visitorContact.ts), or, with no session that names
+ * anybody, the newest link does.
+ */
+async function idsOfOthers(sb: ServiceClient, wsId: string, subject: ResolvedSubject, ids: string[]): Promise<Set<string>> {
+  const linked = await readAllBy(sb, 'visitor_sessions', 'id,visitor_id,contact_id', ids, (q, slice) =>
+    q.eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(slice)).not('contact_id', 'is', null));
+  const others = new Set(linked.filter((s) => !isOwn(subject, s.contact_id)).map((s) => String(s.visitor_id)));
+  const named = new Set(linked.map((s) => String(s.visitor_id)));
+  const merges = await readAllBy(sb, 'identity_merges', 'id,visitor_id,contact_id,merged_at', ids.filter((id) => !named.has(id)), (q, slice) =>
+    q.eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(slice)));
+  const newest = new Map<string, Row>();
+  for (const m of merges) {
+    const known = newest.get(String(m.visitor_id));
+    if (!known || Date.parse(String(m.merged_at)) > Date.parse(String(known.merged_at))) newest.set(String(m.visitor_id), m);
+  }
+  for (const [id, m] of newest) if (!isOwn(subject, m.contact_id)) others.add(id);
+  return others;
+}
+
 /** The subject's visitor sessions; `columns` includes id, contact_id and visitor_id. */
 export async function readSubjectSessions(sb: ServiceClient, wsId: string, subject: ResolvedSubject, columns: string): Promise<Row[]> {
   const byVisitor = await readAllBy(sb, 'visitor_sessions', columns, subject.visitor_ids, (q, ids) =>
     q.eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(ids)));
   const byContact = await readAllBy(sb, 'visitor_sessions', columns, subject.contact_ids, (q, ids) =>
     q.eq('workspace_id', wsId).in('contact_id', ids));
-  return merge(byVisitor, byContact).filter((s) => isOwn(subject, s.contact_id));
+  const others = await idsOfOthers(sb, wsId, subject, subject.visitor_ids);
+  return merge(byVisitor, byContact).filter((s) => isOwn(subject, s.contact_id) && (s.contact_id != null || !others.has(String(s.visitor_id))));
 }
 
-/** The visitor ids that stand for the subject alone: resolved or of their sessions, without those another contact has now. */
-export async function subjectVisitorIds(sb: ServiceClient, wsId: string, subject: ResolvedSubject, sessions: Row[]): Promise<string[]> {
+/** The visitor ids of the subject (resolved, and of their sessions): those that stand for them alone, and those another contact has now. */
+export async function subjectVisitorIds(sb: ServiceClient, wsId: string, subject: ResolvedSubject, sessions: Row[]): Promise<{ own: string[]; shared: string[] }> {
   const ids = [...new Set([...subject.visitor_ids, ...sessions.map((s) => s.visitor_id).filter(Boolean).map(String)])];
-  const linked = await readAllBy(sb, 'visitor_sessions', 'id,visitor_id,contact_id', ids, (q, slice) =>
-    q.eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(slice)).not('contact_id', 'is', null));
-  const others = new Set(linked.filter((s) => !isOwn(subject, s.contact_id)).map((s) => String(s.visitor_id)));
-  return ids.filter((id) => !others.has(id));
+  const others = await idsOfOthers(sb, wsId, subject, ids);
+  return { own: ids.filter((id) => !others.has(id)), shared: ids.filter((id) => others.has(id)) };
 }
 
-/** The subject's conversations; `columns` includes id and contact_id. */
-export async function readSubjectConversations(sb: ServiceClient, wsId: string, subject: ResolvedSubject, sessionIds: string[], columns: string): Promise<Row[]> {
+/** The subject's conversations: with their contact, from their sessions, or carrying their visitor id only. `columns` includes id and contact_id. */
+export async function readSubjectConversations(
+  sb: ServiceClient, wsId: string, subject: ResolvedSubject, links: Omit<SubjectLinks, 'conversationIds'>, columns: string,
+): Promise<Row[]> {
   const byContact = await readAllBy(sb, 'conversations', columns, subject.contact_ids, (q, ids) =>
     q.eq('workspace_id', wsId).in('contact_id', ids));
-  const bySession = await readAllBy(sb, 'conversations', columns, sessionIds, (q, ids) =>
+  const bySession = await readAllBy(sb, 'conversations', columns, links.sessionIds, (q, ids) =>
     q.eq('workspace_id', wsId).in('visitor_session_id', ids));
-  return merge(byContact, bySession).filter((c) => isOwn(subject, c.contact_id));
+  const byVisitor = await readAllBy(sb, 'conversations', columns, links.visitorIds, (q, ids) =>
+    q.eq('workspace_id', wsId).filter('metadata->>visitor_id', 'in', filterValueList(ids)));
+  return merge(byContact, bySession, byVisitor).filter((c) => isOwn(subject, c.contact_id));
 }
 
 export interface SubjectLinks {

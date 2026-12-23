@@ -51,6 +51,7 @@ import { getServiceClient } from '../../supabase.js';
 import { downloadFile } from '../storage/index.js';
 import { ZipBuilder, eachSlice } from './zip.js';
 import { readAllPages, type PagedRead } from './pagedRead.js';
+import { isVisitorVisibleMessageMeta } from '../../routes/widgetAttachments.js';
 import { filterValueList } from '../../lib/filterValues.js';
 import {
   SUBJECT_UPLOADER_TYPES,
@@ -74,11 +75,12 @@ import type {
 const SCHEMA_VERSION = '1.0.0';
 
 /**
- * Attachment bytes in one archive (the locked-data export's budget): it is
- * built in the API process's memory. What does not fit is listed in
+ * Attachment bytes in one archive: it is built in the memory of the process
+ * that serves everybody, which holds about three copies of it at the end
+ * (the files, the archive, its upload). What does not fit is listed in
  * attachments_index.json and counted in the manifest.
  */
-export const EXPORT_ATTACHMENT_BUDGET = 500 * 1024 * 1024;
+export const EXPORT_ATTACHMENT_BUDGET = 100 * 1024 * 1024;
 
 /** A read's rows; its error fails the export. */
 function rows<T = Row>(what: string, result: { data: T[] | null; error: { code?: string; message?: string } | null }): T[] {
@@ -234,7 +236,8 @@ export async function buildExportZip(
     // What the subject did on the site (P-02): the pages of their sessions
     // and the events, nudges and store links of their visitor ids.
     const sessionIds = visitorSessions.map((s) => String(s.id));
-    const visitorIds = await subjectVisitorIds(sb, wsId, subject, visitorSessions);
+    const { own: visitorIds, shared } = await subjectVisitorIds(sb, wsId, subject, visitorSessions);
+    summary.shared_visitor_ids_left_out = shared.length;
     const pageViews: Row[] = [];
     const analyticsEvents: Row[] = [];
     for (const ids of slices(sessionIds)) {
@@ -291,7 +294,7 @@ export async function buildExportZip(
     summary.store_links = storeLinks.length;
 
     // conversations — who answered is pseudonymized
-    const ownConversations = await readSubjectConversations(sb, wsId, subject, sessionIds, '*');
+    const ownConversations = await readSubjectConversations(sb, wsId, subject, { visitorIds, sessionIds }, '*');
     const conversationIds = ownConversations.map((c) => String(c.id));
     const conversations = ownConversations.sort(byTime).map((c) => ({
       ...pick(c, CONVERSATION_COLUMNS),
@@ -304,7 +307,7 @@ export async function buildExportZip(
     // messages — annotated with sender_type + visibility, operator IDs
     // pseudonymized; a line only the team sees is not part of the chat
     const messages = (await readAllBy(sb, 'conversation_messages', '*', conversationIds, (q, ids) => q.in('conversation_id', ids)))
-      .filter((m) => metadataOf(m).internal !== true)
+      .filter((m) => isVisitorVisibleMessageMeta(m.metadata))
       .sort(byTime)
       .map((m) => {
         const isSubject = m.sender_type === 'contact' || m.sender_type === 'visitor';
@@ -361,14 +364,19 @@ export async function buildExportZip(
 
     // contact verifications
     const verificationColumns = 'id,workspace_id,identifier,channel,visitor_id,created_at,used_at,attempts';
-    const verifications = await mergedReads(['visitor_id', visitorIds], ['identifier', subject.emails], (column, values) =>
+    const verified = await mergedReads(['visitor_id', visitorIds], ['identifier', subject.emails], (column, values) =>
       readAllBy(sb, 'contact_verifications', verificationColumns, values, (q, ids) => q.eq('workspace_id', wsId).filter(column, 'in', filterValueList(ids))));
+    // One made in the same browser for an address another contact has is theirs.
+    const identifiers = [...new Set(verified.map((v) => v.identifier).filter(Boolean).map(String))];
+    const held = await mergedReads(['email', identifiers], ['phone', identifiers], (column, values) =>
+      readAllBy(sb, 'contacts', 'id,email,phone', values, (q, ids) => q.eq('workspace_id', wsId).filter(column, 'in', filterValueList(ids))));
+    const others = new Set(held.filter((c) => !subject.contact_ids.includes(String(c.id))).flatMap((c) => [c.email, c.phone]));
+    const verifications = verified.filter((v) => !others.has(v.identifier));
     writeJson('contact_verifications.json', verifications);
     summary.verifications = verifications.length;
 
     // identity merges
-    const merges = await mergedReads(['contact_id', subject.contact_ids], ['visitor_id', visitorIds], (column, values) =>
-      readAllBy(sb, 'identity_merges', '*', values, (q, ids) => q.eq('workspace_id', wsId).filter(column, 'in', filterValueList(ids))));
+    const merges = await readAllBy(sb, 'identity_merges', '*', subject.contact_ids, (q, ids) => q.eq('workspace_id', wsId).in('contact_id', ids));
     writeJson('identity_merges.json', merges);
     summary.identity_merges = merges.length;
 

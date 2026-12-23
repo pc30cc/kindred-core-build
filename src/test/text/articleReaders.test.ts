@@ -45,9 +45,16 @@ describe('ordinary articles and shop texts', () => {
 
   it('the article a bot sends', () => {
     expect(telegram(ARTICLE)).toBe(
-      '<b>عنوان</b>\n\nراهنمای بازگشت کالا\n\nتا ۷ روز فرصت دارید.\nشرایط:\n\n  • بسته باز نشده باشد\n\n  • فاکتور همراه باشد\n    • چاپی\n\n  \n\nalert(1)p{}\n\nنسبی بی‌نقل\n\na &amp;lt; b &amp;amp; c\nنقل',
+      '<b>عنوان</b>\n\nراهنمای بازگشت کالا\n\nتا ۷ روز فرصت دارید.\nشرایط:\n\n  • بسته باز نشده باشد\n\n  • فاکتور همراه باشد\n    • چاپی\n\n  \n\nalert(1)p{}\n\nنسبی بی‌نقل\n\na &lt; b &amp; c\nنقل',
     );
     expect(telegram('متن ![عکس](https://a.ir/i.png)[پیوند](https://a.ir "عنوان") [] [x]() [y](z')).toBe('<b>عنوان</b>\n\nمتن پیوند [] [x]() [y](z');
+    // What the editor saves: its characters are the reader's, and its text is no markdown.
+    expect(telegram('<p>Shipping &amp; returns&nbsp;policy: orders &gt; 10 €. Don&#39;t worry</p><p>support_team@example.com, *3#, `x`, [1](https://a.ir)</p>'))
+      .toBe('<b>عنوان</b>\n\nShipping &amp; returns policy: orders &gt; 10 €. Don\'t worry\nsupport_team@example.com, *3#, `x`, [1](https://a.ir)');
+    // A tag the writer typed as text stays text.
+    expect(telegram('<p>use &lt;b&gt; for bold</p>')).toBe('<b>عنوان</b>\n\nuse &lt;b&gt; for bold');
+    // Markdown keeps its cleanup.
+    expect(telegram('## Steps\n**one** and `two`')).toBe('<b>عنوان</b>\n\nSteps\none and two');
     expect(botHtmlToPlainText('<b>سلام</b><br><ul><li class="a">یک</li><li>دو</li></ul>&lt;۳')).toBe('سلام\n• یک\n• دو\n<۳');
     expect(botHtmlToWhatsAppText('<b>سلام</b> <i>x</i><br/>< code >y</code>')).toBe('*سلام* _x_\n`y`');
   });

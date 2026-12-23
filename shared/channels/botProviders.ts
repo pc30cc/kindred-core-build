@@ -274,8 +274,8 @@ export function providerSecretKeys(provider: string) {
   return botProvider(provider).secretKeys;
 }
 
-/** Decodes the handful of entities our own HTML escaping can produce. */
-function decodeEntities(text: string): string {
+/** Decodes the handful of entities our own HTML escaping and the article editor can produce. */
+export function decodeEntities(text: string): string {
   return text
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')

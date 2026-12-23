@@ -21,7 +21,7 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../knowledge-base/locks.js';
 import { replaceMarkdownLinks, replaceStartTags, stripTags } from '../../../../shared/markupScan.js';
-import { findBotProvider } from '../../../../shared/channels/botProviders.js';
+import { decodeEntities, findBotProvider } from '../../../../shared/channels/botProviders.js';
 import {
   TELEGRAM_COMMAND_ICONS,
   resolveLocalizedMessage,
@@ -412,17 +412,20 @@ function toArticle(row: MenuRow): HelpArticle {
   };
 }
 
+/** The body is the editor's HTML; one without any of its tags is markdown (htmlNormalize.ts reads them the same way). */
+const ARTICLE_TAG = /<\/?(p|h[1-6]|ul|ol|li|strong|em|a|code|pre|blockquote|br)\b/i;
+
 /** HTML/markdown article body → Telegram-safe, readable plain text. */
 export function articleToTelegramText(article: HelpArticle): string {
   const lines = article.content
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|h[1-6])>/gi, '\n');
-  const text = stripTags(replaceStartTags(lines, 'li', '• '), '');
-  const body = replaceMarkdownLinks(
+  const text = decodeEntities(stripTags(replaceStartTags(lines, 'li', '• '), ''));
+  const plain = ARTICLE_TAG.test(article.content) ? text : replaceMarkdownLinks(
     replaceMarkdownLinks(text, () => '', { image: true }),
     (label, target) => (label && target ? label : null),
-  )
-    .replace(/[*_`#]{1,3}/g, '')
+  ).replace(/[*_`#]{1,3}/g, '');
+  const body = plain
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const trimmed = body.length > 3200 ? `${body.slice(0, 3200)}…` : body;

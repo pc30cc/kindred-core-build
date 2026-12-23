@@ -77,6 +77,7 @@ import com.platform.app.core.storage.PlatformOrigin
 import com.platform.app.core.storage.SecureStore
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -154,6 +155,8 @@ import com.platform.app.core.model.AnalyticsLiveCount
 class ApiClient(
     private val store: SecureStore,
     private val origins: PlatformOrigin = PlatformOrigin(store),
+    /** What carries the requests; a test passes its own. */
+    engine: HttpClientEngine = OkHttp.create(),
 ) : ServerApi {
 
     private val json = Json {
@@ -162,7 +165,7 @@ class ApiClient(
         coerceInputValues = true
     }
 
-    private val http = HttpClient(OkHttp) {
+    private val http = HttpClient(engine) {
         expectSuccess = false
         install(ContentNegotiation) { json(json) }
 
@@ -308,20 +311,28 @@ class ApiClient(
      * one.
      */
     override suspend fun refreshOrigin() {
-        askOrigins(origin())?.let { return adopt(it) }
+        val asked = origin()
+        askOrigins(asked)?.let { return adopt(it) }
         if (!origins.isStored()) return
         val fallback = GeneratedConfig.API_BASE_URL
         val found = askOrigins(fallback) ?: return
         origins.forget()
         lock.withLock { baseUrl = fallback }
-        adopt(found)
+        adopt(found, silent = asked)
     }
 
     override suspend fun panelOrigin(): String? = runCatching { origins.panel() }.getOrNull()
 
     override suspend fun siteOrigin(): String? = runCatching { origins.site() }.getOrNull()
 
-    private suspend fun adopt(found: PlatformOrigins) {
+    /**
+     * Takes the links [found] names, and moves to its API once that address
+     * has answered this phone itself. The platform can go on naming one that
+     * does not: moving there would leave the address that works, now and at
+     * every launch after. [silent] is an address this refresh has already
+     * asked in vain, not asked a second time.
+     */
+    private suspend fun adopt(found: PlatformOrigins, silent: String? = null) {
         // Where the links point, kept whatever happens to the API below:
         // the panel (the lock card's billing page) and the brand's site (the
         // sign-in screen's website link). Each only if this build may use it.
@@ -331,6 +342,7 @@ class ApiClient(
         // anything else, it keeps the origin it has (PlatformOrigin.adoptable).
         if (!PlatformOrigin.adoptable(api)) return
         if (api == origin()) return
+        if (api == silent || askOrigins(api) == null) return
         origins.remember(api)
         lock.withLock { baseUrl = api }
     }

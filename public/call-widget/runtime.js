@@ -1447,14 +1447,24 @@
         self._opJoined = true;
         if (!self.transferring) { Ringback.stop(); }
       };
+      // Somebody left, or the room closed. The server is asked first: the
+      // call's end or a transfer shows as such, never as a failure before
+      // it. `status` shows once it has answered (or did not, within 2 s)
+      // with the call still on in this room.
+      var ask = function (status, still) {
+        var late, show = function () {
+          if (!late) return;
+          clearTimeout(late); late = 0;
+          if (self.lkRoom !== room || self.state !== STATES.IN_CALL || (still && !still())) return;
+          self.connectStatus = status;
+          self.render();
+        };
+        late = setTimeout(show, 2000);
+        self.pollOnce().then(show, show);
+      };
       on('Disconnected', 'disconnected', function (reason) {
-        var r = String(reason || '').toLowerCase();
-        if (r.indexOf('expired') >= 0 || r.indexOf('token') >= 0) {
-          self.connectStatus = 'token_expired';
-        } else if (self.connectStatus !== 'in_call_ended') {
-          self.connectStatus = 'media_disconnected';
-        }
-        self.render();
+        // The operator's hang-up closes the room (state first, room next).
+        ask(/expired|token/i.test(reason) ? 'token_expired' : 'media_disconnected');
       });
       on('Reconnecting', 'reconnecting', function () {
         self.connectStatus = 'media_reconnecting'; self.render();
@@ -1524,16 +1534,8 @@
       on('ParticipantDisconnected', 'participantDisconnected', function () {
         self._remoteCount = Math.max(0, (self._remoteCount || 1) - 1);
         if (self._remoteCount || self.transferring) return;
-        // The last operator left. Ask the server first: a transfer (E19: the
-        // old operator leaving is part of it) or the call's end shows as
-        // such, never as "operator left" before it.
-        var left = function () {
-          if (self.lkRoom !== room || self._remoteCount || self.transferring || self.state !== STATES.IN_CALL) return;
-          self.connectStatus = 'operator_left';
-          self.render();
-        };
-        var asked = self.pollOnce();
-        if (asked) asked.then(left, left); else left();
+        // The last operator left: a transfer has its old operator leave too (E19).
+        ask('operator_left', function () { return !self._remoteCount && !self.transferring; });
       });
       // E12: the visitor's own connection; LiveKit's `unknown` counts as none.
       on('ConnectionQualityChanged', 'connectionQualityChanged', function (q, p) {

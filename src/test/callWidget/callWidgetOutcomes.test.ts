@@ -6,6 +6,8 @@
  *    asks for a rating. (The server takes no rating for the other either:
  *    src/test/calls/callStateGuards.test.ts.)
  *  - A join token that did not come is asked for again with the polling.
+ *  - A room that closes asks the server first: a call the operator ended goes
+ *    to its rating, never past a failure screen on the way.
  *
  * @vitest-environment node
  */
@@ -16,6 +18,8 @@ import {
 } from './mountCallWidget';
 
 const NOW = Date.parse('2026-10-22T07:30:00Z');
+/** LiveKit's DisconnectReason for a room the server deleted. */
+const ROOM_DELETED = 5;
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] }); });
 afterEach(() => { closeCallWidgets(); vi.useRealTimers(); });
@@ -122,5 +126,54 @@ describe('a join token that did not come', () => {
     const { posts } = call({ state: 'active' }, (req) => (/\/join-token$/.test(req.path) ? new Promise<ApiAnswer>(() => {}) : undefined));
     await next(20_000);
     expect(posts('/join-token')).toHaveLength(1);
+  });
+});
+
+describe('the room closes', () => {
+  /** In the call with the operator. */
+  async function talking(s: Server, more?: Parameters<typeof call>[1]) {
+    const p = call(s, more);
+    await settle();
+    p.m.lk!.room().join('operator:1');
+    const seen: Array<string | null> = [];
+    const render = p.c.render.bind(p.c);
+    p.c.render = () => { render(); seen.push(p.m.screenId()); };
+    return { ...p, seen };
+  }
+
+  it('the operator hung up: its rating, and no failure on the way', async () => {
+    const s: Server = { state: 'active', startedAt: new Date(NOW - 30_000).toISOString() };
+    const { m, c, seen } = await talking(s);
+    s.state = 'ended';
+    m.lk!.room().emit('disconnected', ROOM_DELETED);
+    await settle();
+    expect(c.state).toBe('ended');
+    expect(m.screenId()).toBe('rating');
+    expect(seen).not.toContain('fail');
+  });
+
+  it('the call still on: the failure screen, once the server has said so', async () => {
+    const { m, c } = await talking({ state: 'active' });
+    m.lk!.room().emit('disconnected', 3);
+    await settle();
+    expect(c.connectStatus).toBe('media_disconnected');
+    expect(m.screenId()).toBe('fail');
+  });
+
+  it.each<[string, () => ApiAnswer | Promise<ApiAnswer>]>([['no answer within two seconds', () => new Promise<ApiAnswer>(() => {})], ['a poll that fails', () => 'network']])('%s: the failure screen all the same', async (_name, answer) => {
+    let down = false;
+    const { m, c } = await talking({ state: 'active' }, (req) => (down && /\/status$/.test(req.path) ? answer() : undefined));
+    down = true;
+    m.lk!.room().emit('disconnected', 3);
+    await next(2_000);
+    expect(c.connectStatus).toBe('media_disconnected');
+    expect(m.screenId()).toBe('fail');
+  });
+
+  it('an expired token keeps its own words', async () => {
+    const { m, c } = await talking({ state: 'active' });
+    m.lk!.room().emit('disconnected', 'token expired');
+    await settle();
+    expect(c.connectStatus).toBe('token_expired');
   });
 });

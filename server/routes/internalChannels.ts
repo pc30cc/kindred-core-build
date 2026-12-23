@@ -321,6 +321,9 @@ const rescheduleXPollSchema = z.object({
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   self_user_id: z.string().min(1).max(64),
+  // Where the loop is: when the account was connected, and the newest message read.
+  since: z.string().max(64).nullable().optional(),
+  last_event_id: z.string().max(64).nullable().optional(),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
 });
 
@@ -337,7 +340,11 @@ internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
       jobType: 'x_poll_dm_events',
       workspaceId: parsed.data.workspace_id,
       integrationId: parsed.data.integration_id,
-      payload: { self_user_id: parsed.data.self_user_id },
+      payload: {
+        self_user_id: parsed.data.self_user_id,
+        since: parsed.data.since ?? null,
+        last_event_id: parsed.data.last_event_id ?? null,
+      },
       availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 60_000)),
     });
     res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });

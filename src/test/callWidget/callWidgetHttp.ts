@@ -14,8 +14,12 @@ export interface TestServer {
   get<T = Record<string, unknown>>(path: string, headers?: Record<string, string>): Promise<HttpResult<T>>;
   post<T = Record<string, unknown>>(path: string, body: unknown, headers?: Record<string, string>): Promise<HttpResult<T>>;
   put<T = Record<string, unknown>>(path: string, body: unknown, headers?: Record<string, string>): Promise<HttpResult<T>>;
+  /** The request headers an OPTIONS preflight allows. */
+  preflight(path: string): Promise<string[]>;
   /** Forget every cookie (a new browser). */
   clearCookies(): void;
+  /** Forget one cookie (its answer never arrived, or the browser let it go). */
+  dropCookie(name: string): void;
   close(): void;
 }
 
@@ -75,7 +79,14 @@ export function startTestServer(
     get: (path, headers) => send('GET', path, undefined, headers),
     post: (path, body, headers) => send('POST', path, body, headers),
     put: (path, body, headers) => send('PUT', path, body, headers),
+    preflight: (path) => new Promise((resolve, reject) => {
+      http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method: 'OPTIONS', headers: opts.origin ? { origin: opts.origin } : {} }, (res) => {
+        res.resume();
+        resolve(String(res.headers['access-control-allow-headers'] ?? '').split(',').map((h) => h.trim()));
+      }).on('error', reject).end();
+    }),
     clearCookies: () => { jar = {}; },
+    dropCookie: (name) => { delete jar[name]; },
     close: () => { server.close(); },
   };
 }

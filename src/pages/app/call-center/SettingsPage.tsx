@@ -232,6 +232,17 @@ export default function CallCenterSettingsPage() {
   const platformVoice = platform?.voice_calls_enabled !== false;
   const platformVideo = platform?.video_calls_enabled !== false;
   const platformCallback = platform?.callback_requests_enabled !== false;
+  // Why a channel is not the workspace's to switch on: the platform's switch, else its plan.
+  const planChannels = data?.plan_channels;
+  const channelLock = (onPlatform: boolean, inPlan: boolean | undefined) =>
+    !onPlatform ? t('callCenter.settingsPage.disabledByPlatform') : inPlan === false ? t('dashboard.moduleLocked') : undefined;
+  const voiceLock = channelLock(platformVoice, planChannels?.voice);
+  const videoLock = channelLock(platformVideo, planChannels?.video);
+  const callbackLock = channelLock(platformCallback, planChannels?.callback);
+  // What the preview and the texts go by: the channels the widget itself would offer.
+  const widgetPlatform = platform && {
+    ...platform, voice_calls_enabled: !voiceLock, video_calls_enabled: !videoLock, callback_requests_enabled: !callbackLock,
+  };
   // Use strict boolean coercion to match the backend's !!platform.call_recording_enabled.
   // A null/undefined platform flag means recording is disabled, not enabled.
   const platformRecording = !!platform?.call_recording_enabled;
@@ -243,7 +254,7 @@ export default function CallCenterSettingsPage() {
     : null;
   // "Show callback request" only while visitors can request one; a stored
   // choice without callbacks behaves as the offline message (the widget's rule).
-  const callbackAvailable = platformCallback && s?.callback_enabled !== false;
+  const callbackAvailable = !callbackLock && s?.callback_enabled !== false;
   const offlineCallbackOff = !callbackAvailable && (s?.offline_behavior || 'show_callback') === 'show_callback';
   const offlineChoice = offlineCallbackOff ? 'show_message' : (s?.offline_behavior || 'show_callback');
 
@@ -412,7 +423,7 @@ export default function CallCenterSettingsPage() {
         <PlacementNotes settings={s} chat={chatSettings} />
         <WidgetTextsEditor
           settings={s}
-          platform={platform}
+          platform={widgetPlatform}
           locale={textLocale}
           onLocale={setTextLocale}
           onPreviewState={(state) => setPreviewOnline(state === 'online')}
@@ -421,7 +432,7 @@ export default function CallCenterSettingsPage() {
         </Section>
         <div className="lg:sticky lg:top-4">
           <LivePreviewSection
-            t={t} settings={s} platform={platform} chat={chatSettings} members={members}
+            t={t} settings={s} platform={widgetPlatform} chat={chatSettings} members={members}
             departments={previewDepartments} recordingAvailable={platformRecording && planRecording}
             locale={textLocale}
             previewOnline={previewOnline} setPreviewOnline={setPreviewOnline}
@@ -523,7 +534,7 @@ export default function CallCenterSettingsPage() {
         </Section>
         <div className="lg:sticky lg:top-4">
           <LivePreviewSection
-            t={t} settings={s} platform={platform} chat={chatSettings} members={members}
+            t={t} settings={s} platform={widgetPlatform} chat={chatSettings} members={members}
             departments={previewDepartments} recordingAvailable={platformRecording && planRecording}
             locale={textLocale}
             previewOnline={previewOnline} setPreviewOnline={setPreviewOnline}
@@ -643,15 +654,15 @@ export default function CallCenterSettingsPage() {
 
       <TabsContent value="channels" className="space-y-6 mt-0">
       <Section icon={Phone} title={t('callCenter.settingsPage.callModes')} description={t('callCenter.settingsPage.callModesHint')}>
-        <Row label={t('callCenter.settingsPage.voiceCalls')} locked={!platformVoice ? t('callCenter.settingsPage.disabledByPlatform') : undefined}>
-          <Switch checked={!!s.voice_enabled} onCheckedChange={(v) => setS({ ...s, voice_enabled: v })} disabled={!platformVoice} />
+        <Row label={t('callCenter.settingsPage.voiceCalls')} locked={voiceLock}>
+          <Switch checked={!!s.voice_enabled} onCheckedChange={(v) => setS({ ...s, voice_enabled: v })} disabled={!!voiceLock} />
         </Row>
-        <Row label={t('callCenter.settingsPage.videoCalls')} locked={!platformVideo ? t('callCenter.settingsPage.disabledByPlatform') : undefined}>
-          <Switch checked={!!s.video_enabled} onCheckedChange={(v) => setS({ ...s, video_enabled: v })} disabled={!platformVideo} />
+        <Row label={t('callCenter.settingsPage.videoCalls')} locked={videoLock}>
+          <Switch checked={!!s.video_enabled} onCheckedChange={(v) => setS({ ...s, video_enabled: v })} disabled={!!videoLock} />
         </Row>
         {platformCallback && (
-          <Row label={t('callCenter.settingsPage.callbackRequests')}>
-            <Switch checked={!!s.callback_enabled} onCheckedChange={(v) => setS({ ...s, callback_enabled: v })} />
+          <Row label={t('callCenter.settingsPage.callbackRequests')} locked={callbackLock}>
+            <Switch checked={!!s.callback_enabled} onCheckedChange={(v) => setS({ ...s, callback_enabled: v })} disabled={!!callbackLock} />
           </Row>
         )}
         <Row label={t('callCenter.settingsPage.preCallFormShort')} hint={t('callCenter.settingsPage.preCallFormHint')}>
@@ -711,7 +722,7 @@ export default function CallCenterSettingsPage() {
       </Section>
       {callbackAvailable ? (
         <CallbackHoursSection s={s} setS={setS} loaded={designLoaded('callback_slots_enabled')} edition={edition} />
-      ) : platformCallback && (
+      ) : !callbackLock && (
         <p className="text-xs text-muted-foreground" data-cc-callback-hours-off>{t('callCenter.settingsPage.callbackHoursNeedCallbacks')}</p>
       )}
       </TabsContent>

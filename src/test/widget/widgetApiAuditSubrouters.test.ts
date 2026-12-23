@@ -180,6 +180,9 @@ beforeEach(() => {
     { id: SESSION, workspace_id: WS, visitor_id: VISITOR, current_page: 'https://shop.test/a', last_seen_at: new Date().toISOString() },
     { id: OTHER_SESSION, workspace_id: WS, visitor_id: OTHER_VISITOR, current_page: 'https://shop.test/b', last_seen_at: new Date().toISOString() },
   ];
+  // The call center and its callbacks are on, for the platform and the workspace.
+  state.db.tables.platform_call_center_settings = [{ singleton: true, call_center_enabled: true, callback_requests_enabled: true }];
+  state.db.tables.call_center_settings = [{ workspace_id: WS, enabled: true, callback_enabled: true }];
   state.db.tables.visitor_presence = [
     { visitor_session_id: SESSION, status: 'online' },
     { visitor_session_id: OTHER_SESSION, status: 'online' },

@@ -94,12 +94,13 @@ function settings(over: Record<string, unknown> = {}): CallCenterWorkspaceSettin
   } as CallCenterWorkspaceSettings;
 }
 
-function mount(rowOver: Record<string, unknown> = {}, opts: { design?: boolean; platform?: Record<string, unknown>; locale?: 'en' | 'fa' } = {}) {
+function mount(rowOver: Record<string, unknown> = {}, opts: { design?: boolean; platform?: Record<string, unknown>; plan?: Record<string, boolean> | null; locale?: 'en' | 'fa' } = {}) {
   h.data = {
     settings: settings({ ...(opts.design === false ? {} : DESIGN), ...rowOver }),
     platform: { ...PLATFORM, ...(opts.platform || {}) },
     effective: {},
     recording: null,
+    ...(opts.plan === undefined ? {} : { plan_channels: opts.plan }),
   };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -471,6 +472,38 @@ describe('text overrides', () => {
     const { container } = mount({ callback_enabled: false });
     expect(container.querySelector('[data-cc-text="request_callback"]')).toBeNull();
     expect(container.querySelector('[data-cc-text="offline_title"]')).not.toBeNull();
+  });
+});
+
+describe('Channels: what the plan includes', () => {
+  /** A channel's row: its switch, and the line that says why it waits. */
+  const row = (label: string) => {
+    const el = screen.getByText(label).closest('.border-b') as HTMLElement;
+    return { sw: within(el).getByRole('switch') as HTMLButtonElement, note: within(el).queryByText(en.dashboard.moduleLocked) };
+  };
+
+  it('a channel the plan does not include says so and waits; the others are the workspace\'s', () => {
+    mount({}, { plan: { voice: true, video: false, callback: false } });
+    // The preview offers what the site's widget would.
+    expect(previewBoot().boot.capabilities).toMatchObject({ voice: true, video: false, callback: false });
+    openTab(S.tabs.channels);
+    expect(row(S.voiceCalls)).toMatchObject({ sw: expect.objectContaining({ disabled: false }), note: null });
+    for (const label of [S.videoCalls, S.callbackRequests]) {
+      expect(row(label).sw.disabled, label).toBe(true);
+      expect(row(label).note, label).toBeTruthy();
+    }
+  });
+
+  it('an unread plan (null) and an older backend (absent) lock nothing', () => {
+    for (const plan of [null, undefined]) {
+      mount({}, { plan });
+      openTab(S.tabs.channels);
+      for (const label of [S.voiceCalls, S.videoCalls, S.callbackRequests]) {
+        expect(row(label).sw.disabled, label).toBe(false);
+        expect(row(label).note, label).toBeNull();
+      }
+      cleanup();
+    }
   });
 });
 

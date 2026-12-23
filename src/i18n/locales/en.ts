@@ -4390,8 +4390,8 @@ const en = {
         maxConcurrent: 'Max concurrent calls / workspace',
         maxQueue: 'Max queue size / workspace',
         maxMonthlyMinutes: 'Max monthly call minutes / workspace',
-        maxCallbacks: 'Max callbacks / month',
-        maxRecordingMb: 'Max recording storage (MB)',
+        maxCallbacks: 'Max callbacks per month / workspace',
+        maxRecordingMb: 'Max recording storage (MB) / workspace',
       },
       callbacks: {
         title: 'Callback requests & anti-spam',

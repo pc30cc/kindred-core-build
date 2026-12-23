@@ -59,8 +59,9 @@ import { loadLiveKitConfig } from '../services/calls/livekitConfig.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { markInCall, clearInCall } from '../services/calls/availability.js';
 import {
+  RETENTION_PENDING,
   resolveEffectiveRecordingRetentionDays,
-  computeRetentionExpiresAt,
+  retentionStamp,
 } from '../services/recordings/recordingRetention.js';
 import { resolveStorageConfig } from '../services/storage/index.js';
 import { assertCallRecordingKey, StorageKeyError } from '../services/storage/keys.js';
@@ -470,10 +471,9 @@ export async function applyEvent(
           // NOT re-stamp existing rows (documented in
           // docs/CALL_RECORDING_RETENTION.md). -1 / unlimited → NULL,
           // which the partial index + janitor query both treat as
-          // "never expires".
+          // "never expires". A plan that cannot be read now leaves the
+          // row without an expiry, marked for the janitor to stamp.
           const eff = await resolveEffectiveRecordingRetentionDays(config, session.workspace_id);
-          const createdAtIso = new Date().toISOString();
-          const retentionExpiresAt = computeRetentionExpiresAt(createdAtIso, eff.days);
           // Stamp storage_provider with the workspace's currently-effective
           // selected storage provider (canonical resolveStorageConfig path —
           // same resolver the read/playback/download/archive/janitor flows
@@ -499,11 +499,10 @@ export async function applyEvent(
               recording_type: 'composite',
               storage_provider: resolvedProvider,
               storage_path: '', // populated on egress_ended with file path
-              retention_policy: eff.days < 0 ? 'unlimited' : `${eff.days}d`,
-              retention_expires_at: retentionExpiresAt,
+              ...retentionStamp(new Date().toISOString(), eff),
               metadata: {
                 status: 'recording',
-                retention_source: eff.source,
+                retention_source: eff?.source ?? RETENTION_PENDING,
                 storage_provider_source: 'workspace_effective',
               },
             }),

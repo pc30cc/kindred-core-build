@@ -4377,8 +4377,8 @@ const tr: TranslationKeys = {
         maxConcurrent: 'Maks eş zamanlı çağrı / çalışma alanı',
         maxQueue: 'Maks kuyruk boyutu / çalışma alanı',
         maxMonthlyMinutes: 'Maks aylık çağrı dakikası / çalışma alanı',
-        maxCallbacks: 'Maks geri arama / ay',
-        maxRecordingMb: 'Maks kayıt depolama (MB)',
+        maxCallbacks: 'Aylık maks geri arama / çalışma alanı',
+        maxRecordingMb: 'Maks kayıt depolama (MB) / çalışma alanı',
       },
       callbacks: {
         title: 'Geri arama istekleri ve spam önleme',

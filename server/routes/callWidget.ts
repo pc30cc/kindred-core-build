@@ -10,6 +10,7 @@ import { WIDGET_CORS_EXPOSE_HEADERS, WIDGET_CORS_MAX_AGE_SECONDS } from '../midd
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
+  callbackMonthFull,
   findWorkspaceByPublicKey,
   findWorkspaceSettings,
   getOrCreateWorkspaceSettings,
@@ -28,8 +29,9 @@ import { callWidgetOriginAllowed } from '../services/callCenter/callWidgetDomain
 import { takeAnonymousCallBootstrap } from '../services/widget/security.js';
 import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/calls/providerResolver.js';
 import { clearInCall } from '../services/calls/availability.js';
-import { LIVE_CALL_STATES, isLiveCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
-import { takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
+import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
+import { cancelEntry } from '../services/calls/queue.js';
+import { clientAddressKey, takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
 import type { CallProviderId } from '../services/calls/providers/types.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import {
@@ -42,11 +44,13 @@ import {
   checkPlanMonthlyMinutesCeiling,
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
+import { resolveUsage } from '../services/billing/usageResolvers.js';
 import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
-import { routeIncomingCall } from '../services/callCenter/routing.js';
+import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
+import { departmentTakesChannel, routeIncomingCall } from '../services/callCenter/routing.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import {
   resolveVisitorIdentity,
@@ -153,7 +157,7 @@ export function callWidgetCors(req: ExpressRequest, res: Response, next: NextFun
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-cc-session, x-cc-active-call');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-cc-session, x-cc-active-call, x-widget-visitor');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
     res.setHeader('Access-Control-Expose-Headers', WIDGET_CORS_EXPOSE_HEADERS);
     // Let the browser keep the preflight (Chrome caps it at 2 h): without
@@ -406,9 +410,6 @@ type CallSessionRow = {
   provider_room_id: string | null;
 };
 
-const ACTIVE_CALL_STATES = ['pending', 'queued', 'ringing', 'connecting', 'active'];
-const TERMINAL_CALL_STATES = ['cancelled', 'ended', 'missed', 'failed'];
-
 /**
  * Optional secrets: a deployment may set either, and falls back to the
  * service-role key when it sets neither. They are not on ServerConfig's
@@ -483,8 +484,12 @@ async function buildActiveCallPayload(
   ws: WorkspaceCallCenterSettings,
   origin: string | null,
   visitorId: string | null,
-  /** Look the visitor's calls up by visitor id when no header/cookie names one (default on). */
-  opts: { scanByVisitor?: boolean } = {},
+  /**
+   * `callId`: a call the server itself found to be this visitor's.
+   * `scanByVisitor`: look the visitor's calls up by visitor id when nothing
+   * names one (default on).
+   */
+  opts: { callId?: string; scanByVisitor?: boolean } = {},
 ): Promise<{ call_id: string; state: string; call_type: string; created_at: string | null; queue_position: number | null; session: string } | null> {
   const sbActive = getServiceClient(config);
   let mine = null;
@@ -493,7 +498,7 @@ async function buildActiveCallPayload(
     ? String(headerSession.call_id)
     : null;
   const cookieCall = readActiveCallCookie(config, req, ws.workspace_id, origin);
-  const preferredCallIds = [headerCallId, cookieCall?.callId].filter(Boolean) as string[];
+  const preferredCallIds = [opts.callId, headerCallId, cookieCall?.callId].filter(Boolean) as string[];
   for (const preferredCallId of preferredCallIds) {
     const { data } = await sbActive
       .from('call_sessions')
@@ -502,23 +507,26 @@ async function buildActiveCallPayload(
       .eq('entry_source', 'call_widget')
       .eq('id', preferredCallId)
       .maybeSingle();
-    if (data && ACTIVE_CALL_STATES.includes(String(data.state || ''))) {
+    if (data && isLiveCallState(data.state)) {
       mine = data;
       break;
-    } else if (data && TERMINAL_CALL_STATES.includes(String(data.state || ''))) {
+    } else if (data && isTerminalCallState(data.state)) {
       clearActiveCallCookie(res, req);
     }
   }
   if (!mine && visitorId && opts.scanByVisitor !== false) {
-    const { data: rows } = await sbActive
+    const { data, error } = await sbActive
       .from('call_sessions')
       .select('id,state,call_type,created_at,metadata')
       .eq('workspace_id', ws.workspace_id)
       .eq('entry_source', 'call_widget')
-      .in('state', ACTIVE_CALL_STATES)
+      .in('state', LIVE_CALL_STATES as unknown as string[])
+      .eq('metadata->>visitor_id', visitorId)
       .order('created_at', { ascending: false })
-      .limit(50);
-    mine = (rows || []).find((r) => r.metadata?.visitor_id === visitorId) || null;
+      .limit(1)
+      .maybeSingle();
+    if (error) console.error('[call-widget] the visitor\'s call in progress could not be looked up:', error.message);
+    mine = data || null;
   }
   if (!mine) return null;
 
@@ -563,6 +571,47 @@ async function buildActiveCallPayload(
     queue_position: position,
     session: resumedSession,
   };
+}
+
+/**
+ * Puts a new call in the line. A visitor waits once per channel
+ * (`uniq_active_queue_per_visitor_channel`), so the line may refuse it:
+ *
+ *   - the place is held by another call of theirs that is still on (the same
+ *     request reached two processes at once): `heldBy` names that call;
+ *   - the place was left behind by a call that is over, or by the chat
+ *     widget's line: the visitor is asking here now, so it is given up and
+ *     the new call takes it.
+ *
+ * Without a place in the line nobody can answer the call, so every other
+ * failure is the caller's to act on (`error`).
+ */
+async function joinCallQueue(
+  config: ServerConfig,
+  entry: { workspace_id: string; channel: 'audio' | 'video'; visitor_session_id: string | null } & Record<string, unknown>,
+): Promise<{ joined: true } | { joined: false; heldBy: string | null; error: string | null }> {
+  const sb = getServiceClient(config);
+  const { error } = await sb.from('call_queue_entries').insert(entry);
+  if (!error) return { joined: true };
+  if ((error as { code?: string }).code !== '23505' || !entry.visitor_session_id) {
+    return { joined: false, heldBy: null, error: error.message };
+  }
+  const { data: holder } = await sb.from('call_queue_entries')
+    .select('id, call_session_id')
+    .eq('workspace_id', entry.workspace_id)
+    .eq('visitor_session_id', entry.visitor_session_id)
+    .eq('channel', entry.channel)
+    .in('state', ['queued', 'offered'])
+    .maybeSingle();
+  if (holder?.call_session_id) {
+    const { data: held } = await sb.from('call_sessions').select('id, state')
+      .eq('id', holder.call_session_id).eq('workspace_id', entry.workspace_id).eq('entry_source', 'call_widget')
+      .maybeSingle();
+    if (held && isLiveCallState(held.state)) return { joined: false, heldBy: String(held.id), error: null };
+  }
+  if (holder) await cancelEntry(config, String(holder.id), 'superseded', { workspaceId: entry.workspace_id }).catch(() => null);
+  const { error: again } = await sb.from('call_queue_entries').insert(entry);
+  return again ? { joined: false, heldBy: null, error: again.message } : { joined: true };
 }
 
 // ── Bootstrap ─────────────────────────────────────────────────────────────
@@ -618,6 +667,15 @@ async function computePublicBootstrap(
     return { ws, disabled: disabledResponse('workspace_disabled'), body: {}, fontName: null, brand: null };
   }
   const effective = computeEffectiveCallCenterCaps(platform, ws);
+  // Only the channels a request would be accepted for: the platform's and the
+  // workspace's switches, and the plan (its own switches alone when it
+  // cannot be read).
+  const allowed = (await loadWorkspaceCallChannels(config, ws.workspace_id))?.visitor;
+  const channels = {
+    voice: effective.voice_enabled && allowed?.voice !== false,
+    video: effective.video_enabled && allowed?.video !== false,
+    callback: effective.callback_enabled && allowed?.callback !== false,
+  };
   // Provider readiness check (don't block bootstrap; reflect in payload)
   let provider_ready = false;
   try {
@@ -716,7 +774,7 @@ async function computePublicBootstrap(
   const logoDirection = edition === 'international' ? await readCallLogoDirection(config, ws.workspace_id) : null;
   // Callback slots: only while the workspace turned them on, from hours that
   // pass the strict shape. The hours themselves are never sent.
-  const slots = effective.callback_enabled
+  const slots = channels.callback
     ? await loadCallbackSlots(config, ws, design, edition, Date.now())
     : null;
   return {
@@ -764,14 +822,12 @@ async function computePublicBootstrap(
         custom_texts: ws.widget_custom_texts || {},
       },
       capabilities: {
-        voice: effective.voice_enabled,
-        video: effective.video_enabled,
-        callback: effective.callback_enabled,
+        ...channels,
         recording: effective.recording_enabled,
         operator_video_visible: ws.operator_video_visible_to_visitor !== false,
       },
       callback_policy: {
-        enabled: effective.callback_enabled,
+        enabled: channels.callback,
         show_when_online: platform.callback_show_when_online,
         cooldown_seconds: platform.callback_min_seconds_between_requests,
         require_contact: platform.callback_require_contact,
@@ -920,16 +976,21 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
     public_key: ws.public_key,
     origin,
   });
-  // The visitor: dvsid cookie shared with the chat widget, the Online
-  // Visitors row, and the contact to pre-fill the pre-call form with. A
-  // valid presence ticket (presenceTicket.ts) means all of it was settled
-  // under a minute ago on this network: no visitor query then.
+  // The visitor: dvsid cookie shared with the chat widget (or, in a browser
+  // that keeps none, the visitor credential, which the two share the same
+  // way: services/widget/visitorIdentity.ts), the Online Visitors row, and
+  // the contact to pre-fill the pre-call form with. A valid presence ticket
+  // (presenceTicket.ts) means all of it was settled under a minute ago on
+  // this network: no visitor query then.
   let visitorBlock: { id: string; contact: { id: string; name: string | null; email: string | null; phone: string | null } | null } | null = null;
+  let visitorCredential: { visitor_credential: string; visitor_cookie: boolean } | null = null;
   let resolvedVisitorId: string | null = null;
   let scanForCall = false;
   try {
-    const { visitorId, isNew } = resolveVisitorIdentity(req, res, ws.workspace_id);
+    const { visitorId, isNew, credential, fromCookie } = resolveVisitorIdentity(req, res, ws.workspace_id);
     resolvedVisitorId = visitorId;
+    // As the chat widget's bootstrap answers it: the credential only while the cookie did not arrive.
+    visitorCredential = { visitor_credential: fromCookie ? '' : credential, visitor_cookie: fromCookie };
     const ipHash = hashIp(getClientIp(req as unknown as ExpressRequest));
     const ticket = isNew ? null : readPresenceTicket(req as unknown as ExpressRequest, config, { workspaceId: ws.workspace_id, visitorId, ipHash });
     // A contact identified meanwhile on the chat widget arrives with a new
@@ -1004,6 +1065,7 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
     ...(poweredBy !== undefined ? { powered_by: poweredBy } : {}),
     assets: { font_style_url: callWidgetFontStyleUrl(pub.fontName, loaderAssetBase), ...pub.body.assets },
     visitor: visitorBlock,
+    ...visitorCredential,
     active_call: activeCall,
   });
 });
@@ -1164,36 +1226,14 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // Validate optional visitor-selected department against canonical schema.
   const dbCallTypeForDept = parsed.data.call_type === 'voice' ? 'audio' : 'video';
   let chosenDepartmentId: string | null = parsed.data.department_id || null;
-  {
-    const sbDept = getServiceClient(config);
-    if (chosenDepartmentId) {
-      const { data: dept } = await sbDept
-        .from('workspace_departments')
-        .select('id, cc_voice_enabled, cc_video_enabled')
-        .eq('workspace_id', ws.workspace_id)
-        .eq('id', chosenDepartmentId)
-        .maybeSingle();
-      if (!dept) return res.status(404).json({ error: 'department_not_found' });
-      const ok = dbCallTypeForDept === 'audio'
-        ? !!dept.cc_voice_enabled
-        : !!dept.cc_video_enabled;
-      if (!ok) return res.status(400).json({ error: 'department_channel_disabled' });
-    } else {
-      // Fall back to workspace default_department_id only if it has the required channel.
-      const defId = ws.default_department_id as string | null;
-      if (defId) {
-        const { data: dept } = await sbDept
-          .from('workspace_departments')
-          .select('id, cc_voice_enabled, cc_video_enabled')
-          .eq('workspace_id', ws.workspace_id)
-          .eq('id', defId)
-          .maybeSingle();
-        const ok = !!dept && (dbCallTypeForDept === 'audio'
-          ? !!dept.cc_voice_enabled
-          : !!dept.cc_video_enabled);
-        if (ok) chosenDepartmentId = defId;
-      }
-    }
+  if (chosenDepartmentId) {
+    const takes = await departmentTakesChannel(config, ws.workspace_id, chosenDepartmentId, dbCallTypeForDept);
+    if (takes === null) return res.status(404).json({ error: 'department_not_found' });
+    if (!takes) return res.status(400).json({ error: 'department_channel_disabled' });
+  } else {
+    // The workspace's default, only while it is switched on and takes the channel.
+    const defId = ws.default_department_id as string | null;
+    if (defId && await departmentTakesChannel(config, ws.workspace_id, defId, dbCallTypeForDept)) chosenDepartmentId = defId;
   }
   // Recording consent enforcement (fail-closed before any DB insert).
   const recording = await computeRecordingCapability(config, ws.workspace_id, platform, ws);
@@ -1243,18 +1283,17 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     },
   );
   const existingActiveCall = await buildActiveCallPayload(config, req, res, ws, getOrigin(req), identity.visitorId);
-  if (existingActiveCall) {
-    return res.json({
-      status: 'resumed',
-      call_id: existingActiveCall.call_id,
-      call_state: existingActiveCall.state,
-      call_type: existingActiveCall.call_type,
-      created_at: existingActiveCall.created_at,
-      queue_position: existingActiveCall.queue_position,
-      session: existingActiveCall.session,
-      contact: identity.contact,
-    });
-  }
+  const resume = (active: NonNullable<typeof existingActiveCall>) => res.json({
+    status: 'resumed',
+    call_id: active.call_id,
+    call_state: active.state,
+    call_type: active.call_type,
+    created_at: active.created_at,
+    queue_position: active.queue_position,
+    session: active.session,
+    contact: identity.contact,
+  });
+  if (existingActiveCall) return resume(existingActiveCall);
   // A new call rings the operators' phones: its own limits, per visitor and
   // per address (services/calls/callRequestLimiter.ts). A refusal further
   // down gives its share back, so only calls that were made count.
@@ -1311,6 +1350,13 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   const planMins = await checkPlanMonthlyMinutesCeiling(config, ws.workspace_id);
   if (!planMins.allowed) {
     return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins, { visitor: true }));
+  }
+  // The platform's own ceiling (Super Admin → Call Center), whatever the
+  // plan allows: the same minutes, the same month.
+  const platformMinutes = effective.max_monthly_call_minutes;
+  if (typeof platformMinutes === 'number') {
+    const used = planMins.used ?? (await resolveUsage(config, ws.workspace_id, 'max_call_minutes_per_month')).value;
+    if (used >= platformMinutes) return res.status(429).json({ error: 'limit_reached', kind: 'minutes' });
   }
 
   // Create call session + queue entry. Retry once on transient undici
@@ -1395,8 +1441,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     return res.status(500).json({ error: 'call_create_failed', message: callErr?.message || 'insert_returned_no_row' });
   }
 
-  madeCall = true;
-  await sb.from('call_queue_entries').insert({
+  const place = await joinCallQueue(config, {
     workspace_id: ws.workspace_id,
     entry_source: 'call_widget',
     channel: dbCallType,
@@ -1408,6 +1453,20 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     visitor_session_id: identity.visitorSessionId,
     contact_id: identity.contactId,
   });
+  if (place.joined === false) {
+    // A call without a place in the line is one nobody can answer: it is
+    // closed at once, before anyone was told of it.
+    await sb.from('call_sessions').update({
+      state: 'cancelled', ended_at: new Date().toISOString(), ended_by: 'system', end_reason: 'system_ended',
+    }).eq('id', call!.id).eq('workspace_id', ws.workspace_id).in('state', LIVE_CALL_STATES as unknown as string[]);
+    const held = place.heldBy
+      ? await buildActiveCallPayload(config, req, res, ws, getOrigin(req), identity.visitorId, { callId: place.heldBy, scanByVisitor: false })
+      : null;
+    if (held) return resume(held);
+    console.error('[call-widget/calls/request] queue_join_failed:', place.error, { workspace_id: ws.workspace_id, call_type: dbCallType });
+    return res.status(500).json({ error: 'call_create_failed', message: 'queue_join_failed' });
+  }
+  madeCall = true;
 
   await sb.from('call_events').insert({
     call_session_id: call!.id,
@@ -1843,7 +1902,7 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
   const sb = getServiceClient(config);
   // 5) IP-based rate limit (per hour).
   const clientIp = getClientIp(req as ExpressRequest);
-  const ipHash = clientIp ? hashIp(clientIp) : null;
+  const ipHash = clientIp ? hashIp(clientAddressKey(clientIp)) : null;
   if (ipHash && platform.callback_max_per_ip_per_hour > 0) {
     const sinceHour = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     const { count } = await sb
@@ -1856,13 +1915,16 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
       return res.status(429).json({ error: 'rate_limited_ip' });
     }
   }
+  if (await callbackMonthFull(config, platform, ws.workspace_id, nowMs)) {
+    return res.status(429).json({ error: 'limit_reached', kind: 'callbacks' });
+  }
   // 6) Per-visitor cooldown.
   const cooldownSec = Math.max(0, platform.callback_min_seconds_between_requests || 0);
   if (cooldownSec > 0) {
     const sinceCooldown = new Date(Date.now() - cooldownSec * 1000).toISOString();
     let visitorIdForLookup: string | null = null;
     try {
-      const cookieVid = readVisitorCookie(req as ExpressRequest);
+      const cookieVid = readVisitorCookie(req as ExpressRequest, ws.workspace_id);
       visitorIdForLookup = cookieVid ? cookieVid.v : null;
     } catch {/* ignore */}
     if (visitorIdForLookup) {
@@ -1897,27 +1959,12 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
   // Validate optional visitor-selected department.
   let cbDepartmentId: string | null = parsed.data.department_id || null;
   if (cbDepartmentId) {
-    const { data: dept } = await sb
-      .from('workspace_departments')
-      .select('id, cc_callback_enabled')
-      .eq('workspace_id', ws.workspace_id)
-      .eq('id', cbDepartmentId)
-      .maybeSingle();
-    if (!dept) return res.status(404).json({ error: 'department_not_found' });
-    if (!dept.cc_callback_enabled) {
-      return res.status(400).json({ error: 'department_channel_disabled' });
-    }
+    const takes = await departmentTakesChannel(config, ws.workspace_id, cbDepartmentId, 'callback');
+    if (takes === null) return res.status(404).json({ error: 'department_not_found' });
+    if (!takes) return res.status(400).json({ error: 'department_channel_disabled' });
   } else {
     const defId = ws.default_department_id as string | null;
-    if (defId) {
-      const { data: dept } = await sb
-        .from('workspace_departments')
-        .select('id, cc_callback_enabled')
-        .eq('workspace_id', ws.workspace_id)
-        .eq('id', defId)
-        .maybeSingle();
-      if (dept && dept.cc_callback_enabled) cbDepartmentId = defId;
-    }
+    if (defId && await departmentTakesChannel(config, ws.workspace_id, defId, 'callback')) cbDepartmentId = defId;
   }
   // Identify the visitor BEFORE inserting so the callback is born with its
   // canonical relation (`visitor_session_id`) instead of only a metadata blob.
@@ -2003,20 +2050,22 @@ callWidgetRouter.post('/calls/:id/rate', async (req, res) => {
   const parsed = ratingSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
   const sb = getServiceClient(config);
-  const { data: call } = await sb.from('call_sessions')
+  // The data client answers a failed read or write, it does not throw it.
+  const { data: call, error: readError } = await sb.from('call_sessions')
     .select('id,workspace_id,state,connected_at').eq('id', req.params.id).maybeSingle();
+  if (readError) return res.status(500).json({ error: 'rating_failed' });
   if (!call) return res.status(404).json({ error: 'not_found' });
   // A rating is of a call the visitor was in: one nobody answered has none.
   if (!call.connected_at) return res.status(409).json({ error: 'call_not_connected' });
-  try {
-    await sb.from('call_ratings').upsert({
-      call_session_id: req.params.id,
-      workspace_id: call.workspace_id,
-      rating: parsed.data.rating,
-      comment: parsed.data.comment || null,
-    }, { onConflict: 'call_session_id' });
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: 'rating_failed', message: String(e?.message || e) });
+  const { error } = await sb.from('call_ratings').upsert({
+    call_session_id: req.params.id,
+    workspace_id: call.workspace_id,
+    rating: parsed.data.rating,
+    comment: parsed.data.comment || null,
+  }, { onConflict: 'call_session_id' });
+  if (error) {
+    console.error('[call-widget/rate] rating not saved:', error.message);
+    return res.status(500).json({ error: 'rating_failed' });
   }
+  res.json({ ok: true });
 });

@@ -31,8 +31,19 @@ Implemented in
 Precedence (first hit wins):
 
 1. Plan + workspace override via `check_workspace_entitlement('recording_retention_days')`
-2. `CallControlPlane.retention_default_days` (global default, 30)
-3. Fallback constant 30
+2. A plan that does not name the key: the registry default, `-1`
+   (`checkEntitlementFromDB` answers it as the plan's value)
+3. `CallControlPlane.retention_default_days` (global default, 30), only for
+   an answer without a number of days
+4. Fallback constant 30
+
+A plan that **cannot be read** (a database error) is none of these: no
+number is known, so none is used. The recording is stored with
+`retention_policy = 'pending'` and no expiry, which the janitor never
+deletes, and each sweep stamps such rows with the plan's own value,
+counted from `created_at`, as soon as the plan answers. The Super Admin's
+*restore* and *adopt* actions answer `503 plan_unavailable` meanwhile and
+change nothing.
 
 `-1` at any layer = unlimited → `retention_expires_at` is left `NULL`;
 the partial index and the janitor query both treat NULL as
@@ -56,6 +67,12 @@ the partial index and the janitor query both treat NULL as
   2. On success (or "not found"), hard-delete the row.
   3. On other storage failure: leave the row; next sweep retries.
 - Legal holds are **never** selected. There is no other delete path.
+- A batch takes as long as its storage deletes do. Just before each file is
+  deleted the row is read again, and one put on legal hold or given a longer
+  retention meanwhile is left alone, file and row; when it cannot be read,
+  nothing is deleted. The row delete asks the same two conditions. A hold
+  set during the one storage request that is deleting the file comes too
+  late for the file; its row is kept and logged.
 
 ## Backward compatibility
 
@@ -64,9 +81,9 @@ the partial index and the janitor query both treat NULL as
 - Registry default is `-1` (unlimited), so any plan without an
   explicit `recording_retention_days` value continues to retain
   recordings indefinitely until an admin opts in.
-- The control-plane default (`retention_default_days = 30`) is only
-  applied when a plan does not specify the key — preserving existing
-  global behaviour.
+- So the control-plane default (`retention_default_days`, shown in Super
+  Admin as "Retention: N days") does not shorten the retention of a plan
+  that does not name the key. Give the plan a number of days for that.
 
 ## Deferred / out of scope
 
@@ -114,8 +131,9 @@ action `call_recording.legal_hold.enable|disable`.
 ### Legacy recordings
 
 Pre-existing rows with `retention_expires_at = NULL` are labelled
-`legacy_unmanaged` and remain untouched. **There is no backfill
-action in this phase**, by design. Operators who want a legacy
+`legacy_unmanaged` and remain untouched until a Super Admin adopts them,
+one at a time (see "Legacy adoption" below). **There is no backfill**, by
+design. Operators who want a legacy
 row protected long-term can still toggle legal hold on it.
 
 ### What is *not* in this phase (intentionally deferred)
@@ -403,7 +421,7 @@ no implicit recomputation, no legacy backfill.
 ### Restore policy (locked)
 - Eligible **only** for rows whose current `retention_policy` starts
   with `override:`. Already-inherited rows (`Nd`, `unlimited`) and
-  legacy/unmanaged rows (NULL policy) return **409** — restoring those
+  legacy/unmanaged rows (policy `'default'`) return **409** — restoring those
   would either be a no-op pretending to act or an implicit legacy
   backfill.
 - "Inherited" is defined as the same computation `stampRetention`
@@ -448,14 +466,15 @@ Body: `{ reason?: string }`
 ## Legacy adoption (single-row backfill) — implemented
 
 Narrow, one-row-at-a-time path for adopting legacy/unmanaged recordings
-(those with `retention_expires_at IS NULL` AND `retention_policy IS NULL`)
+(those with `retention_expires_at IS NULL` AND `retention_policy` still the
+column's default, `'default'`: the column is `NOT NULL`)
 into the managed retention model. There is **no bulk adoption, no
 implicit backfill, and no scheduled adoption** — every adopted row is
 the result of one explicit super-admin click.
 
 ### Adoption policy
 - Eligible **only** for rows that are legacy/unmanaged. Already-managed
-  rows (any non-null `retention_policy`, including `unlimited` and
+  rows (any other `retention_policy`, including `unlimited`, `pending` and
   `override:*`) return `409 not_legacy`.
 - "Adopted" means the SAME computation `stampRetention` performs at
   insert time: `resolveEffectiveRecordingRetentionDays(workspaceId)` +

@@ -3,7 +3,7 @@
  * CALL RECORDING RETENTION — Effective-days resolver + stamper
  * ------------------------------------------------------------
  * Single source of truth for how many days a freshly-recorded
- * call recording should live. Used in two places, and only two:
+ * call recording should live:
  *
  *   1. `stampRetention()` — called at recording insert
  *      (`livekitWebhook.ts:egress_started`) to compute
@@ -15,12 +15,21 @@
  *   2. The retention janitor reads the column. It does NOT
  *      re-resolve per-row at sweep time — retention is locked
  *      at creation. This is intentional and documented in
- *      docs/CALL_RECORDING_RETENTION.md.
+ *      docs/CALL_RECORDING_RETENTION.md. The one exception is a row
+ *      whose plan could not be read at creation
+ *      (RETENTION_PENDING): it has no expiry until the janitor can
+ *      read the plan, and is stamped then.
  *
  * Precedence (matches every other workspace numeric limit):
  *   workspace_limit_overrides.recording_retention_days
  *     → billing_plans.limits.recording_retention_days
- *       → CallControlPlane.retention_default_days (global default, 30)
+ *       → the registry default of a plan that does not name the key
+ *         (-1, kept)
+ *         → CallControlPlane.retention_default_days, for an answer
+ *           without a number of days
+ *
+ * A plan that could not be read is not a plan without the key: no
+ * number is known, so none is used (null).
  *
  * The first two are read through the existing canonical RPC
  * `check_workspace_entitlement`, so plan / override semantics
@@ -31,6 +40,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { loadCallControlPlane } from '../calls/controlPlane.js';
 
 export interface EffectiveRecordingRetention {
@@ -39,10 +49,34 @@ export interface EffectiveRecordingRetention {
   source: 'workspace_or_plan' | 'control_plane_default' | 'fallback';
 }
 
+/** `retention_policy` of a recording whose plan could not be read when it started. */
+export const RETENTION_PENDING = 'pending';
+
+/** `retention_policy` of a recording made before retention was stamped: the column's default. */
+export const RETENTION_UNSTAMPED = 'default';
+
+/** A recording under no retention at all: neither stamped, nor pending, nor set by hand. */
+export function isRetentionUnmanaged(policy: string | null | undefined, expiresAt: string | null | undefined): boolean {
+  return (policy == null || policy === RETENTION_UNSTAMPED) && expiresAt == null;
+}
+
+/** The retention columns for a recording made at `createdAtIso`; `null` is a plan that could not be read. */
+export function retentionStamp(
+  createdAtIso: string,
+  eff: EffectiveRecordingRetention | null,
+): { retention_policy: string; retention_expires_at: string | null } {
+  if (!eff) return { retention_policy: RETENTION_PENDING, retention_expires_at: null };
+  return {
+    retention_policy: eff.days < 0 ? 'unlimited' : `${eff.days}d`,
+    retention_expires_at: computeRetentionExpiresAt(createdAtIso, eff.days),
+  };
+}
+
+/** The workspace's effective retention, or null while its plan cannot be read. */
 export async function resolveEffectiveRecordingRetentionDays(
   config: ServerConfig,
   workspaceId: string,
-): Promise<EffectiveRecordingRetention> {
+): Promise<EffectiveRecordingRetention | null> {
   // 1) Plan + workspace override layer (canonical RPC).
   try {
     const ent = await checkEntitlementFromDB(
@@ -54,8 +88,9 @@ export async function resolveEffectiveRecordingRetentionDays(
     if (ent.allowed && typeof ent.limit === 'number') {
       return { days: ent.limit, source: 'workspace_or_plan' };
     }
+    if (ent.plan === 'error' || isUnreadableEntitlementReason(ent.reason)) return null;
   } catch {
-    // Fall through to control plane.
+    return null;
   }
 
   // 2) Global control plane default (currently `retention_default_days`).

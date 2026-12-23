@@ -4373,8 +4373,8 @@ const fa: TranslationKeys = {
         maxConcurrent: 'حداکثر تماس‌های هم‌زمان / فضای کاری',
         maxQueue: 'حداکثر اندازهٔ صف / فضای کاری',
         maxMonthlyMinutes: 'حداکثر دقیقهٔ تماس ماهانه / فضای کاری',
-        maxCallbacks: 'حداکثر درخواست تماس / ماه',
-        maxRecordingMb: 'حداکثر فضای ضبط (مگابایت)',
+        maxCallbacks: 'حداکثر درخواست تماس در ماه / فضای کاری',
+        maxRecordingMb: 'حداکثر فضای ضبط (مگابایت) / فضای کاری',
       },
       callbacks: {
         title: 'درخواست‌های تماس و ضد اسپم',

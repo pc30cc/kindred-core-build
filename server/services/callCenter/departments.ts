@@ -36,6 +36,7 @@ interface WorkspaceDepartmentRow {
   id: string;
   workspace_id: string;
   name: string;
+  enabled?: boolean | null;
   sort_order?: number | null;
   cc_voice_enabled?: boolean | null;
   cc_video_enabled?: boolean | null;
@@ -78,7 +79,8 @@ interface DepartmentMemberRow {
 
 function toCcDepartment(row: WorkspaceDepartmentRow | null | undefined): CcDepartment | null | undefined {
   if (!row) return row as null | undefined;
-  const cc_enabled = !!(row.cc_voice_enabled || row.cc_video_enabled || row.cc_callback_enabled);
+  // Switched on in Team & Departments, and for at least one channel here.
+  const cc_enabled = row.enabled !== false && !!(row.cc_voice_enabled || row.cc_video_enabled || row.cc_callback_enabled);
   return {
     id: row.id,
     workspace_id: row.workspace_id,

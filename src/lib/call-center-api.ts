@@ -644,6 +644,8 @@ export const callCenterApi = {
       settings: CallCenterWorkspaceSettings; platform: CallCenterPlatformSettings; effective: CallCenterEffectiveCaps; recording?: RecordingCapability;
       /** The registered website the call widget runs on beside allowed_domains (absent from an older backend). */
       registered_domains?: string[];
+      /** The call channels the plan includes; null when it could not be read (absent from an older backend). */
+      plan_channels?: { voice: boolean; video: boolean; callback: boolean } | null;
     }>(
       `/api/call-center/settings?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),

@@ -34,6 +34,7 @@ import {
 import { normalizeClientWsUrl } from '../services/calls/rtcResolver.js';
 import { listCallLog } from '../services/callCenter/callLog.js';
 import { computeRecordingCapability, disabledRecordingCapability } from '../services/callCenter/recording.js';
+import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
 import {
   addsSitePastLimit, callWidgetDomainLimit, domainListAdditions, isAddableDomainEntry, registeredWebsiteDomains,
 } from '../services/callCenter/callWidgetDomains.js';
@@ -387,7 +388,10 @@ callCenterRouter.get('/settings', async (req, res) => {
   // The registered website the call widget runs on beside the list (Install
   // page; services/callCenter/callWidgetDomains.ts). A failed read shows none.
   const registered_domains = await registeredWebsiteDomains(ctx.config, wid).catch(() => [] as string[]);
-  res.json({ settings, platform, effective, recording, registered_domains });
+  // The channels the plan includes (null: it could not be read). A switch the
+  // plan does not back says so: the widget offers no such button.
+  const plan_channels = (await loadWorkspaceCallChannels(ctx.config, wid))?.plan ?? null;
+  res.json({ settings, platform, effective, recording, registered_domains, plan_channels });
 });
 
 /**

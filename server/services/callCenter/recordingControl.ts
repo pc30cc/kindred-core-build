@@ -293,13 +293,18 @@ export async function startCallCenterRecording(
       args.workspaceId,
       'max_call_recording_storage_mb',
     );
-    if (sizeEnt.limit !== undefined && sizeEnt.limit !== -1) {
+    // The plan's size, never past the platform's own ceiling per workspace
+    // (Super Admin → Call Center).
+    const platformMb = (await getPlatformCallCenterSettings(config)).max_recording_storage_mb;
+    const sizes = [sizeEnt.limit, platformMb].filter((n): n is number => typeof n === 'number' && n >= 0);
+    if (sizes.length) {
+      const limitMb = Math.min(...sizes);
       const usage = await resolveUsage(config, args.workspaceId, 'max_call_recording_storage_mb');
-      if (usage.supported && usage.value >= sizeEnt.limit) {
+      if (usage.supported && usage.value >= limitMb) {
         throw new RecordingControlException(
           'recording_storage_limit_reached',
           403,
-          `limit_mb=${sizeEnt.limit} used_mb=${usage.value}`,
+          `limit_mb=${limitMb} used_mb=${usage.value}`,
         );
       }
     }

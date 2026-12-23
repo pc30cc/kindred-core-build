@@ -136,10 +136,12 @@ never opens a new bucket.
 New cookies are minted only by bootstraps without one, or with
 `fresh_visitor` (counted like one without), which that anonymous cap bounds.
 The call widget's bootstrap (GET /api/call-widget/bootstrap) has the same
-anonymous bucket for a request without a valid visitor cookie
+anonymous bucket for a request without a valid visitor cookie or credential
 (`takeAnonymousCallBootstrap`, `call_bootstrap`: 60 per minute per (IP,
 workspace)): each such request mints a visitor and a `visitor_sessions` row
-counted against the workspace's monthly visitor quota. On the chat side that
+counted against the workspace's monthly visitor quota. Its loader keeps the
+credential under the chat widget's key (`gs:vc:<workspace>`), so in a browser
+that drops the cookie the two widgets are still one visitor. On the chat side that
 row comes from POST /track, whose `visitor_id` is the client's: its insert
 branch, and that of POST /api/visitors/track, share one budget of 60 new
 rows per minute per (IP, workspace) (`takeNewVisitorSession`). That slows

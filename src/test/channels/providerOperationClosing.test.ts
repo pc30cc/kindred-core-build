@@ -203,6 +203,25 @@ describe('provider operations always end', () => {
     await expect(readPluginSecret(config, INSTALLATION, TELEGRAM_BOT_TOKEN_KEY)).resolves.toBeNull();
   });
 
+  it('a channel disconnected while its repair waited stays disconnected', async () => {
+    await connected();
+    const request = await setup.requestTelegramWebhookRepair(config, INSTALLATION);
+    await setup.requestTelegramDisconnect(config, INSTALLATION);
+    await deletePluginSecret(config, INSTALLATION, TELEGRAM_BOT_TOKEN_KEY);
+    await runWorker();
+    expect(operation(request.id).status).toBe('failed');
+    expect(live()).toMatchObject({ status: 'disconnected', external_account_id: null });
+  });
+
+  it.each([true, false])('a repair that ends after a disconnect leaves the channel disconnected (repaired: %s)', async (repaired) => {
+    await connected();
+    const request = await setup.requestTelegramWebhookRepair(config, INSTALLATION);
+    await setup.requestTelegramDisconnect(config, INSTALLATION);
+    await setup.applyWebhookRepairResult(config, operation(request.id), { repaired, webhookUrl: 'https://channels.example.test/hook' });
+    expect(live()).toMatchObject({ status: 'disconnected', last_error_code: null });
+    expect(operation(request.id).status).toBe(repaired ? 'succeeded' : 'failed');
+  });
+
   it('the job of an operation that has ended does nothing at the provider', async () => {
     const first = await connect(TOKEN_A);
     await operations.completeOperation(config, first.id, { status: 'failed', errorCode: 'operation_abandoned' });

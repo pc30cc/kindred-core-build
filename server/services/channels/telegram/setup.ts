@@ -568,16 +568,21 @@ export async function applyWebhookRepairResult(
   report: { repaired: boolean; webhookUrl?: string | null; errorCode?: string | null; errorMessage?: string | null },
 ): Promise<void> {
   if (!operation.integration_id) return;
+  // Disconnected while the repair waited: how the repair ended says nothing
+  // about a channel its owner has closed.
+  const disconnected = (await getIntegrationById(config, operation.integration_id))?.status === 'disconnected';
 
   if (report.repaired) {
     const now = new Date().toISOString();
-    await updateIntegration(config, operation.integration_id, {
-      status: 'connected',
-      webhook_registered_at: now,
-      webhook_verified_at: now,
-      last_error_code: null,
-      last_error_at: null,
-    });
+    if (!disconnected) {
+      await updateIntegration(config, operation.integration_id, {
+        status: 'connected',
+        webhook_registered_at: now,
+        webhook_verified_at: now,
+        last_error_code: null,
+        last_error_at: null,
+      });
+    }
     await completeOperation(config, operation.id, {
       status: 'succeeded',
       result: { repaired: true, webhook_url: report.webhookUrl ?? null },
@@ -585,9 +590,11 @@ export async function applyWebhookRepairResult(
     return;
   }
 
-  await markIntegrationError(config, operation.integration_id, report.errorCode || 'webhook_repair_failed').catch(
-    () => {},
-  );
+  if (!disconnected) {
+    await markIntegrationError(config, operation.integration_id, report.errorCode || 'webhook_repair_failed').catch(
+      () => {},
+    );
+  }
   await completeOperation(config, operation.id, {
     status: 'failed',
     errorCode: report.errorCode || 'webhook_repair_failed',

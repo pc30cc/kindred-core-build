@@ -3349,6 +3349,16 @@ extension Str {
         }
     }
 
+    /// Ten Rial, beside an amount of money.
+    static func toman(_ l: Language) -> String {
+        switch l {
+        case .en: "Toman"
+        case .fa: "تومان"
+        case .tr: "Tümen"
+        case .ar: "تومان"
+        }
+    }
+
     static func unitMegabytes(_ l: Language) -> String {
         switch l {
         case .en, .tr: "MB"

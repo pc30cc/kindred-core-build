@@ -890,10 +890,10 @@ object StrAndroid {
         Language.TR -> "Kişiler"
     }
 
-    fun requesterAiCredits(l: Language): String = when (l) {
-        Language.EN -> "AI credits this month"
-        Language.FA -> "اعتبار هوش مصنوعی این ماه"
-        Language.TR -> "Bu ayki yapay zekâ kredisi"
+    fun requesterAiMonthlyCredit(l: Language): String = when (l) {
+        Language.EN -> "Monthly AI credit"
+        Language.FA -> "اعتبار ماهانه‌ی هوش مصنوعی"
+        Language.TR -> "Aylık yapay zekâ kredisi"
     }
 
     fun requesterMessages(l: Language): String = when (l) {

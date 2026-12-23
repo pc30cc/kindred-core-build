@@ -72,6 +72,17 @@ enum Format {
         number(value, locale: language.locale)
     }
 
+    /// An amount the platform keeps in Rial, as people read it: in Toman in
+    /// WebYar («۳۰۰٬۰۰۰ تومان»), as plain IRR in RESPOK — the web panel's
+    /// `formatAmountForEdition` (src/lib/money.ts). Money is grouped; a count is
+    /// not. The Toman amount is set apart, so the number and its word keep their
+    /// own order inside a value laid out left to right.
+    static func rial(_ amount: Double, language: Language, asToman: Bool = AppBrand.rialAsToman) -> String {
+        let value = (asToman ? amount / 10 : amount).rounded()
+        let text = value.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(language.locale))
+        return asToman ? "\u{2068}\(text) \(Str.toman(language))\u{2069}" : "\(text) IRR"
+    }
+
     /// A count and its noun in Arabic, which shapes the noun by the number:
     /// a word of its own for one and for two («رسالة واحدة», «رسالتان»), the
     /// plural from three to ten («٣ رسائل»), the singular from eleven to

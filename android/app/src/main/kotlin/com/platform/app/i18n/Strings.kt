@@ -2067,6 +2067,13 @@ object Str {
         Language.TR -> "KB"
     }
 
+    /** Ten Rial, beside an amount of money. */
+    fun toman(l: Language): String = when (l) {
+        Language.EN -> "Toman"
+        Language.FA -> "تومان"
+        Language.TR -> "Tümen"
+    }
+
     fun unitMegabytes(l: Language): String = when (l) {
         Language.EN -> "MB"
         Language.FA -> "مگابایت"

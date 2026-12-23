@@ -657,7 +657,7 @@ export async function stageComposeAttachment(
 ): Promise<StagedAttachment> {
   const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
   const fileKey = emailAttachmentKey({ workspaceId, fileName: safeName });
-  const result = await uploadFile(config, { workspaceId, fileKey, data: bytes, contentType });
+  const result = await uploadFile(config, { workspaceId, fileKey, data: bytes, contentType, anyFileType: true });
   if (!result.success || !result.fileKey) throw new EmailInboxError('email_attachment_upload_failed', result.error);
   return { storageKey: result.fileKey, filename: safeName, contentType, sizeBytes: bytes.byteLength };
 }

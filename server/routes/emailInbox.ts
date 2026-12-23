@@ -233,6 +233,11 @@ emailInboxRouter.post('/:workspaceId/threads/:threadId/star', async (req, res) =
   }
 });
 
+/** A file's own type, when a header can carry it: a mail may name any type, or none. */
+function headerContentType(value: string): string {
+  return /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(value) ? value : 'application/octet-stream';
+}
+
 /**
  * GET /:workspaceId/attachments/:attachmentId/file — a received or sent
  * attachment's bytes, for signed-in apps. Read by key from the storage
@@ -250,7 +255,7 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
   try {
     const file = await getAttachmentFile(serverConfigOf(req), workspaceId, attachmentId, provider);
     if (!file) return res.status(404).json({ error: 'attachment_not_found' });
-    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Type', headerContentType(file.contentType));
     res.setHeader('Content-Length', String(file.data.byteLength));
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
     res.setHeader('Cache-Control', 'private, max-age=300');

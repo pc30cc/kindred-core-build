@@ -73,11 +73,18 @@ export interface UploadRequest extends ProviderUploadRequest {
    * route around enforcement for a key shape a real caller will reuse.
    */
   allowLegacyKey?: boolean;
+  /**
+   * The files of a mail only, received or being written: a mail carries files
+   * of every type, so a type outside ALLOWED_TYPES is kept too, stored as
+   * `application/octet-stream` (its own type is the mail row's to remember).
+   */
+  anyFileType?: boolean;
 }
 
 export interface OwnerUploadRequest extends ProviderUploadRequest {
   owner: StorageOwner;
   allowLegacyKey?: boolean;
+  anyFileType?: boolean;
 }
 
 export interface StorageResult {
@@ -262,10 +269,11 @@ export async function isUserWritable(serverConfig: ServerConfig, userId: string)
 
 // ─── Allowed file types ──────────────────────────────────────────
 
+// No page, script or stylesheet: the public address of an object is opened in
+// a browser, and no caller stores one as such.
 const ALLOWED_TYPES = new Set([
   'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml',
-  'application/pdf', 'text/plain', 'text/html', 'text/css',
-  'application/javascript', 'application/json',
+  'application/pdf', 'text/plain', 'application/json',
   'video/mp4', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac',
   'application/zip', 'application/gzip',
   // AI Agent file ingestion (Pass E4-A/B)
@@ -273,12 +281,14 @@ const ALLOWED_TYPES = new Set([
   'text/csv', 'application/csv', 'application/vnd.ms-excel',
 ]);
 
+const UNTYPED_FILE = 'application/octet-stream';
+
 const MAX_FILE_SIZE_DEFAULT = 50 * 1024 * 1024; // 50MB
 
-function validateFile(data: Buffer, contentType: string, maxSizeMB?: number): string | null {
+function validateFile(req: OwnerUploadRequest, maxSizeMB?: number): string | null {
   const maxBytes = (maxSizeMB || 50) * 1024 * 1024;
-  if (data.length > maxBytes) return `File too large (max ${maxSizeMB || 50}MB)`;
-  if (!ALLOWED_TYPES.has(contentType)) return `File type not allowed: ${contentType}`;
+  if (req.data.length > maxBytes) return `File too large (max ${maxSizeMB || 50}MB)`;
+  if (!req.anyFileType && !ALLOWED_TYPES.has(req.contentType)) return `File type not allowed: ${req.contentType}`;
   return null;
 }
 
@@ -1380,8 +1390,12 @@ function logStorageOperation(params: {
  */
 export async function uploadForOwner(
   serverConfig: ServerConfig,
-  req: OwnerUploadRequest,
+  request: OwnerUploadRequest,
 ): Promise<StorageResult> {
+  // What the primary and every replica are told the file is.
+  const req: OwnerUploadRequest = request.anyFileType && !ALLOWED_TYPES.has(request.contentType)
+    ? { ...request, contentType: UNTYPED_FILE }
+    : request;
   const scopeError = enforceOwnerScope(req.owner, req.fileKey, req.allowLegacyKey);
   if (scopeError) return { success: false, error: scopeError };
 
@@ -1389,7 +1403,7 @@ export async function uploadForOwner(
     const { config: storageConfig, error: storageError } = await ownerStorage(serverConfig, req.owner);
     if (!storageConfig) return { success: false, error: storageError };
 
-    const validationError = validateFile(req.data, req.contentType, storageConfig.maxFileSizeMB);
+    const validationError = validateFile(req, storageConfig.maxFileSizeMB);
     if (validationError) {
       return { success: false, error: validationError };
     }
@@ -1496,6 +1510,7 @@ export async function uploadFile(
     data: req.data,
     contentType: req.contentType,
     allowLegacyKey: req.allowLegacyKey,
+    anyFileType: req.anyFileType,
   });
 }
 

@@ -117,6 +117,12 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   anew, its old checkpoint says nothing and the folder is read as at the first
   poll: its newest 25 mails, those already stored recognised by their
   Message-ID.
+- **A mail's files** are kept whatever their type, received or attached to a
+  mail being written (Word, Excel, HEIC, an unknown one). In the storage a type
+  outside its own list is `application/octet-stream`, and a page or a script is
+  stored under a name that does not say so; the file's own name and type stay
+  on its `email_attachments` row, and it is served as a download. Every other
+  upload of the platform keeps the storage's list (`ALLOWED_TYPES`).
 - **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
   and never later than now. A thread's `last_message_at` only moves forward.
 - **One row, one address.** The stored mail belongs to the

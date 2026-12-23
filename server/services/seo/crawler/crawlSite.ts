@@ -82,6 +82,8 @@ export interface CrawlSiteResult {
   sitemapSummary: SitemapCoverage;
   /** The address the visit began at: what clicks are counted from. */
   startUrl: string;
+  /** Why the first address that gave no page gave none, null when all did. */
+  firstFailure: string | null;
   cancelled: boolean;
   truncatedBy: TruncationReason;
 }
@@ -171,6 +173,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   let pagesFailed = 0;
   let pagesSkipped = 0;
   let totalBytes = found.bytesRead;
+  let firstFailure: string | null = null;
   let cancelled = false;
   let truncatedBy: TruncationReason = found.truncatedBy;
 
@@ -201,6 +204,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
       const outcome = outcomes[i];
       const item = batch[i];
       totalBytes += outcome.responseBytes;
+      firstFailure ??= outcome.failure ?? null;
       const known = clicks.get(item.url);
       // The page a redirect leads to is as far as the address redirecting.
       if (known !== undefined && (clicks.get(outcome.normalizedUrl) ?? Infinity) > known) clicks.set(outcome.normalizedUrl, known);
@@ -251,6 +255,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     robotsSummary,
     sitemapSummary,
     startUrl: rootUrl,
+    firstFailure,
     cancelled,
     truncatedBy,
   };
@@ -269,6 +274,8 @@ interface PageOutcome {
   normalizedUrl: string;
   responseBytes: number;
   internalLinks: string[];
+  /** Why there is no page, as the report keeps it (`fetch_error`). */
+  failure?: string;
 }
 
 async function processPage(
@@ -301,7 +308,7 @@ async function processPage(
     await persist(args, address, address, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
     return true;
   };
-  if (await closed(url)) return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
+  if (await closed(url)) return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [], failure: 'robots_blocked' };
 
   const res = await seoFetch(url, {
     userAgent: args.userAgent,
@@ -313,6 +320,7 @@ async function processPage(
   const xRobotsTag = (res.headers?.['x-robots-tag'] || '').toLowerCase();
 
   if (!res.ok || !res.html) {
+    const failure = redirectsToAnotherSite(res, canonicalHost) ? REDIRECT_EXTERNAL : res.error || 'fetch_failed';
     await persist(args, url, res.finalUrl || url, {
       discovered_via: item.discoveredVia,
       depth,
@@ -321,9 +329,9 @@ async function processPage(
       http_status: res.status ?? null,
       response_time_ms: res.responseTimeMs,
       redirect_chain: res.redirectChain,
-      fetch_error: redirectsToAnotherSite(res, canonicalHost) ? REDIRECT_EXTERNAL : res.error || 'fetch_failed',
+      fetch_error: failure,
     }, siteId, []);
-    return { status: 'failed', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks: [] };
+    return { status: 'failed', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks: [], failure };
   }
 
   // Where the redirects led, when that is another address of the site and not
@@ -337,9 +345,9 @@ async function processPage(
       response_time_ms: res.responseTimeMs,
       redirect_chain: res.redirectChain,
     }, siteId, []);
-    if (!claim(landing) || await closed(landing)) {
-      return { status: 'skipped', normalizedUrl: landing, responseBytes: res.contentLength || 0, internalLinks: [] };
-    }
+    const elsewhere = { status: 'skipped' as const, normalizedUrl: landing, responseBytes: res.contentLength || 0, internalLinks: [] };
+    if (!claim(landing)) return elsewhere;
+    if (await closed(landing)) return { ...elsewhere, failure: 'robots_blocked' };
   }
 
   const parsed = parseHtml(res.html, res.finalUrl || url);

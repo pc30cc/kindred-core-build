@@ -7,12 +7,16 @@
  *     to is audited once, under its own address, and never as a second page
  *     with the same title;
  *   · a site that lives on www is one site: its robots.txt counts there, and
- *     it is read there when the bare domain does not answer.
+ *     it is read there when the bare domain does not answer;
+ *   · a site no page of which can be read has no audit and no score: the crawl
+ *     failed, for the reason the site gave.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
 
 process.env.WORKER_ID = 'worker-1';
+// A whole crawl per case: leaves time for a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const WS = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const SITE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -217,5 +221,43 @@ describe('a site that lives on www', () => {
     expect(report.crawl).toMatchObject({ status: 'completed', pages_crawled: 2, robots_summary: { exists: true } });
     expect(await report.affected('robots_blocked')).toEqual([www('/cart')]);
     expect([report.pages[www('/')].depth, report.pages[www('/a')].depth]).toEqual([0, 1]);
+  });
+});
+
+describe('a site no page of which can be read', () => {
+  const at = (path: string) => `https://${domain}${path}`;
+  const down = { error: 'connect ECONNREFUSED 93.184.216.34:443' };
+
+  it.each<[string, () => Record<string, Answer>, category: string, reason: string, attempts: number]>([
+    ['answers with a server error', () => ({ [at('/*')]: { status: 503 } }), 'http_error', 'http_503', 2],
+    ['refuses the crawler', () => ({ [at('/*')]: { status: 403 } }), 'http_error', 'http_403', 1],
+    ['does not accept a connection', () => ({ [at('/*')]: down }), 'connection_failure', down.error, 2],
+    ['has no DNS record', () => ({}), 'dns_failure', 'dns_failure', 2],
+    ['is closed to crawlers', () => ({ [at('/robots.txt')]: text('User-agent: *\nDisallow: /\n'), [at('/')]: page('Home') }), 'robots_blocked', 'robots_blocked', 1],
+    ['sends visitors to another site', () => ({ [at('/')]: { location: 'https://elsewhere.example/' }, 'https://elsewhere.example/': page('Other') }), 'redirect', 'redirect_external', 1],
+    ['answers with nothing', () => ({ [at('/')]: {} }), 'unreadable_page', 'fetch_failed', 1],
+    ['has a home page that is a file', () => ({ [at('/')]: { body: '%PDF', type: 'application/pdf' } }), 'unreadable_page', 'unsupported_content_type', 1],
+  ])('%s: the audit failed, without a score', async (_why, answers, category, reason, attempts) => {
+    network = answers();
+    const { crawl } = await audit();
+    expect(crawl).toMatchObject({ status: 'failed', error_category: category, error_message: `site_unreadable: ${reason}`, score: null, pages_crawled: 0 });
+    // Another try is made only where the answer may be another one.
+    expect(tables.background_jobs[0]).toMatchObject({ status: 'failed', attempts });
+  });
+
+  it('leaves the addresses it knew as they were', async () => {
+    network = { [at('/')]: page('Home', '/a'), [at('/a')]: page('Page A', '/') };
+    await audit();
+    network = { [at('/*')]: { status: 503 } };
+    expect((await audit()).crawl.status).toBe('failed');
+    expect(tables.seo_urls.map((u) => [u.normalized_url, u.is_active])).toEqual([[at('/'), true], [at('/a'), true]]);
+    expect(tables.seo_crawl_url_membership.filter((m) => m.state === 'removed')).toEqual([]);
+  });
+
+  it('is audited when other pages than the home page answer', async () => {
+    network = { [at('/')]: { status: 503 }, [at('/sitemap.xml')]: sitemap(at('/a')), [at('/a')]: page('Page A') };
+    const report = await audit();
+    expect(report.crawl).toMatchObject({ status: 'completed', pages_crawled: 1, score: expect.any(Number) });
+    expect(await report.affected('http_5xx')).toEqual([at('/')]);
   });
 });

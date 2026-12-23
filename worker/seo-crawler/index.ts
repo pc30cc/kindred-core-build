@@ -36,6 +36,7 @@ import { claimNextJob, heartbeatJob, completeJob, failJob, acknowledgeJobCancel 
 import { keepLease } from '../../server/services/jobs/lease.js';
 import { getServiceClient } from '../../server/supabase.js';
 import { crawlSite } from '../../server/services/seo/crawler/crawlSite.js';
+import { SiteUnreadableError } from '../../server/services/seo/crawler/unreadableSite.js';
 import { finalizeLinkGraph } from '../../server/services/seo/crawler/linkGraph.js';
 import { finalizeCrawlUrlModel } from '../../server/services/seo/urlRepository.js';
 import { finalizeCanonicalLinkGraph, persistCrawlSummary, getCrawlLinks, legacyWritesEnabled } from '../../server/services/seo/canonicalRepository.js';
@@ -81,6 +82,7 @@ function log(event: string, data: Record<string, unknown> = {}) {
 /** Normalizes any thrown/returned failure into the fixed observability categories. */
 function classifyError(err: unknown): { category: string; message: string; retryable: boolean } {
   const message = (err as Error)?.message || String(err) || 'unknown_error';
+  if (err instanceof SiteUnreadableError) return { category: err.category, message, retryable: err.retryable };
   if (message.includes('site_not_found') || message.includes('invalid_site_domain')) {
     return { category: 'invalid_target', message, retryable: false };
   }
@@ -138,6 +140,10 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
     log('crawl cancelled', { crawlId: crawl.id, jobId });
     return;
   }
+
+  // No page was read: there is nothing to score, and the pages this site had
+  // are not gone.
+  if (result.pagesCrawled === 0) throw new SiteUnreadableError(result.firstFailure ?? result.truncatedBy ?? 'fetch_failed');
 
   await reachStage(92, 'analyzing');
   // Canonical link graph is authoritative; the legacy finalizer only runs when

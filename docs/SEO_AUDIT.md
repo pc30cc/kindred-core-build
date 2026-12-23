@@ -173,6 +173,13 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   started a second time beside the first. Every claim has a holder id of its
   own, also within one process: a run that lost its job stops, without ending
   the job or writing results.
+- **A crawl that read no page is a failure**, never an audit with a score: the
+  site is down, unknown to the DNS, closed by its robots.txt or guarded against
+  bots, or its home page leads to another site or is no web page
+  (`SiteUnreadableError`). `error_message` is `site_unreadable: <reason>` and
+  `error_category` names the kind, which the page puts in words
+  (`seo.empty.failedReason`). The addresses the site had stay as they were.
+  Only a site that did not answer, or answered 5xx, 408 or 429, is tried again.
 - A crawl that is run again (its worker died) replaces the issues and sitemaps
   of the attempt before it.
 - A run whose job goes back to the queue after a failed attempt (two attempts

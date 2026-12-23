@@ -119,6 +119,15 @@ export function startCrawlErrorMessage(t: (key: string, opts?: Record<string, un
   return t('seo.errors.startFailed');
 }
 
+/** Why no page of the site could be read, in words; any other failure keeps its own message. */
+function crawlFailureText(t: (key: string, opts?: Record<string, unknown>) => string, crawl: SeoCrawl): string | null {
+  const reason = /^site_unreadable: (.*)$/.exec(crawl.error_message || '')?.[1];
+  if (reason === undefined) return crawl.error_message;
+  const key = `seo.empty.failedReason.${crawl.error_category}`;
+  const text = t(key, { status: reason.replace('http_', '') });
+  return text === key ? t('seo.empty.failedReason.other') : text;
+}
+
 function ScoreRing({ score }: { score: number | null }) {
   if (score === null) return <div className="text-3xl font-semibold text-muted-foreground">—</div>;
   const color = score >= 80 ? 'text-emerald-500' : score >= 50 ? 'text-amber-500' : 'text-destructive';
@@ -337,12 +346,13 @@ function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId:
   }
 
   if (crawl.status === 'failed') {
+    const reason = crawlFailureText(t, crawl);
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <XCircle className="h-10 w-10 text-destructive" />
           <h3 className="text-lg font-semibold">{t('seo.empty.failedTitle')}</h3>
-          {crawl.error_message && <p className="max-w-md text-sm text-muted-foreground">{crawl.error_message}</p>}
+          {reason && <p className="max-w-md text-sm text-muted-foreground">{reason}</p>}
           <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
             <RefreshCw className="h-4 w-4" /> {t('seo.empty.failedCta')}
           </Button>

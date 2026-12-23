@@ -672,9 +672,10 @@
     function doUnsubscribe(cid) {
       var channel = buildChannel(cid);
       if (!subscribedChannels[channel]) return;
-      command('unsubscribe', { channel: channel })
-        .then(function () { delete subscribedChannels[channel]; })
-        .catch(noop);
+      // Left from here on: opened again before the answer, it is subscribed
+      // again (the server takes a socket's commands in their order).
+      delete subscribedChannels[channel];
+      command('unsubscribe', { channel: channel }).catch(noop);
     }
 
     return {

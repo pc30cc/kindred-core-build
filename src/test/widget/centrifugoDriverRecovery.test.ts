@@ -238,6 +238,30 @@ describe('a conversation whose subscription fails', () => {
     expect(socket().frames.filter((f) => f.unsubscribe).map((f) => f.unsubscribe!.channel)).toEqual([channelOf(CID)]);
   });
 
+  it('left and opened again before the server said it is left: it is subscribed again', async () => {
+    let left: (() => void) | null = null;
+    FakeSocket.reply = (f) => {
+      if (!f.unsubscribe) return f.connect ? { connect: { client: 'c1' } } : f.subscribe ? { subscribe: {} } : {};
+      const s = socket();
+      left = () => s.push({ id: f.id, unsubscribe: {} });
+      return null;
+    };
+    const h = start();
+    await online(h);
+    expect(h.acks).toHaveLength(1);
+    h.driver.unsubscribeConversation(CID);
+    h.driver.subscribeConversation(CID);
+    await flush();
+    left!();
+    await flush();
+    expect(socket().frames.filter((f) => f.subscribe || f.unsubscribe).map((f) => (f.subscribe ? 'in' : 'out'))).toEqual(['in', 'out', 'in']);
+    expect(h.acks).toHaveLength(2);
+    // It counts as subscribed, whatever the late answer said: leaving it says so once more.
+    h.driver.unsubscribeConversation(CID);
+    expect(socket().frames.filter((f) => f.unsubscribe)).toHaveLength(2);
+    expect(h.fallbacks).toEqual([]);
+  });
+
   it('a socket that closes ends the retries; the next one subscribes afresh', async () => {
     const h = start({ subscribe: [{ status: 503 }, okSubscribe(CID)] });
     await online(h);

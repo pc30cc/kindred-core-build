@@ -248,7 +248,9 @@ describe('the loader on a page where the widget is closed', () => {
     expect(root.querySelector('.smart-nudge:not(.leaving)')).not.toBeNull();
     bubble!.dispatchEvent(new Event('focusout'));
     await wait(1300);
-    expect(root.querySelector('.smart-nudge:not(.leaving)')).toBeNull();
+    // This bubble: the engine here matches on every pass, so the loop may
+    // already have put the next one up.
+    expect(bubble!.isConnected && !bubble!.classList.contains('leaving')).toBe(false);
   }, 15_000);
 
   it('V-26: the shell carries the widget\'s language', async () => {

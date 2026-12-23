@@ -737,9 +737,11 @@ export default function InboxPage() {
   // enough.
   // The revision is the NEWEST message: an older page put before the rows
   // is no new message (useKeepScrollOnPrepend keeps the reader's place).
+  const newestMessage = rawMessages?.[rawMessages.length - 1];
   useStickToBottom(messagesContainerRef, messagesContentRef, {
     conversationKey: selectedId,
-    revision: rawMessages?.length ? rawMessages[rawMessages.length - 1]?.id : undefined,
+    revision: newestMessage?.id,
+    own: !!user && newestMessage?.sender_type === 'agent' && newestMessage.sender_id === user.id,
   });
   const keepScroll = useKeepScrollOnPrepend(messagesContainerRef, rawMessages);
 

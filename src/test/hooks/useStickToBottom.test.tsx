@@ -29,12 +29,12 @@ class FakeResizeObserver {
   disconnect() { resizeCallbacks = resizeCallbacks.filter((f) => f !== this.fire); }
 }
 
-interface Harness { conversationKey: string | null; revision: unknown }
+interface Harness { conversationKey: string | null; revision: unknown; own?: boolean }
 
-function Host({ conversationKey, revision }: Harness) {
+function Host({ conversationKey, revision, own }: Harness) {
   const container = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  useStickToBottom(container, content, { conversationKey, revision });
+  useStickToBottom(container, content, { conversationKey, revision, own });
   return (
     <div ref={container} data-testid="container">
       <div ref={content}>rows</div>
@@ -130,6 +130,17 @@ describe('a message arriving', () => {
   });
 });
 
+describe('a message the reader sent', () => {
+  it('is shown to them, also when they had scrolled up', () => {
+    const { view, el } = setup({ conversationKey: 'c1', revision: 1 });
+    el.scrollTop = 0;
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    calls = [];
+    act(() => { view.rerender(<Host conversationKey="c1" revision={2} own />); });
+    expect(calls).toEqual([{ top: CONTENT_HEIGHT, behavior: 'smooth' }]);
+  });
+});
+
 describe('content that lands late', () => {
   it('re-pins when an image grows the thread under the newest message', () => {
     // The whole reason the widget needed a ResizeObserver: the first scroll
@@ -181,6 +192,49 @@ describe('a thread pane that mounts later', () => {
 
     act(() => { resizeCallbacks.forEach((fire) => fire()); });
     expect(calls).toEqual([{ top: CONTENT_HEIGHT, behavior: 'auto' }]);
+  });
+
+  it('leaves a reader who scrolled up in a thread opened after mount', () => {
+    // New messages, late images and older pages all come here: the scroll has
+    // to be heard in a pane that was not there on the first render.
+    const view = render(<LateHost conversationKey={null} revision={0} />);
+    act(() => { view.rerender(<LateHost conversationKey="c1" revision={1} />); });
+    const el = view.getByTestId('container');
+    el.scrollTop = 0;
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    calls = [];
+
+    act(() => { resizeCallbacks.forEach((fire) => fire()); });
+    act(() => { view.rerender(<LateHost conversationKey="c1" revision={2} />); });
+    expect(calls).toEqual([]);
+  });
+
+  it('works in a pane that comes after its conversation was selected, and in the next one', () => {
+    // A deep link selects before the list has the row; the Colleagues view
+    // takes the pane away and gives a new one back.
+    function PaneHost({ shown }: { shown: boolean }) {
+      const container = useRef<HTMLDivElement>(null);
+      const content = useRef<HTMLDivElement>(null);
+      useStickToBottom(container, content, { conversationKey: 'c1', revision: 1 });
+      return shown ? <div ref={container} data-testid="container"><div ref={content}>rows</div></div> : null;
+    }
+    const view = render(<PaneHost shown={false} />);
+    for (let round = 0; round < 2; round += 1) {
+      calls = [];
+      act(() => { view.rerender(<PaneHost shown />); });
+      expect(calls.at(-1)).toEqual({ top: CONTENT_HEIGHT, behavior: 'auto' });
+      expect(resizeCallbacks).toHaveLength(1);
+
+      const el = view.getByTestId('container');
+      el.scrollTop = 0;
+      act(() => { el.dispatchEvent(new Event('scroll')); });
+      calls = [];
+      act(() => { resizeCallbacks.forEach((fire) => fire()); });
+      expect(calls).toEqual([]);
+
+      act(() => { view.rerender(<PaneHost shown={false} />); });
+      expect(resizeCallbacks).toHaveLength(0);
+    }
   });
 });
 

@@ -22,17 +22,18 @@ const PRECACHE_URLS = __PRECACHE_URLS__;
 const LAZY_URLS = __LAZY_URLS__;
 const OFFLINE_FALLBACK_URL = '/index.html';
 
+// Once its files are cached the worker is "installed, waiting to activate";
+// the client decides when to actually hand control over (see the SKIP_WAITING
+// message handler below), so an already-open tab is never yanked out from
+// under a mid-conversation operator without their say-so.
+//
+// A file that fails fails the install: the browser then keeps the worker it
+// has, with that one's complete cache, and tries this one again at its next
+// check. An install that passed without its files would never be tried again,
+// and taking over (`activate`) deletes the cache that could open the app
+// offline.
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      // Move to "installed, waiting to activate" immediately; the client
-      // decides when to actually hand control over (see the SKIP_WAITING
-      // message handler below), so an already-open tab is never yanked out
-      // from under a mid-conversation operator without their say-so.
-      .catch(() => undefined),
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)));
 });
 
 self.addEventListener('activate', (event) => {

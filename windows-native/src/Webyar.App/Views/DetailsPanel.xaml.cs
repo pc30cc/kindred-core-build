@@ -244,7 +244,7 @@ public sealed partial class DetailsPanel : UserControl
 
     private async void OnAddNote(object sender, RoutedEventArgs e)
     {
-        var body = NoteInput.Text.Trim();
+        var body = TypedText.Clean(NoteInput.Text);
         if (body.Length == 0 || _conversation is not { } c || Host.Workspace is not { } ws) return;
         AddNoteButton.IsEnabled = false;
         try

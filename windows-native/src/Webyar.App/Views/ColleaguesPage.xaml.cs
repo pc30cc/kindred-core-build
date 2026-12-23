@@ -419,7 +419,7 @@ public sealed partial class ColleaguesPage : Page
 
     private async void OnSend(object sender, RoutedEventArgs e)
     {
-        var body = Composer.Text.Trim();
+        var body = TypedText.Clean(Composer.Text);
         var file = _pendingFile;
         if ((body.Length == 0 && file is null) || _peer is not { } peer || Host.Workspace is not { } ws) return;
         var s = Host.Strings;

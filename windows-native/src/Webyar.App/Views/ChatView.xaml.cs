@@ -578,7 +578,7 @@ public sealed partial class ChatView : UserControl
 
     private async void OnSend(object sender, RoutedEventArgs e)
     {
-        var body = Composer.Text.Trim();
+        var body = TypedText.Clean(Composer.Text);
         var file = _pendingFile;
         if ((body.Length == 0 && file is null) || _id is not { } id || Host.Workspace is not { } ws) return;
         if (_aiMode)

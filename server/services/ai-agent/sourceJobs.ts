@@ -81,28 +81,41 @@ export type QueuedWebsiteCrawl =
   | { ok: false; error: 'no_failed_job' }
   | { ok: false; error: 'plan_limit_reached'; limit: number; used: number };
 
+interface WebsiteCrawlRequest {
+  workspaceId: string;
+  sourceId: string;
+  jobType: 'website_sync' | 'website_rebuild';
+  createdBy: string | null;
+  metadata?: Record<string, unknown>;
+  afterFailureOnly?: boolean;
+  withoutPlanLimit?: boolean;
+  priority?: number;
+}
+
+/** The last crawl asked for in each workspace, until it is answered. */
+const lastAsked = new Map<string, Promise<unknown>>();
+
 /**
  * The one way a website crawl is started, whatever asks for it (a sync, a
- * retry, a rebuild, the source's refresh interval): the source's job that already waits or runs is the
- * answer; otherwise the new one counts towards the plan's monthly sync jobs
- * (-1 is no ceiling, and platform admins are not counted against it).
+ * retry, a rebuild, the source's refresh interval): the source's job that
+ * already waits or runs is the answer; otherwise the new one counts towards
+ * the plan's monthly sync jobs (-1 is no ceiling, and platform admins are not
+ * counted against it). A workspace's requests are answered in turn, so each
+ * counts the job of the one before it.
  * `afterFailureOnly` starts one only when the source's latest job failed.
  * `priority` is the job's place in the queue (100 unless given, the lowest
  * number first); a waiting job someone asks for again takes the better one.
  */
-export async function queueWebsiteCrawl(
-  config: ServerConfig,
-  args: {
-    workspaceId: string;
-    sourceId: string;
-    jobType: 'website_sync' | 'website_rebuild';
-    createdBy: string | null;
-    metadata?: Record<string, unknown>;
-    afterFailureOnly?: boolean;
-    withoutPlanLimit?: boolean;
-    priority?: number;
-  },
-): Promise<QueuedWebsiteCrawl> {
+export function queueWebsiteCrawl(config: ServerConfig, args: WebsiteCrawlRequest): Promise<QueuedWebsiteCrawl> {
+  const answer = (lastAsked.get(args.workspaceId) ?? Promise.resolve()).then(() => answerCrawlRequest(config, args));
+  const answered = answer.then(() => {}, () => {}).then(() => {
+    if (lastAsked.get(args.workspaceId) === answered) lastAsked.delete(args.workspaceId);
+  });
+  lastAsked.set(args.workspaceId, answered);
+  return answer;
+}
+
+async function answerCrawlRequest(config: ServerConfig, args: WebsiteCrawlRequest): Promise<QueuedWebsiteCrawl> {
   const sb = getServiceClient(config);
   const latestJob = async (statuses?: SourceJobStatus[]) => {
     let q = sb.from('ai_source_sync_jobs').select('id, status').eq('source_id', args.sourceId);

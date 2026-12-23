@@ -44,6 +44,7 @@ vi.mock('../../../server/services/ai-agent/limits.js', async (importOriginal) =>
 
 import '../../../server/lib/asyncErrors'; // as server/index.ts: a rejected handler answers 500
 import { knowledgeRouter } from '../../../server/routes/ai-agent/knowledge';
+import { queueWebsiteCrawl } from '../../../server/services/ai-agent/sourceJobs';
 
 const app = express();
 app.use(express.json());
@@ -111,6 +112,25 @@ describe('the monthly sync jobs of a plan', () => {
     jobs().push(job(), job(), job(), job(), job({ status: 'failed' }));
     expect((await call()).status).toBe(200);
     expect(jobs()).toHaveLength(6);
+  });
+
+  it('crawls asked for at the same time are answered in turn: one of a site, and as many as the month has left', async () => {
+    const ask = (sourceId: string) => queueWebsiteCrawl({} as never, { workspaceId: WS, sourceId, jobType: 'website_sync', createdBy: 'owner' });
+    const oneSite = await Promise.all([ask(SITE), ask(SITE), ask(SITE)]);
+    expect(oneSite.map((a) => a.ok && a.reused)).toEqual([false, true, true]);
+    expect(jobs()).toHaveLength(1);
+
+    jobs().push(job(), job());
+    const sites = await Promise.all(['site-a', 'site-b', 'site-c', 'site-d'].map(ask));
+    expect(sites.map((a) => a.ok)).toEqual([true, true, false, false]);
+    expect(jobs()).toHaveLength(5);
+  });
+
+  it('a request that failed does not hold up the next one', async () => {
+    db.failOn.add('ai_source_sync_jobs:select');
+    expect((await CRAWL_ROUTES.sync()).status).toBe(500);
+    db.failOn.clear();
+    expect((await CRAWL_ROUTES.sync()).status).toBe(200);
   });
 
   it('a plan without a ceiling (-1) starts any number', async () => {

@@ -22,6 +22,7 @@
 import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
+import { WEBSITE_JOB_TYPES } from '../../server/services/ai-agent/limits.js';
 import { processOne, getWorkerInfo } from '../../server/services/ai-agent/sourceWorker.js';
 import { IdleBackoff } from '../../server/services/jobs/idleBackoff.js';
 
@@ -59,7 +60,6 @@ function buildConfig(): ServerConfig {
   };
 }
 
-const WEBSITE_JOB_TYPES = ['website_sync', 'website_rebuild'];
 const FILE_JOB_TYPES = ['file_ingest'];
 
 /**

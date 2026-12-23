@@ -246,7 +246,9 @@ export function RecordingTimeline({
       ) : (
         <audio {...mediaCommon} />
       )}
-      <div className="mt-2 select-none">
+      {/* A recording runs from left to right in every language, as the
+          browser's own player above it does. */}
+      <div className="mt-2 select-none" dir="ltr">
         <div
           ref={barRef}
           role="slider"

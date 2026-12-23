@@ -789,7 +789,7 @@
   function createLifecycleFSM() {
     var TRANSITIONS = {
       bootstrapping:     ['restoring_session', 'unavailable', 'auth_expired', 'failed', 'idle'],
-      restoring_session: ['connecting', 'offline', 'unavailable', 'failed', 'idle'],
+      restoring_session: ['connecting', 'unavailable', 'failed', 'idle'],
       connecting:        ['subscribing', 'connected', 'degraded', 'reconnecting', 'offline', 'unavailable', 'auth_expired', 'failed', 'idle'],
       subscribing:       ['connected', 'degraded', 'reconnecting', 'offline', 'auth_expired', 'idle'],
       connected:         ['subscribing', 'reconnecting', 'degraded', 'offline', 'waking', 'auth_expired', 'idle'],
@@ -1917,7 +1917,7 @@
         // at least once before and just came back from a degraded state.
         // Initial connect MUST NOT fire 'reconnect' (it would double-load
         // history and is semantically wrong).
-        var again = cameBack || (everOnline && (prev === 'reconnecting' || prev === 'offline'));
+        var again = everOnline && (cameBack || prev === 'reconnecting' || prev === 'offline');
         cameBack = false;
         everOnline = true;
         if (again) emit('reconnect', { reason: reason || null });
@@ -2533,15 +2533,14 @@
       }
       // Read now that the events are heard: it may have changed since init.
       browserOnline = (typeof navigator === 'undefined') ? true : navigator.onLine !== false;
-      if (!browserOnline) {
-        if (fsm) fsm.transition('offline', 'connect:no-network');
-        else setConnectionState('offline');
-      } else if (fsm) {
+      if (fsm) {
         if (fsm.get() !== 'connecting' && fsm.get() !== 'reconnecting' && fsm.get() !== 'subscribing') {
           fsm.transition('connecting', 'connect');
         }
+        // From 'connecting': the first state ('restoring_session') leads nowhere else.
+        if (!browserOnline) fsm.transition('offline', 'connect:no-network');
       } else {
-        setConnectionState('connecting');
+        setConnectionState(browserOnline ? 'connecting' : 'offline');
       }
       resolveRealtimeAndStart('initial');
     }

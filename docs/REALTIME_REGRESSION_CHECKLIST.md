@@ -157,6 +157,11 @@ do not amend the invariant.
    the next successful open.
 7. **No Edge Functions.** All backend logic runs in the Express server
    under `server/`. See `.lovable/memory/features/architecture.md`.
+8. **No widget state waits without an end.** What the visitor writes is held
+   until the state is sendable, so `subscribing` goes over to polling after 20
+   seconds without an ack (`SUBSCRIBE_WAIT_MS` in `runtime.js`), a chat opened
+   without a network is `offline` until the browser says it is back, and a
+   driver that was replaced no longer changes the state.
 
 ---
 

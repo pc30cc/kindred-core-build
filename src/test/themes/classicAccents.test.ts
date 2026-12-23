@@ -5,6 +5,8 @@
  *
  *   - Text reads at least 4.5:1 on a hovered or selected row (--accent and
  *     the side menu's), and in dark mode on the main button and as a link too.
+ *   - In dark mode, and in the monochrome mode's both, the focus ring stands
+ *     out from the page and from the side menu, 3:1.
  *   - The monochrome mode shows no trace of the accent, in either mode.
  *   - The panel themes (Art's family) outrank every accent.
  */
@@ -80,6 +82,20 @@ describe('text reads on what an accent colours', () => {
         }
       });
     }
+  }
+});
+
+describe('the focus ring stands out', () => {
+  const rows: Array<[string, string]> = [['--ring', '--background'], ['--ring', '--card'], ['--sidebar-ring', '--sidebar-background']];
+  const looks: Look[] = [
+    ...MODES.map((mode): Look => ({ accent: 'blue', mode, mono: true })),
+    ...ACCENTS.map((accent): Look => ({ accent, mode: 'dark' })),
+  ];
+  for (const look of looks) {
+    it(`${look.mono ? 'monochrome' : look.accent}, ${look.mode}`, () => {
+      const t = worn(look);
+      for (const [ring, on] of rows) expect(contrast(t, ring, on), `${ring} on ${on}`).toBeGreaterThanOrEqual(3);
+    });
   }
 });
 

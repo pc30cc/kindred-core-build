@@ -964,12 +964,16 @@ html[data-ui-chroma="mono"] {
 html[data-ui-chroma="mono"].dark {
   --primary: 220 8% 78%;
   --primary-foreground: 220 14% 12%;
+  --ring: 220 8% 78%;
+  --gold: 220 8% 78%;
   --accent: 220 10% 20%;
   --accent-foreground: 220 8% 86%;
   --sidebar-primary: 220 8% 78%;
   --sidebar-primary-foreground: 220 14% 12%;
   --sidebar-accent: 220 10% 20%;
   --sidebar-accent-foreground: 220 8% 86%;
+  --sidebar-ring: 220 8% 78%;
+  --gradient-primary: linear-gradient(135deg, hsl(220 8% 78%), hsl(220 8% 66%));
 }
 
 /* ── iOS native shell safe areas (notch, Dynamic Island, home indicator) ──

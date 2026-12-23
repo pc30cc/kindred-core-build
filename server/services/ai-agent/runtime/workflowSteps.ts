@@ -5,6 +5,8 @@
  * Never throws. Unknown shapes resolve to actionType="unknown".
  */
 
+import { RUNTIME_ACTION_NAMES } from '../../../../shared/aiWorkflows.js';
+
 export interface NormalizedWorkflowStep {
   stepIndex: number;
   raw: any;
@@ -128,6 +130,22 @@ function buildPayload(step: any, actionType: string): Record<string, any> {
   if (actionType === 'send_message' && base.continue_ai === undefined) base.continue_ai = true;
 
   return base;
+}
+
+/** The steps as they are stored: the editor's names become the runtime's. */
+export function stepsToStore<T>(steps: T[]): T[] {
+  return steps.map((step) => {
+    const action = (step as { action?: { type?: unknown } | null } | null)?.action;
+    const name = action && typeof action === 'object' ? RUNTIME_ACTION_NAMES[String(action.type)] : undefined;
+    return name ? { ...step, action: { ...action, type: name } } : step;
+  });
+}
+
+/** A message or question stored under the editor's name (shared/aiWorkflows.ts). */
+export function awaitsSaving(step: NormalizedWorkflowStep): boolean {
+  const raw = step.raw as { type?: unknown; action_type?: unknown; action?: { type?: unknown } | null } | null;
+  return [raw?.type, raw?.action_type, raw?.action?.type]
+    .some((name) => String(name ?? '').toLowerCase().trim() in RUNTIME_ACTION_NAMES);
 }
 
 export function normalizeWorkflowSteps(stepsJson: unknown): NormalizedWorkflowStep[] {

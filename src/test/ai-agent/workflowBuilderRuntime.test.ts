@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { LIVE_WORKFLOW_ACTIONS, LIVE_WORKFLOW_TRIGGERS } from '../../../shared/aiWorkflows';
 import { classifyWorkflowStep, evaluateWorkflows } from '../../../server/services/ai-agent/runtime/workflowRuntime.js';
-import { normalizeWorkflowSteps, pickStepMessage } from '../../../server/services/ai-agent/runtime/workflowSteps.js';
+import { normalizeWorkflowSteps, pickStepMessage, stepsToStore } from '../../../server/services/ai-agent/runtime/workflowSteps.js';
 import { ALLOWED_ACTION_TYPES, ALLOWED_TRIGGERS, previewWorkflow, validateWorkflow } from '../../../server/services/ai-agent/workflows/validate.js';
 
 /** A step as the editor stores it. */
@@ -27,11 +27,22 @@ describe('the editor’s steps at runtime', () => {
   it.each([
     ['send_ai_message', { message: 'سلام' }, 'send_message'],
     ['ask_visitor_question', { message: 'کدام پلن؟' }, 'ask_question'],
-  ])('%s runs with its text', (type, fields, actionType) => {
-    const [n] = normalizeWorkflowSteps([step(type, fields)]);
+  ])('%s runs with its text once it is saved', (type, fields, actionType) => {
+    const [n] = normalizeWorkflowSteps(stepsToStore([step(type, fields)]));
     expect(n.actionType).toBe(actionType);
     expect(classifyWorkflowStep(n).capability).toBe('executed');
     expect(pickStepMessage(n.payload, 'fa')).toBe(fields.message);
+  });
+
+  it('a message stored before messages were sent is not sent until it is saved again', () => {
+    const [stored, handoff] = normalizeWorkflowSteps([step('send_ai_message', { message: 'old text' }), step('handoff')]);
+    expect(classifyWorkflowStep(stored)).toEqual({ capability: 'planned', reason: 'saved_before_it_ran' });
+    expect(classifyWorkflowStep(handoff).capability).toBe('executed');
+  });
+
+  it('storing changes the name only', () => {
+    const steps = [step('ask_visitor_question', { message: 'x', continue_ai: true }), condition('language_equals', 'tr'), step('handoff')];
+    expect(stepsToStore(steps)).toEqual([step('ask_question', { message: 'x', continue_ai: true }), steps[1], steps[2]]);
   });
 
   it('a tag and a priority keep their value; a nested payload still wins', () => {
@@ -45,7 +56,7 @@ describe('the editor’s steps at runtime', () => {
 
   it('the editor offers exactly the actions the runtime runs', () => {
     const runs = ALLOWED_ACTION_TYPES.filter((type) => (
-      classifyWorkflowStep(normalizeWorkflowSteps([step(type, { message: 'x', tag: 'x' })])[0]).capability === 'executed'));
+      classifyWorkflowStep(normalizeWorkflowSteps(stepsToStore([step(type, { message: 'x', tag: 'x' })]))[0]).capability === 'executed'));
     expect(runs.filter((type) => type !== 'send_message' && type !== 'ask_question').sort()).toEqual([...LIVE_WORKFLOW_ACTIONS].sort());
     expect(ALLOWED_TRIGGERS).toEqual(expect.arrayContaining([...LIVE_WORKFLOW_TRIGGERS]));
   });

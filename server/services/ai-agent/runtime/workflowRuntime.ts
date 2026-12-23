@@ -9,7 +9,7 @@
 import type { WorkflowRecord } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
-import { normalizeWorkflowSteps, type NormalizedWorkflowStep } from './workflowSteps.js';
+import { awaitsSaving, normalizeWorkflowSteps, type NormalizedWorkflowStep } from './workflowSteps.js';
 
 export type WorkflowEventType =
   | 'visitor_first_message'
@@ -108,6 +108,8 @@ export function classifyWorkflowStep(
   if (!a || a === 'unknown') return { capability: 'blocked', reason: 'unknown_action' };
   if (WORKFLOW_EXECUTION_BLOCKED_ACTIONS.has(a)) return { capability: 'blocked', reason: `blocked:${a}` };
   if (WORKFLOW_EXECUTION_PLANNED_ACTIONS.has(a)) return { capability: 'planned', reason: `planned:${a}` };
+
+  if (awaitsSaving(step)) return { capability: 'planned', reason: 'saved_before_it_ran' };
 
   // Capability gates for safe-but-conditional actions.
   if (a === 'add_internal_note' && !caps.supportsInternalNotes) return { capability: 'planned', reason: 'internal_note_not_supported' };

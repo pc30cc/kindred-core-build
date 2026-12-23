@@ -91,3 +91,41 @@ it('a saved workflow that does not run says so in the list', async () => {
   await screen.findByText('Waiting one');
   expect(screen.getAllByText(/not.*runtime|runtime.*not/i)).toHaveLength(1);
 });
+
+it('a message saved before it was ever sent says so, and stored steps of any shape are shown', async () => {
+  api.listWorkflows.mockResolvedValue({ items: [
+    workflow({ steps_json: [{ type: 'action', action: { type: 'send_ai_message', message: 'old text' } }] }),
+    workflow({ id: 'w-2', name: 'Odd one', steps_json: { steps: [] } }),
+    workflow({ id: 'w-3', name: 'Older one', steps_json: [{ type: 'handoff' }, { type: 'action', action: 'handoff' }] }),
+  ] });
+  render(<WorkflowPage />);
+  await screen.findByText('Odd one');
+  expect(screen.getAllByText(/sent after you save it again/)).toHaveLength(1);
+  for (const n of [1, 2]) {
+    fireEvent.click(screen.getAllByTitle('Edit')[n]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateWorkflow).toHaveBeenCalledTimes(n));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  }
+  expect(api.updateWorkflow.mock.calls[1][1].steps_json).toEqual([{ type: 'handoff' }, { type: 'action', action: 'handoff' }]);
+});
+
+it('saving keeps the event, the conditions and the nested text a workflow came with', async () => {
+  const conditions = [{ type: 'language_equals', value: 'tr' }];
+  api.listWorkflows.mockResolvedValue({ items: [workflow({
+    trigger_json: { event: 'human_requested', conditions },
+    steps_json: [{ type: 'action', action: { type: 'send_message', payload: { message: 'stored text' } } }],
+  })] });
+  render(<WorkflowPage />);
+  await screen.findByText('Saved one');
+  fireEvent.click(screen.getByTitle('Edit'));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByPlaceholderText('Message template…')).toHaveValue('stored text');
+  fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+  await waitFor(() => expect(api.updateWorkflow).toHaveBeenCalledTimes(1));
+  expect(api.updateWorkflow.mock.calls[0][1]).toMatchObject({
+    trigger_json: { type: 'human_requested', conditions },
+    steps_json: [{ type: 'action', action: { type: 'send_ai_message', message: 'stored text' } }],
+  });
+});

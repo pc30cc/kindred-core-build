@@ -14,7 +14,9 @@
  * "return returning visitors to the same operator", migration 278).
  *
  * Cached in-memory for 30s. Fail-open with safe defaults if the row is
- * missing or unreadable.
+ * missing or unreadable, for the routing: a failed read answers with the
+ * last policy read, else the defaults, and is never kept. A save, and what
+ * the Super Admin is shown, read the stored policy itself or fail.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -55,25 +57,30 @@ function normalize(raw: unknown): GlobalAdvancedRouting {
   };
 }
 
-/** Read the global advanced-routing policy, with caching + safe defaults. */
+/**
+ * Read the global advanced-routing policy, with caching + safe defaults.
+ * `strict` reads the stored policy past the cache and throws when it cannot.
+ */
 export async function loadGlobalAdvancedRouting(
   config: ServerConfig,
+  opts: { strict?: boolean } = {},
 ): Promise<GlobalAdvancedRouting> {
-  if (freshCache()) return cache!.value;
+  if (!opts.strict && freshCache()) return cache!.value;
   try {
     const sb = getServiceClient(config);
-    const { data } = await sb
+    const { data, error } = await sb
       .from('app_runtime_config')
       .select('value')
       .eq('key', RUNTIME_KEY)
       .maybeSingle();
+    if (error) throw new Error(error.message);
     const value = normalize(data?.value);
     cache = { value, ts: Date.now() };
     return value;
-  } catch {
-    const value = { ...DEFAULT_GLOBAL_ADVANCED_ROUTING };
-    cache = { value, ts: Date.now() };
-    return value;
+  } catch (err) {
+    if (opts.strict) throw err;
+    console.warn('[routing] the global routing policy could not be read:', err instanceof Error ? err.message : err);
+    return cache?.value ?? { ...DEFAULT_GLOBAL_ADVANCED_ROUTING };
   }
 }
 
@@ -83,7 +90,7 @@ export async function saveGlobalAdvancedRouting(
   patch: Partial<GlobalAdvancedRouting>,
 ): Promise<GlobalAdvancedRouting> {
   const sb = getServiceClient(config);
-  const current = await loadGlobalAdvancedRouting(config);
+  const current = await loadGlobalAdvancedRouting(config, { strict: true });
   const merged = normalize({ ...current, ...patch });
   const { error } = await sb
     .from('app_runtime_config')

@@ -6,6 +6,7 @@
  * limits and response shapes are unchanged from the original file.
  */
 import express, { type Request, type Response, type Router } from 'express';
+import { z } from 'zod';
 import type { ServerConfig } from '../../config.js';
 import {
   getPlatformAiAgentSettings,
@@ -26,6 +27,41 @@ type ConfiguredRequest = Request & { serverConfig?: ServerConfig };
 function errorMessageOf(e: unknown): string | undefined {
   return (e as { message?: string } | null | undefined)?.message;
 }
+
+/** Logs what failed and answers 500 with a code, never with the database's text. */
+function failed(res: Response, code: string, e: unknown) {
+  console.error(`[ai-agent] ${code}:`, errorMessageOf(e) ?? e);
+  return res.status(500).json({ error: code });
+}
+
+/** A whole number an `integer` column holds. */
+const count = z.number().int().min(0).max(2_147_483_647);
+
+/** The settings a PATCH may carry (PATCHABLE_KEYS in platformSettings.ts), each in its column's type. */
+const settingsPatchSchema = z.object({
+  ai_agent_enabled: z.boolean(),
+  customer_ai_agent_visible: z.boolean(),
+  advanced_tools_enabled: z.boolean(),
+  regression_runner_enabled: z.boolean(),
+  source_health_visible_to_customers: z.boolean(),
+  test_harness_visible_to_customers: z.boolean(),
+  operator_assist_enabled: z.boolean(),
+  auto_answer_enabled: z.boolean(),
+  learning_enabled: z.boolean(),
+  files_enabled: z.boolean(),
+  websites_enabled: z.boolean(),
+  qna_enabled: z.boolean(),
+  kb_enabled: z.boolean(),
+  max_customer_visible_nav_items: count,
+  disabled_message: z.string().nullable(),
+  ai_proactive_nudge_enabled: z.boolean(),
+  ai_proactive_default_mode: z.enum(['off', 'conservative', 'balanced', 'active']),
+  ai_proactive_max_per_session_ceiling: count,
+  ai_proactive_min_cooldown_seconds_ceiling: count,
+  ai_proactive_max_evaluations_per_session_ceiling: count,
+  ai_proactive_max_message_length: count,
+  ai_proactive_min_confidence_floor: z.number().min(0).max(1),
+}).partial();
 
 /**
  * In-handler platform-admin check for the read-only /platform/* endpoints.
@@ -64,24 +100,28 @@ platformRouter.get('/platform/settings', async (req: Request, res: Response) => 
     const settings = await getPlatformAiAgentSettings(config);
     return res.json({ settings });
   } catch (e: unknown) {
-    return res.status(500).json({ error: errorMessageOf(e) || 'platform_settings_read_failed' });
+    return failed(res, 'platform_settings_read_failed', e);
   }
 });
 
 // ─── E12 Super Admin: PATCH /platform/settings ───
-// Guarded by ADVANCED_PATH_PATTERNS middleware (admin-only). Sanitizes
-// the patch body to a whitelist; ignores unknown keys.
+// Guarded by ADVANCED_PATH_PATTERNS middleware (admin-only). Checks
+// the settings it knows (400 for a wrong value); ignores unknown keys.
 platformRouter.patch('/platform/settings', async (req: Request, res: Response) => {
   const config = (req as ConfiguredRequest).serverConfig as ServerConfig;
   const { userId } = await resolveCurrentUserId(req, config);
   if (!userId) return res.status(401).json({ error: 'unauthenticated' });
+  const parsed = settingsPatchSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten().fieldErrors });
+  }
   try {
     // Phase 6-S5-R5 — capture the PREVIOUS state so we can detect the real
     // false → true transition instead of fanning out on every patch.
     const previous = await getPlatformAiAgentSettings(config);
     const settings = await updatePlatformAiAgentSettings(
       config,
-      (req.body || {}) as Record<string, unknown>,
+      parsed.data,
       userId,
     );
     // Every widget's AI snapshot depends on these switches, on every node.
@@ -109,7 +149,7 @@ platformRouter.patch('/platform/settings', async (req: Request, res: Response) =
     if (String(errorMessageOf(e)) === 'forbidden') {
       return res.status(403).json({ error: 'forbidden' });
     }
-    return res.status(500).json({ error: errorMessageOf(e) || 'platform_settings_update_failed' });
+    return failed(res, 'platform_settings_update_failed', e);
   }
 });
 
@@ -167,6 +207,6 @@ platformRouter.get('/platform/ai-proactive-stats', async (req: Request, res: Res
       last24h: failures,
     });
   } catch (e: unknown) {
-    return res.status(500).json({ error: errorMessageOf(e) || 'ai_proactive_stats_failed' });
+    return failed(res, 'ai_proactive_stats_failed', e);
   }
 });

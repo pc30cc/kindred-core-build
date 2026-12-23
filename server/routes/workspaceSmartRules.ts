@@ -8,25 +8,32 @@
  * columns that `loadPublicSmartRules` serves to visitors.
  */
 import { Router } from 'express';
+import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { wholeNumberIn } from '../lib/pageParams.js';
+import { isPlainObject } from '../lib/secretRedaction.js';
 import {
   validateSmartRuleForPublish,
+  SMART_LIMITS,
   SMART_SNAPSHOT_CONFIG_KEYS,
+  SMART_STATUSES,
 } from '../../src/lib/widget/smartRules.js';
 import { resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
 import { evaluateAiProactiveEligibility, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
 
 export const workspaceSmartRulesRouter = Router();
 
-/** A thrown error's message (PostgREST errors are plain objects), as the JSON body names it. */
+/** Logs a failure and names it for the JSON body: a code, never the database's text. */
 function errorText(err: unknown): string {
-  const message = (err as { message?: unknown } | null)?.message;
-  return typeof message === 'string' && message ? message : 'internal_error';
+  console.error('[smart-rules] failed:', (err as { message?: unknown } | null)?.message ?? err);
+  return 'internal_error';
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SELECT = 'id, workspace_id, name, description, status, priority, schema_version, published_version, '
   + 'trigger_config, audience_config, content_config, presentation_config, schedule_config, '
@@ -36,6 +43,7 @@ const SELECT = 'id, workspace_id, name, description, status, priority, schema_ve
 type RuleRow = Record<string, unknown> & { published_version?: unknown; priority?: unknown; schema_version?: unknown };
 
 async function loadRule(sb: ServiceClient, workspaceId: string, ruleId: string): Promise<RuleRow | null> {
+  if (!UUID_RE.test(ruleId)) return null;
   const { data, error } = await sb
     .from('widget_smart_rules')
     .select(SELECT)
@@ -78,7 +86,7 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules/:ruleId/publish', asyn
       .eq('workspace_id', workspaceId)
       .select(SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -106,7 +114,7 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules/:ruleId/unpublish', as
       .eq('workspace_id', workspaceId)
       .select(SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -136,7 +144,7 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules', async (req, res) => {
       .eq('workspace_id', workspaceId)
       .order('priority', { ascending: false })
       .order('updated_at', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     res.json({ rules: data || [] });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });
@@ -160,7 +168,7 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules/stats', async (req, res
       .gte('created_at', since)
       .order('id', { ascending: true })
       .range(from, to), 5000);
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     const map: Record<string, { shown: number; opened: number; dismissed: number; cta: number; conversations: number }> = {};
     for (const row of (data || []) as Array<{ rule_id: string; event_type: string }>) {
       const entry = (map[row.rule_id] ||= { shown: 0, opened: 0, dismissed: 0, cta: 0, conversations: 0 });
@@ -176,20 +184,38 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules/stats', async (req, res
   }
 });
 
-const WRITABLE_KEYS = [
-  'name', 'description', 'status', 'priority', 'schema_version',
-  'trigger_config', 'audience_config', 'content_config', 'presentation_config',
-  'schedule_config', 'frequency_config', 'behavior_config',
-] as const;
+const configSchema = z.custom<Record<string, unknown>>((v) => isPlainObject(v), 'Expected an object');
 
-function pickWritable(body: unknown): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of WRITABLE_KEYS) {
-    if (body && Object.prototype.hasOwnProperty.call(body, key)) out[key] = (body as Record<string, unknown>)[key];
+/**
+ * What a rule's row can hold. A draft may be unfinished, so its configs are
+ * only checked to be objects here; publishing checks them whole.
+ */
+const ruleSchema = z.object({
+  // Characters as the column counts them.
+  name: z.string().refine((v) => v.trim().length > 0 && [...v].length <= SMART_LIMITS.maxNameLength, 'Expected 1 to 80 characters'),
+  description: z.string().nullable().optional(),
+  status: z.enum(SMART_STATUSES).optional(),
+  priority: z.number().int().min(0).max(1000).optional(),
+  schema_version: z.number().int().min(1).max(1000).optional(),
+  trigger_config: configSchema.optional(),
+  audience_config: configSchema.optional(),
+  content_config: configSchema.optional(),
+  presentation_config: configSchema.optional(),
+  schedule_config: configSchema.optional(),
+  frequency_config: configSchema.optional(),
+  behavior_config: configSchema.optional(),
+});
+const rulePatchSchema = ruleSchema.partial();
+
+/** The fields to write, or what is wrong with them, in the shape publishing answers. */
+function readRule(schema: typeof ruleSchema | typeof rulePatchSchema, body: unknown) {
+  const parsed = schema.safeParse(body ?? {});
+  if (!parsed.success) {
+    return { issues: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) };
   }
   // `active` is only reachable through the publish endpoint.
-  if (out.status === 'active') delete out.status;
-  return out;
+  const { status, ...fields } = parsed.data;
+  return { fields: status === undefined || status === 'active' ? fields : { ...fields, status } };
 }
 
 // POST /api/workspaces/:workspaceId/smart-rules  (create draft)
@@ -197,15 +223,16 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules', async (req, res) => 
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  const input = readRule(ruleSchema, req.body);
+  if (input.issues) return res.status(400).json({ error: 'validation_failed', issues: input.issues });
   try {
     const sb = getServiceClient(serverConfigOf(req));
-    const payload = pickWritable(req.body);
     const { data, error } = await sb
       .from('widget_smart_rules')
-      .insert({ ...payload, workspace_id: workspaceId })
+      .insert({ ...input.fields, workspace_id: workspaceId })
       .select(SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -219,16 +246,24 @@ workspaceSmartRulesRouter.patch('/:workspaceId/smart-rules/:ruleId', async (req,
   const { workspaceId, ruleId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  const input = readRule(rulePatchSchema, req.body);
+  if (input.issues) return res.status(400).json({ error: 'validation_failed', issues: input.issues });
   try {
     const sb = getServiceClient(serverConfigOf(req));
+    const rule = await loadRule(sb, workspaceId, ruleId);
+    if (!rule) return res.status(404).json({ error: 'not_found' });
+    // Nothing to write (`active` alone is not): the rule as it is.
+    if (Object.keys(input.fields).length === 0) return res.json({ rule });
     const { data, error } = await sb
       .from('widget_smart_rules')
-      .update(pickWritable(req.body))
+      .update(input.fields)
       .eq('id', ruleId)
       .eq('workspace_id', workspaceId)
       .select(SELECT)
-      .single();
-    if (error) return res.status(500).json({ error: error.message });
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: errorText(error) });
+    // Deleted since it was read.
+    if (!data) return res.status(404).json({ error: 'not_found' });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -242,6 +277,8 @@ workspaceSmartRulesRouter.delete('/:workspaceId/smart-rules/:ruleId', async (req
   const { workspaceId, ruleId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  // No rule has such an id; deleting one that is gone answers the same.
+  if (!UUID_RE.test(ruleId)) return res.json({ ok: true });
   try {
     const sb = getServiceClient(serverConfigOf(req));
     const { error } = await sb
@@ -249,7 +286,7 @@ workspaceSmartRulesRouter.delete('/:workspaceId/smart-rules/:ruleId', async (req
       .delete()
       .eq('id', ruleId)
       .eq('workspace_id', workspaceId);
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ ok: true });
   } catch (err) {
@@ -277,8 +314,28 @@ function pickAiNudgeWritable(body: unknown): Record<string, unknown> {
   if (Array.isArray(out.include_paths)) out.include_paths = out.include_paths.slice(0, 50).map((v: unknown) => String(v).slice(0, 300));
   if (Array.isArray(out.exclude_paths)) out.exclude_paths = out.exclude_paths.slice(0, 50).map((v: unknown) => String(v).slice(0, 300));
   if (typeof out.guidance === 'string') out.guidance = out.guidance.slice(0, 500);
+  if (typeof out.max_per_session === 'number') out.max_per_session = wholeNumberIn(out.max_per_session, 0, 0, 10);
+  if (typeof out.cooldown_seconds === 'number') out.cooldown_seconds = wholeNumberIn(out.cooldown_seconds, 0, 0, 3600);
   return out;
 }
+
+/** The nudge settings in their columns' types, after pickAiNudgeWritable brought them into range. */
+const aiNudgePatchSchema = z.object({
+  enabled: z.boolean(),
+  mode: z.enum(['off', 'conservative', 'balanced', 'active']),
+  include_paths: z.array(z.string()),
+  exclude_paths: z.array(z.string()),
+  guidance: z.string().nullable(),
+  use_kb: z.boolean(),
+  use_journey: z.boolean(),
+  use_returning_visitor: z.boolean(),
+  max_per_session: z.number(),
+  cooldown_seconds: z.number(),
+  stop_after_dismiss: z.boolean(),
+  stop_after_widget_open: z.boolean(),
+  stop_after_conversation: z.boolean(),
+  mobile_enabled: z.boolean(),
+}).partial();
 
 // GET /api/workspaces/:workspaceId/ai-nudge-settings — raw row + platform-clamped effective policy.
 workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings', async (req, res) => {
@@ -305,13 +362,17 @@ workspaceSmartRulesRouter.patch('/:workspaceId/ai-nudge-settings', async (req, r
   try {
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const patch = pickAiNudgeWritable(req.body);
+    const parsed = aiNudgePatchSchema.safeParse(pickAiNudgeWritable(req.body));
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten().fieldErrors });
+    }
+    const patch = parsed.data;
     const { data, error } = await sb
       .from('widget_ai_nudge_settings')
       .upsert({ workspace_id: workspaceId, ...patch }, { onConflict: 'workspace_id' })
       .select('*')
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config carries the nudge's {enabled, mode}.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     const effective = await resolveEffectiveAiNudgePolicy(config, workspaceId);

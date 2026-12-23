@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import {
+  SMART_LIMITS,
   smartRuleSchema,
   validateSmartRuleForPublish,
   type SmartRuleRow,
@@ -164,7 +165,7 @@ export function useDuplicateSmartRule(workspaceId: string | undefined) {
       await callApi(rulesUrl(workspaceId), {
         method: 'POST',
         headers: JSON_HEADERS,
-        body: JSON.stringify({ ...rest, name: `${rule.name} (copy)`, status: 'draft' }),
+        body: JSON.stringify({ ...rest, name: `${Array.from(rule.name).slice(0, SMART_LIMITS.maxNameLength - 7).join('')} (copy)`, status: 'draft' }),
       });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['widget-smart-rules', workspaceId] }),

@@ -123,38 +123,42 @@ export function exportContactsToCSV(contacts: Contact[], columns?: string[]): st
   ]);
 }
 
+/** One pass over the whole text: a line break ends a row only outside quotes. */
 export function parseCSV(text: string): { headers: string[]; rows: string[][] } {
-  const lines = text.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim().length > 0);
-  if (!lines.length) return { headers: [], rows: [] };
-  const parseLine = (line: string): string[] => {
-    const out: string[] = [];
-    let cur = '';
-    let inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQ) {
-        if (ch === '"' && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else if (ch === '"') {
-          inQ = false;
-        } else {
-          cur += ch;
-        }
-      } else {
-        if (ch === '"') inQ = true;
-        else if (ch === ',') {
-          out.push(cur);
-          cur = '';
-        } else cur += ch;
-      }
-    }
-    out.push(cur);
-    return out.map(readCsvText);
+  const lines: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQ = false;
+  const endCell = () => {
+    row.push(readCsvText(cur));
+    cur = '';
   };
-  const headers = parseLine(lines[0]).map((h) => h.trim());
-  const rows = lines.slice(1).map(parseLine);
-  return { headers, rows };
+  const endRow = () => {
+    endCell();
+    // A line with nothing on it is no row.
+    if (row.length > 1 || row[0].trim()) lines.push(row);
+    row = [];
+  };
+  const src = text.replace(/\r\n?/g, '\n');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQ) {
+      if (ch !== '"') cur += ch;
+      else if (src[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else inQ = false;
+    } else if (ch === '"' && !cur.trim()) {
+      // Only the start of a cell opens a quoted one; later it is a character.
+      cur = '';
+      inQ = true;
+    } else if (ch === ',') endCell();
+    else if (ch === '\n') endRow();
+    else cur += ch;
+  }
+  endRow();
+  const [headers = [], ...rows] = lines;
+  return { headers: headers.map((h) => h.trim()), rows };
 }
 
 /** What a CSV column can be imported as; `label` is a translation key. */

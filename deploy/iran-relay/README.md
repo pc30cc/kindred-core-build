@@ -235,7 +235,9 @@ permission to 1.1.1.1 (must be refused): REFUSED 403
 are far apart); `REFUSED 403` for LiveKit means `PEER_IPS` does not list it;
 `ACCEPTED` for the denied peer means the relay is open. `PEER_IP`,
 `PEER_PORT`, `DENIED_PEER` and `PINGS` change what it checks (the file's
-header).
+header). With `TURN_USERNAME` and `TURN_PASSWORD_FILE` in place of the secret
+it checks a TURN server that has none, LiveKit's own
+(`deploy/livekit/README.md` §5.4).
 
 ## Rollout (2026-11-04)
 

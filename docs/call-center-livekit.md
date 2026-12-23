@@ -136,6 +136,10 @@ out. The quick check is `openssl s_client -connect <host>:<port>`: a
 certificate means LiveKit is terminating, "no peer certificate available"
 means it is expecting a proxy to.
 
+What it relays to is the LiveKit version's rule, not a setting: only this
+node's own media address should be accepted. Check it before turning it on and
+after every change of `LIVEKIT_IMAGE_TAG` (`deploy/livekit/README.md` §5.4).
+
 LiveKit mints a TURN credential per participant and delivers it over the
 signalling connection. **LiveKit's own TURN never goes in the admin RTC
 endpoint settings** — a `turn:` URL pasted there has no credentials, which

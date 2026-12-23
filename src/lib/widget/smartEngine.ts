@@ -696,7 +696,10 @@ export interface AiJourneyPage {
 }
 
 export interface AiJourneyPreviousNudge {
+  /** The model's own words for it, any short slug. */
   topic: string;
+  /** normalizeTopicFromPath() of the page it was shown on, when known: what a page's bucket is compared with. */
+  bucket?: string;
   dismissed: boolean;
   engaged: boolean;
 }
@@ -723,6 +726,7 @@ export interface AiProactiveConfig {
   excludePaths?: string[];
   maxPerSession: number;
   cooldownSeconds: number;
+  /** No further nudge in the session once the visitor dismissed one, whatever its topic. */
   stopAfterDismiss?: boolean;
   stopAfterWidgetOpen?: boolean;
   stopAfterConversation?: boolean;
@@ -781,7 +785,7 @@ function normalizePath(path: string): string {
   return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p || '/';
 }
 
-/** Bucket a path into a short topic-like key for dismissal suppression (e.g. "/pricing/enterprise" -> "pricing"). */
+/** Bucket a path into a short topic-like key (e.g. "/pricing/enterprise" -> "pricing"). */
 export function normalizeTopicFromPath(path: string): string {
   const p = normalizePath(path);
   const seg = p.split('/').filter(Boolean)[0] || 'home';
@@ -853,7 +857,7 @@ export function computeAiProactiveScore(ctx: SmartEvalContext, journey: AiJourne
 
   const topic = normalizeTopicFromPath(journey.current.path);
   const prev = journey.previousNudge;
-  if (prev && prev.topic === topic && prev.dismissed) score -= 50;
+  if (prev && (prev.bucket ?? prev.topic) === topic && prev.dismissed) score -= 50;
 
   return score;
 }
@@ -907,8 +911,7 @@ export function evaluateAiProactiveEligibility(
   }
 
   const fs = freqState || {};
-  const dismissedTopics = fs.dismissedTopics || [];
-  if (config.stopAfterDismiss !== false && dismissedTopics.indexOf(topicBucket) !== -1) {
+  if (config.stopAfterDismiss !== false && (fs.dismissedTopics || []).length > 0) {
     return fail('AI_TOPIC_DISMISSED');
   }
   if ((fs.shownInSession || 0) >= Math.max(0, config.maxPerSession)) return fail('AI_MAX_PER_SESSION');

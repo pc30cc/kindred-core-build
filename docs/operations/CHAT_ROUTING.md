@@ -262,7 +262,7 @@ suspended, seat-paused or staff.
 | Receive chats (per member, owner included) | Workspace: Team & departments | `workspace_members.receives_chats` | on |
 | Max (per member) | Team & departments | `workspace_members.max_concurrent_chats` (1–50, empty = the workspace default) | empty |
 | Departments and their members | Team & departments | `workspace_departments`, `workspace_department_members` | none |
-| My availability (Appear offline, Show me as available to visitors, schedule) | Each operator: Availability | `user_availability_prefs` | available, no schedule |
+| My availability (Appear offline, Show me as available to visitors, schedule) | Each operator: Availability | `user_availability_prefs` (`timezone` NULL = never picked: the language's or browser's zone is shown, and stored when the schedule starts, 323) | available, no schedule |
 | My status: Online / Away from desk / Offline | Each operator: the account menu | `user_availability_prefs.manual_away` (282) with `force_offline` | Online |
 | Use the general pool | Super Admin → Widget settings → Routing | global advanced-routing policy, `general_pool_enabled` | on |
 | Return returning visitors to the same operator (platform) | Same page | `last_agent_routing_enabled` (off = off for every workspace) | on |

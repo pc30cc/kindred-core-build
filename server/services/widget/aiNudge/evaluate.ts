@@ -29,6 +29,7 @@ import { parseAiNudgeDecision, type AiNudgeDecision } from './contract.js';
 import {
   evaluateAiProactiveEligibility,
   isSafeSmartUrl,
+  normalizeTopicFromPath,
   type AiJourneyContext,
   type AiJourneyPreviousNudge,
   type AiProactiveFrequencyState,
@@ -84,7 +85,7 @@ async function loadServerFrequencyState(
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const { data: nudges, error } = await sb
       .from('widget_ai_nudges' as any)
-      .select('id, topic, status, created_at, shown_at')
+      .select('id, topic, status, created_at, shown_at, page_path')
       .eq('workspace_id', workspaceId)
       .eq('session_key', trustedSessionKey)
       .in('status', ['shown', 'dismissed', 'clicked', 'converted'])
@@ -92,7 +93,7 @@ async function loadServerFrequencyState(
       .order('created_at', { ascending: false })
       .limit(50);
     if (error) return null;
-    const rows = (nudges || []) as Array<{ id: string; topic: string; status: string; created_at: string; shown_at: string | null }>;
+    const rows = (nudges || []) as Array<{ id: string; topic: string; status: string; created_at: string; shown_at: string | null; page_path?: string | null }>;
     const dismissedTopics = Array.from(new Set(rows.filter((r) => r.status === 'dismissed').map((r) => r.topic)));
     const latest = rows[0] || null;
     return {
@@ -102,6 +103,7 @@ async function loadServerFrequencyState(
       previousNudgeTrusted: latest
         ? {
             topic: latest.topic,
+            bucket: latest.page_path ? normalizeTopicFromPath(latest.page_path) : undefined,
             dismissed: latest.status === 'dismissed',
             engaged: latest.status === 'clicked' || latest.status === 'converted',
           }

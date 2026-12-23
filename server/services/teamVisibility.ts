@@ -14,6 +14,8 @@
  *   - the call center's desk (its presence, status and department lists) and
  *     handing a call on (as if the other were not a member), and the Inbox's
  *     department directory (who is in each);
+ *   - the operator activity report (GET /api/operator-activity/:id/stats),
+ *     when one of the two is an admin who opens it;
  *   - the app icon's badge (push/recipients.ts): a hidden colleague's unread
  *     lines are not counted, since the reader cannot open that thread.
  * Everyone else, the owner and admins included, still sees both. A pair

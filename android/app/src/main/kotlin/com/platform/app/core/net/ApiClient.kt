@@ -1393,11 +1393,16 @@ class ApiClient(
         build(HttpMethod.Patch, "/api/notifications/prefs", body = update)
             .decode<NotificationPrefsResponse>().prefs
 
+    // The phone's zone: what the server shows, and stores with the schedule,
+    // for an operator who never picked one (outside the Iranian edition).
+    private fun availabilityZone(): List<Pair<String, String>> =
+        listOf("tz" to java.util.TimeZone.getDefault().id)
+
     override suspend fun availability(): AvailabilityResponse =
-        build(HttpMethod.Get, "/api/availability").decode()
+        build(HttpMethod.Get, "/api/availability", availabilityZone()).decode()
 
     override suspend fun updateAvailability(update: AvailabilityUpdate): AvailabilityResponse =
-        build(HttpMethod.Patch, "/api/availability", body = update).decode()
+        build(HttpMethod.Patch, "/api/availability", availabilityZone(), body = update).decode()
 
     override suspend fun promotions(workspaceId: String, locale: String): Promotions =
         build(

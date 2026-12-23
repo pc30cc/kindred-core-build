@@ -49,10 +49,41 @@ export interface EmailOtpChallenge {
 
 export class EmailOtpError extends Error {
   code: string;
-  constructor(code: string) {
+  status: number;
+  constructor(code: string, status: number) {
     super(code);
     this.name = 'EmailOtpError';
     this.code = code;
+    this.status = status;
+  }
+}
+
+/**
+ * The code an account is waiting for, kept in this browser until it expires.
+ * A reload, or the tab a phone dropped while its owner read the e-mail, then
+ * goes on with the code that was sent: the server answers a second request
+ * within the cooldown with a refusal, and a later one makes that code invalid.
+ * The handle opens nothing without the account's own session.
+ */
+const CHALLENGE_KEY = 'email-otp-challenge';
+
+export function readOtpChallenge(account: string): EmailOtpChallenge | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(CHALLENGE_KEY) || 'null') as { account?: unknown; challenge?: EmailOtpChallenge } | null;
+    if (kept?.account !== account || !kept.challenge?.handle) return null;
+    return new Date(kept.challenge.expiresAt).getTime() > Date.now() ? kept.challenge : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the account's challenge; `null` forgets it. */
+export function keepOtpChallenge(account: string, challenge: EmailOtpChallenge | null): void {
+  try {
+    if (challenge) localStorage.setItem(CHALLENGE_KEY, JSON.stringify({ account, challenge }));
+    else localStorage.removeItem(CHALLENGE_KEY);
+  } catch {
+    /* storage unavailable: the code still works on this page */
   }
 }
 
@@ -64,7 +95,7 @@ async function otpPost<T>(path: string, body: Record<string, unknown>): Promise<
     body: JSON.stringify(body),
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new EmailOtpError(json?.error || json?.reason || 'unknown');
+  if (!res.ok) throw new EmailOtpError(json?.error || json?.reason || 'unknown', res.status);
   return json as T;
 }
 

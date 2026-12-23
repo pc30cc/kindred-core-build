@@ -899,6 +899,8 @@ const en = {
     otpVerified: 'Your email is verified',
     otpInvalidCode: 'That code is not correct.',
     otpExpired: 'This code has expired. Request a new one.',
+    otpNotSent: 'The code could not be sent. Please ask for it again in a moment.',
+    otpLocked: 'Too many wrong codes. Request a new one.',
     otpTooManyRequests: 'Too many requests. Please try again shortly.',
     otpUnavailable: 'Code verification is unavailable right now.',
     otpLater: 'Later',

@@ -901,6 +901,8 @@ const tr: TranslationKeys = {
     otpVerified: 'E-postanız doğrulandı',
     otpInvalidCode: 'Bu kod doğru değil.',
     otpExpired: 'Bu kodun süresi doldu. Yeni bir kod isteyin.',
+    otpNotSent: 'Kod gönderilemedi. Biraz sonra yeniden isteyin.',
+    otpLocked: 'Kod çok kez yanlış girildi. Yeni bir kod isteyin.',
     otpTooManyRequests: 'Çok fazla istek. Lütfen biraz sonra deneyin.',
     otpUnavailable: 'Kodla doğrulama şu anda kullanılamıyor.',
     otpLater: 'Daha sonra',

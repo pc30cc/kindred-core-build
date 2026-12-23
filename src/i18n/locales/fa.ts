@@ -901,6 +901,8 @@ const fa: TranslationKeys = {
     otpVerified: 'ایمیل شما تأیید شد',
     otpInvalidCode: 'کد وارد‌شده درست نیست.',
     otpExpired: 'این کد منقضی شده است. کد تازه‌ای بگیرید.',
+    otpNotSent: 'ارسال کد انجام نشد. کمی بعد دوباره درخواست کنید.',
+    otpLocked: 'کد چند بار اشتباه وارد شد. کد تازه‌ای بگیرید.',
     otpTooManyRequests: 'درخواست‌های زیاد. کمی بعد دوباره تلاش کنید.',
     otpUnavailable: 'تأیید با کد در حال حاضر در دسترس نیست.',
     otpLater: 'بعداً',

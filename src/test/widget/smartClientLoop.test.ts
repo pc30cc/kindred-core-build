@@ -169,10 +169,13 @@ describe('an AI nudge request that failed', () => {
     const page = visit({ ai: true, answer });
     await page.advance(20_000);
     expect(page.evaluations()).toHaveLength(1);
-    // Another page is another context, asked about once too.
+    // Another page is another context, asked about on its own, once too.
     page.history('pushState', '/shoes/red');
-    await page.advance(20_000);
-    expect(page.evaluations().length).toBeLessThanOrEqual(2);
+    await page.advance(60_000);
+    expect(page.evaluations()).toHaveLength(2);
+    // The wait is five minutes, not for good.
+    await page.advance(5 * 60_000);
+    expect(page.evaluations()).toHaveLength(3);
   });
 
   it('an answered one is asked once, as before', async () => {

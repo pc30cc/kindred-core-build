@@ -216,6 +216,11 @@ struct InboxView: View {
     /// queue in turn. If the server no longer shows it to this operator, the
     /// inbox is still the right place to be left, which beats a dead end or a
     /// blank screen.
+    ///
+    /// The target is taken only once its screen is known. Taking it changes
+    /// `pendingOpenKey`, and SwiftUI then cancels the very task this runs in:
+    /// a lookup still waiting for the server would come back empty, and the
+    /// tap would open nothing.
     private func openPendingTarget() async {
         // A support reply opens in Settings (`MainTabView`), whatever
         // workspace is open: never a reason to switch one here.
@@ -256,30 +261,31 @@ struct InboxView: View {
         case .conversation, .support:
             break
         }
-        _ = push.takePendingOpen()
 
         switch target {
         case .conversation(_, let conversationID):
-            // The banner was about the thread already on screen.
-            guard push.viewing != conversationID else { return }
             let found: Conversation?
             if let listed = model.conversation(id: conversationID) {
                 found = listed
             } else {
                 found = await SyncCoordinator.shared.conversation(id: conversationID, workspaceID: workspaceID)
             }
+            // The banner was about the thread already on screen: nothing to open.
+            guard take(target), push.viewing != conversationID else { return }
             guard let conversation = found, conversation.workspaceId == appState.selectedWorkspace?.id else { return }
             path.append(conversation)
 
         case .colleague(_, let peerID):
-            guard appState.colleaguesVisible, push.viewingColleague != peerID else { return }
             let found: Colleague?
-            if let known = colleagues.state.value?.first(where: { $0.userId == peerID }) {
+            if !appState.colleaguesVisible {
+                found = nil
+            } else if let known = colleagues.state.value?.first(where: { $0.userId == peerID }) {
                 found = known
             } else {
                 found = try? await Backend.current.colleagues(workspaceID: workspaceID)
                     .colleagues.first { $0.userId == peerID }
             }
+            guard take(target), push.viewingColleague != peerID else { return }
             guard let colleague = found, appState.selectedWorkspace?.id == workspaceID else { return }
             path.append(colleague)
 
@@ -287,7 +293,7 @@ struct InboxView: View {
             // The thread reads itself: the mailbox under it, so Back lands
             // there, and the thread over it — both the mailbox the
             // notification names, where the thread is to be found.
-            guard appState.emailInboxVisible, push.viewingEmailThread != threadID else { return }
+            guard take(target), appState.emailInboxVisible, push.viewingEmailThread != threadID else { return }
             path.append(provider.map(InboxRoute.emailMailbox) ?? InboxRoute.email)
             path.append(InboxRoute.emailThread(EmailThreadRef(id: threadID, provider: provider)))
 
@@ -295,6 +301,16 @@ struct InboxView: View {
             // Never reached: taken by `MainTabView` before the inbox looks.
             break
         }
+    }
+
+    /// Takes the target this run was about, for the screen that opens right
+    /// after. False when the run was cancelled or a newer tap replaced the
+    /// target while it was being looked for: it is then left for the run that
+    /// follows.
+    private func take(_ target: PushTarget) -> Bool {
+        guard !Task.isCancelled, push.pendingOpen == target else { return false }
+        _ = push.takePendingOpen()
+        return true
     }
 
     /// Any change to this reloads the list: switching filter, switching

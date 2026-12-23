@@ -27,6 +27,7 @@ enum Route: Hashable, Sendable {
         if plan.teamChat { return .colleagues }
         if plan.contacts { return .contacts }
         if plan.visitors { return .visitors }
+        if plan.callCenter { return .calls }
         // Nothing to open: the inbox's page says why.
         return .inbox(.open)
     }

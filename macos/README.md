@@ -16,7 +16,8 @@ Everything the Windows app does, section for section:
   drag and drop / paste to attach, AI take-over and "say now", status,
   priority, transfer, tags and internal notes in the details inspector. Only for
   the roles that answer chats (`WorkspacePlan.inboxRoles`, held to
-  `shared/chatRoles.ts`): other staff open on Colleagues, Contacts or Visitors.
+  `shared/chatRoles.ts`): other staff open on Colleagues, Contacts,
+  Visitors or the call center.
 - **Calls** — voice and video with the visitor over LiveKit, from a
   conversation or from the call center, in their own window.
 - **Call center** — the waiting line, the log, the numbers and your

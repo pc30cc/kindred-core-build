@@ -30,6 +30,8 @@ final class InboxAccessTests: XCTestCase {
         XCTAssertEqual(Route.home(try plan("viewer", all)), .colleagues)
         XCTAssertEqual(Route.home(try plan("viewer", #"{"modules":{"contacts":true,"visitor_tracking":true}}"#)), .contacts)
         XCTAssertEqual(Route.home(try plan("viewer", #"{"modules":{"visitor_tracking":true}}"#)), .visitors)
+        let desk = try plan("viewer", #"{"modules":{"call_center":true}}"#).with(role: nil, aiAgent: nil, aiAuto: nil, callCenter: true)
+        XCTAssertEqual(Route.home(desk), .calls)
         // Nothing else to open: the inbox's page, which says why it is empty.
         XCTAssertEqual(Route.home(try plan("viewer")), .inbox(.open))
     }

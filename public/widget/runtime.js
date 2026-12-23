@@ -5456,6 +5456,9 @@
      * it (renderChat says so), and it is asked for again after each of
      * THREAD_RETRY_MS (`tries`: how many of them went by), then by
      * retryThread. `onChange` runs on every answer.
+     *
+     * The rows a thread already here did not have came while nothing was
+     * delivering them (the connection was down): told like live ones.
      */
     var THREAD_RETRY_MS = [2000, 5000, 15000];
     var threadTimer = null;
@@ -5481,11 +5484,13 @@
           if (!readOnly) transport.subscribeConversation(cid);
           var st = chatStore.get();
           var first = st.historyLoading || String(st.historyFailed) === String(cid);
+          var missed = [];
           if (!result.failed) {
             threadsIn += 1;
             // Written or received while it was missing: after its lines.
             var own = first ? st.messages.filter(function (m) { return !m.introLocal; }) : [];
             var seen = st.seenIds;
+            if (!first && !readOnly) missed = (result.messages || []).filter(function (m) { return m.id && !seen[m.id]; });
             if (own.length) chatStore.set({ messages: [], seenIds: {} });
             mergeIncoming(result.messages || []);
             if (own.length) {
@@ -5502,6 +5507,7 @@
             if (THREAD_RETRY_MS[tries]) threadTimer = setTimeout(function () { if (threadAgain) threadAgain(tries + 1); }, THREAD_RETRY_MS[tries]);
           }
           onChange();
+          if (missed.length && callBridge.threadMissed) callBridge.threadMissed(missed);
         },
         onStale: function () { /* superseded selection — drop silently */ },
       });
@@ -7894,6 +7900,8 @@
         // A message of the visitor's opened this conversation: the read
         // marker covers the lines already on screen (markSeenSoon below).
         threadStarted: function (cid) { markSeenSoon(cid, 1000); },
+        // The thread's rows that no live frame brought (loadThread).
+        threadMissed: function (rows) { countIncoming(rows); },
         // A plain thread on screen (not a pre-chat, a form or another view):
         // the rating's answers repaint it, and nothing else.
         threadShown: function () {
@@ -11283,8 +11291,11 @@
         if (freshAiMsg) chatUI.startTypewriter(freshAiMsg);
       }
       if (changed && shellStore.get().activeTab === 'chat') renderBody();
-      if (!allIncoming.length) return;
+      if (allIncoming.length) countIncoming(allIncoming);
+    });
 
+    /** Steps 2 to 4 above, for a frame's rows and for those a reload brought instead of one (threadMissed). */
+    function countIncoming(allIncoming) {
       var ns = notifyStore.get();
       var seen = ns.lastMessageIds;
       var per = {};
@@ -11462,7 +11473,7 @@
           }
         }
       }
-    });
+    }
     transport.on('reconnect', function () {
       Util.log('transport reconnect — refreshing history');
       // Capability-gated: only call history load if the driver supports it.
@@ -11475,10 +11486,14 @@
         // none open, else another thread's messages would merge into this
         // one and the next message would go there.
         // One conversation: a past one is reloaded read-only, and with none
-        // on screen nothing is adopted (the current one comes from the list).
+        // on screen the current one comes from the list, read again (its
+        // subscriber adopts one the team started meanwhile).
         var activeCid = chatStore.get().conversationId;
         if (activeCid) chatUI.loadConversationHistory(activeCid, repaint, isPastChat());
-        else if (!oneChat()) chatUI.bootstrapHistory(repaint);
+        else if (oneChat()) loadConversations(function () {
+          if (/^(home|list)$/.test(shellStore.get().activeTab)) renderBody();
+        });
+        else chatUI.bootstrapHistory(repaint);
       }
     });
     // A live conversation /poll names while a fresh thread waits for its first message.

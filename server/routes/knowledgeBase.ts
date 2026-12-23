@@ -34,13 +34,16 @@ export const knowledgeBaseRouter: Router = express.Router();
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The values of `public.article_status`. */
+export const KB_ARTICLE_STATUSES = ['draft', 'published', 'archived'] as const;
+
 const articleInputSchema = z.object({
   title: z.string().trim().min(1).max(300),
   slug: z.string().trim().min(1).max(300),
   content: z.string().max(500_000).default(''),
   excerpt: z.string().max(2_000).default(''),
   locale: z.string().trim().min(2).max(10),
-  status: z.enum(['draft', 'published', 'archived']).default('draft'),
+  status: z.enum(KB_ARTICLE_STATUSES).default('draft'),
   category_id: z.string().uuid().nullable().optional().default(null),
   visible_in_widget: z.boolean().optional().default(true),
   // The member shown as the article's author in the widget (migration 276).
@@ -272,6 +275,9 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
   if (!g) return;
   const locale = typeof req.query.locale === 'string' ? req.query.locale : undefined;
   const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  if (status && status !== 'all' && !(KB_ARTICLE_STATUSES as readonly string[]).includes(status)) {
+    return res.status(400).json({ error: 'invalid_status' });
+  }
   const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 200) : undefined;
 
   let q = getServiceClient(g.config)

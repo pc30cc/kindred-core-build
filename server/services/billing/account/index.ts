@@ -13,6 +13,7 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { MAX_PAGE, isPastLastRow, wholeNumberIn } from '../../../lib/pageParams.js';
 import { getProvider } from '../index.js';
 import { getPlatformEdition } from '../../platformRegion.js';
 import { getBillingRegion } from '../edition.js';
@@ -410,8 +411,8 @@ export async function listLedger(
   workspaceId: string,
   page: { page: number; pageSize: number },
 ): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
-  const pageSize = Math.min(Math.max(Math.trunc(page.pageSize) || 20, 1), 100);
-  const current = Math.max(Math.trunc(page.page) || 1, 1);
+  const pageSize = wholeNumberIn(page.pageSize, 20, 1, 100);
+  const current = wholeNumberIn(page.page, 1, 1, MAX_PAGE);
   const from = (current - 1) * pageSize;
   const { data, error, count } = await getServiceClient(config)
     .from('billing_account_ledger')
@@ -419,6 +420,14 @@ export async function listLedger(
     .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
+  if (isPastLastRow(error)) {
+    const all = await getServiceClient(config)
+      .from('billing_account_ledger')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', workspaceId);
+    if (all.error) dbError(all.error, 'ledger read failed');
+    return { items: [], total: all.count ?? 0, page: current, pageSize };
+  }
   if (error) dbError(error, 'ledger read failed');
   const items = ((data as Record<string, unknown>[] | null) ?? []).map(toLedger);
   // The plan each row paid for, by name, so the history says what it was.

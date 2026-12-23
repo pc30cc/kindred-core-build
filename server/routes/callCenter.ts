@@ -75,6 +75,7 @@ import {
 } from '../services/callCenter/callOwnership.js';
 import {
   LIVE_CALL_STATES,
+  isLiveCallState,
   isTerminalCallState,
   syncAgentActiveCallCount,
 } from '../services/calls/callStateGuards.js';
@@ -100,6 +101,7 @@ import {
 } from '../services/callCenter/presentation.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { MAX_OFFSET, wholeNumberIn } from '../lib/pageParams.js';
 import { normalizeCallLauncherStyle, normalizeCallWidgetPosition } from '../../shared/callLauncherStyles.js';
 
 export const callCenterRouter = Router();
@@ -688,8 +690,9 @@ callCenterRouter.get('/calls', async (req, res) => {
   if (!ctx) return;
   const sb = getServiceClient(ctx.config);
   const status = req.query.status ? String(req.query.status) : null;
-  const limit = Math.min(parseInt(String(req.query.limit || '50'), 10) || 50, 200);
-  const offset = parseInt(String(req.query.offset || '0'), 10) || 0;
+  if (status && !isLiveCallState(status) && !isTerminalCallState(status)) return res.status(400).json({ error: 'invalid_status' });
+  const limit = wholeNumberIn(req.query.limit, 50, 1, 200);
+  const offset = wholeNumberIn(req.query.offset, 0, 0, MAX_OFFSET);
   let q = sb.from('call_sessions').select('*').eq('workspace_id', wid)
     .in('entry_source', CALL_CENTER_ENTRY_SOURCES)
     .order('created_at', { ascending: false })
@@ -1394,8 +1397,8 @@ callCenterRouter.get('/recordings', async (req, res) => {
   if (!wid) return res.status(400).json({ error: 'workspaceId_required' });
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
-  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const limit = wholeNumberIn(req.query.limit, 100, 1, 200);
+  const offset = wholeNumberIn(req.query.offset, 0, 0, MAX_OFFSET);
   const sb = getServiceClient(ctx.config);
   const { data, error } = await sb
     .from('call_recordings')
@@ -2268,6 +2271,7 @@ callCenterRouter.delete('/departments/:id', async (req, res) => {
     await deleteDepartment(ctx.config, wid, req.params.id);
     res.json({ ok: true });
   } catch (e) {
+    if (handleDeptErr(e, res, 'delete_failed')) return;
     res.status(500).json({ error: 'delete_failed', message: e instanceof Error ? e.message : String(e) });
   }
 });

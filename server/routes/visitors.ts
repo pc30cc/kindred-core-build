@@ -21,6 +21,7 @@ import {
 } from '../services/visitors/networkProfile.js';
 import type { ServerConfig } from '../config.js';
 import { routeParam } from '../lib/routeParams.js';
+import { wholeNumberIn } from '../lib/pageParams.js';
 import { isWorkspaceOriginAllowed } from '../services/widget/public.js';
 import { listVisitorIntelligence, getVisitorIntelligence } from '../services/visitors/intelligence.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
@@ -506,8 +507,8 @@ visitorsAdminRouter.get('/live', async (req: Request, res: Response) => {
   try {
     const items = await listVisitorIntelligence(config, workspaceId, {
       includeOffline: req.query.include_offline === '1',
-      staleMinutes: req.query.stale_minutes ? Number(req.query.stale_minutes) : 30,
-      limit: req.query.limit ? Number(req.query.limit) : 200,
+      staleMinutes: wholeNumberIn(req.query.stale_minutes, 30, 0, 43_200),
+      limit: wholeNumberIn(req.query.limit, 200, 1, 500),
       viewerRole: auth.role,
     });
     res.json({ items });
@@ -868,7 +869,7 @@ visitorsAdminRouter.get('/:id/page-history', async (req: Request, res: Response)
   const auth = await authorizeWorkspaceMember(req, res, config, workspaceId);
   if (!auth) return;
 
-  const limit = Math.min(Math.max(Number(req.query.limit ?? 20), 1), 100);
+  const limit = wholeNumberIn(req.query.limit, 20, 1, 100);
   try {
     const sb = getServiceClient(config);
     // Recent pages (most-recent first) for the timeline.
@@ -941,6 +942,13 @@ visitorsAdminRouter.get('/:id/page-history', async (req: Request, res: Response)
  */
 const warmCooldown = new Map<string, number>(); // workspaceId → last run epoch ms
 
+/** A number, or one written as text; out of range is brought into it below. */
+const numberOrText = z.union([z.number(), z.string().trim().min(1)]).pipe(z.coerce.number());
+const warmGeoSchema = z.object({
+  lookback_days: numberOrText.nullish(),
+  limit: numberOrText.nullish(),
+});
+
 visitorsAdminRouter.post('/warm-geo', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = (req.body?.workspace_id as string) || (req.query.workspace_id as string) || '';
@@ -963,8 +971,10 @@ visitorsAdminRouter.post('/warm-geo', async (req: Request, res: Response) => {
     });
   }
 
-  const lookbackDays = Math.min(Math.max(Number(req.body?.lookback_days ?? 7), 1), 30);
-  const limit = Math.min(Math.max(Number(req.body?.limit ?? 100), 1), 500);
+  const parsed = warmGeoSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
+  const lookbackDays = Math.min(Math.max(parsed.data.lookback_days ?? 7, 1), 30);
+  const limit = wholeNumberIn(parsed.data.limit, 100, 1, 500);
   const force = req.body?.force === true || req.body?.force === '1';
 
   // Resolve active provider for reporting only — we no longer short-circuit

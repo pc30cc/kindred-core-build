@@ -4,6 +4,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
+import { MAX_PAGE, isPastLastRow, wholeNumberIn } from '../../lib/pageParams.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 
 export interface LogRunInput {
@@ -155,7 +156,7 @@ export async function listRuns(
     .select('*')
     .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false })
-    .limit(Math.min(opts.limit ?? 50, 200));
+    .limit(wholeNumberIn(opts.limit, 50, 1, 200));
   if (error) throw new Error(error.message);
   return data || [];
 }
@@ -181,27 +182,29 @@ export async function listRunsPaged(
   opts: { page?: number; pageSize?: number; search?: string; filter?: string } = {},
 ) {
   const sb = getServiceClient(config);
-  const pageSize = Math.min(Math.max(opts.pageSize ?? 20, 1), 200);
-  const page = Math.max(opts.page ?? 1, 1);
+  const pageSize = wholeNumberIn(opts.pageSize, 20, 1, 200);
+  const page = wholeNumberIn(opts.page, 1, 1, MAX_PAGE);
   const from = (page - 1) * pageSize;
 
-  let q = sb
-    .from('ai_agent_runs')
-    .select(RUN_LIST_COLUMNS, { count: 'exact' })
-    .eq('workspace_id', workspaceId);
-
   const statuses = opts.filter && opts.filter !== 'all' ? RUN_FILTER_STATUSES[opts.filter] : undefined;
-  if (statuses) q = q.in('status', statuses);
-
   const search = (opts.search || '').trim();
-  if (search) {
-    const safe = search.replace(/[%,()]/g, ' ').slice(0, 120);
-    q = q.ilike('input_text', `%${safe}%`);
-  }
+  const matching = (head: boolean) => {
+    let q = sb
+      .from('ai_agent_runs')
+      .select(RUN_LIST_COLUMNS, { count: 'exact', head })
+      .eq('workspace_id', workspaceId);
+    if (statuses) q = q.in('status', statuses);
+    if (search) {
+      const safe = search.replace(/[%,()]/g, ' ').slice(0, 120);
+      q = q.ilike('input_text', `%${safe}%`);
+    }
+    return q;
+  };
 
-  const { data, error, count } = await q
+  let { data, error, count } = await matching(false)
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
+  if (isPastLastRow(error)) ({ data, error, count } = await matching(true));
   if (error) throw new Error(error.message);
   const total = count ?? 0;
   return {

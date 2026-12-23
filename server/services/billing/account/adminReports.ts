@@ -11,6 +11,7 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { MAX_PAGE, wholeNumberIn } from '../../../lib/pageParams.js';
 import { getProvider, resolveNamedBillingConfig } from '../index.js';
 import { listGateways } from '../config/index.js';
 import { getBillingRegion } from '../edition.js';
@@ -64,8 +65,8 @@ function dbError(e: { message?: string } | null | undefined, fallback: string): 
 }
 
 function clampPage(page: { page?: number; pageSize?: number }, defaultSize = 25): { page: number; pageSize: number; offset: number } {
-  const pageSize = Math.min(Math.max(Math.trunc(Number(page.pageSize)) || defaultSize, 1), 100);
-  const current = Math.max(Math.trunc(Number(page.page)) || 1, 1);
+  const pageSize = wholeNumberIn(page.pageSize, defaultSize, 1, 100);
+  const current = wholeNumberIn(page.page, 1, 1, MAX_PAGE);
   return { page: current, pageSize, offset: (current - 1) * pageSize };
 }
 

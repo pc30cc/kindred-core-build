@@ -8,6 +8,7 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
+import { wholeNumberIn } from '../../lib/pageParams.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { recordSourceSyncLog } from '../../services/ai-agent/sourceSyncLog.js';
@@ -412,7 +413,7 @@ knowledgeRouter.get('/learning-candidates', async (req: Request, res: Response) 
     .select('*')
     .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false })
-    .limit(Math.min(Number(req.query.limit) || 200, 500));
+    .limit(wholeNumberIn(req.query.limit, 200, 1, 500));
   if (status !== 'all') q = q.eq('status', status);
   const reason = String(req.query.reason || '').trim();
   if (reason) {
@@ -424,7 +425,10 @@ knowledgeRouter.get('/learning-candidates', async (req: Request, res: Response) 
   const search = String(req.query.q || '').trim();
   if (search) q = q.ilike('question_text', `%${search}%`);
   const { data, error } = await q;
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    console.error('[ai-agent] learning candidates read failed:', error.message);
+    return res.status(500).json({ error: 'query_failed' });
+  }
   return res.json({ items: data || [] });
 });
 
@@ -1393,7 +1397,7 @@ knowledgeRouter.get('/files', async (req: Request, res: Response) => {
   if (!auth) return;
   const status = req.query.status ? String(req.query.status) : null;
   const query = req.query.query ? String(req.query.query).trim().toLowerCase() : null;
-  const limit = Math.min(parseInt(String(req.query.limit || '100'), 10) || 100, 500);
+  const limit = wholeNumberIn(req.query.limit, 100, 1, 500);
   const sb = getServiceClient(config);
   let q = sb.from('ai_data_sources').select('*')
     .eq('workspace_id', workspaceId)

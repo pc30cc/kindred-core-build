@@ -3,6 +3,10 @@
 /**
  * What /ingest takes from a Meta webhook body.
  *
+ * A Meta app has one callback URL, so every WhatsApp number (or Instagram
+ * account) subscribed to it posts to the URL of the one connected here. Only
+ * what is addressed to the connected one belongs to this channel.
+ *
  * Delivery receipts: a body's receipts are looked up together, only among
  * this workspace's messages, and one the database did not take makes Meta
  * send the body again instead of being lost.
@@ -31,6 +35,7 @@ const { INTERNAL_SECRET_HEADER } = await import('../../../server/lib/internalAut
 
 const PUBLIC_ID = 'pub_0123456789';
 const NUMBER = '106540352242922';
+const IG_ACCOUNT = '17841405822304915';
 
 let core: RunningCore;
 beforeAll(async () => {
@@ -72,6 +77,48 @@ const whatsapp = (...changes: unknown[]) => ({ object: 'whatsapp_business_accoun
 const text = (body: string) => ({ messages: [{ from: '15550001111', id: `wamid.${body}`, timestamp: '1700000000', type: 'text', text: { body } }] });
 const receipts = (...list: Array<[string, string]>) => ({
   statuses: list.map(([id, status]) => ({ id, status, timestamp: '1700000000', recipient_id: '15550001111' })),
+});
+
+describe('a message addressed to another number of the same Meta app', () => {
+  it('WhatsApp: only what the connected number got is taken in', async () => {
+    connected('whatsapp', NUMBER);
+    db.messages.push(sentMessage('m-1', 'wamid.A'));
+    expect(await ingest('whatsapp', whatsapp(
+      change('999999999999999', text('for the other number')),
+      change(NUMBER, text('for us')),
+      change('999999999999999', receipts(['wamid.A', 'failed'])),
+    ))).toBe(202);
+    expect(queuedTexts()).toEqual(['for us']);
+    expect(db.messages[0].metadata.channel_delivery).toBe('sent');
+  });
+
+  it('WhatsApp: a body that names no number, or a channel that knows none, is taken in as before', async () => {
+    connected('whatsapp', NUMBER);
+    await ingest('whatsapp', whatsapp(change(null, text('no number named'))));
+    db.integration(INTEGRATION_ID)!.external_account_id = null;
+    await ingest('whatsapp', whatsapp(change('999999999999999', text('no number stored'))));
+    expect(queuedTexts()).toEqual(['no number named', 'no number stored']);
+  });
+
+  const instagram = (entryId: string, body: string) => ({
+    object: 'instagram',
+    entry: [{ id: entryId, messaging: [{ sender: { id: '777' }, recipient: { id: entryId }, timestamp: 1700000000000, message: { mid: `m_${body}`, text: body } }] }],
+  });
+
+  it('Instagram: only what the connected account got is taken in', async () => {
+    connected('instagram', IG_ACCOUNT);
+    await ingest('instagram', instagram('17841400000000001', 'for the other account'));
+    await ingest('instagram', instagram(IG_ACCOUNT, 'for us'));
+    expect(queuedTexts()).toEqual(['for us']);
+  });
+
+  it('Instagram: an id stored rounded, or of another kind (a Page), still takes its messages in', async () => {
+    connected('instagram', String(Number(IG_ACCOUNT)));
+    await ingest('instagram', instagram(IG_ACCOUNT, 'rounded'));
+    db.integration(INTEGRATION_ID)!.external_account_id = '104871234567890';
+    await ingest('instagram', instagram(IG_ACCOUNT, 'a Page id'));
+    expect(queuedTexts()).toEqual(['rounded', 'a Page id']);
+  });
 });
 
 function sentMessage(id: string, wamid: string, workspaceId = WORKSPACE_ID) {

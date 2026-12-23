@@ -69,6 +69,7 @@ import {
   verifyMetaSignature,
   warnUnverifiedMetaWebhook,
 } from '../services/channels/metaSignature.js';
+import { ownMetaWebhook, warnSkippedMetaAccount } from '../services/channels/metaAccount.js';
 import { botProvider } from '../../shared/channels/botProviders.js';
 import { handleTelegramCallbackQuery } from '../services/channels/telegram/runtime.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
@@ -201,6 +202,14 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
 
     if (await isProviderStopped(config, integration.workspace_id, parsed.data.provider)) {
       return res.status(200).json({ accepted: false, reason: 'plan_locked' });
+    }
+
+    // Every number of a Meta app posts to its one callback URL: only what is
+    // addressed to the connected one is this channel's.
+    if (isMetaSignedDialect(dialect)) {
+      const own = ownMetaWebhook(dialect, body, integration.external_account_id);
+      if (own.skipped) warnSkippedMetaAccount(integration.id, parsed.data.provider);
+      body = own.body;
     }
 
     // Protocol translation happens ONCE, here: WhatsApp Cloud batches several

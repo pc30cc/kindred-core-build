@@ -160,6 +160,65 @@ describe('a different person on the same browser', () => {
   });
 });
 
+describe('a shop that names its customer only in the signed assertion (WooCommerce)', () => {
+  // Every released build of the plugin writes `<payload base64url>.<hmac>`,
+  // another one on every page.
+  let page = 0;
+  const signedIn = (customer: number, extra: Record<string, string> = {}) => {
+    const payload = { external_customer_id: customer, display_name: 'مینا ÿ?>', nonce: `n-${page += 1}`, expires_at: 1 };
+    return { 'data-commerce-assertion': `${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${'0'.repeat(64)}`, ...extra };
+  };
+
+  it('the same customer keeps the visitor from page to page, a guest who signs in too', async () => {
+    await boot({});
+    await boot(signedIn(7));
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+    await boot(signedIn(7));
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+  });
+
+  it('another customer starts a fresh visitor, with signed-out pages in between or not', async () => {
+    await boot(signedIn(7));
+    window.sessionStorage.setItem('gs:view:ws-test', JSON.stringify({ tab: 'chat', conversationId: 'of-customer-7' }));
+    await boot(signedIn(8));
+    expect(bootstrapBody().fresh_visitor).toBe(true);
+    expect(window.sessionStorage.getItem('gs:view:ws-test')).toBeNull();
+    expect(identityCalls()).toHaveLength(1);
+    await boot(signedIn(8));
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+
+    await boot({});
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+    await boot(signedIn(7));
+    expect(bootstrapBody().fresh_visitor).toBe(true);
+  });
+
+  it('a reset that failed is asked for again on the next page', async () => {
+    await boot(signedIn(7));
+    await boot(signedIn(8), 0, true);
+    await boot(signedIn(8));
+    expect(bootstrapBody().fresh_visitor).toBe(true);
+  });
+
+  it('a WHMCS and a shop on one address do not count as two people', async () => {
+    await boot({ 'data-commerce-subject': 'ualice' });
+    await boot(signedIn(7));
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+    await boot({ 'data-commerce-subject': 'ualice' });
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+  });
+
+  it('an assertion that cannot be read says nothing about who it is', async () => {
+    await boot(signedIn(7));
+    for (const assertion of ['woo.assertion.value-long-enough', 'whmcs1.payload.signature-long-enough', `${Buffer.from('{}').toString('base64url')}.00`]) {
+      await boot({ 'data-commerce-assertion': assertion });
+      expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+    }
+    await boot(signedIn(7));
+    expect(bootstrapBody()).not.toHaveProperty('fresh_visitor');
+  });
+});
+
 describe('binding the same grant again', () => {
   const page = { 'data-commerce-assertion': 'whmcs1.payload.signature-long-enough', 'data-commerce-binding': 'bind-1' };
 

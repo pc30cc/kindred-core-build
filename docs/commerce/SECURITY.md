@@ -201,6 +201,16 @@ never accepted as proof. The login proves the WHMCS user id; the profile's
 address selects an existing contact only when WHMCS says the user has confirmed
 it (`email_verified`). See [WHMCS.md](WHMCS.md) §3–§5.
 
+### Another account in the same browser
+
+When a different customer signs in, the widget starts as a new visitor, so one
+person's conversation is not shown to the next. WHMCS and OpenCart name the
+customer to the page by an opaque hash (`data-commerce-subject`). A WooCommerce
+page names the customer only inside the signed assertion: the widget reads the
+id there to notice the change (for every released build of the plugin) and
+never as proof. A guest who signs in, and the same customer returning, keep the
+conversation.
+
 ## Guest order verification
 
 Reuses the Generic Verification Core (`server/services/verification/`) —

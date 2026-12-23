@@ -454,7 +454,7 @@ app.use('/api/r', widgetBridgeLinkRouter);
 // adminRouter's requireAdmin gate — see server/routes/metricsExport.ts.
 app.use('/metrics', metricsExportRouter);
 
-// Auth security (brute force + captcha). The strict 5/min limiter is applied
+// Auth security (sign-in, brute-force locks). The strict 5/min limiter is applied
 // per-route inside authSecurityRouter (login/signup/etc.), NOT blanket here —
 // GET /api/auth/session is read-only and called on every page load/tab, so it
 // must not share a budget with security-sensitive mutating actions.

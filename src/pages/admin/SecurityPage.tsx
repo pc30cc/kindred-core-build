@@ -73,22 +73,13 @@ export default function AdminSecurityPage() {
       [t('admin.security.config.maxFailures'), t('admin.security.config.fivePerIdentity')],
       [t('admin.security.config.lockoutBase'), t('admin.security.config.fiveMinutes')],
       [t('admin.security.config.lockoutScaling'), t('admin.security.config.progressive')],
-      [t('admin.security.config.captchaTrigger'), t('admin.security.config.afterThree')],
-      [t('admin.security.config.ipBlocking'), t('admin.security.config.afterAbuse')],
     ] },
-    { icon: ShieldCheck, tone: 'success', title: t('admin.security.config.captchaProtection'), rows: [
-      [t('admin.security.config.provider'), t('admin.security.config.turnstile')],
-      [t('admin.security.config.fallback'), 'Google reCAPTCHA', true],
-      [t('admin.security.config.enforcedOn'), t('admin.security.config.signupLogin')],
-      [t('admin.security.config.verification'), t('admin.security.config.serverSide')],
-      [t('admin.security.config.configSource'), 'app_runtime_config.captcha_provider', true],
-    ] },
-    { icon: Activity, tone: 'warning', title: t('admin.security.config.abuseDetection'), rows: [
+    { icon: Activity, tone: 'warning', title: t('admin.security.config.abuseDetection'), wide: true, rows: [
       [t('admin.security.config.detection'), t('admin.security.config.detectionLimit')],
       [t('admin.common.action'), t('admin.security.config.logFlag')],
-      [t('admin.security.config.emailAbuse'), t('admin.security.config.emailAbuseLimit')],
+      [t('admin.security.config.emailAbuse'), t('admin.security.config.emailLimit')],
       [t('admin.security.config.widgetAbuse'), t('admin.security.config.widgetLimit')],
-      [t('admin.security.config.ipBlocking'), t('admin.security.config.manualAutomatic')],
+      [t('admin.security.config.ipBlocking'), t('admin.security.config.manualOnly')],
       [t('admin.security.config.cacheTtl'), t('admin.security.config.cacheValue')],
     ] },
     { icon: TrendingUp, tone: 'sky', title: t('admin.security.config.architecture'), wide: true, rows: [

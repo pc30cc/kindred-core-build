@@ -7428,8 +7428,8 @@ const en = {
         description: 'Enabled purposes:',
       },
       banner: {
-        title: 'Dormant — no consumer enabled',
-        description: 'This subsystem sends nothing in production. Settings here can only tighten policy values ahead of a future integration; they cannot turn a purpose on by themselves.',
+        title: 'No purpose is active',
+        description: 'No code is sent while no purpose is active. A purpose is active when its switch is on and this deployment has a feature that uses it.',
       },
       readiness: {
         title: 'System status',

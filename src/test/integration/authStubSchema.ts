@@ -165,9 +165,20 @@ export async function ensureAuthChainInstalled(db: PgQueryable): Promise<void> {
     }
   }
 
+  // 099 checks that it seeded every verification purpose switched off. On a
+  // database that already has 411c (sign-up codes on) that is no longer so:
+  // the switches are put back once the chain has run again.
+  const hasSwitches = !!(await db.query(`SELECT to_regclass('public.verification_purpose_settings') IS NOT NULL AS ok`)).rows[0]?.ok;
+  const switchedOn = hasSwitches
+    ? (await db.query('UPDATE public.verification_purpose_settings SET admin_enabled = false WHERE admin_enabled RETURNING purpose')).rows.map((r) => r.purpose)
+    : [];
+
   // Through applyMigrationSql, like psql: a migration may build an index
   // CONCURRENTLY, which one multi-statement query cannot run.
   for (const file of authFiles) {
     await applyMigrationSql(db, readFileSync(resolve(dir, file), 'utf8'));
+  }
+  if (switchedOn.length > 0) {
+    await db.query('UPDATE public.verification_purpose_settings SET admin_enabled = true WHERE purpose = ANY($1)', [switchedOn]);
   }
 }

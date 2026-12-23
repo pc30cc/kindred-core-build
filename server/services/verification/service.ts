@@ -11,7 +11,8 @@
  *
  * Every mutating function's FIRST actions are `assertChannelAllowed`
  * (dormancy gate) and `assertPolicyBindings` (auth/subject/tenant
- * enforcement) — both purely in-process, before any database call. A
+ * enforcement) — both purely in-process, before any database call; the
+ * Super Admin's switch and numbers are read right after. A
  * disabled purpose or a binding violation therefore creates zero challenge
  * rows, zero delivery attempts, and sends nothing, by construction. The
  * database independently re-enforces both — `gv_is_purpose_enabled` before
@@ -54,6 +55,8 @@ import { toProviderFormat } from '../phoneVerification/phone.js';
 import {
   assertChannelAllowed,
   assertPolicyBindings,
+  isAdminManagedVerificationPurpose,
+  withStoredSettings,
   VerificationPurposeDisabledError,
   VerificationScopeMismatchError,
   type ConsumeProofInput,
@@ -63,6 +66,7 @@ import {
   type RequestChallengeResult,
   type ResendChallengeInput,
   type RevokeChallengeInput,
+  type StoredPurposeSettings,
   type SafeVerificationStatus,
   type VerificationLocale,
   type VerifyChallengeInput,
@@ -531,17 +535,42 @@ async function runDelivery(
   return shapeRequestResult(fin.result);
 }
 
+/**
+ * The policy as the Super Admin saved it (Verification & OTP): the numbers
+ * of the purpose's settings row and, for sending a code, its switch. A code
+ * that was already sent can still be entered after the switch goes off. A
+ * row nobody has saved yet (revision 1, as 099 seeded it) says nothing, and
+ * a purpose without one (`commerce_order_lookup`) keeps its own policy. A
+ * failed read fails the request: it never sends past a switch it could not see.
+ */
+async function applyStoredSettings(
+  config: ServerConfig,
+  purpose: string,
+  policy: PurposePolicy,
+  step: 'send' | 'verify',
+): Promise<PurposePolicy> {
+  if (!isAdminManagedVerificationPurpose(purpose)) return policy;
+  const { data, error } = await getServiceClient(config)
+    .from('verification_purpose_settings').select('*').eq('purpose', purpose).maybeSingle();
+  if (error) throw new Error(error.message);
+  const row = data as (StoredPurposeSettings & { revision: number }) | null;
+  if (!row || Number(row.revision) <= 1) return policy;
+  if (step === 'send' && !row.admin_enabled) throw new VerificationPurposeDisabledError(purpose);
+  return withStoredSettings(policy, row);
+}
+
 export async function requestVerificationChallenge(
   config: ServerConfig,
   input: RequestChallengeInput,
 ): Promise<RequestChallengeResult> {
-  const policy = assertChannelAllowed(input.purpose, input.channel);
-  assertPolicyBindings(input.purpose, policy, {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, {
     subjectKind: input.subjectKind,
     subjectRef: input.subjectRef,
     workspaceId: input.workspaceId,
     authenticatedUserId: input.requester.authenticatedUserId,
   });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'send');
 
   const prepared = await prepareRequestArgs(config, input, policy);
   return runDelivery(
@@ -554,13 +583,14 @@ export async function resendVerificationChallenge(
   config: ServerConfig,
   input: ResendChallengeInput,
 ): Promise<RequestChallengeResult> {
-  const policy = assertChannelAllowed(input.purpose, input.channel);
-  assertPolicyBindings(input.purpose, policy, {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, {
     subjectKind: input.subjectKind,
     subjectRef: input.subjectRef,
     workspaceId: input.workspaceId,
     authenticatedUserId: input.requester.authenticatedUserId,
   });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'send');
 
   const prepared = await prepareResendArgs(config, input, policy);
   return runDelivery(
@@ -598,12 +628,13 @@ export async function verifyVerificationChallenge(
   config: ServerConfig,
   input: VerifyChallengeInput,
 ): Promise<VerifyChallengeResult> {
-  const policy = assertChannelAllowed(input.purpose, input.channel);
-  assertPolicyBindings(input.purpose, policy, {
+  const shipped = assertChannelAllowed(input.purpose, input.channel);
+  assertPolicyBindings(input.purpose, shipped, {
     subjectRef: input.subjectRef,
     workspaceId: input.workspaceId,
     authenticatedUserId: input.requester.authenticatedUserId,
   });
+  const policy = await applyStoredSettings(config, input.purpose, shipped, 'verify');
 
   const sb = getServiceClient(config);
 

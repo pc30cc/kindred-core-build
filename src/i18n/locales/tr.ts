@@ -7412,8 +7412,8 @@ const tr: TranslationKeys = {
         description: 'Etkin amaçlar:',
       },
       banner: {
-        title: 'Etkin değil — hiçbir tüketici bağlı değil',
-        description: 'Bu alt sistem üretimde hiçbir şey göndermez. Buradaki ayarlar yalnızca gelecekteki bir entegrasyon öncesinde politika değerlerini sıkılaştırabilir; tek başına bir amacı etkinleştiremez.',
+        title: 'Hiçbir amaç etkin değil',
+        description: 'Hiçbir amaç etkin değilken kod gönderilmez. Bir amaç, anahtarı açıkken ve bu kurulumda onu kullanan bir özellik varken etkindir.',
       },
       readiness: {
         title: 'Sistem durumu',

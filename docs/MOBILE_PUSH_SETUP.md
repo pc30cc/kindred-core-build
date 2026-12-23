@@ -174,3 +174,10 @@ the APNs key are read from the server environment only.
   (`ios/Webyar/Sources/Core/Push/PushController.swift`).
 - `UNREGISTERED` / invalid-token responses disable the device row instead of
   retrying, keeping the token table clean.
+  Only an answer about the token does that (`UNREGISTERED`, or an
+  `INVALID_ARGUMENT` naming `message.token`): a message that is too large or a
+  wrong project is a failed send, and its reason is kept in
+  `push_dispatch_log.error`.
+- Super Admin → Notifications → Policy sets the most notifications one person
+  gets in a minute; what is past it is logged as `suppressed` (`throttled`) and
+  not sent. Call rings are not counted.

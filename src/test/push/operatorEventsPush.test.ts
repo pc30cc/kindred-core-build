@@ -15,6 +15,8 @@ interface Builder {
   eq(col: string, val: unknown): Builder;
   is(col: string, val: null): Builder;
   in(col: string, vals: unknown[]): Builder;
+  neq(col: string, val: unknown): Builder;
+  gt(col: string, val: string): Builder;
   not(): Builder;
   insert(values: Row): Builder;
   update(values: Row): Builder;
@@ -52,6 +54,8 @@ vi.mock('../../../server/supabase.js', () => ({
         eq(col, val) { filters.push((r) => r[col] === val); return builder; },
         is(col, val) { filters.push((r) => (r[col] ?? null) === val); return builder; },
         in(col, vals) { filters.push((r) => vals.includes(r[col])); return builder; },
+        neq(col, val) { filters.push((r) => r[col] !== val); return builder; },
+        gt(col, val) { filters.push((r) => String(r[col]) > val); return builder; },
         not: () => builder,
         insert(values) { inserting = values; return builder; },
         update(values) { updating = values; return builder; },

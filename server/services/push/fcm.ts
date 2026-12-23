@@ -260,6 +260,37 @@ export async function sendFcmData(msg: FcmDataMessage): Promise<FcmSendOutcome> 
   });
 }
 
+/**
+ * What FCM's error answer says: whether the device's address is dead (the
+ * caller turns the device off instead of trying again), and why it refused.
+ *
+ * Dead is UNREGISTERED, or an INVALID_ARGUMENT whose violation names
+ * `message.token`. The same INVALID_ARGUMENT answers a message that is too
+ * large or malformed, and a 404 also a wrong project: those are about the
+ * send, and say nothing about the phone.
+ */
+export function readFcmError(text: string): { unregistered: boolean; error: string } {
+  let body: { error?: { status?: unknown; message?: unknown; details?: unknown } } | null = null;
+  try {
+    body = JSON.parse(text);
+  } catch { /* not FCM's own answer (a proxy's page): a plain failure */ }
+  const error = body?.error;
+  if (!error || typeof error !== 'object') return { unregistered: false, error: text.slice(0, 300) };
+  const details = (Array.isArray(error.details) ? error.details : []) as Array<{
+    errorCode?: unknown;
+    fieldViolations?: Array<{ field?: unknown }>;
+  } | null>;
+  const code = details.map((d) => d?.errorCode).find((c) => typeof c === 'string') ?? error.status;
+  const tokenRefused = details.some((d) =>
+    Array.isArray(d?.fieldViolations) && d.fieldViolations.some((v) => v?.field === 'message.token'));
+  return {
+    unregistered: code === 'UNREGISTERED'
+      || (error.status === 'INVALID_ARGUMENT'
+        && (tokenRefused || /registration token is not a valid/i.test(String(error.message ?? '')))),
+    error: `${String(code ?? 'error')}: ${String(error.message ?? '')}`.slice(0, 300),
+  };
+}
+
 async function post(projectId: string, token: string, payload: unknown): Promise<FcmSendOutcome> {
   try {
     const res = await fetch(
@@ -275,18 +306,7 @@ async function post(projectId: string, token: string, payload: unknown): Promise
     );
     if (res.ok) return { ok: true };
 
-    const text = await res.text();
-    // UNREGISTERED (404) and INVALID_ARGUMENT on the token (400) mean the
-    // device address is dead: the caller disables it instead of retrying.
-    const unregistered =
-      res.status === 404 ||
-      /UNREGISTERED|NOT_FOUND|registration-token-not-registered|INVALID_ARGUMENT/i.test(text);
-    return {
-      ok: false,
-      unregistered,
-      status: res.status,
-      error: text.slice(0, 300),
-    };
+    return { ok: false, status: res.status, ...readFcmError(await res.text()) };
   } catch (err) {
     return { ok: false, unregistered: false, status: 0, error: safeError(err) };
   }

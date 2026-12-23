@@ -16,7 +16,9 @@
  * Eligibility reasons here mirror retrievalHybrid excluded counters:
  *   disabled_qna ↔ disabled_qna_excluded
  *   draft_kb ↔ draft_kb_excluded
- *   file_not_active ↔ inactive_file_excluded
+ *   file_not_active ↔ inactive_file_excluded (paused; a file or a website
+ *     that is syncing, or whose last sync failed, answers from what it has,
+ *     and last_error says so)
  *   website_not_active ↔ inactive_web_page_excluded
  *   candidate_not_approved ↔ unapproved_learned_qna_excluded
  *   kb_locked ↔ locked_kb_excluded (simple billing phase 4: over max_kb_articles)
@@ -29,7 +31,9 @@ import {
   isLearnedQnaSourceAllowed,
   isFileSourceAllowed,
   isWebsiteSourceAllowed,
+  isAnsweringSourceStatus,
 } from './sourcePolicy.js';
+import { readRows } from '../../lib/pagedRows.js';
 import { isKbArticleLocked, resolveKbLock } from '../knowledge-base/locks.js';
 
 export type HealthSourceType = 'qna' | 'learned_qna' | 'kb_article' | 'file' | 'website' | 'web_page';
@@ -116,10 +120,10 @@ function isStorageishUrlKey(lk: string): boolean {
 }
 // Rows as selected below (the service client is untyped).
 interface ChunkHealthRow {
+  id: string;
   source_type: string | null;
   source_id: string | null;
   status: string | null;
-  embedding: unknown;
   updated_at: string | null;
   metadata: Record<string, unknown> | null;
   title: string | null;
@@ -207,6 +211,19 @@ function matchesQuery(title: string | null | undefined, q: string): boolean {
   return (title || '').toLowerCase().includes(q.toLowerCase());
 }
 
+/** The most chunks counted for one workspace. */
+const MAX_CHUNKS = 50_000;
+
+/** Every row of a list, or an error: counts made of half a list would say what is not so. */
+async function allRows<T>(
+  read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message?: string } | null }>,
+  max?: number,
+): Promise<T[]> {
+  const { data, error } = await readRows<T>(read, max);
+  if (error) throw new Error(error.message || 'source_health_read_failed');
+  return data;
+}
+
 export async function getSourceHealth(
   config: ServerConfig,
   workspaceId: string,
@@ -230,49 +247,52 @@ export async function getSourceHealth(
   const chunkMap = new Map<string, ChunkAgg>();
   const key = (t: string, id: string) => `${t}:${id}`;
   const deriveWebPageParent = deriveWebPageParentSourceId;
-  // Pull chunks page-by-page (Supabase 1000-row default)
-  let from = 0;
-  const PAGE = 1000;
-  for (;;) {
-    const { data, error } = await sb
+  // The vectors stay where they are (about 19 KB each as text): which chunks
+  // have none is read by itself.
+  const [chunks, withoutVector] = await Promise.all([
+    allRows<ChunkHealthRow>((from, to) => sb
       .from('ai_knowledge_chunks')
-      .select('source_type, source_id, status, embedding, updated_at, metadata, title, source_url')
+      .select('id, source_type, source_id, status, updated_at, metadata, title, source_url')
       .eq('workspace_id', workspaceId)
-      .range(from, from + PAGE - 1);
-    if (error) break;
-    if (!data || data.length === 0) break;
-    for (const r of data as ChunkHealthRow[]) {
-      const t = r.source_type as string;
-      const sid = r.source_id as string;
-      if (!t || !sid) continue;
-      const k = key(t, sid);
-      let agg = chunkMap.get(k);
-      if (!agg) {
-        agg = { active: 0, stale: 0, deleted: 0, embedded: 0, lastIndexedAt: null };
-        chunkMap.set(k, agg);
-      }
-      const status = String(r.status || '').toLowerCase();
-      if (status === 'active') agg.active += 1;
-      else if (status === 'stale') agg.stale += 1;
-      else if (status === 'deleted') agg.deleted += 1;
-      if (r.embedding) agg.embedded += 1;
-      const ts = (r.updated_at) as string | null;
-      if (ts && (!agg.lastIndexedAt || ts > agg.lastIndexedAt)) agg.lastIndexedAt = ts;
-      if (t === 'web_page') {
-        const meta: Record<string, unknown> = r.metadata || {};
-        if (!agg.parentId) agg.parentId = deriveWebPageParent(sid, meta);
-        if (!agg.title) agg.title = (r.title as string) || (meta.page_title as string) || (meta.title as string) || null;
-        if (!agg.pageUrl) {
-          // Page URL is a normal http(s) URL; safe to expose for web pages only.
-          const candidate = (meta.page_url as string) || (meta.url as string) || (typeof r.source_url === 'string' ? r.source_url : null);
-          if (candidate && /^https?:\/\//i.test(candidate)) agg.pageUrl = candidate;
-        }
-        if (!agg.locale) agg.locale = (meta.locale as string) || null;
-      }
+      .order('id', { ascending: true })
+      .range(from, to), MAX_CHUNKS),
+    allRows<{ id: string }>((from, to) => sb
+      .from('ai_knowledge_chunks')
+      .select('id')
+      .eq('workspace_id', workspaceId)
+      .is('embedding', null)
+      .order('id', { ascending: true })
+      .range(from, to), MAX_CHUNKS),
+  ]);
+  const unembedded = new Set(withoutVector.map((r) => r.id));
+  for (const r of chunks) {
+    const t = r.source_type as string;
+    const sid = r.source_id as string;
+    if (!t || !sid) continue;
+    const k = key(t, sid);
+    let agg = chunkMap.get(k);
+    if (!agg) {
+      agg = { active: 0, stale: 0, deleted: 0, embedded: 0, lastIndexedAt: null };
+      chunkMap.set(k, agg);
     }
-    if (data.length < PAGE) break;
-    from += PAGE;
-    if (from > 50_000) break; // safety guard
+    const status = String(r.status || '').toLowerCase();
+    if (status === 'active') agg.active += 1;
+    else if (status === 'stale') agg.stale += 1;
+    else if (status === 'deleted') agg.deleted += 1;
+    if (!unembedded.has(r.id)) agg.embedded += 1;
+    const ts = (r.updated_at) as string | null;
+    if (ts && (!agg.lastIndexedAt || ts > agg.lastIndexedAt)) agg.lastIndexedAt = ts;
+    if (t === 'web_page') {
+      const meta: Record<string, unknown> = r.metadata || {};
+      if (!agg.parentId) agg.parentId = deriveWebPageParent(sid, meta);
+      if (!agg.title) agg.title = (r.title as string) || (meta.page_title as string) || (meta.title as string) || null;
+      if (!agg.pageUrl) {
+        // Page URL is a normal http(s) URL; safe to expose for web pages only.
+        const candidate = (meta.page_url as string) || (meta.url as string) || (typeof r.source_url === 'string' ? r.source_url : null);
+        if (candidate && /^https?:\/\//i.test(candidate)) agg.pageUrl = candidate;
+      }
+      if (!agg.locale) agg.locale = (meta.locale as string) || null;
+    }
   }
 
   // Roll-up website parent counts from web_page chunks (using derived parent id).
@@ -293,12 +313,13 @@ export async function getSourceHealth(
 
   // ── Q&A ────────────────────────────────────────────────────────────────
   if (!filters.sourceType || filters.sourceType === 'qna') {
-    const { data } = await sb
+    const rows = await allRows<QnaHealthRow>((from, to) => sb
       .from('ai_agent_qna')
       .select('id, question, enabled, locale, updated_at')
       .eq('workspace_id', workspaceId)
-      .limit(limit);
-    for (const r of (data || []) as QnaHealthRow[]) {
+      .order('id', { ascending: true })
+      .range(from, to));
+    for (const r of rows) {
       if (!matchesQuery(r.question, q)) continue;
       const agg = chunkMap.get(key('qna', r.id)) || { active: 0, stale: 0, deleted: 0, embedded: 0, lastIndexedAt: null };
       const allowed = isQnaSourceAllowed({ workspace_id: workspaceId, enabled: r.enabled }, workspaceId);
@@ -321,12 +342,13 @@ export async function getSourceHealth(
 
   // ── Learned Q&A ────────────────────────────────────────────────────────
   if (!filters.sourceType || filters.sourceType === 'learned_qna') {
-    const { data } = await sb
+    const rows = await allRows<LearnedQnaHealthRow>((from, to) => sb
       .from('ai_agent_learning_candidates')
       .select('id, question_text, suggested_title, normalized_question, status, locale, updated_at')
       .eq('workspace_id', workspaceId)
-      .limit(limit);
-    for (const r of (data || []) as LearnedQnaHealthRow[]) {
+      .order('id', { ascending: true })
+      .range(from, to));
+    for (const r of rows) {
       const title = r.suggested_title || r.question_text || r.normalized_question || '(learned answer)';
       if (!matchesQuery(title, q)) continue;
       const agg = chunkMap.get(key('learned_qna', r.id)) || { active: 0, stale: 0, deleted: 0, embedded: 0, lastIndexedAt: null };
@@ -350,15 +372,16 @@ export async function getSourceHealth(
 
   // ── KB Articles ────────────────────────────────────────────────────────
   if (!filters.sourceType || filters.sourceType === 'kb_article') {
-    const [{ data }, kbLock] = await Promise.all([
-      sb
+    const [rows, kbLock] = await Promise.all([
+      allRows<KbArticleHealthRow>((from, to) => sb
         .from('knowledge_base_articles')
         .select('id, title, status, locale, slug, updated_at, used_by_ai, visible_in_widget, created_at')
         .eq('workspace_id', workspaceId)
-        .limit(limit),
+        .order('id', { ascending: true })
+        .range(from, to)),
       resolveKbLock(config, workspaceId),
     ]);
-    for (const r of (data || []) as KbArticleHealthRow[]) {
+    for (const r of rows) {
       if (!matchesQuery(r.title, q)) continue;
       const agg = chunkMap.get(key('kb_article', r.id)) || { active: 0, stale: 0, deleted: 0, embedded: 0, lastIndexedAt: null };
       const published = String(r.status || '') === 'published';
@@ -385,14 +408,15 @@ export async function getSourceHealth(
 
   // ── Files & Websites (ai_data_sources) ─────────────────────────────────
   if (!filters.sourceType || filters.sourceType === 'file' || filters.sourceType === 'website' || filters.sourceType === 'web_page') {
-    const { data } = await sb
+    const rows = await allRows<DataSourceHealthRow>((from, to) => sb
       .from('ai_data_sources')
       .select('id, source_type, status, name, last_synced_at, last_error, metadata')
       .eq('workspace_id', workspaceId)
       .in('source_type', ['file', 'website'])
-      .limit(limit);
+      .order('id', { ascending: true })
+      .range(from, to));
     const websiteParents = new Map<string, DataSourceHealthRow>();
-    for (const r of (data || []) as DataSourceHealthRow[]) {
+    for (const r of rows) {
       const isFile = r.source_type === 'file';
       const isWebsite = r.source_type === 'website';
       if (isWebsite) websiteParents.set(r.id, r);
@@ -485,9 +509,9 @@ export async function getSourceHealth(
   const filtered = items.filter((it) => {
     if (typeof filters.eligible === 'boolean' && it.eligible !== filters.eligible) return false;
     return true;
-  }).slice(0, limit);
+  });
 
-  // Summary
+  // Summary: of everything the filters let through, before the list is cut.
   const summary: SourceHealthSummary = {
     total: filtered.length,
     eligible: 0, not_eligible: 0,
@@ -510,13 +534,13 @@ export async function getSourceHealth(
     } else if (it.source_type === 'kb_article') {
       if (it.status === 'published') summary.kb_published++; else summary.kb_draft++;
     } else if (it.source_type === 'file') {
-      if (it.status === 'active') summary.files_active++; else summary.files_not_active++;
+      if (isAnsweringSourceStatus(it.status)) summary.files_active++; else summary.files_not_active++;
     } else if (it.source_type === 'website') {
-      if (it.status === 'active') summary.websites_active++; else summary.websites_not_active++;
+      if (isAnsweringSourceStatus(it.status)) summary.websites_active++; else summary.websites_not_active++;
     } else if (it.source_type === 'web_page') {
       if (it.eligible) summary.web_pages_eligible++; else summary.web_pages_not_eligible++;
     }
   }
 
-  return { items: filtered, summary };
+  return { items: filtered.slice(0, limit), summary };
 }

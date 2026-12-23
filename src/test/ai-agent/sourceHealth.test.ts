@@ -191,6 +191,58 @@ describe('H8 — website inactive / web_page parent derivation', () => {
   });
 });
 
+describe('H9 — a sync under way or failed: what is known goes on answering, and the page says so', () => {
+  it.each([
+    ['syncing', null],
+    ['failed', 'http_503: https://shop.example/'],
+    ['active', 'ai_billing_denied'],
+  ])('%s (last_error %s)', async (status, last_error) => {
+    fakeSb = makeFakeSupabase(makeRetrievalTables({
+      ai_data_sources: [
+        makeDataSourceRow({ id: 'site', workspace_id: WS_A, source_type: 'website', status, last_error }),
+        makeDataSourceRow({ id: 'file', workspace_id: WS_A, source_type: 'file', status, last_error }),
+      ],
+      ai_knowledge_chunks: [
+        makeChunkRow({ id: 'c8', workspace_id: WS_A, source_type: 'web_page', source_id: 'site:h1', status: 'active', embedding: [0.1], metadata: { parent_source_id: 'site' } }),
+        makeChunkRow({ id: 'c9', workspace_id: WS_A, source_type: 'file', source_id: 'file', status: 'active', embedding: [0.1] }),
+      ],
+    }));
+    const r = await getSourceHealth(CONFIG, WS_A, {});
+    for (const id of ['site', 'file', 'site:h1']) {
+      expect(itemFor(r.items, id)).toMatchObject({ eligible: true, reason: 'eligible', status, last_error });
+    }
+    expect(r.summary).toMatchObject({ websites_active: 1, websites_not_active: 0, files_active: 1, files_not_active: 0 });
+  });
+});
+
+describe('a large workspace', () => {
+  it('counts every source, whatever part of the list is shown, and never reads a vector', async () => {
+    const many = Array.from({ length: 2300 }, (_, i) => String(i).padStart(4, '0'));
+    fakeSb = makeFakeSupabase(makeRetrievalTables({
+      ai_agent_qna: many.map((n) => makeQnaRow({ id: `q-${n}`, workspace_id: WS_A, enabled: true })),
+      ai_knowledge_chunks: many.map((n) => makeChunkRow({
+        id: `c-${n}`, workspace_id: WS_A, source_type: 'qna', source_id: `q-${n}`, status: 'active', embedding: Number(n) < 2000 ? [0.1] : null,
+      })),
+      ai_data_sources: [makeDataSourceRow({ id: 'site', workspace_id: WS_A, source_type: 'website', status: 'active' })],
+    }));
+    const from = fakeSb.from;
+    const selected: string[] = [];
+    fakeSb.from = ((table: string) => {
+      const query = from(table);
+      const select = query.select;
+      query.select = (columns: string) => { if (table === 'ai_knowledge_chunks') selected.push(columns); return select(columns); };
+      return query;
+    }) as typeof fakeSb.from;
+    const r = await getSourceHealth(CONFIG, WS_A, { limit: 50 });
+    expect(r.items).toHaveLength(50);
+    expect(r.summary).toMatchObject({
+      total: 2301, eligible: 2000, not_eligible: 301, qna_enabled: 2300, websites_active: 1, active_chunks_total: 2300, embedded_chunks_total: 2000,
+    });
+    expect(selected.length).toBeGreaterThan(0);
+    expect(selected.some((columns) => columns.includes('embedding'))).toBe(false);
+  });
+});
+
 describe('summary counters reflect eligible/not_eligible correctly', () => {
   it('a mixed set produces matching eligible/not_eligible totals', async () => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({

@@ -7,10 +7,6 @@
  */
 require_once __DIR__ . '/RestStubs.php';
 
-if ( ! class_exists( 'WC_DateTime' ) ) {
-	class WC_DateTime extends DateTime {}
-}
-
 if ( ! class_exists( 'WC_Product' ) ) {
 	class WC_Product {
 		/** @var array<string,mixed> */
@@ -94,9 +90,12 @@ if ( ! function_exists( 'wc_get_product' ) ) {
 	function get_woocommerce_currency(): string { return 'EUR'; }
 	function get_permalink( $id ) { return 'https://shop.example.com/?p=' . $id; }
 	function get_the_terms( $id, $taxonomy ) { return false; }
-	function wp_strip_all_tags( string $text ): string { return trim( strip_tags( $text ) ); }
 	function get_comments( array $args ): array { return array(); }
 	function get_post_type( $id ) { return isset( $GLOBALS['__webyar_test_products'][ (int) $id ] ) ? 'product' : false; }
+}
+
+if ( ! function_exists( 'wp_strip_all_tags' ) ) {
+	function wp_strip_all_tags( string $text ): string { return trim( strip_tags( $text ) ); }
 }
 
 if ( ! function_exists( 'wc_get_price_to_display' ) ) {

@@ -13,6 +13,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class OrderReader {
 
+	/** How many of a customer's own orders are searched for the number they give. */
+	private const NUMBER_SEARCH_LIMIT = 50;
+
 	public static function find( string $external_id ): ?\WC_Order {
 		// Never let a partial numeric string resolve another order, or a refund
 		// masquerade as an order (WC_Order_Refund extends WC_Order).
@@ -21,6 +24,51 @@ final class OrderReader {
 		}
 		$order = wc_get_order( (int) $external_id );
 		return $order instanceof \WC_Order && 'shop_order' === $order->get_type() && (string) $order->get_id() === $external_id ? $order : null;
+	}
+
+	/**
+	 * A customer's own order by the number they know it by. A shop may number
+	 * its orders with a plugin, so that number is looked for first, in their
+	 * latest orders; a question often names its digits alone (1042 for
+	 * WC-1042). Where numbers are WooCommerce's ids, the id answers at once.
+	 */
+	public static function find_for_customer( string $external_customer_id, string $asked ): ?\WC_Order {
+		$asked = ltrim( trim( $asked ), '#' );
+		$by_id = self::find( $asked );
+		if ( $by_id && (string) $by_id->get_customer_id() !== $external_customer_id ) {
+			$by_id = null;
+		}
+		if ( '' === $asked || ( $by_id && self::number( $by_id ) === $asked ) ) {
+			return $by_id;
+		}
+		$orders = self::latest_orders( $external_customer_id, self::NUMBER_SEARCH_LIMIT );
+		foreach ( array( '/^#?%s$/i', '/[^0-9]%s$/i' ) as $pattern ) {
+			foreach ( $orders as $order ) {
+				if ( preg_match( sprintf( $pattern, preg_quote( $asked, '/' ) ), self::number( $order ) ) ) {
+					return $order;
+				}
+			}
+		}
+		return $by_id;
+	}
+
+	/** The number the shop shows the customer: the id, unless a plugin numbers the orders. */
+	private static function number( \WC_Order $order ): string {
+		return trim( wp_strip_all_tags( (string) $order->get_order_number() ) );
+	}
+
+	/** @return \WC_Order[] the newest first; HPOS-safe via WC_Order_Query */
+	private static function latest_orders( string $external_customer_id, int $limit ): array {
+		return wc_get_orders(
+			array(
+				'customer_id' => (int) $external_customer_id,
+				'type'        => 'shop_order',
+				'limit'       => $limit,
+				'orderby'     => 'date',
+				'order'       => 'DESC',
+				'return'      => 'objects',
+			)
+		);
 	}
 
 	public static function to_canonical( \WC_Order $order ): array {
@@ -39,6 +87,8 @@ final class OrderReader {
 		}
 
 		return array(
+			'external_id'  => (string) $order->get_id(),
+			'number'       => self::number( $order ),
 			'status'       => self::map_status( $order->get_status() ),
 			'currency'     => $currency,
 			'total'        => (string) $order->get_total(),
@@ -50,29 +100,20 @@ final class OrderReader {
 		);
 	}
 
-	/** Order status query scoped to a specific customer — HPOS-safe via WC_Order_Query. */
+	/** One customer's latest orders, as summaries. */
 	public static function orders_for_customer( string $external_customer_id, int $limit = 5 ): array {
-		$orders = wc_get_orders(
-			array(
-				'customer_id' => (int) $external_customer_id,
-				'type'        => 'shop_order',
-				'limit'       => min( max( $limit, 1 ), 10 ),
-				'orderby'     => 'date',
-				'order'       => 'DESC',
-				'return'      => 'objects',
-			)
-		);
 		return array_map(
 			static function ( \WC_Order $order ) {
 				return array(
 					'external_id' => (string) $order->get_id(),
+					'number'      => self::number( $order ),
 					'status'      => self::map_status( $order->get_status() ),
 					'currency'    => $order->get_currency(),
 					'total'       => (string) $order->get_total(),
 					'created_at'  => $order->get_date_created() ? $order->get_date_created()->date( 'c' ) : null,
 				);
 			},
-			$orders
+			self::latest_orders( $external_customer_id, min( max( $limit, 1 ), 10 ) )
 		);
 	}
 

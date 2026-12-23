@@ -1,10 +1,8 @@
 <?php
 use PHPUnit\Framework\TestCase;
-use WebYar\WooCommerce\Commerce\OrderReader;
 use WebYar\WooCommerce\Rest\OrderController;
 
 require_once __DIR__ . '/../support/OrderStubs.php';
-require_once __DIR__ . '/../../src/Rest/OrderController.php';
 
 /**
  * Every order path that returns data (single lookup, customer list,
@@ -19,12 +17,11 @@ final class OrderAuthorizationTest extends TestCase {
 	private const BOB   = '8';
 
 	protected function setUp(): void {
-		OrderReader::$orders = array(
-			100 => 7, // Alice
-			200 => 8, // Bob
-			300 => 0, // guest checkout
-		);
-		OrderReader::$listed = array();
+		$GLOBALS['__webyar_test_orders']        = array();
+		$GLOBALS['__webyar_test_orders_listed'] = array();
+		webyar_test_order( 100, 7, null, array( 'tracking_provider' => 'Post', 'tracking_number' => 'TRK-100' ) ); // Alice
+		webyar_test_order( 200, 8 ); // Bob
+		webyar_test_order( 300, 0 ); // guest checkout
 	}
 
 	private static function customer( string $customer_id, string $order_id = '' ): array {
@@ -77,7 +74,7 @@ final class OrderAuthorizationTest extends TestCase {
 
 	public function test_customer_authorization_naming_another_order_is_refused(): void {
 		// Alice's authorization for order 100 cannot be re-pointed at order 101 even if both were hers.
-		OrderReader::$orders[101] = 7;
+		webyar_test_order( 101, 7 );
 		$res = $this->lookup( array( 'order_id' => '101', 'authorization' => self::customer( self::ALICE, '100' ) ) );
 		$this->assertSame( 404, $res->get_status() );
 	}
@@ -92,7 +89,7 @@ final class OrderAuthorizationTest extends TestCase {
 	public function test_customer_list_is_limited_to_the_authorized_customer(): void {
 		$own = $this->lookup( array( 'customer_id' => self::ALICE, 'authorization' => self::customer( self::ALICE ) ) );
 		$this->assertSame( 200, $own->get_status() );
-		$this->assertSame( array( array( 'external_id' => '100' ) ), $own->get_data()['orders'] );
+		$this->assertSame( array( '100' ), array_column( $own->get_data()['orders'], 'external_id' ) );
 
 		$other = $this->lookup( array( 'customer_id' => self::BOB, 'authorization' => self::customer( self::ALICE ) ) );
 		$this->assertSame( 403, $other->get_status() );
@@ -103,7 +100,7 @@ final class OrderAuthorizationTest extends TestCase {
 			$this->assertSame( 403, $res->get_status() );
 		}
 		// The reader was only ever asked for Alice.
-		$this->assertSame( array( 7 ), OrderReader::$listed );
+		$this->assertSame( array( 7 ), $GLOBALS['__webyar_test_orders_listed'] );
 	}
 
 	public function test_customer_list_never_widens_to_guest_orders(): void {
@@ -111,7 +108,7 @@ final class OrderAuthorizationTest extends TestCase {
 			$res = $this->lookup( array( 'customer_id' => $bad, 'authorization' => self::customer( $bad ) ) );
 			$this->assertSame( 403, $res->get_status(), "customer id '$bad'" );
 		}
-		$this->assertSame( array(), OrderReader::$listed );
+		$this->assertSame( array(), $GLOBALS['__webyar_test_orders_listed'] );
 	}
 
 	public function test_tracking_requires_the_same_ownership_as_lookup(): void {

@@ -76,6 +76,17 @@ no product's modified date. The plugin keeps the moment
 gets the whole catalogue once, with that moment as the products' version. A
 shop with taxes gets the same once after updating from an older build.
 
+## Order numbers
+
+A plugin may number the orders itself, so an order has two names (1.2.7+):
+`external_id`, WooCommerce's id, which every later call uses, and `number`,
+what `get_order_number()` shows the customer, which the assistant and the
+order card tell. A signed-in customer who asks for an order by its number is
+answered from their own latest 50 orders: the exact number first (with or
+without `#`), then a number that ends in the digits asked for (1042 for
+WC-1042), then the id. A guest's order is named, and their contact checked, by
+its id. A build that sends no `number` is told by id, as before.
+
 ## Tracking abstraction
 
 `TrackingResolver` checks known common tracking meta keys first (the

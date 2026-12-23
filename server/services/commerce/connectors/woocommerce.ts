@@ -78,6 +78,14 @@ function str(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+const MAX_ORDER_NUMBER = 32; // as long as the order card draws
+
+/** The order's `number`, for a plugin build that sends one; no key otherwise. */
+function orderNumber(raw: unknown): { number?: string } {
+  const number = sanitizeCommerceText(typeof raw === 'number' ? String(raw) : raw, MAX_ORDER_NUMBER);
+  return number ? { number } : {};
+}
+
 /**
  * Accepts BOTH shapes the plugin actually sends.
  *
@@ -327,7 +335,9 @@ export class WooCommerceConnector implements CommerceConnector {
     if (!data || data.found === false) throw new CommerceError('order_not_found', 'order not found');
     const currency = typeof data.currency === 'string' ? data.currency : 'USD';
     return {
-      externalId: input.externalOrderId,
+      // Asked for by the number the customer gave, the order has an id of its own.
+      externalId: str(data.external_id) || input.externalOrderId,
+      ...orderNumber(data.number),
       // The plugin maps WooCommerce statuses onto OrderStatus (OrderReader::map_status).
       status: (str(data.status) ?? 'unknown') as OrderStatus,
       currency,
@@ -392,6 +402,7 @@ export class WooCommerceConnector implements CommerceConnector {
       const itemCount = Number(o.item_count);
       return {
         externalId: String(o.external_id ?? o.id ?? ''),
+        ...orderNumber(o.number),
         status: (str(o.status) ?? 'unknown') as OrderStatus,
         total: toMoney(o.total, currency) ?? { amountMinor: '0', currency },
         createdAt: str(o.created_at) ?? new Date(0).toISOString(),

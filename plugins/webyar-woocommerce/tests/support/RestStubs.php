@@ -1,5 +1,10 @@
 <?php
-/** The two WP REST classes the controllers read from and answer with. */
+/** What the REST controllers share: WP's request and response, and the dates WooCommerce hands out. */
+if ( ! class_exists( 'WC_DateTime' ) ) {
+	class WC_DateTime extends DateTime {
+		public function date( string $format ): string { return $this->format( $format ); }
+	}
+}
 if ( ! class_exists( 'WP_REST_Request' ) ) {
 	class WP_REST_Request {
 		private $params;

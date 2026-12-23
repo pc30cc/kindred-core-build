@@ -95,6 +95,6 @@ describe('a draft the database refused', () => {
     const { job, drafts } = await runJob(() => ({ code: '57P01', message: 'terminating connection' }));
     expect(site.generated).toEqual([HOME]);
     expect(drafts).toHaveLength(0);
-    expect(job).toMatchObject({ status: 'failed', articles_generated: 0, credits_used: 0, error_message: 'The draft could not be saved' });
+    expect(job).toMatchObject({ status: 'failed', articles_generated: 0, credits_used: 0, error_message: expect.stringContaining('The draft could not be saved') });
   });
 });

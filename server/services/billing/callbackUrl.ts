@@ -77,17 +77,21 @@ export function isSafeSignedBillingCallback(raw: string): boolean {
  *   3. `platform_domains.app_base_url` / `PUBLIC_APP_URL` / `APP_URL` — only
  *      when no API-specific origin was ever configured, i.e. a genuine
  *      single-origin deployment where app and API are the same host
+ *
+ * A failed read is an error, not "nothing configured": a customer must not
+ * be sent to the bank with a return address the platform did not choose.
  */
 export async function resolvePublicApiOrigin(
   supabaseUrl: string,
   supabaseServiceRoleKey: string,
 ): Promise<string> {
   const supabase = serviceClientFor(supabaseUrl, supabaseServiceRoleKey);
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('platform_domains')
     .select('app_base_url, api_base_url')
     .limit(1)
     .maybeSingle();
+  if (error) throw new Error(`BILLING_API_ORIGIN_UNREADABLE: ${error.message}`);
 
   const candidates: unknown[] = [
     (data as { api_base_url?: unknown } | null)?.api_base_url,

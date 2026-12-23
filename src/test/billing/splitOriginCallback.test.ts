@@ -89,6 +89,31 @@ describe('split-origin billing callback contract (APP != API)', () => {
       }
     });
 
+    it('a failed read is an error, not another address', async () => {
+      vi.resetModules();
+      vi.doMock('@supabase/supabase-js', () => ({
+        createClient: () => ({
+          from: () => ({
+            select: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({ data: null, error: { message: 'connection terminated' } }),
+              }),
+            }),
+          }),
+        }),
+      }));
+      const prevApiBase = process.env.API_BASE_URL;
+      process.env.API_BASE_URL = 'https://old-api.example.com';
+      try {
+        const { resolvePublicApiOrigin } = await import('../../../server/services/billing/callbackUrl.js');
+        await expect(resolvePublicApiOrigin('url', 'key')).rejects.toThrow('BILLING_API_ORIGIN_UNREADABLE');
+      } finally {
+        if (prevApiBase === undefined) delete process.env.API_BASE_URL;
+        else process.env.API_BASE_URL = prevApiBase;
+        vi.doUnmock('@supabase/supabase-js');
+      }
+    });
+
     it('never trusts a client-provided value — the function takes no such parameter', async () => {
       vi.resetModules();
       const mod = await import('../../../server/services/billing/callbackUrl.js');

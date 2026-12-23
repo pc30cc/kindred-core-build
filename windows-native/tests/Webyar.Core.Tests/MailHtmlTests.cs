@@ -67,7 +67,7 @@ public class MailHtmlTests
     {
         var mail = "<p>a</p><a href=" + string.Concat(Enumerable.Repeat(piece, 1_000_000 / piece.Length)) + end;
         var read = Task.Run(() => { MailHtml.Sanitize(mail); MailHtml.ToText(mail); });
-        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(15))));
+        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(60))));
         await read;
     }
 

@@ -49,7 +49,7 @@ import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
 import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
-import { routeIncomingCall } from '../services/callCenter/routing.js';
+import { departmentTakesChannel, routeIncomingCall } from '../services/callCenter/routing.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import {
   resolveVisitorIdentity,
@@ -1219,36 +1219,14 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // Validate optional visitor-selected department against canonical schema.
   const dbCallTypeForDept = parsed.data.call_type === 'voice' ? 'audio' : 'video';
   let chosenDepartmentId: string | null = parsed.data.department_id || null;
-  {
-    const sbDept = getServiceClient(config);
-    if (chosenDepartmentId) {
-      const { data: dept } = await sbDept
-        .from('workspace_departments')
-        .select('id, cc_voice_enabled, cc_video_enabled')
-        .eq('workspace_id', ws.workspace_id)
-        .eq('id', chosenDepartmentId)
-        .maybeSingle();
-      if (!dept) return res.status(404).json({ error: 'department_not_found' });
-      const ok = dbCallTypeForDept === 'audio'
-        ? !!dept.cc_voice_enabled
-        : !!dept.cc_video_enabled;
-      if (!ok) return res.status(400).json({ error: 'department_channel_disabled' });
-    } else {
-      // Fall back to workspace default_department_id only if it has the required channel.
-      const defId = ws.default_department_id as string | null;
-      if (defId) {
-        const { data: dept } = await sbDept
-          .from('workspace_departments')
-          .select('id, cc_voice_enabled, cc_video_enabled')
-          .eq('workspace_id', ws.workspace_id)
-          .eq('id', defId)
-          .maybeSingle();
-        const ok = !!dept && (dbCallTypeForDept === 'audio'
-          ? !!dept.cc_voice_enabled
-          : !!dept.cc_video_enabled);
-        if (ok) chosenDepartmentId = defId;
-      }
-    }
+  if (chosenDepartmentId) {
+    const takes = await departmentTakesChannel(config, ws.workspace_id, chosenDepartmentId, dbCallTypeForDept);
+    if (takes === null) return res.status(404).json({ error: 'department_not_found' });
+    if (!takes) return res.status(400).json({ error: 'department_channel_disabled' });
+  } else {
+    // The workspace's default, only while it is switched on and takes the channel.
+    const defId = ws.default_department_id as string | null;
+    if (defId && await departmentTakesChannel(config, ws.workspace_id, defId, dbCallTypeForDept)) chosenDepartmentId = defId;
   }
   // Recording consent enforcement (fail-closed before any DB insert).
   const recording = await computeRecordingCapability(config, ws.workspace_id, platform, ws);
@@ -1977,27 +1955,12 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
   // Validate optional visitor-selected department.
   let cbDepartmentId: string | null = parsed.data.department_id || null;
   if (cbDepartmentId) {
-    const { data: dept } = await sb
-      .from('workspace_departments')
-      .select('id, cc_callback_enabled')
-      .eq('workspace_id', ws.workspace_id)
-      .eq('id', cbDepartmentId)
-      .maybeSingle();
-    if (!dept) return res.status(404).json({ error: 'department_not_found' });
-    if (!dept.cc_callback_enabled) {
-      return res.status(400).json({ error: 'department_channel_disabled' });
-    }
+    const takes = await departmentTakesChannel(config, ws.workspace_id, cbDepartmentId, 'callback');
+    if (takes === null) return res.status(404).json({ error: 'department_not_found' });
+    if (!takes) return res.status(400).json({ error: 'department_channel_disabled' });
   } else {
     const defId = ws.default_department_id as string | null;
-    if (defId) {
-      const { data: dept } = await sb
-        .from('workspace_departments')
-        .select('id, cc_callback_enabled')
-        .eq('workspace_id', ws.workspace_id)
-        .eq('id', defId)
-        .maybeSingle();
-      if (dept && dept.cc_callback_enabled) cbDepartmentId = defId;
-    }
+    if (defId && await departmentTakesChannel(config, ws.workspace_id, defId, 'callback')) cbDepartmentId = defId;
   }
   // Identify the visitor BEFORE inserting so the callback is born with its
   // canonical relation (`visitor_session_id`) instead of only a metadata blob.

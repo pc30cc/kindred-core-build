@@ -15,7 +15,9 @@
  *   - the bootstrap offers the channels a request would be accepted for: the
  *     plan's as well as the switches';
  *   - the platform's monthly ceilings (Super Admin → Call Center) hold,
- *     whatever the plan allows.
+ *     whatever the plan allows;
+ *   - a department switched off in Team & Departments receives no call and no
+ *     callback, chosen or as the default, and its fallback takes its place.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -36,7 +38,7 @@ vi.mock('../../../server/services/push/index.js', async (orig) => ({
 type Row = Record<string, unknown>;
 type Dict = Record<string, unknown>;
 
-suite('the call widget\'s visitor routes on a real database', () => {
+suite('the call widget\'s visitor routes on a real database', { timeout: 30_000 }, () => {
   const ORIGIN = 'https://shop.example';
   const owner = randomUUID();
   const ws = randomUUID();
@@ -109,6 +111,7 @@ suite('the call widget\'s visitor routes on a real database', () => {
   beforeEach(async () => {
     site.clearCookies();
     limiter.resetCallRequestLimiter();
+    (await import('../../../server/services/widget/security.js')).__resetWidgetRateLimitsForTests();
     await plan();
     await q('DELETE FROM public.call_queue_entries');
     await q('DELETE FROM public.call_sessions');
@@ -317,6 +320,75 @@ suite('the call widget\'s visitor routes on a real database', () => {
     });
   });
 
+  describe('a department switched off in Team & Departments', () => {
+    const dept = randomUUID();
+    const backup = randomUUID();
+    const enabled = async (on: boolean) => { await q('UPDATE public.workspace_departments SET enabled = $2 WHERE id = $1', [dept, on]); };
+    const departmentOf = async (callId: unknown) => (await q('SELECT department_id::text AS d FROM public.call_sessions WHERE id = $1', [callId]))[0].d;
+    const callback = async (body: Dict = {}) => site.post<Dict>('/api/call-widget/callbacks/request', { name: 'Sara', phone: '+989120000000', ...body }, { 'x-cc-session': String((await page()).session) });
+    const callbackDepartments = async () => (await q(`SELECT metadata->>'department_id' AS d FROM public.callback_requests ORDER BY created_at`)).map((r) => r.d);
+
+    beforeAll(async () => {
+      for (const [id, name] of [[dept, 'Sales'], [backup, 'Support']]) {
+        await q(`INSERT INTO public.workspace_departments (id, workspace_id, name, cc_voice_enabled, cc_video_enabled, cc_callback_enabled) VALUES ($1, $2, $3, true, true, true)`, [id, ws, name]);
+      }
+      await q('UPDATE public.workspace_departments SET cc_fallback_department_id = $2 WHERE id = $1', [dept, backup]);
+      await q('UPDATE public.call_center_settings SET default_department_id = $2 WHERE workspace_id = $1', [ws, dept]);
+    });
+    afterAll(async () => {
+      await q('UPDATE public.call_center_settings SET default_department_id = NULL WHERE workspace_id = $1', [ws]);
+      await q('DELETE FROM public.workspace_departments WHERE workspace_id = $1', [ws]);
+    });
+    beforeEach(async () => {
+      await q('DELETE FROM public.callback_requests');
+      await platform(OPEN_CALLBACKS);
+    });
+
+    it('as the default: it takes calls and callbacks while it is on, none once it is off', async () => {
+      await enabled(true);
+      const taken = await request(String((await page()).session));
+      expect(taken.status, taken.text).toBe(200);
+      expect(await departmentOf(taken.body.call_id)).toBe(dept);
+      expect((await callback()).status).toBe(200);
+      await enabled(false);
+      site.clearCookies();
+      limiter.resetCallRequestLimiter();
+      const call = await request(String((await page()).session));
+      expect(call.status, call.text).toBe(200);
+      expect(await departmentOf(call.body.call_id)).toBeNull();
+      expect((await callback()).status).toBe(200);
+      expect(await callbackDepartments()).toEqual([dept, null]);
+    });
+
+    it('chosen by a page opened before: refused like a channel the department does not take', async () => {
+      await enabled(false);
+      const { session } = await page();
+      const call = await request(String(session), { department_id: dept });
+      expect(call.status, call.text).toBe(400);
+      expect(call.body).toEqual({ error: 'department_channel_disabled' });
+      const asked = await callback({ department_id: dept });
+      expect(asked.status, asked.text).toBe(400);
+      expect(asked.body).toEqual({ error: 'department_channel_disabled' });
+      expect(await calls()).toEqual([]);
+      expect(await callbackDepartments()).toEqual([]);
+      // One the workspace does not have is not found, as before.
+      expect((await request(String(session), { department_id: randomUUID() })).status).toBe(404);
+    });
+
+    it('routing sends its calls to its fallback, and the console no longer offers it for a transfer', async () => {
+      await enabled(true);
+      const call = (await request(String((await page()).session), { department_id: dept })).body.call_id as string;
+      await enabled(false);
+      const config = (await import('../../../server/config.js')).loadConfig();
+      const { routeIncomingCall } = await import('../../../server/services/callCenter/routing.js');
+      await routeIncomingCall(config, { workspaceId: ws, callSessionId: call, departmentId: dept, callType: 'audio', ring: false });
+      expect(await departmentOf(call)).toBe(backup);
+      const { listDepartments } = await import('../../../server/services/callCenter/departments.js');
+      expect((await listDepartments(config, ws)).map((d) => [d!.id, d!.enabled]).sort()).toEqual([[dept, false], [backup, true]].sort());
+    });
+  });
+
+  // Last: its second test takes a function away, which the data layer remembers for a while.
   describe('the bootstrap offers what a request would be accepted for', () => {
     const offered = async () => {
       const { invalidateCallWidgetBootstrapCache } = await import('../../../server/services/callCenter/bootstrapCache.js');

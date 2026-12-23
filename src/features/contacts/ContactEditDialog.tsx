@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Building2, Loader2, Mail, Phone, Save, StickyNote, Tag, User as UserIcon, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,6 +37,18 @@ function FieldShell({
   );
 }
 
+function valuesOf(contact: Contact | null | undefined): Required<ContactEditValues> {
+  const meta = (contact?.metadata ?? {}) as Record<string, unknown>;
+  return {
+    name: contact?.name ?? '',
+    company: String(meta.company ?? meta.org ?? meta.organization ?? ''),
+    email: contact?.email ?? '',
+    phone: contact?.phone ?? '',
+    tags: contact?.tags ?? [],
+    notes: (contact as { notes?: string | null } | null | undefined)?.notes ?? '',
+  };
+}
+
 export function ContactEditDialog({
   open, onOpenChange, contact, saving, onSave, allowTags = true, allowNotes = true,
 }: {
@@ -51,32 +63,27 @@ export function ContactEditDialog({
   allowNotes?: boolean;
 }) {
   const { t, dir } = useI18n();
-  const [values, setValues] = useState<Required<ContactEditValues>>({
-    name: '', company: '', email: '', phone: '', tags: [], notes: '',
-  });
+  // Only what was changed here is held: the contact is read again while the
+  // dialog is open, and a field nobody touched follows it (the save sends
+  // every field), while a typed one stays.
+  const saved = useMemo(() => valuesOf(contact), [contact]);
+  const [draft, setDraft] = useState<Partial<Required<ContactEditValues>>>({});
+  const values = { ...saved, ...draft };
   const [tagDraft, setTagDraft] = useState('');
 
   useEffect(() => {
-    if (!open || !contact) return;
-    const meta = (contact.metadata ?? {}) as Record<string, unknown>;
-    setValues({
-      name: contact.name ?? '',
-      company: String(meta.company ?? meta.org ?? meta.organization ?? ''),
-      email: contact.email ?? '',
-      phone: contact.phone ?? '',
-      tags: contact.tags ?? [],
-      notes: (contact as { notes?: string | null }).notes ?? '',
-    });
+    if (!open) return;
+    setDraft({});
     setTagDraft('');
-  }, [open, contact]);
+  }, [open, contact?.id]);
 
   const set = <K extends keyof ContactEditValues>(k: K, v: Required<ContactEditValues>[K]) =>
-    setValues((p) => ({ ...p, [k]: v }));
+    setDraft((p) => ({ ...p, [k]: v }));
 
   const commitTags = (raw: string) => {
     const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
     if (!parts.length) return;
-    setValues((p) => ({ ...p, tags: Array.from(new Set([...p.tags, ...parts])).slice(0, 64) }));
+    setDraft((p) => ({ ...p, tags: Array.from(new Set([...(p.tags ?? saved.tags), ...parts])).slice(0, 64) }));
     setTagDraft('');
   };
 

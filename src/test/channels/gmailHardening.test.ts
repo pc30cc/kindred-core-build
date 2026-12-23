@@ -5,6 +5,7 @@
  *     addresses, In-Reply-To / References, attachment filename) can inject a
  *     header line or a MIME part;
  *   - inbound: decoded RFC 2047 words cannot smuggle CR/LF into a subject;
+ *   - inbound: a file or picture without a filename is an attachment too;
  *   - sync checkpoint: never advances past a message that failed to land,
  *     unless the job is on its final attempt (bounded blocking).
  */
@@ -96,6 +97,47 @@ describe('Gmail inbound subject decoding', () => {
     const encoded = `=?UTF-8?B?${Buffer.from('Hi\r\nBcc: evil@x').toString('base64')}?=`;
     const parsed = parseGmailMessage({ id: '1', threadId: 't', payload: { headers: [{ name: 'Subject', value: encoded }] } });
     expect(parsed.subject).toBe('Hi Bcc: evil@x');
+  });
+});
+
+describe('Gmail inbound attachments', () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64url');
+  const parse = (parts: Array<Record<string, unknown>>) =>
+    parseGmailMessage({ id: '1', threadId: 't', payload: { mimeType: 'multipart/mixed', parts } });
+
+  it('lists a part Gmail keeps apart even when it has no filename, named after its type', () => {
+    const parsed = parse([
+      {
+        partId: '0', mimeType: 'multipart/related', parts: [
+          { partId: '0.0', mimeType: 'text/html', filename: '', body: { size: 30, data: b64('<img src="cid:logo@x">') } },
+          { partId: '0.1', mimeType: 'image/png', filename: '', headers: [{ name: 'Content-ID', value: '<logo@x>' }], body: { size: 10, attachmentId: 'a1' } },
+        ],
+      },
+      { partId: '1', mimeType: 'application/pdf', filename: '', body: { size: 20, attachmentId: 'a2' } },
+      { partId: '2', mimeType: 'message/rfc822', filename: '', body: { size: 30, attachmentId: 'a3' }, parts: [{ partId: '2.0', mimeType: 'text/plain', body: { data: b64('inner') } }] },
+      { partId: '3', mimeType: 'image/jpeg', filename: '', body: { size: 40, attachmentId: 'a4' } },
+      { partId: '4', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: '', body: { size: 50, attachmentId: 'a5' } },
+      { partId: '5', mimeType: 'application/pdf', filename: 'offer.pdf', body: { size: 60, attachmentId: 'a6' } },
+    ]);
+    expect(parsed.attachments.map((a) => [a.partId, a.filename, a.contentId])).toEqual([
+      ['0.1', 'image.png', 'logo@x'],
+      ['1', 'attachment.pdf', null],
+      ['2', 'message.eml', null],
+      ['3', 'image.jpg', null],
+      ['4', 'attachment', null],
+      ['5', 'offer.pdf', null],
+    ]);
+    expect(parsed.htmlBody).toBe('<img src="cid:logo@x">');
+    expect(parsed.textBody).toBeNull();
+  });
+
+  it('keeps the mail\'s own text out of the attachments', () => {
+    const parsed = parse([
+      { partId: '0', mimeType: 'text/plain', filename: '', body: { size: 5, data: b64('Hello'), attachmentId: 'b1' } },
+      { partId: '1', mimeType: 'text/plain', filename: 'notes.txt', body: { size: 9, attachmentId: 'b2' } },
+    ]);
+    expect(parsed.textBody).toBe('Hello');
+    expect(parsed.attachments.map((a) => a.filename)).toEqual(['notes.txt']);
   });
 });
 

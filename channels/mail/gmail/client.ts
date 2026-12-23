@@ -268,6 +268,24 @@ interface GmailPayloadPart {
   parts?: GmailPayloadPart[];
 }
 
+/** Extensions that are not the MIME subtype itself. */
+const FILE_EXTENSIONS = new Map([
+  ['image/jpeg', 'jpg'],
+  ['image/svg+xml', 'svg'],
+  ['text/plain', 'txt'],
+  ['text/calendar', 'ics'],
+  ['message/rfc822', 'eml'],
+]);
+
+/** A name for a part that came without one, after its type: `image.png`, `attachment.pdf`. */
+function fallbackFilename(mimeType: string): string {
+  const type = mimeType.toLowerCase();
+  const [kind, subtype = ''] = type.split('/');
+  const base = kind === 'image' ? 'image' : kind === 'message' ? 'message' : 'attachment';
+  const extension = FILE_EXTENSIONS.get(type) ?? (/^[a-z0-9]{2,5}$/.test(subtype) ? subtype : '');
+  return extension ? `${base}.${extension}` : base;
+}
+
 function walkParts(
   part: GmailPayloadPart,
   acc: { textBody: string[]; htmlBody: string[]; attachments: GmailAttachmentRef[] },
@@ -280,15 +298,18 @@ function walkParts(
     return;
   }
 
-  // An attachment is any part carrying a filename OR an attachmentId with no
-  // inline text/html role — Gmail's own convention (RFC 2183 Content-Disposition
-  // is not reliably present in Gmail's simplified header set).
-  if (filename && part.body?.attachmentId) {
+  // An attachment is any part Gmail keeps apart (an attachmentId) that is not
+  // the mail's own text, with or without a filename: pictures named only by
+  // their Content-ID and forwarded mails often have none (RFC 2183
+  // Content-Disposition is not reliably present in Gmail's simplified header
+  // set).
+  const isBodyText = !filename && !!part.body?.data && (mimeType === 'text/plain' || mimeType === 'text/html');
+  if (part.body?.attachmentId && !isBodyText) {
     const contentIdHeader = part.headers ? getHeader(part.headers, 'Content-ID') : null;
     acc.attachments.push({
       attachmentId: part.body.attachmentId,
       partId: typeof part.partId === 'string' ? part.partId : '',
-      filename,
+      filename: filename || fallbackFilename(mimeType),
       mimeType: mimeType || 'application/octet-stream',
       sizeBytes: typeof part.body.size === 'number' ? part.body.size : 0,
       contentId: contentIdHeader ? contentIdHeader.replace(/^<|>$/g, '') : null,

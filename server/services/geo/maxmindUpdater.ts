@@ -158,6 +158,16 @@ async function defaultFetchArchive(url: string, auth: string): Promise<Buffer> {
 }
 
 /**
+ * Only the outcome is written. The credentials, mode, edition and interval read
+ * before the download may have been changed on the Map & Geo page since.
+ */
+async function recordRun(config: ServerConfig, status: 'success' | 'failed', error: string | null): Promise<void> {
+  await patchMapGeoSettings(config, {
+    maxmind_update: { last_run_at: new Date().toISOString(), last_status: status, last_error: error },
+  });
+}
+
+/**
  * Run one update. Safe to call concurrently from many replicas — all but one
  * will return `{ status: 'skipped', reason: 'another update is in progress' }`.
  */
@@ -216,27 +226,13 @@ export async function runMaxmindUpdate(
     await fs.rename(stagePath, dbPath);
     invalidateMaxmindReader(dbPath);
 
-    await patchMapGeoSettings(config, {
-      maxmind_update: {
-        ...upd,
-        last_run_at: new Date().toISOString(),
-        last_status: 'success',
-        last_error: null,
-      },
-    } as any);
+    await recordRun(config, 'success', null);
     console.log('[geo:maxmind_update] database updated', { db_path: dbPath, size_bytes: mmdb.length });
     return { ok: true, status: 'updated', db_path: dbPath, size_bytes: mmdb.length };
   } catch (err) {
     const reason = redactSecrets((err as Error).message || 'Unknown error');
     await fs.unlink(stagePath).catch(() => {});
-    await patchMapGeoSettings(config, {
-      maxmind_update: {
-        ...upd,
-        last_run_at: new Date().toISOString(),
-        last_status: 'failed',
-        last_error: reason,
-      },
-    } as any).catch(() => {});
+    await recordRun(config, 'failed', reason).catch(() => {});
     console.warn('[geo:maxmind_update] update failed:', reason);
     return { ok: false, status: 'failed', reason };
   } finally {

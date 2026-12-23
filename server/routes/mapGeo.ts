@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
-import { getMapGeoSettings, patchMapGeoSettings, type MapGeoSettings } from '../services/geo/settings.js';
+import { getMapGeoSettings, patchMapGeoSettings } from '../services/geo/settings.js';
 import { checkMaxmindLocalHealth, lookupMaxmindLocal } from '../services/geo/maxmindLocal.js';
 import { purgeExpiredIpCache } from '../services/geo/ipCache.js';
 import { RAW_IP_RETENTION_MAX_DAYS } from '../services/geo/rawIpRetention.js';
@@ -126,8 +126,7 @@ mapGeoRouter.put('/settings', async (req, res) => {
     if (patch.maxmind_update?.license_key === '••••••••') {
       delete patch.maxmind_update.license_key;
     }
-    // The route schema is a deep partial; patchMapGeoSettings deep-merges it.
-    const merged = await patchMapGeoSettings(config, patch as unknown as Partial<MapGeoSettings>);
+    const merged = await patchMapGeoSettings(config, patch);
     // Audit
     const sb = getServiceClient(config);
     await insertAuditLogRows(config, sb, {

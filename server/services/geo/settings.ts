@@ -187,9 +187,12 @@ export function invalidateMapGeoSettingsCache(): void {
   cached = null;
 }
 
+/** Any fields of any section: those left out stay as they are stored. */
+export type MapGeoSettingsPatch = { [Section in keyof MapGeoSettings]?: Partial<MapGeoSettings[Section]> };
+
 export async function patchMapGeoSettings(
   config: ServerConfig,
-  patch: Partial<MapGeoSettings>,
+  patch: MapGeoSettingsPatch,
 ): Promise<MapGeoSettings> {
   const sb = getServiceClient(config);
   const current = await getMapGeoSettings(config);

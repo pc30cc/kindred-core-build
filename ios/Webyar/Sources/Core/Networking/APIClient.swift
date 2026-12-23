@@ -1277,13 +1277,19 @@ actor APIClient {
 
     // MARK: - Availability
 
+    /// The phone's zone: what the server shows, and stores with the schedule,
+    /// for an operator who never picked one (outside the Iranian edition).
+    private var availabilityZone: [URLQueryItem] {
+        [URLQueryItem(name: "tz", value: TimeZone.current.identifier)]
+    }
+
     func availability() async throws -> AvailabilityResponse {
-        let request = try makeRequest("GET", "/api/availability")
+        let request = try makeRequest("GET", "/api/availability", query: availabilityZone)
         return try await perform(request, as: AvailabilityResponse.self)
     }
 
     func updateAvailability(_ update: AvailabilityUpdate) async throws -> AvailabilityResponse {
-        let request = try makeRequest("PATCH", "/api/availability", body: update)
+        let request = try makeRequest("PATCH", "/api/availability", query: availabilityZone, body: update)
         return try await perform(request, as: AvailabilityResponse.self)
     }
 

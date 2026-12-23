@@ -465,7 +465,8 @@ adminWidgetBridgeRouter.post('/contacts/:id/messages', handle(async (req, res) =
       WHERE widget_bridge_messages.body=EXCLUDED.body RETURNING id,delivery`,
     [...params(res), id.data, body, clientMessageId]);
   if (!rows.length) { res.status(409).json({ error: 'bridge_disabled_or_queue_full' }); return; }
-  await bridgePool().query('UPDATE widget_bridge_contacts SET next_poll_at=now() WHERE id=$1', [id.data]);
+  // A new message is a new try: a failed earlier visit does not hold it back.
+  await bridgePool().query('UPDATE widget_bridge_contacts SET next_poll_at=now(),last_error=NULL WHERE id=$1', [id.data]);
   res.status(202).json({ message: rows[0] });
 }));
 

@@ -612,3 +612,13 @@ connection is tried first, and a host that does not connect within 10 s goes
 through the relay from then on (until the worker restarts). Settings,
 security and the relay itself: `deploy/bridge-iran-relay/README.md`. RESPOK's
 worker (43) has no Iran route.
+
+## What goes first, stops and reviews (2026-12-23)
+
+- The worker's order: a reply check, then what a person did in the panel (a
+  message written in the inbox, a site added by hand), then the next campaign
+  site. A campaign without waits always has a site due, so before this a
+  written message waited until the campaign ended. A site whose visit failed
+  keeps its written message and is tried again, but behind the campaign for ten
+  minutes, so a dead site never takes every other visit; writing another message
+  to it is a new try at once.

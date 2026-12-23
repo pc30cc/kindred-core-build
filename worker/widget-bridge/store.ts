@@ -75,6 +75,18 @@ const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.cont
 // A site added by hand is visited once to connect (fill in the details).
 const newSite = `(c.session_envelope IS NULL AND c.last_error IS NULL AND NOT EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id))`;
 const hasWork = `(${checkPending} OR (c.next_poll_at<=now() AND (${readyBatch} OR ${manualQueued} OR ${newSite})))`;
+/**
+ * Whose turn it is. A reply check goes first, then what a person did in the
+ * panel (a message written in the inbox, a site added by hand: the only other
+ * reasons to be here), then the next campaign site: a campaign without waits
+ * always has one due and runs for days. A site whose last visit failed keeps
+ * its message and is tried again, but the campaign goes first for ten minutes,
+ * so a dead site never takes every other visit.
+ * One expression, so `readyBatch` is planned once here: with a whole list
+ * queued a second copy makes every claim seconds slower.
+ */
+const turn = `CASE WHEN ${checkPending} THEN 3 WHEN ${readyBatch} THEN 1
+  WHEN c.last_error IS NULL OR c.next_poll_at<=now()-interval '10 minutes' THEN 2 ELSE 0 END`;
 
 export class BridgeStore {
   constructor(private readonly db: Queryable, readonly appId: string, readonly workerId: string) {}
@@ -88,7 +100,7 @@ export class BridgeStore {
       WHERE c.app_id=$1 AND c.enabled AND s.enabled AND NOT c.deleting
         AND (s.egress_route='auto' OR (s.egress_route='iran' AND $3) OR (s.egress_route='mac' AND $4))
         AND (c.lease_until IS NULL OR c.lease_until<now()) AND ${hasWork}
-      ORDER BY ${checkPending} DESC,${readyBatch} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
+      ORDER BY ${turn} DESC,c.next_poll_at,c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1
     ) UPDATE widget_bridge_contacts c SET lease_owner=$2,lease_until=now()+interval '45 seconds',
       status='connecting',last_error=NULL FROM candidate,widget_bridge_settings s
       WHERE c.id=candidate.id AND s.app_id=c.app_id AND s.owner_id=c.owner_id AND s.workspace_id=c.workspace_id

@@ -873,3 +873,64 @@ describe('replies on demand', () => {
     expect((await request(app).get(api('/live')).expect(200)).body.campaign).toMatchObject({ status: 'paused', state: 'uncertain', last_url: 'https://l2.example.com/' });
   });
 });
+
+describe('what a person does in the panel during a campaign without waits', () => {
+  const site = (n: number) => `https://c${n}.example.com`;
+  const campaign = async (sites: number) => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity, intervalSeconds: 0 }).expect(200);
+    const id = randomUUID();
+    await request(app).post(api('/batches')).send({ clientBatchId: id, body: 'Campaign', auto: true, urls: Array.from({ length: sites }, (_, n) => site(n + 1)) }).expect(202);
+    return id;
+  };
+  const add = async (url: string): Promise<LeasedContact> => (await request(app).post(api('/contacts')).send({ url, enabled: true }).expect(201)).body.contact;
+  /** One visit as the worker makes it: `fails` ends it before anything is sent. */
+  const visit = async (fails: (name: string) => string | null = () => null) => {
+    const contact = await store().claim();
+    if (!contact) return null;
+    await store().recover(contact);
+    const error = fails(contact.name);
+    if (!error) await sendNext(store(), contact, adapter(), async () => {});
+    await store().release(contact, error);
+    return contact.name;
+  };
+  /** Time passes for the sites waiting for their next visit. */
+  const later = (interval: string) => db.query(`UPDATE widget_bridge_contacts SET next_poll_at=next_poll_at-$1::interval WHERE lease_owner IS NULL`, [interval]);
+  const delivery = async (body: string) => (await db.query<{ delivery: string }>('SELECT delivery FROM widget_bridge_messages WHERE body=$1', [body])).rows[0].delivery;
+
+  it('sends a message written in the inbox before the next campaign site', async () => {
+    await campaign(4);
+    expect(await visit()).toBe('c1.example.com');
+    const contact = await add('https://answered.example.com');
+    await queue(contact, 'Written').expect(202);
+    expect(await visit()).toBe('answered.example.com');
+    expect(await delivery('Written')).toBe('sent');
+    expect(await visit()).toBe('c2.example.com');
+  });
+  it('connects a site added by hand before the next campaign site, once', async () => {
+    await campaign(3);
+    await add('https://added.example.com');
+    expect(await visit(() => 'widget_offline')).toBe('added.example.com');
+    await later('1 hour');
+    expect(await visit()).toBe('c1.example.com');
+  });
+  it('keeps trying a site that does not take its written message without holding the campaign', async () => {
+    await campaign(9);
+    const contact = await add('https://down.example.com');
+    await queue(contact, 'Written').expect(202);
+    const down = (name: string) => name === 'down.example.com' ? 'widget_offline' : null;
+    expect(await visit(down)).toBe('down.example.com');
+    // Due again, but the campaign goes first for a while.
+    await later('5 minutes');
+    expect(await visit(down)).toBe('c1.example.com');
+    expect(await visit(down)).toBe('c2.example.com');
+    // Then the site has its turn again, however long the campaign is.
+    await later('10 minutes');
+    expect(await visit(down)).toBe('down.example.com');
+    expect(await visit(down)).toBe('c3.example.com');
+    expect(await delivery('Written')).toBe('queued');
+    // A new message is a new try at once.
+    await queue(contact, 'Written again').expect(202);
+    expect(await visit()).toBe('down.example.com');
+    expect(await delivery('Written')).toBe('sent');
+  });
+});

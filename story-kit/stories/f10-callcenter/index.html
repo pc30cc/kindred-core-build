@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>وب‌یار</title>
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="stage.css">
+<script>window.__brand = { rtl: true };</script>
+</head>
+<body>
+<!-- f10-callcenter: the call center widget (WebYar's REAL call widget, public/call-widget).
+     One idea: a line. It opens as a heartbeat (a visitor who would rather ask out loud),
+     its beat lets go and drops into the corner of a shop's page, where the real call button
+     appears; the visitor taps it, the line above the page beats like a ring while the call
+     connects, and when the team answers the beat turns into the call's live voice. At the end
+     the voice calms into the line that draws the title. The page draws the backdrop, the shop,
+     the line, the state chip, the cursor, and the lockup built at the end (the final hold). -->
+<div class="story theme-light bg-light bg-grid grain">
+  <i class="orb o1"></i><i class="orb o2"></i>
+
+  <p class="hook" data-safe="hook">بعضی سؤال‌ها را <b class="accent">باید شنید</b></p>
+
+  <!-- the shop the widget lives on: a home appliance store -->
+  <div class="site">
+    <div class="bar">
+      <span class="lights"><i></i><i></i><i></i></span>
+      <span class="url"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>فروشگاه لوازم خانگی شما</span></span>
+    </div>
+    <div class="page">
+      <div class="nav">
+        <span class="brand"><i class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9.5 20v-5.5h5V20"/></svg></i><i class="sk w120"></i></span>
+        <span class="menu"><i class="sk w64"></i><i class="sk w76"></i><i class="sk w58"></i></span>
+        <span class="icons">
+          <i class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></i>
+          <i class="ic bag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12h-11z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg><b></b></i>
+        </span>
+      </div>
+      <div class="hero">
+        <div class="copy">
+          <i class="sk k"></i>
+          <i class="sk t1"></i><i class="sk t2"></i>
+          <i class="sk s1"></i><i class="sk s2"></i>
+          <span class="ctas"><i class="cta"></i><i class="cta ghost"></i></span>
+        </div>
+        <div class="art" aria-hidden="true">
+          <svg viewBox="0 0 300 330">
+            <rect x="40" y="20" width="220" height="290" rx="26" fill="#FFFFFF" stroke="#D5E3E0" stroke-width="4"/>
+            <rect x="40" y="20" width="220" height="58" rx="26" fill="#EEF5F3"/>
+            <circle cx="88" cy="49" r="9" fill="#BFD9D3"/><rect x="150" y="42" width="84" height="14" rx="7" fill="#D5E6E2"/>
+            <circle cx="150" cy="190" r="86" fill="#EAF4F1" stroke="#CFE2DD" stroke-width="4"/>
+            <circle cx="150" cy="190" r="62" fill="#DDEFEA"/>
+            <path d="M104 206q24-22 46 0t46 0" fill="none" stroke="#9FD3C6" stroke-width="7" stroke-linecap="round"/>
+          </svg>
+        </div>
+      </div>
+      <div class="row-title"><i class="sk w200"></i><i class="sk w84 faint"></i></div>
+      <div class="grid">
+        <div class="card"><i class="img p1"><svg viewBox="0 0 100 120"><rect x="24" y="14" width="52" height="92" rx="8" fill="#D9ECE7"/><path d="M24 44h52" stroke="#C3DED7" stroke-width="3"/><rect x="66" y="22" width="4" height="14" rx="2" fill="#B5D3CB"/><rect x="66" y="52" width="4" height="18" rx="2" fill="#B5D3CB"/></svg></i><i class="sk w70p"></i><i class="price"></i></div>
+        <div class="card"><i class="img p2"><svg viewBox="0 0 100 120"><rect x="18" y="34" width="64" height="50" rx="8" fill="#EADFCF"/><rect x="26" y="42" width="34" height="34" rx="5" fill="#F6EFE5"/><circle cx="70" cy="50" r="4" fill="#D8C7AE"/><circle cx="70" cy="64" r="4" fill="#D8C7AE"/></svg></i><i class="sk w60p"></i><i class="price"></i></div>
+        <div class="card"><i class="img p3"><svg viewBox="0 0 100 120"><path d="M42 22h16v12q14 6 14 24v34a8 8 0 0 1-8 8H36a8 8 0 0 1-8-8V58q0-18 14-24z" fill="#CFE0EE"/><rect x="40" y="14" width="20" height="10" rx="4" fill="#B9CFE2"/></svg></i><i class="sk w75p"></i><i class="price"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- the line (the story's device) and the chip that names the call's state -->
+  <svg class="line" viewBox="0 0 1080 1920" aria-hidden="true">
+    <defs><linearGradient id="lnG" gradientUnits="userSpaceOnUse" x1="72" y1="0" x2="1008" y2="0"><stop offset="0" stop-color="#2DDEBF"/><stop offset=".5" stop-color="#16C7A8"/><stop offset="1" stop-color="#0B8A78"/></linearGradient></defs>
+    <path class="gl" d=""/><path class="ln" d=""/>
+  </svg>
+  <div class="state" data-safe="state">
+    <span class="s s1"><i class="dt ring"></i>در حال اتصال به تیم شما</span>
+    <span class="s s2"><i class="dt live"></i>تیم شما پاسخ داد</span>
+  </div>
+
+  <!-- the logo: the colour lockup (webyar-logo-fa-color.svg), split into its pieces so each can move (s1's) -->
+  <div class="logo" data-safe="logo" data-m="logo">
+    <i class="halo"></i>
+    <svg viewBox="-1.84 -137.99 484.93 186.35" role="img" aria-label="وب‌یار">
+      <defs>
+        <mask id="mkMask" maskUnits="userSpaceOnUse" x="380" y="-100" width="115" height="145">
+          <path fill="#fff" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+          <path class="hole h1" fill="#000" d="M418.62 -48.48L426.1 -41L418.62 -33.52L411.14 -41Z"/>
+          <path class="hole h2" fill="#000" d="M437.1 -48.48L444.58 -41L437.1 -33.52L429.62 -41Z"/>
+          <path class="hole h3" fill="#000" d="M455.58 -48.48L463.06 -41L455.58 -33.52L448.1 -41Z"/>
+        </mask>
+        <!-- the word is hidden right of this edge, so it seems to come out from behind the mark -->
+        <linearGradient id="edgeG" gradientUnits="userSpaceOnUse" x1="380.5" y1="0" x2="390.5" y2="0">
+          <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <mask id="wdMask" maskUnits="userSpaceOnUse" x="-20" y="-160" width="520" height="230">
+          <rect x="-20" y="-160" width="520" height="230" fill="url(#edgeG)"/>
+        </mask>
+        <linearGradient id="shineG" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+          <stop offset=".5" stop-color="#fff" stop-opacity=".7"/>
+          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <g class="word">
+        <g mask="url(#wdMask)">
+          <path class="gl g-r"  fill="#12141F" d="M23.1 -56A18 18 0 0 1 59.1 -56L59.1 -34.21A66 66 0 0 1 3.04 31.04A2.5 2.5 0 0 1 0.18 28.28A27.5 27.5 0 0 1 3.92 17.28A134.7 134.7 0 0 0 23.1 -52L23.1 -56Z"/>
+          <path class="gl g-ya" fill="#12141F" d="M139.1 -56A18 18 0 0 1 175.1 -56L175.1 -44A44 44 0 0 1 131.1 0L123.1 0A44 44 0 0 1 79.1 -44L79.1 -118A18 18 0 0 1 115.1 -118L115.1 -45A12 12 0 0 0 127.1 -33L127.1 -33A12 12 0 0 0 139.1 -45Z"/>
+          <path class="gl g-b"  fill="#12141F" d="M343.1 -56A18 18 0 0 1 379.1 -56L379.1 -44A44 44 0 0 1 335.1 0L243.1 0A44 44 0 0 1 202.25 -60.34A4 4 0 0 1 209.58 -60.57A48.14 48.14 0 0 0 253.1 -33L331.1 -33A12 12 0 0 0 343.1 -45Z"/>
+        </g>
+        <path class="wd-dot d1" fill="#12141F" d="M136.92 11L154.6 28.68L136.92 46.36L119.25 28.68Z"/>
+        <path class="wd-dot d2" fill="#12141F" d="M177.28 11L194.96 28.68L177.28 46.36L159.6 28.68Z"/>
+        <path class="wd-dot d3" fill="#12141F" d="M289.1 11L306.78 28.68L289.1 46.36L271.42 28.68Z"/>
+      </g>
+
+      <g class="mk">
+        <circle class="mk-ring" cx="437.1" cy="-26.93" r="58" vector-effect="non-scaling-stroke"/>
+        <path class="mk-fill" fill="#16C7A8" mask="url(#mkMask)" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+        <g mask="url(#mkMask)"><rect class="mk-sweep" x="492" y="-120" width="44" height="190" fill="url(#shineG)"/></g>
+        <path class="mk-line" pathLength="1" d="M480.67 -34.88A44 44 0 0 0 407.66 -73.7A44 44 0 0 0 438.63 2.97A27.5 27.5 0 0 0 412.11 29.66A1.54 1.54 0 0 1 410.69 31.15A77 77 0 0 0 480.67 -34.88Z"/>
+      </g>
+    </svg>
+  </div>
+
+  <p class="desc" data-safe="description" data-m="desc">پشتیبانی آنلاین مشتریان، <b class="accent">همه در یک پنل</b></p>
+  <!-- the title line (SERIES-FIX §1): the glyph disc at the start (right, in RTL), then «X، Y» -->
+  <p class="title" data-safe="title" data-m="title"><span class="disc" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 3.8h3.3l1.7 4.3-2.2 1.4a11 11 0 0 0 6.5 6.5l1.4-2.2 4.3 1.7v3.3a1.8 1.8 0 0 1-1.9 1.8A16.5 16.5 0 0 1 3.4 5.7a1.8 1.8 0 0 1 1.8-1.9z"/></svg></span><span class="tt">مرکز تماس، <b class="accent">یک دکمه تا صدای شما</b></span></p>
+</div>
+
+<!-- the beat, let go of the line: a dot that drops into the corner (stage.js) -->
+<i class="drop" aria-hidden="true"></i>
+<i class="ripple" aria-hidden="true"></i>
+<svg class="cursor" viewBox="0 0 30 44" aria-hidden="true">
+  <path d="M3.2 2.6 L3.2 33.2 L10.4 26.4 L15.1 37.9 Q15.6 39 16.7 38.6 L20 37.2 Q21.1 36.7 20.6 35.6 L15.9 24.5 L25.6 24.5 Z" fill="#12141F" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>
+<script src="textcheck.js"></script>
+<script src="stage.js"></script>
+</body>
+</html>

@@ -1,0 +1,261 @@
+/* rf10-callcenter: the RESPOK edition of f10-callcenter's stage. RESPOK's lockup (rs1's build,
+   rs1's place) and its rebuild for the final hold are rf7-help's, copied; RESPOK's colours only. */
+
+/* English, left to right: kit.css sets body to RTL for WebYar's Persian, so the stage turns
+   it back (the title's disc at the start, on the left; the chip reads “stars, 5 out of 5”; the
+   shop's page laid out as an English site). The widget sets its own direction. */
+.story { direction: ltr; }
+
+/* ---------- slow drifting light, under everything ---------- */
+.orb { position: absolute; border-radius: 50%; pointer-events: none; z-index: 0; }
+.orb.o1 { width: 980px; height: 980px; left: 420px; top: -260px;
+  background: radial-gradient(closest-side, rgba(255,90,60,.10), transparent);
+  animation: drift1 30s ease-in-out both; }
+.orb.o2 { width: 1040px; height: 1040px; left: -480px; top: 1120px;
+  background: radial-gradient(closest-side, rgba(48,44,89,.10), transparent);
+  animation: drift2 30s ease-in-out both; }
+@keyframes drift1 { from { transform: translate(0,0); } to { transform: translate(-160px, 140px); } }
+@keyframes drift2 { from { transform: translate(0,0); } to { transform: translate(140px, -110px); } }
+
+/* ---------- the logo (0 – 3.6 s): RESPOK's horizontal Thread lockup, rs1's build and rs1's place ----------
+   The box: 720 px wide (viewBox 804.8 x 184 → 164.6 px tall), its centre at y 805, as rs1.
+   f1's timings, mapped piece by piece: the mark's build (line .1 s, flood .5 s) → the
+   Question pill's pop (.1 s) then the Answer pill's slide (.5 s); the ring .82 s; the
+   mark's move 1 s → .mk; the word 1.3 s → .wd. The whole lockup (word, tagline, title,
+   halo) leaves at 3.6 s and is gone by 4.0 s; the clock chip is perched by 4.05 s, when
+   the website starts to rise. */
+.logo { position: absolute; left: 0; right: 0; margin: 0 auto; top: 723px; width: 720px; z-index: 3; }
+.logo svg { display: block; width: 100%; height: auto; overflow: visible; }
+.halo {
+  position: absolute; left: -35%; width: 170%; aspect-ratio: 1; top: 50%; margin-top: -85%;
+  border-radius: 50%; pointer-events: none; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255,90,60,.16), rgba(255,90,60,.06) 45%, rgba(48,44,89,.03) 70%, transparent);
+  animation: haloIn 1.3s var(--ease-out) .05s both, haloRest 1.1s ease-in-out 1.4s forwards, out .4s ease-in 3.6s forwards;
+}
+@keyframes haloIn   { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes haloRest { from { opacity: 1; } to { opacity: .6; } }
+@keyframes out { to { opacity: 0; } }
+
+/* SVG parts. transform-box view-box + origin 0 0 = the lockup's own user units. */
+:where(.logo svg *) { transform-box: view-box; transform-origin: 0 0; }
+/* the symbol alone, 1.9x, centred on the lockup: its centre (96.2, 50) → the lockup's (402.4, 50) */
+.mk { animation: mkMove .8s var(--ease-out) 1s both; }
+@keyframes mkMove { from { transform: translate(219.62px, -45px) scale(1.9); } to { transform: translate(0,0) scale(1); } }
+/* the Question pill pops in, then the Answer pill slides in as the launcher's own answer does (rpk-kit-answer) */
+.logo .mk-q { transform-box: fill-box; transform-origin: 0% 100%; animation: popQ .55s var(--ease-spring) .1s both; }
+@keyframes popQ { from { opacity: 0; transform: scale(.4); } 40% { opacity: 1; } to { opacity: 1; transform: none; } }
+.logo .mk-a { transform-box: fill-box; transform-origin: 100% 0%; animation: slideA .5s cubic-bezier(.3,1.4,.5,1) .5s both; }
+@keyframes slideA { 0% { opacity: 0; transform: translateX(34px); } 60% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.logo .mk-ring { fill: none; stroke: #FF5A3C; stroke-width: 2; transform-box: fill-box; transform-origin: 50% 50%;
+  animation: ringOnce 1.2s var(--ease-out) .82s both; }
+@keyframes ringOnce { 0% { opacity: 0; transform: scale(.85); } 15% { opacity: .7; } 100% { opacity: 0; transform: scale(2.1); } }
+
+/* the word comes out from behind the symbol, left to right; then it leaves with the lines */
+.word { animation: out .34s ease-in 3.6s forwards; }
+.logo .wd { animation: wordOut 1s cubic-bezier(.22,1,.36,1) 1.3s both; }
+@keyframes wordOut { from { transform: translateX(-600px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(0); opacity: 1; } }
+.logo.flying .mk { visibility: hidden; }
+
+/* ---------- the tagline and the title line under the logo (SERIES-FIX §1) ---------- */
+.desc {
+  position: absolute; left: 72px; right: 72px; top: 968px; text-align: center; z-index: 3; white-space: nowrap;
+  font-size: 46px; line-height: 1.5; font-weight: 500; color: #3D3B55; letter-spacing: -.005em;
+  animation: rise .9s var(--ease-out) 1.95s both, leave .34s ease-in 3.6s forwards;
+}
+.desc b { font-weight: 700; }
+@keyframes leave { to { opacity: 0; transform: translateY(-16px); } }
+
+/* one centred row, no pill: the glyph disc at the start (the left, in LTR), then “X, Y”.
+   Its top edge is 1062 px (the tagline's box ends at 968 + 69 = 1037, + 25). */
+.title {
+  position: absolute; left: 0; right: 0; margin: 0 auto; top: 1062px; z-index: 3; width: max-content;
+  display: flex; align-items: center; gap: 16px; white-space: nowrap;
+  font-size: 46px; line-height: 66px; font-weight: 700; color: #16142B; letter-spacing: -.005em;
+  animation: titleIn .85s var(--ease-out) 2.2s both, leave .34s ease-in 3.6s forwards;
+}
+.title .tt { display: block; }
+.title .disc {
+  flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+  background: #16142B; box-shadow: 0 8px 18px rgba(22,20,43,.28);
+}
+/* the AI sparkle, filled white; one twist of its own as the line lands */
+.title .disc svg { display: block; width: 28px; height: 28px; fill: #fff; overflow: visible; transform-origin: 50% 50%;
+  animation: twist .7s var(--ease-spring) 2.45s both; }
+@keyframes titleIn { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+@keyframes twist { from { transform: rotate(-110deg) scale(.45); } to { transform: none; } }
+
+/* ---------- the ending: the opening in reverse (classes set by capture.cjs) ---------- */
+.story.ending .site { animation: siteOut .75s cubic-bezier(.55, 0, .75, .2) both; }
+@keyframes siteOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(40px) scale(.965); } }
+
+.story.rebuild .halo { animation: haloInB 1.1s var(--ease-out) both, haloRestB 1.1s ease-in-out 1.2s forwards, haloBreath 2.6s ease-in-out 2.3s infinite alternate; }
+@keyframes haloInB    { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@keyframes haloRestB  { from { opacity: 1; } to { opacity: .6; } }
+@keyframes haloBreath { from { opacity: .6; transform: scale(1); } to { opacity: .78; transform: scale(1.04); } }
+.story.rebuild .mk { animation: mkMoveB .8s var(--ease-out) .1s both; }
+@keyframes mkMoveB { from { transform: translate(219.62px, -45px) scale(1.9); } to { transform: translate(0,0) scale(1); } }
+.story.rebuild .logo .mk-ring { animation: ringOnceB 1.2s var(--ease-out) both; }
+@keyframes ringOnceB { 0% { opacity: 0; transform: scale(.85); } 15% { opacity: .7; } 100% { opacity: 0; transform: scale(2.1); } }
+.story.rebuild .word { animation: none; }
+.story.rebuild .logo .wd { animation: wordOutB 1s cubic-bezier(.22,1,.36,1) .4s both; }
+@keyframes wordOutB { from { transform: translateX(-600px); opacity: 0; } 30% { opacity: 1; } to { transform: translateX(0); opacity: 1; } }
+.story.rebuild .desc { animation: riseB .9s var(--ease-out) 1.0s both; }
+@keyframes riseB { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+.story.rebuild .title { animation: titleInB .85s var(--ease-out) 1.25s both; }
+@keyframes titleInB { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+.story.rebuild .title .disc svg { animation: twistB .7s var(--ease-spring) 1.5s both; }
+@keyframes twistB { from { transform: rotate(-110deg) scale(.45); } to { transform: none; } }
+
+/* ---------- the website (from 4.05 s): an online fashion shop, on white ---------- */
+/* The browser window: 984 px wide, 48 px from each side, under the clock chip.
+   Its page area (below the bar) is the viewport the real widget is pinned to
+   (capture.cjs places <gs-widget> exactly over .page and clips it there). */
+.site {
+  position: absolute; left: 48px; top: 430px; width: 984px; height: 1246px; z-index: 1;
+  border-radius: 36px; overflow: hidden; background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(22,20,43,.06), 0 40px 100px rgba(22,20,43,.12), 0 10px 28px rgba(22,20,43,.07);
+  animation: siteIn .85s var(--ease-out) 4.05s both;
+}
+@keyframes siteIn { from { opacity: 0; transform: translateY(40px) scale(.965); } to { opacity: 1; transform: none; } }
+.site .bar {
+  position: relative; height: 64px; display: flex; align-items: center; justify-content: center; direction: ltr;
+  background: linear-gradient(180deg, #FCFCFD, #F5F5F8); border-bottom: 1.5px solid rgba(22,20,43,.06);
+}
+.site .lights { position: absolute; left: 28px; top: 0; bottom: 0; display: flex; align-items: center; gap: 11px; }
+.site .lights i { width: 15px; height: 15px; border-radius: 50%; background: #E4E3EC; }
+.site .url {
+  display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 26px 0 22px; border-radius: 20px;
+  background: #fff; border: 1.5px solid rgba(22,20,43,.07); color: #5E5C75; font-size: 22px; font-weight: 500; direction: ltr;
+}
+.site .url svg { width: 19px; height: 19px; color: #5E5C75; }
+.site .page { position: relative; height: 1182px; padding: 0 44px; background: #fff; overflow: hidden; }
+
+/* skeleton pieces */
+.sk { display: block; height: 16px; border-radius: 8px; background: #ECEBF1; }
+.sk.faint { background: #F3F2F6; }
+.w48 { width: 48px; } .w52 { width: 52px; } .w58 { width: 58px; } .w60 { width: 60px; } .w64 { width: 64px; } .w66 { width: 66px; }
+.w70 { width: 70px; } .w76 { width: 76px; } .w84 { width: 84px; } .w120 { width: 120px; } .w200 { width: 200px; height: 24px; border-radius: 12px; }
+.w260 { width: 260px; height: 12px; border-radius: 6px; background: rgba(211,54,26,.16); }
+.w60p { width: 60%; } .w70p { width: 70%; } .w75p { width: 75%; }
+
+.promo { display: flex; align-items: center; justify-content: center; height: 42px; margin: 0 -44px;
+  background: linear-gradient(90deg, #FFEEE9, #FFF7F4 50%, #FFEEE9); }
+.nav { display: flex; align-items: center; justify-content: space-between; height: 58px; margin-top: 22px; }
+.nav .brand { display: flex; align-items: center; gap: 14px; }
+.nav .tile { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: rgba(22,20,43,.05); color: #3D3B55; }
+.nav .tile svg { width: 30px; height: 30px; }
+.nav .menu { display: flex; align-items: center; gap: 24px; }
+.nav .icons { display: flex; align-items: center; gap: 12px; }
+.nav .ic { position: relative; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; border: 1.5px solid #E4E3EC; color: #5E5C75; }
+.nav .ic svg { width: 22px; height: 22px; }
+.nav .ic.bag b { position: absolute; top: -3px; right: -3px; width: 16px; height: 16px; border-radius: 50%; background: #FF5A3C; box-shadow: 0 0 0 3px #fff; }
+
+.hero { position: relative; display: flex; gap: 26px; align-items: stretch; height: 372px; margin-top: 24px; border-radius: 30px; overflow: hidden;
+  background: linear-gradient(120deg, #F7F1EC 0%, #F3F1F6 55%, #ECEAF3 100%); }
+.hero .rack { flex: none; width: 450px; padding: 24px 0 0 26px; }
+.hero .rack svg { display: block; width: 420px; height: 330px; overflow: visible; }
+.hero .rail { stroke: #9A98AE; stroke-width: 6; stroke-linecap: round; fill: none; }
+.hero .leg { stroke: #BDBBCC; stroke-width: 5; stroke-linecap: round; fill: none; }
+.hero .hg { fill: none; stroke: #85839A; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.hero .copy { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 0 38px 0 0; }
+.hero .sk.k { width: 110px; height: 26px; border-radius: 13px; background: rgba(255,90,60,.2); margin-bottom: 4px; }
+.hero .sk.t1 { width: 86%; height: 38px; border-radius: 19px; background: #E6E5ED; }
+.hero .sk.t2 { width: 64%; height: 38px; border-radius: 19px; background: #E6E5ED; margin-bottom: 6px; }
+.hero .sk.s1 { width: 90%; } .hero .sk.s2 { width: 70%; }
+.hero .ctas { display: flex; gap: 14px; margin-top: 14px; }
+.hero .cta { width: 180px; height: 56px; border-radius: 28px; background: #16142B; opacity: .88; }
+
+.cats { display: flex; justify-content: space-between; margin: 34px 10px 0; }
+.cat { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.cat .c { width: 112px; height: 112px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(22,20,43,.05); }
+.cat .c1 { background: radial-gradient(circle at 50% 62%, #DCD8EC 0 34%, #F3F2F8 35%); }
+.cat .c2 { background: radial-gradient(circle at 50% 62%, #E9DCCB 0 34%, #F7F2EC 35%); }
+.cat .c3 { background: radial-gradient(circle at 50% 62%, #BFD8EE 0 34%, #EEF4FA 35%); }
+.cat .c4 { background: radial-gradient(circle at 50% 62%, #F0D2C7 0 34%, #FBF1ED 35%); }
+.cat .c5 { background: radial-gradient(circle at 50% 62%, #DCD8D0 0 34%, #F5F3EF 35%); }
+
+.row-title { display: flex; align-items: center; justify-content: space-between; margin-top: 46px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; margin-top: 26px; }
+.card { display: flex; flex-direction: column; gap: 14px; }
+.card .img { position: relative; display: grid; place-items: center; height: 330px; border-radius: 24px; overflow: hidden; }
+.card .img svg { width: 74%; height: auto; }
+.card .img.p1 { background: linear-gradient(160deg, #F6F5F9, #ECEAF2); }
+.card .img.p2 { background: linear-gradient(160deg, #F8F5F0, #EFE8DE); }
+.card .img.p3 { background: linear-gradient(160deg, #F4F5F7, #E9EBEF); }
+.card .fav { position: absolute; top: 14px; left: 14px; width: 40px; height: 40px; border-radius: 50%; background: #fff; box-shadow: 0 4px 10px rgba(22,20,43,.06); }
+.card .price { display: block; width: 42%; height: 20px; border-radius: 10px; background: #E4E3EC; }
+
+/* ---------- the flying mark, the glint, the cursor, the click ripple ---------- */
+.cursor, .ripple { position: fixed; left: 0; top: 0; pointer-events: none; visibility: hidden; }
+.cursor {
+  z-index: 2147483647; width: 46px; height: 67px; transform-origin: 6.4% 5.9%; overflow: visible;
+  filter: drop-shadow(0 6px 10px rgba(22,20,43,.28)) drop-shadow(0 1px 2px rgba(22,20,43,.3));
+}
+.ripple {
+  z-index: 2147483646; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+  border: 4px solid rgba(255,90,60,.85); background: rgba(255,90,60,.12);
+}
+
+/* ---------- rf7: no intro. The lockup exists only for the final hold ---------- */
+.halo, .mk, .logo .mk-q, .logo .mk-a, .logo .mk-ring, .word, .logo .wd, .desc, .title, .title .disc svg { animation: none; }
+.story:not(.rebuild) .logo, .story:not(.rebuild) .desc, .story:not(.rebuild) .title { visibility: hidden; }
+/* no flight to hand over from: the symbol grows in where the flight used to land, the
+   Question pill pops and the Answer pill slides in (the launcher's own answer), as in rs1 */
+.story.rebuild .mk { animation: mkMoveB .8s var(--ease-out) .1s both, mkFade .4s ease-out 0s both; }
+@keyframes mkFade { from { opacity: 0; } to { opacity: 1; } }
+.story.rebuild .logo .mk-q { animation: popQ .55s var(--ease-spring) .05s both; }
+.story.rebuild .logo .mk-a { animation: slideA .5s cubic-bezier(.3,1.4,.5,1) .35s both; }
+.title .disc svg { fill: none; }
+.story.rebuild .title .disc svg { animation: flipB .7s var(--ease-spring) 1.5s both; }
+@keyframes flipB { from { transform: rotateY(90deg) scale(.6); } to { transform: none; } }
+
+.site { animation: none; }
+html, body { background: #fff; }
+
+/* ================= rf10-callcenter's own (RESPOK colours) ================= */
+html, body { background: #fff; }
+
+/* the hook: one line over the heartbeat (0 – 2.7 s) */
+.hook {
+  position: absolute; left: 72px; right: 72px; top: 610px; margin: 0; text-align: center; z-index: 3; white-space: nowrap;
+  font-size: 68px; line-height: 1.3; font-weight: 700; letter-spacing: -1.5px; color: #16142B; letter-spacing: -.5px;
+  animation: hookIn .9s var(--ease-out) .35s both, hookOut .4s ease-in 2.05s forwards;
+}
+@keyframes hookIn { from { opacity: 0; transform: translateY(34px); } to { opacity: 1; transform: none; } }
+@keyframes hookOut { to { opacity: 0; transform: translateY(-22px); } }
+
+/* the shop's window: 984 wide, from y 560; its page area (from 624) is the widget's viewport */
+.site { top: 560px; height: 1116px; opacity: 0; }
+.site .page { height: 1052px; }
+.story.site-in .site { animation: siteIn .9s var(--ease-out) both; }
+@keyframes siteIn { from { opacity: 0; transform: translateY(60px) scale(.965); } to { opacity: 1; transform: none; } }
+.story.ending .site { animation: siteOut .7s cubic-bezier(.4, 0, .6, 1) both; }
+.nav { margin-top: 26px; }
+.hero { height: 390px; margin-top: 26px; background: linear-gradient(120deg, #F1F1F6 0%, #F7F7FA 55%, #EEEDF4 100%); }
+.hero .copy { padding: 0 0 0 44px; }
+.hero .art { flex: none; width: 340px; display: grid; place-items: center; }
+.hero .art svg { width: 290px; height: auto; display: block; }
+.hero .cta.ghost { background: transparent; box-shadow: inset 0 0 0 2px #CBD7D5; opacity: 1; width: 150px; }
+.row-title { margin-top: 40px; }
+.card .img { height: 300px; }
+.card .img svg { width: 62%; }
+
+/* the line */
+.line { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; z-index: 4; pointer-events: none; overflow: visible; }
+.line path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.line .ln { stroke: url(#lnG); stroke-width: 7; }
+.line .gl { stroke: rgba(255,90,60,.16); stroke-width: 22; filter: blur(8px); }
+/* the beat as a dot */
+.drop { position: fixed; left: 0; top: 0; width: 44px; height: 44px; border-radius: 50%; z-index: 60; visibility: hidden; pointer-events: none;
+  background: radial-gradient(circle at 38% 34%, #FF7A5E, #FF5A3C 55%, #D3361A); box-shadow: 0 0 0 10px rgba(255,90,60,.14), 0 10px 26px rgba(211,54,26,.30); transform-origin: 0 0; }
+
+/* the state chip over the line */
+.state { position: absolute; left: 0; right: 0; top: 282px; height: 64px; z-index: 5; pointer-events: none; }
+.state .s { position: absolute; left: 0; right: 0; margin: 0 auto; width: max-content; display: flex; align-items: center; gap: 16px;
+  height: 64px; padding: 0 30px; border-radius: 32px; background: #fff; opacity: 0; white-space: nowrap;
+  font-size: 32px; font-weight: 700; color: #16142B;
+  box-shadow: 0 0 0 1.5px rgba(18,20,31,.06), 0 16px 40px rgba(22,20,43,.10), 0 3px 10px rgba(18,20,31,.05); }
+.state .dt { width: 16px; height: 16px; border-radius: 50%; background: #FF5A3C; box-shadow: 0 0 0 6px rgba(255,90,60,.16); }
+.state .dt.ring { background: #fff; box-shadow: inset 0 0 0 4px #16142B, 0 0 0 6px rgba(22,20,43,.10); }
+
+.cursor, .ripple { z-index: 2147483647; }

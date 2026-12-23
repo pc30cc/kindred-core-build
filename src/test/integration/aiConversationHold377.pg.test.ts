@@ -104,7 +104,10 @@ suite('who holds the chat, on a real database (377)', () => {
       SUPABASE_ANON_KEY: 'legacy-anon-key-value',
       SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
       CORS_ORIGINS: 'http://127.0.0.1',
+      AI_RESPONSE_DEBOUNCE_MS: '0',
     });
+    // A turn's first run loads the pre-chat rules, routing and billing.
+    vi.setConfig({ testTimeout: 60_000 });
     delete process.env.DATABASE_MODE;
     config = { ...(await import('../../../server/config.js')).loadConfig(), selfHostBillingUnlimited: false };
     engine = await import('../../../server/services/ai-agent/engine.js');

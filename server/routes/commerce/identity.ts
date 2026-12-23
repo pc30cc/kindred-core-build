@@ -75,8 +75,8 @@ const unlinkSchema = z.object({ workspaceId: z.string().uuid() }).strict();
 
 /**
  * The store's page reports nobody signed in any more, after this browser had
- * been linked (the loader remembers that in sessionStorage and only then
- * calls this). Acts ONLY on the calling visitor's own links (the visitor
+ * been linked (the loader remembers that in the browser's storage and only
+ * then calls this). Acts ONLY on the calling visitor's own links (the visitor
  * cookie), so it cannot touch anyone else's.
  */
 commerceIdentityRouter.post('/unlink', limiter, async (req, res) => {

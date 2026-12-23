@@ -159,3 +159,69 @@ describe('the embedded assertion (WooCommerce, WHMCS)', () => {
     expect(calls('/api/widget/session/refresh')).toHaveLength(0);
   });
 });
+
+describe('signing out of a store whose pages carry the assertion (WooCommerce)', () => {
+  // Such a page says "signed out" by carrying no assertion. The mark lives in
+  // localStorage: the next page may be in another tab, or another day.
+  const signedIn = { 'data-commerce-assertion': 'signed.assertion.value-long-enough', 'data-commerce-connection': 'conn-1' };
+  const anotherPage = () => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = '';
+    for (const k of ['__gs', '__gs_id', '__gs_api_base', '__gs_loaded', '__gs_loader_injected', '__gs_token', '__gs_runtime', '__gs_policy']) delete w()[k];
+    vi.restoreAllMocks();
+  };
+
+  it('ends the link on the next page, without waiting for the chat to be opened, and once', async () => {
+    await boot(signedIn);
+    expect(calls(IDENTITY)).toHaveLength(1);
+    expect(calls(UNLINK)).toHaveLength(0);
+
+    anotherPage();
+    window.sessionStorage.clear();
+    await boot({});
+    expect(calls(IDENTITY)).toHaveLength(0);
+    expect(calls(UNLINK).map((c) => JSON.parse(String((c[1] as Init).body)))).toEqual([{ workspaceId: 'ws-test' }]);
+
+    anotherPage();
+    await boot({});
+    expect(calls(UNLINK)).toHaveLength(0);
+  });
+
+  it('asks again on the page after when the server could not end it', async () => {
+    await boot(signedIn);
+    anotherPage();
+    unlinkStatuses = [503];
+    await boot({});
+    expect(calls(UNLINK)).toHaveLength(1);
+    anotherPage();
+    await boot({});
+    expect(calls(UNLINK)).toHaveLength(1);
+  });
+
+  it('ends a link even when the answer to its bind never arrived', async () => {
+    identityStatuses = [400];
+    await boot(signedIn);
+    anotherPage();
+    await boot({});
+    expect(calls(UNLINK)).toHaveLength(1);
+  });
+
+  it('a visitor who was never signed in asks for nothing', async () => {
+    await boot({});
+    expect(calls(UNLINK)).toHaveLength(0);
+  });
+
+  it('a page of a billing system or of a store with its own endpoint is not such a page', async () => {
+    // WHMCS re-checks its session on every private read, and a lazy store
+    // answers "signed out" itself when the chat is opened.
+    await boot({ 'data-commerce-assertion': 'whmcs1.signed.assertion-value', 'data-commerce-binding': 'b1' });
+    anotherPage();
+    await boot({});
+    expect(calls(UNLINK)).toHaveLength(0);
+    anotherPage();
+    await boot(signedIn);
+    anotherPage();
+    await boot(lazyPage);
+    expect(calls(UNLINK)).toHaveLength(0);
+  });
+});

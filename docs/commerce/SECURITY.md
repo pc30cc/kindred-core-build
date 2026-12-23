@@ -147,6 +147,14 @@ cookie). A tampered, expired, wrong-audience, or replayed assertion is
 rejected outright; the browser is never trusted to submit a raw
 `customer_id`.
 
+Signing out of the store ends the link. A page of a signed-out shopper
+carries no assertion; when an earlier page of the same browser carried one,
+the widget asks Web Yar on that page to end the link
+(`POST /api/widget/commerce/identity/unlink`, which acts on the calling
+visitor's own links only) and keeps asking on later pages until it is done.
+The model's history before that moment is dropped. The link also ends by
+itself at most 24 hours after the last page that carried an assertion.
+
 ### Direct providers (OpenCart): lazy, session-bound identity
 
 - The page never carries an assertion. The widget asks the store's own

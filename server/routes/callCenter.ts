@@ -2023,7 +2023,9 @@ callCenterRouter.get('/admin/platform', async (req, res) => {
   const [{ count: enabledWorkspaces }, { count: activeCalls }, { count: waitingCalls }] = await Promise.all([
     sb.from('call_center_settings').select('id', { count: 'exact', head: true }).eq('enabled', true),
     sb.from('call_sessions').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['active', 'ringing', 'connecting']),
-    sb.from('call_queue_entries').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered']),
+    sb.from('call_queue_entries').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered'])
+      // As the overview's: a call in progress handed to a colleague is an active one.
+      .is('accepted_at', null),
   ]);
   res.json({
     settings,

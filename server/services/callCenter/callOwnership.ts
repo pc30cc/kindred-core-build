@@ -9,7 +9,7 @@
  *   - A call assigned to another operator is theirs: only an elevated role
  *     (owner, admin, team lead) may take it over, end it, transfer it or
  *     join it. While nobody has answered it, it only rings for them: any
- *     operator may answer it (`accept`), and that is not a takeover.
+ *     operator may answer it (`accept`), with an operator's own role.
  *   - An unassigned call may be accepted (or assigned, or transferred) by any
  *     operator; rejected, ended or joined only by an elevated role, by the
  *     operator the queue is offering it to, or, in progress, by the operator

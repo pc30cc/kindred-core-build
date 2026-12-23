@@ -434,7 +434,7 @@ below are ones the shipped clients already handle):
   `cc_routing_state`; for a call without a department it is on the newest queue entry the rotation picked for
   (`metadata.round_robin_pick`). The turn goes on after the last one picked even when they went away since.
 - A call routed to one operator (round robin, least busy, `/assign`) and not answered yet only rings for them: any
-  operator may answer it (`call_assigned_on_accept`, not a takeover), and past the offer time
+  operator may answer it (recorded as `call_assigned_on_accept`), and past the offer time
   (`queue_offer_timeout_seconds`, 25 s by default) the queue ticker makes it everyone's and rings every other available
   phone (`routing.ts passOnUnansweredPicks`; the event is `call_routed` with `reason: pick_unanswered`). An answered call
   is its operator's: only an elevated role takes it over.

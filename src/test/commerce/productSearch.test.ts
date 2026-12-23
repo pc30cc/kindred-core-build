@@ -15,30 +15,32 @@
  * searched for, and which product comes back first.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { ServerConfig } from '../../../server/config';
 
-type Row = Record<string, any>;
+type Row = ReturnType<typeof product>;
+type SearchOptions = { type?: string; config?: string };
 
 let candidateRows: Row[] = [];
-const captured: { textSearch?: { query: string; opts: any }; limit?: number; filters: Array<[string, any, any]>; rpc?: { fn: string; args: unknown } } = { filters: [] };
+const captured: { textSearch?: { query: string; opts?: SearchOptions }; limit?: number; filters: Array<[string, string, unknown]>; rpc?: { fn: string; args: unknown } } = { filters: [] };
 /** What the database's ranked search answers; null is a database without it (before migration 378b). */
 let rankedRows: Row[] | null = null;
 let rankedError: { code?: string; message: string } | null = null;
 
 function fakeClient() {
-  const builder: any = {
+  const builder: Record<string, unknown> = {
     select: () => builder,
-    eq: (c: string, v: any) => { captured.filters.push(['eq', c, v]); return builder; },
+    eq: (c: string, v: unknown) => { captured.filters.push(['eq', c, v]); return builder; },
     is: () => builder,
-    gte: (c: string, v: any) => { captured.filters.push(['gte', c, v]); return builder; },
-    lte: (c: string, v: any) => { captured.filters.push(['lte', c, v]); return builder; },
-    contains: (c: string, v: any) => { captured.filters.push(['contains', c, v]); return builder; },
-    textSearch: (_col: string, query: string, opts: any) => { captured.textSearch = { query, opts }; return builder; },
+    gte: (c: string, v: unknown) => { captured.filters.push(['gte', c, v]); return builder; },
+    lte: (c: string, v: unknown) => { captured.filters.push(['lte', c, v]); return builder; },
+    contains: (c: string, v: unknown) => { captured.filters.push(['contains', c, v]); return builder; },
+    textSearch: (_col: string, query: string, opts?: SearchOptions) => { captured.textSearch = { query, opts }; return builder; },
     order: () => builder,
     limit: (n: number) => { captured.limit = n; return builder; },
     // The real driver filters in Postgres; here the candidate set is supplied
     // directly, because what is under test is the tsquery we ask for and the
     // order we return.
-    then: (resolve: any) => resolve({ data: candidateRows, error: null, count: candidateRows.length }),
+    then: (resolve: (result: { data: Row[]; error: null; count: number }) => unknown) => resolve({ data: candidateRows, error: null, count: candidateRows.length }),
   };
   return {
     from: () => builder,
@@ -56,7 +58,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClie
 
 const { searchIndexedProducts, buildSearchTerms } = await import('../../../server/services/commerce/productIndex.js');
 
-const CONFIG: any = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' };
+const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as ServerConfig;
 const CONN = 'conn-1';
 
 /** Shapes mirror the live store's index rows. */
@@ -152,7 +154,7 @@ describe('what the search asks Postgres for', () => {
 
   it('ORs the terms instead of requiring every one of them', async () => {
     candidateRows = [product('A', 'هدفون بی‌سیم اکو پرو')];
-    await searchIndexedProducts(CONFIG, CONN, { text: 'یه هدفون خوب معرفی کن' } as any);
+    await searchIndexedProducts(CONFIG, CONN, { text: 'یه هدفون خوب معرفی کن' });
 
     expect(captured.textSearch!.query).toBe('هدفون');
     // No `type` means to_tsquery, where `|` is the OR operator.
@@ -164,7 +166,7 @@ describe('what the search asks Postgres for', () => {
     candidateRows = [product('A', 'گوشی هوشمند نوا ۱۲')];
     await searchIndexedProducts(CONFIG, CONN, {
       text: 'گوشی', maxPrice: { amountMinor: '30000000', currency: 'IRT' }, inStockOnly: true,
-    } as any);
+    });
 
     expect(captured.filters).toContainEqual(['lte', 'effective_price_minor', 30000000]);
     expect(captured.filters).toContainEqual(['eq', 'stock_state', 'in_stock']);
@@ -179,7 +181,7 @@ describe('which product comes back first', () => {
       product('WY-HOME-RGB', 'لامپ هوشمند رنگی هوم‌لایت'),
       product('WY-PULSE3', 'ساعت هوشمند پالس ۳'),
     ];
-    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'قیمت ساعت هوشمند پالس چنده؟', limit: 3 } as any);
+    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'قیمت ساعت هوشمند پالس چنده؟', limit: 3 });
 
     expect(rows[0].sku).toBe('WY-PULSE3'); // ساعت + هوشمند + پالس
   });
@@ -189,7 +191,7 @@ describe('which product comes back first', () => {
       product('WY-BUNDLE', 'پک کامل صوتی وب‌یار', 'هدفون و اسپیکر با هم.'),
       product('WY-TSHIRT', 'تی‌شرت نخی وب‌یار'),
     ];
-    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'تی‌شرت دارید؟', limit: 2 } as any);
+    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'تی‌شرت دارید؟', limit: 2 });
 
     expect(rows[0].sku).toBe('WY-TSHIRT');
   });
@@ -199,7 +201,7 @@ describe('which product comes back first', () => {
       product('WY-POWER-ADAPTER', 'آداپتور پاور رومیزی'),
       product('WY-VMAX-20K', 'پاوربانک ۲۰۰۰۰ میلی‌آمپر ولت‌مکس'),
     ];
-    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'پاور بانک دارید ؟', limit: 2 } as any);
+    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'پاور بانک دارید ؟', limit: 2 });
 
     expect(rows[0].sku).toBe('WY-VMAX-20K'); // پاور + بانک + پاوربانک
   });
@@ -215,14 +217,14 @@ describe('which product comes back first', () => {
 
   it('does not over-fetch when there is no text to rank by', async () => {
     candidateRows = [product('A', 'هدفون')];
-    await searchIndexedProducts(CONFIG, CONN, { limit: 5 } as any);
+    await searchIndexedProducts(CONFIG, CONN, { limit: 5 });
     expect(captured.textSearch).toBeUndefined();
     expect(captured.limit).toBe(5);
   });
 
   it('never returns more than the caller asked for', async () => {
     candidateRows = Array.from({ length: 30 }, (_, i) => product(`P${i}`, `محصول هوشمند ${i}`));
-    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'هوشمند', limit: 4 } as any);
+    const { rows } = await searchIndexedProducts(CONFIG, CONN, { text: 'هوشمند', limit: 4 });
     expect(rows).toHaveLength(4);
   });
 });

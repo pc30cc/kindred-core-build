@@ -524,7 +524,7 @@ export async function runRegressionBatch(
   if (batch.status === 'queued') {
     await sb.from('ai_agent_regression_batches')
       .update({ status: 'running', started_at: new Date().toISOString() })
-      .eq('id', batchId);
+      .eq('id', batchId).eq('status', 'queued');
   }
 
   // Resolve schedule config (or defaults).
@@ -579,27 +579,27 @@ export async function runRegressionBatch(
     }).eq('id', batchId);
     return { ok: false, total: 0, passed: 0, failed: 0, errored: 0, error: 'no_retry_cases_found' };
   }
+  // Progress and the end are written while the batch runs, never over a cancel
+  // and its record (cancelRegressionBatch).
+  const whileRunning = (patch: Record<string, unknown>) => sb.from('ai_agent_regression_batches')
+    .update(patch).eq('id', batchId).eq('status', 'running');
   const startedAtMs = Date.now();
   const baseMeta = { ...((batch.metadata as Record<string, unknown>) || {}) };
   baseMeta.current_case_index = 0;
   baseMeta.current_test_case_id = null;
   baseMeta.last_progress_at = new Date().toISOString();
-  await sb.from('ai_agent_regression_batches').update({
-    total_cases: list.length, metadata: baseMeta,
-  }).eq('id', batchId);
+  await whileRunning({ total_cases: list.length, metadata: baseMeta });
 
   let passed = 0, failed = 0, errored = 0;
   let cancelled = false;
   for (let i = 0; i < list.length; i++) {
     const tc = list[i];
     // Cooperative cancellation: re-check status before each case.
-    if (i > 0 && i % 1 === 0) {
-      const { data: cur } = await sb
-        .from('ai_agent_regression_batches')
-        .select('status,metadata')
-        .eq('id', batchId).maybeSingle();
-      if (cur?.status === 'cancelled') { cancelled = true; break; }
-    }
+    const { data: cur } = await sb
+      .from('ai_agent_regression_batches')
+      .select('status')
+      .eq('id', batchId).maybeSingle();
+    if (cur?.status === 'cancelled') { cancelled = true; break; }
     try {
       let result: DryRunResult;
       try {
@@ -698,9 +698,7 @@ export async function runRegressionBatch(
       };
       if (total % 5 === 0 || total === list.length || i === 0) {
         const passRate = total > 0 ? passed / total : null;
-        await sb.from('ai_agent_regression_batches').update({
-          passed, failed, errored, pass_rate: passRate, metadata: progressMeta,
-        }).eq('id', batchId);
+        await whileRunning({ passed, failed, errored, pass_rate: passRate, metadata: progressMeta });
       }
     } catch (caseErr) {
       // Last-resort: don't abort whole batch.
@@ -733,22 +731,29 @@ export async function runRegressionBatch(
     duration_ms: Date.now() - startedAtMs,
     avg_case_duration_ms: total > 0 ? Math.round((Date.now() - startedAtMs) / total) : 0,
   };
-  if (cancelled) {
-    // Preserve cancellation status; just update counters + final metadata.
-    await sb.from('ai_agent_regression_batches').update({
-      passed, failed, errored, pass_rate: passRate,
+  if (!cancelled) {
+    const { data: completed, error: completeError } = await whileRunning({
+      status: 'completed',
+      passed, failed, errored,
+      pass_rate: passRate,
       finished_at: new Date().toISOString(),
       metadata: finalMeta,
-    }).eq('id', batchId);
+    }).select('id').maybeSingle();
+    if (completeError) throw new Error(completeError.message);
+    // Cancelled during the last case.
+    cancelled = !completed;
+  }
+  if (cancelled) {
+    // The status stays, and so does who cancelled it and when: only the
+    // counters and the progress are added.
+    const { data: cur } = await sb.from('ai_agent_regression_batches').select('metadata').eq('id', batchId).maybeSingle();
+    await sb.from('ai_agent_regression_batches').update({
+      passed, failed, errored, pass_rate: passRate, total_cases: list.length,
+      finished_at: new Date().toISOString(),
+      metadata: { ...((cur?.metadata as Record<string, unknown> | null) || {}), ...finalMeta },
+    }).eq('id', batchId).eq('status', 'cancelled');
     return { ok: true, total, passed, failed, errored, error: 'cancelled' };
   }
-  await sb.from('ai_agent_regression_batches').update({
-    status: 'completed',
-    passed, failed, errored,
-    pass_rate: passRate,
-    finished_at: new Date().toISOString(),
-    metadata: finalMeta,
-  }).eq('id', batchId);
 
   // E11 — internal alert event for failed scheduled batches.
   // Self-host only: writes to ai_agent_debug_events. NO external webhook,
@@ -799,7 +804,10 @@ export async function cancelRegressionBatch(
     .in('status', ['queued', 'running'])
     .select('status').maybeSingle();
   if (error) return { ok: false, status: cur.status as RegressionBatch['status'], error: error.message };
-  return { ok: true, status: (upd?.status as RegressionBatch['status']) || 'cancelled' };
+  if (upd) return { ok: true, status: 'cancelled' };
+  // It ended since the read above.
+  const { data: ended } = await sb.from('ai_agent_regression_batches').select('status').eq('id', batchId).maybeSingle();
+  return { ok: true, status: (ended?.status as RegressionBatch['status']) || 'completed', idempotent: true };
 }
 
 export async function retryFailedRegressionBatch(

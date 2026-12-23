@@ -1211,7 +1211,7 @@ internalQaRouter.post('/regression/batches/:id/run', async (req: Request, res: R
       status: 'failed',
       finished_at: new Date().toISOString(),
       last_error: String(errorMessage(e) || 'unknown'),
-    }).eq('id', id);
+    }).eq('id', id).eq('status', 'running');
     return res.status(500).json({ error: 'run_failed', details: errorMessage(e) });
   }
 });

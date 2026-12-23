@@ -137,6 +137,12 @@ export const conversationsRouter = Router();
 const ALLOWED_STATUSES = ['open', 'pending', 'resolved', 'closed'] as const;
 const ALLOWED_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
 
+/** 409: the file a reply names cannot be sent (any more); the operator attaches it again. */
+const ATTACHMENT_UNAVAILABLE = {
+  error: 'This file can no longer be sent. Attach it again.',
+  code: 'attachment_unavailable',
+} as const;
+
 const sendMessageSchema = z.object({
   conversation_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
@@ -523,6 +529,25 @@ conversationsRouter.post('/send-message', async (req, res) => {
     const MESSAGE_COLUMNS =
       'id, conversation_id, sender_type, sender_id, body, created_at, metadata, seen_at';
 
+    // A reply that is only a file is nothing without it: a file that cannot be
+    // sent any more (the 24 h an unsent upload is kept are over, another
+    // message carries it, it is another workspace's) is refused below, before
+    // anything is written, and the composer keeps the draft. (With a text, the
+    // text leaves on its own.) Read before the replay lookup: a file the
+    // original request already sent is found there with its message.
+    let fileReady = true;
+    if (parsed.data.attachment_id && !messageBody.trim()) {
+      const { data: file, error: fileErr } = await sb
+        .from('conversation_attachments')
+        .select('id')
+        .eq('id', parsed.data.attachment_id)
+        .eq('workspace_id', parsed.data.workspace_id)
+        .eq('status', 'uploaded')
+        .maybeSingle();
+      if (fileErr) return res.status(500).json({ error: fileErr.message });
+      fileReady = !!file;
+    }
+
     /**
      * Idempotency (double-click / client retry). The partial unique index from
      * migration 070 is the real guard — this lookup only avoids a pointless
@@ -540,6 +565,8 @@ conversationsRouter.post('/send-message', async (req, res) => {
         .maybeSingle();
       if (prior) { inserted = prior; duplicate = true; }
     }
+
+    if (!inserted && !fileReady) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
 
     // A reply may only quote a message of the same conversation.
     let replyTo: string | null = null;
@@ -559,6 +586,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // under the conversation's lock, so two messages sent at once write one
     // line, and the line is its own insert, strictly before the reply.
     let join: ReplyJoinRow | null = null;
+    let attachmentBound = false;
     const releaseReplyLock = duplicate ? null : await lockConversationReplies(parsed.data.conversation_id);
     try {
       if (!duplicate) {
@@ -607,6 +635,40 @@ conversationsRouter.post('/send-message', async (req, res) => {
         await dropReplyJoin(config, join.id);
         join = null;
       }
+
+      // Phase 2 — Bind operator-uploaded attachment to this message + conversation.
+      // Under the lock: a message taken back here was never the operator's
+      // introduction for the next one.
+      if (!duplicate && parsed.data.attachment_id && inserted?.id) {
+        attachmentBound = await attachUploadedFileToMessage(
+          config,
+          parsed.data.attachment_id,
+          parsed.data.workspace_id,
+          parsed.data.conversation_id,
+          inserted.id,
+        );
+        if (!attachmentBound) {
+          console.warn('[conversations/send-message] failed to attach',
+            parsed.data.attachment_id, 'to', inserted.id);
+          if (!messageBody.trim()) {
+            // Taken since the check above (two replies naming one file at
+            // once): the message and its join line go, before anyone is told.
+            const { error: dropErr } = await sb.from('conversation_messages').delete().eq('id', inserted.id);
+            if (dropErr) console.warn('[conversations/send-message] could not take back the empty message:', dropErr.message);
+            if (join) await dropReplyJoin(config, join.id);
+            return res.status(409).json(ATTACHMENT_UNAVAILABLE);
+          }
+          // The message names only a file that is its own: an id that did not
+          // bind (another workspace's, already used, gone) is taken back out.
+          const { attachment_id: _unbound, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
+          const { error: unbindErr } = await sb
+            .from('conversation_messages')
+            .update({ metadata: kept })
+            .eq('id', inserted.id);
+          if (unbindErr) console.warn('[conversations/send-message] could not drop the unbound attachment_id:', unbindErr.message);
+          else inserted = { ...inserted, metadata: kept };
+        }
+      }
     } finally {
       releaseReplyLock?.();
     }
@@ -616,32 +678,6 @@ conversationsRouter.post('/send-message', async (req, res) => {
       await publishReplyJoin(config, parsed.data.workspace_id, join);
     }
 
-
-    // Phase 2 — Bind operator-uploaded attachment to this message + conversation.
-    let attachmentBound = false;
-    if (!duplicate && parsed.data.attachment_id && inserted?.id) {
-      const ok = await attachUploadedFileToMessage(
-        config,
-        parsed.data.attachment_id,
-        parsed.data.workspace_id,
-        parsed.data.conversation_id,
-        inserted.id,
-      );
-      attachmentBound = ok;
-      if (!ok) {
-        console.warn('[conversations/send-message] failed to attach',
-          parsed.data.attachment_id, 'to', inserted.id);
-        // The message names only a file that is its own: an id that did not
-        // bind (another workspace's, already used, gone) is taken back out.
-        const { attachment_id: _unbound, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
-        const { error: unbindErr } = await sb
-          .from('conversation_messages')
-          .update({ metadata: kept })
-          .eq('id', inserted.id);
-        if (unbindErr) console.warn('[conversations/send-message] could not drop the unbound attachment_id:', unbindErr.message);
-        else inserted = { ...inserted, metadata: kept };
-      }
-    }
 
     // Bump conversation timestamp (and reopen if needed).
     if (!duplicate) {
@@ -800,7 +836,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     }
 
     // Phase 3 — record attachment_added event (timeline-only) when applicable.
-    if (!duplicate && parsed.data.attachment_id) {
+    if (attachmentBound) {
       void recordConversationEvent(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -862,6 +898,8 @@ conversationsRouter.post('/send-message', async (req, res) => {
       ok: true,
       message: enriched,
       duplicate,
+      // The text was sent and its file was not (it can no longer be sent).
+      ...(!duplicate && parsed.data.attachment_id && !attachmentBound ? { attachment_unavailable: true } : {}),
       delivery: { accepted: dispatch.accepted, result: dispatch.result },
       realtime: { published: pub.ok, reason: pub.reason ?? null },
       post_send: {

@@ -774,7 +774,9 @@ export async function attachUploadedFileToMessage(
   if (row.status !== 'uploaded') return false;
   if (visitor && !isVisitorsOwnUpload(row, visitor.visitorId, legacy, true)) return false;
 
-  const { error } = await sb
+  // Of two messages naming one file at once, the write that found it still
+  // free has it.
+  const { data: bound, error } = await sb
     .from('conversation_attachments')
     .update({
       conversation_id: conversationId,
@@ -782,7 +784,8 @@ export async function attachUploadedFileToMessage(
       status: 'attached',
     })
     .eq('id', attachmentId)
-    .eq('status', 'uploaded');
+    .eq('status', 'uploaded')
+    .select('id');
 
-  return !error;
+  return !error && Array.isArray(bound) && bound.length > 0;
 }

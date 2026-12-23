@@ -1444,6 +1444,7 @@ const tr: TranslationKeys = {
     attachInvalidType: 'Dosya türü izinli değil',
     attachTooLarge: 'Dosya çok büyük',
     attachUploadFailed: 'Yükleme başarısız',
+    attachNotSent: 'Dosya gönderilemedi. Yeniden ekleyin.',
     attachRetry: 'Yeniden dene',
     attachRemove: 'Kaldır',
     emoji: 'Emoji',

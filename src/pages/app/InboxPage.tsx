@@ -11,7 +11,7 @@ import { emitInvitationChanged } from '@/lib/call-invitations-events';
 import { emitCallEnded } from '@/lib/call-end-events';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import { useVisitorPresenceForConversation } from '@/hooks/useVisitorPresence';
-import { conversationsApi, newClientMessageId } from '@/lib/conversations-api';
+import { conversationsApi, isAttachmentUnavailable, newClientMessageId } from '@/lib/conversations-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
@@ -767,6 +767,8 @@ export default function InboxPage() {
   };
   const [att, setAtt] = useState<AttState>(initialAttState);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** The conversation the composer is on now, for an answer that comes later. */
+  const composerConversationRef = useRef(selectedId);
 
   const resetAttachment = useCallback(() => setAtt(initialAttState), []);
 
@@ -1121,7 +1123,7 @@ export default function InboxPage() {
     // publish + React-Query invalidate (in useSendMessage.onSuccess) will
     // reconcile the message into the thread within milliseconds.
     const draftBody = message;
-    const draftAttachmentId = hasAttachment ? att.attachmentId : null;
+    const draftAttachment = hasAttachment ? att : null;
     // One idempotency key per logical message. It survives a failed attempt so
     // that retrying the restored draft can never deliver the message twice.
     const clientMessageId = pendingSendKeyRef.current ?? newClientMessageId();
@@ -1132,7 +1134,7 @@ export default function InboxPage() {
     sendMessage.mutate(
       {
         body: draftBody,
-        attachmentId: draftAttachmentId,
+        attachmentId: draftAttachment?.attachmentId ?? null,
         clientMessageId,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
@@ -1141,8 +1143,9 @@ export default function InboxPage() {
       },
       {
         onSuccess: (sent: unknown) => {
-          const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
+          const res = sent as { attachment_unavailable?: boolean; post_send?: { changed?: boolean; blocked?: string | null } } | null;
           pendingSendKeyRef.current = null;
+          if (res?.attachment_unavailable) toast({ title: t('inbox.attachNotSent'), variant: 'destructive' });
           const action = actionOverride ?? sendAction;
           if (action === 'none') return;
           // Status buckets changed → refresh tab counters immediately, and
@@ -1163,10 +1166,16 @@ export default function InboxPage() {
             });
           }
         },
-        onError: () => {
+        onError: (err: unknown) => {
           // Restore draft on failure so the operator can retry without
-          // losing what they typed.
+          // losing what they typed, or the file: ready to send again, or to
+          // be uploaded again when the server can no longer send it.
           setMessage(draftBody);
+          if (!draftAttachment || composerConversationRef.current !== selectedId) return;
+          const restored: AttState = isAttachmentUnavailable(err)
+            ? { ...draftAttachment, attachmentId: null, status: 'error', error: t('inbox.attachNotSent') }
+            : draftAttachment;
+          setAtt((now) => (now.status === 'idle' ? restored : now));
         },
       },
     );
@@ -1180,6 +1189,7 @@ export default function InboxPage() {
     setGuidanceRequestId(null);
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
+    composerConversationRef.current = selectedId;
     resetAttachment();
   }, [selectedId, resetAttachment]);
 

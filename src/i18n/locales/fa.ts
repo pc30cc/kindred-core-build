@@ -1440,6 +1440,7 @@ const fa: TranslationKeys = {
     attachInvalidType: 'نوع فایل مجاز نیست',
     attachTooLarge: 'حجم فایل زیاد است',
     attachUploadFailed: 'بارگذاری ناموفق بود',
+    attachNotSent: 'فایل ارسال نشد. دوباره آن را پیوست کنید.',
     attachRetry: 'تلاش مجدد',
     attachRemove: 'حذف',
     emoji: 'ایموجی',

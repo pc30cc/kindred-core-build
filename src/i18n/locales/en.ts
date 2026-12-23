@@ -1331,6 +1331,7 @@ const en = {
     attachInvalidType: 'File type not allowed',
     attachTooLarge: 'File too large',
     attachUploadFailed: 'Upload failed',
+    attachNotSent: 'The file was not sent. Attach it again.',
     attachRetry: 'Retry',
     attachRemove: 'Remove',
     emoji: 'Emoji',

@@ -1,0 +1,182 @@
+// @vitest-environment node
+/**
+ * Rules of the operator's conversation routes, on a real database built by
+ * the whole chain and through the real routes:
+ *
+ *   · a reply that is only a file is refused when the file cannot be sent
+ *     (409 `attachment_unavailable`), with nothing written, shown or moved;
+ *     with a text the text leaves, and the answer says the file did not.
+ *
+ * Driven by TEST_DATABASE_URL; skipped without it.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import request from 'supertest';
+import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
+
+const DSN = process.env.TEST_DATABASE_URL;
+const suite = DSN ? describe : describe.skip;
+
+type Row = Record<string, unknown>;
+const state = vi.hoisted(() => ({
+  published: [] as Array<{ cid: string; type: string }>,
+  pushes: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/realtime/publish.js')>()),
+  publishConversationEvent: async (_c: unknown, _ws: string, cid: string, envelope: { type: string }) => {
+    state.published.push({ cid, type: envelope.type });
+    return { ok: true };
+  },
+  publishOperatorEvent: async () => undefined,
+}));
+vi.mock('../../../server/services/push/index.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/push/index.js')>()),
+  notifyInboundMessage: async (_c: unknown, input: Record<string, unknown>) => { state.pushes.push(input); },
+  notifyHandoff: async () => undefined,
+  notifyAssignment: async () => undefined,
+}));
+
+suite('operator replies, outreach, timeline and notes', () => {
+  let chain: FullChainDatabase;
+  const q = async (sql: string, params: unknown[] = []): Promise<Row[]> => (await chain.db.query(sql, params)).rows as Row[];
+  const one = async (sql: string, params: unknown[] = []): Promise<Row> => (await q(sql, params))[0];
+
+  const owner = randomUUID();
+  const ali = randomUUID();
+  const bahar = randomUUID();
+  const seo = randomUUID(); // no Inbox
+  const ws = randomUUID();
+  const other = randomUUID();
+  let app: express.Express;
+  const tokens: Record<string, string> = {};
+  const as = (user: string) => ({ Authorization: `Bearer ${tokens[user]}` });
+
+  const conversation = async (fields: { status?: string; assigned?: string | null } = {}) => {
+    const id = randomUUID();
+    await q(`INSERT INTO public.conversations (id, workspace_id, status, assigned_to, updated_at) VALUES ($1, $2, $3::conversation_status, $4, now() - interval '1 hour')`,
+      [id, ws, fields.status ?? 'open', fields.assigned ?? null]);
+    await q(`INSERT INTO public.conversation_messages (conversation_id, sender_type, body, created_at) VALUES ($1, 'contact', 'Hello', now() - interval '1 hour')`, [id]);
+    return id;
+  };
+  const file = async (fields: { status?: string; workspace?: string } = {}) => {
+    const id = randomUUID();
+    const workspace = fields.workspace ?? ws;
+    await q(`INSERT INTO public.conversation_attachments (id, workspace_id, storage_provider, storage_path, file_name, mime_type, size_bytes, uploaded_by_type, uploaded_by_id, status)
+             VALUES ($1, $2, 'local', $3, 'invoice.pdf', 'application/pdf', 1000, 'agent', $4, $5)`,
+    [id, workspace, `workspace/${workspace}/attachments/chat/${id}`, ali, fields.status ?? 'uploaded']);
+    return id;
+  };
+  const send = (cid: string, body: Row, user = ali) => request(app).post('/api/conversations/send-message').set(as(user))
+    .send({ workspace_id: ws, conversation_id: cid, ...body });
+  const rows = (cid: string) => q(`SELECT sender_type::text, body, metadata FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type <> 'contact' ORDER BY created_at, id`, [cid]);
+  const reachOut = (user: string, session: string) => request(app).post('/api/conversations/start-from-visitor').set(as(user)).send({ workspace_id: ws, visitor_session_id: session });
+  const visitorSession = async (visitor = `v-${randomUUID().slice(0, 8)}`) => {
+    const id = randomUUID();
+    await q(`INSERT INTO public.visitor_sessions (id, workspace_id, visitor_id) VALUES ($1, $2, $3)`, [id, ws, visitor]);
+    return id;
+  };
+
+  beforeAll(async () => {
+    chain = await createFullChainDatabase(DSN!, `reply_rules_${Date.now()}`);
+    for (const [id, name] of [[owner, 'Olivia Owner'], [ali, 'Ali Rezaei'], [bahar, 'بهار کریمی'], [seo, 'Sara Smith']]) {
+      await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, $2, $3)`, [id, `p-${id.slice(0, 8)}@test.local`, name]);
+    }
+    for (const id of [ws, other]) await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [id, `ws-${id.slice(0, 8)}`, owner]);
+    await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'agent'), ($1, $4, 'agent'), ($1, $5, 'seo_manager')`,
+      [ws, owner, ali, bahar, seo]);
+    await q(`INSERT INTO public.widget_settings (workspace_id, enabled) VALUES ($1, true)`, [ws]);
+
+    Object.assign(process.env, {
+      DATABASE_URL: chain.url,
+      PLATFORM_SIGNING_SECRET: 'signing-secret-for-this-test-only-0123456789',
+      SUPABASE_URL: 'https://legacy-project.supabase.co',
+      SUPABASE_ANON_KEY: 'legacy-anon-key-value',
+      SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
+      CORS_ORIGINS: 'http://127.0.0.1',
+    });
+    delete process.env.DATABASE_MODE;
+    const config = { ...(await import('../../../server/config.js')).loadConfig(), selfHostBillingUnlimited: true };
+    const { conversationsRouter } = await import('../../../server/routes/conversations.js');
+    const { conversationNotesRouter } = await import('../../../server/routes/conversationNotes.js');
+    const { createSession } = await import('../../../server/services/auth/sessions.js');
+    app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
+    app.use('/api/conversations', conversationsRouter);
+    app.use('/api/conversations', conversationNotesRouter);
+    for (const id of [owner, ali, bahar, seo]) {
+      tokens[id] = (await createSession(config as never, { userId: id, email: `p-${id.slice(0, 8)}@test.local` })).token;
+    }
+  }, 600_000);
+
+  afterAll(async () => {
+    const { closeDataLayer } = await import('../../../server/db/index.js');
+    await closeDataLayer().catch(() => undefined);
+    await chain?.drop();
+  });
+
+  beforeEach(async () => {
+    await q(`DELETE FROM public.conversations WHERE workspace_id = $1`, [ws]);
+    await q(`DELETE FROM public.conversation_attachments WHERE workspace_id IN ($1, $2)`, [ws, other]);
+    state.published.length = 0;
+    state.pushes.length = 0;
+  });
+
+  // ─── A reply that is only a file ───────────────────────────────────────
+
+  it.each([
+    ['one the janitor retired', () => file({ status: 'failed' })],
+    ['one still uploading', () => file({ status: 'uploading' })],
+    ['one another message already carries', () => file({ status: 'attached' })],
+    ['another workspace\'s', () => file({ workspace: other })],
+    ['one that does not exist', async () => randomUUID()],
+  ])('a reply that is only a file it cannot send (%s): refused, and nothing changed', async (_what, attachment) => {
+    const cid = await conversation({ status: 'closed' });
+    const before = await one(`SELECT status::text, assigned_to, updated_at FROM public.conversations WHERE id = $1`, [cid]);
+    const res = await send(cid, { body: '', attachment_id: await attachment(), client_message_id: `cm-${randomUUID()}` });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'attachment_unavailable' });
+    // No empty message, no "Ali joined" announcing one, nothing on the wire.
+    expect(await rows(cid)).toEqual([]);
+    expect(state.published).toEqual([]);
+    expect(await one(`SELECT status::text, assigned_to, updated_at FROM public.conversations WHERE id = $1`, [cid])).toEqual(before);
+  });
+
+  it('two replies naming one file at the same moment: one carries it, the other is refused and leaves no message', async () => {
+    const cid = await conversation({ assigned: ali });
+    const attachment = await file();
+    const results = await Promise.all([send(cid, { attachment_id: attachment }), send(cid, { attachment_id: attachment })]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const sent = (await rows(cid)).filter((r) => r.sender_type === 'agent');
+    expect(sent).toHaveLength(1);
+    expect((sent[0].metadata as Row).attachment_id).toBe(attachment);
+    expect(state.published.filter((p) => p.type === 'message')).toHaveLength(2); // the join line and the file
+  });
+
+  it('a file that can be sent still is, and a replay of it is the same message', async () => {
+    const cid = await conversation({ assigned: ali });
+    const body = { body: '', attachment_id: await file(), client_message_id: `cm-${randomUUID()}` };
+    const first = await send(cid, body);
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ duplicate: false, message: { attachment: { file_name: 'invoice.pdf' } } });
+    expect(first.body.attachment_unavailable).toBeUndefined();
+    const again = await send(cid, body);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ duplicate: true, message: { id: first.body.message.id } });
+  });
+
+  it('a text with a file it cannot send: the text leaves, and the answer says the file did not', async () => {
+    const cid = await conversation({ assigned: ali });
+    const res = await send(cid, { body: 'Here you are', attachment_id: await file({ status: 'failed' }) });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, attachment_unavailable: true, message: { body: 'Here you are' } });
+    const sent = (await rows(cid)).filter((r) => r.sender_type === 'agent');
+    expect(sent).toHaveLength(1);
+    expect((sent[0].metadata as Row).attachment_id).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await q(`SELECT 1 FROM public.conversation_events WHERE conversation_id = $1 AND event_type = 'attachment_added'`, [cid])).toEqual([]);
+  });
+});

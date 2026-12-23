@@ -58,7 +58,7 @@ import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageTe
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
-import { conversationsApi } from '@/lib/conversations-api';
+import { conversationsApi, isAttachmentUnavailable } from '@/lib/conversations-api';
 import { toast } from '@/lib/toast';
 import { MobileEmojiPicker } from './MobileEmojiPicker';
 import { SupportRequesterCard } from '@/components/inbox/SupportRequesterCard';
@@ -307,7 +307,16 @@ export default function MobileConversationPage() {
     if ((!body && !attachmentId) || sendMessage.isPending || pending?.uploading) return;
     setDraft('');
     clearPending();
-    sendMessage.mutate({ body, attachmentId });
+    sendMessage.mutate({ body, attachmentId }, {
+      onSuccess: (sent) => {
+        if (sent.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
+      },
+      onError: (err) => {
+        // What was typed stays in the composer.
+        setDraft((now) => now || body);
+        if (isAttachmentUnavailable(err)) toast.error(t('inbox.attachNotSent'));
+      },
+    });
   };
 
   const insertEmoji = (emoji: string) => {

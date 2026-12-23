@@ -31,6 +31,8 @@ export interface SendMessageResult {
     };
   };
   realtime: { published: boolean; reason: string | null };
+  /** The text was sent and its file was not: it can no longer be sent. */
+  attachment_unavailable?: boolean;
   /** Split Send outcome — status transition applied after a successful send. */
   post_send?: {
     action: PostSendAction;
@@ -102,6 +104,11 @@ export interface InboxUnread {
   ids: string[];
 }
 
+/** A refused reply: its file can no longer be sent, and has to be attached again. */
+export function isAttachmentUnavailable(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'attachment_unavailable';
+}
+
 export interface OperatorAttachmentInit {
   attachment_id: string;
   file_name: string;
@@ -126,7 +133,7 @@ export const conversationsApi = {
       body: JSON.stringify(payload),
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Send failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Send failed: ${res.status}`), { code: json.code });
     return json as SendMessageResult;
   },
 

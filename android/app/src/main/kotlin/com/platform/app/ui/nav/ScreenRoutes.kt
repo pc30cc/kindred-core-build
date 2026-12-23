@@ -148,6 +148,7 @@ import com.platform.app.core.model.EmailMailbox
 import com.platform.app.i18n.StrEmail
 import com.platform.app.ui.components.AttachmentFiles
 import com.platform.app.ui.components.Glyph
+import com.platform.app.ui.components.OPEN_LEASE_MS
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
@@ -1409,17 +1410,14 @@ fun EmailThreadRoute(
         val ws = workspace?.id ?: return@fetch null
         val user = (session as? Session.SignedIn)?.user ?: return@fetch null
         val media = graph?.media ?: return@fetch null
-        runCatching {
-            withContext(Dispatchers.IO) {
-                val folder = java.io.File(media.directory(CacheScope(user.id, ws)), "email").apply { mkdirs() }
-                val name = (attachment.filename ?: attachment.id).replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(80)
-                val target = java.io.File(folder, "${attachment.id.take(12)}-$name")
-                if (!target.exists() || target.length() == 0L) {
-                    target.writeBytes(api.emailAttachmentData(ws, attachment.id, provider))
-                }
-                target
+        val kept: suspend () -> java.io.File? = {
+            media.mailFile(CacheScope(user.id, ws), attachment.id, attachment.filename) { part ->
+                part.writeBytes(api.emailAttachmentData(ws, attachment.id, provider))
             }
-        }.getOrNull()
+        }
+        // Asked once more on a null: the download this one waited on was
+        // another's — a picture in the mail that ran out of time.
+        runCatching { kept() ?: kept() }.getOrNull()
     }
     val loadInline: (EmailAttachmentView) -> Pair<String, ByteArray>? = inline@{ attachment ->
         // Asked on the WebView's own loading thread, never the main one.
@@ -1436,6 +1434,7 @@ fun EmailThreadRoute(
             } finally {
                 downloading = false
             }
+            file?.let { graph?.media?.lease(it, OPEN_LEASE_MS) }
             notice = when {
                 file == null -> StrEmail.downloadFailed(language)
                 !AttachmentFiles.openFile(context, file, attachment.contentType) -> StrEmail.openFailed(language)

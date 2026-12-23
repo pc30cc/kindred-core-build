@@ -104,8 +104,29 @@ class AttachmentDiskCache(
         scope: CacheScope,
         attachment: MessageAttachment,
         download: suspend (File) -> Unit,
+    ): File? = file(target(scope, attachment), attachment, download)
+
+    /**
+     * A file of a mail, kept like a chat's: whole or not at all, and one
+     * download however many ask. Under its own [name], which is what the app
+     * it is opened in shows.
+     */
+    suspend fun mailFile(
+        scope: CacheScope,
+        id: String,
+        name: String?,
+        download: suspend (File) -> Unit,
+    ): File? {
+        val readable = (name ?: id).replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(80)
+        val final = File(File(directory(scope), MAIL_DIRECTORY), "${safe(id).take(12)}-$readable")
+        return file(final, MessageAttachment(id = id), download)
+    }
+
+    private suspend fun file(
+        final: File,
+        attachment: MessageAttachment,
+        download: suspend (File) -> Unit,
     ): File? = withContext(Dispatchers.IO) {
-        val final = target(scope, attachment)
         val key = final.path
         val mine = CompletableDeferred<File?>()
         val running = lock.withLock {
@@ -358,6 +379,8 @@ class AttachmentDiskCache(
     companion object {
         private const val AREA = "Media"
         private const val LAYOUT = "v1"
+        /** Not `email`, where earlier versions wrote in place: a file there may be half of one. */
+        private const val MAIL_DIRECTORY = "mail"
         private const val PART_SUFFIX = ".part-"
         private const val TRIM_TARGET = 0.8
         private const val TOUCH_INTERVAL_MS = 60 * 60 * 1000L

@@ -145,6 +145,8 @@ final class EmailModel {
             // (to the end or not) the deeper cursor stands, or a poll would send the list back to page two.
             if !merged.keptOlder { nextBefore = page.nextBefore }
             error = nil
+            // The mailbox answers, so one is connected: its address is asked for again if it is not known yet.
+            if connectionChecked, connection?.connected != true { Task { await checkConnection() } }
         } catch let e as ApiError where e.failure != .unauthorized {
             // 409: no mailbox connected — shown as its own empty state, not an error.
             if e.status == 409 {
@@ -196,7 +198,8 @@ final class EmailModel {
 
     var unreadCount: Int { threads.filter(\.unread).count }
 
-    var notConnected: Bool { connectionChecked && connection?.connected != true && threads.isEmpty && appliedSearch.isEmpty }
+    /// Only when the server said so; a check that failed says nothing about the mailbox.
+    var notConnected: Bool { connection?.connected == false && threads.isEmpty && appliedSearch.isEmpty }
 
     // MARK: Reading
 

@@ -3237,6 +3237,7 @@ const fa: TranslationKeys = {
     errors: {
       INVITATION_DUPLICATE: 'برای این فرد یک دعوت‌نامه فعال وجود دارد.',
       INVITATION_NOT_PENDING: 'این دعوت‌نامه دیگر در وضعیت انتظار نیست.',
+      INVITATION_ALREADY_ACCEPTED: 'این فرد عضو شده است. دعوت‌نامه را وقتی می‌توان حذف کرد که دیگر عضو نباشد.',
       INVITATION_NOT_FOUND: 'این دعوت‌نامه پیدا نشد.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'برای این ایمیل حساب وجود دارد. برای ادامه وارد شوید.',
       ACCOUNT_DISABLED: 'این حساب غیرفعال است. با مدیر تماس بگیرید.',

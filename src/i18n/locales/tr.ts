@@ -3241,6 +3241,7 @@ const tr: TranslationKeys = {
     errors: {
       INVITATION_DUPLICATE: 'Bu kişi için zaten etkin bir davet var.',
       INVITATION_NOT_PENDING: 'Bu davet artık beklemede değil.',
+      INVITATION_ALREADY_ACCEPTED: 'Bu kişi zaten katıldı. Davet, kişi üyelikten çıktığında silinebilir.',
       INVITATION_NOT_FOUND: 'Bu davet bulunamadı.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'Bu e-posta için bir hesap var. Devam etmek için giriş yapın.',
       ACCOUNT_DISABLED: 'Bu hesap devre dışı. Yöneticinizle görüşün.',

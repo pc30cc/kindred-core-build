@@ -30,9 +30,11 @@ public class LoginTextTests
         await Says("loginDisabled", HttpStatusCode.Forbidden, """{"error":"This account has been disabled."}""");
         await Says("loginLocked", HttpStatusCode.BadRequest, """{"error":"Captcha verification required","requiresCaptcha":true}""");
         await Says("loginLocked", HttpStatusCode.TooManyRequests, """{"error":"Account temporarily locked due to too many failed attempts.","retryAfter":300}""");
+        // The minute's limit is shared by everyone behind one address: a short wait, not the account's.
+        await Says("errorTooManyRequests", HttpStatusCode.TooManyRequests, """{"error":"Too many attempts. Please try again later.","retryAfter":60}""");
         await Says("loginFailed", HttpStatusCode.Unauthorized, """{"error":"Invalid email or password"}""");
         await Says("loginFailed", HttpStatusCode.BadRequest, """{"error":"Invalid input"}""");
-        await Says("loginFailed", HttpStatusCode.Forbidden, "<html>");
+        await Says("loginFailed", HttpStatusCode.Forbidden, "<html><button disabled>Continue</button></html>");
         Assert.Equal(s["offlineBody"], LoginText.For(new ApiException(ApiFailure.Transport), s));
     }
 }

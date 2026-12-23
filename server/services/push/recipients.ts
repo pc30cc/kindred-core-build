@@ -31,36 +31,43 @@ import { mobileAppAllowed } from '../mobileApp/planGate.js';
 import { hiddenMembersByWorkspace } from '../teamVisibility.js';
 
 /**
- * `team_message` is a colleague's direct message in team chat: addressed to
- * one operator, and about no conversation.
+ * Every event a phone can be told about. The one list: PushEventType, the
+ * notification categories (platformSettings.ts) and what Super Admin may save
+ * in them (routes/adminNotifications.ts) all follow it.
  */
-export type PushEventType =
-  | 'new_message'
-  | 'internal_note'
-  | 'mention'
-  | 'team_message'
+export const PUSH_EVENT_TYPES = [
+  'new_message',
+  'internal_note',
+  'mention',
+  /**
+   * A colleague's direct message in team chat: addressed to one operator, and
+   * about no conversation.
+   */
+  'team_message',
   /** A conversation handed to one operator — by a colleague, or by routing. */
-  | 'assignment'
+  'assignment',
   /** A new email in the workspace's email inbox, which has no conversation. */
-  | 'email_message'
+  'email_message',
   /** A visitor asked to be called back. */
-  | 'callback_request'
+  'callback_request',
   /**
    * The AI stopped and handed a conversation to people: to whoever already
    * holds it, or — when nobody does — to the operators following everything.
    */
-  | 'handoff'
+  'handoff',
   /**
    * The platform's support team answered one of this operator's support
    * threads. Addressed to that one operator, like a colleague's message.
    */
-  | 'support_reply'
+  'support_reply',
   /**
    * A colleague's call to this member that nobody answered (missed, or
    * hung up by the caller while it rang). A colleague's message in every
    * respect but the words: addressed to one member, under `push_team_chat`.
    */
-  | 'team_call_missed';
+  'team_call_missed',
+] as const;
+export type PushEventType = (typeof PUSH_EVENT_TYPES)[number];
 
 export interface RecipientContext {
   workspaceId: string;

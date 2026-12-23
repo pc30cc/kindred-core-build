@@ -29,6 +29,7 @@ import { readRows } from '../lib/pagedRows.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { getFcmCredentials, isPushConfigured, sendFcmMessage } from '../services/push/fcm.js';
 import { listActiveDevices } from '../services/push/devices.js';
+import { PUSH_EVENT_TYPES } from '../services/push/recipients.js';
 import { isApnsConfigured, nativeBundleId, sendApnsAlert } from '../services/push/apns.js';
 import { isVoipConfigured, getApnsCredentials } from '../services/push/apnsVoip.js';
 import { ringTestDevice } from '../services/push/callRing.js';
@@ -63,7 +64,9 @@ const actionSchema = z.object({
 
 const categorySchema = z.object({
   id: z.string().trim().min(1).max(40).regex(/^[A-Z0-9_]+$/),
-  eventTypes: z.array(z.enum(['new_message', 'internal_note', 'mention'])).min(1),
+  // Every event dispatch looks a category up by: the shipped categories, which
+  // GET answers and the page may send back, name more than the messages'.
+  eventTypes: z.array(z.enum(PUSH_EVENT_TYPES)).min(1),
   // iOS shows at most four actions on an expanded banner.
   actions: z.array(actionSchema).max(4),
 });

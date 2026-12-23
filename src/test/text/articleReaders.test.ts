@@ -78,10 +78,10 @@ describe('the largest text, whatever it holds', () => {
     ['a snippet', 500_000, (text) => kbSnippet(text, ['سلام']), ARTICLE_PIECES],
     ['a shop text', 512 * 1024, (text) => sanitizeCommerceText(text, 200), SHOP_PIECES],
     ['a smart action', 500_000, (text) => sanitizeSmartText(text), SMART_PIECES],
-  ])('%s, %i characters', (_name, size, read, pieces) => {
+  ])('%s, %i characters', async (_name, size, read, pieces) => {
     for (const piece of pieces) {
       const text = full(piece, size);
-      expectQuick(() => read(text), piece);
+      await expectQuick(() => read(text), piece);
     }
   }, 60_000);
 });

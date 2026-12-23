@@ -121,20 +121,25 @@ export function full(piece: string, size: number, start = '', end = ''): string 
   return start + piece.repeat(Math.ceil(size / piece.length)) + end;
 }
 
-/** Runs `read`: the least time it took in milliseconds, over so many runs. */
+/** Processor time in milliseconds, which a busy machine does not stretch as it does the clock. */
+export function cpuTime(): number {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+}
+
+/** Runs `read`: the least time it took, over so many runs. */
 export function took(read: () => unknown, runs = 1): number {
   return Math.min(...Array.from({ length: runs }, () => {
-    const started = performance.now();
+    const started = cpuTime();
     read();
-    return performance.now() - started;
+    return cpuTime() - started;
   }));
 }
 
-/** Far more than any of them needs; a busy machine gets a second try. */
+/** Far more than any of them needs. */
 const LIMIT_MS = 2_000;
 
-export function expectQuick(read: () => unknown, what: string): void {
-  let ms = took(read);
-  if (ms >= LIMIT_MS) ms = took(read);
-  expect(ms, what).toBeLessThan(LIMIT_MS);
+export async function expectQuick(read: () => unknown, what: string): Promise<void> {
+  await new Promise((resolve) => { setImmediate(resolve); }); // the test runner's turn
+  expect(took(read), what).toBeLessThan(LIMIT_MS);
 }

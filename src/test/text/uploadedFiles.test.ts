@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseAiFile } from '../../../server/services/ai-agent/files/parsers.js';
 import { parseLogContent } from '../../../server/services/botAnalytics/logParser.js';
-import { expectQuick, full } from './fixtures.js';
+import { cpuTime, expectQuick, full } from './fixtures.js';
 
 describe('uploaded files', () => {
   it('an ordinary text and an ordinary log', async () => {
@@ -18,15 +18,15 @@ describe('uploaded files', () => {
   });
 
   it('a file of blanks', async () => {
-    const started = performance.now();
+    const started = cpuTime();
     await parseAiFile('text/plain', Buffer.from(full(' ', 5_000_000, 'a', 'b')));
-    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(cpuTime() - started).toBeLessThan(2_000);
   }, 60_000);
 
-  it('a log of one long line', () => {
+  it('a log of one long line', async () => {
     for (const piece of [' ', '\t', ' x', '" ', 'x']) {
       const log = full(piece, 5_000_000, '1.1.1.1 - - [x] "GET /a');
-      expectQuick(() => parseLogContent(log, 10), piece);
+      await expectQuick(() => parseLogContent(log, 10), piece);
     }
   }, 60_000);
 });

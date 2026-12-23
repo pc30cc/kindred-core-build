@@ -19,6 +19,7 @@ import {
   stripAngles,
   stripTags,
 } from '../../../shared/markupScan.js';
+import { expectQuick, full } from './fixtures.js';
 
 /** The same numbers on every run. */
 function sequence(seed: number): () => number {
@@ -161,13 +162,11 @@ describe('the time grows with the length only', () => {
     ['[', ''], ['[a](', ''], ['[a](x ', ')'], ['[a](http://x', ' )'], ['![', ']'], ['[a]', '(x)'], [' ', '<'],
   ];
 
-  it.each(Object.keys(READERS))('%s', (name) => {
+  it.each(Object.keys(READERS))('%s', async (name) => {
     const read = READERS[name];
     for (const [piece, end] of TEXTS) {
-      const text = piece.repeat(Math.ceil(1_000_000 / piece.length)) + end;
-      const started = performance.now();
-      read(text);
-      expect(performance.now() - started, `${piece} … ${end}`).toBeLessThan(2_000);
+      const text = full(piece, 1_000_000, '', end);
+      await expectQuick(() => read(text), `${piece} … ${end}`);
     }
   }, 60_000);
 });

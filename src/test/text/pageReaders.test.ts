@@ -5,7 +5,7 @@
  * accepts is read in a moment whatever it holds. The workers they run in are
  * shared by every workspace.
  */
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../server/services/ai-kb/credits.js', () => ({}));
 vi.mock('../../../server/middleware/adminBypass.js', () => ({ logGateBypass: async () => {}, isGlobalAdmin: async () => false }));
@@ -14,13 +14,10 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({}) }))
 import { extractFromHtml } from '../../../server/services/ai-agent/crawler/extractText.js';
 import { parseHtml } from '../../../server/services/seo/crawler/htmlParse.js';
 import { extractLocs } from '../../../server/services/seo/crawler/sitemap.js';
+import { stripHtml as pageText } from '../../../worker/intelligence/processor.js';
 import { ENGLISH_PAGE, PERSIAN_PAGE, expectQuick, full, took } from './fixtures.js';
 
 const URL_OF_PAGE = 'https://shop.example.ir/p/1';
-let pageText: (html: string) => { text: string; title: string; links: string[] };
-beforeAll(async () => {
-  ({ stripHtml: pageText } = await import('../../../worker/intelligence/processor.js'));
-});
 
 describe('ordinary pages', () => {
   it('the SEO parser reads a Persian page', () => {
@@ -136,10 +133,10 @@ describe('a page of the largest size, whatever it holds', () => {
     ['the knowledge base builder', 2 * MB, (page) => pageText(page)],
   ];
 
-  it.each(READERS)('%s, %i characters', (_name, size, read) => {
+  it.each(READERS)('%s, %i characters', async (_name, size, read) => {
     for (const piece of PIECES) {
       const page = full(piece, size, '<html><body>');
-      expectQuick(() => read(page), piece);
+      await expectQuick(() => read(page), piece);
     }
   }, 120_000);
 
@@ -147,22 +144,22 @@ describe('a page of the largest size, whatever it holds', () => {
     for (const piece of PIECES.slice(0, 3)) {
       const half = full(piece, size / 2, '<html><body>');
       const whole = full(piece, size, '<html><body>');
-      // The constant is for a busy machine: a time that grew with the square would pass it many times over.
+      // The constant is what is too short to compare: a time that grew with the square would pass it many times over.
       expect(took(() => read(whole), 3), piece).toBeLessThan(3 * took(() => read(half), 3) + 500);
     }
   }, 120_000);
 
-  it('one tag as long as the page', () => {
+  it('one tag as long as the page', async () => {
     for (const piece of ['href="', 'href=', 'href  ', ' ', 'charset=', 'http-equiv="content-type"']) {
       const page = full(piece, 4 * MB, '<html><body><meta ', `><a ${piece.repeat(1000)}>x</a>`);
-      expectQuick(() => parseHtml(page, URL_OF_PAGE), piece);
+      await expectQuick(() => parseHtml(page, URL_OF_PAGE), piece);
     }
   }, 60_000);
 
-  it('a sitemap of 20 MB', () => {
+  it('a sitemap of 20 MB', async () => {
     for (const piece of [' ', '<loc>', '<loc>a', '<loc> ', '<loc>x</loc>']) {
       const sitemap = full(piece, 20 * MB, '<urlset><loc>a');
-      expectQuick(() => extractLocs(sitemap), piece);
+      await expectQuick(() => extractLocs(sitemap), piece);
     }
   }, 60_000);
 });

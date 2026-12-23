@@ -62,7 +62,7 @@ export default function PluginDetailPage() {
   const uninstall = useMutation({
     mutationFn: () => pluginsApi.uninstall(workspaceId, pluginId),
     onSuccess: () => {
-      toast({ title: t('plugins.telegram.disconnected') });
+      toast({ title: t('plugins.telegram.disconnected', { provider: name }) });
       qc.invalidateQueries({ queryKey: ['plugins'] });
       navigate(`/${slug}/plugins`);
     },

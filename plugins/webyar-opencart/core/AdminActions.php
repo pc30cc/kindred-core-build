@@ -162,7 +162,7 @@ trait AdminActions {
 					$pairing = new Pairing(new Settings(new Db($this->db, DB_PREFIX)), $key);
 					$json['redirect'] = $pairing->start($store['store_id'], $store['url'], $this->wyCallbackUrl($store['url']), VERSION, $return, $lang);
 				} catch (\Throwable $e) {
-					$json['error'] = sprintf($t['error_connect'], htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+					$json['error'] = sprintf($t['error_connect'], $e->getMessage());
 				}
 			}
 		}
@@ -226,7 +226,7 @@ trait AdminActions {
 							? $t['text_test_ok']
 							: sprintf($t['error_test'], (string)($result['json']['error'] ?? $result['status']));
 					} catch (\Throwable $e) {
-						$json['error'] = sprintf($t['error_test'], htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+						$json['error'] = sprintf($t['error_test'], $e->getMessage());
 					}
 				}
 			}
@@ -253,7 +253,7 @@ trait AdminActions {
 			} elseif ($result['status'] === 'busy') {
 				$json['error'] = $t['text_update_busy'];
 			} else {
-				$json['error'] = sprintf($t['error_update'], htmlspecialchars((string)($result['error'] ?? 'unknown'), ENT_QUOTES, 'UTF-8'));
+				$json['error'] = sprintf($t['error_update'], (string)($result['error'] ?? 'unknown'));
 			}
 		}
 
@@ -370,14 +370,19 @@ trait AdminActions {
 
 	/** @return array<int,array{store_id:int,name:string,url:string}> */
 	private function wyStores(): array {
-		$stores = [['store_id' => 0, 'name' => (string)$this->config->get('config_name'), 'url' => self::wyStoreUrl(HTTP_CATALOG, $this->wySecureUrl(null))]];
+		$stores = [['store_id' => 0, 'name' => self::wyPlainText($this->config->get('config_name')), 'url' => self::wyStoreUrl(HTTP_CATALOG, $this->wySecureUrl(null))]];
 		$this->load->model('setting/store');
 
 		foreach ($this->model_setting_store->getStores() as $store) {
-			$stores[] = ['store_id' => (int)$store['store_id'], 'name' => (string)$store['name'], 'url' => self::wyStoreUrl((string)$store['url'], $this->wySecureUrl($store))];
+			$stores[] = ['store_id' => (int)$store['store_id'], 'name' => self::wyPlainText($store['name']), 'url' => self::wyStoreUrl((string)$store['url'], $this->wySecureUrl($store))];
 		}
 
 		return $stores;
+	}
+
+	/** OpenCart keeps what an admin typed escaped; the template escapes every value itself. */
+	private static function wyPlainText($value): string {
+		return html_entity_decode((string)$value, ENT_QUOTES, 'UTF-8');
 	}
 
 	/** A store connects by its https address, also where OpenCart keeps that one apart from the plain one. */
@@ -427,9 +432,10 @@ trait AdminActions {
 		return [];
 	}
 
+	/** Plain text: the page writes a message with textContent, never as HTML. */
 	private function wyJson(array $json): void {
 		$this->response->addHeader('Content-Type: application/json');
-		$this->response->setOutput((string)json_encode($json));
+		$this->response->setOutput((string)json_encode($json, JSON_INVALID_UTF8_SUBSTITUTE));
 	}
 
 	// ── hooks each OpenCart version implements ─────────────────────────

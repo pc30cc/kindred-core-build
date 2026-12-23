@@ -214,9 +214,11 @@ final class MiniWebYar {
 	public string $url;
 	private $process;
 	private string $log;
+	private string $refusals;
 
 	public function __construct(string $dir) {
 		$this->log = $dir . '/requests.log';
+		$this->refusals = $dir . '/refusals.json';
 		touch($this->log);
 		file_put_contents($dir . '/router.php', '<?php
 			$path = (string)parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
@@ -227,9 +229,10 @@ final class MiniWebYar {
 				"/api/commerce/pairing/exchange" => ["installationId" => "inst-new", "installationSecret" => "new-secret", "connectionId" => "conn-new", "workspaceId" => "ws-new"],
 				"/api/commerce/connection/disconnect" => ["ok" => true],
 			];
-			http_response_code(isset($answers[$path]) ? 200 : 404);
+			$refusals = is_file(' . var_export($this->refusals, true) . ') ? json_decode((string)file_get_contents(' . var_export($this->refusals, true) . '), true) : [];
+			http_response_code(isset($refusals[$path]) ? 409 : (isset($answers[$path]) ? 200 : 404));
 			header("Content-Type: application/json");
-			echo json_encode($answers[$path] ?? ["error" => "not_found"]);
+			echo json_encode(isset($refusals[$path]) ? ["error" => $refusals[$path]] : ($answers[$path] ?? ["error" => "not_found"]));
 		');
 		$free = stream_socket_server('tcp://127.0.0.1:0');
 		$address = stream_socket_get_name($free, false);
@@ -250,6 +253,11 @@ final class MiniWebYar {
 		}
 
 		throw new RuntimeException('the loopback server did not start');
+	}
+
+	/** @param array<string,string> $errors path => the error it answers from now on; [] ends that */
+	public function refuse(array $errors): void {
+		file_put_contents($this->refusals, json_encode($errors));
 	}
 
 	/** @return array<int,array{path:string,headers:array<string,string>,body:string}> since the last call */

@@ -1,7 +1,10 @@
 <?php
 /** The settings page's controller (see wrappers.php, which sets the scene). */
 
+use WebYar\OpenCart\Connection;
 use WebYar\OpenCart\Db;
+use WebYar\OpenCart\I18n;
+use WebYar\OpenCart\LocalKey;
 use WebYar\OpenCart\Settings;
 
 $settingsOf = fn (MiniShop $shop) => new Settings(new Db($shop->db, DB_PREFIX));
@@ -122,3 +125,26 @@ connect_store($shop, 1, $webyar->url);
 check('a connected store without a choice of its own shows what its storefront runs on', $live($shop, 1) === 1 && $switches($shop) === [0 => 1, 1 => 1, 2 => 0], $switches($shop));
 $pair($shop, 1);
 check('reconnecting does not take a running widget away', $live($shop, 1) === 1);
+
+// ── text the page shows ─────────────────────────────────────────────
+// The page writes a message with textContent and escapes a store's name
+// itself; OpenCart keeps names already escaped. Each is handed over plain.
+$shop = new MiniShop([['name' => 'Tom &amp; Jerry &quot;Toys&quot;'] + $second]);
+$shop->request()->install();
+$shop->db->settings[] = ['store_id' => 0, 'code' => 'config', 'key' => 'config_name', 'value' => 'A &amp; B', 'serialized' => 0];
+$shop->request()->index();
+$names = array_column($shop->view['stores'], 'name');
+check('a store is shown by the name its owner typed', $names === ['A & B', 'Tom & Jerry "Toys"'], $names);
+
+$t = I18n::strings('en');
+$reason = 'The shop\'s address is "taken" & in use';
+$webyar->refuse(['/api/commerce/pairing/register' => $reason]);
+$shop->request(0, ['store_id' => '1'])->connect();
+$webyar->refuse([]);
+check('why a connection could not start is plain text', $shop->json() === ['error' => sprintf($t['error_connect'], $reason)], $shop->json());
+
+$closed = 'http://127.0.0.1:1'; // nothing listens here: curl's own message
+$settingsOf($shop)->set(1, 'conn', Connection::toRecord(1, ['installationId' => 'inst-1'], 'secret-1', (string)LocalKey::load(DIR_STORAGE, true), 'https://second.example/', $closed, $closed));
+$shop->request(0, ['store_id' => '1'])->test();
+$error = (string)($shop->json()['error'] ?? '');
+check('why a check failed is plain text', strpos($error, '127.0.0.1') !== false && html_entity_decode($error, ENT_QUOTES, 'UTF-8') === $error, $error);

@@ -217,6 +217,9 @@ $again = $identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', ['custo
 $payload2 = json_decode((string)Crypto::base64urlDecode(explode('.', (string)$again['assertion'])[0]), true);
 check('same session → same reference (Web Yar can skip the write)', $payload2['session_ref'] === $payload['session_ref']);
 check('phone is signed with the profile', $payload['phone'] === '+905551234567');
+$oc->customers[103] = ['customer_id' => 103, 'firstname' => 'Tom &amp;', 'lastname' => 'Jerry &quot;TJ&quot;'] + $oc->customers[101];
+$named = json_decode((string)Crypto::base64urlDecode(explode('.', (string)$identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', ['customer_id' => 103])['assertion'])[0]), true);
+check('a name OpenCart keeps escaped is signed as typed', $named['name'] === 'Tom & Jerry "TJ"' && $payload['name'] === 'A B', $named['name']);
 check('same customer has stable opaque subject', $again['subject'] === $issued['subject'] && preg_match('/^u[a-f0-9]{64}$/', $issued['subject']) === 1);
 check('guest subject resets the widget', $identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', [])['subject'] === 'anon');
 check('a guest gets no assertion', $identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', [])['assertion'] === null);

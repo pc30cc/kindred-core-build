@@ -10,6 +10,8 @@
  *   - visitor presence: one row per session (326), whoever starts it first,
  *     and a status read from realtime first on the visitor's card and in the
  *     Inbox, as in the Visitors list;
+ *   - the place of every contact and conversation of a page, however many
+ *     visits the others on it have;
  *   - Super Admin → Map & Geo: the raw IP's retention period (327), and the
  *     two switches that stop geo lookups.
  *
@@ -327,6 +329,68 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
       live.online = null;
       expect([await card(reading), await card(bare)]).toEqual(['offline', 'offline']);
       expect(await inbox(readingConv)).toBe('offline');
+    });
+  });
+
+  describe('the places of a page of contacts and conversations', () => {
+    const contact = async (ws: string, metadata: Row = {}) => String((await one(
+      `INSERT INTO public.contacts (workspace_id, name, metadata) VALUES ($1, 'V', $2) RETURNING id`, [ws, JSON.stringify(metadata)])).id);
+    /** `count` visits, the newest `from` minutes ago and one a minute before that. */
+    const visits = async (ws: string, link: { contact?: string; visitor?: string; ip?: string | null; country: string }, count: number, from: number) => q(
+      `INSERT INTO public.visitor_sessions (workspace_id, visitor_id, contact_id, ip_hash, geo_country_code, geo_country_name, last_seen_at)
+       SELECT $1, coalesce($2, 'v-' || gen_random_uuid()), $3, $4, $5, $5, now() - make_interval(mins => $6 + i) FROM generate_series(1, $7::int) i RETURNING id`,
+      [ws, link.visitor ?? null, link.contact ?? null, link.ip === undefined ? 'some-hash' : link.ip, link.country, from, count]);
+    const batch = async (ws: string, body: Row) => {
+      const res = await request(app).post('/api/visitor-intel/network/batch').send({ workspace_id: ws, ...body });
+      expect(res.status).toBe(200);
+      const countries = (rows: Record<string, { geo: { country_code: string } }>) => Object.fromEntries(Object.entries(rows).map(([id, p]) => [id, p.geo.country_code]));
+      return { contacts: countries(res.body.by_contact), conversations: countries(res.body.by_conversation) };
+    };
+
+    it('include the contacts whose last visit is older than a thousand visits of the others', async () => {
+      const ws = await workspace();
+      const [busy, quiet, noAddress, never] = [await contact(ws), await contact(ws), await contact(ws), await contact(ws)];
+      await visits(ws, { contact: busy, country: 'NL' }, 1200, 0);
+      await visits(ws, { contact: quiet, country: 'DE' }, 1, 9 * 1440);
+      // One with an address wins over newer ones without; without any, the newest.
+      await visits(ws, { contact: quiet, country: 'FR', ip: null }, 1, 8 * 1440);
+      await visits(ws, { contact: noAddress, country: 'TR', ip: null }, 1, 10 * 1440);
+      await visits(ws, { contact: noAddress, country: 'GB', ip: null }, 1, 11 * 1440);
+
+      expect((await batch(ws, { contact_ids: [busy, quiet, noAddress, never] })).contacts).toEqual({ [busy]: 'NL', [quiet]: 'DE', [noAddress]: 'TR' });
+    });
+
+    it('include the contacts no visit points to, by their conversation or their visitor', async () => {
+      const ws = await workspace();
+      const talk = async (contactId: string, sessionId: string | null, minutes: number, count = 1) => q(
+        `INSERT INTO public.conversations (workspace_id, contact_id, status, visitor_session_id, updated_at)
+         SELECT $1, $2, 'closed', $3, now() - make_interval(mins => $4 + i) FROM generate_series(1, $5::int) i RETURNING id`, [ws, contactId, sessionId, minutes, count]);
+      const visit = async (country: string, visitor?: string) => String((await visits(ws, { country, visitor }, 1, 0))[0].id);
+
+      const [talkative, talkedOnce, telegram] = [await contact(ws), await contact(ws), await contact(ws)];
+      await talk(talkative, await visit('NL'), 0, 1100);
+      await talk(telegram, null, 0, 1100);
+      await talk(talkedOnce, await visit('DE'), 5000);
+      // The newest conversation's visit is gone: the one before it answers.
+      await talk(talkedOnce, randomUUID(), 4000);
+
+      const [frequent, rare] = [await contact(ws, { visitor_id: 'visitor-frequent' }), await contact(ws, { visitor_id: 'visitor-rare' })];
+      await visits(ws, { visitor: 'visitor-frequent', country: 'FR' }, 1100, 0);
+      await visits(ws, { visitor: 'visitor-rare', country: 'TR' }, 1, 5000);
+      const recorded = await contact(ws, { session_id: await visit('GB') });
+
+      expect((await batch(ws, { contact_ids: [talkative, talkedOnce, telegram, frequent, rare, recorded] })).contacts)
+        .toEqual({ [talkative]: 'NL', [talkedOnce]: 'DE', [frequent]: 'FR', [rare]: 'TR', [recorded]: 'GB' });
+    });
+
+    it('include the conversations of earlier versions, whose visit is the contact’s newest', async () => {
+      const ws = await workspace();
+      const [busy, quiet] = [await contact(ws), await contact(ws)];
+      await visits(ws, { contact: busy, country: 'NL' }, 1100, 0);
+      await visits(ws, { contact: quiet, country: 'DE' }, 1, 5000);
+      const of = async (contactId: string) => String((await one(`INSERT INTO public.conversations (workspace_id, contact_id, status) VALUES ($1, $2, 'open') RETURNING id`, [ws, contactId])).id);
+      const [a, b] = [await of(busy), await of(quiet)];
+      expect((await batch(ws, { conversation_ids: [a, b] })).conversations).toEqual({ [a]: 'NL', [b]: 'DE' });
     });
   });
 

@@ -178,6 +178,8 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
+                // The same file, corrected, can be picked again.
+                e.target.value = '';
                 if (f) handleFile(f);
               }}
             />

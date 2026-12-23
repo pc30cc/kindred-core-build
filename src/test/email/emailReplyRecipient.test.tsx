@@ -121,3 +121,26 @@ describe('Email Inbox: the text part of a reply', () => {
     expect(sent.htmlBody).toBe('<p>Tom &amp; Jerry</p><p>second line</p>');
   });
 });
+
+describe('Email Inbox: attaching to a reply', () => {
+  /** An input as a browser keeps it: clearing the value empties the same list. */
+  function pick(input: HTMLInputElement, file: File) {
+    const files = Object.assign([file], { item: () => file });
+    let value = `C:\\fakepath\\${file.name}`;
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get: () => value,
+      set: (next: string) => { value = next; files.length = 0; },
+    });
+    fireEvent.change(input);
+  }
+
+  it('leaves the input free, so the same file can be attached again', async () => {
+    openThread([mail({})], ['customer@example.com']);
+    const input = document.querySelector<HTMLInputElement>('[data-email="composer"] input[type="file"]')!;
+    pick(input, new File(['x'], 'invoice.pdf', { type: 'application/pdf' }));
+    expect(await screen.findByText('invoice.pdf')).toBeTruthy();
+    expect(input.value).toBe('');
+  });
+});

@@ -19,6 +19,7 @@ vi.mock('@/hooks/useContacts', () => ({
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
 
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
+import { toast } from '@/hooks/use-toast';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
@@ -59,4 +60,20 @@ describe.each([['fa', fa, 'rtl'], ['tr', tr, 'ltr']])('ContactImportWizard in %s
     expect(screen.getByText(w.imported.replace('{{count}}', '1'))).toBeTruthy();
     noEnglish();
   });
+});
+
+it('a file with nothing in it leaves the input free, so the same file can be picked again once corrected', async () => {
+  h.dict = en as unknown as Record<string, unknown>;
+  h.dir = 'ltr';
+  render(<ContactImportWizard open onOpenChange={() => undefined} workspaceId="ws-1" />);
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  let value = 'C:\\fakepath\\list.csv';
+  Object.defineProperty(input, 'value', { configurable: true, get: () => value, set: (next: string) => { value = next; } });
+  const pick = (csv: string) =>
+    fireEvent.change(input, { target: { files: [Object.assign(new File([csv], 'list.csv'), { text: async () => csv })] } });
+  pick('');
+  await waitFor(() => expect(toast).toHaveBeenCalled());
+  expect(input.value).toBe('');
+  pick('name\nAda');
+  await waitFor(() => expect(screen.getByText('list.csv')).toBeTruthy());
 });

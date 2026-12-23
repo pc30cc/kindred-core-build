@@ -372,17 +372,17 @@ function ReplyComposer({
 
   const plainText = useMemo(() => htmlToPlainText(html), [html]);
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || !files.length) return;
+  const handleFiles = async (files: File[]) => {
+    if (!files.length) return;
     // A live (Gmail) inbox stores nothing: files stay in the browser and go
     // out with the reply itself.
     if (live) {
-      setAttachments((prev) => [...prev, ...Array.from(files).map((file) => ({ filename: file.name, file }))]);
+      setAttachments((prev) => [...prev, ...files.map((file) => ({ filename: file.name, file }))]);
       return;
     }
     setUploading(true);
     try {
-      const staged = await Promise.all(Array.from(files).map((f) => uploadEmailAttachment(workspaceId, f, mailbox)));
+      const staged = await Promise.all(files.map((f) => uploadEmailAttachment(workspaceId, f, mailbox)));
       setAttachments((prev) => [...prev, ...staged.map((a) => ({ filename: a.filename, staged: a }))]);
     } catch {
       toast({ title: t('emailInbox.attachmentUploadFailed'), variant: 'destructive' });
@@ -479,7 +479,19 @@ function ReplyComposer({
         </div>
       )}
       <div data-email="composer-actions" className="flex items-center justify-between border-t border-border px-3 py-2">
-        <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            // Copied first: emptying the input empties its list too. Left
+            // full, picking the same file again would change nothing.
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void handleFiles(files);
+          }}
+        />
         <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
           {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
           {t('emailInbox.attach')}

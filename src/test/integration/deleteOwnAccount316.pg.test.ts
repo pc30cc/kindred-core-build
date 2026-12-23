@@ -9,6 +9,8 @@
  *   - what they handled stays with the workspace, unattributed;
  *   - so do the saved replies they wrote (316b), and the audit log keeps every
  *     row of theirs as it was written, on both deletion paths;
+ *   - their files are left to the deletion worker by a job of their own
+ *     (317c), written in the same transaction;
  *   - an owner and the last platform admin are refused, nothing changed;
  *   - a deletion that fails half way leaves every row as it was;
  *   - admin_delete_user goes through the same definition and answers as before;
@@ -142,6 +144,52 @@ suite('316 — delete_own_account', () => {
     for (const row of audits) expect(await one(`SELECT * FROM public.audit_logs WHERE id = $1`, [row.id])).toEqual(row);
   });
 
+  const jobs = async (user: string): Promise<Row[]> => q(
+    `SELECT user_id, user_email, requested_by, status, workspace_ids, next_retry_at FROM public.user_deletion_jobs WHERE user_id = $1`, [user]);
+
+  it('leaves their files (users/<id>/ in storage) to the deletion worker, which can claim the job at once', async () => {
+    await q(`DELETE FROM public.user_deletion_jobs`); // the earlier tests'
+    const owner = await makeUser();
+    const member = await makeUser();
+    await joinByInvitation(await makeWorkspace(owner), owner, member);
+
+    expect(await deleteOwn(member)).toMatchObject({ ok: true });
+
+    // Their id is what names the files; their address leaves with the account.
+    expect(await jobs(member)).toEqual([{
+      user_id: member, user_email: null, requested_by: member, status: 'purging_user', workspace_ids: [], next_retry_at: null,
+    }]);
+    const claimed = (await asService(() => one(`SELECT public.claim_user_deletion_job('w1', 60) AS r`))).r as { job: Row };
+    expect(claimed.job).toMatchObject({ user_id: member, status: 'purging_user' });
+  });
+
+  it('waits for an upload of theirs that is still running', async () => {
+    const member = await makeUser();
+    await q(
+      `INSERT INTO public.owner_write_leases (owner_kind, owner_id, purpose, lease_expires_at)
+       VALUES ('user', $1, 'upload', now() + interval '2 minutes')`, [member]);
+    expect(await deleteOwn(member)).toMatchObject({ ok: true });
+    // The lease's end, and writerLease.ts's ten minutes after it.
+    const { wait } = await one(
+      `SELECT extract(epoch FROM next_retry_at - now())::int AS wait FROM public.user_deletion_jobs WHERE user_id = $1`, [member]);
+    expect(Number(wait)).toBeGreaterThan(11 * 60);
+    expect(Number(wait)).toBeLessThanOrEqual(12 * 60);
+  });
+
+  it("a deletion a Super Admin already asked for keeps its own job, and a refused one writes none", async () => {
+    const admin = await makeUser(true);
+    await makeUser(true);
+    const member = await makeUser();
+    await asService(() => q(`SELECT public.enqueue_user_deletion($1, $2)`, [member, admin]));
+    expect(await deleteOwn(member)).toMatchObject({ ok: true });
+    expect(await jobs(member)).toEqual([expect.objectContaining({ requested_by: admin, status: 'collecting_workspaces' })]);
+
+    const owner = await makeUser();
+    await makeWorkspace(owner);
+    expect(await deleteOwn(owner)).toEqual({ ok: false, error: 'owns_workspaces' });
+    expect(await jobs(owner)).toEqual([]);
+  });
+
   it('refuses an owner, the last platform admin and an unknown account, and changes nothing', async () => {
     const owner = await makeUser();
     const other = await makeWorkspace(owner);
@@ -215,6 +263,8 @@ suite('316 — delete_own_account', () => {
     const keys = await constraints();
     await applyMigrationSql(chain.db, readFileSync('database/migrations/316_delete_own_account.sql', 'utf8'));
     await applyMigrationSql(chain.db, readFileSync('database/migrations/316b_shared_rows_outlive_their_author.sql', 'utf8'));
+    // 317c holds the final text of delete_own_account.
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/317c_own_account_deletion_files.sql', 'utf8'));
     expect(await defs()).toEqual(before);
     expect(await constraints()).toEqual(keys);
     await check();

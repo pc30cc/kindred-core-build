@@ -395,8 +395,9 @@ export async function runStorageCleanup(config: ServerConfig, job: WorkspaceDele
 
 async function workspaceStillExists(config: ServerConfig, workspaceId: string): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { data } = await sb.from('workspaces').select('id').eq('id', workspaceId).maybeSingle();
-  return !!data;
+  const { data, error } = await sb.from('workspaces').select('id').eq('id', workspaceId).maybeSingle();
+  // Only a read that worked and found nothing says it is gone.
+  return !!data || !!error;
 }
 
 /**

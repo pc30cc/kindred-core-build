@@ -20,13 +20,21 @@ const h = vi.hoisted(() => ({
   writes: [] as string[],
   endedCalls: 0,
   invalidated: [] as string[],
+  avatarUrl: null as string | null,
+  removedFiles: [] as unknown[],
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
     from: (table: string) => {
       const q: Record<string, unknown> = {
-        maybeSingle: async () => ({ data: table === 'user_credentials' ? { password_hash: 'hash' } : null, error: null }),
+        maybeSingle: async () => ({
+          data: table === 'user_credentials' ? { password_hash: 'hash' }
+            : table === 'profiles' ? { avatar_url: h.avatarUrl }
+            // The membership goes with the account.
+            : table === 'workspace_members' && !h.rpc.length ? { workspace_id: 'w9' } : null,
+          error: null,
+        }),
         then: (resolve: (v: unknown) => unknown) =>
           Promise.resolve({ data: table === 'workspaces' ? h.owned : null, error: null }).then(resolve),
       };
@@ -59,7 +67,12 @@ vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/lib/cacheBus.js')>()),
   publishCacheInvalidation: (scopes: string[]) => { h.invalidated.push(...scopes); },
 }));
+vi.mock('../../../server/services/storage/index.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/storage/index.js')>()),
+  deleteFile: async (_c: unknown, workspaceId: string, key: string) => { h.removedFiles.push([workspaceId, key]); return { success: true }; },
+}));
 
+const { backgroundTasksSettled } = await import('../../../server/services/jobs/background.js');
 const { accountRouter } = await import('../../../server/routes/account.js');
 const app = express();
 app.use((req, _res, next) => { Object.assign(req, { serverConfig: { corsOrigins: ['*'] } }); next(); });
@@ -85,6 +98,8 @@ beforeEach(() => {
   h.writes.length = 0;
   h.invalidated.length = 0;
   h.endedCalls = 0;
+  h.avatarUrl = null;
+  h.removedFiles.length = 0;
 });
 
 describe('DELETE /api/account', () => {
@@ -102,6 +117,21 @@ describe('DELETE /api/account', () => {
     expect(res.status).toBe(500);
     expect(res.json).toEqual({ error: 'Failed to delete account' });
     expect(h.writes).toEqual([]);
+  });
+
+  // The files under users/<id>/ are the deletion worker's (migration 317c).
+  it('removes a photo from before the key column too, and only once the account is gone', async () => {
+    h.avatarUrl = `https://cdn.test/avatars/${USER}/1.png`;
+    h.deletion = () => ({ data: null, error: { message: 'down' } });
+    expect((await remove('right')).status).toBe(500);
+    await backgroundTasksSettled();
+    expect(h.removedFiles).toEqual([]);
+
+    h.rpc.length = 0;
+    h.deletion = () => ({ data: { ok: true }, error: null });
+    expect((await remove('right')).status).toBe(200);
+    await backgroundTasksSettled();
+    expect(h.removedFiles).toEqual([['w9', `avatars/${USER}/1.png`]]);
   });
 
   it('refuses a wrong password and an owner before anything happens', async () => {

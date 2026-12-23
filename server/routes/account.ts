@@ -39,6 +39,7 @@ import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, verifyPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { SESSION_COOKIE_NAME, validateSessionToken, revokeSession, revokeAllSessions, listActiveSessions } from '../services/auth/sessions.js';
+import { runInBackground } from '../services/jobs/background.js';
 import { endTeamCallsOfMember } from '../services/calls/teamCallLifecycle.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
@@ -318,16 +319,21 @@ async function cleanupPreviousAvatar(
     return;
   }
 
-  const prevUrl = prevProfile?.avatar_url;
-  if (!prevUrl) return;
-  const marker = `/avatars/${userId}/`;
-  const idx = prevUrl.indexOf(marker);
-  if (idx < 0) return;
-  const oldKey = prevUrl.slice(idx + 1); // strip leading slash
-  if (!oldKey) return;
+  const legacy = await legacyAvatarFile(config, userId, prevProfile?.avatar_url);
+  if (legacy) await deleteFile(config, legacy.workspaceId, legacy.key, { allowLegacyKey: true }).catch(() => undefined);
+}
+
+/** The object of an avatar only its old `avatars/<userId>/...` URL names, and the workspace it was written through. */
+async function legacyAvatarFile(
+  config: ServerConfig,
+  userId: string,
+  avatarUrl: string | null | undefined,
+): Promise<{ workspaceId: string; key: string } | null> {
+  if (!avatarUrl) return null;
+  const idx = avatarUrl.indexOf(`/avatars/${userId}/`);
+  if (idx < 0) return null;
   const workspaceId = await getUserPrimaryWorkspaceId(config, userId);
-  if (!workspaceId) return;
-  await deleteFile(config, workspaceId, oldKey, { allowLegacyKey: true }).catch(() => undefined);
+  return workspaceId ? { workspaceId, key: avatarUrl.slice(idx + 1) } : null; // without the leading slash
 }
 
 accountRouter.post('/avatar', async (req, res) => {
@@ -1052,6 +1058,11 @@ accountRouter.get('/provider-defaults', async (req, res) => {
  * …) is cleared, so a customer's thread and the team's saved replies survive
  * the operator who happened to write them, unattributed, and the audit log
  * keeps its rows as they were written (migration 316b).
+ *
+ * THEIR FILES (users/<id>/ in storage: the photo, the exports of their data)
+ * go through a job that transaction leaves the deletion worker (migration
+ * 317c, services/userDeletion/worker.ts), so a storage that is down for a
+ * while only delays them.
  */
 accountRouter.delete('/', async (req: Request, res: Response) => {
   try {
@@ -1100,6 +1111,11 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       console.warn('[account] delete: ending team calls failed', errorMessage(err, 'unknown'));
     }
 
+    // A photo from before the key column is outside users/<id>/, and only
+    // these rows say where it is.
+    const { data: photo } = await sb.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
+    const legacyPhoto = await legacyAvatarFile(config, user.id, photo?.avatar_url);
+
     const { data, error: deleteErr } = await sb.rpc('delete_own_account', { _user_id: user.id });
     if (deleteErr) throw new Error(`delete_own_account failed: ${deleteErr.message}`);
     const result = data as { ok?: boolean; error?: string } | null;
@@ -1117,6 +1133,9 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
 
     // Their name leaves every widget's team stack now, on every process.
     publishCacheInvalidation([`user:${user.id}`]);
+    if (legacyPhoto) {
+      runInBackground('account-delete', () => deleteFile(config, legacyPhoto.workspaceId, legacyPhoto.key, { allowLegacyKey: true }));
+    }
     return res.json({ deleted: true });
   } catch (err) {
     console.error('[account] delete failed:', errorMessage(err, 'unknown'));

@@ -144,3 +144,13 @@ $settings->set(0, 'schema', ['version' => '4.1.0.4', 'product_code' => true, 'co
 $db->log = [];
 $ask($db, 'products/search', ['terms' => ['ABC1']]);
 check('a shop that was not upgraded is not checked again', $checks() === 0, $checks());
+
+// ── connection records of 1.1.3 sat under the module's own code ───────
+$db = new FakeStoreDb();
+$db->settings->settings[] = ['store_id' => 1, 'code' => 'module_webyar', 'key' => 'module_webyar_conn', 'value' => '{"store_id":1,"installation_id":"inst-1"}', 'serialized' => 1];
+$ask($db, 'health');
+$record = array_values(array_filter($db->settings->settings, fn ($row) => $row['key'] === 'module_webyar_conn'));
+check('a store that updated itself keeps every record where a module uninstall leaves it', count($record) === 1 && $record[0]['code'] === 'webyar_connection' && (new Settings(new Db($db, 'oc_')))->allConnections() === [1 => ['store_id' => 1, 'installation_id' => 'inst-1']], $record);
+$db->log = [];
+$ask($db, 'health');
+check('and moves them once', array_filter($db->log, fn ($sql) => strpos($sql, 'UPDATE `oc_setting`') === 0) === []);

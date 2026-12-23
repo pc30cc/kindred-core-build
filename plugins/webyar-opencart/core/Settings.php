@@ -57,9 +57,10 @@ final class Settings {
 		$this->db->exec('DELETE FROM ' . $this->db->t('setting') . ' WHERE ' . $this->ours());
 	}
 
-	/** Install/upgrade step: records of an earlier version go under their own code. */
+	/** Records of an earlier version go under their own code; once done, the store's config says so. */
 	public function moveConnections(): void {
 		$this->db->exec('UPDATE ' . $this->db->t('setting') . ' SET `code` = ' . $this->db->str(self::CONNECTION_CODE) . ' WHERE `code` = ' . $this->db->str(self::CODE) . ' AND `key` = ' . $this->db->str(self::CODE . '_conn'));
+		$this->set(0, 'conn_moved', '1');
 	}
 
 	/** @return array<int,array<string,mixed>> store_id => connection record */

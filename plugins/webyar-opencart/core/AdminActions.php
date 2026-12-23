@@ -290,10 +290,10 @@ trait AdminActions {
 		// Tell Web Yar each connected store is going away (best effort).
 		if ($key !== null) {
 			$connections = $settings->allConnections();
-			// The core has just deleted the module's own rows. A shop updated
-			// from 1.1.3 whose settings page was never opened since still had
-			// its records there; this request's config was loaded before, so
-			// the default store's is in it.
+			// The core has just deleted the module's own rows, and records of
+			// 1.1.3 that nothing has moved since the update were among them;
+			// this request's config was loaded before, so the default store's
+			// is in it.
 			$loaded = $this->config->get('module_webyar_conn');
 
 			if (is_array($loaded) && ($loaded['store_id'] ?? null) === 0) {

@@ -154,7 +154,7 @@ OpenCart deletes every setting row under `module_webyar` before it calls the
 extension's `uninstall()`, so the connection records sit under a code of their
 own, `webyar_connection` (their key is still `module_webyar_conn`, which is how
 the storefront config reads them). Records written by 1.1.3 or older are moved
-there by the first admin visit after the upgrade.
+there by the first signed call or admin visit after the upgrade.
 OpenCart's products, orders and customers are never touched; the tests check
 that their counts are unchanged.
 

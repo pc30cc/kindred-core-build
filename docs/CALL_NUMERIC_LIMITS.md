@@ -454,7 +454,7 @@ answer like the widget knob:
   month, at the widget's call request, `429 { error: 'limit_reached', kind:
   'minutes' }`;
 - `max_callback_requests_per_month`: the workspace's `callback_requests` of
-  the UTC month, at the widget's callback request, `429 { error:
+  the UTC month, at the callback request of either widget, `429 { error:
   'limit_reached', kind: 'callbacks' }`;
 - `max_recording_storage_mb`: the stored recordings' size, when a
   call-center recording starts, with the plan's

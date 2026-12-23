@@ -366,7 +366,7 @@ export const conversationsApi = {
       headers: JSON_HEADERS,
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((json as { error?: string }).error || `Conversation failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error((json as { error?: string }).error || `Conversation failed: ${res.status}`), { status: res.status });
     return json as { conversation: Record<string, unknown> | null };
   },
 
@@ -425,21 +425,21 @@ export const conversationsApi = {
     if (params.scope) q.set('scope', params.scope);
     const res = await fetch(`${API_BASE}/api/conversations?${q}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `List failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `List failed: ${res.status}`), { status: res.status });
     return json;
   },
 
   async getInboxCounts(workspaceId: string, scope: 'mine' | 'all' = 'mine'): Promise<{ main: number; automated: number; needs_human: number; spam: number }> {
     const res = await fetch(`${API_BASE}/api/conversations/inbox-counts?workspace_id=${encodeURIComponent(workspaceId)}&scope=${scope}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Counts failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Counts failed: ${res.status}`), { status: res.status });
     return json;
   },
 
   async getInboxUnread(workspaceId: string): Promise<InboxUnread> {
     const res = await fetch(`${API_BASE}/api/conversations/unread?workspace_id=${encodeURIComponent(workspaceId)}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Unread failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Unread failed: ${res.status}`), { status: res.status });
     // Normalized, so an answer of another shape shows no badge, never "NaN".
     return {
       conversations: Math.max(0, Number(json.conversations) || 0),
@@ -450,7 +450,7 @@ export const conversationsApi = {
   async getInboxTabCounts(workspaceId: string, scope: 'mine' | 'all' = 'mine'): Promise<Record<string, number>> {
     const res = await fetch(`${API_BASE}/api/conversations/inbox-tab-counts?workspace_id=${encodeURIComponent(workspaceId)}&scope=${scope}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Tab counts failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Tab counts failed: ${res.status}`), { status: res.status });
     return json;
   },
 
@@ -482,7 +482,7 @@ export const conversationsApi = {
       signal: opts.signal,
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Messages failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Messages failed: ${res.status}`), { status: res.status });
     // An older server sends no `older`: a page it answers is the thread.
     return { ...json, older: json.older ?? null };
   },

@@ -14,7 +14,7 @@ async function apiGet<T>(path: string): Promise<T> {
 async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
   }
   return res.json();
 }
@@ -93,7 +93,7 @@ export function useCreateWorkspace() {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({ error: res.statusText }));
-        throw new Error(body.error || `API error: ${res.status}`);
+        throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
       }
       const { workspaceId } = await res.json();
       return workspaceId as string;

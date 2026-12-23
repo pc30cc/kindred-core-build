@@ -28,8 +28,9 @@
  *   base64 JSON) is not parsed here at all: its route reads the body once the
  *   widget token, the upload limit and the reserved file are checked, up to
  *   that file's declared size (routes/widgetAttachments.ts).
- * - The routes that take a file's raw bytes (RAW_BODY_PATHS) read their own
- *   body, whatever its Content-Type says.
+ * - OWN_BODY_PATHS read their own body too, once they know who asks: the
+ *   routes that take a file's raw bytes, whatever its Content-Type says, and
+ *   the Super Admin's restore of a JSON backup, which is rows, not a file.
  *
  * Inflation is OFF everywhere but the provider webhooks: body-parser counts
  * `limit` on the INFLATED bytes, and no browser, app, plugin or worker of ours
@@ -58,17 +59,21 @@
  * never authorized anything (widgetCors answers every OPTIONS with 204), and
  * the Origin and token checks run on the actual request either way.
  */
-import express, { type Request, type RequestHandler } from 'express';
+import express, { type Request, type RequestHandler, type Response } from 'express';
 import { PUBLIC_WIDGET_REALTIME_ROUTES } from '../lib/routePrefix.js';
 
 /** Express routes case-insensitively; so does this. */
 const BOOTSTRAP_PATH = /^\/api\/widget\/boot(?:strap)?\/?$/i;
 const TOKEN_BODY_PATH = /^\/api\/(?:widget\/track|realtime\/visitor-presence)\/?$/i;
 const WIDGET_ATTACHMENT_UPLOAD_PATH = /^\/api\/widget\/attachments\/[^/]+\/upload\/?$/i;
-/** Routes with express.raw() of their own: a .json file is bytes there, not a body to parse. */
-const RAW_BODY_PATHS = [
+/**
+ * Routes with a parser of their own: express.raw(), where a .json file is
+ * bytes and not a body to parse, and the restore (routes/adminDatabase.ts).
+ */
+const OWN_BODY_PATHS = [
   /^\/api\/email-inbox\/[^/]+\/attachments\/?$/i,
   /^\/internal\/channels\/(?:media-ingest|(?:gmail|yahoo)\/attachment-ingest)\/?$/i,
+  /^\/api\/admin\/database\/restore\/?$/i,
 ];
 
 export const WIDGET_BOOTSTRAP_BODY_LIMIT = '16kb';
@@ -117,16 +122,27 @@ function normalize(path: string): string {
   return trimmed || '/';
 }
 
-export type JsonBodyClass = 'widget-attachment-upload' | 'raw' | 'public' | 'webhook' | 'internal' | 'panel';
+export type JsonBodyClass = 'widget-attachment-upload' | 'own' | 'public' | 'webhook' | 'internal' | 'panel';
 
 export function jsonBodyClassOf(path: string): JsonBodyClass {
   const p = normalize(path);
   if (WIDGET_ATTACHMENT_UPLOAD_PATH.test(p)) return 'widget-attachment-upload';
-  if (RAW_BODY_PATHS.some((re) => re.test(p))) return 'raw';
+  if (OWN_BODY_PATHS.some((re) => re.test(p))) return 'own';
   if (underPrefix(p, PUBLIC_JSON_PREFIXES) || PUBLIC_REALTIME_PATHS.has(p)) return 'public';
   if (underPrefix(p, WEBHOOK_JSON_PREFIXES)) return 'webhook';
   if (underPrefix(p, INTERNAL_JSON_PREFIXES)) return 'internal';
   return 'panel';
+}
+
+/**
+ * Runs a body parser inside a handler, once the handler knows who asks.
+ * Resolves to the parser's error (it carries a `status`), or to undefined
+ * when `req.body` is there. A body that was read before is left as it is.
+ */
+export function readBody(parser: RequestHandler, req: Request, res: Response): Promise<(Error & { status?: number }) | undefined> {
+  return new Promise((resolve) => {
+    parser(req, res, (err?: unknown) => resolve(err as (Error & { status?: number }) | undefined));
+  });
 }
 
 /** Symbol-keyed, so nothing a client sends can stand in for it. */
@@ -200,7 +216,7 @@ export function jsonBodyParser(): RequestHandler {
   });
   const parserFor = (req: Request): RequestHandler | null => {
     const kind = jsonBodyClassOf(req.path);
-    if (kind === 'widget-attachment-upload' || kind === 'raw') return null;
+    if (kind === 'widget-attachment-upload' || kind === 'own') return null;
     if (kind === 'webhook') return webhook;
     if (kind === 'public' || !(req as Request & { [LARGE_BODY_ALLOWED]?: true })[LARGE_BODY_ALLOWED]) return small;
     return kind === 'internal' ? internal : panel;

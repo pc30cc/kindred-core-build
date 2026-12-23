@@ -38,7 +38,7 @@ import {
 } from '../services/widget/security.js';
 import { uploadFile, downloadFile, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
-import { refuseOversizedStructure } from '../middleware/bodyParsers.js';
+import { readBody, refuseOversizedStructure } from '../middleware/bodyParsers.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';
@@ -347,20 +347,13 @@ const uploadSchema = z.object({
 /** What `{"data":"<base64>"}` may hold besides the file's base64. */
 const UPLOAD_BODY_SPARE = 4 * 1024;
 
-/**
- * Reads the upload's JSON body, as much of it as a file of `sizeBytes` takes.
- * False once a refusal is written. A body that is already there (a test) is
- * left as it is.
- */
+/** Reads the upload's JSON body, as much of it as a file of `sizeBytes` takes. False once a refusal is written. */
 async function readUploadBody(req: Request, res: Response, sizeBytes: number): Promise<boolean> {
-  const parse = json({
+  const err = await readBody(json({
     limit: Math.ceil((sizeBytes + 4) / 3) * 4 + UPLOAD_BODY_SPARE,
     inflate: false,
     verify: refuseOversizedStructure(UPLOAD_BODY_SPARE),
-  });
-  const err = await new Promise<(Error & { status?: number }) | undefined>((resolve) => {
-    parse(req, res, (e?: unknown) => resolve(e as (Error & { status?: number }) | undefined));
-  });
+  }), req, res);
   if (!err) return true;
   const status = Number(err.status) || 400;
   res.status(status).json({ error: status === 413 ? 'Uploaded size exceeds declared size' : 'Invalid body' });

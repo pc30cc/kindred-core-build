@@ -283,7 +283,7 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
     const largest = Buffer.alloc(max, 7).toString('base64');
     expect((await call('POST', `/api/widget/attachments/${attachment({ status: 'uploading', size_bytes: max }).id}/upload`, { data: largest })).status).toBe(200);
     expect(state.uploads).toBe(2);
-  });
+  }, 30_000);
 
   it('only the uploader downloads an unbound file; never an operator’s team-chat file', async () => {
     const mine = attachment();

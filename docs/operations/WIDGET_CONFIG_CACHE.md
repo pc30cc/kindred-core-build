@@ -193,7 +193,10 @@ valid session on the signed-in API, or the internal secret on
 also spend one bucket per address (600 per minute, 429 with `retry_after`; the
 rest of the page's calls are far smaller, so a widget never meets it). The
 widget's attachment upload reads its body in its own route, after the token,
-the upload bucket and the reserved row, up to that file's declared size.
+the upload bucket and the reserved row, up to that file's declared size. What
+a signed-in body holds besides its strings stops at 2 MB (a large one is a
+file); the Super Admin's restore of a JSON backup is rows, so its route reads
+it itself, up to the same 50 MB, once the admin is known.
 
 **429s say how long.** Every widget and call-widget limiter answers 429 with
 `retry_after` (the real seconds until its window resets) and a `Retry-After`

@@ -46,7 +46,7 @@ export function jsonBodyGate(): RequestHandler {
 
     const kind = jsonBodyClassOf(req.path);
     // Read by their own route, once it knows who asks.
-    if (kind === 'widget-attachment-upload' || kind === 'raw') return next();
+    if (kind === 'widget-attachment-upload' || kind === 'own') return next();
     if (kind === 'public' || kind === 'webhook') return anonymousBodyRateLimiter(req, res, next);
 
     if (kind === 'internal') {

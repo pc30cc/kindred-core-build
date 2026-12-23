@@ -4619,7 +4619,8 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
 
   // Insert visitor message. One that cannot be stored is refused (the widget
   // keeps it and sends it again), and the conversation made for it goes: it
-  // would stay in the Inbox empty.
+  // would stay in the Inbox empty. Not when it holds a message after all (the
+  // insert's answer was lost, or another message came), or that is not known.
   const { data: offlineMessage, error: messageErr } = await supabase.from('conversation_messages').insert({
     conversation_id: conv.id,
     sender_type: 'contact',
@@ -4628,8 +4629,11 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   }).select('id').single();
   if (messageErr || !offlineMessage?.id) {
     console.error('[offline-messages] message insert failed:', messageErr?.message);
-    const { error: undoErr } = await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
-    if (undoErr) console.error('[offline-messages] empty conversation not removed:', conv.id, undoErr.message);
+    const { data: held, error: heldErr } = await supabase.from('conversation_messages').select('id').eq('conversation_id', conv.id).limit(1);
+    if (!heldErr && !held?.length) {
+      const { error: undoErr } = await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
+      if (undoErr) console.error('[offline-messages] empty conversation not removed:', conv.id, undoErr.message);
+    }
     return res.status(500).json({ error: 'capture_failed' });
   }
 

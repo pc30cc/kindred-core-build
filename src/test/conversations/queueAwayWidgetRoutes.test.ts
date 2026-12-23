@@ -413,6 +413,27 @@ describe('POST /offline-messages: a message that could not be stored', () => {
     expect(state.db.tables.conversation_messages).toEqual([expect.objectContaining({ conversation_id: again.body.conversation_id, body: 'سلام' })]);
   });
 
+  it('an insert that stored the message and lost its answer: the conversation stays, and the retry finds it', async () => {
+    const conversationId = randomUUID();
+    state.db.failInserts = { conversation_messages: failed };
+    state.db.beforeInsert = (table, row) => {
+      if (table !== 'conversations') return;
+      row.id = conversationId;
+      state.db.tables.conversation_messages = [{
+        id: randomUUID(), conversation_id: conversationId, sender_type: 'contact', body: 'سلام', created_at: new Date(NOW).toISOString(),
+        metadata: { source: 'offline_capture', visitor_id: 'visitor-1', client_message_id: CMID },
+      }];
+    };
+    const res = await leave({ message: 'سلام', client_message_id: CMID });
+    expect(res).toMatchObject({ status: 500, body: { error: 'capture_failed' } });
+    expect(state.db.tables.conversations).toHaveLength(1);
+
+    state.db.failInserts = undefined;
+    const again = await leave({ message: 'سلام', client_message_id: CMID });
+    expect(again).toMatchObject({ status: 200, body: { ok: true, captured: true, conversation_id: conversationId } });
+    expect(state.db.tables.conversation_messages).toHaveLength(1);
+  });
+
   it('a retry never takes an empty conversation for its message: the message goes in', async () => {
     // Left by an earlier try whose conversation could not be taken back.
     const empty = randomUUID();

@@ -999,12 +999,14 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
   const assignedOperatorP = withOperator
     ? assignedOperatorOf(config, supabase, workspaceId, ownership.conversation?.assigned_to || null)
     : null;
-  const { data: msgs } = await supabase
+  const { data: msgs, error: msgsError } = await supabase
     .from('conversation_messages')
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
     .limit(200);
+  // A read that failed is no empty conversation: the widget asks again.
+  if (msgsError) return res.status(500).json({ error: 'History failed' });
 
   const baseMessages = (msgs || []).slice().reverse().filter((m) => !isInternalMessage(m)).map((m) => ({
     id: m.id,

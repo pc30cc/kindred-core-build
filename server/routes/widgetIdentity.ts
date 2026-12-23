@@ -354,12 +354,14 @@ widgetIdentityRouter.get('/history', widgetRateLimit('poll'), async (req: Reques
     return res.json({ conversation_id: null, messages: [], reason: 'window_expired_or_no_history' });
   }
 
-  const { data: msgs } = await supabase
+  const { data: msgs, error: msgsError } = await supabase
     .from('conversation_messages')
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
     .eq('conversation_id', conv.id)
     .order('created_at', { ascending: true })
     .limit(200);
+  // A read that failed is no empty conversation (as GET /history).
+  if (msgsError) return res.status(500).json({ error: 'History failed' });
 
   // The visitor-visibility filter is applied here as well as inside
   // enrichMessagesWithSender below: it is idempotent, and keeping it adjacent

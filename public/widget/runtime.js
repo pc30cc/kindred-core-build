@@ -1323,6 +1323,7 @@
         convJustNow: 'now',
         convLoadError: "Couldn't load conversations",
         convRetry: 'Retry',
+        threadLoadError: "Couldn't load this conversation",
         // Label for a link inside a message. The address itself is never shown:
         // a product URL is long, percent-encoded and unreadable, and printing
         // it told the visitor nothing they could act on.
@@ -1575,6 +1576,7 @@
         convJustNow: 'هم‌اکنون',
         convLoadError: 'بارگذاری گفتگوها انجام نشد',
         convRetry: 'تلاش مجدد',
+        threadLoadError: 'بارگذاری این گفتگو انجام نشد',
         msgOpenLink: 'باز کردن لینک',
 
       },
@@ -1824,6 +1826,7 @@
         convJustNow: 'şimdi',
         convLoadError: 'Konuşmalar yüklenemedi',
         convRetry: 'Tekrar dene',
+        threadLoadError: 'Bu konuşma yüklenemedi',
         msgOpenLink: 'Bağlantıyı aç',
 
       },
@@ -4888,10 +4891,21 @@
       }
     }
 
+    // The thread on screen exists, but its history did not come: said above
+    // whatever lines it has here, never drawn as a thread without any.
+    function threadMissing(s) {
+      return !!s.conversationId && !s.historyLoading && String(s.historyFailed) === String(s.conversationId);
+    }
+    function threadErrorHtml() {
+      return '<div class="wy-empty" role="status"><p>' + Util.escapeHtml(t('threadLoadError')) + '</p>' +
+        '<button type="button" class="wy-btn wy-btn-outline" data-thread-retry>' + Util.escapeHtml(t('convRetry')) + '</button></div>';
+    }
+
     function renderChat(body) {
       var s = chatStore.get();
-      if (!s.messages.length) { renderEmpty(body); return; }
-      var html = buildMessagesHtml(s);
+      var missing = threadMissing(s);
+      if (!s.messages.length && !missing) { renderEmpty(body); return; }
+      var html = (missing ? threadErrorHtml() : '') + (s.messages.length ? buildMessagesHtml(s) : '');
       // Idempotent paint: a poll/refresh that produces byte-identical markup
       // must NOT rewrite the DOM — rewriting kills the visitor's text
       // selection and replays the row entrance animation (visible "shake").
@@ -4900,6 +4914,11 @@
       lastRenderedBody = body;
       lastRenderedChatHtml = html;
       wireChatEvents(body);
+      var again = missing && body.querySelector('[data-thread-retry]');
+      if (again) again.addEventListener('click', function () {
+        again.disabled = true; // until the answer repaints
+        retryThread();
+      });
     }
 
 
@@ -5094,6 +5113,7 @@
       chatStore.set({ messages: [], seenIds: {}, historyLoading: true });
       loadThread(cid, function () {
         settleOwn(mine);
+        mine = []; // in the thread from now on, should its history be asked for again
         chatStore.set({ historyLoading: false });
         if (onChange) onChange();
       });
@@ -5431,10 +5451,24 @@
      * Loads exactly `cid`'s history into the view. `readOnly`: a past
      * conversation (history), which the transport never subscribes, so the
      * current one keeps its live frames (unread, toast) meanwhile.
+     *
+     * A history that does not come is no empty thread: `historyFailed` names
+     * it (renderChat says so), and it is asked for again after each of
+     * THREAD_RETRY_MS (`tries`: how many of them went by), then by
+     * retryThread. `onChange` runs on every answer.
      */
-    function loadThread(cid, onChange, readOnly) {
+    var THREAD_RETRY_MS = [2000, 5000, 15000];
+    var threadTimer = null;
+    var threadAgain = null; // asks for the missing history (null: none missing, or on its way)
+    var threadsIn = 0;      // histories that came
+    function retryThread() { if (threadAgain) threadAgain(0); }
+    function loadThread(cid, onChange, readOnly, tries) {
       if (!cid) return;
+      tries = tries || 0;
       var startEpoch = ConvEpoch.get();
+      var startIn = threadsIn;
+      clearTimeout(threadTimer);
+      threadAgain = null;
       transport.loadConversationHistory(cid, {
         onResult: function (result) {
           if (!ConvEpoch.valid(startEpoch)) return;
@@ -5442,10 +5476,31 @@
           if (active && String(active) !== String(cid)) return;
           // Explicit selection wins over any pending "new conversation".
           if (rates[cid]) rates[cid].want = true;
-          ext('history', cid, result);
+          if (!result.failed) ext('history', cid, result);
           chatStore.set({ freshIntent: false, conversationId: cid });
           if (!readOnly) transport.subscribeConversation(cid);
-          mergeIncoming(result.messages || []);
+          var st = chatStore.get();
+          var first = st.historyLoading || String(st.historyFailed) === String(cid);
+          if (!result.failed) {
+            threadsIn += 1;
+            // Written or received while it was missing: after its lines.
+            var own = first ? st.messages.filter(function (m) { return !m.introLocal; }) : [];
+            var seen = st.seenIds;
+            if (own.length) chatStore.set({ messages: [], seenIds: {} });
+            mergeIncoming(result.messages || []);
+            if (own.length) {
+              settleOwn(own);
+              chatStore.set({ seenIds: Object.assign({}, seen, chatStore.get().seenIds) });
+            }
+            chatStore.set({ historyFailed: null });
+          } else if (startIn === threadsIn) { // else another request brought it meanwhile
+            if (first) chatStore.set({ historyFailed: cid });
+            lastRenderedChatHtml = null; // the pressed Retry is drawn afresh
+            threadAgain = function (n) {
+              if (ConvEpoch.valid(startEpoch) && String(chatStore.get().conversationId) === String(cid)) loadThread(cid, onChange, readOnly, n);
+            };
+            if (THREAD_RETRY_MS[tries]) threadTimer = setTimeout(function () { if (threadAgain) threadAgain(tries + 1); }, THREAD_RETRY_MS[tries]);
+          }
           onChange();
         },
         onStale: function () { /* superseded selection — drop silently */ },
@@ -5673,6 +5728,8 @@
       // lets the server pick a different conversation, and drops its own
       // response if the visitor moved to another context meanwhile.
       loadConversationHistory: loadThread,
+      retryThread: retryThread,
+      threadMissing: function () { return threadMissing(chatStore.get()); },
       mergeIncoming: mergeIncoming,
       startTypewriter: startTypewriter,
       /** Re-arm "follow the newest message" — see resetScrollAnchor. */
@@ -7626,6 +7683,8 @@
       // surface holds its skeleton instead of flashing an empty thread while
       // the resume decision is still pending.
       historyLoading: !!__resumeConversationId,
+      // The conversation whose history did not come (asked for again: loadThread).
+      historyFailed: null,
     });
 
     // Keep the continuity hint in step with whichever surface and thread
@@ -10130,6 +10189,11 @@
     // reloads and devices. Fire-and-forget; failure just leaves the badge.
     function markConversationRead(conversationId) {
       if (!conversationId) return;
+      // Its lines are not in yet: owed until they are (threadWaited below).
+      if (threadWaits() && String(chatStore.get().conversationId) === String(conversationId)) {
+        readOwed[conversationId] = 1;
+        return;
+      }
       delete readOwed[conversationId];
       readLastAt = Date.now();
       try {
@@ -10166,6 +10230,18 @@
       var s = shellStore.get();
       return !!s.isOpen && s.activeTab === 'chat' && !(typeof document !== 'undefined' && document.hidden);
     }
+    /** The thread on screen has no history yet: on its way, or it did not come. */
+    function threadWaits() { return !!chatStore.get().historyLoading || chatUI.threadMissing(); }
+    var threadWaited = threadWaits();
+    chatStore.subscribe(function () {
+      var waits = threadWaits();
+      if (waits === threadWaited) return;
+      threadWaited = waits;
+      if (waits || !readInView()) return;
+      clearUnreadForActive();
+      var cid = chatStore.get().conversationId;
+      if (cid && readOwed[cid]) markConversationRead(cid);
+    });
     function markSeenSoon(cid, delay) {
       if (cid) readOwed[cid] = 1;
       if (readTimer) return;
@@ -10797,6 +10873,12 @@
       });
       var aiOwnsThread = aiActiveNow && !handedOff;
       var flow = aiOwnsThread ? 'ai_entry' : (aiActiveNow ? 'ai_handoff' : 'human_entry');
+
+      // A conversation whose history did not come exists all the same: no
+      // form takes its place, and it can be written in.
+      if (chatUI.threadMissing()) {
+        return { name: ENTRY_FLOW_STATE.ACTIVE_THREAD, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
+      }
 
       // Simple billing phase 4 — the monthly chat quota is full: a new
       // conversation cannot start (with a human or the AI), so the
@@ -11687,6 +11769,7 @@
     // Only the visible conversation is cleared; other conversations keep
     // their unread counts. Re-derives totalUnread from perConversation.
     function clearUnreadForActive() {
+      if (threadWaits()) return; // its replies are not on screen yet
       var activeCid = chatStore.get().conversationId || '__default__';
       var ns = notifyStore.get();
       if (!ns.perConversation || !ns.perConversation[activeCid]) {
@@ -11713,6 +11796,7 @@
     function seenInView() {
       var s = shellStore.get();
       if (s.isOpen && s.activeTab === 'chat') {
+        chatUI.retryThread();
         clearUnreadForActive();
         flushPendingRead();
         holdShown();

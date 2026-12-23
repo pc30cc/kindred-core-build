@@ -32,12 +32,14 @@ const db = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   reads: [] as Array<{ table: string; select: string }>,
   failInsert: null as null | { code: string; message: string },
+  /** The table whose list reads fail. */
+  failRead: null as null | string,
 }));
 
 /** The fake's query chain: every PostgREST-style call returns the chain. */
 interface FakeQuery {
   [method: string]: unknown;
-  then: <T>(resolve: (r: { data: Row[]; error: null }) => T) => Promise<T>;
+  then: <T>(resolve: (r: { data: Row[] | null; error: null | { message: string } }) => T) => Promise<T>;
 }
 
 function builder(table: string): FakeQuery {
@@ -63,7 +65,9 @@ function builder(table: string): FakeQuery {
       return u;
     },
     insert: async () => ({ error: db.failInsert }),
-    then: (resolve) => Promise.resolve({ data: rows(), error: null as null }).then(resolve),
+    then: (resolve) => Promise.resolve(db.failRead === table
+      ? { data: null, error: { message: 'statement timeout' } }
+      : { data: rows(), error: null }).then(resolve),
   };
   return b;
 }
@@ -150,6 +154,7 @@ function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Ans
 beforeEach(() => {
   db.reads.length = 0;
   db.failInsert = null;
+  db.failRead = null;
   db.tables = {
     visitor_sessions: [{ id: '99999999-9999-4999-8999-999999999999', workspace_id: WS, visitor_id: 'visitor-1' }],
     contacts: [],
@@ -229,6 +234,15 @@ describe('GET /api/widget/history — assigned_operator', () => {
     // The thread's own sender lookup only: one profile read, no snapshot.
     expect(db.reads.map((r) => r.table)).toEqual(['conversation_messages', 'profiles']);
     expect((res.body.messages as Array<Record<string, unknown>>)[0]).toMatchObject({ sender_name: 'سارا' });
+  });
+});
+
+describe('GET /api/widget/history — a read that failed', () => {
+  it('is an error, never an empty conversation', async () => {
+    db.failRead = 'conversation_messages';
+    const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-online`);
+    expect(res.status).toBe(500);
+    expect(res.body.messages).toBeUndefined();
   });
 });
 

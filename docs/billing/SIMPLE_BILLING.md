@@ -275,11 +275,15 @@ price, balance or period moved meanwhile the server answers 409
   date. Monthly: the price difference. Yearly: the difference x whole months
   left / 12 (`billing_account_upgrade_cost`). The month's AI credit
   difference is granted under its own source (after the month of the old
-  plan, so it is never added on top of the new plan's full allowance). A
-  window longer than one interval (a Super Admin grant) pays the monthly
-  difference for each whole month left. A scheduled plan change is dropped;
-  a prepaid next period stays paid at the new plan's price (the difference
-  is taken with the upgrade, or returned first when it costs less).
+  plan, so it is never added on top of the new plan's full allowance). Since
+  310 this also holds when the old plan has no AI credit: the upgrade gives
+  the month the new plan's whole credit and the hourly job adds nothing to
+  it, and however many upgrades a month sees, its credit adds up to the last
+  plan's at most (or to what it already had). A window longer than one
+  interval (a Super Admin grant) pays the monthly difference for each whole
+  month left. A scheduled plan change is dropped; a prepaid next period
+  stays paid at the new plan's price (the difference is taken with the
+  upgrade, or returned first when it costs less).
 - **Change at the period end** (`billing_account_schedule_change`):
   downgrade, Free, monthly <-> yearly, or a higher plan "from the next
   period" (offered when fewer than 7 days are left). Choosing the current

@@ -186,8 +186,10 @@ const IRAN_ONLY_PUBLIC = [
   ["downloads", "opencart", "manifest.json.sig"],
 ];
 
-/** The Iran build leaves out the International edition of the commerce plugins. */
+/** The Iran build leaves out RESPOK's Android download and its edition of the commerce plugins. */
 const INTL_ONLY_PUBLIC = [
+  ["downloads", "RESPOK-Android.apk"],
+  ["downloads", "RESPOK-Android.json"],
   ...["respok-woocommerce", "respok-whmcs"].flatMap((slug) => [".zip", ".json", ".json.sig"].map((ext) => ["downloads", `${slug}${ext}`])),
   ["downloads", "opencart", "4.1", "respok.ocmod.zip"],
   ["downloads", "opencart", "3.0", "respok-oc3.ocmod.zip"],

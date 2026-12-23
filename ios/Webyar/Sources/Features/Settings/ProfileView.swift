@@ -33,8 +33,11 @@ final class ProfileViewModel {
     func load(appState: AppState) async {
         do {
             let loaded = try await api.account()
+            // A name typed and not saved yet stays in the field: this also
+            // runs after a photo was changed or removed.
+            let keepsTypedName = hasUnsavedName
             account = loaded
-            name = loaded.profile?.fullName ?? ""
+            if !keepsTypedName { name = loaded.profile?.fullName ?? "" }
             // Everywhere else reads the operator's photograph from here —
             // Settings' header, and their own face in the internal chat — so
             // uploading or removing one has to update the shared copy too.
@@ -269,6 +272,9 @@ struct ProfileView: View {
     /// displayed at keeps the request small enough to succeed on a phone
     /// connection, which matters more here than preserving detail nobody sees.
     private func handlePicked(_ item: PhotosPickerItem) async {
+        // Whatever comes of it: picking the same photo again is a change only
+        // from nothing.
+        defer { photoItem = nil }
         guard let raw = try? await item.loadTransferable(type: Data.self),
               let image = UIImage(data: raw)
         else {
@@ -282,7 +288,6 @@ struct ProfileView: View {
         }
 
         await model.upload(imageData: jpeg, contentType: "image/jpeg", appState: appState)
-        photoItem = nil
     }
 
     /// Renders the image square at avatar resolution and encodes it as JPEG.

@@ -44,6 +44,8 @@ export interface AuthProvider {
   updatePassword(newPassword: string): Promise<{ error: Error | null }>;
   onAuthStateChange(callback: (session: AuthSession | null) => void): () => void;
   verifyEmail?(token: string): Promise<{ error: Error | null }>;
+  /** Who the browser's session belongs to right now; null: nobody; undefined: could not be asked. */
+  currentUserId?(): Promise<string | null | undefined>;
 }
 
 // --- Database Provider ---

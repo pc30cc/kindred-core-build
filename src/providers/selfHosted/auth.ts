@@ -165,6 +165,17 @@ export const selfHostedAuthProvider: AuthProvider = {
     }
   },
 
+  async currentUserId() {
+    try {
+      const res = await authFetch(`${API_BASE}/api/auth/session`, { cache: 'no-store' });
+      if (!res.ok) return undefined;
+      const body = await res.json();
+      return typeof body?.user?.id === 'string' ? body.user.id : null;
+    } catch {
+      return undefined;
+    }
+  },
+
   async resetPasswordRequest(email: string) {
     try {
       const { ok, json } = await postJson('/api/auth-email/send-reset', { email });

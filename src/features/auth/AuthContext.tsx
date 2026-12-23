@@ -4,6 +4,7 @@ import { selfHostedAuthProvider } from '@/providers/selfHosted/auth';
 import { unregisterNativePush } from '@/lib/push/nativePush';
 import { toast } from '@/lib/toast';
 import { clearEmailCache } from '@/lib/emailCache';
+import { useSessionAcrossTabs } from './useSessionAcrossTabs';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -42,6 +43,9 @@ export function AuthContextProvider({
 
     return unsubscribe;
   }, [provider]);
+
+  const handleGone = useCallback(() => setSession(null), []);
+  useSessionAcrossTabs({ provider, userId: session?.user.id ?? null, isLoading, onSignedOut: handleGone });
 
   const handleSignOut = useCallback(async () => {
     // Native only: retire THIS device's push token first, while the session

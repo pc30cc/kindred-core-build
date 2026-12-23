@@ -131,7 +131,8 @@ for a `team_call` row.
 
 Other answers: `401` without a session, `403 forbidden` for the wrong side
 (the caller calling accept), `404 not_found`, `503
-entitlement_status_unavailable` when the plan cannot be read. The `403
+entitlement_status_unavailable` when the plan (`team_calls`, voice, video)
+or the Voice & Video switches cannot be read. The `403
 upgrade_required` adds `capability` and `reason` (`plan` | `runtime`); the
 `422` adds `reason`, `max`, `used`. The apps show each of these as a failed
 call.

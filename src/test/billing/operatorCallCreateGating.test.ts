@@ -46,6 +46,10 @@ interface Chain {
 }
 
 const state: { effective: Record<string, unknown> | null } = { effective: null };
+const ceilings = vi.hoisted(() => ({
+  concurrency: { allowed: true, limit: -1 } as Record<string, unknown>,
+  minutes: { allowed: true, limit: -1 } as Record<string, unknown>,
+}));
 
 vi.mock("../../../server/services/calls/entitlementComposer.js", () => ({
   loadEffectiveCallEntitlements: async () => state.effective,
@@ -56,7 +60,7 @@ vi.mock("../../../server/services/calls/entitlementComposer.js", () => ({
 // concurrency ceiling helper. These tests target the composer gate,
 // not the concurrency gate, so we stub the helper to always allow.
 vi.mock("../../../server/services/calls/concurrencyLimit.js", () => ({
-  checkPlanConcurrencyCeiling: async () => ({ allowed: true, limit: -1 }),
+  checkPlanConcurrencyCeiling: async () => ceilings.concurrency,
   planConcurrencyDenialBody: (d: { reason?: string }) => ({ error: d.reason, capability: "max_concurrent_calls" }),
 }));
 
@@ -65,7 +69,7 @@ vi.mock("../../../server/services/calls/concurrencyLimit.js", () => ({
 // That gate has its own dedicated suite (maxCallMinutesPerMonth.test.ts);
 // here we stub it to allow so the composer gate is what is under test.
 vi.mock("../../../server/services/calls/monthlyMinutesLimit.js", () => ({
-  checkPlanMonthlyMinutesCeiling: async () => ({ allowed: true, limit: -1 }),
+  checkPlanMonthlyMinutesCeiling: async () => ceilings.minutes,
   planMinutesDenialBody: (d: { reason?: string }) => ({ error: d.reason, capability: "max_call_minutes_per_month" }),
 }));
 
@@ -194,6 +198,8 @@ const baseBody = {
 describe("operator call /create gating — deny-on-create / allow-cleanup", () => {
   beforeEach(() => {
     state.effective = { ...fullEff };
+    ceilings.concurrency = { allowed: true, limit: -1 };
+    ceilings.minutes = { allowed: true, limit: -1 };
     insertedRows.length = 0;
     resolveProviderMock.mockClear();
   });
@@ -222,6 +228,32 @@ describe("operator call /create gating — deny-on-create / allow-cleanup", () =
     expect(get().statusCode).toBe(403);
     expect(get().jsonBody?.error).toBe("plan_forbidden");
     expect(get().jsonBody?.capability).toBe("voice_video.voice");
+    expect(resolveProviderMock).not.toHaveBeenCalled();
+    expect(insertedRows).toHaveLength(0);
+  });
+
+  it("a plan that could not be read is a 503 to try again, never an upgrade: create, a new participant, a limit", async () => {
+    const answers: Array<{ statusCode?: number; jsonBody?: MockJsonBody }> = [];
+    const call = async (path: string, body: unknown) => {
+      const { req, res, get } = makeReqRes(body);
+      await findHandler("post", path)(req, res, () => {});
+      answers.push(get());
+    };
+    state.effective = { ...fullEff, voice_enabled: false, unreadable: true };
+    await call("/create", { ...baseBody, call_type: "audio" });
+    await call("/:id/invite", { participant_type: "operator", reason: "new" });
+    for (const answer of answers) {
+      expect(answer).toEqual({ statusCode: 503, jsonBody: { error: "entitlement_status_unavailable", retryable: true } });
+    }
+    state.effective = { ...fullEff };
+    ceilings.concurrency = { allowed: false, reason: "usage_unavailable" };
+    await call("/create", { ...baseBody, call_type: "audio" });
+    ceilings.concurrency = { allowed: true, limit: -1 };
+    ceilings.minutes = { allowed: false, reason: "usage_unavailable" };
+    await call("/create", { ...baseBody, call_type: "audio" });
+    expect(answers.slice(2).map((a) => [a.statusCode, a.jsonBody?.error])).toEqual([
+      [503, "usage_unavailable"], [503, "usage_unavailable"],
+    ]);
     expect(resolveProviderMock).not.toHaveBeenCalled();
     expect(insertedRows).toHaveLength(0);
   });

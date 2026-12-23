@@ -322,6 +322,17 @@ describe('POST /api/team-calls — placing a call', () => {
     expect(res.body.error).toBe('entitlement_status_unavailable');
   });
 
+  it('so are an unreadable voice or video feature, and unreadable switches', async () => {
+    h.eff = { ...fullEff(), voice_enabled: false, unreadable: true, plan: { ...fullEff().plan, voice: false } } as typeof h.eff;
+    const plan = await place({ channel: 'audio' });
+    expect(plan.status).toBe(503);
+    expect(plan.body).toEqual({ error: 'entitlement_status_unavailable', retryable: true });
+
+    h.eff = { ...fullEff(), video_enabled: false, unreadable: true } as typeof h.eff;
+    expect((await place({ channel: 'video' })).status).toBe(503);
+    expect(h.db.tables.call_sessions).toHaveLength(0);
+  });
+
   it('needs the call composer to allow the channel: the plan, or the runtime switches', async () => {
     h.eff = { ...fullEff(), voice_enabled: false, plan: { ...fullEff().plan, voice: false } };
     const plan = await place({ channel: 'audio' });

@@ -47,6 +47,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { resolveUsage } from '../billing/usageResolvers.js';
 
 export type PlanConcurrencyDenialReason =
@@ -85,7 +86,9 @@ export async function checkPlanConcurrencyCeiling(
   }
 
   if (!ent.allowed) {
-    return { allowed: false, reason: 'plan_forbidden', plan: ent.plan, detail: ent.reason };
+    // Could not be read: to try again, not a plan without the key.
+    const reason = isUnreadableEntitlementReason(ent.reason) ? 'usage_unavailable' : 'plan_forbidden';
+    return { allowed: false, reason, plan: ent.plan, detail: ent.reason };
   }
 
   const limit = typeof ent.limit === 'number' ? ent.limit : -1;

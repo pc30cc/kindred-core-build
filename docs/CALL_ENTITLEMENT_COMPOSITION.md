@@ -32,7 +32,10 @@ that performs this AND. Two entry points:
   that reads plan flags via the existing RPC layer
   (`check_module_access`, `check_channel_access`,
   `check_workspace_entitlement`) and the runtime layer via
-  `loadEffectiveCallChannels`. Fail-closed on RPC errors.
+  `loadEffectiveCallChannels`. Fail-closed on RPC errors. What
+  could not be read is off and `unreadable` is true: the operator's routes
+  answer that `503 { error: 'entitlement_status_unavailable', retryable: true }`,
+  never `plan_forbidden` (`server/services/calls/planAnswers.ts`).
 
 Output (`EffectiveCallEntitlements`):
 
@@ -555,7 +558,7 @@ blockers).
 ```
 HTTP 429 { error: 'plan_limit_reached', capability: 'max_call_minutes_per_month', limit, used, plan, upgrade_required: true }
 HTTP 403 { error: 'plan_forbidden',     capability: 'max_call_minutes_per_month', plan, upgrade_required: true }
-HTTP 403 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed
+HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed: the plan or the count could not be read (403 at the visitor widget boundary)
 ```
 
 **Near-threshold behavior:** gate is `used >= limit` at create time. In-flight calls that settle after their own create-gate may push the total slightly past the cap; the next create attempt is then denied. No mid-call termination.

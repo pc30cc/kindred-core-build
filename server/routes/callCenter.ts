@@ -44,6 +44,7 @@ import {
 } from '../services/callCenter/recordingControl.js';
 import { mintPlaybackToken } from '../services/calls/recordingPlaybackToken.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
+import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { checkModuleAccess } from '../middleware/featureGating.js';
 import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig } from '../services/storage/index.js';
 import { callCenterAvatarKey, platformCallCenterRingbackKey } from '../services/storage/keys.js';
@@ -1368,6 +1369,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   // (voice_video ∧ call_recording ∧ runtime.recording_enabled).
   const eff = await loadEffectiveCallEntitlements(ctx.config, wid);
   if (!eff.recording_enabled) {
+    if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
     // The plan has recording but a Voice & Video switch is off: nothing to
     // upgrade, recording is off here.
     if (eff.plan.voice_video && eff.plan.call_recording) {

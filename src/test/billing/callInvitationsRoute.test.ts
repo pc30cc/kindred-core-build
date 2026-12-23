@@ -264,6 +264,24 @@ describe("callInvitations POST / — composed plan+runtime gate", () => {
     expect(createInvitationMock).not.toHaveBeenCalled();
   });
 
+  it("a plan or a limit that could not be read is a 503 to try again, never an upgrade", async () => {
+    const handler = getHandler("post", "/");
+    const answer = async () => {
+      const { req, res, get } = makeReqRes({ workspace_id: WS, conversation_id: CONV, channel: "audio" });
+      await handler(req, res, () => {});
+      return [get().statusCode, get().jsonBody?.error];
+    };
+    state.effective = { ...allEffective, voice_enabled: false, unreadable: true };
+    expect(await answer()).toEqual([503, "entitlement_status_unavailable"]);
+    state.effective = { ...allEffective };
+    concurrency.decision = { allowed: false, reason: "usage_unavailable" };
+    expect(await answer()).toEqual([503, "usage_unavailable"]);
+    concurrency.decision = { allowed: true, limit: -1 };
+    minutes.decision = { allowed: false, reason: "usage_unavailable" };
+    expect(await answer()).toEqual([503, "usage_unavailable"]);
+    expect(createInvitationMock).not.toHaveBeenCalled();
+  });
+
   it("proceeds to createInvitation when composed entitlement allows", async () => {
     const handler = getHandler("post", "/");
     const { req, res, get } = makeReqRes({

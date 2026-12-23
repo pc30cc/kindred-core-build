@@ -40,6 +40,7 @@ import {
   checkPlanMonthlyMinutesCeiling,
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
+import { CALL_PLAN_UNREADABLE_BODY, planCeilingStatus } from '../services/calls/planAnswers.js';
 import { resolveConversationSessionId } from '../services/visitors/networkProfile.js';
 import {
   getCallNetworkBundle,
@@ -379,6 +380,7 @@ callsRouter.post('/create', async (req, res) => {
     const callTypeAllowed =
       body.call_type === 'video' ? eff.video_enabled : eff.voice_enabled;
     if (!callTypeAllowed) {
+      if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
       return res.status(403).json({
         error: 'plan_forbidden',
         capability: body.call_type === 'video' ? 'voice_video.video' : 'voice_video.voice',
@@ -394,7 +396,7 @@ callsRouter.post('/create', async (req, res) => {
     // half-created call_sessions row behind.
     const conc = await checkPlanConcurrencyCeiling(config, body.workspace_id);
     if (!conc.allowed) {
-      return res.status(conc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(conc));
+      return res.status(planCeilingStatus(conc.reason)).json(planConcurrencyDenialBody(conc));
     }
 
     // Phase: max_call_minutes_per_month — Final Activation.
@@ -406,7 +408,7 @@ callsRouter.post('/create', async (req, res) => {
     // exclusively by the DB trigger tg_call_sessions_bill_minutes.
     const mins = await checkPlanMonthlyMinutesCeiling(config, body.workspace_id);
     if (!mins.allowed) {
-      return res.status(mins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(mins));
+      return res.status(planCeilingStatus(mins.reason)).json(planMinutesDenialBody(mins));
     }
 
     const { id: providerId, provider } = await resolveEffectiveCallProvider(
@@ -538,6 +540,7 @@ callsRouter.post('/:id/invite', async (req, res) => {
       const allowed =
         ctx.session.call_type === 'video' ? eff.video_enabled : eff.voice_enabled;
       if (!allowed) {
+        if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
         return res.status(403).json({
           error: 'plan_forbidden',
           capability:
@@ -780,6 +783,7 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
       ctx.session.workspace_id,
     );
     if (!eff.recording_enabled) {
+      if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
       return res.status(403).json({
         error: 'plan_forbidden',
         capability: 'call_recording',

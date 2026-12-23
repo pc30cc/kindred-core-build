@@ -276,6 +276,26 @@ function numeric(v: unknown): number {
   return isFinite(n) ? n : NaN;
 }
 
+/**
+ * An address as a person reads it: `/product/%DA%A9%D9%81%D8%B4` is
+ * `/product/کفش`, which is how a page is named in the editor. Each encoded
+ * run is decoded on its own, so one that cannot be (a cut address) stays as
+ * it is and takes nothing with it; separators (`%2F`, `%3F`) and control
+ * characters stay encoded.
+ */
+function readableAddress(value: unknown): string {
+  return String(value == null ? '' : value).replace(/(?:%[2-9a-f][0-9a-f])+/gi, (run) => {
+    try { return decodeURI(run); } catch { return run; }
+  });
+}
+
+/** A domain as the browser reports it: a Persian one in its `xn--` form. */
+function asciiHostname(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x00-\x7f]*$/.test(value)) return value;
+  try { return new URL(`http://${value.trim()}`).hostname; } catch { return value; }
+}
+
 export function compareCondition(
   actualRaw: string | number | boolean | undefined,
   operator: SmartConditionOperator,
@@ -305,10 +325,10 @@ export function compareCondition(
 
 function fieldValue(field: SmartConditionField, ctx: SmartEvalContext): string | number {
   switch (field) {
-    case 'page_url': return ctx.page.url || '';
-    case 'page_path': return ctx.page.path || '';
+    case 'page_url': return readableAddress(ctx.page.url);
+    case 'page_path': return readableAddress(ctx.page.path);
     case 'page_hostname': return ctx.page.hostname || '';
-    case 'referrer': return ctx.referrer || '';
+    case 'referrer': return readableAddress(ctx.referrer);
     case 'utm_source': return (ctx.utm && ctx.utm.source) || '';
     case 'utm_medium': return (ctx.utm && ctx.utm.medium) || '';
     case 'utm_campaign': return (ctx.utm && ctx.utm.campaign) || '';
@@ -323,6 +343,17 @@ function fieldValue(field: SmartConditionField, ctx: SmartEvalContext): string |
   }
 }
 
+/** What the editor saved, in the form fieldValue() gives the field in. */
+function expectedValue(c: SmartAudienceCondition): string {
+  switch (c.field) {
+    case 'page_url':
+    case 'page_path':
+    case 'referrer': return readableAddress(c.value);
+    case 'page_hostname': return asciiHostname(String(c.value || ''));
+    default: return c.value;
+  }
+}
+
 export function evaluateAudienceGroup(group: SmartAudienceGroup | undefined, ctx: SmartEvalContext): boolean {
   if (!group) return true;
   const conditions = group.conditions || [];
@@ -330,7 +361,7 @@ export function evaluateAudienceGroup(group: SmartAudienceGroup | undefined, ctx
   const results: boolean[] = [];
   for (let i = 0; i < conditions.length; i++) {
     const c = conditions[i];
-    results.push(compareCondition(fieldValue(c.field, ctx), c.operator, c.value));
+    results.push(compareCondition(fieldValue(c.field, ctx), c.operator, expectedValue(c)));
   }
   for (let i = 0; i < groups.length; i++) {
     results.push(evaluateAudienceGroup({ match: groups[i].match, conditions: groups[i].conditions }, ctx));
@@ -456,7 +487,7 @@ export function resolveSmartContent(rule: SmartRule, locale: string): SmartLocal
   return contentForLocale(rule, locale);
 }
 
-/** Replace `{{var}}` / `{{var | default:"x"}}` with real, escaped values. */
+/** Replace `{{var}}` / `{{var | default:"x"}}` with real values, the page's path readable. */
 export function renderSmartTemplate(
   input: string,
   vars: Record<string, string | undefined | null>,
@@ -464,7 +495,8 @@ export function renderSmartTemplate(
   return String(input || '').replace(
     /\{\{\s*([a-z0-9_.]+)\s*(?:\|\s*default\s*:\s*"([^"]*)"\s*)?\}\}/gi,
     (_all, key: string, fallback?: string) => {
-      const value = vars[key.toLowerCase()];
+      const name = key.toLowerCase();
+      const value = name === 'page.path' ? readableAddress(vars[name]) : vars[name];
       const resolved = value == null || String(value).trim() === '' ? (fallback || '') : String(value);
       return resolved;
     },
@@ -743,7 +775,7 @@ export const AI_MODE_DEFAULTS: Record<Exclude<AiProactiveMode, 'off'>, { maxPerS
 };
 
 function normalizePath(path: string): string {
-  const p = String(path || '/').split('?')[0].split('#')[0];
+  const p = readableAddress(path || '/').split('?')[0].split('#')[0];
   return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p || '/';
 }
 

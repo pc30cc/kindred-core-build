@@ -52,6 +52,23 @@ var __gs_smart_engine_module = (() => {
     const n = Number(v);
     return isFinite(n) ? n : NaN;
   }
+  function readableAddress(value) {
+    return String(value == null ? "" : value).replace(/(?:%[2-9a-f][0-9a-f])+/gi, (run) => {
+      try {
+        return decodeURI(run);
+      } catch (e) {
+        return run;
+      }
+    });
+  }
+  function asciiHostname(value) {
+    if (/^[\x00-\x7f]*$/.test(value)) return value;
+    try {
+      return new URL(`http://${value.trim()}`).hostname;
+    } catch (e) {
+      return value;
+    }
+  }
   function compareCondition(actualRaw, operator, expectedRaw) {
     if (operator === "gt" || operator === "lt") {
       const a = numeric(actualRaw);
@@ -81,13 +98,13 @@ var __gs_smart_engine_module = (() => {
   function fieldValue(field, ctx) {
     switch (field) {
       case "page_url":
-        return ctx.page.url || "";
+        return readableAddress(ctx.page.url);
       case "page_path":
-        return ctx.page.path || "";
+        return readableAddress(ctx.page.path);
       case "page_hostname":
         return ctx.page.hostname || "";
       case "referrer":
-        return ctx.referrer || "";
+        return readableAddress(ctx.referrer);
       case "utm_source":
         return ctx.utm && ctx.utm.source || "";
       case "utm_medium":
@@ -112,6 +129,18 @@ var __gs_smart_engine_module = (() => {
         return "";
     }
   }
+  function expectedValue(c) {
+    switch (c.field) {
+      case "page_url":
+      case "page_path":
+      case "referrer":
+        return readableAddress(c.value);
+      case "page_hostname":
+        return asciiHostname(String(c.value || ""));
+      default:
+        return c.value;
+    }
+  }
   function evaluateAudienceGroup(group, ctx) {
     if (!group) return true;
     const conditions = group.conditions || [];
@@ -119,7 +148,7 @@ var __gs_smart_engine_module = (() => {
     const results = [];
     for (let i = 0; i < conditions.length; i++) {
       const c = conditions[i];
-      results.push(compareCondition(fieldValue(c.field, ctx), c.operator, c.value));
+      results.push(compareCondition(fieldValue(c.field, ctx), c.operator, expectedValue(c)));
     }
     for (let i = 0; i < groups.length; i++) {
       results.push(evaluateAudienceGroup({ match: groups[i].match, conditions: groups[i].conditions }, ctx));
@@ -238,7 +267,8 @@ var __gs_smart_engine_module = (() => {
     return String(input || "").replace(
       /\{\{\s*([a-z0-9_.]+)\s*(?:\|\s*default\s*:\s*"([^"]*)"\s*)?\}\}/gi,
       (_all, key, fallback) => {
-        const value = vars[key.toLowerCase()];
+        const name = key.toLowerCase();
+        const value = name === "page.path" ? readableAddress(vars[name]) : vars[name];
         const resolved = value == null || String(value).trim() === "" ? fallback || "" : String(value);
         return resolved;
       }
@@ -385,7 +415,7 @@ var __gs_smart_engine_module = (() => {
     active: { maxPerSession: 3, cooldownSeconds: 90 }
   };
   function normalizePath(path) {
-    const p = String(path || "/").split("?")[0].split("#")[0];
+    const p = readableAddress(path || "/").split("?")[0].split("#")[0];
     return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p || "/";
   }
   function normalizeTopicFromPath(path) {

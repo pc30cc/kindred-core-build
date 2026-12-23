@@ -35,6 +35,7 @@ import com.platform.app.i18n.BrandStr
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
+import com.platform.app.i18n.StrAndroid
 import com.platform.app.i18n.StrManual
 import com.platform.app.ui.A11y
 import com.platform.app.ui.components.QuietRow
@@ -470,7 +471,7 @@ private fun PermissionBanner(language: Language, permission: SystemNotificationP
                 Text(BrandStr.pushDeniedTitle(language), style = AppType.titleMediumEmphasized)
             }
             Text(
-                Str.pushDeniedBody(language),
+                StrAndroid.pushOffBody(language),
                 style = MaterialTheme.typography.bodySmall,
             )
             Box(Modifier.padding(top = Space.sm)) {

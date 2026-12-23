@@ -70,6 +70,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(SystemText.of(.object(["kind": .string("routing_agent_joined"), "agent_name": .string("Sara")]), en), "Sara joined the conversation")
     }
 
+    func testARatingsScoreIsInTheReadersDigits() {
+        let rating = JSONValue.object(["kind": .string("support_rating"), "score": .number(4)])
+        XCTAssertEqual(SystemText.of(rating, en), "Rated the conversation 4/5")
+        XCTAssertEqual(SystemText.of(rating, Strings(.fa)), "به این گفتگو ۴ از ۵ امتیاز داد")
+    }
+
     func testErrorText() {
         XCTAssertEqual(ErrorText.of(ApiError(failure: .server, status: 404, serverMessage: "No such conversation"), en), "No such conversation")
         // A code is not words: it reads as its status, in English too.

@@ -221,6 +221,17 @@ object StrAndroid {
         Language.TR -> "Görüşmelerinizdeki yeni mesajlar"
     }
 
+    /**
+     * Under "Notifications are off for …", in place of `Str.pushDeniedBody`,
+     * which explains the iPhone's own rule. It stands above either button: the
+     * one that asks and the one that opens the system's settings.
+     */
+    fun pushOffBody(l: Language): String = when (l) {
+        Language.EN -> "Turn notifications on to be told about new messages."
+        Language.FA -> "برای باخبر شدن از پیام‌های تازه، اعلان‌ها را روشن کنید."
+        Language.TR -> "Yeni mesajlardan haberdar olmak için bildirimleri açın."
+    }
+
     /** A notification whose push carried no title of its own. */
     fun newMessage(l: Language): String = when (l) {
         Language.EN -> "New message"

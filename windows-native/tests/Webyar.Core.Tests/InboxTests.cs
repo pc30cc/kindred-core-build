@@ -170,6 +170,15 @@ public class SystemTextTests
         Assert.Equal(en["callEndedNotConnected"], Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"call_ended","duration_seconds":"0"}"""), en));
     }
 
+    [Theory]
+    [InlineData(Webyar.Core.Localization.Language.Fa, "به این گفتگو ۴ از ۵ امتیاز داد")]
+    [InlineData(Webyar.Core.Localization.Language.En, "Rated the conversation 4/5")]
+    [InlineData(Webyar.Core.Localization.Language.Tr, "Sohbete 5 üzerinden 4 puan verdi")]
+    public void A_ratings_score_is_in_the_readers_digits(Webyar.Core.Localization.Language language, string expected)
+    {
+        Assert.Equal(expected, Webyar.Core.Inbox.SystemText.For(Meta("""{"kind":"support_rating","score":4}"""), new Webyar.Core.Localization.Strings(language)));
+    }
+
     [Fact]
     public void DurationUsesPersianDigits()
     {

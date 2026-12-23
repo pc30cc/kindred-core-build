@@ -209,6 +209,20 @@ class NotificationsScreenTest {
         compose.onNodeWithText(Str.pushTurnOn(Language.EN)).assertDoesNotExist()
     }
 
+    /** The iPhone's own line is about the iPhone; this phone has a sentence of its own. */
+    @Test
+    fun `the banner's words never name another system`() {
+        show(
+            deployed,
+            permission = SystemNotificationPermission(
+                granted = false, canAsk = true, onAsk = {}, onOpenSettings = {},
+            ),
+        )
+
+        compose.onNodeWithText("Turn notifications on to be told about new messages.").assertIsDisplayed()
+        compose.onNodeWithText("iOS", substring = true).assertDoesNotExist()
+    }
+
     @Test
     fun `no banner on a phone that allows them`() {
         show(

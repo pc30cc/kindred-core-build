@@ -3,10 +3,13 @@
  * real routes and the real worker:
  *   - a wrong one-time code counts, and the code runs out (migration 318);
  *   - a repeated acceptance opens a session only for an account that could sign
- *     in now, and only while its ledger row lives (a day).
+ *     in now, and only while its ledger row lives (a day);
+ *   - the link handed over by hand asks an existing account for a verified
+ *     e-mail address; the link mailed to that address proves it by itself.
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import crypto from 'node:crypto';
+import { websiteFor } from './testWebsite';
 
 const DSN = process.env.TEST_DATABASE_URL || process.env.CLEAN_INSTALL_DATABASE_URL;
 if (!DSN && process.env.REQUIRE_WI_DB === '1') {
@@ -34,10 +37,11 @@ vi.mock('../../../server/supabase.js', async (importOriginal) => {
   return { ...actual, getServiceClient: () => makePgServiceClient(() => harnessState.db) };
 });
 
-const { startHarness } = await import('./invitationHarness.js');
+const { startHarness, harnessState } = await import('./invitationHarness.js');
 type H = Awaited<ReturnType<typeof startHarness>>;
 let h: H;
 
+const PASSWORD = 'CorrectHorseBattery1';
 const API = '/api/workspace-invitations';
 
 /** An invitation made by a fresh owner, and the token of its manual link. */
@@ -92,6 +96,25 @@ async function acceptNew(name: string) {
   expect(first.status, JSON.stringify(first.json)).toBe(200);
   expect(first.json.session).toBe('created');
   return { ...inv, owner, again, userId: String(first.json.user_id) };
+}
+
+/** An account made by the signup form whose address was never verified. */
+async function signupUnverified(email: string): Promise<string> {
+  const signup = await h.call('POST', '/api/auth/signup', {
+    body: { email, password: PASSWORD, fullName: 'Invite Test User', website: websiteFor(email) },
+  });
+  expect(signup.status, JSON.stringify(signup.json)).toBe(200);
+  const login = await h.call('POST', '/api/auth/login', { body: { email, password: PASSWORD } });
+  expect(login.status).toBe(200);
+  return h.cookieOf(login, 'gs_session')!;
+}
+
+async function loginContext(token: string, purpose: 'manual_handoff' | 'email_claim'): Promise<string> {
+  const ctx = await h.call('POST', `${API}/login-context`, {
+    addr: h.freshAddr(), body: { requestId: h.rid(), token, purpose },
+  });
+  expect(ctx.status, JSON.stringify(ctx.json)).toBe(200);
+  return h.cookieOf(ctx, 'wi_ctx')!;
 }
 
 suite('How an invitation is accepted', () => {
@@ -197,5 +220,57 @@ suite('How an invitation is accepted', () => {
       `SELECT count(*)::int AS n FROM public.workspace_invitation_idempotency WHERE expires_at <= now()`,
     )).toBe(0);
     expect(await memberCount(accepted.owner.workspaceId, accepted.email)).toBe(1);
+  }, 90_000);
+
+  it('asks an existing account for a verified address before it joins through the manual link', async () => {
+    const email = `unverified.${Date.now()}@example.test`;
+    const session = await signupUnverified(email);
+    const inv = await invite('manual', { email });
+    const context = await loginContext(inv.token, 'manual_handoff');
+    const accept = async () => h.call('POST', `${API}/accept-existing`, {
+      addr: h.freshAddr(), cookie: `${session}; ${context}`,
+      body: { requestId: h.rid(), consent: true, ...(await h.activePolicies()) },
+    });
+
+    const refused = await accept();
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toBe('email_verification_required');
+    expect(await memberCount(inv.owner.workspaceId, email)).toBe(0);
+
+    // The invitation waits: once the address is verified the same page accepts it.
+    await h.db.query(
+      `UPDATE public.user_credentials SET email_verified_at = now()
+        WHERE user_id = (SELECT id FROM public.profiles WHERE lower(email) = lower($1))`, [email]);
+    const joined = await accept();
+    expect(joined.status, JSON.stringify(joined.json)).toBe(200);
+    expect(await memberCount(inv.owner.workspaceId, email)).toBe(1);
+  }, 90_000);
+
+  it('answers another account with "wrong account", verified or not', async () => {
+    const session = await signupUnverified(`other.${Date.now()}@example.test`);
+    const inv = await invite('other', { email: `invited.${Date.now()}@example.test` });
+    const context = await loginContext(inv.token, 'manual_handoff');
+    const refused = await h.call('POST', `${API}/accept-existing`, {
+      addr: h.freshAddr(), cookie: `${session}; ${context}`,
+      body: { requestId: h.rid(), consent: true, ...(await h.activePolicies()) },
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toBe('WRONG_ACCOUNT');
+  }, 90_000);
+
+  it('takes the link mailed to the address as its proof', async () => {
+    const email = `mailed.${Date.now()}@example.test`;
+    const session = await signupUnverified(email);
+    const inv = await invite('mailed', { email });
+    await h.drainOutbox();
+    const mail = harnessState.capturedEmails.filter((m) => m.to?.toLowerCase() === email && m.actionUrl?.includes('/invite#')).pop();
+    expect(mail, 'no invitation mail captured').toBeTruthy();
+    const context = await loginContext(h.tokenFromManualLink(mail!.actionUrl!), 'email_claim');
+    const joined = await h.call('POST', `${API}/accept-existing`, {
+      addr: h.freshAddr(), cookie: `${session}; ${context}`,
+      body: { requestId: h.rid(), consent: true, ...(await h.activePolicies()) },
+    });
+    expect(joined.status, JSON.stringify(joined.json)).toBe(200);
+    expect(await memberCount(inv.owner.workspaceId, email)).toBe(1);
   }, 90_000);
 });

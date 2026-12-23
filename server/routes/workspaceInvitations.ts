@@ -1271,6 +1271,37 @@ const acceptExistingSchema = z.object({
   requestId: z.string().trim().uuid(),
 });
 
+/**
+ * Whether this account must verify its e-mail address before it joins through
+ * this login context. The link handed over by hand says nothing about who
+ * holds the mailbox: a new account answers with the mailed code (/accept-new),
+ * an existing one with its verified address. The link mailed to the address is
+ * its own proof. Another account's invitation is the RPC's to refuse
+ * (WRONG_ACCOUNT): verifying would not help there. Throws when a read fails.
+ */
+async function needsVerifiedEmail(
+  config: ServerConfig,
+  handleHash: string,
+  session: { userId: string; email: string },
+): Promise<boolean> {
+  const sb = getServiceClient(config);
+  const { data: context, error } = await sb
+    .from('workspace_invitation_contexts')
+    .select('purpose, invitation_id')
+    .eq('handle_hash', handleHash)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (field(context, 'purpose') !== 'manual_handoff') return false;
+  const { data: invitation, error: invitationError } = await sb
+    .from('workspace_invitations')
+    .select('invited_email_normalized')
+    .eq('id', String(field(context, 'invitation_id')))
+    .maybeSingle();
+  if (invitationError) throw new Error(invitationError.message);
+  if (field(invitation, 'invited_email_normalized') !== session.email.toLowerCase()) return false;
+  return !(await isEmailVerified(config, session.userId));
+}
+
 workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenInUrl, acceptLimiter, async (req, res) => {
   const parsed = acceptExistingSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1287,6 +1318,14 @@ workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenIn
   const handle = req.cookies?.[CONTEXT_COOKIE_NAME];
   if (!handle) return res.status(404).json(PUBLIC_ERROR);
   const handleHash = sha256Hex(String(handle));
+
+  try {
+    if (await needsVerifiedEmail(config, handleHash, session)) {
+      return res.status(403).json({ error: 'email_verification_required' });
+    }
+  } catch {
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
 
   // Read-only projection: resolves the workspace so the persisted consent
   // locale inherits the configured site default. It never consumes the context.

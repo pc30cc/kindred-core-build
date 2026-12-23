@@ -3039,6 +3039,10 @@ const fa: TranslationKeys = {
     wrongAccountBody: 'شما با حساب دیگری وارد شده‌اید. خارج شوید و با ایمیل نمایش‌داده‌شده در این دعوت‌نامه وارد شوید.',
     wrongAccountSignedInAs: 'وارد شده با',
     signOutAndSwitch: 'خروج و تعویض حساب',
+    verifyEmailTitle: 'اول ایمیل خود را تأیید کنید',
+    verifyEmailBody: 'این لینک دعوت به صندوق ایمیل شما فرستاده نشده است، پس پیش از عضویت باید ایمیل شما تأیید شود. دعوت‌نامه شما همچنان معتبر است.',
+    verifyEmailSend: 'ارسال ایمیل تأیید',
+    verifyEmailDone: 'تأیید کردم، ادامه',
     sessionFailedTitle: 'عضویت ایجاد شد',
     sessionFailedBody: 'عضویت شما فعال است اما نشست آغاز نشد. لطفاً وارد شوید.',
     acceptedTitle: 'خوش آمدید',
@@ -3264,6 +3268,7 @@ const fa: TranslationKeys = {
       NETWORK_ERROR: 'مشکل شبکه. دوباره تلاش کنید.',
       invalid_body: 'برخی فیلدها نامعتبرند. فرم را بررسی کنید.',
       invalid_workspace: 'ورک‌اسپیس نامعتبر است.',
+      email_verification_required: 'اول ایمیل خود را تأیید کنید.',
     },
   },
   email: {

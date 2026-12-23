@@ -3053,6 +3053,10 @@ const en = {
     wrongAccountBody: 'You are signed in with a different account. Sign out and use the email address shown on this invitation.',
     wrongAccountSignedInAs: 'Signed in as',
     signOutAndSwitch: 'Sign out and switch account',
+    verifyEmailTitle: 'Verify your email first',
+    verifyEmailBody: 'This invitation link was not sent to your mailbox, so your email address must be verified before you join. Your invitation is still valid.',
+    verifyEmailSend: 'Send verification email',
+    verifyEmailDone: 'I verified it, continue',
     sessionFailedTitle: 'Membership created',
     sessionFailedBody: 'Your membership is active but the session could not be started. Please sign in.',
     acceptedTitle: 'Welcome aboard',
@@ -3278,6 +3282,7 @@ const en = {
       NETWORK_ERROR: 'Network problem. Please try again.',
       invalid_body: 'Some fields are invalid. Check the form and try again.',
       invalid_workspace: 'Invalid workspace.',
+      email_verification_required: 'Verify your email address first.',
     },
   },
   email: {

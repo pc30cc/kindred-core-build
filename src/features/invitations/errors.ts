@@ -45,6 +45,7 @@ export const INVITATION_ERROR_CODES = [
   'NETWORK_ERROR',
   'invalid_body',
   'invalid_workspace',
+  'email_verification_required',
 ] as const;
 
 export type InvitationErrorCode = (typeof INVITATION_ERROR_CODES)[number];

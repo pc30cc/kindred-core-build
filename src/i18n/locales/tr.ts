@@ -3043,6 +3043,10 @@ const tr: TranslationKeys = {
     wrongAccountBody: 'Farklı bir hesapla giriş yaptınız. Çıkış yapın ve bu davette görünen e-posta adresini kullanın.',
     wrongAccountSignedInAs: 'Giriş yapan',
     signOutAndSwitch: 'Çıkış yap ve hesap değiştir',
+    verifyEmailTitle: 'Önce e-postanızı doğrulayın',
+    verifyEmailBody: 'Bu davet bağlantısı e-posta kutunuza gönderilmedi; bu yüzden katılmadan önce e-posta adresinizin doğrulanması gerekiyor. Davetiniz hâlâ geçerli.',
+    verifyEmailSend: 'Doğrulama e-postası gönder',
+    verifyEmailDone: 'Doğruladım, devam et',
     sessionFailedTitle: 'Üyelik oluşturuldu',
     sessionFailedBody: 'Üyeliğiniz etkin ancak oturum başlatılamadı. Lütfen giriş yapın.',
     acceptedTitle: 'Aramıza hoş geldiniz',
@@ -3268,6 +3272,7 @@ const tr: TranslationKeys = {
       NETWORK_ERROR: 'Ağ sorunu. Lütfen tekrar deneyin.',
       invalid_body: 'Bazı alanlar geçersiz. Formu kontrol edin.',
       invalid_workspace: 'Geçersiz çalışma alanı.',
+      email_verification_required: 'Önce e-posta adresinizi doğrulayın.',
     },
   },
   email: {

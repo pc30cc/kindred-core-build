@@ -28,6 +28,8 @@ public sealed partial class AudioPlayer : UserControl
     private readonly Rectangle[] _bars = new Rectangle[Bars];
     private MediaPlayer? _player;
     private bool _opening;
+    /// <summary>The press a download belongs to. Leaving the thread or getting another note ends it: a late file then plays nothing.</summary>
+    private int _press;
     private int _played = -1;
 
     public AudioPlayer()
@@ -45,6 +47,7 @@ public sealed partial class AudioPlayer : UserControl
         Unloaded += (_, _) =>
         {
             Palette.ThemeChanged -= Recolor;
+            ForgetPress();
             Stop();
         };
         Recolor();
@@ -115,8 +118,22 @@ public sealed partial class AudioPlayer : UserControl
         set => SetValue(SourceProperty, value);
     }
 
+    private void ForgetPress()
+    {
+        _press++;
+        ShowOpening(false);
+    }
+
+    private void ShowOpening(bool opening)
+    {
+        _opening = opening;
+        Loading.IsActive = opening;
+        PlayGlyph.Visibility = opening ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void Reset()
     {
+        ForgetPress();
         Stop();
         _player?.Dispose();
         _player = null;
@@ -132,14 +149,18 @@ public sealed partial class AudioPlayer : UserControl
         if (_opening || Source is not { } source) return;
         if (_player is null)
         {
-            _opening = true;
-            Loading.IsActive = true;
-            PlayGlyph.Visibility = Visibility.Collapsed;
+            var press = ++_press;
+            ShowOpening(true);
             try
             {
                 var data = await source.BytesAsync();
                 var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
                 await stream.WriteAsync(data.AsBuffer());
+                if (press != _press)
+                {
+                    stream.Dispose();
+                    return;
+                }
                 stream.Seek(0);
                 var mime = string.IsNullOrEmpty(source.MimeType) ? "audio/mpeg" : source.MimeType;
                 _player = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Speech, Source = MediaSource.CreateFromStream(stream, mime) };
@@ -156,14 +177,12 @@ public sealed partial class AudioPlayer : UserControl
             catch (Exception ex)
             {
                 Log.Error("audio load", ex);
-                Failed(ex.Message);
+                if (press == _press) Failed(ex.Message);
                 return;
             }
             finally
             {
-                _opening = false;
-                Loading.IsActive = false;
-                PlayGlyph.Visibility = Visibility.Visible;
+                if (press == _press) ShowOpening(false);
             }
         }
 

@@ -775,7 +775,7 @@ function sanitizeNudgePath(raw: string | null | undefined): string {
   }
 }
 
-widgetRouter.post('/nudge/evaluate', widgetRateLimit('default'), async (req: Request, res: Response) => {
+widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = resolveWorkspaceId(req, res, req.body?.workspace_id);
   if (res.headersSent) return;

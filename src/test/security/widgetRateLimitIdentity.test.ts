@@ -249,6 +249,28 @@ describe('widgetRateLimit bucket arithmetic', () => {
     expect(passed).toBe(30);
   });
 
+  it('POST /nudge/evaluate (one paid AI answer each): 15 a minute without a cookie however many tokens the address holds, 60 for everything it sends', async () => {
+    const ip = freshIp();
+    const evaluate = async (cookie?: string) => {
+      const { body } = await bootstrap(freshIp());
+      const req = request(app).post('/api/widget/nudge/evaluate')
+        .set('Host', 'api.test').set('X-Forwarded-For', ip).set('Origin', SHOP_ORIGIN)
+        .set('X-Widget-Token', body.session_token);
+      return (await (cookie ? req.set('Cookie', `dvsid=${cookie}`) : req).send({ workspace_id: WS })).status;
+    };
+    const statuses = [];
+    for (let i = 0; i < 16; i++) statuses.push(await evaluate());
+    expect(statuses).toEqual([...Array(15).fill(200), 429]);
+    let passed = 0;
+    for (let v = 0; v < 6; v++) {
+      const cookie = cookieValue(`12121212-0000-4000-8000-${String(v).padStart(12, '0')}`);
+      for (let i = 0; i < 11; i++) if ((await evaluate(cookie)) === 200) passed++;
+    }
+    expect(passed).toBe(45); // 60 - the 15 without a cookie, at most 10 a visitor
+    // Its own bucket: the nudges of an address never use up its messages.
+    expect(run('message', { ip })).toBe(200);
+  });
+
   it('IPv6: every address of one /56 is one address (a host cannot rotate through its /64)', () => {
     let passed = 0;
     for (let i = 0; i < 40; i++) if (run('message', { ip: `2a01:4f8:a0:${i.toString(16)}::${i + 1}` }) === 200) passed++;

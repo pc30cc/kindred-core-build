@@ -20,7 +20,7 @@
  *   - /api/widget/kb/search?match=words also carries snippet + matches; the
  *     help center's own search (no match=words) answers exactly as before.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
@@ -403,6 +403,9 @@ describe('its limits are its own', () => {
   });
 
   it('2,400 help searches a minute (its ceiling) never refuse an instant answer', async () => {
+    // One minute for the counter, however long the 2,400 requests take on a busy machine.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    onTestFinished(() => { vi.useRealTimers(); });
     let refused = null as null | request.Response;
     for (let i = 0; i < 2_401 && !refused; i += 1) {
       const res = await request(app).get('/api/widget/kb/search').query({ workspace_id: WS, q: 'کفش' }).set('X-Forwarded-For', freshIp());

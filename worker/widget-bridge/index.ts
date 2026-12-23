@@ -166,7 +166,7 @@ export async function startWidgetBridgeWorker() {
           const page = await context.newPage();
           context.on('page', extra => { if (extra !== page) void extra.close(); });
           page.setDefaultTimeout(10000);
-          const guard = await guardBridgePage(page);
+          const guard = await guardBridgePage(page, { sitePictures: contact.provider === 'custom' });
           live = new LiveView(store, contact, page);
           live.start();
           // Many Iranian pages stall on a script from a host that does not answer

@@ -14,6 +14,7 @@ type Held = { args: Record<string, unknown>; ok: (value?: unknown) => void; fail
 
 const net = vi.hoisted(() => ({
   sends: [] as Held[], inits: [] as Held[], uploads: [] as Held[], deleted: [] as string[],
+  micError: null as string | null,
 }));
 const toastSpy = vi.hoisted(() => vi.fn());
 
@@ -38,7 +39,7 @@ vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'm
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1' }) }));
 vi.mock('@/hooks/useTeamPresence', () => ({ useTeamPresence: () => ({ data: undefined }), presenceMap: () => new Map() }));
 vi.mock('@/hooks/useVoiceRecorder', () => ({
-  useVoiceRecorder: () => ({ recording: false, seconds: 0, error: null, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }),
+  useVoiceRecorder: () => ({ recording: false, supported: true, seconds: 0, error: net.micError, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }),
 }));
 vi.mock('@/components/inbox/EmojiPicker', () => ({ EmojiPicker: () => null }));
 vi.mock('@/hooks/useEntitlements', () => ({ usePlanAccess: () => ({ status: 'ready', feature: () => false }) }));
@@ -78,7 +79,7 @@ const mount = () => {
 
 beforeEach(() => {
   Element.prototype.scrollTo = vi.fn();
-  Object.assign(net, { sends: [], inits: [], uploads: [], deleted: [] });
+  Object.assign(net, { sends: [], inits: [], uploads: [], deleted: [], micError: null });
   toastSpy.mockClear();
   clearComposerDrafts();
   vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((resolve) => {
@@ -165,4 +166,14 @@ describe('the team chat composer', () => {
     expect(box().value).toHaveLength(5001);
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', description: 'inbox.messageTooLong' }));
   });
+});
+
+it('a microphone that cannot be used says so', () => {
+  expect(toastSpy).not.toHaveBeenCalled();
+  net.micError = 'Permission denied';
+  fireEvent.click(screen.getByLabelText('inbox.recordVoice'));
+  type('x');
+  expect(toastSpy).toHaveBeenCalledWith({ title: 'inbox.micUnavailable', variant: 'destructive' });
+  type('xy');
+  expect(toastSpy).toHaveBeenCalledTimes(1);
 });

@@ -140,6 +140,11 @@ export default function TeamChatPanel() {
   // Switching colleague drops a voice note still being recorded.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { recorder.cancel(); }, [peerId]);
+  // A microphone that was refused or is missing: said, or the button would seem dead.
+  useEffect(() => {
+    if (recorder.error) toast({ title: t('inbox.micUnavailable'), variant: 'destructive' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recorder.error]);
 
   const onFilePicked: React.ChangeEventHandler<HTMLInputElement> = (e) => {
     const file = e.target.files?.[0];

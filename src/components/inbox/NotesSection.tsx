@@ -129,10 +129,19 @@ export function NotesSection({ conversationId, workspaceId, currentUserId, t }: 
             isUpdating={updateNote.isPending && updatingId === n.id}
             onUpdate={async (body) => {
               setUpdatingId(n.id);
-              try { await updateNote.mutateAsync({ noteId: n.id, body }); }
-              finally { setUpdatingId(null); }
+              try {
+                await updateNote.mutateAsync({ noteId: n.id, body });
+                return true;
+              } catch {
+                toast({ title: t('inbox.noteUpdateFailed'), variant: 'destructive' });
+                return false;
+              } finally { setUpdatingId(null); }
             }}
-            onDelete={() => deleteNote.mutate(n.id)}
+            onDelete={() => {
+              deleteNote.mutateAsync(n.id).catch(() => {
+                toast({ title: t('inbox.noteDeleteFailed'), variant: 'destructive' });
+              });
+            }}
             t={t}
           />
         ))}

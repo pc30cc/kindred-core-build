@@ -161,8 +161,9 @@ export const api = {
       } else throw e
     }
   },
-  aiSayNow: (conversationId: string, body: string, voice: 'specialist' | 'assistant') =>
-    send('POST', `/api/ai-agent/conversations/${conversationId}/ai-say-now`, { body, attribution: voice }),
+  /** The model writes the message before the server answers, hence the wait; `key` makes a repeat safe. */
+  aiSayNow: (conversationId: string, body: string, voice: 'specialist' | 'assistant', key: string) =>
+    send('POST', `/api/ai-agent/conversations/${conversationId}/ai-say-now`, { body, attribution: voice, client_message_id: key }, undefined, 90_000),
   workspaceMembers: async (workspaceId: string) =>
     (await get<{ members: WorkspaceMember[] }>('/api/workspace-members', { workspaceId })).members,
   notes: async (conversationId: string, workspaceId: string) =>

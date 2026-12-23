@@ -49,7 +49,7 @@ export function Composer({
   sending: boolean
   /** `key` identifies the first message, so the server can tell a repeat. Answers with what was not sent, null when all was. */
   onSend: (text: string, files: PendingFile[], key: string) => Promise<Unsent | null>
-  onSayNow?: (text: string, voice: 'specialist' | 'assistant') => Promise<boolean>
+  onSayNow?: (text: string, voice: 'specialist' | 'assistant', key: string) => Promise<boolean>
   /** Saved replies: available when this is a visitor conversation the operator is answering. */
   canned?: { workspaceId: string; context: CannedContext } | null
   placeholder?: string
@@ -193,9 +193,12 @@ export function Composer({
     if (capabilities.aiManaged) {
       if (!body || !onSayNow || sayNowBusy) return
       setSayNowBusy(true)
-      const ok = await onSayNow(body, voice)
+      const ok = await onSayNow(body, voice, keyOf(`${voice}: ${body}`))
       setSayNowBusy(false)
-      if (ok) setText('')
+      if (ok) {
+        attempt.current = null
+        setText('')
+      }
       return
     }
     if ((!body && files.length === 0) || sending) return

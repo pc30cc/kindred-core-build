@@ -16,6 +16,10 @@ import { resolve } from 'node:path';
 import * as React from 'react';
 import * as ReactJsxRuntime from 'react/jsx-runtime';
 import * as ReactDom from 'react-dom';
+import { vi } from 'vitest';
+
+// The first test of a file waits for its bundle.
+vi.setConfig({ testTimeout: 30_000 });
 
 type Packages = Record<string, unknown>;
 

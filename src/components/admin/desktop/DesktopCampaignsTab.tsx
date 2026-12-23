@@ -4,8 +4,8 @@
  * Each row is one creative a desktop app shows: an ad card in the
  * placements ticked here, or an announcement in the banner strip at the top
  * of the app. Targeting is by app, by billing plan (none ticked = every
- * plan) and by schedule; texts are per locale with Persian, then English, as
- * fallbacks.
+ * plan) and by schedule; texts are per locale; a reader without their own
+ * gets the edition's first (Persian in Iran, English abroad).
  * The app fetches GET /api/desktop-app/campaigns every few minutes, so a
  * change here reaches running copies without a restart.
  *
@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/hooks/use-toast';
+import { useEdition } from '@/hooks/useEdition';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField } from '@/components/admin/settings/SettingsFields';
 import {
@@ -118,8 +119,15 @@ function status(c: DesktopCampaign): 'live' | 'scheduled' | 'ended' | 'off' {
   return 'live';
 }
 
+/** The same order as the server's toClient (server/services/desktopApp/campaigns.ts). */
+function useFallbackLocales(): readonly CampaignLocale[] {
+  const { isInternational } = useEdition();
+  return isInternational ? ['en', 'tr', 'fa'] : ['fa', 'en'];
+}
+
 export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform } = {}) {
   const { t, locale } = useTranslation();
+  const fallback = useFallbackLocales();
   const { data, isLoading } = useDesktopCampaigns(platform);
   const plans = useAdminPlanOptions();
   const save = useSaveDesktopCampaign();
@@ -135,7 +143,8 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
 
   const titleOf = (c: DesktopCampaign) => {
     const own = c.text?.[locale as CampaignLocale]?.title;
-    return c.name || own || c.text?.fa?.title || c.text?.en?.title || t('admin.desktopApp.campaigns.untitled');
+    const other = fallback.map((l) => c.text?.[l]?.title).find(Boolean);
+    return c.name || own || other || t('admin.desktopApp.campaigns.untitled');
   };
 
   const onSave = async () => {
@@ -365,7 +374,8 @@ function CampaignEditor({
   const togglePlan = (slug: string, on: boolean) =>
     set({ target_plans: on ? [...new Set([...value.target_plans, slug])] : value.target_plans.filter((x) => x !== slug) });
   const placements = value.kind === 'ad' ? AD_PLACEMENTS : ALL_PLACEMENTS;
-  const preview = value.text.fa?.title || value.text.en?.title ? value.text.fa?.title ? value.text.fa : value.text.en : null;
+  const shown = useFallbackLocales().find((l) => value.text[l]?.title);
+  const preview = shown ? value.text[shown] : null;
 
   return (
     <div className="space-y-5">

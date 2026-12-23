@@ -78,12 +78,16 @@ if (!process.env.DATABASE_POOL_MAX?.trim()) {
 
 console.log('[worker] starting', { kinds: [...KINDS] });
 
-// Node's default for an unhandled rejection is to kill the process — and
-// with it every loop this container runs. Log it instead, never silently.
-// (The intelligence loop registers its own handlers too; this covers all
-// other kinds.)
+// Node's default for an unhandled rejection, and for an error thrown in an
+// event callback, is to kill the process — and with it every loop this
+// container runs. Log it instead, never silently, as the API process does
+// (server/lib/asyncErrors.ts). (The intelligence loop registers its own
+// handlers too; this covers all other kinds.)
 process.on('unhandledRejection', (reason) => {
   console.error('[worker] unhandledRejection:', reason);
+});
+process.on('uncaughtException', (err, origin) => {
+  console.error(`[worker] uncaughtException (${origin}):`, err);
 });
 
 async function main() {

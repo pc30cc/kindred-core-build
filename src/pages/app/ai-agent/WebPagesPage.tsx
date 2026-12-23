@@ -118,6 +118,15 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
       else crawlNotStarted(e, t('aiAgent.webPages.retryFailed'));
     }
   }
+  async function setRefreshInterval(s: DataSource, refresh_interval: RefreshInterval) {
+    try {
+      const { item } = await aiAgentApi.updateDataSource(s.id, { refresh_interval });
+      setItems((all) => all.map((other) => (other.id === s.id ? { ...other, refresh_interval: item.refresh_interval } : other)));
+      toast({ title: t('aiAgent.webPages.refreshChanged'), description: refresh_interval === 'manual' ? undefined : t('aiAgent.webPages.refreshHint') });
+    } catch (e: unknown) {
+      toast({ title: t('aiAgent.webPages.refreshChangeFailed'), description: errorText(e), variant: 'destructive' });
+    }
+  }
   async function remove(s: DataSource) {
     if (!confirm(t('aiAgent.webPages.deleteConfirm', { name: s.name }))) return;
     try { await aiAgentApi.deleteDataSource(s.id); refresh(); }
@@ -216,7 +225,8 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium text-sm">{s.name}</span>
                       <StatusBadge status={s.status} t={t} />
-                      <Badge variant="outline" className="text-[10px]">{REFRESH_LABEL[s.refresh_interval] ? t(REFRESH_LABEL[s.refresh_interval]) : s.refresh_interval}</Badge>
+                      <RefreshSelect value={s.refresh_interval} onChange={(v) => setRefreshInterval(s, v)}
+                        className="h-6 w-auto gap-1 rounded-full px-2 text-[10px] font-semibold" />
                     </div>
                     {s.base_url && (
                       <a href={s.base_url} target="_blank" rel="noreferrer" dir="ltr"
@@ -280,6 +290,23 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
       <NewWebsiteDialog open={open} onOpenChange={setOpen} workspaceId={wsId}
         registeredDomain={primaryDomain} onCreated={() => { setOpen(false); refresh(); }} />
     </div>
+  );
+}
+
+/** When a website source is synced again: by hand only, or on its own every day, week or month. */
+function RefreshSelect({ value, onChange, className }: {
+  value: RefreshInterval; onChange: (v: RefreshInterval) => void; className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as RefreshInterval)}>
+      <SelectTrigger className={className} aria-label={t('aiAgent.webPages.dialog.refresh')}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {(Object.keys(REFRESH_LABEL) as RefreshInterval[]).map((v) => (
+          <SelectItem key={v} value={v}>{t(REFRESH_LABEL[v])}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -352,17 +379,12 @@ function NewWebsiteDialog({
             </div>
             <div className="space-y-1.5">
               <Label>{t('aiAgent.webPages.dialog.refresh')}</Label>
-              <Select value={form.refresh_interval} onValueChange={(v) => setForm((f) => ({ ...f, refresh_interval: v as RefreshInterval }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="manual">{t('aiAgent.webPages.dialog.refreshManual')}</SelectItem>
-                  <SelectItem value="daily">{t('aiAgent.webPages.dialog.refreshDaily')}</SelectItem>
-                  <SelectItem value="weekly">{t('aiAgent.webPages.dialog.refreshWeekly')}</SelectItem>
-                  <SelectItem value="monthly">{t('aiAgent.webPages.dialog.refreshMonthly')}</SelectItem>
-                </SelectContent>
-              </Select>
+              <RefreshSelect value={form.refresh_interval} onChange={(v) => setForm((f) => ({ ...f, refresh_interval: v }))} />
             </div>
           </div>
+          {form.refresh_interval !== 'manual' && (
+            <p className="text-[11px] text-muted-foreground">{t('aiAgent.webPages.refreshHint')}</p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.webPages.dialog.cancel')}</Button>

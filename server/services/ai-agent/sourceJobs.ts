@@ -36,9 +36,12 @@ export interface SourceSyncJob {
   updated_at: string;
 }
 
+/** The queue place a job has unless it is given another (the column's default). */
+const DEFAULT_PRIORITY = 100;
+
 export async function enqueueSourceSyncJob(
   config: ServerConfig,
-  args: { workspaceId: string; sourceId: string; jobType?: string; createdBy?: string | null; metadata?: Record<string, unknown> },
+  args: { workspaceId: string; sourceId: string; jobType?: string; createdBy?: string | null; metadata?: Record<string, unknown>; priority?: number },
 ): Promise<SourceSyncJob> {
   const sb = getServiceClient(config);
   const jobType = args.jobType || 'website_sync';
@@ -65,6 +68,7 @@ export async function enqueueSourceSyncJob(
       status: 'queued',
       created_by: args.createdBy ?? null,
       metadata: args.metadata || {},
+      ...(args.priority === undefined ? {} : { priority: args.priority }),
     })
     .select('*')
     .single();
@@ -79,10 +83,12 @@ export type QueuedWebsiteCrawl =
 
 /**
  * The one way a website crawl is started, whatever asks for it (a sync, a
- * retry, a rebuild): the source's job that already waits or runs is the
+ * retry, a rebuild, the source's refresh interval): the source's job that already waits or runs is the
  * answer; otherwise the new one counts towards the plan's monthly sync jobs
  * (-1 is no ceiling, and platform admins are not counted against it).
  * `afterFailureOnly` starts one only when the source's latest job failed.
+ * `priority` is the job's place in the queue (100 unless given, the lowest
+ * number first); a waiting job someone asks for again takes the better one.
  */
 export async function queueWebsiteCrawl(
   config: ServerConfig,
@@ -94,6 +100,7 @@ export async function queueWebsiteCrawl(
     metadata?: Record<string, unknown>;
     afterFailureOnly?: boolean;
     withoutPlanLimit?: boolean;
+    priority?: number;
   },
 ): Promise<QueuedWebsiteCrawl> {
   const sb = getServiceClient(config);
@@ -106,7 +113,11 @@ export async function queueWebsiteCrawl(
   };
 
   const active = await latestJob(['queued', 'running']);
-  if (active) return { ok: true, job: active, reused: true };
+  if (active) {
+    const priority = args.priority ?? DEFAULT_PRIORITY;
+    await sb.from('ai_source_sync_jobs').update({ priority }).eq('id', active.id).eq('status', 'queued').gt('priority', priority);
+    return { ok: true, job: active, reused: true };
+  }
   if (args.afterFailureOnly && (await latestJob())?.status !== 'failed') {
     return { ok: false, error: 'no_failed_job' };
   }

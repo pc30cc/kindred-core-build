@@ -9769,6 +9769,9 @@ const tr: TranslationKeys = {
       deleteConfirm: '"{{name}}" web sitesi kaynağı silinsin mi?',
       deleteFailed: 'Silme başarısız oldu',
       addFailed: 'Kaynak eklenemedi',
+      refreshChanged: 'Yenileme ayarı değişti',
+      refreshChangeFailed: 'Yenileme ayarı değiştirilemedi',
+      refreshHint: 'Her otomatik yenileme, planınızın aylık senkronizasyon işlerinden birini kullanır.',
       status: {
         active: 'Aktif',
         syncing: 'Senkronize ediliyor',

@@ -38,6 +38,10 @@ Create one service per worker below, all from the same repo and the same
    - `WORKER_KIND=intelligence`
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
 2. **Source Sync Worker** — website syncs and the AI agent's uploaded files.
+   Syncs come from the panel's buttons and, for a website with a refresh
+   interval (daily, weekly, monthly), from the backend's hourly ticker
+   (`server/services/ai-agent/sourceRefreshTicker.ts`); both count in the
+   plan's monthly sync jobs, and the worker takes the buttons' jobs first.
    It runs one job at a time, so a file waits behind a crawl; a second
    container with `WORKER_KIND=file-ingest` takes files at once.
    - `WORKER_KIND=source-sync`

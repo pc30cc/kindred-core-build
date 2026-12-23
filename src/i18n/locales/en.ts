@@ -9786,6 +9786,9 @@ const en = {
       deleteConfirm: 'Delete website source "{{name}}"?',
       deleteFailed: 'Delete failed',
       addFailed: 'Could not add source',
+      refreshChanged: 'Refresh changed',
+      refreshChangeFailed: 'Could not change the refresh',
+      refreshHint: "Each automatic refresh uses one of your plan's monthly sync jobs.",
       status: {
         active: 'Active',
         syncing: 'Syncing',

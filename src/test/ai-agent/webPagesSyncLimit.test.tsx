@@ -3,7 +3,7 @@
  * a sync and for the retry of a failed one, and a retry that is no longer
  * needed only brings the list up to date.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'acme' }) }));
@@ -20,6 +20,7 @@ const { toast, api } = vi.hoisted(() => ({
     getDataSourceJobs: vi.fn(),
     syncDataSource: vi.fn(),
     retryFailedSourceJob: vi.fn(),
+    updateDataSource: vi.fn(),
   },
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast }));
@@ -59,5 +60,32 @@ describe('website sources: a sync the plan does not allow', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'aiAgent.webPages.retrySync' }));
     await waitFor(() => expect(api.listDataSources).toHaveBeenCalledTimes(2));
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('website sources: the refresh interval', () => {
+  beforeAll(() => { Element.prototype.scrollIntoView = () => {}; }); // jsdom has none; the select's list calls it
+  const picker = () => screen.findByRole('combobox', { name: 'aiAgent.webPages.dialog.refresh' });
+  const pick = async (option: string) => {
+    fireEvent.keyDown(await picker(), { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: option }), { key: 'Enter' });
+  };
+
+  it('is changed on the source itself, with what an automatic refresh uses', async () => {
+    api.updateDataSource.mockResolvedValue({ item: { refresh_interval: 'weekly' } });
+    render(<WebPagesPage embedded />);
+    expect(await picker()).toHaveTextContent('aiAgent.webPages.dialog.refreshManual');
+    await pick('aiAgent.webPages.dialog.refreshWeekly');
+    await waitFor(() => expect(api.updateDataSource).toHaveBeenCalledWith('src-1', { refresh_interval: 'weekly' }));
+    await waitFor(async () => expect(await picker()).toHaveTextContent('aiAgent.webPages.dialog.refreshWeekly'));
+    expect(toast).toHaveBeenCalledWith({ title: 'aiAgent.webPages.refreshChanged', description: 'aiAgent.webPages.refreshHint' });
+  });
+
+  it('stays what it is when the change was not saved', async () => {
+    api.updateDataSource.mockRejectedValue(new Error('owner_or_admin_required'));
+    render(<WebPagesPage embedded />);
+    await pick('aiAgent.webPages.dialog.refreshDaily');
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'aiAgent.webPages.refreshChangeFailed' })));
+    expect(await picker()).toHaveTextContent('aiAgent.webPages.dialog.refreshManual');
   });
 });

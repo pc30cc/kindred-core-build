@@ -9767,6 +9767,9 @@ const fa: TranslationKeys = {
       deleteConfirm: 'منبع وب‌سایت «{{name}}» حذف شود؟',
       deleteFailed: 'حذف ناموفق بود',
       addFailed: 'افزودن منبع ممکن نشد',
+      refreshChanged: 'زمان بازخوانی تغییر کرد',
+      refreshChangeFailed: 'تغییر زمان بازخوانی ممکن نشد',
+      refreshHint: 'هر بازخوانی خودکار یکی از همگام‌سازی‌های ماهانه پلنت را مصرف می‌کند.',
       status: {
         active: 'فعال',
         syncing: 'در حال همگام‌سازی',

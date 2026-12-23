@@ -46,6 +46,34 @@ public class InboxTests
     }
 
     [Fact]
+    public void Chats_outside_the_scope_or_on_screen_do_not_use_up_the_three_notifications()
+    {
+        var now = DateTimeOffset.UtcNow;
+        Conversation[] fresh =
+        [
+            Conv("a", now, assigned: "someone"), Conv("b", now), Conv("c", now, assigned: "someone"),
+            Conv("open", now, assigned: "me"), Conv("m1", now, assigned: "me"), Conv("m2", now, assigned: "me"),
+            Conv("m3", now, assigned: "me"), Conv("m4", now, assigned: "me"),
+        ];
+        var assignedOnly = new NotificationPrefs(PushScope: "assigned");
+        Assert.Equal(["m1", "m2", "m3"], NotificationRules.ToAnnounce(fresh, assignedOnly, "me", onScreen: "open").Select(c => c.Id));
+        Assert.Equal(["a", "b", "c"], NotificationRules.ToAnnounce(fresh, new NotificationPrefs(), "me", onScreen: null).Select(c => c.Id));
+    }
+
+    [Fact]
+    public void A_message_that_could_not_be_decided_is_new_again_at_the_next_look()
+    {
+        var t0 = DateTimeOffset.UtcNow;
+        var rules = new NotificationRules();
+        rules.Fresh([Conv("a", t0), Conv("b", t0)]);
+        var later = new[] { Conv("a", t0.AddSeconds(5)), Conv("b", t0.AddSeconds(5)) };
+        rules.Defer(rules.Fresh(later));
+        // "b" was read elsewhere in the meantime.
+        Assert.Equal(["a"], rules.Fresh([later[0], later[1] with { UnreadCount = 0 }]).Select(c => c.Id));
+        Assert.Empty(rules.Fresh(later));
+    }
+
+    [Fact]
     public void Quiet_hours_wrap_past_midnight()
     {
         var p = new NotificationPrefs(QuietHoursEnabled: true, QuietHoursStart: "22:00", QuietHoursEnd: "07:00", QuietHoursTimezone: "UTC");

@@ -14,6 +14,7 @@
  */
 
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
+import { cutText } from '../../../shared/cutText.js';
 import {
   BoundedFetchError,
   assertPublicHttpUrl,
@@ -197,7 +198,7 @@ export function quickRepliesFromReplyMarkup(
       if (!label) return null;
       return {
         content_type: 'text',
-        title: label.slice(0, 20),
+        title: cutText(label, 20),
         payload: String(button?.callback_data ?? label).slice(0, 1000),
       };
     })

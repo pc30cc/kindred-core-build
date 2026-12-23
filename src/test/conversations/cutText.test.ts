@@ -2,14 +2,21 @@
 /**
  * Text is cut between characters, never inside one (shared/cutText.ts), and
  * the places that cut a customer's text for storage or for a push use it: a
- * subject, a chunk of the knowledge base, a mail's snippet, a push line.
+ * subject, a chunk of the knowledge base, a mail's snippet, a push line, the
+ * label of a bot's button. A document of ours holds no half character even
+ * when a string in it does (shared/wholeJson.ts).
  */
 import { simpleParser } from 'mailparser';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toYahooParsedMessage } from '../../../channels/mail/yahoo/client';
+import { sendMessage as sendInstagram } from '../../../channels/providers/instagram/client';
+import { sendMessage as sendWhatsApp } from '../../../channels/providers/whatsapp/client';
+import type { ServerConfig } from '../../../server/config';
+import { runtimeComplete } from '../../../server/services/ai/runtimeClient';
 import { chunkBusinessProfile, chunkText } from '../../../server/services/ai-agent/knowledgeIndex/chunker';
 import { subjectFromBody } from '../../../server/services/platformSupport/text';
 import { cutPoint, cutText } from '../../../shared/cutText';
+import { wholeJson } from '../../../shared/wholeJson';
 
 const HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
@@ -78,5 +85,43 @@ describe('a Yahoo mail', () => {
 describe('a support thread subject', () => {
   it('is cut between characters', () => {
     expect(subjectFromBody(`${'s'.repeat(78)}😀 more`)).toBe(`${'s'.repeat(78)}…`);
+  });
+});
+
+describe('a document sent out', () => {
+  const sent: string[] = [];
+  const answer = (body: unknown) => vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: RequestInit) => {
+    sent.push(String(init?.body));
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }));
+  afterEach(() => {
+    sent.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it('is what JSON.stringify writes, but for a NUL and half a character', () => {
+    for (const value of [{ a: 'سلام 😀', b: [1, null, 'x\n"\\'] }, 'C:\\u0000\\ud83d', '\\\\ud83d', {}, null]) {
+      expect(wholeJson(value)).toBe(JSON.stringify(value));
+    }
+    expect(JSON.parse(wholeJson({ ['k\ud83d']: 'a\u0000b\ud83d', c: ['\ude00😀'] }))).toEqual({ 'k\ufffd': 'a\ufffdb\ufffd', c: ['\ufffd😀'] });
+  });
+
+  it('to the AI runtime: a prompt whose quoted text was cut inside a character is still sent whole', async () => {
+    answer({ ok: true, response: { text: 'ok', provider: 'openai', model: 'm' } });
+    const config = { aiRuntimeBaseUrl: 'https://runtime.test', aiRuntimeInternalSecret: 'secret' } as unknown as ServerConfig;
+    await runtimeComplete(config, { provider: 'openai', apiKey: 'k', model: 'm' }, { workspaceId: 'w', prompt: 'سلام 😀'.slice(0, 6) });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toMatch(/\\ud[89a-f]/);
+    expect(JSON.parse(sent[0]).request.prompt).toBe('سلام \ufffd');
+  });
+
+  it("to WhatsApp and Instagram: a button's label is cut between characters", async () => {
+    const label = `${'d'.repeat(19)}😀 sales`;
+    const replyMarkup = { inline_keyboard: [[{ text: label, callback_data: 'dept:1' }]] };
+    answer({ messages: [{ id: 'm1' }], message_id: 'm1' });
+    await sendWhatsApp(JSON.stringify({ phone_number_id: '1', access_token: 't' }), { chatId: '2', text: 'سلام', replyMarkup });
+    await sendInstagram(JSON.stringify({ ig_account_id: '1', access_token: 't' }), { chatId: '2', text: 'سلام', replyMarkup });
+    expect(JSON.parse(sent[0]).interactive.action.buttons[0].reply.title).toBe('d'.repeat(19));
+    expect(JSON.parse(sent[1]).message.quick_replies[0].title).toBe('d'.repeat(19));
   });
 });

@@ -5,7 +5,8 @@
  *
  * The visitor's messages wait while their conversation is being subscribed,
  * and the thread is read from history once: whatever happens on the way,
- * the messages go and every reply ends up in the thread.
+ * the messages go and every reply ends up in the thread. A network that went
+ * away and came back is a new connection, whether or not the socket noticed.
  *
  * @vitest-environment jsdom
  */
@@ -86,8 +87,28 @@ function start(opts: { subscribe?: () => ApiAnswer | Promise<ApiAnswer>; thread?
 }
 const subscribed = (): ApiAnswer => ({ body: { vendor: 'centrifugo', channel: CHANNEL, token: 'sub' } });
 
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+/** The browser's own word on the network, and its event. */
+function network(on: boolean, say = false) {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: on });
+  if (say) window.dispatchEvent(new Event(on ? 'online' : 'offline'));
+}
+
+/** What a widget listens to is let go after its test: an earlier one must not answer the next one's events. */
+const listening: Array<() => void> = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+  const add = window.addEventListener.bind(window);
+  vi.spyOn(window, 'addEventListener').mockImplementation(((type: string, fn: EventListener, o?: AddEventListenerOptions) => {
+    listening.push(() => window.removeEventListener(type, fn, o));
+    add(type, fn, o);
+  }) as typeof window.addEventListener);
+});
+afterEach(() => {
+  while (listening.length) listening.pop()!();
+  network(true);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('a subscription that fails', () => {
   it('once: the message written meanwhile goes as soon as the next try is in', async () => {
@@ -191,5 +212,32 @@ describe('a reply published before the conversation is live', () => {
     await tick(300);
     expect(t.shows('second')).toBe(1);
     expect(t.shows('hello')).toBe(1);
+  });
+});
+
+describe('a network that went away for a moment', () => {
+  it('leaves nothing waiting, though the socket outlived it and said nothing', async () => {
+    const t = start();
+    await tick(300);
+    expect(t.state()).toBe('online');
+    network(false, true);
+    await tick(2_000);
+    t.h.runtime.__test.send('hello');
+    expect(t.sent()).toEqual([]);
+    // It comes and goes a few times: one new connection, not one each time.
+    for (let i = 0; i < 3; i++) { network(true, true); await tick(200); network(false, true); await tick(200); }
+    network(true, true);
+    t.thread.push(agent('m2', 'second'));
+    await tick(3_000);
+    expect(t.state()).toBe('online');
+    expect(t.sent()).toEqual(['hello']);
+    expect(t.shows('second')).toBe(1);
+    expect(sockets).toHaveLength(2);
+    expect(live()).toBe(1);
+    // The replaced one closes at last: nothing changes.
+    sockets[0].closed();
+    await tick(30_000);
+    expect(t.state()).toBe('online');
+    expect(sockets).toHaveLength(2);
   });
 });

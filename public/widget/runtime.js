@@ -3772,6 +3772,9 @@
       return (row.metadata && row.metadata.client_message_id) || null;
     }
 
+    /** When the server stored this row, in ms (NaN when it does not say). */
+    function serverTimeOf(row) { return new Date(row.time || NaN).getTime(); }
+
     function mergeIncoming(incoming) {
       lastMergedNewAiMessage = null;
       if (!incoming || !incoming.length) return false;
@@ -3779,6 +3782,17 @@
       var messages = s.messages.slice();
       var seenIds = Object.assign({}, s.seenIds);
       var changed = false;
+
+      // The server's time of what is on screen already (`serverAt`; the
+      // visitor's own bubbles show the device's): new rows take their place by it.
+      var times = {};
+      incoming.forEach(function (m) {
+        if (m.id) times[m.id] = serverTimeOf(m);
+        if (sendKeyOf(m)) times[sendKeyOf(m)] = serverTimeOf(m);
+      });
+      messages.forEach(function (b) {
+        b.serverAt = times[b.__id] || times[b.localId] || b.serverAt;
+      });
 
       incoming.forEach(function (m) {
         if (hiddenRow(m)) return;
@@ -3907,16 +3921,17 @@
         if (m.metadata && m.metadata.source === 'ai_agent_intro') {
           for (var li = 0; li < messages.length; li++) {
             if (!messages[li].introLocal) continue;
-            messages[li] = Object.assign({}, messages[li], { __id: id, introLocal: false, metadata: m.metadata });
+            messages[li] = Object.assign({}, messages[li], { __id: id, introLocal: false, metadata: m.metadata, serverAt: serverTimeOf(m) });
             changed = true;
             return;
           }
         }
 
-        messages.push({
+        var row = {
           body: text,
           sender: sender,
           time: m.time ? new Date(m.time) : new Date(),
+          serverAt: serverTimeOf(m),
           __id: id,
           attachment: m.attachment || null,
           // Operator identity surfaced by /poll and /history. Used by the
@@ -3952,12 +3967,22 @@
             text: m.reply_to.kind ? systemRowText(t, ctx.locale, m.reply_to.kind, m.reply_to.meta) : m.reply_to.text,
             senderType: m.reply_to.sender_type,
           } : null,
-        });
+        };
+        // In the server's order, whatever order rows come in: what a history
+        // brings may be older than a reply that came live meanwhile. A bubble
+        // whose server time is not known yet holds nothing back.
+        var place = messages.length;
+        for (var p = place - 1; p >= 0; p--) {
+          if (!messages[p].serverAt) continue;
+          if (!(messages[p].serverAt > row.serverAt)) break;
+          place = p;
+        }
+        messages.splice(place, 0, row);
         // Live-arrival marker for the typewriter reveal — the caller (the
         // realtime/poll transport handler) reads this after merge to know
         // whether a NEW AI reply just landed, as opposed to bootstrapHistory
         // replaying the past. Last one wins if a batch has more than one.
-        if (senderTypeRaw === 'ai') lastMergedNewAiMessage = messages[messages.length - 1];
+        if (senderTypeRaw === 'ai') lastMergedNewAiMessage = row;
         changed = true;
       });
 

@@ -162,6 +162,11 @@ do not amend the invariant.
    seconds without an ack (`SUBSCRIBE_WAIT_MS` in `runtime.js`), a chat opened
    without a network is `offline` until the browser says it is back, and a
    driver that was replaced no longer changes the state.
+9. **One bubble per message, in the server's order.** The server's copy of a
+   message this tab sent takes that message's bubble, told by the key of its
+   send (`metadata.client_message_id`, on every delivery path); rows are placed
+   by the server's time, never the device's; a `/poll` answer moves nothing
+   once the conversation it was asked for has changed.
 
 ---
 

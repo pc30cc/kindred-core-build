@@ -6,7 +6,9 @@
  *     by the key the send carried (`metadata.client_message_id`), whatever
  *     comes first, the copy or the answer to the send, and however many
  *     messages say the same words. Only a row without a key is told by its
- *     words.
+ *     words;
+ *   - rows are drawn in the server's order whatever order they come in: what a
+ *     reconnect brings is older than a reply that came live meanwhile.
  *
  * @vitest-environment jsdom
  */
@@ -136,5 +138,71 @@ describe('the server\'s copy of a message this tab sent', () => {
     b.onAccepted({ conversationId: 'c2', messageId: 's2' });
     await flush(5);
     expect(ids(h)).toEqual(['old', 's1', 's2']);
+  });
+});
+
+describe('the thread\'s order', () => {
+  it('a reply that came live before the history of a reconnect stays below what was missed', async () => {
+    const history = { c1: [agent('m1', 0)] };
+    const h = await thread({ history, holdHistory: true });
+    history.c1.push(agent('m2', 10), agent('m3', 20), agent('m4', 30));
+    h.emitReconnect();
+    h.emitMessages([agent('m4', 30)]);
+    await flush(5);
+    h.releaseHistory();
+    await flush(5);
+    expect(ids(h)).toEqual(['m1', 'm2', 'm3', 'm4']);
+    const drawn = h.body.textContent || '';
+    expect(drawn.indexOf('text of m3')).toBeGreaterThan(-1);
+    expect(drawn.indexOf('text of m3')).toBeLessThan(drawn.indexOf('text of m4'));
+  });
+
+  it('the history was read before that reply was stored: the same', async () => {
+    const history = { c1: [agent('m1', 0)] };
+    const h = await thread({ history, holdHistory: true });
+    history.c1.push(agent('m2', 10), agent('m3', 20));
+    h.emitReconnect();
+    h.emitMessages([agent('m4', 30)]);
+    await flush(5);
+    h.releaseHistory();
+    await flush(5);
+    expect(ids(h)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('the visitor\'s own message takes the server\'s time, not the device\'s: what was missed goes on its right side', async () => {
+    const history = { c1: [agent('m1', 0)] };
+    const h = await thread({ history, holdHistory: true });
+    h.runtime.__test.send('mine');
+    const [a] = sends(h);
+    a.onAccepted({ conversationId: 'c1', messageId: 's1' });
+    h.emitReconnect();
+    h.emitMessages([agent('m4', 30)]);
+    history.c1.push(agent('m2', 10), own('s1', 'mine', 15, a.clientMessageId), agent('m3', 20), agent('m4', 30));
+    h.releaseHistory();
+    await flush(5);
+    expect(ids(h)).toEqual(['m1', 'm2', 's1', 'm3', 'm4']);
+  });
+
+  it('a new reply goes below the visitor\'s own message, whatever the device\'s clock says', async () => {
+    const h = await thread();
+    h.runtime.__test.send('mine');
+    h.emitMessages([agent('m2', 10)]);
+    expect(ids(h)).toEqual(['m1', undefined, 'm2']);
+  });
+
+  it('a row that does not say its time goes last', async () => {
+    const h = await thread();
+    const untimed = agent('m3', 0);
+    delete untimed.time;
+    h.emitMessages([agent('m2', 10), untimed]);
+    h.emitMessages([agent('m4', 20)]);
+    expect(ids(h)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('two rows of one moment keep the order they came in', async () => {
+    const h = await thread();
+    h.emitMessages([agent('m2', 10), agent('m3', 10)]);
+    h.emitMessages([agent('m4', 10)]);
+    expect(ids(h)).toEqual(['m1', 'm2', 'm3', 'm4']);
   });
 });

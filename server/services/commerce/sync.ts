@@ -380,14 +380,9 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   ));
 
   try {
-    while (hasMore && pagesThisRun < MAX_PAGES_PER_RUN && performance.now() - runStartedAt < MAX_RUN_MS) {
+    while (hasMore && page <= MAX_CATALOG_PAGES && pagesThisRun < MAX_PAGES_PER_RUN && performance.now() - runStartedAt < MAX_RUN_MS) {
       if (lease.lost) {
         console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
-        return;
-      }
-      if (page > MAX_CATALOG_PAGES) {
-        console.warn('[commerce.sync] catalogue larger than a walk may be, stopped', { jobId: job.id, connectionId: job.connection_id });
-        await failJob(config, job, 'catalog_too_large', true);
         return;
       }
       const pageRequestedAt = new Date().toISOString();
@@ -440,6 +435,13 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       hasMore = more;
       page += 1;
       pagesThisRun += 1;
+    }
+
+    if (hasMore && page > MAX_CATALOG_PAGES) {
+      // Told here, not at the next claim, which would start the walk over.
+      console.warn('[commerce.sync] catalogue larger than a walk may be, stopped', { jobId: job.id, connectionId: job.connection_id });
+      await failJob(config, job, 'catalog_too_large', true);
+      return;
     }
 
     if (hasMore) {

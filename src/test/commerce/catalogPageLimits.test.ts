@@ -229,10 +229,26 @@ describe('a walk that would not end', () => {
     expect(jobUpdates).toEqual([{ status: 'succeeded' }]);
   });
 
+  it('ends at the last page it may read when a run ends there too', async () => {
+    shop = { count: 1_000_000, weight: 0 };
+    cursorRow = at(3_981); // twenty pages from the end: what a store without a pause reads in one run
+    await runSyncJobOnce(CONFIG, job());
+    expect(asked.map((a) => a.page)).toEqual(Array.from({ length: 20 }, (_, i) => 3_981 + i));
+    expect(jobUpdates).toHaveLength(1);
+    expect(jobUpdates[0]).toMatchObject({ status: 'dead_letter', last_error_code: 'catalog_too_large' });
+  });
+
   it('takes at most fifty products from a page', async () => {
     trouble = () => json({ products: Array.from({ length: 5_000 }, (_, i) => ({ externalId: String(i + 1), title: 'P' })), has_more: false });
     await runSyncJobOnce(CONFIG, job());
     expect(indexed).toEqual(ids(1, 50));
+
+    // Read in five, a page of a store that ignores per_page is no larger.
+    indexed = [];
+    const whole = trouble;
+    trouble = (perPage) => (perPage === 50 ? timedOut() : whole(perPage));
+    await runSyncJobOnce(CONFIG, job());
+    expect(indexed).toEqual(ids(1, 10));
   });
 
   it('adds nothing to an index that already keeps more than 200,000 of its products', async () => {

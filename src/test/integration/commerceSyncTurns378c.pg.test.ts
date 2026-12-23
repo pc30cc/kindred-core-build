@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
- * The commerce sync worker's queue and what one shop can do to it, against a
- * database built by the whole chain (378c included) and the real data layer:
- * the real claim, runs and index writes, over stores that are made up here.
+ * How shops share the commerce sync worker's queue, against a database built
+ * by the whole chain (378c included) and the real data layer: the real claim,
+ * runs and index writes, over stores that are made up here.
  *
  *   378c a job that goes back to the queue goes behind the ones waiting
  *        there: a shop whose walk takes many runs takes its turn, and the

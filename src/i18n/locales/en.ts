@@ -8591,7 +8591,7 @@ const en = {
         kbDraft: 'kb_article (draft / unpublished)',
         qnaDisabled: 'qna (disabled)',
         learningPendingRejected: 'learning candidate (pending / rejected)',
-        sourcesInactive: 'data_source (paused / failed / deleted)',
+        sourcesInactive: 'data_source (paused / deleted)',
         chunksInactive: 'chunk (status != active)',
         crossWorkspace: 'cross-workspace data',
         spam: 'spam conversation content',

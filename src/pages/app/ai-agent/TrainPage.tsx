@@ -43,7 +43,7 @@ const CONTRACT_LABEL = new Map<string, TranslationKey>([
   ['kb_article (draft / unpublished)', 'aiAgent.train.contract.kbDraft'],
   ['qna (disabled)', 'aiAgent.train.contract.qnaDisabled'],
   ['learning candidate (pending / rejected)', 'aiAgent.train.contract.learningPendingRejected'],
-  ['data_source (paused / failed / deleted)', 'aiAgent.train.contract.sourcesInactive'],
+  ['data_source (paused / deleted)', 'aiAgent.train.contract.sourcesInactive'],
   ['chunk (status != active)', 'aiAgent.train.contract.chunksInactive'],
   ['cross-workspace data', 'aiAgent.train.contract.crossWorkspace'],
   ['spam conversation content', 'aiAgent.train.contract.spam'],

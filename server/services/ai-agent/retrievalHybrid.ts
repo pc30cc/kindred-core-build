@@ -436,7 +436,7 @@ export async function retrieveHybridSources(
     //   - ai_knowledge_chunks: status = 'active' only, current workspace_id only
     //   - Vector phase below applies the same workspace_id + status='active' filters
     //   - No cross-workspace data, no pending/rejected learning candidates,
-    //     no draft/unpublished KB, no disabled Q&A, no deleted/paused/failed sources.
+    //     no draft/unpublished KB, no disabled Q&A, no paused/deleted sources.
 
     // Each kind is searched whole, in the database (knowledgeSearch.ts).
     const [qna, arts, chunks] = await Promise.all([
@@ -673,7 +673,8 @@ export async function retrieveHybridSources(
           activeParentBySrc.set(r.id as string, 'website');
         }
       }
-      // A web_page chunk is eligible iff its derived parent website is active.
+      // A web_page chunk is eligible iff its derived parent website may answer
+      // (active, syncing or failed; never paused or deleted: sourcePolicy.ts).
       for (const [chunkSrcId, parent] of webPageChunkParent.entries()) {
         if (activeParentBySrc.get(parent) === 'website') eligibleWebPages.add(chunkSrcId);
       }

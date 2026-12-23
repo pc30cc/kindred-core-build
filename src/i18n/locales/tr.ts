@@ -8574,7 +8574,7 @@ const tr: TranslationKeys = {
         kbDraft: 'Bilgi bankası taslakları ve yayımlanmamış makaleler',
         qnaDisabled: 'Devre dışı soru-cevaplar',
         learningPendingRejected: 'Bekleyen veya reddedilen öğrenme adayları',
-        sourcesInactive: 'Duraklatılmış, hatalı veya silinmiş kaynaklar',
+        sourcesInactive: 'Duraklatılmış veya silinmiş kaynaklar',
         chunksInactive: 'Etkin olmayan parçalar',
         crossWorkspace: 'Diğer çalışma alanlarının verileri',
         spam: 'Spam olarak işaretlenen sohbetlerin içeriği',

@@ -154,24 +154,24 @@ describe('H7 — file inactive', () => {
 describe('H8 — website inactive / web_page parent derivation', () => {
   it('website row: reason=website_not_active', async () => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({
-      ai_data_sources: [makeDataSourceRow({ id: 'site-failed', workspace_id: WS_A, source_type: 'website', status: 'failed' })],
+      ai_data_sources: [makeDataSourceRow({ id: 'site-paused', workspace_id: WS_A, source_type: 'website', status: 'paused' })],
     }));
     const r = await getSourceHealth(CONFIG, WS_A, {});
-    const it_ = itemFor(r.items, 'site-failed');
+    const it_ = itemFor(r.items, 'site-paused');
     expect(it_?.eligible).toBe(false);
     expect(it_?.reason).toBe('website_not_active');
   });
 
   it('web_page item (derived parent): inactive parent website -> reason=website_not_active, using the existing parent derivation', async () => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({
-      ai_data_sources: [makeDataSourceRow({ id: 'site-failed2', workspace_id: WS_A, source_type: 'website', status: 'failed' })],
+      ai_data_sources: [makeDataSourceRow({ id: 'site-paused2', workspace_id: WS_A, source_type: 'website', status: 'paused' })],
       ai_knowledge_chunks: [makeChunkRow({
-        id: 'c5', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-failed2:h1',
-        status: 'active', metadata: { parent_source_id: 'site-failed2' },
+        id: 'c5', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-paused2:h1',
+        status: 'active', metadata: { parent_source_id: 'site-paused2' },
       })],
     }));
     const r = await getSourceHealth(CONFIG, WS_A, { sourceType: 'web_page' });
-    const it_ = itemFor(r.items, 'site-failed2:h1');
+    const it_ = itemFor(r.items, 'site-paused2:h1');
     expect(it_?.eligible).toBe(false);
     expect(it_?.reason).toBe('website_not_active');
   });

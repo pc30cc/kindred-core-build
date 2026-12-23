@@ -8572,7 +8572,7 @@ const fa: TranslationKeys = {
         kbDraft: 'پیش‌نویس‌ها و مقاله‌های منتشرنشدهٔ پایگاه دانش',
         qnaDisabled: 'پرسش و پاسخ‌های غیرفعال',
         learningPendingRejected: 'نامزدهای یادگیری در انتظار یا ردشده',
-        sourcesInactive: 'منابع متوقف‌شده، دارای خطا یا حذف‌شده',
+        sourcesInactive: 'منابع متوقف‌شده یا حذف‌شده',
         chunksInactive: 'بخش‌های غیرفعال',
         crossWorkspace: 'داده‌های فضاهای کاری دیگر',
         spam: 'محتوای گفتگوهای هرزنامه',

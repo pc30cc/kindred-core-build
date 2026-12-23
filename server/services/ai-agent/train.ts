@@ -89,7 +89,7 @@ const RETRIEVAL_BLOCKED = [
   'kb_article (draft / unpublished)',
   'qna (disabled)',
   'learning candidate (pending / rejected)',
-  'data_source (paused / failed / deleted)',
+  'data_source (paused / deleted)',
   'chunk (status != active)',
   'cross-workspace data',
   'spam conversation content',
@@ -255,7 +255,8 @@ export async function buildTrainOverview(
         source_id: s.id as string,
       });
     }
-    if (s.status === 'failed') {
+    // A source that had synced before is 'active' again after a sync that failed (sourceJobs.ts).
+    if (s.status === 'failed' || (s.status === 'active' && s.last_error)) {
       warnings.push({
         code: 'source_failed',
         severity: 'error',

@@ -28,11 +28,6 @@
   var SUPPORTED_LOCALES = ['en', 'fa', 'tr'];
   /** The visitor's pick of language (localStorage); l.js reads it too, to start that language early. */
   var LOCALE_KEY = 'ccw_locale';
-  var LOCALE_META = {
-    en: { label: 'English', short: 'EN', dir: 'ltr' },
-    fa: { label: 'فارسی', short: 'فا', dir: 'rtl' },
-    tr: { label: 'Türkçe', short: 'TR', dir: 'ltr' },
-  };
   // Every language's strings, each a block opened by a `// @locale <id>`
   // line, the last closed by `// @locale-end`. The build
   // (scripts/call-widget-hash.js, scripts/build/runtimeLocales.mjs) also
@@ -232,23 +227,16 @@
   function badEmail(v) { return !!v && !EMAIL.test(v); }
 
   /**
-   * CC-2H Phase 5 — Map common LiveKit transport failures to
-   * actionable, secret-free messages: the key of the widget's own
-   * sentence (I18N), so it reads in the visitor's language; null for
-   * anything else (the raw text is never shown).
+   * CC-2H Phase 5 — Why the room refused the visitor, from LiveKit's words:
+   * the connect status and the key of the widget's own sentence (I18N), so
+   * it reads in the visitor's language. The raw text is never shown.
    */
-  function friendlyConnectError(raw) {
-    var s = sanitize(String(raw || '')).toLowerCase();
-    if (s.indexOf('v1 rtc path') >= 0 || s.indexOf('rtc/v1') >= 0 || s.indexOf('404') >= 0 && s.indexOf('validate') >= 0) {
-      return 'err_media_rtc_v1';
-    }
-    if (s.indexOf('connection refused') >= 0 || s.indexOf('1006') >= 0) {
-      return 'err_media_unreachable';
-    }
-    if (s.indexOf('expired') >= 0 || s.indexOf('unauthorized') >= 0 || s.indexOf('invalid token') >= 0) {
-      return 'token_expired';
-    }
-    return null;
+  function connectFailure(raw) {
+    var s = sanitize(raw).toLowerCase();
+    if (/expired|unauthorized|invalid token/.test(s)) return ['token_expired'];
+    if (/rtc\/v1|v1 rtc/.test(s)) return ['rtc_v1_unsupported', 'err_media_rtc_v1'];
+    return ['room_connect_failed', /404/.test(s) && /validate/.test(s) ? 'err_media_rtc_v1'
+      : /connection refused|1006/.test(s) ? 'err_media_unreachable' : 'err_try_again'];
   }
 
   // ── Visitor-side ringback (on-hold) audio ────────────────────────────
@@ -573,24 +561,12 @@
     this.runtimeAssetSuffix = '';
     this.activeSessionKey = '';
     this.session = null;
-    this.callId = null;
-    this.call = null;
-    this.callbackId = null;
-    this.error = null;
-    this.queueStartedAt = null;
     this.timer = null;
     this.poll = null;
     this.open = false;
-    this.operatorName = null;
-    this.callStartedAt = null;
     this.callTimer = null;
     this.transferring = false;
-    this.endedCallId = null;
-    this.endedDuration = 0;
-    this.ratingSubmitted = false;
-    this.ratingSending = false;
-    this.ratingValue = 0;
-    this.ratingComment = '';
+    this._forget();
     this.formData = {
       name: '', email: '', phone: '', subject: '', message: '',
       call_type: 'voice', consent: false, department_id: '',
@@ -600,12 +576,9 @@
     };
     this.callbackOpenedAt = 0;
     this.callbackCooldownUntil = 0;
-    // Contract §3: the key of the callback form's error (E15), the camera
-    // the browser refused (E7), the visitor's connection (E12), the level
-    // meter running (E20), the label closed for the session (E14), the
-    // callback booked for later (E11).
-    this.errorKey = null;
-    this.cameraDenied = false;
+    // Contract §3: the visitor's connection (E12), the level meter running
+    // (E20), the label closed for the session (E14), the callback booked for
+    // later (E11).
     this.connectionQuality = null;
     this.audioMeterLive = false;
     this.labelDismissed = false;
@@ -614,6 +587,19 @@
     this.availableLocales = ['en'];
     this.localeStorageKey = LOCALE_KEY;
   }
+
+  /**
+   * What one call, or one form, leaves behind: the call and its line, its
+   * media, its rating, the last callback request (E3; the booked one stays
+   * on the launcher until its time, E11) and the error with its key (E15).
+   */
+  CallCenterWidgetCtor.prototype._forget = function () {
+    this.callId = this.call = this.queueStartedAt = this.queuePosition = this.queueEta = this.connectStatus = this.joinInfo = this.error = this.errorKey
+      = this.operatorName = this.callStartedAt = this.endedCallId = this.callbackId = this._lastAgentId = null;
+    this.micOn = this.camOn = this.cameraDenied = this.ratingSubmitted = this.ratingSending = false;
+    this.endedDuration = this.ratingValue = 0;
+    this.ratingComment = '';
+  };
 
   /** A part of the bootstrap (`config`, `departments`, …), an empty object when it has none. */
   CallCenterWidgetCtor.prototype._of = function (part) {
@@ -982,7 +968,7 @@
     var cfg = this.bootstrap.config || {};
     // Prime audio output inside this click handler so the ringback can
     // actually play later, after the async /calls/request round-trip.
-    try { Ringback.prime(); } catch (_) {}
+    Ringback.prime();
     this.formData.call_type = callType;
     // Auto-select sole department for the chosen channel, otherwise reset.
     var depts = this._of('departments');
@@ -1007,7 +993,7 @@
     var self = this;
     // Re-prime in case the user reached submitCall via the pre-call form
     // (a different click than the initial Voice/Video button).
-    try { Ringback.prime(); } catch (_) {}
+    Ringback.prime();
     // Start while still inside the click gesture. Starting after the
     // /calls/request promise resolves is blocked by Safari/Chrome autoplay
     // rules on many devices, even if the AudioContext was primed earlier.
@@ -1133,24 +1119,13 @@
     var self = this;
     this.stopTimer();
     this.timer = setInterval(function () {
+      // Every second: the wait's clock, and the callback offer once its time has come.
       if (self.state === STATES.QUEUE) self.render();
-      // Re-render once when the offer-callback threshold is crossed so the
-      // button appears without waiting for the next status poll.
-      if (self.state === STATES.QUEUE && !self._calloutShown) {
-        var caps = self._of('capabilities');
-        var th = self._of('queue_experience').offer_callback_after_seconds || 0;
-        var elapsed = self.queueStartedAt ? Math.floor((Date.now() - self.queueStartedAt) / 1000) : 0;
-        if (caps.callback && th > 0 && elapsed >= th) {
-          self._calloutShown = true;
-          self.render();
-        }
-      }
     }, 1000);
   };
   CallCenterWidgetCtor.prototype.stopTimer = function () {
-    if (this.timer) clearInterval(this.timer);
+    clearInterval(this.timer);
     this.timer = null;
-    this._calloutShown = false;
   };
 
   // ── In-call duration timer (visitor-side) ──────────────────────────
@@ -1162,7 +1137,8 @@
     }, 1000);
   };
   CallCenterWidgetCtor.prototype.stopCallTimer = function () {
-    if (this.callTimer) { try { clearInterval(this.callTimer); } catch (_) {} this.callTimer = null; }
+    clearInterval(this.callTimer);
+    this.callTimer = null;
   };
 
   CallCenterWidgetCtor.prototype.submitRating = function () {
@@ -1189,7 +1165,7 @@
     this.poll = setInterval(function () { self.pollOnce(); }, 5000);
     self.pollOnce();
   };
-  CallCenterWidgetCtor.prototype.stopPolling = function () { if (this.poll) clearInterval(this.poll); this.poll = null; };
+  CallCenterWidgetCtor.prototype.stopPolling = function () { clearInterval(this.poll); this.poll = null; };
 
   /** The status's operator reference as this release sends it (callWidget.ts operatorReference). */
   var AGENT_REF = /^[0-9a-f]{16}$/;
@@ -1204,7 +1180,7 @@
       var c = r.body.call; if (!c) return;
       self.call = c;
       if (typeof r.body.position === 'number') self.queuePosition = r.body.position;
-      try { Ringback.setQueuePosition(self.queuePosition); } catch (_) {}
+      Ringback.setQueuePosition(self.queuePosition);
       if (typeof r.body.eta_seconds === 'number') self.queueEta = r.body.eta_seconds;
       // Track operator name + detect transfer (operator changed mid-call).
       var newOpName = r.body.operator_name || null;
@@ -1283,7 +1259,7 @@
         self.state = STATES.ENDED; self.render(); return;
       }
       if (isLive(c.state)) {
-        if (!self.transferring) { try { Ringback.setPhase('ring'); } catch (_) {} }
+        if (!self.transferring) Ringback.setPhase('ring');
         if (self.state !== STATES.IN_CALL) {
           Ringback.stop();
           self.state = STATES.IN_CALL; self.render();
@@ -1300,7 +1276,7 @@
         // Keep playing soft hold music + announcement; do NOT ring just
         // because the visitor is first in queue. Ringing is reserved for
         // when the server actually marks the call as ringing/active.
-        try { Ringback.setPhase('hold'); } catch (_) {}
+        Ringback.setPhase('hold');
         if (self.state === STATES.QUEUE) self.render();
       }
     });
@@ -1312,14 +1288,12 @@
     this.api('/api/call-widget/calls/' + id + '/join-token', { method: 'POST' }).then(function (r) {
       if (self.callId !== id) return;
       if (!r.ok) {
-        self.connectStatus = 'pending';
-        self.render(); return;
+        return self._media('pending');
       }
       self.joinInfo = r.body;
-      self.connectStatus = 'token_ready';
-      self.render();
+      self._media('token_ready');
       self.connectMedia();
-    }).catch(function () { if (self.callId === id) { self.connectStatus = 'pending'; self.render(); } });
+    }).catch(function () { if (self.callId === id) self._media('pending'); });
   };
 
   // ─── Room tuning + early device capture ────────────────────────────
@@ -1401,19 +1375,13 @@
     var connect = info.connect || {};
     if (!connect.supported || !connect.server_url || !info.token) {
       var reason = connect.reason || 'media_not_configured';
-      self.connectStatus = reason === 'livekit_url_missing' ? 'provider_client_not_configured'
-        : reason === 'provider_client_not_supported' ? 'provider_client_not_supported'
-        : 'media_not_configured';
-      self.render();
-      return;
+      return self._media(reason === 'livekit_url_missing' ? 'provider_client_not_configured'
+        : reason === 'provider_client_not_supported' ? reason : 'media_not_configured');
     }
     if (connect.provider !== 'livekit') {
-      self.connectStatus = 'provider_client_not_supported';
-      self.render();
-      return;
+      return self._media('provider_client_not_supported');
     }
-    self.connectStatus = 'loading_media_client';
-    self.render();
+    self._media('loading_media_client');
     var LK = window.LivekitClient || window.LiveKit || null;
     if (!LK && this.loadLiveKitSdk) {
       if (this._mediaLoadPending) return;
@@ -1427,23 +1395,17 @@
         if (self.callId !== pendingCallId || self.joinInfo !== pendingJoinInfo ||
             (self._mediaLoadGeneration || 0) !== pendingGeneration) return;
         if (ready) { self.connectMedia(); return; }
-        self.connectStatus = 'media_client_missing';
-        self.render();
+        self._media('media_client_missing');
       });
       return;
     }
     if (!LK) {
-      self.connectStatus = 'media_client_missing';
-      self.render();
-      return;
+      return self._media('media_client_missing');
     }
     if (!LK.Room) {
-      self.connectStatus = 'media_client_invalid';
-      self.render();
-      return;
+      return self._media('media_client_invalid');
     }
-    self.connectStatus = 'connecting_media';
-    self.render();
+    self._media('connecting_media');
     try {
       var room = new LK.Room(lkRoomOptions());
       self.lkRoom = room;
@@ -1461,7 +1423,7 @@
       // ring; a transfer's hold stops with the transfer, E19).
       var joined = function () {
         self._opJoined = true;
-        if (!self.transferring) { Ringback.stop(); }
+        if (!self.transferring) Ringback.stop();
       };
       // Somebody left, or the room closed. The server is asked first: the
       // call's end or a transfer shows as such, never as a failure before
@@ -1472,8 +1434,7 @@
           if (!late) return;
           clearTimeout(late); late = 0;
           if (self.lkRoom !== room || self.state !== STATES.IN_CALL || (still && !still())) return;
-          self.connectStatus = status;
-          self.render();
+          self._media(status);
         };
         late = setTimeout(show, 2000);
         self.pollOnce().then(show, show);
@@ -1485,7 +1446,7 @@
         ask(/expired|token/i.test(reason) ? 'token_expired' : 'media_disconnected');
       });
       on('Reconnecting', 'reconnecting', function () {
-        self.connectStatus = 'media_reconnecting'; self.render();
+        self._media('media_reconnecting');
       });
       on('Reconnected', 'reconnected', function () {
         self._live(self._remoteCount > 0 ? 'in_call' : 'waiting_for_operator');
@@ -1599,31 +1560,16 @@
         }).then(afterMic, function () {
           pre.dispose();
           if (self.lkRoom !== room) return;
-          self.connectStatus = 'microphone_permission_denied';
-          self.error = self.t('mic_denied');
-          self.render();
+          self._media('microphone_permission_denied', 'mic_denied');
         });
       }).catch(function (err) {
         pre.dispose();
         if (self.lkRoom !== room) return;
-        var rawEm = String(err && err.message || err);
-        var em = sanitize(rawEm).toLowerCase();
-        var friendly = friendlyConnectError(rawEm);
-        if (em.indexOf('expired') >= 0 || em.indexOf('unauthorized') >= 0 || em.indexOf('invalid token') >= 0) {
-          self.connectStatus = 'token_expired';
-        } else if (em.indexOf('rtc/v1') >= 0 || em.indexOf('v1 rtc') >= 0) {
-          self.connectStatus = 'rtc_v1_unsupported';
-          self.error = self.t(friendly || 'err_media_rtc_v1');
-        } else {
-          self.connectStatus = 'room_connect_failed';
-          self.error = self.t(friendly || 'err_try_again');
-        }
-        self.render();
+        var why = connectFailure(String(err && err.message || err));
+        self._media(why[0], why[1]);
       });
     } catch (err) {
-      self.connectStatus = 'room_connect_failed';
-      self.error = self.t('err_try_again');
-      self.render();
+      self._media('room_connect_failed', 'err_try_again');
     }
   };
 
@@ -1637,8 +1583,7 @@
       return after();
     }).catch(function () {
       if (self.lkRoom !== room) return;
-      self.connectStatus = 'microphone_permission_denied';
-      self.render();
+      self._media('microphone_permission_denied');
     });
   };
 
@@ -1711,6 +1656,13 @@
     } catch (_) {}
     this._localVideoEl = null; this._localVideoTrack = null;
     this._stopAudioMeter();
+  };
+
+  /** The media's status shown, with the sentence of `key` when it has one. */
+  CallCenterWidgetCtor.prototype._media = function (status, key) {
+    this.connectStatus = status;
+    if (key) this.error = this.t(key);
+    this.render();
   };
 
   /** The call's live status; a refused microphone keeps its screen (and its retry, E13) whoever joins. */
@@ -1899,26 +1851,11 @@
     Ringback.stop();
     this.clearActiveSession();
     this.stopPolling(); this.stopTimer(); this.stopCallTimer();
-    this.callId = null; this.call = null; this.queueStartedAt = null;
-    this.queuePosition = null; this.queueEta = null;
-    this.connectStatus = null; this.joinInfo = null; this.error = why || null; this.errorKey = null;
-    this.micOn = false; this.camOn = false; this._remoteHolder = null;
-    this.cameraDenied = false;
-    this.operatorName = null;
-    this.callStartedAt = null;
-    this.endedCallId = null;
-    this.endedDuration = 0;
-    // E3: the last callback request goes too (the booked one stays on the
-    // launcher until its time, E11).
-    this.callbackId = null;
+    this._forget();
+    this.error = why || null;
     this.checkBooking();
     // An e-mail left half typed never waits behind a form that does not show it.
     if (badEmail(this.formData.email)) this.formData.email = '';
-    this.ratingSubmitted = false;
-    this.ratingSending = false;
-    this.ratingValue = 0;
-    this.ratingComment = '';
-    this._lastAgentId = null;
     this.state = why ? STATES.ERROR : this.isOnline() ? STATES.ONLINE : STATES.OFFLINE;
     this.render();
   };
@@ -2048,7 +1985,7 @@
       state: this.state,
       open: !!this.open,
       locale: this.locale,
-      direction: (LOCALE_META[this.locale] && LOCALE_META[this.locale].dir) || 'ltr',
+      direction: this.locale === 'fa' ? 'rtl' : 'ltr',
       online: this.isOnline(),
       position: this.position(),
       config: Object.freeze(Object.assign({}, this._of('config'))),

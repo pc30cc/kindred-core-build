@@ -74,7 +74,7 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       const tap = event?.postback
         ? readButtonTap(event.postback.payload, event.postback.title)
         : quickReply ? readButtonTap(quickReply.payload, event.message.text) : null;
-      if (tap && 'callback' in tap) {
+      if (tap?.callback) {
         updates.push({
           update_id: `${mid || messageId}`,
           callback_query: {

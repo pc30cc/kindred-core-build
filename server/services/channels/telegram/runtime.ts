@@ -239,6 +239,7 @@ export async function handleTelegramInboundFlow(
       const locked = settings.menu?.lockWhenOffline === true;
       if (!aiAllowed && !(away && locked)) {
         const picker = await resolveDepartmentPickerScreen(config, {
+          provider,
           settings,
           workspaceId: input.workspaceId,
           conversationId,
@@ -273,7 +274,7 @@ export async function handleTelegramInboundFlow(
       screen = buildMainMenu(settings, locale, fallbackLocale);
     } else if (command === 'faq' && isTelegramMenuEntryEnabled(settings, 'faq')) {
       const faq = await listFaqItems(config, input.workspaceId, locale, fallbackLocale).catch(() => []);
-      screen = buildFaqList(settings, faq, locale, fallbackLocale);
+      screen = buildFaqList(settings, faq, locale, fallbackLocale, { provider });
     } else if (command === 'guides' && isTelegramMenuEntryEnabled(settings, 'guides')) {
       const articles = await listHelpArticles(config, input.workspaceId, locale, fallbackLocale).catch(() => []);
       screen = buildArticleList(settings, articles, 0, locale, fallbackLocale);
@@ -363,7 +364,7 @@ export async function handleTelegramCallbackQuery(
         fallbackLocale,
       });
     } else {
-      screen = await resolveCallbackScreen(config, ctx.workspaceId, settings, data, locale, fallbackLocale);
+      screen = await resolveCallbackScreen(config, ctx.workspaceId, settings, data, locale, fallbackLocale, provider);
     }
     if (!screen) {
       await flush();
@@ -404,7 +405,8 @@ export async function handleTelegramCallbackQuery(
 }
 
 /**
- * `tg:dept` (re-open picker) and `tg:dept:<id>` (choose department) taps.
+ * `tg:dept` (re-open picker), `tg:dept:p:<n>` (its page) and `tg:dept:<id>`
+ * (choose department) taps.
  * The conversation is resolved from the channel's chat id so the choice is
  * stored on the very thread the operator sees in the Inbox.
  */
@@ -421,8 +423,10 @@ async function resolveDepartmentCallback(
     fallbackLocale: string;
   },
 ): Promise<{ text: string; replyMarkup: Record<string, unknown> } | null> {
-  if (args.payload === 'dept') {
+  if (args.payload === 'dept' || args.payload.startsWith('dept:p:')) {
     return reopenDepartmentPicker(config, {
+      provider: args.provider,
+      page: Number.parseInt(args.payload.slice('dept:p:'.length), 10),
       settings: args.settings,
       workspaceId: args.workspaceId,
       locale: args.locale,
@@ -441,6 +445,7 @@ async function resolveDepartmentCallback(
       })
     : null;
   return applyDepartmentChoice(config, {
+    provider: args.provider,
     settings: args.settings,
     workspaceId: args.workspaceId,
     conversationId,
@@ -459,6 +464,7 @@ async function resolveCallbackScreen(
   data: string,
   locale: string,
   fallbackLocale: string,
+  provider: string,
 ): Promise<{ text: string; replyMarkup: Record<string, unknown> } | null> {
   const payload = data.slice('tg:'.length);
 
@@ -476,11 +482,13 @@ async function resolveCallbackScreen(
   if (payload === 'faq' || payload.startsWith('faq:')) {
     if (!isTelegramMenuEntryEnabled(settings, 'faq')) return buildMainMenu(settings, locale, fallbackLocale);
     const faq = await listFaqItems(config, workspaceId, locale, fallbackLocale).catch(() => []);
-    if (payload === 'faq') return buildFaqList(settings, faq, locale, fallbackLocale);
+    if (payload === 'faq' || payload.startsWith('faq:p:')) {
+      return buildFaqList(settings, faq, locale, fallbackLocale, { provider, page: Number.parseInt(payload.slice('faq:p:'.length), 10) });
+    }
     const index = Number.parseInt(payload.slice(4), 10);
     return Number.isFinite(index)
-      ? buildFaqAnswer(settings, faq, locale, index, fallbackLocale)
-      : buildFaqList(settings, faq, locale, fallbackLocale);
+      ? buildFaqAnswer(settings, faq, locale, index, fallbackLocale, { provider })
+      : buildFaqList(settings, faq, locale, fallbackLocale, { provider });
   }
 
   if (payload === 'kb' || payload.startsWith('kb:')) {

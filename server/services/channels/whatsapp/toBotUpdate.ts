@@ -68,7 +68,7 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
           ? readButtonTap(message?.button?.payload, message?.button?.text)
           : readButtonTap(reply?.id, reply?.title);
 
-        if (tap && 'callback' in tap) {
+        if (tap?.callback) {
           updates.push({
             update_id: `${wamid || messageId}`,
             callback_query: {

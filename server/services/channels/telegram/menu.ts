@@ -21,6 +21,7 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../knowledge-base/locks.js';
 import { replaceMarkdownLinks, replaceStartTags, stripTags } from '../../../../shared/markupScan.js';
+import { findBotProvider } from '../../../../shared/channels/botProviders.js';
 import {
   TELEGRAM_COMMAND_ICONS,
   resolveLocalizedMessage,
@@ -216,6 +217,49 @@ export function backKeyboard(
   return { inline_keyboard: [[{ text: menuStrings(settings, locale, fallback).back, callback_data: 'tg:menu' }]] };
 }
 
+// ── Lists longer than one screen ──────────────────────────────────────
+
+/** Which page of a list to show, and on which provider. */
+export type ListView = { provider?: string; page?: number };
+
+/**
+ * One page of a list of buttons. A provider shows only so many of them on one
+ * screen (WhatsApp 10, Instagram 13) and drops the rest: a list that does not
+ * fit, with the `fixed` buttons under it, is shown in pages that leave room
+ * for "previous" and "next".
+ */
+export function listPage<T>(
+  items: T[],
+  view: ListView,
+  fixed: number,
+): { items: T[]; start: number; current: number; pages: number } {
+  // Unknown, or a provider that shows no buttons at all: one page.
+  const max = findBotProvider(view.provider ?? '')?.maxButtonsPerScreen || Infinity;
+  const size = items.length + fixed <= max ? Math.max(items.length, 1) : max - fixed - 2;
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const page = Number.isFinite(view.page) ? Number(view.page) : 0;
+  const current = Math.min(Math.max(page, 0), pages - 1);
+  const start = current * size;
+  return { items: items.slice(start, start + size), start, current, pages };
+}
+
+/** The row that turns the pages, as the article list has it; none for a single page. */
+export function pageButtons(
+  page: { current: number; pages: number },
+  callbackPrefix: string,
+  s: { prev: string; next: string },
+): Button[][] {
+  const nav: Button[] = [];
+  if (page.current > 0) nav.push({ text: s.prev, callback_data: `${callbackPrefix}${page.current - 1}` });
+  if (page.current < page.pages - 1) nav.push({ text: s.next, callback_data: `${callbackPrefix}${page.current + 1}` });
+  return nav.length ? [nav] : [];
+}
+
+/** A list's title, with its page when there is more than one. */
+export function pageTitle(title: string, page: { current: number; pages: number }): string {
+  return page.pages > 1 ? `${title} (${page.current + 1}/${page.pages})` : title;
+}
+
 // ── FAQ ───────────────────────────────────────────────────────────────
 //
 // FAQ answers come from the SAME `ai_agent_qna` rows as the AI assistant's
@@ -272,6 +316,7 @@ export function buildFaqList(
   items: FaqEntry[],
   locale: string | null | undefined,
   fallback?: string | null,
+  view: ListView = {},
 ) {
   const s = menuStrings(settings, locale, fallback);
   if (!items.length) {
@@ -280,12 +325,15 @@ export function buildFaqList(
       replyMarkup: backKeyboard(settings, locale, fallback),
     };
   }
-  const rows: Button[][] = items.map((item, index) => [
-    { text: `${index + 1}. ${shortLabel(item.question)}`, callback_data: `tg:faq:${index}` },
-  ]);
+  const page = listPage(items, view, 1);
+  const rows: Button[][] = page.items.map((item, offset) => {
+    const index = page.start + offset;
+    return [{ text: `${index + 1}. ${shortLabel(item.question)}`, callback_data: `tg:faq:${index}` }];
+  });
+  rows.push(...pageButtons(page, 'tg:faq:p:', s));
   rows.push([{ text: s.back, callback_data: 'tg:menu' }]);
   return {
-    text: `<b>${escapeHtml(s.faqTitle)}</b>\n\n${escapeHtml(s.faqHint)}`,
+    text: `<b>${escapeHtml(pageTitle(s.faqTitle, page))}</b>\n\n${escapeHtml(s.faqHint)}`,
     replyMarkup: { inline_keyboard: rows },
   };
 }
@@ -296,10 +344,11 @@ export function buildFaqAnswer(
   locale: string | null | undefined,
   index: number,
   fallback?: string | null,
+  view: ListView = {},
 ) {
   const s = menuStrings(settings, locale, fallback);
   const item = items[index];
-  if (!item) return buildFaqList(settings, items, locale, fallback);
+  if (!item) return buildFaqList(settings, items, locale, fallback, view);
   return {
     text: `<b>${escapeHtml(item.question)}</b>\n\n${escapeHtml(item.answer)}`,
     replyMarkup: {
@@ -401,17 +450,11 @@ export function buildArticleList(
     { text: `📄 ${shortLabel(article.title, 56)}`, callback_data: `tg:kb:a:${article.id}` },
   ]);
 
-  if (pages > 1) {
-    const nav: Button[] = [];
-    if (current > 0) nav.push({ text: s.prev, callback_data: `tg:kb:p:${current - 1}` });
-    if (current < pages - 1) nav.push({ text: s.next, callback_data: `tg:kb:p:${current + 1}` });
-    if (nav.length) rows.push(nav);
-  }
+  rows.push(...pageButtons({ current, pages }, 'tg:kb:p:', s));
   rows.push([{ text: s.back, callback_data: 'tg:menu' }]);
 
-  const heading = pages > 1 ? `${s.guidesTitle} (${current + 1}/${pages})` : s.guidesTitle;
   return {
-    text: `<b>${escapeHtml(heading)}</b>\n\n${escapeHtml(s.guidesHint)}`,
+    text: `<b>${escapeHtml(pageTitle(s.guidesTitle, { current, pages }))}</b>\n\n${escapeHtml(s.guidesHint)}`,
     replyMarkup: { inline_keyboard: rows },
   };
 }

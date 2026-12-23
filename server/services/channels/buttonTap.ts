@@ -18,7 +18,7 @@ const SHOWN_LABEL_LENGTH = 20;
  *
  * Null when nothing was tapped.
  */
-export function readButtonTap(id: unknown, title: unknown): { callback: string } | { text: string } | null {
+export function readButtonTap(id: unknown, title: unknown): { callback?: string; text?: string } | null {
   const value = String(id ?? '').trim();
   const shown = String(title ?? '').trim();
   if (!value) return shown ? { text: shown } : null;

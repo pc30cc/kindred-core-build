@@ -23,7 +23,7 @@ import {
   type VisibleDepartment,
 } from '../../calls/departments.js';
 import { resolveLocalizedMessage, type TelegramSettings } from './settings.js';
-import { escapeHtml } from './menu.js';
+import { escapeHtml, listPage, menuStrings, pageButtons, pageTitle, type ListView } from './menu.js';
 
 type PickerStrings = { title: string; hint: string; confirmed: (name: string) => string; changed: string };
 
@@ -51,14 +51,18 @@ export function buildDepartmentPicker(
   departments: VisibleDepartment[],
   locale?: string | null,
   fallback?: string | null,
+  view: ListView = {},
 ): TelegramScreen {
   const s = strings(settings, locale, fallback);
-  const rows = departments.map((d) => [
+  const page = listPage(departments, view, 0);
+  const rows = page.items.map((d) => [
     { text: `🏷 ${d.name.slice(0, 48)}`, callback_data: `tg:dept:${d.id}` },
   ]);
   return {
-    text: `<b>${escapeHtml(s.title)}</b>\n\n${escapeHtml(s.hint)}`,
-    replyMarkup: { inline_keyboard: rows },
+    text: `<b>${escapeHtml(pageTitle(s.title, page))}</b>\n\n${escapeHtml(s.hint)}`,
+    replyMarkup: {
+      inline_keyboard: [...rows, ...pageButtons(page, 'tg:dept:p:', menuStrings(settings, locale, fallback))],
+    },
   };
 }
 
@@ -95,6 +99,7 @@ async function patchConversationMeta(
 export async function resolveDepartmentPickerScreen(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
     conversationId: string;
@@ -122,7 +127,7 @@ export async function resolveDepartmentPickerScreen(
     }
 
     await patchConversationMeta(config, args.conversationId, { department_pending: 'true' });
-    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   } catch (err) {
     console.warn('[telegram] department picker error:', err instanceof Error ? err.message : err);
     return null;
@@ -166,6 +171,7 @@ export async function assignConversationDepartment(
 export async function applyDepartmentChoice(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
     conversationId: string | null;
@@ -181,7 +187,7 @@ export async function applyDepartmentChoice(
   const chosen = visible.find((d) => d.id === args.departmentId);
   if (!chosen) {
     if (!visible.length) return null;
-    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+    return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   }
   if (args.conversationId) {
     await assignConversationDepartment(config, {
@@ -198,16 +204,26 @@ export async function applyDepartmentChoice(
   };
 }
 
-/** Re-opens the picker (used by the "change department" button). */
+/** Re-opens the picker (the "change department" button), or turns its page. */
 export async function reopenDepartmentPicker(
   config: ServerConfig,
-  args: { settings: TelegramSettings; workspaceId: string; locale?: string | null; fallbackLocale?: string | null },
+  args: {
+    provider: string;
+    page?: number;
+    settings: TelegramSettings;
+    workspaceId: string;
+    locale?: string | null;
+    fallbackLocale?: string | null;
+  },
 ): Promise<TelegramScreen | null> {
   const visible = await resolveWidgetVisibleDepartments(config, args.workspaceId, 'chat').catch(
     () => [] as VisibleDepartment[],
   );
   if (visible.length < 2) return null;
-  return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
+  return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, {
+    provider: args.provider,
+    page: args.page,
+  });
 }
 
 /**

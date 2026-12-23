@@ -82,7 +82,10 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
 vi.mock('../../../server/services/geo/index.js', () => ({ enrichVisitorSessionGeo: async () => {} }));
 vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({
-  loadEffectiveCallEntitlements: async () => ({ callbacks_enabled: true, visitor_voice_enabled: true, visitor_video_enabled: true }),
+  loadEffectiveCallEntitlements: async () => ({
+    callbacks_enabled: true, visitor_voice_enabled: true, visitor_video_enabled: true,
+    plan: { voice_video: true, voice: true, video: true, call_center: true, call_callbacks: true },
+  }),
 }));
 vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
 vi.mock('../../../server/services/push/index.js', () => ({ notifyCallbackRequest: async () => {} }));

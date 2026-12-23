@@ -8,6 +8,8 @@
  *     answer never arrived resumes the call it already made, and a place in
  *     the line left behind by a call that is over never keeps a new call out
  *     of it.
+ *   - the bootstrap offers the channels a request would be accepted for: the
+ *     plan's as well as the switches'.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -158,6 +160,41 @@ suite('the call widget\'s visitor routes on a real database', () => {
         expect(await calls()).toEqual([{ id: expect.any(String), state: 'cancelled', call_type: 'video' }]);
       } finally {
         await q('ALTER TABLE public.call_queue_entries DROP CONSTRAINT no_more');
+      }
+    });
+  });
+
+  describe('the bootstrap offers what a request would be accepted for', () => {
+    const offered = async () => {
+      const { invalidateCallWidgetBootstrapCache } = await import('../../../server/services/callCenter/bootstrapCache.js');
+      invalidateCallWidgetBootstrapCache();
+      const body = await page();
+      const caps = body.capabilities as Dict;
+      return { voice: caps.voice, video: caps.video, callback: caps.callback, policy: (body.callback_policy as Dict).enabled, session: String(body.session) };
+    };
+
+    it('each channel the plan does not include is not offered, and one it includes is', async () => {
+      expect(await offered()).toMatchObject({ voice: true, video: true, callback: true, policy: true });
+      await plan({ video: false });
+      const noVideo = await offered();
+      expect(noVideo).toMatchObject({ voice: true, video: false, callback: true, policy: true });
+      expect((await request(noVideo.session, { call_type: 'video' })).body).toMatchObject({ error: 'plan_forbidden', capability: 'video' });
+      await plan({ call_callbacks: false });
+      expect(await offered()).toMatchObject({ voice: true, video: true, callback: false, policy: false });
+      await plan({ voice_video: false });
+      expect(await offered()).toMatchObject({ voice: false, video: false, callback: true, policy: true });
+      await plan({ call_center: false, voice_video: false });
+      expect(await offered()).toMatchObject({ voice: false, video: false, callback: false, policy: false });
+    });
+
+    it('a plan that cannot be read is not a plan without calls', async () => {
+      await plan({ video: false });
+      await q('ALTER FUNCTION public.check_workspace_entitlement(uuid, text) RENAME TO check_workspace_entitlement_away');
+      try {
+        gating.clearEntitlementCache();
+        expect(await offered()).toMatchObject({ voice: true, video: true, callback: true, policy: true });
+      } finally {
+        await q('ALTER FUNCTION public.check_workspace_entitlement_away(uuid, text) RENAME TO check_workspace_entitlement');
       }
     });
   });

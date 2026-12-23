@@ -69,6 +69,8 @@ vi.mock('../../../server/services/callCenter/recording.js', () => ({
   computeRecordingCapability: async () => ({ enabled: false }),
   disabledRecordingCapability: () => ({ enabled: false }),
 }));
+const planChannels = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock('../../../server/services/callCenter/planChannels.js', () => ({ loadWorkspaceCallChannels: async () => planChannels.value }));
 vi.mock('../../../server/services/callCenter/departments.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/callCenter/departments.js')>()),
   updateMyAgentPresence: async (_c: unknown, workspaceId: string, userId: string, status: string) => ({ workspace_id: workspaceId, user_id: userId, status }),
@@ -84,7 +86,7 @@ const { onInvalidate } = await import('../../../server/lib/cacheBus.js');
 const server = startTestServer('/api/call-center', callCenterRouter, { supabaseUrl: 'x', supabaseServiceRoleKey: 'z' }, { authUserId: 'u1' });
 afterAll(() => { server.close(); });
 
-type SettingsBody = { settings?: Row; error?: string; details?: { fieldErrors?: Record<string, string[]> } };
+type SettingsBody = { settings?: Row; plan_channels?: unknown; error?: string; details?: { fieldErrors?: Record<string, string[]> } };
 const put = (body: Row) => server.put<SettingsBody>(`/api/call-center/settings?workspaceId=${WS}`, body);
 const get = () => server.get<SettingsBody>(`/api/call-center/settings?workspaceId=${WS}`);
 
@@ -230,6 +232,14 @@ describe('GET settings', () => {
     state.row = row277();
     const again = await get();
     for (const key of DESIGN_COLUMNS) expect(again.body.settings, key).toHaveProperty(key);
+  });
+
+  it('names the channels the plan includes, or null while the plan cannot be read', async () => {
+    const included = { voice: true, video: false, callback: true };
+    planChannels.value = { visitor: { voice: false, video: false, callback: false }, plan: included };
+    expect((await get()).body.plan_channels).toEqual(included);
+    planChannels.value = null;
+    expect((await get()).body.plan_channels).toBeNull();
   });
 });
 

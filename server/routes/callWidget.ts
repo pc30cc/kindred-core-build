@@ -47,6 +47,7 @@ import { publishQueueEvent, publishCallEvent } from '../services/callCenter/real
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
+import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
 import { routeIncomingCall } from '../services/callCenter/routing.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import {
@@ -663,6 +664,15 @@ async function computePublicBootstrap(
     return { ws, disabled: disabledResponse('workspace_disabled'), body: {}, fontName: null, brand: null };
   }
   const effective = computeEffectiveCallCenterCaps(platform, ws);
+  // Only the channels a request would be accepted for: the platform's and the
+  // workspace's switches, and the plan (its own switches alone when it
+  // cannot be read).
+  const allowed = (await loadWorkspaceCallChannels(config, ws.workspace_id))?.visitor;
+  const channels = {
+    voice: effective.voice_enabled && allowed?.voice !== false,
+    video: effective.video_enabled && allowed?.video !== false,
+    callback: effective.callback_enabled && allowed?.callback !== false,
+  };
   // Provider readiness check (don't block bootstrap; reflect in payload)
   let provider_ready = false;
   try {
@@ -761,7 +771,7 @@ async function computePublicBootstrap(
   const logoDirection = edition === 'international' ? await readCallLogoDirection(config, ws.workspace_id) : null;
   // Callback slots: only while the workspace turned them on, from hours that
   // pass the strict shape. The hours themselves are never sent.
-  const slots = effective.callback_enabled
+  const slots = channels.callback
     ? await loadCallbackSlots(config, ws, design, edition, Date.now())
     : null;
   return {
@@ -809,14 +819,12 @@ async function computePublicBootstrap(
         custom_texts: ws.widget_custom_texts || {},
       },
       capabilities: {
-        voice: effective.voice_enabled,
-        video: effective.video_enabled,
-        callback: effective.callback_enabled,
+        ...channels,
         recording: effective.recording_enabled,
         operator_video_visible: ws.operator_video_visible_to_visitor !== false,
       },
       callback_policy: {
-        enabled: effective.callback_enabled,
+        enabled: channels.callback,
         show_when_online: platform.callback_show_when_online,
         cooldown_seconds: platform.callback_min_seconds_between_requests,
         require_contact: platform.callback_require_contact,

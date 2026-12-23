@@ -1581,8 +1581,10 @@ export async function deleteForOwner(
     const result = await handler(storageConfig, fileKey);
     if (owner.kind === 'workspace') {
       const sb = getServiceClient(serverConfig);
-      // Resolve freed bytes from the latest successful upload log for this
-      // (workspace, file_key). The canonical storage_bytes producer (DB trigger
+      // Resolve freed bytes from the latest successful, sized log row of this
+      // (workspace, file_key): an upload is still counted, a delete already
+      // freed it (S3-type and local storage answer the delete of a key that is
+      // gone with success). The canonical storage_bytes producer (DB trigger
       // on storage_usage_logs) decrements only when file_size is present, so
       // missing this lookup would silently leak counter occupancy. We never
       // guess sizes — if no prior upload row is found, file_size stays null
@@ -1591,18 +1593,18 @@ export async function deleteForOwner(
       if (result.success) {
         const { data: prior } = await sb
           .from('storage_usage_logs')
-          .select('file_size')
+          .select('operation, file_size')
           .eq('workspace_id', owner.workspaceId)
           .eq('file_key', fileKey)
-          .eq('operation', 'upload')
+          .in('operation', ['upload', 'delete'])
           .eq('success', true)
           .not('file_size', 'is', null)
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
-        const priorFileSize = (prior as { file_size?: unknown } | null)?.file_size;
-        if (typeof priorFileSize === 'number') {
-          freedBytes = priorFileSize;
+        const last = prior as { operation?: unknown; file_size?: unknown } | null;
+        if (last?.operation === 'upload' && typeof last.file_size === 'number') {
+          freedBytes = last.file_size;
         }
       }
       await logWorkspaceStorageUsage(serverConfig, {

@@ -27,7 +27,7 @@ New monthly rows are seeded by carrying forward the most recent prior period's `
 ## Authoritative write/delete points
 
 - Upload: `uploadFile()` in `server/services/storage/index.ts`. All upload routes (`/api/storage/upload`, `/api/conversation-attachments/:id/upload`, `widgetAttachments`) call this single function, which logs the successful upload **with `file_size = req.data.length`**.
-- Delete: `deleteFile()` in the same file. It now resolves `file_size` from the most recent successful upload log row for the same `(workspace_id, file_key)` and includes it on the delete log row, so the trigger can decrement exactly.
+- Delete: `deleteFile()` in the same file. It resolves `file_size` from the most recent successful, sized log row for the same `(workspace_id, file_key)` — when that row is an upload — and includes it on the delete log row, so the trigger can decrement exactly.
 
 No route handler writes the counter directly. There is no inline counter math anywhere in `server/`.
 
@@ -36,7 +36,7 @@ No route handler writes the counter directly. There is no inline counter math an
 - The trigger ignores `success=false` rows, so failed handler calls and retries that did not actually persist bytes do not affect the counter.
 - The trigger ignores rows with null/zero `file_size`, so legacy delete rows (and any future log row that genuinely lacks a size) are no-ops rather than guessed decrements.
 - A re-upload of the same `file_key` is counted as new bytes (the upload service treats each upload as a fresh persisted blob; there is no overwrite-detection in the storage layer today).
-- A delete after a delete: the second delete's `file_size` lookup will still find the original upload row and would emit a second decrement, but the trigger clamps `storage_bytes` at zero, so it cannot drift negative. In practice provider `deleteHandlers` return `success=false` for a missing object on most providers, in which case the trigger is a no-op anyway.
+- A delete after a delete frees nothing: the latest sized row of the key is then a delete, so the new row carries no `file_size` and the trigger skips it. This matters on S3-type and local storage, whose `deleteHandlers` return `success=true` for a missing object (Bunny returns `success=false`). Guard: `src/test/storage/repeatedDeleteUsage.test.ts`.
 - Decrement is clamped at zero in SQL (`GREATEST(..., 0)`), so any edge case still leaves the counter non-negative.
 
 ## Backfill

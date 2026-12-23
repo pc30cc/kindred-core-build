@@ -168,6 +168,9 @@ function createWindow(): void {
       win?.hide()
     }
   })
+  win.on('closed', () => {
+    win = null
+  })
   win.on('focus', () => {
     win?.flashFrame(false)
     win?.webContents.send('app:focus', true)
@@ -395,8 +398,10 @@ app.on('before-quit', () => {
   quitting = true
 })
 
+// With "keep running in the tray" on, the window is only hidden and this never
+// fires; once the window is really gone, so is the app.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && quitting) app.quit()
+  if (process.platform !== 'darwin') app.quit()
 })
 
 app.on('activate', () => {

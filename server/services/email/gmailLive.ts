@@ -546,7 +546,9 @@ export interface GmailSendInput {
 // already taken the mail; a large one is the likely case. Such a send is not
 // a definite failure: its entry stays, marked `uncertain`, and a retry first
 // asks Gmail for the copy carrying this send's Message-ID, sending again only
-// when there is none. The Message-ID is derived from the request id and the
+// when there is none. It stays uncertain until a retry gets an answer it can
+// return: whatever a later attempt fails on, the one after it asks again.
+// The Message-ID is derived from the request id and the
 // mail itself, so even a retry this process cannot see (another backend, or
 // after a deploy) goes out with the same Message-ID, which a recipient's mail
 // service treats as the same message.
@@ -556,8 +558,19 @@ const recentSends = new Map<string, ReplayEntry>();
 
 /** What one send attempt learnt about its own outcome. */
 interface SendProgress {
-  /** The mail was handed to Gmail and no answer came back (our timeout, a dropped connection). */
+  /** The mail was handed to Gmail, by this attempt or one before it, and may have gone out. */
   outcomeUnknown: boolean;
+}
+
+/**
+ * A failed send Gmail may have taken all the same: no answer came back (our
+ * timeout, a dropped connection), it could not be read, or it was a server
+ * error. A 4xx is a refusal.
+ */
+function mayHaveBeenSent(err: unknown): boolean {
+  if (!(err instanceof GmailError)) return false;
+  if (err.code === 'gmail_timeout' || err.code === 'gmail_network_error') return true;
+  return err.code === 'gmail_provider_error' && !/^Gmail 4\d\d\b/.test(err.detail || '');
 }
 
 function stableMessageId(replayKey: string, fromEmail: string): string {
@@ -587,7 +600,7 @@ export async function sendGmail(
   if (!replayKey) return sendGmailOnce(config, integration, input, subjectForReply, { outcomeUnknown: false });
 
   const messageIdHeader = integration.external_account_id ? stableMessageId(replayKey, integration.external_account_id) : undefined;
-  const progress: SendProgress = { outcomeUnknown: false };
+  const progress: SendProgress = { outcomeUnknown: previous?.uncertain ?? false };
   const result = (async () => {
     if (previous?.uncertain && messageIdHeader) {
       const found = await withGmail(config, integration, (ga, accessToken) => ga.findMessageByRfc822Id(accessToken, messageIdHeader));
@@ -647,10 +660,7 @@ async function sendGmailOnce(
       const sent = await ga.sendMessage(accessToken, outbound, input.threadId);
       return { messageId: sent.gmailId, threadId: sent.threadId };
     } catch (err) {
-      // No answer is not a refusal: Google may have taken it.
-      if (err instanceof GmailError && (err.code === 'gmail_timeout' || err.code === 'gmail_network_error')) {
-        progress.outcomeUnknown = true;
-      }
+      if (mayHaveBeenSent(err)) progress.outcomeUnknown = true;
       throw err;
     }
   });

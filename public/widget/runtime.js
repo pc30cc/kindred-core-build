@@ -2406,6 +2406,46 @@
       setConnectionState('offline');
     }
 
+    // ─── Back to realtime ───
+    // While polling stands in for realtime (it failed, or the server says it
+    // is away) realtime is tried again: when the visitor comes back to the
+    // tab, and by itself after about 4 minutes, each later try of the visit
+    // after a longer wait (30 minutes at most), spread out because an outage
+    // sends every visitor here at once. The loop and every send go on as they
+    // are until the new connection is live on the conversation on screen
+    // (goesLive, below); one that does not get there is let go.
+    var RETRY_MIN_MS = 4 * 60000;
+    var RETRY_MAX_MS = 30 * 60000;
+    var retryTimer = null; // the next try, or the time left to the one under way
+    var retryAt = 0;       // when the wait for the next try began (0: nothing to try)
+    var retries = 0;
+    var attempt = null;    // the try under way, one at a time: { driver }
+    function stopRetrying() {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      var tried = attempt && attempt.driver;
+      attempt = null;
+      retryAt = 0;
+      if (tried && tried !== rtDriver) { try { tried.disconnect(); } catch (_) {} }
+    }
+    function retryLater() {
+      stopRetrying();
+      retryAt = Date.now();
+      var wait = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * Math.pow(2, retries++));
+      retryTimer = setTimeout(retryRealtime, Math.round(wait * (0.75 + Math.random() * 0.5)));
+    }
+    function retryRealtime() {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      if (document.hidden) return; // once the visitor is back
+      attempt = { driver: null };
+      retryTimer = setTimeout(retryLater, CONNECT_WAIT_MS);
+      resolveRealtimeAndStart('reconnect', attempt);
+    }
+    // (A connection that is down starts over when the tab is seen again: triggerWake.)
+    function handleTabVisible() {
+      if (document.visibilityState !== 'visible' || !retryAt || attempt || Date.now() - retryAt < 60000) return;
+      if (fsm && (fsm.get() === 'connected' || fsm.get() === 'connecting')) retryRealtime();
+    }
+
     // ─── Realtime resolver: ask backend which transport to use ───
     //
     // Backend returns one of:
@@ -2417,9 +2457,14 @@
     // Driver vendors ('centrifugo', 'supabase') are dispatched through the
     // resolver module + driver-specific runtime script. Non-driver vendors
     // ('polling_builtin', 'disabled') are handled inline.
-    function resolveRealtimeAndStart(intent) {
+    //
+    // `again`: a try beside the polling that stands in for realtime (above).
+    function resolveRealtimeAndStart(intent, again) {
       var generation = connectionGeneration;
-      liveConversation = null;
+      if (!again) liveConversation = null;
+      function stale() {
+        return manuallyClosed || generation !== connectionGeneration || !!again && attempt !== again;
+      }
       // Every vendor's path below starts with the resolver script: fetch it
       // alongside the request instead of after it.
       ensureResolverModule(function () {});
@@ -2436,7 +2481,7 @@
       })
         .then(function (r) { return r.json(); })
         .then(function (resolved) {
-          if (manuallyClosed || generation !== connectionGeneration) return;
+          if (stale()) return;
           // Phase 6C — refresh the policy snapshot from the realtime
           // negotiation BEFORE we decide which transport to start. The
           // backend may flip force_polling to true even if the lock /
@@ -2452,16 +2497,22 @@
             resolved = resolved || {};
             resolved.vendor = 'polling_builtin';
           }
-          resolvedVendor = (resolved && resolved.vendor) || 'polling_builtin';
-          fallbackPolicy = (resolved && resolved.fallback_policy) || 'lenient';
-          if (resolved && resolved.capabilities) {
-            for (var k in resolved.capabilities) {
-              if (Object.prototype.hasOwnProperty.call(resolved.capabilities, k)) {
-                capabilities[k] = resolved.capabilities[k];
+          var vendor = (resolved && resolved.vendor) || 'polling_builtin';
+          // Polling (or nothing) in place of realtime for now, not the platform's choice.
+          var standsIn = !(resolved && resolved.vendor) || resolved.source === 'fallback';
+          function take() {
+            resolvedVendor = vendor;
+            fallbackPolicy = (resolved && resolved.fallback_policy) || 'lenient';
+            if (resolved && resolved.capabilities) {
+              for (var k in resolved.capabilities) {
+                if (Object.prototype.hasOwnProperty.call(resolved.capabilities, k)) {
+                  capabilities[k] = resolved.capabilities[k];
+                }
               }
+              capabilities.driver = resolvedVendor;
             }
-            capabilities.driver = resolvedVendor;
           }
+          if (!again) take();
 
           function fallback(reason) {
             if (manuallyClosed || generation !== connectionGeneration) return;
@@ -2477,6 +2528,7 @@
             capabilities.supportsPresence = false;
             if (fallbackPolicy === 'lenient') {
               startPolling();
+              retryLater();
               // FSM: 'degraded' makes the fallback explicit. Composer stays
               // sendable (polling can deliver), but diagnostics + future
               // recovery hooks know we are NOT on the primary path.
@@ -2488,32 +2540,33 @@
               else setConnectionState('offline');
             }
           }
-          rtFallback = fallback;
+          if (!again) rtFallback = fallback;
+          var failed = again ? retryLater : fallback;
 
           // Vendor needs a real driver module — load via resolver.
           ensureResolverModule(function (resolver) {
-            if (manuallyClosed || generation !== connectionGeneration) return;
-            var isDriverVendor = !!(resolver && resolver.isDriverVendor(resolvedVendor));
+            if (stale()) return;
+            var isDriverVendor = !!(resolver && resolver.isDriverVendor(vendor));
 
             if (isDriverVendor) {
               // Per-vendor minimal config sanity check before loading.
-              if (resolvedVendor === 'centrifugo' && !(resolved.token && resolved.ws_url)) {
-                fallback('centrifugo_config_missing');
+              if (vendor === 'centrifugo' && !(resolved.token && resolved.ws_url)) {
+                failed('centrifugo_config_missing');
                 return;
               }
-              if (resolvedVendor === 'supabase' && !(resolved.supabase_url && resolved.anon_key)) {
-                fallback('supabase_config_missing');
+              if (vendor === 'supabase' && !(resolved.supabase_url && resolved.anon_key)) {
+                failed('supabase_config_missing');
                 return;
               }
 
-              ensureRealtimeDriver(resolvedVendor, function (mod) {
-                if (manuallyClosed || generation !== connectionGeneration) return;
+              ensureRealtimeDriver(vendor, function (mod) {
+                if (stale()) return;
                 if (!mod || !mod.create) {
-                  fallback(resolvedVendor + '_module_load_failed');
+                  failed(vendor + '_module_load_failed');
                   return;
                 }
                 var hooks = {
-                  onConnectionState: function (s) { onDriverState(s, resolvedVendor); },
+                  onConnectionState: function (s) { onDriverState(s, vendor); },
                   onMessage: function (e) { emit('message', e); },
                   onTyping: function (e) { emit('typing', e); },
                   onPresence: function (e) { emit('presence', e); },
@@ -2548,30 +2601,63 @@
                   },
                   fallbackToPolling: fallback,
                 };
+                // Canonical conversation. FSM is the source of truth for the
+                // active cid — it survives driver swaps and BFCache restores,
+                // so a freshly loaded driver always binds the right channel.
+                function conversationNow() { return (fsm && fsm.getConversation()) || subscribedConversation; }
+                // A try beside polling is heard from the moment it is live on
+                // the conversation on screen (which may have changed since it
+                // started): it takes over from the loop then.
+                function goesLive(name, e) {
+                  if (!again || attempt !== again) return false;
+                  if (name === 'fallbackToPolling' || e === 'reconnecting') {
+                    // Once the driver is done with what it is in the middle of.
+                    setTimeout(function () { if (attempt === again) retryLater(); }, 0);
+                    return false;
+                  }
+                  var on = name === 'onSubscribed' && e ? e.conversationId : null;
+                  if (name !== 'onSubscribed' && e !== 'online') return false;
+                  var cid = conversationNow();
+                  if (on && on !== cid) driver.unsubscribeConversation(on);
+                  if (cid && (name !== 'onSubscribed' || on && on !== cid)) {
+                    driver.subscribeConversation(cid);
+                    return false;
+                  }
+                  rtDriver = driver;
+                  stopRetrying();
+                  stopPolling();
+                  take();
+                  rtFallback = fallback;
+                  liveConversation = null; // its thread is read for what came between
+                  return true;
+                }
                 // A driver that was replaced has no more say (its socket may
                 // close long after the new one is up).
                 var driver = null;
                 Object.keys(hooks).forEach(function (name) {
                   var hook = hooks[name];
-                  hooks[name] = function (e) { if (driver && rtDriver === driver) hook(e); };
+                  hooks[name] = function (e) { if (driver && (rtDriver === driver || goesLive(name, e))) hook(e); };
                 });
-                driver = rtDriver = mod.create(ctx, resolved, hooks);
-                rtDriver.connect();
-                watchConnect();
-                // Resubscribe canonical conversation. FSM is the source of
-                // truth for the active cid — it survives driver swaps and
-                // BFCache restores, so a freshly loaded driver always
-                // re-binds the right channel.
-                var cidNow = (fsm && fsm.getConversation()) || subscribedConversation;
+                driver = mod.create(ctx, resolved, hooks);
+                if (again) again.driver = driver;
+                else rtDriver = driver;
+                driver.connect();
+                if (!again) watchConnect();
+                var cidNow = conversationNow();
                 if (cidNow) {
                   subscribedConversation = cidNow;
-                  rtDriver.subscribeConversation(cidNow);
+                  driver.subscribeConversation(cidNow);
                 }
               });
               return;
             }
 
-            if (resolvedVendor === 'disabled') {
+            if (again) {
+              if (standsIn || !resolver) retryLater(); else stopRetrying();
+              return;
+            }
+
+            if (vendor === 'disabled') {
               // Realtime disabled by admin — REST history still works on demand.
               setConnectionState('offline');
               return;
@@ -2579,13 +2665,16 @@
 
             // polling_builtin (default / fallback) or any unknown vendor.
             startPolling();
+            if (standsIn || !resolver) retryLater();
           });
         })
         .catch(function (err) {
-          if (manuallyClosed || generation !== connectionGeneration) return;
+          if (stale()) return;
+          if (again) { retryLater(); return; }
           // Resolver itself failed → conservative fallback to polling.
           Util.warn('[transport] resolver error, fallback to polling:', err);
           startPolling();
+          retryLater();
         });
     }
 
@@ -2597,6 +2686,7 @@
       if (typeof window !== 'undefined' && window.addEventListener) {
         window.addEventListener('online', handleBrowserOnline);
         window.addEventListener('offline', handleBrowserOffline);
+        document.addEventListener('visibilitychange', handleTabVisible);
       }
       // Read now that the events are heard: it may have changed since init.
       browserOnline = (typeof navigator === 'undefined') ? true : navigator.onLine !== false;
@@ -2615,6 +2705,7 @@
       connectionGeneration++;
       manuallyClosed = true;
       clearOnlineTimer();
+      stopRetrying();
       stopPolling();
       if (rtDriver && rtDriver.disconnect) {
         try { rtDriver.disconnect(); } catch (_) {}
@@ -2623,6 +2714,7 @@
       if (typeof window !== 'undefined' && window.removeEventListener) {
         window.removeEventListener('online', handleBrowserOnline);
         window.removeEventListener('offline', handleBrowserOffline);
+        document.removeEventListener('visibilitychange', handleTabVisible);
       }
       if (fsm) fsm.transition('idle', 'disconnect');
       else setConnectionState('idle');
@@ -2651,6 +2743,8 @@
       Util.log('[transport] forced reconnect');
       clearOnlineTimer();
       clearConnectTimer(); // the new driver has its own time
+      stopRetrying();
+      retries = 0;
       cameBack = true;
       connectionGeneration++;
       manuallyClosed = false;

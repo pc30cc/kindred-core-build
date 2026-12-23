@@ -249,25 +249,27 @@ describe('widgetRateLimit bucket arithmetic', () => {
     expect(passed).toBe(30);
   });
 
-  it('POST /nudge/evaluate (one paid AI answer each): 15 a minute without a cookie however many tokens the address holds, 60 for everything it sends', async () => {
-    const ip = freshIp();
-    const evaluate = async (cookie?: string) => {
-      const { body } = await bootstrap(freshIp());
-      const req = request(app).post('/api/widget/nudge/evaluate')
-        .set('Host', 'api.test').set('X-Forwarded-For', ip).set('Origin', SHOP_ORIGIN)
-        .set('X-Widget-Token', body.session_token);
-      return (await (cookie ? req.set('Cookie', `dvsid=${cookie}`) : req).send({ workspace_id: WS })).status;
-    };
-    const statuses = [];
-    for (let i = 0; i < 16; i++) statuses.push(await evaluate());
-    expect(statuses).toEqual([...Array(15).fill(200), 429]);
+  it('nudge (one paid AI answer each): 10 per visitor, 15 without a cookie, 60 for everything one address sends one workspace', () => {
+    const ip = '45.1.1.8';
+    let anonymous = 0;
+    for (let i = 0; i < 20; i++) if (run('nudge', { ip }) === 200) anonymous++;
+    expect(anonymous).toBe(15);
     let passed = 0;
     for (let v = 0; v < 6; v++) {
       const cookie = cookieValue(`12121212-0000-4000-8000-${String(v).padStart(12, '0')}`);
-      for (let i = 0; i < 11; i++) if ((await evaluate(cookie)) === 200) passed++;
+      for (let i = 0; i < 11; i++) if (run('nudge', { ip, cookie }) === 200) passed++;
     }
     expect(passed).toBe(45); // 60 - the 15 without a cookie, at most 10 a visitor
-    // Its own bucket: the nudges of an address never use up its messages.
+  });
+
+  it('POST /nudge/evaluate counts in the nudge bucket: a new widget token starts no new count, and messages are not used up', async () => {
+    const ip = freshIp();
+    for (let i = 0; i < 15; i++) expect(run('nudge', { ip })).toBe(200);
+    const { body } = await bootstrap(freshIp());
+    const res = await request(app).post('/api/widget/nudge/evaluate')
+      .set('Host', 'api.test').set('X-Forwarded-For', ip).set('Origin', SHOP_ORIGIN)
+      .set('X-Widget-Token', body.session_token).send({ workspace_id: WS });
+    expect(res.status).toBe(429);
     expect(run('message', { ip })).toBe(200);
   });
 

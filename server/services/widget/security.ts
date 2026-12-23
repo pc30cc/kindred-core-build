@@ -253,9 +253,9 @@ const RATE_LIMITS: Record<string, RateLimitCaps> = {
   // from one address together get only 4x it.
   message:        { window: 60, visitor: 15, anonymous: 15, shared: 60 },
   upload:         { window: 60, visitor: 10, anonymous: 10, shared: 40 },
-  // POST /nudge/evaluate: each new evaluation is a paid AI answer, and its
-  // per-session ceiling starts over with every token a bootstrap hands out.
-  // Its own bucket, so an address's nudges never use up its messages.
+  // POST /nudge/evaluate: each new evaluation is a paid AI answer, so it is
+  // counted per visitor and per address, as messages are. Its own bucket: an
+  // address's nudges never use up its messages.
   nudge:          { window: 60, visitor: 10, anonymous: 15, shared: 60 },
   // POST /conversations/:id/transcript: a mail to the visitor's address. The
   // durable limits (3 per conversation, 100 per workspace a day) are the

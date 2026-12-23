@@ -129,9 +129,12 @@ final class PromotionCenter {
     }
 
     private func recordShown() {
+        // Counted before the day is written: `todayCount()` is 0 while the
+        // stored day is an earlier one, and yesterday's count is not today's.
+        let count = todayCount() + 1
         defaults.set(Date(), forKey: Self.lastShownKey)
         defaults.set(today(), forKey: Self.dayKey)
-        defaults.set(todayCount() + 1, forKey: Self.dayCountKey)
+        defaults.set(count, forKey: Self.dayCountKey)
     }
 
     private func todayCount() -> Int {

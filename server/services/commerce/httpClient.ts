@@ -14,6 +14,7 @@ const MAX_RESPONSE_BYTES = 512 * 1024;
 const BULK_TIMEOUT_MS = 30_000;
 const BULK_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_RETRIES = 1; // idempotent GET-shaped reads only
+const RETRY_PAUSE_MS = 250;
 
 export interface CommerceHttpRequest {
   url: string;
@@ -23,9 +24,10 @@ export interface CommerceHttpRequest {
   /** Only GET-shaped reads may be retried — never a mutating call. */
   retryable?: boolean;
   /**
-   * Per-request wall-clock budget. Defaults to TOTAL_TIMEOUT_MS; a caller
-   * working inside a turn deadline (the WHMCS connector) passes what is left
-   * of it, so one slow origin can never outlive the turn.
+   * Wall-clock budget of the call, a second try included. Without it each try
+   * has TOTAL_TIMEOUT_MS; a caller working inside a turn deadline (every
+   * connector) passes what is left of it, so one slow origin can never outlive
+   * the turn.
    */
   timeoutMs?: number;
   /** Response size cap. Defaults to MAX_RESPONSE_BYTES. */
@@ -116,16 +118,18 @@ export async function commerceHttpRequest(req: CommerceHttpRequest): Promise<Com
   // deadline-bounded retry for its idempotent signed POST reads, because a
   // retried POST must carry a FRESH nonce and signature, which only it can mint.
   const attempts = req.retryable && req.method === 'GET' ? MAX_RETRIES + 1 : 1;
+  const deadline = req.timeoutMs === undefined ? Infinity : Date.now() + req.timeoutMs;
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await fetchOnce(req);
+      return await fetchOnce(i === 0 ? req : { ...req, timeoutMs: deadline - Date.now() });
     } catch (err) {
       lastErr = err;
       // Only retry a genuinely retryable transport failure, never a 4xx-shaped
       // application error (those already threw as commerce_invalid_response).
-      if (i < attempts - 1 && err instanceof CommerceError && err.code === 'commerce_live_unavailable') {
-        await new Promise((r) => setTimeout(r, 250));
+      const timeLeft = deadline - Date.now() > RETRY_PAUSE_MS;
+      if (i < attempts - 1 && timeLeft && err instanceof CommerceError && err.code === 'commerce_live_unavailable') {
+        await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
         continue;
       }
       throw err;

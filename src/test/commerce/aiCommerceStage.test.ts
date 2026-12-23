@@ -60,6 +60,8 @@ const CONNECTION = {
 };
 
 let connection: typeof CONNECTION = CONNECTION;
+/** The deadline each call to the store was given. */
+const gatewayDeadlines: Array<number | undefined> = [];
 
 // The index query runs in Postgres; here the rows are supplied directly and
 // the ORing + re-ranking under test happen in searchIndexedProducts itself.
@@ -99,7 +101,8 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
     assertCommerceModuleEntitled: async () => {},
     // Live revalidation: the store answers with the same figures the index
     // holds, which is the normal case for a catalogue nothing just changed.
-    withCommerceConnector: async (_c: unknown, _w: string, _id: string, opts: { correlationId?: string }, fn: (connector: unknown, ctx: unknown) => unknown) => {
+    withCommerceConnector: async (_c: unknown, _w: string, _id: string, opts: { correlationId?: string; deadlineAt?: number }, fn: (connector: unknown, ctx: unknown) => unknown) => {
+      gatewayDeadlines.push(opts.deadlineAt);
       const connector = {
         getProducts: async (_ctx: unknown, ids: string[]) =>
           INDEX_ROWS.filter((r) => ids.includes(r.external_id)).map((r) => ({
@@ -130,12 +133,13 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
 });
 
 const { runCommerceToolStage } = await import('../../../server/services/ai-agent/commerce-tools/runner.js');
+const { COMMERCE_TOOL_DEADLINE_MS } = await import('../../../server/services/ai-agent/commerce-tools/limits.js');
 const { renderToolResults } = await import('../../../server/services/ai-agent/actions/readOnly.js');
 
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as ServerConfig;
 const ask = (question: string) => runCommerceToolStage(CONFIG, { workspaceId: WS, conversationId: null, question });
 
-beforeEach(() => { connection = { ...CONNECTION }; });
+beforeEach(() => { connection = { ...CONNECTION }; gatewayDeadlines.length = 0; });
 
 describe('what the model receives for a store question', () => {
   it('answers a product question with the right product AND its price', async () => {
@@ -205,6 +209,17 @@ describe('what the model receives for a store question', () => {
     // Every revalidated row carries a price — a null here is what the whole
     // toMoney defect looked like from the model's side.
     expect(live.every((r) => r.data.price !== null)).toBe(true);
+  });
+
+  it('gives a call to the store the deadline of the turn, not one of its own', async () => {
+    const before = Date.now();
+    await ask('قیمت ساعت هوشمند پالس چنده؟');
+    const latest = Date.now() + COMMERCE_TOOL_DEADLINE_MS;
+
+    expect(gatewayDeadlines.length).toBeGreaterThan(0);
+    expect(new Set(gatewayDeadlines).size).toBe(1);
+    expect(gatewayDeadlines[0]).toBeGreaterThanOrEqual(before + COMMERCE_TOOL_DEADLINE_MS);
+    expect(gatewayDeadlines[0]).toBeLessThanOrEqual(latest);
   });
 
   it('answers «چی دارید؟» with the catalogue instead of searching for the word "products"', async () => {

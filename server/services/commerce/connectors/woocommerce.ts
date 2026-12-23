@@ -229,6 +229,7 @@ export class WooCommerceConnector implements CommerceConnector {
       headers,
       body: bodyStr || undefined,
       retryable: method === 'GET',
+      timeoutMs: remaining,
     });
 
     if (res.status === 401 || res.status === 403) {

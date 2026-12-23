@@ -293,7 +293,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
       toolsUsed.push(toolName);
       try {
         return await withCommerceConnector(config, input.workspaceId, connection.id, {
-          capability, permission, toolName, conversationId: input.conversationId, correlationId,
+          capability, permission, toolName, conversationId: input.conversationId, correlationId, deadlineAt,
         }, fn);
       } catch (err) {
         const code: CommerceErrorCode = err instanceof CommerceError ? err.code : 'commerce_invalid_response';

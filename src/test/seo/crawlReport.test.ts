@@ -14,6 +14,9 @@
  *   · an address that gave no page (an error, a file, one closed to crawlers)
  *     is reported for that, never as served over HTTP, noindexed or untitled;
  *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap;
+ *   · a robots.txt rule that names a query closes the addresses it names;
+ *   · a page is slow when it was in this crawl, also when its content is the
+ *     same as before;
  *   · whatever a crawl downloads counts in its byte limit, and sitemaps leave
  *     half of it to the pages;
  *   · a crawl that is run again has each of its issues and sitemaps once;
@@ -312,6 +315,34 @@ describe('sitemaps', () => {
     const report = await crawlTheSite();
     expect(report.sitemaps).toEqual([['/gone.xml', 'unreachable'], ['/sitemap.xml', 'valid']]);
     expect(await report.affected('sitemap_errors')).toEqual(['/gone.xml']);
+  });
+});
+
+describe('robots.txt', () => {
+  it('a rule may name the query: the addresses it closes are not visited', async () => {
+    robots.disallow = ['/?s=', '/search?'];
+    site = { '/': page('/?s=shoes', '/?lang=fa', '/search', '/search?q=shoes'), '/?lang=fa': page(), '/search': page(), '/?s=shoes': page(), '/search?q=shoes': page() };
+    const report = await crawlTheSite();
+    expect(await report.affected('robots_blocked')).toEqual(['/?s=shoes', '/search?q=shoes']);
+    expect(fetched.filter((url) => url.includes('shoes'))).toEqual([]);
+    expect(report.pages['/?lang=fa'].http_status).toBe(200);
+    expect(report.pages['/search'].http_status).toBe(200);
+  });
+});
+
+describe('how fast a page answers', () => {
+  it('is what this crawl measured, also when the page itself did not change', async () => {
+    const answering = (ms: number) => ({ ...page(), responseTimeMs: ms });
+    site = { '/': page('/a', '/b'), '/a': answering(3310), '/b': answering(40) };
+    const first = await crawlTheSite();
+    expect(await first.affected('slow_response')).toEqual(['/a']);
+
+    Object.assign(site, { '/a': answering(40), '/b': answering(3310) });
+    const second = await crawlTheSite();
+    expect(await second.affected('slow_response')).toEqual(['/b']);
+    expect([second.pages['/a'].response_time_ms, second.pages['/b'].response_time_ms]).toEqual([40, 3310]);
+    // The older report keeps what it measured.
+    expect(tables.seo_crawl_url_membership.filter((m) => m.crawl_id === first.id).map((m) => m.response_time_ms).sort()).toEqual([3310, 40, 5]);
   });
 });
 

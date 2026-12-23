@@ -277,8 +277,9 @@ async function processPage(
     return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
   }
 
+  // A robots.txt rule is a prefix of the path and its query (`Disallow: /?s=`).
   let path = '/';
-  try { path = new URL(url).pathname || '/'; } catch { /* keep default */ }
+  try { const u = new URL(url); path = u.pathname + u.search; } catch { /* keep default */ }
   if (!isPathAllowedByRobots(path, robotsRules)) {
     await persist(args, url, url, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
     return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };

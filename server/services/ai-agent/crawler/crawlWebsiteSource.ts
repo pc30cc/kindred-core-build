@@ -138,8 +138,8 @@ export async function crawlWebsiteSource(
     }
 
     // Robots
-    const path = new URL(url).pathname || '/';
-    if (!isPathAllowedByRobots(path, robots)) {
+    const { pathname, search } = new URL(url);
+    if (!isPathAllowedByRobots(pathname + search, robots)) {
       summary.pages_skipped += 1;
       await recordPage(sb, opts, url, { status: 'skipped', warning: 'robots_blocked' });
       continue;

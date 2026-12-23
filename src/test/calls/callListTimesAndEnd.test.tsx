@@ -1,12 +1,13 @@
 /**
  * Call center lists that reach back further than today (the visitor's earlier
  * calls on the Live Desk, the Overview's missed calls) say the day with the
- * time; and a live call the server refuses to end from the call log says so.
+ * time; the waits on both pages grow while the queue itself stays as it is;
+ * and a live call the server refuses to end from the call log says so.
  *
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -20,6 +21,7 @@ const h = vi.hoisted(() => ({
   end: vi.fn(),
   toast: vi.fn(),
   invalidated: 0,
+  queue: null as unknown,
 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'agent' }) }));
@@ -27,7 +29,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCalls: () => ({ data: { calls: h.calls } }),
   useCallCenterCallLog: () => ({ data: {}, calls: h.live ? [h.live] : [], hasNextPage: false }),
   useCallCenterCall: (_ws: string, id: string | null) => ({ data: id && h.live ? { call: h.live, events: [], rating: null } : undefined }),
-  useCallCenterQueue: () => ({
+  useCallCenterQueue: () => h.queue ?? ({
     data: { queue: h.live ? [{ id: 'q1', call_session_id: h.live.id, state: 'queued', channel: 'voice', priority: 100, created_at: h.live.created_at, call_session: h.live }] : [] },
     isLoading: false,
   }),
@@ -78,7 +80,7 @@ function mount(page: ReactNode) {
     </QueryClientProvider>,
   );
 }
-beforeEach(() => { h.calls = []; h.live = null; h.end.mockReset(); h.toast.mockReset(); });
+beforeEach(() => { h.calls = []; h.live = null; h.queue = null; h.end.mockReset(); h.toast.mockReset(); });
 afterEach(cleanup);
 
 describe('when an earlier call was', () => {
@@ -94,6 +96,27 @@ describe('when an earlier call was', () => {
     h.calls = [row('c2', 'ended', LAST_WEEK)];
     mount(<LiveQueuePage />);
     expect(await screen.findByText(formatDateTime(LAST_WEEK))).toBeTruthy();
+  });
+});
+
+describe('a caller waiting alone', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  /** The queue as React Query keeps it: the same rows, the same array, until one changes. */
+  const QUEUE = { data: { queue: [] as unknown[] }, isLoading: false };
+
+  it.each([
+    ['Live Desk', () => <LiveQueuePage />, en.callCenter.queue.chips.slaBreached],
+    ['Overview', () => <OverviewPage />, en.callCenter.overview.metrics.slaBreached],
+  ] as const)('%s: is counted once they have waited too long', async (_what, page, label) => {
+    vi.useFakeTimers();
+    h.live = row('c0', 'queued', new Date(Date.now() - 20_000).toISOString());
+    QUEUE.data.queue = [{ id: 'q1', call_session_id: 'c0', state: 'queued', channel: 'voice', priority: 100, created_at: h.live.created_at, call_session: h.live }];
+    h.queue = QUEUE;
+    mount(page());
+    const counted = () => screen.getByText(label).nextElementSibling!.textContent;
+    expect(counted()).toBe('0');
+    await act(async () => { await vi.advanceTimersByTimeAsync(200_000); });
+    expect(counted()).toBe('1');
   });
 });
 

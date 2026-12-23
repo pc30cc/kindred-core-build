@@ -368,8 +368,9 @@ export default function LiveQueuePage() {
   // (shared/callCenter/visitorPageUrl.ts): the request body is theirs to write.
   const selectedPage = detail ? visitorPageUrl(detail.call.page_url, detail.call.origin) : null;
 
-  // Queue analytics
-  const queueStats = useMemo(() => {
+  // Queue analytics, read against the clock on every tick: a caller waiting
+  // alone changes no row, and still waits longer.
+  const queueStats = (() => {
     if (rawQueue.length === 0) return { count: 0, longest: 0, avg: 0, voice: 0, video: 0, breached: 0 };
     const waits = rawQueue.map((q) => elapsedSince(q.created_at));
     const longest = Math.max(...waits);
@@ -378,7 +379,7 @@ export default function LiveQueuePage() {
     const video = rawQueue.length - voice;
     const breached = waits.filter((w) => w > SLA_BREACH_SECONDS).length;
     return { count: rawQueue.length, longest, avg, voice, video, breached };
-  }, [rawQueue]);
+  })();
 
   // Auto-select first queue item — done in effect, not during render
   useEffect(() => {

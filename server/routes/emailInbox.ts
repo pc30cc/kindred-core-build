@@ -25,6 +25,7 @@ import {
   setThreadRead,
   setThreadStarred,
   stageComposeAttachment,
+  composeAttachmentName,
   composeReply,
   getAttachmentFile,
   listChanges,
@@ -285,10 +286,9 @@ emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25
     // return it with /send; nothing is written anywhere in between.
     if (await isLiveInbox(serverConfigOf(req), workspaceId, provider)) {
       if (bytes.byteLength > MAX_INLINE_ATTACHMENT_BYTES) return res.status(413).json({ error: 'attachments_too_large' });
-      const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
       const inline: StagedAttachment = {
         storageKey: `${INLINE_KEY_PREFIX}${bytes.toString('base64')}`,
-        filename: safeName,
+        filename: composeAttachmentName(filename),
         contentType,
         sizeBytes: bytes.byteLength,
       };

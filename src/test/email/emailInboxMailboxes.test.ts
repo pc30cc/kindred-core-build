@@ -282,6 +282,28 @@ describe('with both mailboxes connected', () => {
     expect(state.jobs).toEqual([expect.objectContaining({ jobType: 'yahoo_outbound_message', integrationId: 'int-yahoo' })]);
     expect(gmail.calls).toEqual([]);
   });
+
+  it.each([
+    ['gmail', 'فاکتور مهر.pdf'],
+    ['yahoo', 'فاکتور مهر.pdf'],
+    ['yahoo', 'Teklif ÇŞĞ (son).docx'],
+  ])('a file staged for %s keeps its own name: %s', async (provider, name) => {
+    const staged = await request(app())
+      .post(`/api/email-inbox/${WS}/attachments?provider=${provider}&filename=${encodeURIComponent(name)}`)
+      .set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.status).toBe(200);
+    expect(staged.body.filename).toBe(name);
+    // The storage key stays plain ASCII.
+    expect(staged.body.storageKey).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  it('a staged name holds no path, quote or line break', async () => {
+    const staged = await request(app())
+      .post(`/api/email-inbox/${WS}/attachments?filename=${encodeURIComponent('../../a"b\r\nc.txt')}`)
+      .set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.body.filename).not.toMatch(/["\\/\r\n]/);
+    expect(staged.body.filename).toMatch(/c\.txt$/);
+  });
 });
 
 describe('a named mailbox that is not connected', () => {

@@ -33,21 +33,24 @@ function build(stem: string, extension: string, mime: string): string {
 }
 
 /**
- * The name people see: as it was given, without what no file name may hold
- * (a path, quotes and the other characters Windows refuses, control
- * characters) and without the invisible marks that change the direction a
- * name is read in. The zero-width joiners stay: Persian spells with them.
- * Always with an extension, which the length limit never cuts.
+ * A name as it was given, without what no file name may hold (a path, quotes
+ * and the other characters Windows refuses, control characters) and without
+ * the invisible marks that change the direction a name is read in. The
+ * zero-width joiners stay: Persian spells with them.
  */
-export function attachmentDisplayName(name: unknown, mime: string): string {
-  const clean = String(name ?? '')
+export function cleanFileName(name: unknown): string {
+  return String(name ?? '')
     .normalize('NFC')
     .replace(/[\t\r\n\u2028\u2029]+/g, ' ')
     .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}]/gu, '')
     .replace(/["<>:|?*\\/]+/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
-  const [stem, extension] = splitExtension(clean);
+}
+
+/** The name people see: always with an extension, which the length limit never cuts. */
+export function attachmentDisplayName(name: unknown, mime: string): string {
+  const [stem, extension] = splitExtension(cleanFileName(name));
   return build(stem.replace(/^[._\s]+|[._\s]+$/g, ''), extension, mime);
 }
 

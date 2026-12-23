@@ -33,6 +33,7 @@ import { getInstallation } from '../plugins/state.js';
 import { getIntegrationForInstallation, type ChannelIntegration } from '../channels/integrations.js';
 import { enqueueChannelJob } from '../channels/jobs.js';
 import { uploadFile, getFileUrl, downloadFile } from '../storage/index.js';
+import { cleanFileName } from '../attachmentFileName.js';
 import { assertSafeStorageKey, emailAttachmentKey, workspaceRoot } from '../storage/keys.js';
 import { mailboxSenderName } from './mailboxSender.js';
 import { GMAIL_PLUGIN_ID } from '../channels/gmail/oauth.js';
@@ -648,6 +649,11 @@ export interface StagedAttachment {
   sizeBytes: number;
 }
 
+/** What a file sent with a mail is called: its own name, in any language (its storage key is ASCII, keys.ts). */
+export function composeAttachmentName(filename: string): string {
+  return [...cleanFileName(filename)].slice(0, 150).join('') || 'attachment';
+}
+
 export async function stageComposeAttachment(
   config: ServerConfig,
   workspaceId: string,
@@ -655,11 +661,11 @@ export async function stageComposeAttachment(
   contentType: string,
   bytes: Buffer,
 ): Promise<StagedAttachment> {
-  const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
-  const fileKey = emailAttachmentKey({ workspaceId, fileName: safeName });
+  const name = composeAttachmentName(filename);
+  const fileKey = emailAttachmentKey({ workspaceId, fileName: name });
   const result = await uploadFile(config, { workspaceId, fileKey, data: bytes, contentType });
   if (!result.success || !result.fileKey) throw new EmailInboxError('email_attachment_upload_failed', result.error);
-  return { storageKey: result.fileKey, filename: safeName, contentType, sizeBytes: bytes.byteLength };
+  return { storageKey: result.fileKey, filename: name, contentType, sizeBytes: bytes.byteLength };
 }
 
 /** A key stageComposeAttachment (or inbound ingest) writes for this workspace. */

@@ -133,12 +133,14 @@ final class TeamThreadViewModel {
 
         isSending = true
         sendFailure = nil
+        // Cleared at once, as in the visitor chat: what is typed while this
+        // one is on its way is the next message, not this one.
+        draft = ""
         defer { isSending = false }
         do {
             try await api.sendTeamMessage(
                 workspaceID: workspaceID, recipientID: peerID, body: body, attachmentID: attachmentID
             )
-            draft = ""
             if let photo, let attachmentID {
                 // Drawn from this phone's copy the moment the row arrives.
                 AttachmentPreviews.store(photo.preview, for: attachmentID)
@@ -149,6 +151,7 @@ final class TeamThreadViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch {
+            draft = ChatViewModel.handedBack(body, to: draft)
             if let photo { photos.putBack(photo) }
             sendFailure = SendFailure(error)
         }

@@ -5,6 +5,9 @@
  * file extraction, no execution. Cap output at MAX_TEXT_CHARS.
  */
 
+import { errorMessage } from '../../../lib/errorMessage.js';
+import { extractPdfText, PdfTextError, PDF_TEXT_LIMITS, type PdfText } from './pdfText.js';
+
 const MAX_TEXT_CHARS = 2_000_000;
 
 export type ParserName = 'txt' | 'markdown' | 'csv' | 'pdf';
@@ -47,13 +50,20 @@ export function parserFor(mime: string): ParserName | null {
   return null;
 }
 
+/** A line without its trailing spaces and tabs; a regex would rescan a long run of them from each of its characters. */
+function trimLineEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end -= 1;
+  return end === line.length ? line : line.slice(0, end);
+}
+
 function normalizeText(s: string): string {
   if (!s) return '';
   // Strip control chars except \n \t
   const cleaned = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
   return cleaned
     .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
+    .split('\n').map(trimLineEnd).join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -100,41 +110,26 @@ async function parseCsv(buffer: Buffer): Promise<ParseResult> {
 
 async function parsePdf(buffer: Buffer): Promise<ParseResult> {
   const warnings: string[] = [];
-  let mod: any;
+  let read: PdfText;
   try {
-    mod = await import('pdf-parse');
-  } catch (e: any) {
-    throw new ParseError('pdf_parser_unavailable', e?.message);
-  }
-  const PDFParse = mod?.PDFParse || mod?.default?.PDFParse;
-  if (!PDFParse) throw new ParseError('pdf_parser_unavailable', 'PDFParse export missing');
-
-  let result: any;
-  try {
-    const parser = new PDFParse({ data: new Uint8Array(buffer) });
-    result = await parser.getText();
-  } catch (e: any) {
-    const msg = (e?.message || '').toLowerCase();
-    if (msg.includes('password') || msg.includes('encrypt')) {
-      throw new ParseError('pdf_encrypted_or_unreadable', e?.message);
+    read = await extractPdfText(buffer, { ...PDF_TEXT_LIMITS, maxChars: MAX_TEXT_CHARS });
+  } catch (e) {
+    const message = errorMessage(e) ?? '';
+    if (e instanceof PdfTextError && e.reason === 'unavailable') {
+      throw new ParseError('pdf_parser_unavailable', message);
     }
-    throw new ParseError('pdf_parse_failed', e?.message);
+    if (/password|encrypt/i.test(message)) throw new ParseError('pdf_encrypted_or_unreadable', message);
+    throw new ParseError('pdf_parse_failed', message);
   }
 
-  const rawText: string = typeof result?.text === 'string' ? result.text : '';
-  const pageCount: number | undefined =
-    typeof result?.total === 'number' ? result.total :
-    typeof result?.numpages === 'number' ? result.numpages :
-    Array.isArray(result?.pages) ? result.pages.length :
-    undefined;
-
-  const text = capText(normalizeText(rawText), warnings);
+  if (read.truncated) warnings.push('text_truncated');
+  const text = normalizeText(read.text);
   if (!text) {
     // Image-only / scanned PDF: no OCR in this pass.
     throw new ParseError('no_text_extracted',
       'PDF appears to contain no extractable text. OCR is not enabled.');
   }
-  return { text, pageCount, parser: 'pdf', warnings, textLength: text.length };
+  return { text, pageCount: read.pageCount, parser: 'pdf', warnings, textLength: text.length };
 }
 
 export async function parseAiFile(

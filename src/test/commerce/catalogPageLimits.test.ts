@@ -35,7 +35,8 @@ function fakeClient() {
     let patch: Row | null = null;
     const b: Record<string, unknown> = {};
     Object.assign(b, {
-      select: () => b, eq: () => b, in: (_col: string, vals: string[]) => { if (table === 'commerce_products' && patch) stamped.push(...vals); return b; },
+      select: () => b, eq: () => b, lt: () => b, or: () => b, limit: () => b,
+      in: (_col: string, vals: string[]) => { if (table === 'commerce_products' && patch) stamped.push(...vals); return b; },
       update: (p: Row) => { patch = p; return b; },
       upsert: async (row: Row) => { if (table === 'commerce_sync_cursors') cursorWrites.push(row); return { data: null, error: null }; },
       maybeSingle: async () => ({
@@ -63,6 +64,7 @@ vi.mock('../../../server/services/commerce/productIndex.js', () => ({
     indexed.push(p.externalId);
     return p.externalId;
   },
+  takeBackDeletedProducts: async () => {},
 }));
 
 const { runSyncJobOnce } = await import('../../../server/services/commerce/sync.js');

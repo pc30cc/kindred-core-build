@@ -97,6 +97,12 @@ describe('Email Inbox: whom a reply goes to', () => {
     expect((await reply()).to).toEqual(['customer@example.com']);
   });
 
+  it('the sender when Reply-To holds no address a mail can be sent to', async () => {
+    openThread([mail({ fromAddress: '"Ali \\"Shop\\" Rad" <ali@example.com>', replyToAddresses: [{ email: 'ali@gmail' }, { email: 'no address' }] })], []);
+    expect((await reply()).to).toEqual(['ali@example.com']);
+    expect(document.body.textContent).toContain('Ali "Shop" Rad');
+  });
+
   it('a form that writes from this mailbox itself is answered at its Reply-To', async () => {
     openThread([mail({ fromAddress: 'team@shop.example', replyToAddresses: [{ email: 'sara@example.com' }] })], ['team@shop.example']);
     expect((await reply()).to).toEqual(['sara@example.com']);

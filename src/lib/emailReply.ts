@@ -4,13 +4,17 @@ import type { EmailMessageView } from '@/lib/emailInbox-api';
 // quoted names included), so split out a display name before rendering.
 export function parseAddress(raw: string): { name: string; email: string } {
   const value = (raw || '').trim();
-  const match = value.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
-  if (match) {
-    const email = match[2].trim();
-    return { name: match[1].trim() || email.split('@')[0], email };
+  const at = value.endsWith('>') ? value.lastIndexOf('<') : -1;
+  const email = at >= 0 ? value.slice(at + 1, -1).trim() : '';
+  if (email) {
+    const name = value.slice(0, at).trim().replace(/^"([^]*)"$/, '$1').replace(/\\(["\\])/g, '$1').trim();
+    return { name: name || email.split('@')[0], email };
   }
   return { name: value.split('@')[0] || value, email: value };
 }
+
+/** A Reply-To can hold anything a form was given: only what a mail can be sent to counts. */
+const SENDABLE = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;.]+$/;
 
 /**
  * Whom a reply in this thread goes to: the last person who wrote, at the
@@ -29,7 +33,7 @@ export function replyRecipients(
       .map((a) => parseAddress(a.email).email)
       .filter((email) => {
         const key = email.toLowerCase();
-        if (!email.includes('@') || seen.has(key)) return false;
+        if (!SENDABLE.test(email) || seen.has(key)) return false;
         seen.add(key);
         return true;
       });

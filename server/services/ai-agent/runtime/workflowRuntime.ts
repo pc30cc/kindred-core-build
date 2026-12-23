@@ -10,6 +10,7 @@ import type { WorkflowRecord } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
 import { normalizeWorkflowSteps, type NormalizedWorkflowStep } from './workflowSteps.js';
+import { pageAddressContains } from '../../../lib/pageAddress.js';
 
 export type WorkflowEventType =
   | 'visitor_first_message'
@@ -159,8 +160,7 @@ function workflowConditionsMatch(w: WorkflowRecord, ctx: RuntimeEvaluationContex
         break;
       }
       case 'page_url_contains': {
-        const url = ctx.currentPageUrl || '';
-        if (!url.toLowerCase().includes(String(val || '').toLowerCase())) return false;
+        if (!pageAddressContains(ctx.currentPageUrl, String(val || ''))) return false;
         break;
       }
       case 'visitor_email_exists': {

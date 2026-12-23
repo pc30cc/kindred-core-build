@@ -5,6 +5,7 @@
  * Runtime execution lands in a later pass; this only validates structure
  * and reports what *would* trigger / *would* run.
  */
+import { pageAddressContains } from '../../../lib/pageAddress.js';
 
 export const ALLOWED_TRIGGERS = [
   'conversation_started',
@@ -130,7 +131,7 @@ function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>):
   switch (c?.type) {
     case 'topic_equals': return !!c.value && ctx.detectedTopicSlug === c.value;
     case 'language_equals': return !!c.value && ctx.language === c.value;
-    case 'page_url_contains': return !!c.value && (ctx.pageUrl || '').includes(c.value);
+    case 'page_url_contains': return !!c.value && pageAddressContains(ctx.pageUrl, String(c.value));
     case 'visitor_email_exists': return !!ctx.visitorEmail;
     case 'ai_confidence_below':
       return typeof c.value === 'number' && (ctx.aiConfidence ?? 1) < c.value;

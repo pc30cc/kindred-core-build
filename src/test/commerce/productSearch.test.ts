@@ -110,7 +110,7 @@ describe('what the search asks Postgres for', () => {
   it('asks for a category as JSON text, the only form a jsonb column takes', async () => {
     // The client writes an array argument as a PostgreSQL array literal,
     // which the jsonb column `categories` refuses with an error.
-    await searchIndexedProducts(CONFIG, CONN, { categorySlug: 'audio' } as any);
+    await searchIndexedProducts(CONFIG, CONN, { categorySlug: 'audio' });
     expect(captured.filters).toContainEqual(['contains', 'categories', '[{"slug":"audio"}]']);
   });
 

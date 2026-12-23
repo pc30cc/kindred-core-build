@@ -228,7 +228,7 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
         return builder;
       },
       // jsonb containment, the value given as an object or as JSON text.
-      contains: (col: string, val: any) => {
+      contains: (col: string, val: string | unknown[] | Record<string, unknown>) => {
         const want = typeof val === 'string' ? JSON.parse(val) : val;
         filters.push((r) => (Array.isArray(want)
           ? want.every((w) => (r?.[col] ?? []).includes(w))

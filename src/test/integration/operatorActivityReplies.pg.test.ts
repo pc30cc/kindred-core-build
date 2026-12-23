@@ -84,7 +84,7 @@ suite('operator activity: replies sent (real PostgreSQL, whole chain)', () => {
       await admin.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
       await admin.end();
     }
-  });
+  }, 60_000);
 
   it('counts the window by the reply, the workspace by its conversation, and leaves the hidden member out', async () => {
     Object.assign(process.env, {

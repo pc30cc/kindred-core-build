@@ -88,7 +88,7 @@ suite('323 — the first availability row (real PostgreSQL, whole chain)', () =>
       await admin.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
       await admin.end();
     }
-  });
+  }, 60_000);
 
   it('M: only a row nobody configured changes; a second run changes nothing', async () => {
     const others = [await rowOf(running), await rowOf(picked)];

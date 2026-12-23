@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   edition: 'iran' as 'iran' | 'international',
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   upserts: [] as Array<{ table: string; row: Record<string, unknown> }>,
+  /** What the database answers a save with (the whole row), when it is not just what was sent. */
+  stored: null as Record<string, unknown> | null,
 }));
 
 vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => {
@@ -36,7 +38,7 @@ function fakeClient() {
         return b;
       };
       b.maybeSingle = async () => ({ data: rows()[0] ?? null, error: null });
-      b.single = async () => ({ data: upserted ?? rows()[0] ?? null, error: null });
+      b.single = async () => ({ data: state.stored ?? upserted ?? rows()[0] ?? null, error: null });
       b.then = (resolve: (v: unknown) => void) => resolve({ data: rows(), error: null, count: rows().length });
       return b;
     },
@@ -56,6 +58,7 @@ const { adminBillingRouter } = await import('../../../server/routes/adminBilling
 beforeEach(() => {
   state.edition = 'iran';
   state.upserts = [];
+  state.stored = null;
   state.tables = {
     billing_gateways: [
       { provider_name: 'zarinpal', is_active: true, is_test: false, currencies: ['IRR'], countries: [], sort_order: 1, display_name: { fa: 'زرین‌پال', en: 'ZarinPal', tr: 'ZarinPal' }, config: {} },
@@ -176,6 +179,24 @@ describe('PUT /api/admin/billing/gateways: display_name', () => {
     expect(state.upserts[0].row).toEqual({ provider_name: 'payping', is_active: true, sort_order: 4 });
   });
 
+  it('the first switch of the other test gateways without a seeded row stores their name too', async () => {
+    expect((await call('PUT', '/api/admin/billing/gateways', { provider_name: 'idpay_test', is_active: true })).status).toBe(200);
+    expect((await call('PUT', '/api/admin/billing/gateways', { provider_name: 'iranpardakht_sandbox', is_active: true })).status).toBe(200);
+    expect(state.upserts.map((u) => u.row.display_name)).toEqual([
+      { en: 'IDPay (test)', fa: 'آیدی‌پی (تست)', tr: 'IDPay (test)' },
+      { en: 'IranPardakht (test)', fa: 'ایران‌پرداخت (تست)', tr: 'IranPardakht (test)' },
+    ]);
+  });
+
+  it('answers the saved gateway without its stored settings', async () => {
+    state.stored = { provider_name: 'zarinpal', is_active: true, config: { merchant_id: 'older-merchant-id' } };
+    const r = await call('PUT', '/api/admin/billing/gateways', { provider_name: 'zarinpal', is_active: true });
+    expect(r.status).toBe(200);
+    expect(r.body.gateway).toMatchObject({ provider_name: 'zarinpal', is_active: true });
+    expect(r.body.gateway).not.toHaveProperty('config');
+    expect(JSON.stringify(r.body)).not.toContain('older-merchant-id');
+  });
+
   it('an Iranian gateway\'s name cannot be set in the International edition', async () => {
     state.edition = 'international';
     expect((await call('PUT', '/api/admin/billing/gateways', { provider_name: 'zibal', display_name: { en: 'Pay' } })).status).toBe(400);
@@ -198,5 +219,28 @@ describe('GET /api/admin/billing/gateways', () => {
     const r = await call('GET', '/api/admin/billing/gateways');
     const row = (r.body.gateways as Array<{ provider_name: string }>).find((g) => g.provider_name === 'zibal_test');
     expect(row).toMatchObject({ is_active: true, is_test: true, display_name: { en: 'Zibal (test)' } });
+  });
+
+  it.each([
+    ['idpay_test', 'IDPay (test)'],
+    ['iranpardakht_sandbox', 'IranPardakht (test)'],
+  ])('%s, which has no seeded row either, is a test gateway with a name, before its first switch and after', async (name, en) => {
+    const read = async () => ((await call('GET', '/api/admin/billing/gateways')).body.gateways as Array<{ provider_name: string }>).find((g) => g.provider_name === name);
+    expect(await read()).toMatchObject({ is_active: false, is_test: true, display_name: { en } });
+    state.tables.billing_gateways.push({ provider_name: name, is_active: true, is_test: false, currencies: [], countries: [], sort_order: 30, display_name: {}, config: {} });
+    expect(await read()).toMatchObject({ is_active: true, is_test: true, display_name: { en } });
+  });
+
+  it('a gateway\'s stored settings never reach the browser, in either edition', async () => {
+    state.tables.billing_gateways[0].config = { merchant_id: 'older-merchant-id' };
+    state.tables.billing_gateways.push({ provider_name: 'stripe', is_active: true, is_test: false, currencies: ['USD'], countries: [], sort_order: 8, display_name: { en: 'Stripe' }, config: { secret_key: 'older-secret-key' } });
+    for (const edition of ['iran', 'international'] as const) {
+      state.edition = edition;
+      const r = await call('GET', '/api/admin/billing/gateways');
+      expect(r.status).toBe(200);
+      expect(r.body.gateways.length).toBeGreaterThan(0);
+      for (const g of r.body.gateways) expect(g).not.toHaveProperty('config');
+      expect(JSON.stringify(r.body)).not.toMatch(/older-(merchant-id|secret-key)/);
+    }
   });
 });

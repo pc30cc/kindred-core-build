@@ -55,6 +55,15 @@ function fail(res: Response, e: unknown) {
 
 // ─── Gateways ──────────────────────────────────────────────────────────────
 
+/**
+ * A gateway as the browser may see it: without `config`, which is the
+ * server's (connection settings never reach a browser, see credentialView).
+ */
+function gatewayView<T extends object>(gateway: T): Omit<T, 'config'> {
+  const { config: _config, ...view } = gateway as T & { config?: unknown };
+  return view;
+}
+
 adminBillingRouter.get('/gateways', async (req, res) => {
   if (!(await requirePlatformAdmin(req, res))) return;
   try {
@@ -64,7 +73,7 @@ adminBillingRouter.get('/gateways', async (req, res) => {
     res.json({
       gateways: gateways
         .filter((g) => isProviderAllowedInEdition(g.provider_name, edition))
-        .map((g) => edition === 'iran' ? g : { ...g, currencies: (g.currencies || []).filter((c) => !isRialCurrency(c)) }),
+        .map((g) => gatewayView(edition === 'iran' ? g : { ...g, currencies: (g.currencies || []).filter((c) => !isRialCurrency(c)) })),
     });
   } catch (e) { fail(res, e); }
 });
@@ -97,7 +106,8 @@ adminBillingRouter.put('/gateways', async (req, res) => {
     const edition = await getPlatformEdition(cfg(req));
     assertProviderAllowed(edition, body.provider_name);
     for (const code of body.currencies ?? []) assertCurrencyAllowed(edition, code);
-    res.json({ gateway: await upsertGateway(cfg(req), { ...body, display_name: displayName } as Parameters<typeof upsertGateway>[1]) });
+    const gateway = await upsertGateway(cfg(req), { ...body, display_name: displayName } as Parameters<typeof upsertGateway>[1]);
+    res.json({ gateway: gatewayView(gateway) });
   } catch (e) { fail(res, e); }
 });
 

@@ -98,6 +98,8 @@ class InboxScreenTest {
             "\u2068AI\u2069 sent a file",
             line("""{"body":"","sender_type":"ai","sender_id":null,"attachment_kind":"file"}"""),
         )
+        // Words sent with a file are what the line says.
+        assertEquals("the invoice", line("""{"body":"the invoice","sender_name":"Sara",$sara}"""))
         // The visitor's own name, which the message does not carry.
         assertEquals(
             "\u2068علی رضایی\u2069 sent a voice message",

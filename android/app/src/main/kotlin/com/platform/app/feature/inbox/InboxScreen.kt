@@ -1204,6 +1204,10 @@ internal fun Conversation.preview(language: Language, myId: String? = null): Str
         SystemMessage.text(last.systemMeta, language)?.let { text -> return text }
     }
 
+    // A file sent with words is told by its words.
+    val body = Format.preview(last.body)
+    if (body.isNotEmpty()) return body
+
     last.attachmentKind?.takeIf { it.isNotEmpty() }?.let { kind ->
         return SystemMessage.attachmentPreview(
             kind = kind,
@@ -1218,7 +1222,7 @@ internal fun Conversation.preview(language: Language, myId: String? = null): Str
         )
     }
 
-    return Format.preview(last.body)
+    return ""
 }
 
 /**

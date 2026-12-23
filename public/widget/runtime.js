@@ -8599,9 +8599,13 @@
     // to actually behave like one: take focus on open, keep Tab inside while
     // it is up, and hand focus back to whatever opened it on close.
     var lightboxReturnFocus = null;
+    // The picture asked for last: a download that ends after the visitor
+    // closed it, or opened another one, is not the one to show.
+    var lightboxId = null;
     function closeLightbox() {
       if (!lightboxEl) return;
       var wasOpen = !lightboxEl.hidden;
+      lightboxId = null;
       lightboxEl.hidden = true;
       lightboxEl.classList.remove('visible');
       if (lightboxImg) { lightboxImg.removeAttribute('src'); lightboxImg.alt = ''; }
@@ -8621,6 +8625,7 @@
     lightboxOpener = function (attachmentId) {
       if (!lightboxEl || !lightboxImg || !attachmentId) return;
       lightboxReturnFocus = (shadowRoot && shadowRoot.activeElement) || null;
+      lightboxId = attachmentId;
       lightboxImg.removeAttribute('src');
       lightboxImg.alt = '';
       lightboxEl.hidden = false;
@@ -8632,7 +8637,7 @@
       // Same auth constraint as inline thumbnails — needs a fetched blob:
       // URL, a plain src= can't carry the widget token header.
       ctx.loadAuthedMediaBlobUrl(attachmentId).then(function (blobUrl) {
-        if (blobUrl && !lightboxEl.hidden) lightboxImg.src = blobUrl;
+        if (blobUrl && lightboxId === attachmentId) lightboxImg.src = blobUrl;
       });
     };
     if (lightboxClose) lightboxClose.addEventListener('click', closeLightbox);

@@ -47,6 +47,7 @@ import { disableToken, forgetVoipToken } from './devices.js';
 import { teamCallVoipPayload } from './teamCallRing.js';
 import { contactOwnName } from './contactName.js';
 import { mobileAppAllowed, mobileAppRingMayBeLive } from '../mobileApp/planGate.js';
+import { answeringOperators, CALL_OPERATOR_ROLES } from '../callCenter/operators.js';
 
 /** How long a ring is worth delivering. Past this it is a missed call. */
 const RING_TTL_SECONDS = 45;
@@ -283,12 +284,9 @@ async function resolveRingRecipients(
 ): Promise<string[]> {
   if (input.agentId) return [input.agentId];
   // Broadcast: everyone the router would have considered, which is every
-  // operator-roled member whose presence says they are available.
+  // member who can answer (callCenter/operators.ts) and says they are available.
   return availableAgents(config, input.workspaceId);
 }
-
-/** Who answers calls: the call centre's own list (`requireCallOperator`), support agents included. */
-const OPERATOR_ROLES = new Set(['owner', 'admin', 'team_lead', 'agent', 'support_agent']);
 
 async function workspaceOperatorIds(
   config: ServerConfig,
@@ -300,12 +298,12 @@ async function workspaceOperatorIds(
     .select('user_id, role')
     .eq('workspace_id', workspaceId);
   return ((data || []) as MemberRoleRow[])
-    .filter((m) => OPERATOR_ROLES.has(String(m.role ?? '')))
+    .filter((m) => CALL_OPERATOR_ROLES.has(String(m.role ?? '')))
     .map((m) => String(m.user_id));
 }
 
 async function availableAgents(config: ServerConfig, workspaceId: string): Promise<string[]> {
-  const ids = await workspaceOperatorIds(config, workspaceId);
+  const ids = (await answeringOperators(config, workspaceId)).map((m) => m.user_id);
   if (!ids.length) return [];
   const sb = getServiceClient(config);
   const { data } = await sb
@@ -323,8 +321,9 @@ async function availableAgents(config: ServerConfig, workspaceId: string): Promi
 
 /**
  * Everyone who could conceivably have a ringing phone for this workspace.
- * Presence is deliberately NOT consulted here: an agent who went away after
- * being rung still has a phone that needs telling to stop.
+ * Presence is deliberately NOT consulted here: an agent who went away (or
+ * was suspended) after being rung still has a phone that needs telling to
+ * stop.
  */
 async function everyAgentInWorkspace(
   config: ServerConfig,

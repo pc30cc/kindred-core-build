@@ -327,7 +327,8 @@ const suspensionSchema = z.object({
 // authorizeWorkspaceAccess denies every workspace capability while the ban
 // is active. Their open and pending chats go back to routing (R-03: they
 // stayed theirs, invisible to colleagues, notifying nobody); finished ones
-// keep them as who handled them. The canonical owner can never be banned,
+// keep them as who handled them. They leave the call center's desk too:
+// offline until they choose a status again. The canonical owner can never be banned,
 // and an owner/admin cannot ban themselves (that would lock the workspace
 // out of management).
 workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
@@ -377,6 +378,12 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
   afterSeatChange(config, workspaceId);
   if (parsedBody.data.suspended) {
     void releaseMemberChats(config, { workspaceId, userId: targetUserId, method: 'member_suspended' });
+    const { error: deskError } = await sb
+      .from('call_center_agent_presence')
+      .update({ status: 'offline' })
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', targetUserId);
+    if (deskError) console.warn('[workspace-members] call center status not set offline:', deskError.message);
   }
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return res.json({ ok: true, suspended: parsedBody.data.suspended });

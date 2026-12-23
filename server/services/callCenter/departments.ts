@@ -9,6 +9,9 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { resolveLockState } from '../billing/locks/state.js';
+import { isMemberLocked } from '../billing/locks/predicates.js';
+import { answeringOperators } from './operators.js';
 import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
@@ -180,7 +183,12 @@ export async function addDepartmentAgent(..._args: unknown[]): Promise<never> { 
 export async function updateDepartmentAgent(..._args: unknown[]): Promise<never> { throw MANAGEMENT_MOVED; }
 export async function removeDepartmentAgent(..._args: unknown[]): Promise<never> { throw MANAGEMENT_MOVED; }
 
-// ── Agent presence (unchanged — Call Center owned) ────────────────────────
+// ── Agent presence (Call Center owned) ────────────────────────────────────
+/**
+ * The desk: every operator's status. One who cannot answer a call
+ * (operators.ts: suspended, seat paused) reads offline, whatever they chose
+ * last.
+ */
 export async function getAgentPresence(config: ServerConfig, workspaceId: string) {
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -188,7 +196,10 @@ export async function getAgentPresence(config: ServerConfig, workspaceId: string
     .select('*')
     .eq('workspace_id', workspaceId);
   if (error) throw error;
-  return data || [];
+  const rows = (data || []) as Array<Record<string, unknown> & { user_id: string; status: string }>;
+  if (!rows.length) return rows;
+  const answering = new Set((await answeringOperators(config, workspaceId)).map((m) => m.user_id));
+  return rows.map((row) => (answering.has(row.user_id) ? row : { ...row, status: 'offline' }));
 }
 
 export async function updateMyAgentPresence(
@@ -261,7 +272,9 @@ const ASSIGNABLE_ROLES = new Set(['owner', 'admin', 'agent', 'support_agent', 't
 /**
  * Validate that an agent UUID is assignable to a call. Allowed when the user
  * is a workspace member with operator-capable role, OR when they are an
- * enabled member of the target department in the canonical table.
+ * enabled member of the target department in the canonical table. A member
+ * who cannot act on the workspace (suspended, seat paused) could not answer
+ * it, and is refused like someone who is not there.
  */
 export async function assertAssignableAgent(
   config: ServerConfig,
@@ -271,11 +284,14 @@ export async function assertAssignableAgent(
   const sb = getServiceClient(config);
   const { data: member } = await sb
     .from('workspace_members')
-    .select('role')
+    .select('role, suspended_at')
     .eq('workspace_id', workspaceId)
     .eq('user_id', agentId)
     .maybeSingle();
-  if (!member) throw new DepartmentException('agent_not_found', 404);
+  if (!member || (member as { suspended_at?: string | null }).suspended_at
+    || isMemberLocked(await resolveLockState(config, workspaceId, ['member']), agentId)) {
+    throw new DepartmentException('agent_not_found', 404);
+  }
   const role = String((member as { role?: string | null }).role || '');
   const isOperatorRole = ASSIGNABLE_ROLES.has(role);
 

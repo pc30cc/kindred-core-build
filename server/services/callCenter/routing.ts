@@ -18,6 +18,7 @@ import {
   assertAssignableAgent,
   DepartmentException,
 } from './departments.js';
+import { answeringOperators } from './operators.js';
 import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
@@ -64,11 +65,6 @@ interface DepartmentMemberRow {
   call_center_priority?: number | null;
   call_center_enabled?: boolean | null;
   call_center_max_concurrent_calls?: number | null;
-}
-
-interface MemberRoleRow {
-  user_id: string;
-  role: string | null;
 }
 
 interface CallSessionRow {
@@ -140,11 +136,19 @@ interface PresenceRow {
 }
 
 /**
- * Resolve eligible agents for a department. Reads canonical
- * workspace_department_members joined with workspace_members for role.
- * Falls back to all operator-roled workspace members when no department.
+ * Resolve eligible agents for a department: its enabled members (canonical
+ * workspace_department_members) who can answer a call (operators.ts), or
+ * every such member of the workspace when there is no department. Members
+ * that cannot be read leave the call unassigned, in the queue.
  */
-const OPERATOR_ROLES = new Set(['owner', 'admin', 'agent', 'support_agent', 'team_lead']);
+async function operatorsOrNone(config: ServerConfig, workspaceId: string, userIds?: string[]) {
+  try {
+    return await answeringOperators(config, workspaceId, userIds);
+  } catch (e) {
+    console.warn('[call-routing] members unreadable:', e instanceof Error ? e.message : (e as { message?: string } | null)?.message ?? e);
+    return [];
+  }
+}
 
 async function fetchEligibleAgents(
   config: ServerConfig,
@@ -161,20 +165,9 @@ async function fetchEligibleAgents(
       .eq('department_id', departmentId)
       .eq('call_center_enabled', true);
     const rows = (data || []) as DepartmentMemberRow[];
-    const userIds = rows.map((r) => r.user_id);
-    const roles = new Map<string, string>();
-    if (userIds.length) {
-      const { data: members } = await sb
-        .from('workspace_members')
-        .select('user_id, role')
-        .eq('workspace_id', workspaceId)
-        .in('user_id', userIds);
-      for (const m of (members || []) as MemberRoleRow[]) {
-        roles.set(m.user_id, String(m.role ?? ''));
-      }
-    }
+    const answering = new Set((await operatorsOrNone(config, workspaceId, rows.map((r) => r.user_id))).map((m) => m.user_id));
     agents = rows
-      .filter((r) => OPERATOR_ROLES.has(roles.get(r.user_id) || ''))
+      .filter((r) => answering.has(r.user_id))
       .map((r) => ({
         user_id: r.user_id,
         priority: r.call_center_priority ?? 100,
@@ -183,15 +176,9 @@ async function fetchEligibleAgents(
       }));
   } else {
     // No department — fall back to any presence-active operator-roled member.
-    const { data: members } = await sb
-      .from('workspace_members')
-      .select('user_id, role')
-      .eq('workspace_id', workspaceId);
-    agents = ((members || []) as MemberRoleRow[])
-      .filter((m) => OPERATOR_ROLES.has(String(m.role ?? '')))
-      .map((m) => ({
-        user_id: m.user_id, priority: 100, enabled: true, max_concurrent_calls: null,
-      }));
+    agents = (await operatorsOrNone(config, workspaceId)).map((m) => ({
+      user_id: m.user_id, priority: 100, enabled: true, max_concurrent_calls: null,
+    }));
   }
 
   const ids = agents.map((a) => a.user_id);

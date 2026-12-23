@@ -17,7 +17,8 @@
  *   - the platform's monthly ceilings (Super Admin → Call Center) hold,
  *     whatever the plan allows;
  *   - a department switched off in Team & Departments receives no call and no
- *     callback, chosen or as the default, and its fallback takes its place.
+ *     callback, chosen or as the default, and its fallback takes its place;
+ *   - a rating is answered as saved only once it is.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -385,6 +386,27 @@ suite('the call widget\'s visitor routes on a real database', { timeout: 30_000 
       expect(await departmentOf(call)).toBe(backup);
       const { listDepartments } = await import('../../../server/services/callCenter/departments.js');
       expect((await listDepartments(config, ws)).map((d) => [d!.id, d!.enabled]).sort()).toEqual([[dept, false], [backup, true]].sort());
+    });
+  });
+
+  describe('a rating', () => {
+    it('is answered as saved only once it is', async () => {
+      const call = (await request(String((await page()).session))).body;
+      const rate = (rating: number) => site.post<Dict>(`/api/call-widget/calls/${call.call_id}/rate`, { rating }, { 'x-cc-session': String(call.session) });
+      const saved = async () => (await q('SELECT rating FROM public.call_ratings WHERE call_session_id = $1', [call.call_id])).map((r) => r.rating);
+      await q('ALTER TABLE public.call_ratings ADD CONSTRAINT no_more CHECK (rating > 5) NOT VALID');
+      try {
+        const refused = await rate(4);
+        expect(refused.status, refused.text).toBe(500);
+        expect(refused.body).toEqual({ error: 'rating_failed' });
+        expect(await saved()).toEqual([]);
+      } finally {
+        await q('ALTER TABLE public.call_ratings DROP CONSTRAINT no_more');
+      }
+      const again = await rate(4);
+      expect(again.status, again.text).toBe(200);
+      expect(again.body).toEqual({ ok: true });
+      expect(await saved()).toEqual([4]);
     });
   });
 

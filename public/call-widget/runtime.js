@@ -1199,17 +1199,21 @@
     var self = this;
     // Once per call: a second tap while it is on its way sends nothing.
     if (!self.endedCallId || !self.ratingValue || self.ratingSending || self.ratingSubmitted) return;
-    var id = self.endedCallId;
-    self.ratingSending = true;
-    self.api('/api/call-widget/calls/' + id + '/rate', {
+    var path = '/api/call-widget/calls/' + self.endedCallId + '/rate';
+    var opts = {
       method: 'POST',
       body: { rating: self.ratingValue, comment: self.ratingComment || null },
+      headers: { 'x-cc-session': self.session },
+    };
+    var send = function () {
+      return self.api(path, opts).then(function (r) { if (r.status >= 500) throw r; });
+    };
+    self.ratingSending = true;
+    send().catch(function () {
+      // Not saved: once more in a while, with this call's session. The
+      // visitor is thanked all the same, never stuck.
+      setTimeout(function () { send().catch(function () {}); }, 5000);
     }).then(function () {
-      self.ratingSending = false;
-      self.ratingSubmitted = true;
-      self.render();
-    }).catch(function () {
-      // Even on failure, treat as submitted so the visitor isn't stuck.
       self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();

@@ -2046,18 +2046,20 @@ callWidgetRouter.post('/calls/:id/rate', async (req, res) => {
   const parsed = ratingSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
   const sb = getServiceClient(config);
-  const { data: call } = await sb.from('call_sessions')
+  // The data client answers a failed read or write, it does not throw it.
+  const { data: call, error: readError } = await sb.from('call_sessions')
     .select('id,workspace_id,state').eq('id', req.params.id).maybeSingle();
+  if (readError) return res.status(500).json({ error: 'rating_failed' });
   if (!call) return res.status(404).json({ error: 'not_found' });
-  try {
-    await sb.from('call_ratings').upsert({
-      call_session_id: req.params.id,
-      workspace_id: call.workspace_id,
-      rating: parsed.data.rating,
-      comment: parsed.data.comment || null,
-    }, { onConflict: 'call_session_id' });
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: 'rating_failed', message: String(e?.message || e) });
+  const { error } = await sb.from('call_ratings').upsert({
+    call_session_id: req.params.id,
+    workspace_id: call.workspace_id,
+    rating: parsed.data.rating,
+    comment: parsed.data.comment || null,
+  }, { onConflict: 'call_session_id' });
+  if (error) {
+    console.error('[call-widget/rate] rating not saved:', error.message);
+    return res.status(500).json({ error: 'rating_failed' });
   }
+  res.json({ ok: true });
 });

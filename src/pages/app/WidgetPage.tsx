@@ -1518,7 +1518,8 @@ export default function WidgetPage() {
   const workspace = useCurrentWorkspace();
   return (
     <PhoneVerificationGate purpose="widget_access" workspaceId={workspace?.id} mode="full_page">
-      <WidgetPageContent />
+      {/* One page per workspace: what waits is sent to the one it was typed for. */}
+      <WidgetPageContent key={workspace?.id} />
     </PhoneVerificationGate>
   );
 }

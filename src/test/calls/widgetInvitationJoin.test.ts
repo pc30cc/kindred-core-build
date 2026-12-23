@@ -227,3 +227,17 @@ describe('widgetapi-7: one invitation, one call', () => {
     expect((await join(signedAs(VISITOR))).status).toBe(200);
   });
 });
+
+describe('POST /:id/decline: what the visitor is told', () => {
+  it('the invitation as their card shows it, never whose it is', async () => {
+    const decline = () => post('/api/widget/call-invitations/inv-1/decline', { workspace_id: WS }, signedAs(VISITOR));
+    const first = await decline();
+    expect(first.status).toBe(200);
+    expect(first.body.status).toBe('declined');
+    expect(first.body.invitation).toEqual({ id: 'inv-1', status: 'declined', channel: 'audio', expires_at: db.call_invitations[0].expires_at });
+    // A second click finds it declined already.
+    const again = await decline();
+    expect(again.status).toBe(200);
+    expect(JSON.stringify(again.body)).not.toContain('op-1');
+  });
+});

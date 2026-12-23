@@ -4696,7 +4696,7 @@ function normalizeVisitorPhone(value?: string | null): string | null {
 // Phase 8C — Widget call channels & queue (visitor-facing)
 // ═══════════════════════════════════════════════════════════════════
 import { loadEffectiveCallChannels } from '../services/calls/controlPlane.js';
-import { enqueueCall, cancelEntry, getEntry as getQueueEntry } from '../services/calls/queue.js';
+import { enqueueCall, cancelEntry, getEntry as getQueueEntry, type QueueEntry } from '../services/calls/queue.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { evaluateVisitorQueueEnqueueGate } from '../services/calls/queueEntitlementGate.js';
 import type { QueueGateResult, QueueDenial } from '../services/calls/queueEntitlementGate.js';
@@ -4735,6 +4735,14 @@ widgetRouter.get('/call-channels', widgetRateLimit('config'), async (req: Reques
     return res.status(500).json({ error: 'channel_lookup_failed' });
   }
 });
+
+/**
+ * The visitor's own queue entry, as they may read it: the row itself also
+ * says who it was offered to and how the queue ranked it.
+ */
+function visitorQueueEntry(entry: QueueEntry) {
+  return { id: entry.id, state: entry.state, channel: entry.channel, created_at: entry.created_at, expires_at: entry.expires_at };
+}
 
 /**
  * POST /api/widget/call-queue/enqueue
@@ -4807,7 +4815,7 @@ widgetRouter.post('/call-queue/enqueue', widgetRateLimit('message'), async (req:
         department_id: parsed.data.department_id || null,
       },
     });
-    return res.json({ entry });
+    return res.json({ entry: visitorQueueEntry(entry) });
   } catch (err) {
     const code = err?.message || 'enqueue_failed';
     const status = code === 'queue_disabled' || code === 'voice_disabled' || code === 'video_disabled'
@@ -4840,7 +4848,7 @@ widgetRouter.post('/call-queue/:entryId/cancel', widgetRateLimit('message'), asy
     if (!own) return res.status(403).json({ error: 'forbidden' });
   }
   const updated = await cancelEntry(config, entryId, 'visitor_cancelled');
-  return res.json({ entry: updated });
+  return res.json({ entry: updated ? visitorQueueEntry(updated) : null });
 });
 
 // ═══════════════════════════════════════════════════════════════════

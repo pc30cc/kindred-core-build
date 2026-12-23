@@ -4,7 +4,9 @@
  *
  * - "Send with AI" waits longer than the server may take over it, and carries
  *   the dictation's own id, so a repeat is answered with the message already
- *   delivered.
+ *   delivered;
+ * - an e-mail attachment goes up as bytes whatever file it is: the server
+ *   parses a body labelled application/json as a request.
  *
  * What the app does with the answers: ios/Webyar/Tests/App/SayNowModelTests.swift.
  */
@@ -28,5 +30,12 @@ describe('iPhone app: request rules', () => {
     const sayNow = method('aiSayNow');
     expect(sayNow).toContain('request.timeoutInterval = 90');
     expect(sayNow).toContain('client_message_id: clientMessageID');
+  });
+
+  it('uploads an e-mail attachment as plain bytes, its type in the query', () => {
+    const upload = method('stageEmailAttachment');
+    expect(upload).toContain('setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")');
+    expect(upload).toContain('URLQueryItem(name: "content_type", value: contentType)');
+    expect(upload).not.toContain('setValue(contentType');
   });
 });

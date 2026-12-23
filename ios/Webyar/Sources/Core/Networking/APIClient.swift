@@ -1105,7 +1105,10 @@ actor APIClient {
                 URLQueryItem(name: "content_type", value: contentType),
             ] + Self.mailboxQuery(mailbox)
         )
-        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // Bytes, whatever the file is: its own type travels in `content_type`,
+        // and a body labelled with it is read by the server as what the label
+        // says — a .json file as a JSON request instead of a file.
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         request.timeoutInterval = 120
         return try await perform(request, as: StagedEmailAttachment.self)

@@ -247,14 +247,19 @@ export class BridgeStore {
   /**
    * A site where nothing was sent (dead, offline, no widget) no longer stops a
    * batch: the next site follows. Only a run of failures in a row, which
-   * points at the worker or its network rather than the sites, pauses it.
+   * points at the worker or its network rather than the sites, pauses it. The
+   * run is counted over the sites before the next one, from where a person last
+   * continued the campaign (`brake_from`).
    */
   async brakeFailingBatches() {
     await this.db.query(`UPDATE widget_bridge_batches b SET status='paused',review_version=review_version+1
-      FROM (SELECT b2.id,CASE WHEN ${autoBatch('b2')} THEN $3::int ELSE $2::int END AS brake
+      FROM (SELECT b2.id,CASE WHEN ${autoBatch('b2')} THEN $3::int ELSE $2::int END AS brake,
+          (SELECT min(p.batch_position) FROM widget_bridge_messages p WHERE p.batch_id=b2.id
+            AND p.delivery IN ('queued','preparing','dispatching')) AS next_position
         FROM widget_bridge_batches b2 WHERE b2.app_id=$1 AND b2.status='running') r
       WHERE b.id=r.id AND (SELECT count(*) FILTER (WHERE t.delivery='failed') FROM (
         SELECT m.delivery FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed')
+          AND m.batch_position>b.brake_from AND (r.next_position IS NULL OR m.batch_position<r.next_position)
         ORDER BY m.batch_position DESC LIMIT r.brake) t)>=r.brake`, [this.appId, BATCH_FAILURE_BRAKE, AUTO_BATCH_FAILURE_BRAKE]);
   }
   /** Whether a Super Admin of this contact's inbox is watching the live view now. */

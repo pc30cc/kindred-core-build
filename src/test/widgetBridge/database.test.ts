@@ -461,6 +461,40 @@ describe('paced rounds and approval', () => {
   });
 });
 
+it.each([{ auto: false, brake: 5 }, { auto: true, brake: 25 }])('counts failures in a row anew once a person continued the campaign (auto: $auto)', async ({ auto, brake }) => {
+  await request(app).put(api('/settings')).send({ enabled: true, identity, roundSize: 50, intervalSeconds: 0 }).expect(200);
+  const id = randomUUID();
+  await request(app).post(api('/batches')).send({ clientBatchId: id, body: 'Go', auto, urls: Array.from({ length: brake * 2 + 1 }, (_, n) => `https://dead${n + 1}.example.com`) }).expect(202);
+  const campaign = async () => (await request(app).get(api('/live'))).body.campaign;
+  const fail = async () => { const dead = (await store().claim())!; await store().release(dead, 'widget_offline'); await store().reap(); };
+  /** The sites before this position failed too, without a visit each here. */
+  const failedBefore = (position: number) => db.query("UPDATE widget_bridge_messages SET delivery='failed' WHERE batch_position<$1", [position]);
+  await failedBefore(brake - 1); await fail();
+  expect((await campaign()).status).toBe('running');
+  await fail();
+  const paused = await campaign();
+  expect(paused).toMatchObject({ status: 'paused', state: 'failures', failed: brake });
+  await request(app).post(api(`/batches/${id}/continue`)).send({ reviewVersion: paused.review_version }).expect(200);
+  // The reviewed failures are not counted again: only a new run pauses it.
+  await fail();
+  expect((await campaign()).status).toBe('running');
+  await failedBefore(brake * 2 - 1); await fail();
+  expect((await campaign()).status).toBe('running');
+  await fail();
+  expect(await campaign()).toMatchObject({ status: 'paused', state: 'failures', failed: brake * 2, next_position: brake * 2 + 1 });
+});
+it('says a round is done, not that sites failed, when the failures before it were already reviewed', async () => {
+  await request(app).put(api('/settings')).send({ enabled: true, identity, roundSize: 6, intervalSeconds: 0 }).expect(200);
+  const id = randomUUID();
+  await request(app).post(api('/batches')).send({ clientBatchId: id, body: 'Go', urls: Array.from({ length: 8 }, (_, n) => `https://dead${n + 1}.example.com`) }).expect(202);
+  const campaign = async () => (await request(app).get(api('/live'))).body.campaign;
+  const fail = async () => { const dead = (await store().claim())!; await store().release(dead, 'widget_offline'); await store().reap(); };
+  for (let n = 1; n <= 5; n++) await fail();
+  await request(app).post(api(`/batches/${id}/continue`)).send({ reviewVersion: (await campaign()).review_version }).expect(200);
+  await fail();
+  expect(await campaign()).toMatchObject({ status: 'paused', state: 'round', failed: 6 });
+});
+
 it('processes a configured round sequentially with a gap after each site, then waits for approval', async () => {
   await request(app).put(api('/settings')).send({enabled:true,identity,roundSize:3,intervalSeconds:60}).expect(200);
   const id=randomUUID();

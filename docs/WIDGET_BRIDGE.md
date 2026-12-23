@@ -633,3 +633,11 @@ worker (43) has no Iran route.
 - A reply check that fails does not cost the site its place in a campaign: its
   message fails only in its own turn, or when the site was turned off
   (unsupported widget, missing details), since then it has none.
+- Failed sites in a row (5, or 25 in an automatic campaign) are counted from
+  the last time a person continued the campaign (`widget_bridge_batches.brake_from`):
+  the reviewed failures are not counted again, so only a new run pauses it.
+
+Rollout: apply the `brake_from` block of `deploy/widget-bridge/schema.sql` to the
+bridge database before the merge (the backend's "continue" and live view read
+it; a running worker of before does not mind it), then deploy workers 42 and 43
+by hand.

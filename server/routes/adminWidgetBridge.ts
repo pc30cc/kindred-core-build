@@ -278,7 +278,8 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     CASE WHEN b.status='running' THEN CASE WHEN b.next_send_at>now() THEN 'wait' ELSE 'next' END
       WHEN l.delivery='uncertain' THEN 'uncertain'
       WHEN (SELECT count(*) FILTER (WHERE t.delivery='failed') FROM (SELECT m.delivery FROM widget_bridge_messages m
-        WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') ORDER BY m.batch_position DESC LIMIT 5) t)>=5 THEN 'failures'
+        WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') AND m.batch_position>b.brake_from
+          AND (n.batch_position IS NULL OR m.batch_position<n.batch_position) ORDER BY m.batch_position DESC LIMIT 5) t)>=5 THEN 'failures'
       WHEN n.batch_position>b.approved_through THEN 'round'
       ELSE 'stopped' END AS state
     FROM widget_bridge_batches b
@@ -542,7 +543,11 @@ adminWidgetBridgeRouter.post('/batches/:id/continue', handle(async (req, res) =>
   if (!id.success || !body.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   // Versioned approvals cannot accidentally approve another round on retry.
   // auto: the rest of the list becomes one round, with no approval between sites.
+  // brake_from: every result so far was reviewed, so failures in a row are
+  // counted anew from the next site.
   const { rows } = await bridgePool().query(`UPDATE widget_bridge_batches b SET status='running',
+    brake_from=COALESCE((SELECT min(m.batch_position) FROM widget_bridge_messages m WHERE m.batch_id=b.id
+      AND m.delivery IN ('queued','preparing','dispatching')),jsonb_array_length(b.sites)+1)-1,
     round_size=CASE WHEN $6 THEN jsonb_array_length(b.sites) ELSE b.round_size END,
     auto=b.auto OR $6,
     approved_through=CASE WHEN $6 THEN jsonb_array_length(b.sites) WHEN EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.batch_id=b.id

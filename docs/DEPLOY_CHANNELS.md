@@ -127,6 +127,8 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   connect asked for meanwhile finishes the open disconnect first, whichever job
   the Worker takes first. A reconnect that fails leaves the channel
   disconnected.
+- Uninstalling a plugin disconnects what it connected: a bot as above, a Gmail
+  or Yahoo mailbox, every store of a commerce plugin.
 - Every number or account of a Meta app posts to the app's one callback URL.
   What is addressed to another one than the connected is left out, with one
   log line in Core per integration.

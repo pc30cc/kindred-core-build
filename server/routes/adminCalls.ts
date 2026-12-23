@@ -1123,14 +1123,16 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
   if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
   const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   await sb
     .from('audit_logs')
@@ -1238,14 +1240,16 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
   const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   await sb
     .from('audit_logs')

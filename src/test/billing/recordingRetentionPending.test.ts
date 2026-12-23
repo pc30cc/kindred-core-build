@@ -121,12 +121,15 @@ describe('adopting a recording made before retention was stamped', () => {
   });
 });
 
-describe('protecting a recording the janitor deleted a moment before', () => {
-  it.each<[string, Record<string, unknown>]>([
-    ['legal-hold', { enabled: true }],
-    ['retention-override', { mode: 'unlimited' }],
-  ])('%s answers that it is gone, not that it is protected', async (action, body) => {
-    const base = { id: REC, call_session_id: CALL, workspace_id: WS, legal_hold: false, retention_policy: '30d', retention_expires_at: '2026-01-31T10:00:00.000Z', created_at: '2026-01-01T10:00:00.000Z', call_sessions: { workspace_id: WS } };
+describe('changing a recording the janitor deleted a moment before', () => {
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ['legal-hold', { enabled: true }, {}],
+    ['retention-override', { mode: 'unlimited' }, {}],
+    ['retention-restore', {}, { retention_policy: 'override:30d' }],
+    ['retention-adopt', {}, { retention_policy: 'default', retention_expires_at: null }],
+  ])('%s answers that it is gone, not that it is done', async (action, body, stored) => {
+    ent.value = YEAR;
+    const base = { id: REC, call_session_id: CALL, workspace_id: WS, legal_hold: false, retention_policy: '30d', retention_expires_at: '2026-01-31T10:00:00.000Z', created_at: '2026-01-01T10:00:00.000Z', call_sessions: { workspace_id: WS }, ...stored };
     db.call_recordings = [{ ...base }];
     const path = `/api/admin/calls/recordings/${REC}/${action}`;
     expect((await admin.post(path, body)).status).toBe(200);

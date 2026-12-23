@@ -175,8 +175,10 @@ export async function createInvitation(
   }
 
   // Cancel any other pending invitations on this conversation so the
-  // visitor only ever sees one active card at a time.
-  await sb
+  // visitor only ever sees one active card at a time: the earlier card and
+  // whoever waits for its answer learn of it now, before the new card is
+  // written (the visitor's ringtone follows the last card they are told of).
+  const { data: superseded } = await sb
     .from('call_invitations')
     .update({
       status: 'cancelled',
@@ -184,7 +186,19 @@ export async function createInvitation(
       ended_at: new Date().toISOString(),
     })
     .eq('conversation_id', input.conversationId)
-    .eq('status', 'pending');
+    .eq('status', 'pending')
+    .select('*');
+  for (const earlier of (superseded ?? []) as CallInvitationRow[]) {
+    await syncCardForStatus(config, earlier);
+    void recordConversationEvent(config, {
+      workspaceId: earlier.workspace_id,
+      conversationId: earlier.conversation_id,
+      eventType: 'call_invitation_cancelled',
+      actorType: 'agent',
+      actorId: input.operatorUserId,
+      payload: { invitation_id: earlier.id, reason: 'superseded' },
+    });
+  }
 
   const ttlSeconds = resolveInvitationTtlSeconds(input.ttlSeconds ?? null);
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();

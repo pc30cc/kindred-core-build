@@ -1410,6 +1410,7 @@ const tr: TranslationKeys = {
     'timeline.source.visitor_outreach': 'Operatör başlattı',
     'timeline.source.transfer': 'Operatör aktarımı',
     'timeline.reason.operator_cancelled': 'Operatör iptal etti',
+    'timeline.reason.superseded': 'Yerine yeni bir davet gönderildi',
     'timeline.reason.visitor_cancelled': 'Ziyaretçi iptal etti',
     'timeline.reason.sla_breach': 'Yanıt süresi aşıldı',
     'timeline.reason.no_answer': 'Yanıt yok',

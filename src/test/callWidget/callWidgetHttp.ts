@@ -48,7 +48,8 @@ export function startTestServer(
         h['content-type'] = 'application/json';
         h['content-length'] = String(Buffer.byteLength(payload));
       }
-      const req = http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method, headers: h }, (res) => {
+      // Its own connection: a kept one may be closed by the server after five idle seconds, just as it is reused.
+      const req = http.request({ agent: false, host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method, headers: h }, (res) => {
         let text = '';
         res.on('data', (c) => (text += c));
         res.on('end', () => {

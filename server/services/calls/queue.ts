@@ -463,6 +463,9 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
   let requeued = 0;
   let missed = 0;
   for (const e of (stale ?? []) as QueueEntry[]) {
+    // Both writes below are for this very offer: an entry accepted, cancelled
+    // or offered again since the read above stays as it is.
+    const offerEnd = e.last_offer_expires_at as string;
     const nextMisses = (e.missed_offer_count || 0) + 1;
     const ageSec = (Date.now() - new Date(e.created_at).getTime()) / 1000;
     const slaBreach = ageSec >= cp.queue_max_wait_seconds;
@@ -478,6 +481,8 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
           sla_breached: slaBreach,
         })
         .eq('id', e.id)
+        .eq('state', 'offered')
+        .eq('last_offer_expires_at', offerEnd)
         .select('*')
         .maybeSingle();
       if (u) {
@@ -497,6 +502,8 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
           missed_offer_count: nextMisses,
         })
         .eq('id', e.id)
+        .eq('state', 'offered')
+        .eq('last_offer_expires_at', offerEnd)
         .select('*')
         .maybeSingle();
       if (u) {

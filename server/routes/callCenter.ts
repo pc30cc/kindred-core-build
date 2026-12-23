@@ -1259,6 +1259,39 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
 // ── Recording start/stop/status (CC-2F) ────────────────────────────────────
 const recordingTypeSchema = z.enum(['composite', 'individual', 'audio_only']).optional();
 
+/**
+ * Starting and stopping a recording follows the call's ownership, as joining
+ * its room does (callOwnership.ts, `join`; the rule /api/calls keeps too): a
+ * colleague's call is recorded, or no longer recorded, only by an elevated
+ * role. False when the answer has been written.
+ */
+async function mayRecordCall(
+  ctx: { config: ServerConfig; userId: string },
+  res: Response,
+  wid: string,
+  callId: string,
+): Promise<boolean> {
+  const sb = getServiceClient(ctx.config);
+  const { data: call } = await sb.from('call_sessions')
+    .select('id, assigned_agent_id').eq('id', callId).eq('workspace_id', wid).maybeSingle();
+  if (!call) {
+    res.status(404).json({ error: 'not_found' });
+    return false;
+  }
+  const { data: queueRow } = await sb.from('call_queue_entries')
+    .select('id, offered_to_user_id').eq('call_session_id', callId).eq('workspace_id', wid).maybeSingle();
+  try {
+    await canOperateCall(
+      ctx.config, wid, ctx.userId, call as CallSessionRow, 'join', queueRow as QueueEntryRow | null,
+      { globalAdmin: await isGlobalAdmin(ctx.config, ctx.userId) },
+    );
+  } catch (e) {
+    if (sendOwnershipError(res, e)) return false;
+    throw e;
+  }
+  return true;
+}
+
 callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1284,6 +1317,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   const recType = recordingTypeSchema.safeParse(req.body?.recording_type);
   if (!recType.success) return res.status(400).json({ error: 'invalid_recording_type' });
   try {
+    if (!(await mayRecordCall(ctx, res, wid, req.params.id))) return;
     const r = await startCallCenterRecording(ctx.config, {
       workspaceId: wid,
       callId: req.params.id,
@@ -1304,6 +1338,7 @@ callCenterRouter.post('/calls/:id/recording/stop', async (req, res) => {
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
   try {
+    if (!(await mayRecordCall(ctx, res, wid, req.params.id))) return;
     const r = await stopCallCenterRecording(ctx.config, {
       workspaceId: wid,
       callId: req.params.id,

@@ -4,8 +4,8 @@
  * real Centrifugo driver over a fake WebSocket, driven by the browser's own
  * `offline` / `online` / `visibilitychange` events.
  *
- *   - a subscription the driver never confirms does not hold the messages:
- *     polling takes over;
+ *   - a subscription the driver never confirms, or a socket that never opens,
+ *     does not hold the messages: polling takes over;
  *   - the network's return negotiates again, once however often it flaps,
  *     whether the socket outlived the gap or not, and the thread on screen is
  *     read again for what it missed;
@@ -68,6 +68,8 @@ const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 interface Net {
   vendor?: string;
+  /** The platform's fallback policy (default: lenient). */
+  policy?: 'strict';
   /** Answers POST /api/realtime/subscribe (default: a token). */
   subscribe?: () => ApiAnswer | Promise<ApiAnswer>;
   history?: () => Array<Dict>;
@@ -88,7 +90,7 @@ function start(net: Net = {}) {
       if (url.includes('/api/realtime/connect')) {
         return { body: net.vendor === 'polling_builtin' || net.vendor === 'disabled'
           ? { vendor: net.vendor }
-          : { vendor: 'centrifugo', token: 'ct', ws_url: 'wss://rt.test', expires_at: Date.now() + 1_800_000 } };
+          : { vendor: 'centrifugo', token: 'ct', ws_url: 'wss://rt.test', expires_at: Date.now() + 1_800_000, fallback_policy: net.policy } };
       }
       if (net.down && net.down() && !/identity\/me|conversations/.test(url)) return { status: 503 };
       if (url.includes('/api/realtime/subscribe')) {
@@ -167,7 +169,73 @@ describe('a subscription the driver never confirms', () => {
   });
 });
 
+describe('a realtime server that cannot be reached', () => {
+  it('the socket never opens (a network that blocks it): polling takes over and the waiting message goes', async () => {
+    const s = start();
+    FakeSocket.up = false;
+    await wait(3_000);
+    s.send('is anyone there?');
+    await wait(500);
+    expect(s.sent()).toEqual([]);
+    await wait(60_000);
+    expect(s.sent()).toEqual(['is anyone there?']);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+    const sockets = FakeSocket.all.length;
+    await wait(120_000);
+    expect(FakeSocket.all).toHaveLength(sockets);
+  });
+
+  it('a connection that opens and drops before it is live, over and over: the same', async () => {
+    const s = start({ subscribe: () => { FakeSocket.all[FakeSocket.all.length - 1].drop(); return { status: 503 }; } });
+    await wait(3_000);
+    s.send('is anyone there?');
+    await wait(60_000);
+    expect(s.sent()).toEqual(['is anyone there?']);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+  });
+
+  it('it restarts and is back within the driver\'s first tries: the chat stays live, nothing polls', async () => {
+    const s = start();
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    s.send('meanwhile');
+    await wait(20_000);
+    FakeSocket.up = true;
+    await wait(60_000);
+    expect(s.sent()).toEqual(['meanwhile']);
+    expect(FakeSocket.all.filter((w) => w.readyState === 1)).toHaveLength(1);
+    expect(s.count('/api/widget/poll')).toBe(0);
+  });
+
+  it('realtime or nothing (the strict policy): the driver goes on trying', async () => {
+    const s = start({ policy: 'strict' });
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    await wait(300_000);
+    FakeSocket.up = true;
+    await wait(60_000);
+    expect(FakeSocket.all.filter((w) => w.readyState === 1)).toHaveLength(1);
+    expect(s.count('/api/widget/poll')).toBe(0);
+  });
+});
+
 describe('the network comes back', () => {
+  it('after a long time away: the chat had waited for it without polling, and is live again', async () => {
+    const s = start();
+    await wait(500);
+    setOnline(false);
+    FakeSocket.all[0].drop();
+    s.send('written offline');
+    await wait(180_000);
+    setOnline(true);
+    await wait(5_000);
+    expect(s.sent()).toEqual(['written offline']);
+    expect(FakeSocket.all.filter((w) => w.readyState === 1)).toHaveLength(1);
+    expect(s.count('/api/widget/poll')).toBe(0);
+  });
+
   it('the socket outlived the gap: the chat is connected again and the message goes', async () => {
     const s = start();
     await wait(500);
@@ -184,7 +252,7 @@ describe('the network comes back', () => {
     const history: Dict[] = [{ id: 'm1', role: 'agent', sender_type: 'agent', text: 'first', time: '2026-01-01T00:00:00Z' }];
     const s = start({ history: () => history });
     await wait(500);
-    expect(s.count('/api/widget/history')).toBe(1);
+    expect(s.h.body.textContent).toContain('first');
     setOnline(false);
     FakeSocket.all[0].drop();
     await wait(200);

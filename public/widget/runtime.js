@@ -1924,14 +1924,32 @@
       }
     }
     if (fsm) fsm.onChange(function () { syncLegacyState('fsm'); });
-    // Nothing is sent while a conversation is 'subscribing', and only the
-    // driver's ack ends that. One that never comes (its request failed, or
-    // was never answered, on a socket that stays up) hands over to polling
-    // after this long, which leaves the driver its own retries first.
+    // Nothing is sent while the connection is being made, so a driver that
+    // does not get there hands over to polling: after SUBSCRIBE_WAIT_MS
+    // without the ack that ends 'subscribing' (its request failed, or was
+    // never answered, on a socket that stays up), which leaves the driver its
+    // own retries first, and after CONNECT_WAIT_MS without a live connection
+    // (a network that blocks the socket, a realtime server that is gone), its
+    // first four tries. It goes on trying to connect while the browser itself
+    // has no network, and under the strict policy.
     var SUBSCRIBE_WAIT_MS = 20000;
+    var CONNECT_WAIT_MS = 45000;
     var subscribeTimer = null;
+    var connectTimer = null;
     var rtFallback = null; // the current negotiation's way to polling
+    function clearConnectTimer() {
+      if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
+    }
+    function watchConnect() {
+      if (!fsm || fsm.isSendable() || fsm.isOffline()) { clearConnectTimer(); return; }
+      if (connectTimer || !rtDriver || !browserOnline || fallbackPolicy !== 'lenient') return;
+      connectTimer = setTimeout(function () {
+        connectTimer = null;
+        if (rtDriver) rtFallback('connect_timeout');
+      }, CONNECT_WAIT_MS);
+    }
     if (fsm) fsm.onChange(function (e) {
+      watchConnect();
       if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
       if (e.state !== 'subscribing') return;
       subscribeTimer = setTimeout(function () {
@@ -2491,6 +2509,7 @@
                 });
                 driver = rtDriver = mod.create(ctx, resolved, hooks);
                 rtDriver.connect();
+                watchConnect();
                 // Resubscribe canonical conversation. FSM is the source of
                 // truth for the active cid — it survives driver swaps and
                 // BFCache restores, so a freshly loaded driver always
@@ -2583,6 +2602,7 @@
       }
       Util.log('[transport] forced reconnect');
       clearOnlineTimer();
+      clearConnectTimer(); // the new driver has its own time
       cameBack = true;
       connectionGeneration++;
       manuallyClosed = false;

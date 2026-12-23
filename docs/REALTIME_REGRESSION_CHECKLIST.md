@@ -159,9 +159,12 @@ do not amend the invariant.
    under `server/`. See `.lovable/memory/features/architecture.md`.
 8. **No widget state waits without an end.** What the visitor writes is held
    until the state is sendable, so `subscribing` goes over to polling after 20
-   seconds without an ack (`SUBSCRIBE_WAIT_MS` in `runtime.js`), a chat opened
-   without a network is `offline` until the browser says it is back, and a
-   driver that was replaced no longer changes the state.
+   seconds without an ack (`SUBSCRIBE_WAIT_MS` in `runtime.js`), a driver whose
+   connection is not live after 45 seconds does too (`CONNECT_WAIT_MS`: past
+   its first four tries, so a restart of the realtime server stays on it; not
+   under the strict policy), a chat opened without a network is `offline` until
+   the browser says it is back, and a driver that was replaced no longer
+   changes the state.
 9. **One bubble per message, in the server's order.** The server's copy of a
    message this tab sent takes that message's bubble, told by the key of its
    send (`metadata.client_message_id`, on every delivery path); rows are placed

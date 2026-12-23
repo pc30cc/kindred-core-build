@@ -8,7 +8,7 @@
  * Cloudflare must be strictly optional: with MaxMind Local and a real IP the
  * city must resolve with no CF header at all.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const settings = {
   geo: { enabled: true, default_provider: 'maxmind_local', allow_centroid_fallback: true, cache_ttl_seconds: 600 },
@@ -24,7 +24,10 @@ const state = {
 
 vi.mock('../../../server/services/geo/settings', () => ({
   getMapGeoSettings: async () => state.settings,
-  getMapGeoSettingsCached: async () => state.settings,
+  getMapGeoSettingsCached: async () => {
+    if (!state.settings) throw new Error('settings unreadable');
+    return state.settings;
+  },
   patchMapGeoSettings: async () => state.settings,
 }));
 
@@ -173,5 +176,34 @@ describe('resolution precedence', () => {
     expect(r.country_code).toBe('TR');
     expect(r.source).not.toBe('provider');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('Super Admin → Map & Geo → "Enable geo enrichment"', () => {
+  const answered = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ country: 'NL', city: 'Amsterdam', region: 'NH', loc: '52.37,4.89', timezone: 'Europe/Amsterdam' }),
+  }));
+  beforeEach(() => {
+    answered.mockClear();
+    vi.stubGlobal('fetch', answered as any);
+    state.providerRow = { provider_name: 'ipinfo', config: { api_token: 't' }, is_active: true };
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('off: no address is looked up, in the local database, the cache or at a provider', async () => {
+    state.settings.geo.enabled = false;
+    state.local = { country_code: 'TR', city: 'Istanbul', region: null, country: 'Turkey', latitude: 41, longitude: 29, timezone: null };
+    state.cacheRow = { source: 'ipinfo', country_code: 'DE', country_name: 'Germany', region: null, city: 'Berlin', latitude: 52.5, longitude: 13.4, timezone: null };
+    const r = await resolveVisitorGeo(cfg, null, { raw_ip: '185.23.45.67', ip_hash: 'h10', country: 'TR' });
+    expect(r).toMatchObject({ source: 'disabled', country_code: null, city: null, latitude: null });
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  it('unreadable: the country still answers, but no address is sent to a provider', async () => {
+    state.settings = null;
+    const r = await resolveVisitorGeo(cfg, null, { raw_ip: '185.23.45.67', ip_hash: 'h11', country: 'TR' });
+    expect(r.country_code).toBe('TR');
+    expect(answered).not.toHaveBeenCalled();
   });
 });

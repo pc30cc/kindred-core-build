@@ -1009,6 +1009,7 @@ visitorsAdminRouter.post('/warm-geo', async (req: Request, res: Response) => {
           workspaceId,
           ipHash: s.ip_hash as string | null,
           rawIp: (s as { ip_raw?: string | null }).ip_raw ?? null,
+          onDemand: true,
         });
         if (result.source === 'provider') counts.enriched++;
         else if (result.source === 'cache') counts.cached++;

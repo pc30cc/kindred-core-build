@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * Contacts the team writes and the visitors it watches, against a database
- * built by the whole chain (326 included), through the real data
+ * built by the whole chain (326 and 327 included), through the real data
  * layer (postgres-only) and the real routes:
  *
  *   - contacts: one spelling for an e-mail and a phone, 409 `contact_exists`
@@ -9,7 +9,9 @@
  *     who are already there, with the plan's limit checked on the rest;
  *   - visitor presence: one row per session (326), whoever starts it first,
  *     and a status read from realtime first on the visitor's card and in the
- *     Inbox, as in the Visitors list.
+ *     Inbox, as in the Visitors list;
+ *   - Super Admin → Map & Geo: the raw IP's retention period (327), and the
+ *     two switches that stop geo lookups.
  *
  * Only authentication, the origin check and the realtime read are stubbed.
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -33,6 +35,7 @@ const live = vi.hoisted(() => ({ online: null as Set<string> | null }));
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
   authorizeWorkspaceAccess: async () => ({ userId: who.userId, isAdmin: false, role: 'owner' }),
+  requirePlatformAdmin: async () => who.userId,
 }));
 vi.mock('../../../server/services/widget/public.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/widget/public.js')>()),
@@ -47,7 +50,7 @@ vi.mock('../../../server/services/visitors/presenceSource.js', async (importOrig
 
 type Row = Record<string, unknown>;
 
-suite('contacts the team writes, visitors it watches (326)', () => {
+suite('contacts the team writes, visitors it watches (326, 327)', () => {
   let chain: FullChainDatabase;
   let config: never;
   let app: express.Express;
@@ -78,6 +81,11 @@ suite('contacts the team writes, visitors it watches (326)', () => {
   const presenceOf = (sessionId: string) =>
     q(`SELECT status::text, current_page FROM public.visitor_presence WHERE visitor_session_id = $1`, [sessionId]);
   const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  async function geoSettings(geo: Row): Promise<void> {
+    await q(`UPDATE public.app_runtime_config SET value = jsonb_set(value, '{geo}', (value -> 'geo') || $1::jsonb) WHERE key = 'map_geo_settings'`, [JSON.stringify(geo)]);
+    (await import('../../../server/services/geo/settings.js')).invalidateMapGeoSettingsCache();
+  }
+
   beforeAll(async () => {
     chain = await createFullChainDatabase(DSN!, `contacts_visitors_${Date.now()}`);
     Object.assign(process.env, {
@@ -106,12 +114,14 @@ suite('contacts the team writes, visitors it watches (326)', () => {
     sb = (await import('../../../server/supabase.js')).getServiceClient(config) as never;
     const { contactsRouter } = await import('../../../server/routes/contacts.js');
     const { visitorRouter, visitorsAdminRouter } = await import('../../../server/routes/visitors.js');
+    const { mapGeoRouter } = await import('../../../server/routes/mapGeo.js');
     app = express();
     app.use(express.json());
     app.use((req, _res, next) => { (req as unknown as { serverConfig: unknown }).serverConfig = config; next(); });
     app.use('/api/contacts', contactsRouter);
     app.use('/api/visitors', visitorRouter);
     app.use('/api/visitor-intel', visitorsAdminRouter);
+    app.use('/api/admin/map-geo', mapGeoRouter);
   }, 600_000);
 
   afterAll(async () => {
@@ -251,6 +261,64 @@ suite('contacts the team writes, visitors it watches (326)', () => {
       live.online = null;
       expect([await card(reading), await card(bare)]).toEqual(['offline', 'offline']);
       expect(await inbox(readingConv)).toBe('offline');
+    });
+  });
+
+  describe('Map & Geo', () => {
+    const clear = async () => (await import('../../../server/services/geo/rawIpRetention.js')).clearExpiredRawIps(config);
+
+    it('removes a raw IP after its retention period, and nothing else', async () => {
+      const ws = await workspace();
+      const old = await session(ws, { ip_raw: '203.0.113.7', ip_hash: 'h1', last_seen_at: daysAgo(8) });
+      const recent = await session(ws, { ip_raw: '203.0.113.8', ip_hash: 'h2', last_seen_at: daysAgo(6) });
+      const contact = async (at: string) => String((await one(
+        `INSERT INTO public.contacts (workspace_id, name, metadata, created_at, updated_at) VALUES ($1, 'V', '{"first_ip":"203.0.113.7","source":"widget"}', $2, $2) RETURNING id`, [ws, at])).id);
+      const [oldContact, newContact] = [await contact(daysAgo(8)), await contact(daysAgo(1))];
+      for (const [c, at] of [[oldContact, daysAgo(8)], [newContact, daysAgo(1)]]) {
+        await q(`INSERT INTO public.identity_merges (workspace_id, visitor_id, contact_id, method, metadata, merged_at) VALUES ($1, 'v', $2, 'prechat', '{"ip":"203.0.113.7","is_new_contact":true}', $3)`, [ws, c, at]);
+      }
+      const contactsBefore = await one(`SELECT updated_at FROM public.contacts WHERE id = $1`, [oldContact]);
+
+      await geoSettings({ raw_ip_retention_days: 7 });
+      expect(await clear()).toEqual({ status: 'done', days: 7, cleared: 3 });
+      expect(await one(`SELECT ip_raw, ip_hash FROM public.visitor_sessions WHERE id = $1`, [old])).toEqual({ ip_raw: null, ip_hash: 'h1' });
+      expect((await one(`SELECT ip_raw FROM public.visitor_sessions WHERE id = $1`, [recent])).ip_raw).toBe('203.0.113.8');
+      expect(await one(`SELECT metadata, updated_at FROM public.contacts WHERE id = $1`, [oldContact])).toEqual({ metadata: { source: 'widget' }, ...contactsBefore });
+      expect((await one(`SELECT metadata FROM public.contacts WHERE id = $1`, [newContact])).metadata).toMatchObject({ first_ip: '203.0.113.7' });
+      expect((await q(`SELECT metadata FROM public.identity_merges WHERE workspace_id = $1 ORDER BY merged_at`, [ws])).map((r) => r.metadata))
+        .toEqual([{ is_new_contact: true }, { ip: '203.0.113.7', is_new_contact: true }]);
+      expect(await clear()).toEqual({ status: 'done', days: 7, cleared: 0 });
+    });
+
+    it('goes on batch after batch, and removes nothing on a period it cannot read', async () => {
+      const ws = await workspace();
+      await q(`INSERT INTO public.visitor_sessions (workspace_id, visitor_id, ip_raw, last_seen_at) SELECT $1, 'v' || i, '203.0.113.9', now() - interval '40 days' FROM generate_series(1, 2300) i`, [ws]);
+      const left = async () => (await one(`SELECT count(*)::int AS n FROM public.visitor_sessions WHERE workspace_id = $1 AND ip_raw IS NOT NULL`, [ws])).n;
+      for (const bad of [null, -1, 366, 'seven', 1.5]) {
+        await geoSettings({ raw_ip_retention_days: bad });
+        expect(await clear()).toEqual({ status: 'skipped', reason: 'invalid_period' });
+      }
+      await expect(q(`SELECT * FROM public.visitor_raw_ip_clear_expired(NULL, 10)`)).rejects.toThrow(/retention_days_out_of_range/);
+      expect(await left()).toBe(2300);
+      await geoSettings({ raw_ip_retention_days: 30, enabled: false });
+      expect(await clear()).toEqual({ status: 'done', days: 30, cleared: 2300 });
+      expect(await left()).toBe(0);
+      await geoSettings({ raw_ip_retention_days: 7, enabled: true });
+      const roles = await one(`SELECT has_function_privilege('anon', f, 'EXECUTE') AS anon, has_function_privilege('authenticated', f, 'EXECUTE') AS auth, has_function_privilege('service_role', f, 'EXECUTE') AS service
+        FROM (SELECT 'public.visitor_raw_ip_clear_expired(integer, integer)'::regprocedure::oid AS f) x`);
+      expect(roles).toEqual({ anon: false, auth: false, service: true });
+    });
+
+    it('saves only what something reads, and refuses a period out of range', async () => {
+      const put = (geo: Row) => request(app).put('/api/admin/map-geo/settings').send({ geo });
+      expect((await put({ raw_ip_retention_days: 366 })).status).toBe(400);
+      // A page still open from before sends the fields that are gone: ignored.
+      const saved = await put({ raw_ip_retention_days: 14, enabled: false, preferred_precision: 'country', store_raw_ip: true });
+      expect(saved.status).toBe(200);
+      expect(saved.body.settings.geo).toMatchObject({ raw_ip_retention_days: 14, enabled: false });
+      const stored = (await one(`SELECT value -> 'geo' AS geo FROM public.app_runtime_config WHERE key = 'map_geo_settings'`)).geo as Row;
+      expect(stored).toMatchObject({ raw_ip_retention_days: 14, enabled: false, preferred_precision: 'city', store_raw_ip: false });
+      await put({ raw_ip_retention_days: 7, enabled: true });
     });
   });
 });

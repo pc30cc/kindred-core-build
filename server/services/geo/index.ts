@@ -52,7 +52,8 @@ export interface GeoResult {
    *   - provider : freshly resolved by the configured geo provider
    *   - centroid : country/city centroid fallback (approximate)
    *   - session  : country-only metadata captured at session time, no coords
-   *   - disabled : provider explicitly set to 'none' AND no centroid match
+   *   - disabled : provider explicitly set to 'none' AND no centroid match,
+   *                or geo enrichment switched off for the platform
    *   - none     : nothing configured and no centroid available
    */
   source: 'cache' | 'provider' | 'centroid' | 'session' | 'disabled' | 'none';
@@ -341,6 +342,12 @@ const ADAPTERS: Record<string, Adapter> = {
   maxmind: maxmindAdapter,
 };
 
+const GEO_OFF: GeoResult = {
+  country: null, country_code: null, region: null, city: null,
+  latitude: null, longitude: null, timezone: null,
+  source: 'disabled', provider: null,
+};
+
 /**
  * Main entrypoint.
  *
@@ -363,6 +370,9 @@ export async function resolveVisitorGeo(
   // Load admin runtime settings (cached cheaply by Postgres). These take
   // precedence over the legacy provider_configs row for self-host defaults.
   const mapGeo = await getMapGeoSettingsCached(config).catch(() => null);
+  // Super Admin → Map & Geo → "Enable geo enrichment" off: no address is
+  // looked up, here or at a provider, and nothing new is resolved.
+  if (mapGeo?.geo.enabled === false) return { ...GEO_OFF };
   const allowCentroid = mapGeo?.geo.allow_centroid_fallback ?? true;
   const cacheTtl = mapGeo?.geo.cache_ttl_seconds ?? 30 * 24 * 60 * 60;
 
@@ -393,7 +403,9 @@ export async function resolveVisitorGeo(
   // to pay two provider_configs reads first.
   const provider = await resolveProviderConfig(config, workspaceId);
   const defaultProvider = mapGeo?.geo.default_provider ?? provider?.provider_name ?? 'maxmind_local';
-  const externalDisabled = defaultProvider === 'none' || provider?.provider_name === 'none';
+  // Settings that cannot be read may say "off": then the caches above and the
+  // country below still answer, but no address is sent to a provider.
+  const externalDisabled = !mapGeo || defaultProvider === 'none' || provider?.provider_name === 'none';
 
   // 2a. Self-hosted maxmind_local first (preferred default, no external call).
   if (session.raw_ip && mapGeo?.maxmind_local.enabled && mapGeo.maxmind_local.db_path && !externalDisabled) {
@@ -530,11 +542,23 @@ export async function enrichVisitorSessionGeo(
      * rather than leave "new IP + old country" on the row.
      */
     previousIpHash?: string | null;
+    /**
+     * An admin asked for this (the Visitors page's re-resolve). Without it the
+     * call is the automatic one, which "Auto-enrich on session create" governs.
+     */
+    onDemand?: boolean;
   },
 ): Promise<void> {
   const ipChanged =
     !!params.previousIpHash && !!params.ipHash && params.previousIpHash !== params.ipHash;
   try {
+    if (!params.onDemand) {
+      const mapGeo = await getMapGeoSettingsCached(config).catch(() => null);
+      if (mapGeo?.geo.auto_enrich_on_session_create === false) {
+        if (ipChanged) await clearSessionGeo(config, params.sessionId, params.workspaceId);
+        return;
+      }
+    }
     const result = await resolveVisitorGeo(config, params.workspaceId, {
       ip_hash: params.ipHash ?? null,
       raw_ip: params.rawIp ?? null,

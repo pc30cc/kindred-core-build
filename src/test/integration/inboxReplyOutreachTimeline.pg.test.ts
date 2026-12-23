@@ -5,7 +5,9 @@
  *
  *   · a reply that is only a file is refused when the file cannot be sent
  *     (409 `attachment_unavailable`), with nothing written, shown or moved;
- *     with a text the text leaves, and the answer says the file did not.
+ *     with a text the text leaves, and the answer says the file did not;
+ *   · reaching out to one visitor twice at the same moment, or while the
+ *     visitor writes, makes one conversation.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -13,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
+import pg from 'pg';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 
 const DSN = process.env.TEST_DATABASE_URL;
@@ -178,5 +181,45 @@ suite('operator replies, outreach, timeline and notes', () => {
     expect((sent[0].metadata as Row).attachment_id).toBeUndefined();
     await new Promise((r) => setTimeout(r, 200));
     expect(await q(`SELECT 1 FROM public.conversation_events WHERE conversation_id = $1 AND event_type = 'attachment_added'`, [cid])).toEqual([]);
+  });
+
+  // ─── Outreach ──────────────────────────────────────────────────────────
+
+  it('two operators reaching out to one visitor at once: one conversation, one holder', async () => {
+    for (let round = 0; round < 5; round++) {
+      const session = await visitorSession();
+      const results = await Promise.all([ali, bahar, ali].map((user) => reachOut(user, session)));
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+      expect(results.filter((r) => r.body.created === true)).toHaveLength(1);
+      expect(new Set(results.map((r) => r.body.conversation_id)).size).toBe(1);
+      const made = await q(`SELECT id, status::text, priority::text, assigned_to FROM public.conversations WHERE visitor_session_id = $1`, [session]);
+      expect(made).toEqual([expect.objectContaining({ id: results[0].body.conversation_id, status: 'open', priority: 'normal' })]);
+      expect([ali, bahar]).toContain(made[0].assigned_to);
+    }
+  });
+
+  it('reaching out waits for the visitor\'s own first message, and continues the conversation it makes', async () => {
+    const visitor = `v-${randomUUID().slice(0, 8)}`;
+    const session = await visitorSession(visitor);
+    // The visitor's first message is being written: the widget's own creation
+    // (POST /message, ensure_active_conversation) holds the visitor's lock.
+    const client = new pg.Client({ connectionString: chain.url });
+    await client.connect();
+    let widgets = '';
+    try {
+      await client.query('BEGIN');
+      widgets = String((await client.query(
+        `SELECT id FROM public.ensure_active_conversation(p_workspace_id => $1, p_lock_key => $2, p_visitor_session_id => $3)`,
+        [ws, `visitor:${visitor}`, session],
+      )).rows[0].id);
+      const outreach = reachOut(ali, session).then((r) => r);
+      await new Promise((r) => setTimeout(r, 400));
+      await client.query('COMMIT');
+      const res = await outreach;
+      expect(res.body).toEqual({ ok: true, conversation_id: widgets, created: false });
+    } finally {
+      await client.end();
+    }
+    expect(await q(`SELECT id, assigned_to FROM public.conversations WHERE visitor_session_id = $1`, [session])).toEqual([{ id: widgets, assigned_to: ali }]);
   });
 });

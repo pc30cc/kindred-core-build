@@ -61,7 +61,7 @@ import {
   takeOverConversation,
 } from '../services/conversationAssignment.js';
 import { continueConversationThread, endConversationThread } from '../services/conversationLifecycle.js';
-import { findLiveVisitorConversation, resolveVisitorConversationScope, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
+import { findLiveVisitorConversation, resolveVisitorConversationScope, type LiveVisitorConversation, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
 import {
   dropReplyJoin,
   introduceOperatorBeforeReply,
@@ -964,7 +964,7 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
       ? await resolveVisitorConversationScope(sb, parsed.data.workspace_id, String(session.visitor_id))
       : { visitorId: '', sessionIds: [], contactId: null };
     if (!scope.sessionIds.includes(String(session.id))) scope.sessionIds.push(String(session.id));
-    let existing = await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope)
+    let live = await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope)
       ?? await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope, { includeUnansweredGreeting: true });
     // A chat the plan locked (no activity within its data_retention_days) is
     // not continued: reaching out would move its updated_at and so unlock
@@ -974,16 +974,15 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // live one, so the widget makes it current). Not a 403: the web panel
     // and the apps open whatever id this answers, and a refusal would leave
     // the operator no way to reach a returning visitor at all.
-    if (existing && (await conversationLockedNow(config, parsed.data.workspace_id, { id: existing.id, updated_at: existing.updatedAt })).locked) {
-      existing = null;
-    }
+    const lockedAside = !!live && (await conversationLockedNow(config, parsed.data.workspace_id, { id: live.id, updated_at: live.updatedAt })).locked;
+    if (lockedAside) live = null;
 
     // The operator reaching out is who the visitor's answer goes to (R-29):
     // a conversation they start is theirs, and so is the visitor's live one
     // when nobody has it yet (taken atomically, as a claim), or when it was
     // resolved (its operator's thread is over).
     const owner = auth.isAdmin ? null : auth.userId;
-    if (existing?.id) {
+    const continueWith = async (existing: LiveVisitorConversation) => {
       const workspaceId = parsed.data.workspace_id;
       // Resolved is only out of the Inbox: reaching out continues it, so it
       // is open again, in the operator's lists (reopenForOperator). Whether
@@ -1064,7 +1063,8 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
         }).catch(() => undefined);
       }
       return res.json({ ok: true, conversation_id: existing.id, created: false });
-    }
+    };
+    if (live) return await continueWith(live);
 
     // Phase 5 — enforce max_conversations only on the actual creation
     // branch. Reuse of the visitor's live conversation above does not
@@ -1078,40 +1078,42 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // composes their first message in the inbox, which routes through the
     // existing /send-message endpoint (carrying realtime publish, attachments,
     // and timeline events for free).
-    const { data: created, error: createErr } = await sb
-      .from('conversations')
-      .insert({
-        workspace_id: parsed.data.workspace_id,
-        visitor_session_id: parsed.data.visitor_session_id,
-        contact_id: session.contact_id ?? null,
-        status: 'open',
-        priority: 'normal',
-        assigned_to: owner,
-      })
-      .select('id')
-      .single();
-
-    if (createErr || !created) {
+    //
+    // Match-or-create under the visitor's lock, the one their own first
+    // message takes (routes/widget.ts): of two operators reaching out at once,
+    // or one while the visitor writes, the second continues the conversation
+    // the first made. Matched by the session only: the contact also carries
+    // other channels' threads. A chat set aside above is still the session's,
+    // so nothing is matched then.
+    const { data: ensured, error: createErr } = await sb.rpc('ensure_active_conversation', {
+      p_workspace_id: parsed.data.workspace_id,
+      p_lock_key: session.visitor_id ? `visitor:${session.visitor_id}` : `session:${session.id}`,
+      p_match_session_id: lockedAside ? null : session.id,
+      p_contact_id: session.contact_id ?? null,
+      p_visitor_session_id: session.id,
+    });
+    const made = (Array.isArray(ensured) ? ensured[0] : ensured) as { id?: string; created?: boolean } | null | undefined;
+    if (createErr || !made?.id) {
       return res.status(500).json({ error: createErr?.message || 'Create failed' });
     }
+    if (!made.created) {
+      const raced = await findLiveVisitorConversation(sb, parsed.data.workspace_id, scope, { includeUnansweredGreeting: true });
+      return raced ? await continueWith(raced) : res.json({ ok: true, conversation_id: made.id, created: false });
+    }
     if (owner) {
-      void recordAuditAndEvent(config, {
+      await claimUnassigned(config, {
         workspaceId: parsed.data.workspace_id,
-        conversationId: created.id,
-        actorType: 'agent',
+        conversationId: made.id,
         actorId: owner,
-        eventType: 'assigned',
-        auditAction: 'conversation.assigned',
-        oldValue: { assigned_to: null },
-        newValue: { assigned_to: owner },
-        payload: { from: null, to: owner, method: 'manual', source: 'visitor_outreach' },
+        method: 'manual',
+        source: 'visitor_outreach',
       });
     }
 
     // Timeline event so the inbox shows where this conversation came from.
     void recordConversationEvent(config, {
       workspaceId: parsed.data.workspace_id,
-      conversationId: created.id,
+      conversationId: made.id,
       eventType: 'conversation_started',
       actorType: 'agent',
       actorId: auth.userId,
@@ -1122,7 +1124,7 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
       },
     });
 
-    return res.json({ ok: true, conversation_id: created.id, created: true });
+    return res.json({ ok: true, conversation_id: made.id, created: true });
   } catch (err) {
     console.error('[conversations/start-from-visitor] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

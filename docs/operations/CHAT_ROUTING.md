@@ -226,13 +226,19 @@ arriving at the same moment spread out instead of all landing on one person.
   platform admin reaching out takes nothing: the reopened chat keeps its
   operator, who is looked at again, as for any reopen, when the visitor
   answers. A chat the plan locked (past its retention) is never continued:
-  the outreach starts a new conversation.
+  the outreach starts a new conversation. A new one is made under the
+  visitor's lock (`ensure_active_conversation`, the one their own first
+  message takes), so two operators reaching out at once, or one while the
+  visitor writes, end up in the same conversation.
 - **Phones**: a customer message in an unassigned chat reaches those whose
   push scope is "All conversations"; "Assigned to me" (`push_scope`
   `assigned`, the wording of the phone and desktop apps) is their own
   conversations only. "The AI handed this conversation to your team" is sent
   only for a real handoff (`ai_handoff_at`), never for a chat the AI never
-  had.
+  had. An internal note reaches whoever the chat's messages would, and every
+  colleague it names, whatever their scope and quiet hours
+  (`server/services/noteMentions.ts`: a member's full name, or `@` and the
+  first name).
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release

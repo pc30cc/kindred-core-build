@@ -125,6 +125,19 @@ function quoteLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/**
+ * Whether a session can serve another query after this error. A SQL error (it
+ * has a SQLSTATE) leaves it usable; a connection-level failure does not, and
+ * neither does an error with which the server ends the session: every FATAL
+ * one, and class 57P (shutdown, terminated by an administrator), named by
+ * code because the server may translate the severity.
+ */
+function sessionUsableAfter(err: unknown): boolean {
+  const { code, severity } = (err ?? {}) as { code?: string; severity?: string };
+  if (!code || !/^[0-9A-Z]{5}$/.test(code)) return false;
+  return !code.startsWith('08') && !code.startsWith('57P') && severity !== 'FATAL' && severity !== 'PANIC';
+}
+
 export class DatabasePool implements Queryable {
   readonly pool: pg.Pool;
   private readonly configured = new WeakSet<pg.PoolClient>();
@@ -142,11 +155,18 @@ export class DatabasePool implements Queryable {
       application_name: settings.applicationName,
       keepAlive: true,
     });
-    // An idle client that dies (server restart, network blip) is removed by
-    // the pool; without a listener the error would crash the process.
-    this.pool.on('error', (err) => {
-      console.warn('[db] idle connection error:', err.message);
+    // Every connection keeps an error listener for its whole life. pg-pool
+    // listens only while a client is idle: a connection lost while its query
+    // runs (server restart, network blip) would otherwise raise an unhandled
+    // 'error' event and end the process, not just fail that query.
+    this.pool.on('connect', (client) => {
+      client.on('error', (err) => {
+        console.warn('[db] connection error:', err.message);
+      });
     });
+    // The pool removes an idle client that dies and reports it here too; the
+    // listener above has logged it, but the event needs a listener as well.
+    this.pool.on('error', () => undefined);
   }
 
   private decideRole(client: pg.PoolClient): Promise<string | null> {
@@ -206,12 +226,7 @@ export class DatabasePool implements Queryable {
       const res = await client.query(text, values);
       return { rows: res.rows as R[], rowCount: res.rowCount };
     } catch (err) {
-      // A connection-level failure leaves the session unusable; a SQL error
-      // (it has a SQLSTATE) does not.
-      const code = (err as { code?: string }).code;
-      if (!code || !/^[0-9A-Z]{5}$/.test(code) || code.startsWith('08') || !this.configured.has(client)) {
-        broken = err as Error;
-      }
+      if (!sessionUsableAfter(err) || !this.configured.has(client)) broken = err as Error;
       throw err;
     } finally {
       client.release(broken);

@@ -29,6 +29,7 @@ const CONV_FREE = 'bbbbbbbb-0000-4000-8000-00000000000b';
 const CONV_LOCKED = 'cccccccc-0000-4000-8000-00000000000c';
 const SOURCE_FREE = 'dddddddd-0000-4000-8000-00000000000d';
 const GUIDANCE_FREE = 'eeeeeeee-0000-4000-8000-00000000000e';
+const GUIDANCE_PAID = 'eeeeeeee-0000-4000-8000-00000000001e';
 const RUN_PAID = '99999999-0000-4000-8000-000000000009';
 
 const PLANS: Record<string, boolean> = { [WS_PAID]: true, [WS_FREE]: false };
@@ -54,7 +55,10 @@ const TABLES: Record<string, Row[]> = {
   ],
   ai_data_sources: [{ id: SOURCE_FREE, workspace_id: WS_FREE, source_type: 'website' }],
   ai_agent_guidance_rules: [],
-  ai_agent_guidance: [{ id: GUIDANCE_FREE, workspace_id: WS_FREE, conversation_id: CONV_FREE }],
+  ai_agent_guidance: [
+    { id: GUIDANCE_FREE, workspace_id: WS_FREE, conversation_id: CONV_FREE },
+    { id: GUIDANCE_PAID, workspace_id: WS_PAID, conversation_id: CONV_PAID },
+  ],
   ai_agent_suggestions: [],
   ai_agent_runs: [{
     id: RUN_PAID, workspace_id: WS_PAID, conversation_id: CONV_PAID, visitor_message_id: null, run_type: 'auto_reply',
@@ -178,6 +182,15 @@ vi.mock('../../../server/services/ai-agent/sayNow.js', () => ({
   },
 }));
 
+const revoked: Array<{ workspaceId: string; conversationId: string; guidanceId: string }> = [];
+vi.mock('../../../server/services/ai-agent/guidance.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/ai-agent/guidance.js')>()),
+  revokeGuidance: async (_config: unknown, args: { workspaceId: string; conversationId: string; guidanceId: string }) => {
+    revoked.push(args);
+    return true;
+  },
+}));
+
 const takeOverCalls: string[] = [];
 vi.mock('../../../server/services/conversationAssignment.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/conversationAssignment.js')>()),
@@ -212,6 +225,7 @@ afterAll(() => {
 beforeEach(() => {
   sayNowCalls.length = 0;
   takeOverCalls.length = 0;
+  revoked.length = 0;
   lockedConversations = new Set();
 });
 
@@ -319,6 +333,18 @@ describe('ai-2: steering the AI and reading its drafts is the Inbox’s', () => 
     expect(drafts.status).toBe(403);
     expect(drafts.body.error).toBe('conversation_locked');
     expect(sayNowCalls).toEqual([]);
+  });
+
+  it('an operator withdraws an instruction given to the AI; an id that is nobody’s is not found', async () => {
+    const r = await call('support-paid', 'DELETE', `/api/ai-agent/guidance/${GUIDANCE_PAID}`);
+    expect(r).toMatchObject({ status: 200, body: { ok: true } });
+    expect(revoked).toEqual([{ workspaceId: WS_PAID, conversationId: CONV_PAID, guidanceId: GUIDANCE_PAID }]);
+
+    const viewer = await call('viewer-paid', 'DELETE', `/api/ai-agent/guidance/${GUIDANCE_PAID}`);
+    expect(viewer).toMatchObject({ status: 403, body: { error: 'inbox_not_allowed' } });
+    const nobody = await call('owner-paid', 'DELETE', `/api/ai-agent/guidance/${RUN_PAID}?workspaceId=${WS_PAID}`);
+    expect(nobody.status).toBe(404);
+    expect(revoked).toHaveLength(1);
   });
 
   it('nor is it taken over, or read for a suggested reply', async () => {

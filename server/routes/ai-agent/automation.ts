@@ -5,7 +5,7 @@
  * router split). Route paths, middleware order, auth, validation, rate
  * limits and response shapes are unchanged from the original file.
  */
-import express, { type Request, type Response, type Router } from 'express';
+import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
 import { getServiceClient } from '../../supabase.js';
@@ -103,11 +103,13 @@ automationRouter.patch('/guidance/:id', async (req: Request, res: Response) => {
   return res.json({ item: data });
 });
 
-automationRouter.delete('/guidance/:id', async (req: Request, res: Response) => {
+automationRouter.delete('/guidance/:id', async (req: Request, res: Response, next: NextFunction) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
   const { data: existing } = await sb.from('ai_agent_guidance_rules').select('workspace_id').eq('id', req.params.id).maybeSingle();
-  if (!existing) return res.status(404).json({ error: 'not_found' });
+  // No rule has this id: it is an operator's instruction for one conversation
+  // (humanGuidance.ts, mounted after this router), which answers, its 404 too.
+  if (!existing) return next();
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });

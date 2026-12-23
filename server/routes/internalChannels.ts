@@ -843,6 +843,27 @@ function deriveYahooThreadId(input: { messageIdHeader: string; inReplyTo: string
 }
 
 /**
+ * The time a mail is stored under, which orders the thread list and the
+ * thread. Never later than now, and now when the time given cannot be read:
+ * a mail dated years ahead would stay above every other one.
+ */
+function storedMailTime(sentAt: string | null | undefined): string {
+  const now = Date.now();
+  const ms = sentAt ? Date.parse(sentAt) : NaN;
+  return new Date(ms > 0 ? Math.min(ms, now) : now).toISOString();
+}
+
+/**
+ * A thread's last-message time after a mail of `mailTime`: it only moves
+ * forward (a mail delivered late does not sink an active thread), except from
+ * a time that has not come yet, which no mail can have.
+ */
+function threadTimeAfter(current: string | null | undefined, mailTime: string): string {
+  const ms = current ? Date.parse(current) : NaN;
+  return ms > Date.parse(mailTime) && ms <= Date.now() ? current! : mailTime;
+}
+
+/**
  * The thread of this mailbox that a message answers, found by any message id
  * it cites (In-Reply-To, References) rather than by its thread root alone: a
  * reply filed as spam is kept only when it belongs to one of our threads, and
@@ -851,7 +872,7 @@ function deriveYahooThreadId(input: { messageIdHeader: string; inReplyTo: string
 async function threadCitedBy(
   sb: ReturnType<typeof getServiceClient>,
   data: z.infer<typeof yahooUpsertSchema>,
-): Promise<{ id: string } | null> {
+): Promise<{ id: string; last_message_at: string | null } | null> {
   const cited = Array.from(new Set([data.message.in_reply_to, ...(data.message.references ?? [])].filter(Boolean) as string[])).slice(0, 50);
   if (!cited.length) return null;
   const { data: messages } = await sb
@@ -864,12 +885,12 @@ async function threadCitedBy(
   if (!threadIds.length) return null;
   const { data: thread } = await sb
     .from('email_threads')
-    .select('id')
+    .select('id, last_message_at')
     .eq('integration_id', data.integration_id)
     .in('id', threadIds)
     .limit(1)
     .maybeSingle();
-  return (thread as { id: string } | null) ?? null;
+  return (thread as { id: string; last_message_at: string | null } | null) ?? null;
 }
 
 const yahooUpsertSchema = z.object({
@@ -915,9 +936,11 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       references: data.message.references ?? [],
     });
 
+    const mailTime = storedMailTime(data.message.sent_at);
+
     const { data: threadByRoot } = await sb
       .from('email_threads')
-      .select('id')
+      .select('id, last_message_at')
       .eq('integration_id', data.integration_id)
       .eq('external_thread_id', externalThreadId)
       .maybeSingle();
@@ -950,7 +973,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         .from('email_threads')
         .update({
           subject: data.subject ?? undefined,
-          last_message_at: data.message.sent_at ?? new Date().toISOString(),
+          last_message_at: threadTimeAfter(existingThread.last_message_at, mailTime),
           is_read: false,
         })
         .eq('id', threadId);
@@ -964,7 +987,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
           external_thread_id: externalThreadId,
           subject: data.subject ?? null,
           participants: data.participants ?? [],
-          last_message_at: data.message.sent_at ?? new Date().toISOString(),
+          last_message_at: mailTime,
           is_read: false,
         })
         .select('id')
@@ -990,7 +1013,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         html_body: data.message.html_body ?? null,
         snippet: data.message.snippet ?? null,
         is_read: false,
-        sent_at: data.message.sent_at ?? new Date().toISOString(),
+        sent_at: mailTime,
         delivery_status: 'sent',
       })
       .select('id')
@@ -1014,7 +1037,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
     // Only a newly stored message changes the mailbox: re-deliveries and
     // duplicates answered above say nothing. Content-free, like Gmail's.
     scheduleYahooMailboxChanged(config, data.workspace_id, data.integration_id);
-    notifyNewEmail(config, data, threadId, inserted!.id, 'yahoo');
+    notifyNewEmail(config, { ...data, message: { ...data.message, sent_at: mailTime } }, threadId, inserted!.id, 'yahoo');
   } catch (err) {
     console.error('[internal-channels] yahoo upsert-thread-message failed:', err);
     res.status(500).json({ error: 'yahoo_upsert_failed' });

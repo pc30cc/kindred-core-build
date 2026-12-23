@@ -75,7 +75,7 @@ async function startCore() {
   });
 }
 
-async function upsertYahoo(messageId: string, opts: { references?: string[] } = {}) {
+async function upsertYahoo(messageId: string, opts: { references?: string[]; sentAt?: string } = {}) {
   const res = await fetch(`${server!.url}/internal/channels/yahoo/upsert-thread-message`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-core-internal-secret': SECRET },
@@ -90,7 +90,7 @@ async function upsertYahoo(messageId: string, opts: { references?: string[] } = 
         from_address: 'ali@example.com',
         text_body: 'Private body',
         snippet: 'Private snippet',
-        sent_at: new Date().toISOString(),
+        sent_at: opts.sentAt ?? new Date().toISOString(),
       },
     }),
   });
@@ -167,6 +167,47 @@ describe('Yahoo: a new inbound message', () => {
     await afterWindow();
     expect(spies.published).toHaveLength(2);
     expect(db.tables.email_threads).toHaveLength(1);
+  });
+});
+
+describe('Yahoo: the time a mail is stored under', () => {
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+  const thread = () => db.tables.email_threads[0] as { last_message_at: string };
+  const message = (i: number) => db.tables.email_messages[i] as { sent_at: string };
+  /** Between the start of the test and now. */
+  const isNow = (iso: string, start: number) => Date.parse(iso) >= start && Date.parse(iso) <= Date.now();
+
+  it('is never later than now, nor one that cannot be read', async () => {
+    for (const sentAt of ['2099-12-31T23:59:00.000Z', '+012000-01-01T00:00:00.000Z', 'not a date', '0001-01-01T00:00:00.000Z']) {
+      db.tables.email_threads.length = 0;
+      db.tables.email_messages.length = 0;
+      const start = Date.now();
+      const res = await upsertYahoo('<m1@yahoo.com>', { sentAt });
+      expect(res.body.is_new_message).toBe(true);
+      expect(isNow(thread().last_message_at, start), sentAt).toBe(true);
+      expect(isNow(message(0).sent_at, start), sentAt).toBe(true);
+    }
+  });
+
+  it('a mail delivered late does not move an active thread back', async () => {
+    const latest = minutesAgo(5);
+    await upsertYahoo('<root@yahoo.com>', { sentAt: latest });
+    const late = minutesAgo(600);
+    await upsertYahoo('<late@yahoo.com>', { references: ['<root@yahoo.com>'], sentAt: late });
+    expect(thread().last_message_at).toBe(latest);
+    expect(message(1).sent_at).toBe(late);
+
+    const newer = minutesAgo(1);
+    await upsertYahoo('<newer@yahoo.com>', { references: ['<root@yahoo.com>'], sentAt: newer });
+    expect(thread().last_message_at).toBe(newer);
+  });
+
+  it('a thread stored under a time still to come returns to its place with the next mail', async () => {
+    await upsertYahoo('<root@yahoo.com>');
+    thread().last_message_at = '2099-12-31T23:59:00.000Z';
+    const sentAt = minutesAgo(1);
+    await upsertYahoo('<reply@yahoo.com>', { references: ['<root@yahoo.com>'], sentAt });
+    expect(thread().last_message_at).toBe(sentAt);
   });
 });
 

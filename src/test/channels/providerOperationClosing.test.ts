@@ -217,7 +217,7 @@ describe('provider operations always end', () => {
     await connected();
     const request = await setup.requestTelegramWebhookRepair(config, INSTALLATION);
     await setup.requestTelegramDisconnect(config, INSTALLATION);
-    await setup.applyWebhookRepairResult(config, operation(request.id), { repaired, webhookUrl: 'https://channels.example.test/hook' });
+    await setup.applyWebhookRepairResult(config, operation(request.id) as any, { repaired, webhookUrl: 'https://channels.example.test/hook' });
     expect(live()).toMatchObject({ status: 'disconnected', last_error_code: null });
     expect(operation(request.id).status).toBe(repaired ? 'succeeded' : 'failed');
   });

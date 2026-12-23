@@ -65,8 +65,7 @@ async function openApp() {
   render(<app.root.App />);
   await pass();
   const store = app.app.useApp;
-  return {
-    ...app,
+  return Object.assign(app, {
     state: () => store.getState(),
     signOut: async () => { await act(async () => { await store.getState().signOut(); }); await pass(); },
     signIn: async (user: typeof SARA) => {
@@ -78,7 +77,7 @@ async function openApp() {
       expect(store.getState().session).toEqual({ kind: 'signedIn', user });
     },
     openChat: async () => { act(() => store.getState().openConversation('c-1')); await pass(); },
-  };
+  });
 }
 const box = () => document.querySelector('textarea')!;
 

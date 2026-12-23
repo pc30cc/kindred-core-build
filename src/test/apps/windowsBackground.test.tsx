@@ -84,7 +84,7 @@ async function start(realtime: boolean) {
   app.app.useApp.setState({ session: { kind: 'signedIn', user: ME }, workspaces: [A, B], workspace: A, plan: { kind: 'loaded', value: PLAN } });
   render(<app.sync.BackgroundSync />);
   await pass(10);
-  return { ...app, to: async (w: typeof A) => { act(() => app.app.useApp.getState().selectWorkspace(w)); await pass(10); } };
+  return Object.assign(app, { to: async (w: typeof A) => { act(() => app.app.useApp.getState().selectWorkspace(w)); await pass(10); } });
 }
 const asked = () => page.sent('GET', '/api/conversations').length;
 

@@ -143,6 +143,17 @@ export function pickPageNotIndexed(locale: string | undefined): string {
 }
 
 /**
+ * Said in place of a reply that did nothing but report an action the server
+ * did not take: it was not done, and who can help.
+ */
+export function pickActionNotDone(locale: string | undefined): string {
+  const l = (locale || 'en').toLowerCase();
+  if (l.startsWith('fa')) return 'این کار را خودم نمی‌توانم انجام بدهم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.';
+  if (l.startsWith('tr')) return 'Bunu kendim yapamıyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.';
+  return "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.";
+}
+
+/**
  * The owner's hand-over line (`settings.fallback_message`) when the visitor
  * reads its language, else null (the caller then takes the built-in
  * localized line). It is one string with no language: used only in the

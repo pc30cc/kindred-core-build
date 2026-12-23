@@ -57,7 +57,7 @@ export interface ActionPipelineInput {
   gate: GateContext;
   runner: ActionRunner;
   idempotency: IdempotencyStore;
-  /** Safe text used when the whole reply was an unverified claim. */
+  /** Safe text used when the whole reply was an unverified claim. Never the raw reply. */
   fallbackText: string;
 }
 

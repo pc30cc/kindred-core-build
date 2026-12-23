@@ -33,7 +33,7 @@ import {
   createRealActionRunner, createConversationIdempotencyStore, readExecutedActionKeys,
   wantsBusinessHours, renderToolResults, businessHoursToolResult, BUSINESS_HOURS_DIRECTIVE, type GateContext,
 } from '../actions/index.js';
-import { resolveHandoffAckMessage, pickHandoffAck, ownerFallbackMessage } from './helpers.js';
+import { resolveHandoffAckMessage, pickActionNotDone, pickHandoffAck, ownerFallbackMessage } from './helpers.js';
 import { runCommerceToolStage } from '../commerce-tools/runner.js';
 import { runWhmcsToolStage, hasWhmcsData, intentForAccountData, type WhmcsStageResult } from '../commerce-tools/whmcsRunner.js';
 import { listWorkspaceConnections, selectConnection } from '../../commerce/connectionSelection.js';
@@ -681,7 +681,12 @@ export async function runGenerationStage(
   // ─── Phase 3 — plan → gate → execute → record, BEFORE delivery (3.8) ────
   let actionsMeta: Record<string, unknown> | null = null;
   let actionHandoffExecuted = false;
-  if (conversationId && (parseActionPlan(aiResult.text || '').blockPresent || enabledActionNames.length)) {
+  // The reply without its action block is the only one anything below may
+  // deliver or log, whatever becomes of the block itself.
+  const modelText = aiResult.text || '';
+  const actionPlan = parseActionPlan(modelText);
+  if (actionPlan.blockPresent) aiResult = { ...aiResult, text: actionPlan.text };
+  if (conversationId && (actionPlan.blockPresent || enabledActionNames.length)) {
     try {
       const { data: convData } = await sb
         .from('conversations')
@@ -727,7 +732,7 @@ export async function runGenerationStage(
         deterministicAuthorizedActions: [],
       };
       const pipeline = await runActionPipeline({
-        rawText: aiResult.text || '',
+        rawText: modelText,
         gate,
         runner: createRealActionRunner({
           config,
@@ -738,7 +743,11 @@ export async function runGenerationStage(
           locale,
         }),
         idempotency: createConversationIdempotencyStore(config, conversationId, gate.executedKeys || [], { workspaceId }),
-        fallbackText: aiResult.text || '',
+        // A reply that proposed nothing may only repeat this turn's facts
+        // («سفارش شما ثبت شد», from a tool or a source): it stays as it is.
+        fallbackText: !actionPlan.blockPresent && (readOnlyToolResults.length || strategy.groundingMode !== 'unverified')
+          ? actionPlan.text
+          : pickActionNotDone(locale),
       });
       aiResult = { ...aiResult, text: pipeline.text };
       actionHandoffExecuted = pipeline.handoffExecuted;

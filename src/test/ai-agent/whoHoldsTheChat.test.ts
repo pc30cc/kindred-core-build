@@ -33,11 +33,24 @@ const h = vi.hoisted(() => ({
   /** What happens in the chat right after the AI's message is stored. */
   afterDelivery: null as null | (() => void),
   sources: true,
+  /** The next action pipeline fails before it says anything. */
+  failActions: false,
   routed: [] as string[],
   events: [] as Row[],
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(h.db) }));
+vi.mock('../../../server/services/ai-agent/actions/index.js', async (orig) => {
+  const real = await orig<typeof import('../../../server/services/ai-agent/actions/index.js')>();
+  return {
+    ...real,
+    runActionPipeline: (input: Parameters<typeof real.runActionPipeline>[0]) => {
+      if (!h.failActions) return real.runActionPipeline(input);
+      h.failActions = false;
+      throw new Error('pipeline_failed');
+    },
+  };
+});
 vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => ({ provider: 'openai', model: 'gpt-6-luna' }),
   executeAICompletionWithConfig: async () => {
@@ -94,6 +107,8 @@ vi.mock('../../../server/services/ai-agent/coalescing.js', () => ({
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
 const { commitNeedsHuman, markAiManaged, markNeedsHuman } = await import('../../../server/services/ai-agent/handoffState.js');
+const { containsCompletionClaim } = await import('../../../server/services/ai-agent/actions/index.js');
+const { pickActionNotDone } = await import('../../../server/services/ai-agent/engine/helpers.js');
 const { endConversationThread } = await import('../../../server/services/conversationLifecycle.js');
 
 const CONFIG = {} as never;
@@ -302,6 +317,49 @@ describe('what the owner\'s reply limits count', () => {
     Object.assign(h.settings, { max_replies_per_hour: 3, mode: 'auto_reply_when_offline' });
     expect(await visitor('And the invoice?')).toMatchObject({ action: 'suggested' });
     expect(meta().ai_state).toBe('ai_managed');
+  });
+});
+
+describe('the visitor never reads the action block', () => {
+  const block = '<ai_actions>{"actions":[{"name":"mark_priority","arguments":{"priority":"high"},"reason":"asked"}]}</ai_actions>';
+  const tools = (...names: string[]) => ({
+    topics: [], guidanceRules: [], messageTriggers: [], workflows: [], routingRules: [], warnings: [],
+    internalTools: names.map((name) => ({ name, enabled: true, tool_type: 'internal' })),
+  });
+  const body = () => String(aiLines()[0]?.body);
+
+  it('a reply that only reports an action the server refused says it was not done, in the visitor\'s language', async () => {
+    h.runtime = tools('mark_priority');
+    h.answer = `I have marked this as urgent.\n${block}`;
+    expect(await visitor('What are your prices?')).toMatchObject({ action: 'replied' });
+    expect(thread()).toEqual(['contact: What are your prices?', `ai: ${pickActionNotDone('en')}`]);
+    expect(conv.priority).not.toBe('high');
+    for (const [locale, script] of [['fa', /همکاران/], ['tr', /temsilci/], ['en', /teammate/]] as const) {
+      expect(pickActionNotDone(locale)).toMatch(script);
+      expect(containsCompletionClaim(pickActionNotDone(locale))).toBe(false);
+    }
+  });
+
+  it('a block cut short, in a workspace with no action turned on', async () => {
+    h.answer = 'It ships tomorrow.\n<ai_actions>{"actions":[{"name":"mark_priority","arg';
+    expect(await visitor('When does it ship?')).toMatchObject({ action: 'replied' });
+    expect(body()).toBe('It ships tomorrow.');
+  });
+
+  it('actions that could not be weighed at all: the block is still not part of the reply', async () => {
+    h.runtime = tools('mark_priority');
+    h.answer = `It ships tomorrow.\n${block}`;
+    h.whileAnswering = () => { h.failActions = true; };
+    expect(await visitor('When does it ship?')).toMatchObject({ action: 'replied' });
+    expect(h.failActions).toBe(false);
+    expect(body()).toBe('It ships tomorrow.');
+  });
+
+  it('a reply that proposed nothing and repeats a fact of its sources stays as it is', async () => {
+    h.runtime = { ...tools('mark_priority'), topics: automations().topics };
+    h.answer = 'سفارش شما ثبت شد.';
+    expect(await visitor('I lost my password. What is the status of my order?')).toMatchObject({ action: 'replied' });
+    expect(body()).toBe('سفارش شما ثبت شد.');
   });
 });
 

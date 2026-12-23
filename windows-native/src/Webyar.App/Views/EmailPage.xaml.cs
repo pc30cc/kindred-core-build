@@ -51,13 +51,13 @@ public sealed partial class EmailPage : Page
     private EmailMessageView? _latest;
     private string? _search;
     private string _filter = "all";
-    private string? _mailbox;
-    private bool _connected;
+    /// <summary>The workspace's connected mailboxes; the page works in the first.</summary>
+    private IReadOnlyList<EmailMailbox> _mailboxes = [];
     private bool _webReady;
     private bool _sending;
     private bool _suppressSelect;
     private bool _listFailed;
-    private bool _loading;
+    private readonly LatestSearch _loads = new();
     private ComposeMode _mode = ComposeMode.Reply;
     private string? _forwardPrefill;
     private readonly MailComposer<Draft> _composer = new();
@@ -129,29 +129,32 @@ public sealed partial class EmailPage : Page
 
     // ── Thread list ──
 
-    private async Task LoadAsync()
+    /// <summary>Loads the list; a search entered or cleared meanwhile is loaded right after.</summary>
+    private Task LoadAsync() => _loads.RunAsync(() => _search, LoadListAsync);
+
+    private async Task LoadListAsync(string? search)
     {
-        if (_loading || Host.Workspace is not { } ws) return;
-        _loading = true;
+        if (Host.Workspace is not { } ws) return;
         var s = Host.Strings;
         Loading.Visibility = Visibility.Visible;
         Loading.IsActive = true;
         RefreshButton.IsEnabled = false;
         try
         {
+            // Both at once: the mailboxes come with their unread counts, which the provider takes its time over.
+            var list = Host.Api.EmailThreadsAsync(ws.Id, search);
             try
             {
-                var connection = await Host.Api.GmailConnectionAsync(ws.Id);
-                _connected = connection?.Connected == true;
-                _mailbox = connection?.EmailAddress;
+                _mailboxes = await Host.Api.EmailMailboxesAsync(ws.Id);
             }
             catch (Exception e)
             {
-                // Only the empty-state wording depends on it; the list still loads.
-                Log.Error("email connection", e);
+                // The addresses that are ours and the empty state's wording depend on it; the list still loads.
+                Log.Error("email mailboxes", e);
             }
             RebuildMe();
-            var threads = await Host.Api.EmailThreadsAsync(ws.Id, _search);
+            var threads = await list;
+            if (search != _search) return; // the answer to an earlier search
             var known = _all.ToDictionary(r => r.Id);
             _all.Clear();
             foreach (var t in threads.OrderByDescending(t => t.LastMessageAt ?? DateTimeOffset.MinValue))
@@ -166,6 +169,7 @@ public sealed partial class EmailPage : Page
         catch (Exception e)
         {
             Log.Error("email threads", e);
+            if (search != _search) return;
             _listFailed = true;
             _suppressSelect = true;
             _items.Clear();
@@ -181,7 +185,6 @@ public sealed partial class EmailPage : Page
             Loading.IsActive = false;
             Loading.Visibility = Visibility.Collapsed;
             RefreshButton.IsEnabled = true;
-            _loading = false;
             UpdateHeader();
         }
     }
@@ -190,7 +193,8 @@ public sealed partial class EmailPage : Page
     {
         _me.Clear();
         if (Host.User?.Email is { Length: > 0 } mine) _me.Add(mine.Trim());
-        if (_mailbox is { Length: > 0 } box) _me.Add(box.Trim());
+        foreach (var box in _mailboxes)
+            if (box.Address is { Length: > 0 } address) _me.Add(address.Trim());
     }
 
     private bool IsMe(string? email) => email is { Length: > 0 } && _me.Contains(email.Trim());
@@ -237,7 +241,7 @@ public sealed partial class EmailPage : Page
         }
         else
         {
-            var connected = _connected || _search is not null;
+            var connected = _mailboxes.Count > 0 || _search is not null;
             EmptyTitle.Text = connected ? s["emailEmptyTitle"] : s["emailNotConnectedTitle"];
             EmptyBody.Text = connected ? s["emailEmptyBody"] : s["emailNotConnectedBody"];
         }
@@ -250,8 +254,9 @@ public sealed partial class EmailPage : Page
         var unread = _all.Count(r => r.IsUnread);
         UnreadChip.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         UnreadChipText.Text = s.Get("emailUnreadCount", "n", unread);
-        HeaderSub.Text = _mailbox ?? string.Empty;
-        HeaderSub.Visibility = string.IsNullOrWhiteSpace(_mailbox) ? Visibility.Collapsed : Visibility.Visible;
+        var mailbox = _mailboxes.FirstOrDefault()?.Address;
+        HeaderSub.Text = mailbox ?? string.Empty;
+        HeaderSub.Visibility = string.IsNullOrWhiteSpace(mailbox) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private async void OnRefresh(object sender, RoutedEventArgs e) => await LoadAsync();

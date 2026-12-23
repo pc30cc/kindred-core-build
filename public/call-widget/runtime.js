@@ -1889,6 +1889,8 @@
     this._forget();
     this.error = why || null;
     this.checkBooking();
+    // The consent to a recording was for this call: the next one asks again.
+    this.formData.consent = false;
     // An e-mail left half typed never waits behind a form that does not show it.
     if (badEmail(this.formData.email)) this.formData.email = '';
     this.state = why ? STATES.ERROR : this.isOnline() ? STATES.ONLINE : STATES.OFFLINE;

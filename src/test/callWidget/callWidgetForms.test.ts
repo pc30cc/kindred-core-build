@@ -10,11 +10,12 @@
  *  - An e-mail that is not one stops at the form, on its field, before any
  *    request; the server's own check (zod's) decides what is one. Another
  *    refusal of what was typed leads back to the form, not to a dead end.
+ *  - The consent to a recording is given for one call: the next call asks again.
  *
  * @vitest-environment node
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { closeCallWidgets, fakeApi, mountCallWidget, settle, type ApiAnswer, type ApiRequest, type Engine, type Locale, type MountOptions } from './mountCallWidget';
+import { closeCallWidgets, fakeApi, mountCallWidget, settle, type ApiAnswer, type ApiRequest, type Engine, type Locale, type Mounted, type MountOptions } from './mountCallWidget';
 
 type Dict = Record<string, unknown>;
 afterEach(() => { closeCallWidgets(); });
@@ -219,5 +220,39 @@ describe('what the server refuses of a form', () => {
     p.c.openCallback();
     p.m.click('[data-action="continue"]');
     expect(p.m.screen()!.querySelector('textarea')!.getAttribute('maxlength')).toBe('2000');
+  });
+});
+
+describe('the consent to a recording', () => {
+  const recorded = { recording: { effective_enabled: true, consent_required: true } };
+  const box = (m: Mounted) => m.q('[data-screen="precall"] [role="switch"]')!;
+
+  it('is for one call: the next one asks again, and is not sent without it', async () => {
+    const p = page(recorded);
+    p.m.click('[data-action="voice"]');
+    expect(p.c.state).toBe('pre_call_form');
+    box(p.m).click();
+    expect(box(p.m).getAttribute('aria-checked')).toBe('true');
+    await p.submit();
+    expect(p.sent('/calls/request')[0].body).toMatchObject({ recording_consent: true });
+    p.c.cancelCall();
+    await settle();
+    expect(p.c.state).toBe('online_available');
+
+    p.m.click('[data-action="voice"]');
+    expect(p.c.state).toBe('pre_call_form');
+    expect(box(p.m).getAttribute('aria-checked')).toBe('false');
+    await p.submit();
+    expect(p.c.error).toBe(p.c.t('err_recording_required'));
+    expect(p.sent('/calls/request')).toHaveLength(1);
+  });
+
+  it('stays given while the same call is corrected in its form', async () => {
+    const p = page({ ...recorded, config: form([NAME]) });
+    p.m.click('[data-action="voice"]');
+    box(p.m).click();
+    await p.submit();
+    expect(p.c.error).toBe('Full name: Required');
+    expect(box(p.m).getAttribute('aria-checked')).toBe('true');
   });
 });

@@ -54,6 +54,7 @@ import {
   rankKbSearchRows,
 } from '../services/knowledge-base/widgetSearch.js';
 import { kbMatchedWords, kbSnippet } from '../services/knowledge-base/widgetSuggest.js';
+import { MemoCache } from '../lib/memoCache.js';
 import { publicKbGlobalCeiling, publicKbRateLimiter } from '../middleware/security.js';
 
 const SUPPORTED_LOCALES = ['en', 'fa', 'tr'] as const;
@@ -641,6 +642,8 @@ publicKbRouter.get('/help/robots.txt', (_req: Request, res: Response) => {
 /** What the sitemap protocol lets one file hold. */
 const SITEMAP_MAX_URLS = 50_000;
 const EMPTY_SITEMAP = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+/** Up to fifty reads: requests for one help center's sitemap at one time share them. Nothing is kept. */
+const sitemapArticles = new MemoCache<KbArticleRow[] | null>({ name: 'kb-sitemap', ttlMs: () => 0, max: () => 1 });
 
 publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   const config = configOf(req);
@@ -651,11 +654,15 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   }
 
   const supabase = getServiceClient(config);
-  const { data: cats } = await supabase
+  const { data: cats, error: catsError } = await supabase
     .from('knowledge_base_categories')
     .select('locale, slug')
     .eq('workspace_id', workspaceId);
   const kbLock = await resolveKbLock(config, workspaceId);
+  const arts = catsError ? null : await sitemapArticles.get(workspaceId, () =>
+    allPublished(config, workspaceId, 'locale, slug, updated_at', kbLock, SITEMAP_MAX_URLS));
+  // Part of the list would tell search engines the rest is gone.
+  if (!arts) return res.status(503).setHeader('Retry-After', '60').send(EMPTY_SITEMAP);
 
   const base = getRequestHostUrl(req);
   const urls: string[] = [];
@@ -666,10 +673,7 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
     const loc = `${base}/help/${c.locale}/c/${c.slug}`;
     urls.push(`<url><loc>${escapeHtml(loc)}</loc></url>`);
   }
-  const arts = await allPublished(config, workspaceId, 'locale, slug, updated_at', kbLock, SITEMAP_MAX_URLS - urls.length);
-  // Part of the list would tell search engines the rest is gone.
-  if (!arts) return res.status(503).setHeader('Retry-After', '60').send(EMPTY_SITEMAP);
-  for (const a of arts) {
+  for (const a of arts.slice(0, SITEMAP_MAX_URLS - urls.length)) {
     const loc = `${base}/help/${a.locale}/a/${a.slug}`;
     const lastmod = a.updated_at ? `<lastmod>${escapeHtml(String(a.updated_at))}</lastmod>` : '';
     urls.push(`<url><loc>${escapeHtml(loc)}</loc>${lastmod}</url>`);

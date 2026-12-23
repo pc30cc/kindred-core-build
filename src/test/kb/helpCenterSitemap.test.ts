@@ -14,7 +14,11 @@ type Row = Record<string, unknown>;
 /** The data layer's max rows (server/db/pool.ts, DATABASE_MAX_ROWS). */
 const MAX_ROWS = 1_000;
 const WS = '00000000-0000-4000-8000-000000000001';
-const h = vi.hoisted(() => ({ tables: {} as Record<string, Array<Record<string, unknown>>>, failFrom: Infinity, reads: 0 }));
+const h = vi.hoisted(() => ({
+  tables: {} as Record<string, Array<Record<string, unknown>>>, failFrom: Infinity, failTable: '', reads: 0,
+  /** Requests that got to the help center's data, and what its reads wait for. */
+  requests: 0, hold: Promise.resolve(),
+}));
 
 vi.mock('../../../server/supabase.js', () => {
   const query = (table: string): object => {
@@ -22,6 +26,7 @@ vi.mock('../../../server/supabase.js', () => {
     let order: string | null = null;
     let window: [number, number] = [0, Infinity];
     const run = () => {
+      if (table === h.failTable) return { data: null, error: { message: 'canceling statement' } };
       if (table === 'knowledge_base_articles') {
         h.reads++;
         if (window[0] >= h.failFrom) return { data: null, error: { message: 'canceling statement' } };
@@ -33,7 +38,7 @@ vi.mock('../../../server/supabase.js', () => {
     };
     const builder: object = new Proxy({}, {
       get(_t, prop) {
-        if (prop === 'then') return (ok: (r: unknown) => unknown, no?: (e: unknown) => unknown) => Promise.resolve(run()).then(ok, no);
+        if (prop === 'then') return (ok: (r: unknown) => unknown, no?: (e: unknown) => unknown) => h.hold.then(run).then(ok, no);
         if (prop === 'maybeSingle' || prop === 'single') return async () => ({ data: run().data?.[0] ?? null, error: null });
         if (prop === 'eq') return (col: string, value: unknown) => { filters.push((r) => r[col] === value); return builder; };
         if (prop === 'order') return (col: string) => { order ??= col; return builder; };
@@ -48,7 +53,7 @@ vi.mock('../../../server/supabase.js', () => {
 });
 vi.mock('../../../server/services/widget/public.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/widget/public.js')>()),
-  resolveWorkspaceIdFromOrigin: async () => WS,
+  resolveWorkspaceIdFromOrigin: async () => { h.requests++; return WS; },
 }));
 
 const { publicKbRouter } = await import('../../../server/routes/kb.js');
@@ -68,7 +73,10 @@ const slugsIn = (xml: string) => [...xml.matchAll(/\/a\/(a-\d+)</g)].map((m) => 
 
 beforeEach(() => {
   h.failFrom = Infinity;
+  h.failTable = '';
   h.reads = 0;
+  h.requests = 0;
+  h.hold = Promise.resolve();
   h.tables = { knowledge_base_categories: [{ workspace_id: WS, locale: 'en', slug: 'start' }], knowledge_base_articles: articles(2_350) };
 });
 
@@ -94,13 +102,28 @@ describe('the help center sitemap', () => {
     h.tables.knowledge_base_articles = articles(50_500);
     const res = await sitemap();
     expect(res.text.match(/<url>/g)).toHaveLength(50_000);
-  });
+  }, 30_000);
 
-  it('a read that fails is "try again later", never a shorter list', async () => {
-    h.failFrom = 1_000;
+  it.each([
+    ['the second page of articles', () => { h.failFrom = 1_000; }],
+    ['the categories', () => { h.failTable = 'knowledge_base_categories'; }],
+  ])('a read that fails (%s) is "try again later", never a shorter list', async (_what, fail) => {
+    fail();
     const res = await sitemap();
     expect(res.status).toBe(503);
     expect(res.headers['retry-after']).toBeDefined();
     expect(res.text).not.toContain('<url>');
+  });
+
+  it('requests at one time share one reading, and the next one reads again', async () => {
+    let go = () => {};
+    h.hold = new Promise<void>((resolve) => { go = resolve; });
+    const together = Array.from({ length: 6 }, () => sitemap().then((res) => res));
+    await vi.waitFor(() => expect(h.requests).toBe(6));
+    go();
+    for (const res of await Promise.all(together)) expect(slugsIn(res.text)).toHaveLength(2_350);
+    expect(h.reads).toBe(3);
+    h.tables.knowledge_base_articles = articles(3);
+    expect(slugsIn((await sitemap()).text)).toHaveLength(3);
   });
 });

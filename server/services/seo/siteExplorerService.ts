@@ -11,19 +11,16 @@
  *
  * The frequency-limit check is keyed by (workspaceId, target_domain) instead
  * of a site id, since there is no persistent "site" row to key it by — the
- * scan history for a domain IS its own key.
+ * scan history for a domain IS its own key. Each kind of lookup has its own
+ * clock; the three share the workspace's number of open lookups.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { randomUUID } from 'node:crypto';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { normalizeExplorerDomain } from './siteResolver.js';
 import { readRows } from '../../lib/pagedRows.js';
-import {
-  resolveExplorerLimits, countActiveWorkspaceExplorerScans,
-  getMostRecentCompletedExplorerBacklinkScan, getMostRecentCompletedExplorerKeywordScan,
-  getMostRecentCompletedExplorerCompetitorScan,
-} from './explorerLimits.js';
+import { resolveExplorerLimits, type SeoExplorerLimits } from './explorerLimits.js';
+import { startSeoRun, type SeoRunKind } from './startRun.js';
 
 export type ExplorerScanLimitReason = 'invalid_domain' | 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
 
@@ -86,6 +83,26 @@ export interface SeoExplorerKeywordScanRow {
   updated_at: string;
 }
 
+/** Starts a lookup within the plan's number of open lookups and the domain's cooldown (startRun.ts). */
+async function startExplorerScan<Row>(
+  config: ServerConfig,
+  limits: SeoExplorerLimits,
+  kind: SeoRunKind,
+  run: { workspace_id: string; created_by: string; target_domain: string } & Record<string, unknown>,
+): Promise<Row> {
+  const started = await startSeoRun<Row>(config, {
+    kind,
+    run: { ...run, provider: 'dataforseo' },
+    maxWorkspace: limits.seo_explorer_workspace_concurrent_scans,
+    cooldownHours: limits.seo_explorer_scan_frequency_hours,
+  });
+  if (started.verdict === 'started') return started.run;
+  if (started.verdict === 'frequency_limit') {
+    throw new ExplorerScanLimitError('frequency_limit', 'This domain was looked up too recently', started.retryAfterSeconds);
+  }
+  throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
+}
+
 // ─── Backlinks by domain ────────────────────────────────────────────────
 
 export async function createExplorerBacklinkScan(
@@ -100,37 +117,13 @@ export async function createExplorerBacklinkScan(
     throw new ExplorerScanLimitError('module_not_available', 'Site Explorer is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceExplorerScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_explorer_workspace_concurrent_scans) {
-    throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_explorer_backlink_scan',
-    subjectType: 'seo_explorer_domain',
-    subjectId: randomUUID(),
-    createdBy: args.userId,
-    payload: { domain: resolved.canonicalHost },
+  return startExplorerScan<SeoExplorerBacklinkScanRow>(config, limits, 'seo_explorer_backlink_scan', {
+    workspace_id: args.workspaceId,
+    target_domain: resolved.canonicalHost,
+    target_url: resolved.canonicalUrl,
+    max_backlinks: limits.seo_explorer_max_backlinks_per_scan,
+    created_by: args.userId,
   });
-
-  const { data, error } = await sb
-    .from('seo_explorer_backlink_scans')
-    .insert({
-      job_id: job.id,
-      workspace_id: args.workspaceId,
-      target_domain: resolved.canonicalHost,
-      target_url: resolved.canonicalUrl,
-      provider: 'dataforseo',
-      max_backlinks: limits.seo_explorer_max_backlinks_per_scan,
-      created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_explorer_backlink_scan_failed: ${error?.message}`);
-
-  return data as SeoExplorerBacklinkScanRow;
 }
 
 export async function getExplorerBacklinkScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoExplorerBacklinkScanRow | null> {
@@ -282,36 +275,12 @@ export async function createExplorerKeywordScan(
     throw new ExplorerScanLimitError('module_not_available', 'Site Explorer is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceExplorerScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_explorer_workspace_concurrent_scans) {
-    throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_explorer_keyword_scan',
-    subjectType: 'seo_explorer_domain',
-    subjectId: randomUUID(),
-    createdBy: args.userId,
-    payload: { domain: resolved.canonicalHost },
+  return startExplorerScan<SeoExplorerKeywordScanRow>(config, limits, 'seo_explorer_keyword_scan', {
+    workspace_id: args.workspaceId,
+    target_domain: resolved.canonicalHost,
+    max_keywords: limits.seo_explorer_max_keywords_per_scan,
+    created_by: args.userId,
   });
-
-  const { data, error } = await sb
-    .from('seo_explorer_keyword_scans')
-    .insert({
-      job_id: job.id,
-      workspace_id: args.workspaceId,
-      target_domain: resolved.canonicalHost,
-      provider: 'dataforseo',
-      max_keywords: limits.seo_explorer_max_keywords_per_scan,
-      created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_explorer_keyword_scan_failed: ${error?.message}`);
-
-  return data as SeoExplorerKeywordScanRow;
 }
 
 export async function getExplorerKeywordScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoExplorerKeywordScanRow | null> {
@@ -404,45 +373,12 @@ export async function createExplorerCompetitorScan(
     throw new ExplorerScanLimitError('module_not_available', 'Site Explorer is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceExplorerScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_explorer_workspace_concurrent_scans) {
-    throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
-  }
-
-  const lastCompleted = await getMostRecentCompletedExplorerCompetitorScan(config, args.workspaceId, resolved.canonicalHost);
-  if (lastCompleted) {
-    const elapsedHours = (Date.now() - new Date(lastCompleted).getTime()) / 3_600_000;
-    if (elapsedHours < limits.seo_explorer_scan_frequency_hours) {
-      const retryAfterSeconds = Math.max(0, Math.round((limits.seo_explorer_scan_frequency_hours - elapsedHours) * 3600));
-      throw new ExplorerScanLimitError('frequency_limit', 'This domain was looked up too recently', retryAfterSeconds);
-    }
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_explorer_competitor_scan',
-    subjectType: 'seo_explorer_domain',
-    subjectId: randomUUID(),
-    createdBy: args.userId,
-    payload: { domain: resolved.canonicalHost },
+  return startExplorerScan<SeoExplorerCompetitorScanRow>(config, limits, 'seo_explorer_competitor_scan', {
+    workspace_id: args.workspaceId,
+    target_domain: resolved.canonicalHost,
+    max_domains: limits.seo_explorer_max_keywords_per_scan,
+    created_by: args.userId,
   });
-
-  const { data, error } = await sb
-    .from('seo_explorer_competitor_scans')
-    .insert({
-      job_id: job.id,
-      workspace_id: args.workspaceId,
-      target_domain: resolved.canonicalHost,
-      provider: 'dataforseo',
-      max_domains: limits.seo_explorer_max_keywords_per_scan,
-      created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_explorer_competitor_scan_failed: ${error?.message}`);
-
-  return data as SeoExplorerCompetitorScanRow;
 }
 
 export async function getExplorerCompetitorScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoExplorerCompetitorScanRow | null> {

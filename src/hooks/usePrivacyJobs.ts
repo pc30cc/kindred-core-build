@@ -34,12 +34,7 @@ export function useCreatePrivacyJob() {
 export function useCancelPrivacyJob() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      // No job in the answer: it started in the meantime and goes on.
-      const { job } = await cancelJob(id);
-      if (!job) throw Object.assign(new Error('job_not_pending'), { status: 409 });
-      return { job };
-    },
+    mutationFn: (id: string) => cancelJob(id),
     // On a refusal too: the job has moved on, and the list shows to what.
     onSettled: () => qc.invalidateQueries({ queryKey: ['privacy-jobs'] }),
   });

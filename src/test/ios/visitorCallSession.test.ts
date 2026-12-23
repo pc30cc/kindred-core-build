@@ -119,6 +119,13 @@ describe('End on an invitation the visitor may just have accepted', () => {
     );
   });
 
+  it('joins nothing once the screen has gone', () => {
+    expect(body(SESSION, 'func leave() async {')).toMatch(/\{ await finish\(\.hungUp\) \}$/);
+    const host = body(swift('Features/Calls/CallScreen.swift'), 'struct CallHost: View {');
+    expect(body(host, '.onDisappear {')).toContain('if session.phase.isLive { Task { await session.leave() } }');
+    expect(host).not.toContain('hangUp()');
+  });
+
   it('drops a read that was out when End was pressed', () => {
     const wait = body(SESSION, 'private func waitForVisitor() async {');
     expect(wait).toMatch(/try await api\.invitation\(id: invitationID\) guard !Task\.isCancelled else \{ return \}/);

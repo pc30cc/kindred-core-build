@@ -452,6 +452,13 @@ final class CallSession {
         }
     }
 
+    /// The call's screen has gone (a workspace switch, a sign-out): the call
+    /// ends at once, whatever its invitation turns out to be. Nothing is
+    /// joined with no screen left to end it from.
+    func leave() async {
+        await finish(.hungUp)
+    }
+
     /// Cancels the invitation, and goes by what the server says it is: the
     /// visitor's answer can be a poll old before this phone hears it, and a
     /// visitor who has joined is in a call. That call is joined, not shown as

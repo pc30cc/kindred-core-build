@@ -170,6 +170,19 @@ final class VisitorCallJoinTests: XCTestCase {
         XCTAssertEqual(asks, 0)
     }
 
+    /// The screen went with the conversation it was over: nothing is joined
+    /// with nobody to see it, and a visitor who got in is not left there.
+    func testAScreenThatGoesWhileTheOfferIsOutJoinsNothing() async {
+        let api = ScriptedAPI(joined: false, joinedByTheCancel: true, colleague: ColleagueSwitch(.never))
+        let call = await waiting(api)
+        await call.leave()
+        XCTAssertEqual(call.phase, .ended(.hungUp))
+        let hungUp = await api.hungUp
+        XCTAssertEqual(hungUp, ["session-1"])
+        let asks = await api.tokenAsks
+        XCTAssertEqual(asks, 0)
+    }
+
     func testAnOfferStillOutIsWithdrawnDuringAColleagueCall() async {
         let (call, api) = await run(joined: false, .always)
         XCTAssertEqual(call.phase, .ended(.failed(CallSession.colleagueCallReason)))

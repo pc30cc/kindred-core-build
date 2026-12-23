@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import { useAuthedMediaSrc, openAuthedAttachment } from '@/lib/mediaObjectUrl';
+import { toast } from '@/hooks/use-toast';
 
 const API_BASE = RESOLVED_API_BASE || '';
 
@@ -31,6 +32,11 @@ export function attachmentUrl(id: string, disposition?: 'attachment'): string {
 function label(t: (key: string) => string, key: string, fallback: string): string {
   const text = t(key);
   return text && text !== key ? text : fallback;
+}
+
+async function downloadAttachment(att: { id: string; file_name: string }, t: (key: string) => string): Promise<void> {
+  if (await openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name)) return;
+  toast({ title: label(t, 'inbox.attachmentDownloadFailed', 'Could not download the file'), variant: 'destructive' });
 }
 
 function clockTime(sec: number): string {
@@ -193,7 +199,7 @@ function AudioAttachmentPlayer({
 
       <button
         type="button"
-        onClick={() => void openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name)}
+        onClick={() => void downloadAttachment(att, t)}
         className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
         aria-label={label(t, 'inbox.attachmentDownload', 'Download')}
       >
@@ -282,7 +288,7 @@ function ImageAttachment({ att }: { att: { id: string; file_name: string } }) {
             <div className="absolute top-4 end-4 flex items-center gap-2">
               <button
                 type="button"
-                onClick={(e) => { e.stopPropagation(); void openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name); }}
+                onClick={(e) => { e.stopPropagation(); void downloadAttachment(att, t); }}
                 className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
                 aria-label={label(t, 'inbox.attachmentDownload', 'Download')}
               >
@@ -361,7 +367,7 @@ export function MessageAttachmentView({
   return (
     <button
       type="button"
-      onClick={() => void openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name)}
+      onClick={() => void downloadAttachment(att, t)}
       className="w-full text-start flex items-center gap-2.5 rounded-lg border border-border bg-background/60 px-2.5 py-2 max-w-[280px] hover:bg-background transition-colors"
     >
       <div className="w-8 h-8 rounded-md bg-secondary flex items-center justify-center shrink-0 text-muted-foreground">

@@ -52,22 +52,37 @@ export function useAuthedMediaSrc(url: string): { src: string | null; failed: bo
   return { src, failed };
 }
 
-/** Download/open an attachment through the authenticated transport. */
-export async function openAuthedAttachment(url: string, fileName: string): Promise<void> {
-  if (!isNativePlatform()) {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    return;
-  }
-  const res = await authFetch(url);
-  if (!res.ok) return;
-  const blob = await res.blob();
-  const objectUrl = URL.createObjectURL(blob);
+function saveAs(href: string, fileName: string): void {
   const a = document.createElement('a');
-  a.href = objectUrl;
+  a.href = href;
   a.download = fileName;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+}
+
+/**
+ * Download/open an attachment through the authenticated transport; false when
+ * the server does not give it.
+ *
+ * On the web the browser downloads it itself, so it is asked for first (its
+ * first byte): the API is another origin, and an error answer to the link
+ * would open in place of the panel.
+ */
+export async function openAuthedAttachment(url: string, fileName: string): Promise<boolean> {
+  try {
+    if (!isNativePlatform()) {
+      const probe = await authFetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+      void probe.body?.cancel().catch(() => {});
+      if (!probe.ok) return false;
+      saveAs(url, fileName);
+      return true;
+    }
+    const res = await authFetch(url);
+    if (!res.ok) return false;
+    const objectUrl = URL.createObjectURL(await res.blob());
+    saveAs(objectUrl, fileName);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+    return true;
+  } catch {
+    return false;
+  }
 }

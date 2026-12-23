@@ -72,8 +72,6 @@ var __gs_smart_engine_module = (() => {
         return expected === "" || actual.indexOf(expected) === -1;
       case "starts_with":
         return actual.indexOf(expected) === 0;
-      // The length check first: a value one character shorter than the
-      // suffix, and without it, has lastIndexOf -1 === length - expected.length.
       case "ends_with":
         return expected !== "" && actual.length >= expected.length && actual.lastIndexOf(expected) === actual.length - expected.length;
       default:
@@ -907,6 +905,15 @@ window.__gs_smart_start = function (host, config) {
     var ctx = buildContext();
     var capturedGen = navGeneration;
     var token = (window.__gs_token && window.__gs_token.get()) || host.sessionToken();
+    // Every attempt counts for this context, answered or not: one that
+    // failed waits the engine's duplicate-context window too, it is not
+    // sent again on the next tick.
+    function settled() {
+      aiNudgeInFlight = false;
+      session.aiFreq.lastFingerprint = eligibility.fingerprint;
+      session.aiFreq.lastEvalAt = Date.now();
+      writeJson(window.sessionStorage, sessionKey, session);
+    }
     fetch(apiBase + "/api/widget/nudge/evaluate", {
       method: "POST",
       credentials: "include",
@@ -933,10 +940,7 @@ window.__gs_smart_start = function (host, config) {
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        aiNudgeInFlight = false;
-        session.aiFreq.lastFingerprint = eligibility.fingerprint;
-        session.aiFreq.lastEvalAt = Date.now();
-        writeJson(window.sessionStorage, sessionKey, session);
+        settled();
         // Discard a stale response if the visitor already moved to
         // another page, opened the widget, or another surface appeared
         // while this request was in flight.
@@ -946,7 +950,7 @@ window.__gs_smart_start = function (host, config) {
         if (!data || data.decision !== "show" || !data.nudgeId || !data.message) return;
         showAiNudge(data);
       })
-      .catch(function () { aiNudgeInFlight = false; });
+      .catch(settled);
   }
 
   function maybeTryAiNudge(ctx) {

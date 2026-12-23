@@ -11435,6 +11435,7 @@ const tr: TranslationKeys = {
       missingRequired: '{{count}} zorunlu alan hâlâ boş',
     },
     storage: {
+      removePrimaryBlocked: 'Bu birincil sağlayıcı. Kaldırmadan önce başka bir sağlayıcıyı birincil yapın.',
       title: 'Depolama havuzu',
       subtitle: 'Depolama, aynı anda birden çok sağlayıcı çalıştıran tek sağlayıcı türüdür: birincil olan tüm okuma ve yazmaları karşılar, etkin her ayna ise her yazmanın bir kopyasını alır. Kimlik bilgilerini yeniden girmeden herhangi birini birincil yapabilir, kapatabilir veya eşitleyebilirsiniz.',
       poolCount: '{{total}} yapılandırıldı · {{mirrors}} aynalandı',

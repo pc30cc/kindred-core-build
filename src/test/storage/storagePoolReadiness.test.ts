@@ -647,3 +647,22 @@ describe('removing a vendor cannot silently forget owner data', () => {
     expect(getEntry('s3')).toBeTruthy();
   });
 });
+
+describe('the sync limit counts walks, not the batches of one walk', () => {
+  it('lets one walk run its twenty batches, and still limits how often a walk starts', async () => {
+    const codes: number[] = [];
+    codes.push((await call('post', '/sync', {}, { target: 's3', restart: true })).statusCode);
+    for (let i = 0; i < 19; i++) codes.push((await call('post', '/sync', {}, { target: 's3', restart: false })).statusCode);
+    expect(codes).toEqual(Array(20).fill(200));
+
+    const starts: number[] = [];
+    for (let i = 0; i < 5; i++) starts.push((await call('post', '/sync', {}, { target: 's3', restart: true })).statusCode);
+    expect(starts).toEqual([200, 200, 200, 200, 429]);
+  });
+
+  it('limits the batches as well', async () => {
+    let last = 200;
+    for (let i = 0; i < 61; i++) last = (await call('post', '/sync', {}, { target: 's3' })).statusCode;
+    expect(last).toBe(429);
+  });
+});

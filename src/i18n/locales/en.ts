@@ -11452,6 +11452,7 @@ const en = {
       missingRequired: '{{count}} required field(s) still empty',
     },
     storage: {
+      removePrimaryBlocked: 'This is the primary. Make another vendor primary before removing it.',
       title: 'Storage pool',
       subtitle: 'Storage is the one provider type that runs several vendors at once: the primary serves every read and write, and each enabled mirror receives a copy of every write. Promote, switch off or back-fill any of them without re-entering credentials.',
       poolCount: '{{total}} configured · {{mirrors}} mirrored',

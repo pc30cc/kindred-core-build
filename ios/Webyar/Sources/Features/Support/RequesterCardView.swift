@@ -294,10 +294,15 @@ private struct WorkspacePanel: View {
         return limit < 0 ? "\(used) / ∞" : "\(used) / \(number(limit))"
     }
 
+    /// Used / limit, both with the reader's own unit word. The tile is laid out
+    /// left to right, so each amount is isolated: without the marks a Persian
+    /// unit goes to the far side of the other number.
     private var storage: String {
-        let used = Format.fileSize(Int(workspace.storageBytes), language: language)
+        let used = "\u{2068}\(Format.fileSize(Int(workspace.storageBytes), language: language))\u{2069}"
         guard let limit = workspace.storageLimitMB else { return used }
-        return limit < 0 ? "\(used) / ∞" : "\(used) / \(number(limit)) MB"
+        return limit < 0
+            ? "\(used) / ∞"
+            : "\(used) / \u{2068}\(number(limit)) \(Str.unitMegabytes(language))\u{2069}"
     }
 }
 

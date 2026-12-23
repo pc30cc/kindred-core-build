@@ -3494,10 +3494,10 @@ extension Str {
     /// The AI let go of the conversation before the operator's words went.
     static func sayNowNotManaged(_ l: Language) -> String {
         switch l {
-        case .en: "The AI is no longer answering this conversation, so your message was not sent."
-        case .fa: "هوش مصنوعی دیگر به این گفتگو پاسخ نمی‌دهد و پیام شما ارسال نشد."
-        case .tr: "Bu görüşmeyi artık yapay zekâ yanıtlamıyor, bu yüzden mesajınız gönderilmedi."
-        case .ar: "لم يعد الذكاء الاصطناعي يردّ على هذه المحادثة، لذلك لم تُرسَل رسالتك."
+        case .en: "The AI no longer handles this conversation. Your message was not sent."
+        case .fa: "این گفتگو دیگر در دست هوش مصنوعی نیست. پیام شما ارسال نشد."
+        case .tr: "Bu görüşme artık yapay zekâda değil. Mesajınız gönderilmedi."
+        case .ar: "لم تعد هذه المحادثة بيد الذكاء الاصطناعي. لم تُرسَل رسالتك."
         }
     }
 

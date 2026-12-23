@@ -208,7 +208,8 @@
     --call-stage-muted: 225 12% 18%;
   }
 
-  /* Admin panel scope — dark theme for admin only */
+  /* Always dark: the first-run setup page. Super Admin itself follows the
+     person's light or dark mode. */
   .admin-scope {
     --background: var(--admin-background);
     --foreground: var(--admin-foreground);

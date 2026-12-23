@@ -414,6 +414,15 @@ function crawlMeasures(m: MembershipRow): Record<string, unknown> {
 }
 
 /**
+ * What holds for an address until its page says otherwise: one that gave no
+ * page (an error, a file, a timeout) stores only what was seen of it. The
+ * defaults `seo_pages` had, but for the scheme, which is the address's own.
+ */
+function untilRead(answeredAt: string): Record<string, unknown> {
+  return { is_indexable: true, is_https: answeredAt.startsWith('https:') };
+}
+
+/**
  * Every URL observed in a crawl, in the order it was crawled, with its
  * EFFECTIVE (possibly reused) payload and this crawl's own measures.
  */
@@ -443,7 +452,12 @@ export async function getCrawlPages(config: ServerConfig, crawlId: string): Prom
         url: (payload.url as string) || normalizedUrl,
         normalizedUrl,
         changeType: m.state,
-        page: { ...payload, ...crawlMeasures(m), http_status: payload.http_status ?? m.status_code },
+        page: {
+          ...untilRead((payload.final_url as string) || normalizedUrl),
+          ...payload,
+          ...crawlMeasures(m),
+          http_status: payload.http_status ?? m.status_code,
+        },
       };
     });
 }

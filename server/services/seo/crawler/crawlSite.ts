@@ -286,10 +286,14 @@ async function processPage(
     isUrlAllowed: (candidate) => isSameDomain(candidate, canonicalHost),
   });
 
+  const xRobotsTag = (res.headers?.['x-robots-tag'] || '').toLowerCase();
+
   if (!res.ok || !res.html) {
     await persist(args, url, res.finalUrl || url, {
       discovered_via: item.discoveredVia,
       depth,
+      // A file (a PDF) is indexed too, unless its header says not to.
+      is_indexable: !xRobotsTag.includes('noindex'),
       http_status: res.status ?? null,
       response_time_ms: res.responseTimeMs,
       redirect_chain: res.redirectChain,
@@ -302,7 +306,6 @@ async function processPage(
   const isHttps = new URL(res.finalUrl || url).protocol === 'https:';
   const hasMixedContent = isHttps && /\s(?:src|href)\s*=\s*["']http:\/\//i.test(res.html);
   const metaRobotsLower = (parsed.metaRobots || '').toLowerCase();
-  const xRobotsTag = (res.headers?.['x-robots-tag'] || '').toLowerCase();
   const isNoindex = metaRobotsLower.includes('noindex') || xRobotsTag.includes('noindex');
   const isNofollow = metaRobotsLower.includes('nofollow') || xRobotsTag.includes('nofollow');
 

@@ -11,6 +11,8 @@
  *   · a page's depth is its clicks from the home page, unknown (null) when no
  *     link leads to it, and it is this crawl's, not an older one's;
  *   · PageSpeed measures the home page, then the most linked pages;
+ *   · an address that gave no page (an error, a file, one closed to crawlers)
+ *     is reported for that, never as served over HTTP, noindexed or untitled;
  *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap;
  *   · the stored duration is the crawl's own.
  */
@@ -49,7 +51,7 @@ vi.mock('../../../server/services/seo/crawler/seoFetch.js', () => ({
   seoFetch: vi.fn(async (url: string) => {
     fetched.push(url);
     const base = { finalUrl: url, redirectChain: [], responseTimeMs: 5, headers: {} };
-    const path = url.slice(ORIGIN.length);
+    const path = url.startsWith(ORIGIN) ? url.slice(ORIGIN.length) : url;
     if (path === '/robots.txt') {
       return { ...base, ok: true, status: 200, html: ['User-agent: *', ...robots.sitemaps.map((s) => `Sitemap: ${s}`)].join('\n') };
     }
@@ -150,6 +152,45 @@ describe('broken internal links', () => {
   });
 });
 
+describe('an address that gave no page', () => {
+  it('is reported for what it is, and for nothing a page would have said', async () => {
+    robots.disallow = ['/cart'];
+    const file = { ok: false, status: 200, error: 'unsupported_content_type', contentType: 'application/pdf' };
+    site = {
+      '/': page('/gone', '/cart', '/slow', '/list.pdf', '/private.pdf'),
+      '/slow': { ok: false, error: 'timeout' },
+      '/list.pdf': file,
+      '/private.pdf': { ...file, headers: { 'x-robots-tag': 'noindex' } },
+      '/sitemap.xml': sitemap('/', '/gone', '/list.pdf', '/private.pdf'),
+    };
+    const report = await crawlTheSite();
+    expect(await report.affected('http_4xx')).toEqual(['/gone']);
+    expect(await report.affected('robots_blocked')).toEqual(['/cart']);
+    expect(await report.affected('not_https')).toBeNull();
+    // A file says it by its header.
+    expect(await report.affected('noindex_pages')).toEqual(['/private.pdf']);
+    expect(await report.affected('sitemap_non_indexable_urls')).toEqual(['/gone', '/private.pdf']);
+    // Only the home page is a page, so only it can lack what a page has.
+    for (const type of ['missing_meta_description', 'missing_canonical', 'missing_h1', 'missing_lang', 'missing_open_graph', 'missing_twitter_card', 'low_content']) {
+      expect([type, await report.affected(type)]).toEqual([type, ['/']]);
+    }
+    expect(await report.affected('missing_title')).toBeNull();
+    expect(Object.fromEntries(['/gone', '/slow', '/list.pdf', '/private.pdf'].map((p) => [p, report.pages[p].is_indexable])))
+      .toEqual({ '/gone': true, '/slow': true, '/list.pdf': true, '/private.pdf': false });
+  });
+
+  it('is served over HTTP only when it answered there', async () => {
+    robots.disallow = ['/closed'];
+    const http = ORIGIN.replace('https:', 'http:');
+    site = {
+      '/': page(`${http}/old`, `${http}/closed`, '/moved'),
+      [`${http}/old`]: page(),
+      '/moved': redirect('/moved', 'http://other.example/'),
+    };
+    expect(await (await crawlTheSite()).affected('not_https')).toEqual([`${http}/old`]);
+  });
+});
+
 describe('orphan pages', () => {
   it('are the pages no other page links to, in every crawl of the site', async () => {
     site = {
@@ -184,6 +225,16 @@ describe('orphan pages', () => {
 });
 
 describe('the PageSpeed run of a crawl', () => {
+  it('measures pages, not files', async () => {
+    site = {
+      '/': page('/a', '/list.pdf'), '/a': page('/list.pdf'),
+      '/list.pdf': { ok: false, status: 200, error: 'unsupported_content_type', contentType: 'application/pdf' },
+    };
+    const { id } = await crawlTheSite();
+    const run = await createPerformanceAudit(config, { workspaceId: WS, crawlId: id, userId: USER });
+    expect(tables.seo_performance_results.filter((r) => r.audit_id === run.id).map((r) => String(r.url).replace(ORIGIN, ''))).toEqual(['/', '/a']);
+  });
+
   it('takes the home page and the pages with the most links to them', async () => {
     const plain = ['/p1', '/p2', '/p3'];
     site = {

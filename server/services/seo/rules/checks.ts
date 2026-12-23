@@ -13,8 +13,9 @@ function issue(partial: RawIssue): RawIssue[] {
   return partial.affectedUrls.length ? [partial] : [];
 }
 
+/** Pages that may rank: read, and not closed to search. What gave no page (a PDF, say) has no title to miss. */
 function indexableCandidates(pages: SeoPageForRules[]): SeoPageForRules[] {
-  return pages.filter((p) => p.httpStatus !== null && p.httpStatus < 400 && p.isIndexable);
+  return pages.filter((p) => !p.fetchError && p.httpStatus !== null && p.httpStatus < 400 && p.isIndexable);
 }
 
 const serverErrors: Rule = ({ pages }) => {
@@ -268,7 +269,8 @@ const robotsBlocked: Rule = ({ pages }) => {
 };
 
 const notHttps: Rule = ({ pages }) => {
-  const affected = pages.filter((p) => !p.isHttps);
+  // Served: an address that was not opened, or never answered, was served over nothing.
+  const affected = pages.filter((p) => p.httpStatus !== null && !p.isHttps);
   return issue({
     issueType: 'not_https', category: 'security', severity: 'high',
     title: 'Pages served over HTTP',
@@ -360,8 +362,8 @@ function everyKnownPageVisited({ pages, links, sitemapUrls, sitemapUrlsNotCrawle
 
 const orphanPages: Rule = (ctx) => {
   if (!everyKnownPageVisited(ctx)) return [];
-  const affected = ctx.pages.filter(
-    (p) => p.discoveredVia !== 'start' && p.depth !== 0 && p.incomingInternalLinksCount === 0 && p.isIndexable && p.httpStatus !== null && p.httpStatus < 400,
+  const affected = indexableCandidates(ctx.pages).filter(
+    (p) => p.discoveredVia !== 'start' && p.depth !== 0 && p.incomingInternalLinksCount === 0,
   );
   return issue({
     issueType: 'orphan_pages', category: 'links', severity: 'medium',

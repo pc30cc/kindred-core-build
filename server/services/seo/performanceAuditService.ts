@@ -66,7 +66,7 @@ async function selectCandidatePages(
   const rows = pages
     .filter((p) => {
       const status = p.page.http_status as number | null;
-      return p.page.is_indexable !== false && typeof status === 'number' && status >= 200 && status < 400;
+      return !p.page.fetch_error && p.page.is_indexable !== false && typeof status === 'number' && status >= 200 && status < 400;
     });
   rows.sort((a, b) => {
     const aStart = a.page.discovered_via === 'start' ? 1 : 0;

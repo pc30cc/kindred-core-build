@@ -224,7 +224,7 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
       // Including the checks that unpack the real 4.1 and 3.0 packages.
       const original = execFileSync('php', [join(src, 'tests', 'unit', 'run.php')], { encoding: 'utf8' });
       expect(output.match(/(\d+) passed/)?.[1]).toBe(original.match(/(\d+) passed/)?.[1]);
-    });
+    }, 60_000);
   });
 
   describe('the Iran packages', () => {

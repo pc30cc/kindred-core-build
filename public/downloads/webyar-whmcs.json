@@ -2,8 +2,8 @@
   "slug": "webyar-whmcs",
   "version": "1.2.4",
   "package": "/downloads/webyar-whmcs.zip",
-  "sha256": "372e3a53f4835e3afa1b24ae88fa7451b06160d92899832b17b0bee2cd5d9e90",
-  "size": 278402,
+  "sha256": "6910fd6ace95dba31cf5701255b0597ae1a53372edd0de37b23e19e1ed5ae035",
+  "size": 278389,
   "requires_whmcs": "8.0",
   "requires_php": "7.2"
 }

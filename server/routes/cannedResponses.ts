@@ -5,7 +5,7 @@
  * No widget exposure, no realtime push, no envelope changes.
  *
  * ─── ROUTES ────────────────────────────────────────────────────────
- *   GET    /api/canned-responses?workspace_id=&locale=&q=&limit=
+ *   GET    /api/canned-responses?workspace_id=&locale=&q=&limit=&include_inactive=
  *   POST   /api/canned-responses
  *   PATCH  /api/canned-responses/:id
  *   DELETE /api/canned-responses/:id?workspace_id=<uuid>
@@ -34,6 +34,8 @@
  *   - locale="op"       → operator-locale-first, then other locales as fallback
  *   - q="<text>"        → matches against shortcut/title/body (ilike)
  *   - limit=1..50       → default 25
+ *   - include_inactive=true → replies switched off are listed too (the
+ *     settings page, where they are switched on again). Default: active only.
  * Ranking:
  *   1. exact shortcut match (case-insensitive)
  *   2. shortcut prefix match
@@ -129,6 +131,15 @@ function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, (m) => '\\' + m);
 }
 
+/**
+ * The text anywhere in a column, as an `.or()` filter value: quoted, so a
+ * comma, a parenthesis or a quote the operator typed is text and not filter
+ * syntax.
+ */
+function containsPattern(input: string): string {
+  return `"*${escapeLike(input).replace(/[\\"]/g, (m) => '\\' + m)}*"`;
+}
+
 // Rank tier for a row given the search query (lower = better).
 function matchTier(row: { shortcut: string; title: string; body: string }, q: string): number {
   const ql = q.toLowerCase();
@@ -172,7 +183,7 @@ const SELECT_COLS =
 
 // ═══════════════════════════════════════════════════════════════════
 // GET /api/canned-responses
-// Query: workspace_id (req), locale (req), q?, limit?
+// Query: workspace_id (req), locale (req), q?, limit?, include_inactive?
 // Operator-locale rows are returned first; remaining locales follow as
 // fallback so the picker can show them with a language badge.
 // ═══════════════════════════════════════════════════════════════════
@@ -195,15 +206,12 @@ cannedResponsesRouter.get('/', async (req, res) => {
     let query = sb
       .from('canned_responses')
       .select(SELECT_COLS)
-      .eq('workspace_id', workspaceId)
-      .eq('is_active', true);
+      .eq('workspace_id', workspaceId);
+    if (req.query.include_inactive !== 'true') query = query.eq('is_active', true);
 
     if (q) {
-      const safe = escapeLike(q);
-      // PostgREST `or` filter — quote values to allow commas/spaces safely.
-      query = query.or(
-        `shortcut.ilike.*${safe}*,title.ilike.*${safe}*,body.ilike.*${safe}*`,
-      );
+      const pattern = containsPattern(q);
+      query = query.or(`shortcut.ilike.${pattern},title.ilike.${pattern},body.ilike.${pattern}`);
     }
 
     // Pull a generous slice; we re-rank in app code so we can interleave

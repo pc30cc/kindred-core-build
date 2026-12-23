@@ -83,6 +83,8 @@ export const cannedResponsesApi = {
     locale: CannedLocale;
     q?: string;
     limit?: number;
+    /** Replies switched off too (the settings page). */
+    include_inactive?: boolean;
   }): Promise<CannedListResponse> {
     const search = new URLSearchParams({
       workspace_id: params.workspace_id,
@@ -90,6 +92,7 @@ export const cannedResponsesApi = {
     });
     if (params.q) search.set('q', params.q);
     if (params.limit) search.set('limit', String(params.limit));
+    if (params.include_inactive) search.set('include_inactive', 'true');
     const res = await fetch(`${API_BASE}/api/canned-responses?${search.toString()}`, {credentials: 'include', 
     });
     return parse<CannedListResponse>(res, 'Canned responses load failed');

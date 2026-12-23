@@ -80,6 +80,7 @@ export default function SettingsCannedResponsesPage() {
     locale: activeLocale,
     q: debouncedSearch,
     limit: 50,
+    includeInactive: true,
   });
 
   const createMut = useCreateCannedResponse(workspace?.id);

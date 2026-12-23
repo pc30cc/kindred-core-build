@@ -15,6 +15,7 @@
  * support_agent, marketing_manager, seo_manager, analyst, developer,
  * billing, and viewer — all real, UI-exposed roles).
  */
+/* eslint-disable @typescript-eslint/no-explicit-any -- the PostgREST and HTTP doubles and the JSON reads of this suite are untyped since it was written, before the changed-file lint gate. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
@@ -38,6 +39,9 @@ function fakeClient() {
         order: () => builder,
         limit: () => builder,
         insert(payload: any) {
+          if (db.__failingInserts?.includes(table)) {
+            return { then: (resolve: any) => resolve({ data: null, error: { message: `insert into ${table} refused` } }) };
+          }
           const items = Array.isArray(payload) ? payload : [payload];
           const inserted = items.map((it) => ({ id: it.id ?? crypto.randomUUID(), created_at: new Date().toISOString(), ...it }));
           rows.push(...inserted);
@@ -136,6 +140,8 @@ vi.mock('../../../server/services/auth/sessions.js', () => ({
 }));
 
 const { workspaceMembersRouter } = await import('../../../server/routes/workspaceMembers.js');
+const { workspaceDepartmentsRouter } = await import('../../../server/routes/workspaceDepartments.js');
+const { resolveDepartmentMembers, invalidateDepartmentCache } = await import('../../../server/services/calls/departments.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -145,6 +151,7 @@ app.use((req, _res, next) => {
 app.use(cookieParser());
 app.use(express.json());
 app.use('/api/workspace-members', workspaceMembersRouter);
+app.use('/api/workspace-departments', workspaceDepartmentsRouter);
 
 const server = http.createServer(app).listen(0);
 const port = () => (server.address() as any).port;
@@ -601,6 +608,46 @@ describe('GET/PUT /api/workspace-members/user/:userId/departments', () => {
     const get = await call('GET', `/api/workspace-members/user/${AGENT}/departments?workspaceId=${WS}`, { token: 'owner-token' });
     expect(get.status).toBe(200);
     expect(get.json.department_ids).toEqual([deptId]);
+  });
+
+  // Routing reads a department's members from a 30-second cache that the
+  // routes which change them drop.
+  describe('routing follows a change of departments at once', () => {
+    const membersOf = (id: string) => resolveDepartmentMembers({} as Parameters<typeof resolveDepartmentMembers>[0], id);
+    const supportId = crypto.randomUUID();
+    const saveFor = {
+      'the member': (deptIds: string[]) => call('PUT', `/api/workspace-members/user/${AGENT}/departments?workspaceId=${WS}`, {
+        token: 'owner-token', body: { department_ids: deptIds },
+      }),
+      'the department': (deptIds: string[]) => call('PUT', `/api/workspace-departments/${WS}/${deptId}/members`, {
+        token: 'owner-token', body: { user_ids: deptIds.includes(deptId) ? [AGENT] : [ADMIN] },
+      }),
+    };
+
+    beforeEach(async () => {
+      invalidateDepartmentCache(WS);
+      db.workspace_departments.push({ id: supportId, workspace_id: WS, name: 'Support' });
+      db.workspace_department_members = [{ workspace_id: WS, user_id: AGENT, department_id: deptId }];
+      expect(await membersOf(deptId)).toEqual([AGENT]);
+      expect(await membersOf(supportId)).toEqual([]);
+    });
+
+    it('saved from the member', async () => {
+      expect((await saveFor['the member']([supportId])).status).toBe(200);
+      expect(await membersOf(deptId)).toEqual([]);
+      expect(await membersOf(supportId)).toEqual([AGENT]);
+    });
+
+    it('saved from the department', async () => {
+      expect((await saveFor['the department']([supportId])).status).toBe(200);
+      expect(await membersOf(deptId)).toEqual([ADMIN]);
+    });
+
+    it.each(['the member', 'the department'] as const)('and when only the first half was written, from %s', async (from) => {
+      db.__failingInserts = ['workspace_department_members'];
+      expect((await saveFor[from]([supportId])).status).toBe(500);
+      expect(await membersOf(deptId)).toEqual([]);
+    });
   });
 
   it('a non-manager cannot reassign another member\'s departments', async () => {

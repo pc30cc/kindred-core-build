@@ -371,7 +371,11 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
       const { error: insErr } = await sb
         .from('workspace_department_members')
         .insert(rows);
-      if (insErr) return res.status(500).json({ error: insErr.message });
+      if (insErr) {
+        // The delete above stands: routing must not keep the old members.
+        invalidateDepartmentCache(workspaceId);
+        return res.status(500).json({ error: insErr.message });
+      }
     }
     invalidateDepartmentCache(workspaceId);
     res.json({ ok: true, count: body.user_ids.length });

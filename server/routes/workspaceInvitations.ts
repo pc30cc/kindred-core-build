@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { invalidateDepartmentCache } from '../services/calls/departments.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import {
   createSession,
@@ -891,9 +892,11 @@ const tokenBody = z.object({
 });
 
 /** The workspace a preview projection belongs to, when there is one. */
-/** A new member joined: the widget's team stack and availability follow. */
+/** A new member joined: routing's member lists, the widget's team stack and availability follow. */
 function publishMemberSetChange(workspaceId: string | null): void {
-  if (workspaceId) publishCacheInvalidation([`widget:${workspaceId}`]);
+  if (!workspaceId) return;
+  invalidateDepartmentCache(workspaceId);
+  publishCacheInvalidation([`widget:${workspaceId}`]);
 }
 
 function workspaceIdOf(preview: unknown): string | null {

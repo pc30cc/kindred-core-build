@@ -162,6 +162,19 @@ suite('Workspace Invitations v5.1 §C.3/C.4 — department/consent atomicity and
     expect(await h.countOf('SELECT count(*)::int AS n FROM public.workspace_department_members WHERE workspace_id = $1', [owner.workspaceId])).toBe(1);
   }, 300_000);
 
+  // ── C.3d ────────────────────────────────────────────────────────────────
+  it('C.3d — routing knows the departments of a member who has just joined', async () => {
+    const { resolveDepartmentMembers } = await import('../../../server/services/calls/departments.js');
+    h.freshAddr();
+    const owner = await h.makeOwner(`c3d.owner.${Date.now()}@example.test`);
+    const [deptId] = await makeDepartments(owner.workspaceId, ['Sales']);
+    expect(await resolveDepartmentMembers(h.workerConfig, deptId)).toEqual([]);
+    const member = await onboardMember(owner, {
+      memberType: 'customer_facing', role: 'support_agent', departmentIds: [deptId],
+    });
+    expect(await resolveDepartmentMembers(h.workerConfig, deptId)).toEqual([member.userId]);
+  }, 300_000);
+
   // ── C.4a ────────────────────────────────────────────────────────────────
   it('C.4a — a lost DELETE response replayed with the same requestId offboards exactly once', async () => {
     h.freshAddr();

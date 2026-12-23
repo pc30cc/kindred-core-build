@@ -719,11 +719,14 @@ workspaceMembersRouter.put('/user/:userId/departments', async (req, res) => {
     .eq('user_id', userId);
   if (delErr) return res.status(500).json({ error: delErr.message });
 
+  let insErr: { message: string } | null = null;
   if (department_ids.length > 0) {
     const rows = department_ids.map((department_id) => ({ workspace_id: workspaceId, user_id: userId, department_id }));
-    const { error: insErr } = await sb.from('workspace_department_members').insert(rows);
-    if (insErr) return res.status(500).json({ error: insErr.message });
+    ({ error: insErr } = await sb.from('workspace_department_members').insert(rows));
   }
+  // Routing's cached member lists follow at once, also when only the delete was written.
+  invalidateDepartmentCache(workspaceId);
+  if (insErr) return res.status(500).json({ error: insErr.message });
   return res.json({ ok: true });
 });
 

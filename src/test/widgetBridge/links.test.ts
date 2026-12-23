@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { BRIDGE_LINK_TOKEN, bridgeLinkToken, isAutomatedLinkHit, trackBridgeLinks } from '../../../shared/widgetBridgeLinks';
+import { BRIDGE_LINK_TOKEN, bridgeLinkToken, isAutomatedLinkHit, openedLinkToken, trackBridgeLinks } from '../../../shared/widgetBridgeLinks';
 
 const tokens = (...values: string[]) => { let i = 0; return () => values[i++]; };
 
 describe('campaign link tracking', () => {
-  it('makes 12-character base62 tokens', () => {
-    for (let i = 0; i < 50; i++) expect(bridgeLinkToken(size => randomBytes(size))).toMatch(BRIDGE_LINK_TOKEN);
+  it('makes 12-letter tokens, without the digits a Persian site would redraw', () => {
+    for (let i = 0; i < 50; i++) expect(bridgeLinkToken(size => randomBytes(size))).toMatch(/^[A-Za-z]{12}$/);
     expect(bridgeLinkToken(size => new Uint8Array(size).fill(255).map((v, i) => i < 4 ? 255 : 1))).toBe('BBBBBBBBBBBB');
+  });
+
+  it('opens an older link whose digits a site showed in Persian or Arabic', () => {
+    for (const shown of ['DsuohY۶s۳hDI', 'DsuohY٦s٣hDI', 'DsuohY6s3hDI']) {
+      expect(openedLinkToken(shown)).toBe('DsuohY6s3hDI');
+      expect(openedLinkToken(shown)).toMatch(BRIDGE_LINK_TOKEN);
+    }
+    expect(openedLinkToken('abc/۶')).not.toMatch(BRIDGE_LINK_TOKEN);
   });
 
   it('replaces each link with a tracked one and keeps trailing punctuation outside', () => {

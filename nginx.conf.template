@@ -81,11 +81,13 @@ server {
     # Widget bridge campaign links: /r/<token> on this host is the backend's
     # /api/r/<token>, which counts the click and redirects to the link's own
     # address (server/routes/widgetBridgeLinks.ts). `set` comes before the
-    # rewrite: `break` stops the rewrite module, `set` included.
+    # rewrite: `break` stops the rewrite module, `set` included. The byte pairs are
+    # the Persian and Arabic digits a site may redraw a link's digits as; the
+    # backend reads them back as 0-9.
     # ─────────────────────────────────────────────────────────────────
     location ^~ /r/ {
         set $backend_url "${BACKEND_URL}";
-        rewrite "^/r/([A-Za-z0-9]{12})$" /api/r/$1 break;
+        rewrite "^/r/((?:[A-Za-z0-9]|\xDB[\xB0-\xB9]|\xD9[\xA0-\xA9]){12})$" /api/r/$1 break;
         return 404;
         proxy_pass $backend_url;
         proxy_http_version 1.1;

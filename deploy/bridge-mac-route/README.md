@@ -34,7 +34,7 @@ While the Mac is down (asleep, off, or its internet is), the worker hands out
 none of that workspace's sites: they wait, nothing fails and no contact is
 disabled. A visit that loses the Mac midway is released without an error and
 its message goes back to the queue, unless it was already being sent
-(`uncertain`). The Mac must stay awake with its lid open while a campaign runs.
+(`uncertain`). The Mac must stay awake with its lid open while a campaign runs, without a VPN (one reset every connection to the hub on 2026-12-23). It uses IPv4 only.
 
 ## Pieces
 

@@ -13,8 +13,22 @@ export function isStallingBadgeRequest(url: string): boolean {
   try { return STALLING_BADGE_HOSTS.has(new URL(url).hostname.toLowerCase()); } catch { return false; }
 }
 
-/** Block top-level redirects, never the provider's embedded widget/API/assets. */
-export async function guardBridgePage(page: Page): Promise<() => void> {
+/**
+ * The site's own pictures (owner, 2026-12-23): never downloaded, so they do not
+ * share the line with the widget, nor hold the load event it starts on. What
+ * the widget draws stays: anything inside a frame, and in the page itself
+ * anything from a provider's domain.
+ */
+export function isSitePicture(inPage: boolean, url: string): boolean {
+  return inPage && !isBridgeProviderSite(url);
+}
+
+/**
+ * Block top-level redirects, never the provider's embedded widget/API/assets.
+ * `sitePictures`: keep the site's own (a widget found by hand-written
+ * selectors may be served, launcher picture included, from the site itself).
+ */
+export async function guardBridgePage(page: Page, { sitePictures = false } = {}): Promise<() => void> {
   let blocked = false;
   // Redirect hops may bypass route handlers; observe every navigation request.
   page.on('request', request => {
@@ -29,6 +43,8 @@ export async function guardBridgePage(page: Page): Promise<() => void> {
       blocked = true;
       await route.abort('blockedbyclient');
     } else if (!(request.isNavigationRequest() && request.frame() === page.mainFrame()) && isStallingBadgeRequest(request.url())) {
+      await route.abort('blockedbyclient');
+    } else if (!sitePictures && request.resourceType() === 'image' && isSitePicture(request.frame() === page.mainFrame(), request.url())) {
       await route.abort('blockedbyclient');
     } else await route.fallback();
   });

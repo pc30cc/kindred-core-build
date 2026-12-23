@@ -16,7 +16,8 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows, type PagedRowsRead } from '../../lib/pagedRows.js';
-import { classifyChannel, referrerDomain, type Channel } from './channels.js';
+import { normalizeDomain } from '../../utils/domain.js';
+import { classifyChannel, externalReferrer, referrerDomain, type Channel } from './channels.js';
 import { continentForCountry, CONTINENT_NAMES } from './continents.js';
 import { analyticsTimeZone, dayReader, rangeBounds, trendDays, type DateRange } from './days.js';
 import { getCrawlPages } from '../seo/canonicalRepository.js';
@@ -106,6 +107,29 @@ async function loadRangeData(config: ServerConfig, workspaceId: string, range: D
   };
 }
 
+/** The workspace's own sites: its verified domains and those its chat widget is allowed on. */
+async function ownDomains(config: ServerConfig, workspaceId: string): Promise<string[]> {
+  const sb = getServiceClient(config);
+  const [verified, widget] = await Promise.all([
+    sb.from('workspace_domains').select('normalized_domain').eq('workspace_id', workspaceId).eq('verified', true),
+    sb.from('widget_settings').select('allowed_domains').eq('workspace_id', workspaceId).maybeSingle(),
+  ]);
+  const error = verified.error || widget.error;
+  if (error) throw new Error(`web_analytics_own_domains_query_failed: ${error.message}`);
+  const names = [
+    ...((verified.data || []) as Array<{ normalized_domain: string | null }>).map((row) => row.normalized_domain),
+    ...((widget.data as { allowed_domains: string[] | null } | null)?.allowed_domains || []),
+  ];
+  // "*.example.com", as older lists have it, is example.com and its subdomains.
+  return names.filter((name): name is string => !!name?.trim()).map((name) => normalizeDomain(name.trim().replace(/^\*\./, '')));
+}
+
+/** The sessions of a range for a report on where they came from. */
+async function loadSourcedRangeData(config: ServerConfig, workspaceId: string, range: DateRange): Promise<LoadedRangeData> {
+  const [data, own] = await Promise.all([loadRangeData(config, workspaceId, range), ownDomains(config, workspaceId)]);
+  return { ...data, sessions: data.sessions.map((s) => ({ ...s, referrer: externalReferrer(s.referrer, own) })) };
+}
+
 function resolveCountryCode(s: SessionRow): string | null {
   return s.geo_country_code || s.country || null;
 }
@@ -178,7 +202,7 @@ export interface OverviewStats {
 }
 
 export async function getOverview(config: ServerConfig, workspaceId: string, range: DateRange): Promise<OverviewStats> {
-  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadSourcedRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
 
   const timeZone = await analyticsTimeZone(config);
@@ -313,7 +337,7 @@ const CHANNEL_LABELS: Record<Channel, string> = {
 export async function getTrafficSources(
   config: ServerConfig, workspaceId: string, range: DateRange, dimension: TrafficSourceDimension,
 ): Promise<{ rows: BreakdownRow[]; truncated: boolean }> {
-  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
+  const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadSourcedRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
 
   let rows: BreakdownRow[];

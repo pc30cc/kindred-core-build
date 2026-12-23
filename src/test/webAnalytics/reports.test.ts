@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({ db: null as unknown as FakeServiceDb }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
 vi.mock('../../../server/services/platformRegion.js', () => ({ getPlatformEditionOrNull: async () => 'international' }));
 
-const { getOverview, getSiteStructure } = await import('../../../server/services/webAnalytics/reportService.js');
+const { getOverview, getSiteStructure, getTrafficSources } = await import('../../../server/services/webAnalytics/reportService.js');
 
 const config = {} as never;
 const WS = 'ws-1';
@@ -43,6 +43,25 @@ it('unique visitors are people, not their visits', async () => {
     session('s3', 'v1', '2026-12-10T18:00:00.000Z'), session('s4', 'v2', '2026-12-10T19:00:00.000Z'),
   ];
   expect(await getOverview(config, WS, DAY)).toMatchObject({ sessions: 4, uniqueVisitors: 2 });
+});
+
+it('a visit that goes on from the site itself is direct, not a referral of its own domain', async () => {
+  const at = '2026-12-10T08:00:00.000Z';
+  const from = (id: string, referrer: string | null) => ({ id, workspace_id: WS, visitor_id: id, referrer, utm_source: null, utm_medium: null, started_at: at, last_seen_at: at });
+  state.db.tables.visitor_sessions = [
+    from('s1', 'https://www.shop.test/cart'), from('s2', 'https://blog.shop.test/'), from('s3', 'https://outlet.test/'), from('s4', null),
+    from('s5', 'https://workshop.test/'), from('s6', 'https://unproven.test/'),
+  ];
+  state.db.tables.workspace_domains = [
+    { workspace_id: WS, normalized_domain: 'shop.test', verified: true },
+    { workspace_id: WS, normalized_domain: 'unproven.test', verified: false },
+    { workspace_id: 'ws-2', normalized_domain: 'workshop.test', verified: true },
+  ];
+  state.db.tables.widget_settings = [{ workspace_id: WS, allowed_domains: ['*.outlet.test'] }];
+  const counts = (rows: Array<{ key: string; sessions: number }>) => rows.map((r) => [r.key, r.sessions]);
+  expect(counts((await getTrafficSources(config, WS, DAY, 'channel')).rows)).toEqual([['direct', 4], ['referral', 2]]);
+  expect(counts((await getTrafficSources(config, WS, DAY, 'source')).rows)).toEqual([['(direct)', 4], ['workshop.test', 1], ['unproven.test', 1]]);
+  expect(counts((await getOverview(config, WS, DAY)).topChannels)).toEqual([['direct', 4], ['referral', 2]]);
 });
 
 describe('the site structure', () => {

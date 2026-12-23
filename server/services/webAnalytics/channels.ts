@@ -65,6 +65,16 @@ function isSocialSource(source: string): boolean {
   return !!host && isSocialHost(host);
 }
 
+/**
+ * The referrer as a source: none when it is one of the workspace's own sites
+ * (or their subdomains). A visitor back after 30 idle minutes starts another
+ * session from a page of the site, which is not where they came from.
+ */
+export function externalReferrer(referrer: string | null, ownDomains: string[]): string | null {
+  const host = hostnameOf(referrer);
+  return host && belongsTo(host, ownDomains, []) ? null : referrer;
+}
+
 export function classifyChannel(input: { referrer: string | null; utmSource: string | null; utmMedium: string | null }): Channel {
   const medium = (input.utmMedium || '').toLowerCase().trim();
   const source = (input.utmSource || '').toLowerCase().trim();

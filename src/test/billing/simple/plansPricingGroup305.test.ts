@@ -85,7 +85,7 @@ function planClient() {
           if (h.readError) return resolve({ data: null, error: h.readError });
           if (h.before305 && /pricing_group|is_popular/.test(columns)) return resolve({ data: null, error: MISSING_READ });
           const wanted = columns.split(',').map((c) => c.trim());
-          const rows = h.list.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => wanted.includes(k))));
+          const rows = h.list.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => wanted.includes('*') || wanted.includes(k))));
           return resolve({ data: rows, error: null });
         },
       };
@@ -111,6 +111,7 @@ vi.mock('../../../../server/services/platformRegion.js', async (importOriginal) 
   ...(await importOriginal<typeof import('../../../../server/services/platformRegion.js')>()),
   getPlatformEdition: async () => 'international',
   getPlatformEditionOrNull: async () => 'international',
+  getPlatformRegionMode: async () => 'multi',
 }));
 vi.mock('../../../../server/services/billing/entitlementChange.js', () => ({
   handlePlanDefinitionChanged: vi.fn(async () => ({ ok: true, backgrounded: false, skipped: true })),
@@ -127,6 +128,7 @@ vi.mock('../../../../server/services/billing/account/aiPacks.js', async (importO
 
 const { plansRouter, checkPlanBody } = await import('../../../../server/routes/plans.js');
 const { listPlanOptions } = await import('../../../../server/services/billing/account/plans.js');
+const { billingRouter } = await import('../../../../server/routes/billing.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -138,6 +140,7 @@ app.use((req, _res, next) => {
 app.use(cookieParser());
 app.use(express.json());
 app.use('/api/plans', plansRouter);
+app.use('/api/billing', billingRouter);
 const server = http.createServer(app).listen(0);
 afterAll(() => server.close());
 
@@ -209,6 +212,34 @@ describe('GET /api/plans (305)', () => {
     const res = await call('GET', '/api/plans');
     expect(res).toMatchObject({ status: 500, json: { error: 'Failed to load plans' } });
     expect(h.selects).toHaveLength(1);
+  });
+});
+
+describe('GET /api/billing/plans: the older public list shows what GET /api/plans does', () => {
+  it('no gateway price id, retention or row date; the plan and its price in the region currency', async () => {
+    h.list = STORED.map((p) => ({ ...p, locked_data_retention_days: 90, created_at: '2026-01-01', updated_at: '2026-02-02', is_hidden: false }));
+    const res = await call('GET', '/api/billing/plans?locale=en');
+    expect(res.status).toBe(200);
+    expect(res.json.plans[0]).toMatchObject({
+      id: 'p1', slug: 'basic', name: 'Basic', prices: { USD: { monthly: 900, yearly: 9000 } },
+      displayCurrency: 'USD', displayPrice: { monthly: 900, yearly: 9000 }, pricing_group: 'human', is_popular: false,
+    });
+    for (const plan of res.json.plans) {
+      for (const key of ['provider_price_ids', 'locked_data_retention_days', 'created_at', 'updated_at', 'is_hidden']) expect(plan).not.toHaveProperty(key);
+    }
+    expect(JSON.stringify(res.json)).not.toContain('pri_secret');
+  });
+
+  it('before 305: falls back to the columns it had', async () => {
+    h.before305 = true;
+    const res = await call('GET', '/api/billing/plans?locale=en');
+    expect(res.status).toBe(200);
+    expect(res.json.plans).toHaveLength(3);
+  });
+
+  it('a read error answers a fixed text, not the database message', async () => {
+    h.readError = { code: '57014', message: 'canceling statement due to statement timeout' };
+    expect(await call('GET', '/api/billing/plans')).toMatchObject({ status: 500, json: { error: 'Failed to load plans' } });
   });
 });
 

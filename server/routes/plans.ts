@@ -101,8 +101,11 @@ plansRouter.use('/admin', async (req, res, next) => {
   next();
 });
 
-/** Public plan fields — never expose provider price ids or internal metadata. */
-const PUBLIC_PLAN_COLUMNS_BEFORE_305 =
+/**
+ * Public plan fields — never expose provider price ids or internal metadata.
+ * Both public lists read these (GET /api/plans, GET /api/billing/plans).
+ */
+export const PUBLIC_PLAN_COLUMNS_BEFORE_305 =
   'id, name, slug, description, prices, entitlements, limits, is_free, is_active, sort_order, trial_days, default_currency, localized, ai_allowance';
 /**
  * With migration 305's pricing-page tab and badge. A database without them

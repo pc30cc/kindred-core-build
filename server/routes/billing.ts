@@ -19,11 +19,13 @@ import {
   finalizeBillingWebhookEvent,
 } from '../services/billing/index.js';
 import type { WebhookEvent } from '../services/billing/types.js';
+import { readWithColumnFallback } from '../lib/missingColumn.js';
 import { serviceClientFor } from '../lib/serviceClient.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { editionErrorResponse, getBillingRegion, getPlatformEdition, isProviderAllowedInEdition } from '../services/billing/edition.js';
 import { entitlementsForEdition } from '../../shared/edition.js';
+import { PLAN_COLUMNS_305 } from '../../shared/pricingGroup.js';
 import {
   LOOKUP_WEBHOOK_PROVIDERS,
   findAccountPaymentByProviderPayment,
@@ -32,11 +34,7 @@ import {
   type AccountPaymentRow,
 } from '../services/billing/account/index.js';
 import { cardEventOwner, handleCardEvent } from '../services/billing/account/card.js';
-
-/** `err?.message` of an unknown thrown value (undefined when it has none). */
-function errorMessageOf(err: unknown): unknown {
-  return (err as { message?: unknown } | null | undefined)?.message;
-}
+import { PUBLIC_PLAN_COLUMNS, PUBLIC_PLAN_COLUMNS_BEFORE_305 } from './plans.js';
 
 export const billingRouter = Router();
 
@@ -50,10 +48,10 @@ function getConfig(req: Request) {
 }
 
 /** Edition errors (503 unknown edition, 4xx not in this edition), else 500. */
-function sendBillingError(res: Response, e: unknown) {
+function sendPlansError(res: Response, e: unknown) {
   const editionError = editionErrorResponse(e);
   if (editionError) return res.status(editionError.status).json(editionError.body);
-  return res.status(500).json({ error: errorMessageOf(e) });
+  return res.status(500).json({ error: 'Failed to load plans' });
 }
 
 // ─── GET /api/billing/plans — list available plans ──────────────────
@@ -61,13 +59,18 @@ billingRouter.get('/plans', async (req, res) => {
   const { url, key } = getConfig(req);
   const locale = (req.query.locale as string) || 'en';
   const supabase = serviceClientFor(url, key);
-  const { data, error } = await supabase
-    .from('billing_plans')
-    .select('*')
-    .eq('is_active', true)
-    .eq('is_hidden', false)
-    .order('sort_order', { ascending: true });
-  if (error) return res.status(500).json({ error: error.message });
+  const { data, error } = await readWithColumnFallback(
+    (columns) => supabase
+      .from('billing_plans')
+      .select(columns)
+      .eq('is_active', true)
+      .eq('is_hidden', false)
+      .order('sort_order', { ascending: true }),
+    PUBLIC_PLAN_COLUMNS,
+    PUBLIC_PLAN_COLUMNS_BEFORE_305,
+    PLAN_COLUMNS_305,
+  );
+  if (error) return res.status(500).json({ error: 'Failed to load plans' });
 
   // Filter plans based on locale currency display. The Iranian edition keeps
   // its rule exactly (Persian → Rial, Turkish → Lira). Elsewhere the region
@@ -77,7 +80,7 @@ billingRouter.get('/plans', async (req, res) => {
   try {
     region = await getBillingRegion(serverConfigOf(req));
   } catch (e: unknown) {
-    return sendBillingError(res, e);
+    return sendPlansError(res, e);
   }
   const edition = region.edition;
   type PlanListRow = Record<string, unknown> & {

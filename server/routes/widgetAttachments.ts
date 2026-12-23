@@ -410,7 +410,7 @@ widgetAttachmentsRouter.post('/:id/upload', widgetRateLimit('upload'), async (re
   // gate evaluates it and ignores any workspaceId/workspace_id the visitor
   // put in the body (the schema is {data: base64} and never carries one).
   // Forward-correct only; no route-local storage math.
-  setTrustedGateWorkspaceId(req, workspaceId);
+  setTrustedGateWorkspaceId(req, workspaceId, { visitor: true });
   const limitMw = requireLimit('storage_mb', usageFnForLimit('storage_mb'));
   let proceeded = false;
   await limitMw(req, res, () => { proceeded = true; });

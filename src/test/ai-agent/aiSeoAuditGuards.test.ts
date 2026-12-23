@@ -248,6 +248,31 @@ describe('ai-1: the platform guard judges the workspace the handler acts on', ()
   });
 });
 
+describe('the platform guard asks who is calling before it looks at the plan', () => {
+  const PATHS: Array<[string, (ws: string, conv: string) => string]> = [
+    ['a list', (ws) => `/api/ai-agent/qna?workspaceId=${ws}`],
+    ['a conversation named by id', (_ws, conv) => `/api/ai-agent/conversations/${conv}/suggestions`],
+  ];
+
+  it.each(PATHS)('%s: without a session the answer is the same for every plan', async (_name, path) => {
+    for (const [ws, conv] of [[WS_FREE, CONV_FREE], [WS_PAID, CONV_PAID]]) {
+      expect(await call(null, 'GET', path(ws, conv))).toEqual({ status: 401, body: { error: 'Not authenticated' } });
+    }
+  });
+
+  it.each(PATHS)('%s: a person of no such workspace is not told its plan', async (_name, path) => {
+    for (const [ws, conv] of [[WS_FREE, CONV_FREE], [WS_PAID, CONV_PAID]]) {
+      expect(await call('somebody-else', 'GET', path(ws, conv))).toEqual({ status: 403, body: { error: 'Not a workspace member' } });
+    }
+  });
+
+  it('a member is told the plan has no AI', async () => {
+    const r = await call('owner-free', 'GET', `/api/ai-agent/qna?workspaceId=${WS_FREE}`);
+    expect(r.status).toBe(403);
+    expect(r.body).toMatchObject({ error: 'ai_assistant_plan_required', plan: 'free', upgrade_required: true });
+  });
+});
+
 describe('ai-2: steering the AI and reading its drafts is the Inbox’s', () => {
   it.each(['viewer-paid', 'billing-paid'])('%s cannot make the AI say something to a visitor', async (user) => {
     const r = await call(user, 'POST', `/api/ai-agent/conversations/${CONV_PAID}/ai-say-now`, { body: 'hello' });

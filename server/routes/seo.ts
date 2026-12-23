@@ -120,12 +120,14 @@ function configOf(req: Request): ServerConfig {
 
 // The whole SEO suite is the `seo` module (its parts — backlinks, keywords,
 // rank tracking… — are further modules gated per route below). A plan without
-// it is refused here, as the app hides the section. Only workspace-scoped
-// paths: the GSC OAuth callback carries no workspace id.
+// it is refused here, as the app hides the section, once the caller is known
+// to be a member (the refusal names the plan). Only workspace-scoped paths:
+// the GSC OAuth callback carries no workspace id.
 seoRouter.use('/:workspaceId', async (req, res, next) => {
   const { workspaceId } = req.params;
   if (!isUuid(workspaceId)) return next();
   // The path's workspace, never one named in the body or query.
+  if (!(await authorizeWorkspaceAccess(req, res, workspaceId))) return;
   if (await enforceModule(req, res, workspaceId, 'seo')) next();
 });
 

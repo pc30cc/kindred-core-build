@@ -7,6 +7,7 @@ import { Request, Response, NextFunction } from 'express';
 import { type SupabaseClient } from '@supabase/supabase-js';
 import { serviceClientFor } from '../lib/serviceClient.js';
 import type { ServerConfig } from '../config.js';
+import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import {
   parseEntitlementResponse,
   parseNumericEntitlementResponse,
@@ -15,7 +16,7 @@ import {
 } from '../services/billing/entitlementParse.js';
 import { getCapability } from '../services/billing/capabilityRegistry.js';
 import { assignedPlanApplies, type SubscriptionPlanState } from '../services/billing/planSelection.js';
-import { getTrustedGateWorkspaceId } from './gateWorkspace.js';
+import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
 
 interface EntitlementResult {
@@ -378,6 +379,11 @@ export function requireFeature(feature: string) {
 
 /**
  * Require a module to be enabled (plan + admin override).
+ *
+ * It stands in front of the handler, so it settles who is asking first: the
+ * denial names the workspace's plan, which only its members are told, and
+ * nobody else's request costs a plan lookup. The handler still authorizes
+ * for itself, with the role it needs.
  */
 export function requireModule(moduleKey: string) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -387,14 +393,15 @@ export function requireModule(moduleKey: string) {
     const workspaceId = gateWorkspaceIdOrRespond(req, res, 'Missing workspaceId for module check');
     if (!workspaceId) return;
 
+    if (!(await authorizeWorkspaceAccess(req, res, workspaceId))) return;
     if (await enforceModule(req, res, workspaceId, moduleKey)) next();
   };
 }
 
 /**
- * The module check behind {@link requireModule}, for a handler that has to
- * authorize the caller first. Writes the 403/503 itself and returns false
- * when the caller must stop.
+ * The module check behind {@link requireModule}, for a handler that has
+ * authorized the caller already (never before: see there). Writes the
+ * 403/503 itself and returns false when the caller must stop.
  */
 export async function enforceModule(req: Request, res: Response, workspaceId: string, moduleKey: string): Promise<boolean> {
   const sb = getSupabaseClient(req);
@@ -450,7 +457,9 @@ export function requireChannel(channelKey: string) {
 }
 
 /**
- * Check a numeric limit (e.g., max agents) against current usage.
+ * Check a numeric limit (e.g., max agents) against current usage. Always run
+ * by a handler that has authorized the caller and pinned the workspace
+ * (gateWorkspace.ts); a visitor of the workspace's site is not told its plan.
  */
 export function requireLimit(
   feature: string,
@@ -481,10 +490,12 @@ export function requireLimit(
       });
     }
 
+    const visitor = isVisitorGateCaller(req);
+
     if (!result.allowed) {
       return res.status(403).json({
         error: 'Feature not available on your current plan',
-        feature, plan: result.plan, upgrade_required: true,
+        feature, ...(visitor ? {} : { plan: result.plan }), upgrade_required: true,
       });
     }
 
@@ -504,7 +515,7 @@ export function requireLimit(
       if (currentUsage >= result.limit) {
         return res.status(403).json({
           error: `Limit reached: ${feature}`,
-          feature, plan: result.plan, limit: result.limit, used: currentUsage,
+          feature, ...(visitor ? {} : { plan: result.plan, limit: result.limit, used: currentUsage }),
           upgrade_required: true,
         });
       }

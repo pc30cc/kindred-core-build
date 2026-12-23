@@ -120,6 +120,24 @@ export async function crawlWebsiteSource(
   let billingDenied = false;
   // The pages of the plan's cap: those that loaded, kept in the index or not.
   let pagesRead = 0;
+  // How many of them had their text, and those left with a short one.
+  let pagesWithText = 0;
+  const shortPages: PageText[] = [];
+
+  const indexPage = (page: PageText) => indexSource(config, {
+    workspaceId: opts.workspaceId,
+    sourceType: 'web_page',
+    sourceId: page.sourceId,
+    title: page.title || page.url,
+    sourceUrl: page.url,
+    locale: page.locale,
+    chunks: chunkText(page.text),
+    metadata: {
+      parent_source_id: opts.sourceId,
+      page_content_hash: page.contentHash,
+      fetched_at: new Date().toISOString(),
+    },
+  }, embedder || undefined);
 
   while (queue.length && pagesRead < opts.maxPages) {
     if (summary.pages_seen >= attemptCap) { incomplete = 'crawl_attempt_limit'; break; }
@@ -180,23 +198,11 @@ export async function crawlWebsiteSource(
     let pageChunks = 0; let pageEmbeds = 0;
     // Why the page's text is not in the index: its chunks could not be written.
     let indexError: string | null = null;
+    const page: PageText = { url, sourceId: pageSourceId, title: ex.title, locale: ex.locale, text: ex.text, contentHash };
     if (!lowText && ex.text.length > 0) {
-      const chunks = chunkText(ex.text);
+      pagesWithText += 1;
       try {
-        const r = await indexSource(config, {
-          workspaceId: opts.workspaceId,
-          sourceType: 'web_page',
-          sourceId: pageSourceId,
-          title: ex.title || url,
-          sourceUrl: url,
-          locale: ex.locale,
-          chunks,
-          metadata: {
-            parent_source_id: opts.sourceId,
-            page_content_hash: contentHash,
-            fetched_at: new Date().toISOString(),
-          },
-        }, embedder || undefined);
+        const r = await indexPage(page);
         pageChunks = r.chunksCreated + r.chunksUpdated;
         pageEmbeds = r.embeddingsGenerated;
         summary.chunks_created += r.chunksCreated;
@@ -218,6 +224,7 @@ export async function crawlWebsiteSource(
       }
     } else if (lowText) {
       summary.warnings.push(`low_text_content: ${url}`);
+      if (ex.text) shortPages.push(page);
     }
     if (billingDenied) {
       summary.pages_fetched += 1;
@@ -257,6 +264,36 @@ export async function crawlWebsiteSource(
     }
   }
 
+  // A page left with a short text ("no longer sold") says that now, not what
+  // it said before. Only for a page that has knowledge, and only when at least
+  // half of the site's pages had their text: one that has next to none
+  // everywhere is drawn by scripts or behind a bot check, and keeps what is
+  // known of it.
+  if (!billingDenied && pagesWithText * 2 >= pagesRead) {
+    for (const page of shortPages) {
+      if (!(await hasKnowledge(sb, opts, page.sourceId))) continue;
+      try {
+        const r = await indexPage(page);
+        summary.chunks_created += r.chunksCreated;
+        summary.embeddings_generated += r.embeddingsGenerated;
+        if (r.ok) {
+          await recordPage(page.url, { chunks_created: r.chunksCreated + r.chunksUpdated });
+          continue;
+        }
+        const failure = r.errorCode || 'index_failed';
+        summary.pages_fetched -= 1;
+        summary.pages_failed += 1;
+        summary.errors.push(`${failure}: ${page.url}`);
+        await recordPage(page.url, { status: 'failed', warning: failure });
+      } catch (err: unknown) {
+        billingDenied = true; // as above: the next page would be refused too
+        summary.errors.push(`ai_billing_denied: ${err instanceof Error ? err.message : String(err)}`);
+        await recordPage(page.url, { status: 'failed', warning: 'ai_billing_denied' });
+        break;
+      }
+    }
+  }
+
   if (queue.length > 0 || incomplete) {
     summary.truncated = true;
     summary.warnings.push(incomplete || 'plan_limit_truncated');
@@ -286,6 +323,29 @@ export async function crawlWebsiteSource(
   summary.embedded_chunks = embedded || 0;
 
   return summary;
+}
+
+/** A page's text, and what its chunks are stored under. */
+interface PageText {
+  url: string;
+  sourceId: string;
+  title: string | null;
+  locale: string | null;
+  text: string;
+  contentHash: string;
+}
+
+/** Whether the assistant knows something of the page. Unknown (a failed read) is no. */
+async function hasKnowledge(sb: ReturnType<typeof getServiceClient>, opts: CrawlOptions, pageSourceId: string): Promise<boolean> {
+  const { data, error } = await sb
+    .from('ai_knowledge_chunks')
+    .select('id')
+    .eq('workspace_id', opts.workspaceId)
+    .eq('source_type', 'web_page')
+    .eq('source_id', pageSourceId)
+    .neq('status', 'deleted')
+    .limit(1);
+  return !error && !!data?.length;
 }
 
 /**

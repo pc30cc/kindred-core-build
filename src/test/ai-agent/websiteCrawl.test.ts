@@ -91,6 +91,58 @@ describe('a page of a website source has knowledge of its own', () => {
   });
 });
 
+describe('a page left with a short text', () => {
+  const PAGE = `${ROOT}p/lamp`;
+  const OTHER = `${ROOT}p/chair`;
+  const short = (about: string) => `<html><body><p>About ${about}. No longer sold.</p></body></html>`;
+  beforeEach(() => {
+    site = { [ROOT]: html('Home', [PAGE, OTHER]), [PAGE]: html('Blue lamp'), [OTHER]: html('Red chair') };
+  });
+
+  it('is known by that text, and no longer by what it said before', async () => {
+    await crawl();
+    site[PAGE] = short('the lamp');
+    const summary = await crawl();
+    expect(summary).toMatchObject({ pages_fetched: 3, pages_failed: 0, errors: [] });
+    expect(known()).toEqual({ [ROOT]: 'Home', [PAGE]: 'the lamp', [OTHER]: 'Red chair' });
+    expect(pageRow(PAGE)).toMatchObject({ status: 'fetched', chunks_created: 1 });
+    // The next sync finds the same.
+    await crawl();
+    expect(known()[PAGE]).toBe('the lamp');
+  });
+
+  it('is not indexed when nothing was known of it', async () => {
+    site[PAGE] = short('the lamp');
+    await crawl();
+    expect(known()).toEqual({ [ROOT]: 'Home', [OTHER]: 'Red chair' });
+  });
+
+  it('nor when it has no text at all: it is drawn by scripts', async () => {
+    await crawl();
+    site[PAGE] = '<html><body><div id="root"></div></body></html>';
+    await crawl();
+    expect(known()[PAGE]).toBe('Blue lamp');
+  });
+
+  it('like most of the site is not its text: a bot check, or a site drawn by scripts', async () => {
+    await crawl();
+    site[PAGE] = short('your browser');
+    site[OTHER] = short('your browser');
+    await crawl();
+    expect(known()).toEqual({ [ROOT]: 'Home', [PAGE]: 'Blue lamp', [OTHER]: 'Red chair' });
+  });
+
+  it('that cannot be written is a failed page, and what was known stays', async () => {
+    await crawl();
+    site[PAGE] = short('the lamp');
+    db.failOn.add('ai_knowledge_chunks:upsert');
+    const summary = await crawl();
+    expect(summary.errors).toContain(`chunk_write_failed: ${PAGE}`);
+    expect(pageRow(PAGE)).toMatchObject({ status: 'failed', warning: 'chunk_write_failed' });
+    expect(known()[PAGE]).toBe('Blue lamp');
+  });
+});
+
 describe('a page is read once its text is in the index', () => {
   const PAGE = `${ROOT}prices`;
   const indexed = (url: string) => db.table('ai_knowledge_chunks')

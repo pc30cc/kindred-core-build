@@ -151,6 +151,11 @@ public class InboxTests
         // A code is not words: it reads as its status, in English too.
         Assert.Equal(En["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403, "seat_locked"), En));
         Assert.Equal(En["errorServerProblem"], ErrorText.For(new ApiException(ApiFailure.Server, 500, "email_provider_error"), En));
+        // The AI let the conversation go: said in words, in every language.
+        var released = new ApiException(ApiFailure.Server, 409, "not_ai_managed");
+        Assert.Equal(Fa["sayNowNotAiManaged"], ErrorText.For(released, Fa));
+        Assert.Equal(En["sayNowNotAiManaged"], ErrorText.For(released, En));
+        Assert.True(En.Has("sayNowNotAiManaged") && Fa.Has("sayNowNotAiManaged") && new Strings(Language.Tr).Has("sayNowNotAiManaged"));
         Assert.Equal(Fa["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403), Fa));
     }
 }

@@ -147,7 +147,10 @@ public sealed partial class InboxPage : Page
         EmptyBody.Text = s["inboxEmptyBody"];
     }
 
-    private void OnInboxChanged(InboxEvent e) => _poller?.Kick();
+    private void OnInboxChanged(InboxEvent e)
+    {
+        if (!e.IsPersonal) _poller?.Kick();
+    }
 
     /// <summary>Back online, or realtime dropped: check at once rather than at the next (slow) tick.</summary>
     private void OnRealtimeChanged(bool up) => _poller?.Kick();

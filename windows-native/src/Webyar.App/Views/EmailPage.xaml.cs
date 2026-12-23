@@ -64,6 +64,7 @@ public sealed partial class EmailPage : Page
     private int _longPages;
     private string? _longPageUri;
     private Windows.Storage.Streams.InMemoryRandomAccessStream? _longPage;
+    private readonly SendIds _sendIds = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
 
     public EmailPage()
@@ -925,12 +926,15 @@ public sealed partial class EmailPage : Page
         var draft = new Draft(mode, ToBox.Text, SubjectBox.Text, MailText.Normalize(BodyBox.Text), _forwardPrefill);
         var draftThread = mode == ComposeMode.New ? null : _openRow?.Id;
         var ticket = _composer.Current;
+        // The same mail tried again keeps its id: the customer gets it once.
+        string?[] mail = [ws.Id, threadId, string.Join(',', recipients), subject, body];
         _sending = true;
         UpdateSendEnabled();
         SetStatus(s["sending"]);
         try
         {
-            await Host.Api.SendEmailAsync(ws.Id, threadId, recipients, subject, body);
+            await Host.Api.SendEmailAsync(ws.Id, threadId, recipients, subject, body, _sendIds.For(mail));
+            _sendIds.Sent(mail);
         }
         catch (Exception ex)
         {
@@ -1222,18 +1226,6 @@ internal static partial class MailText
     [GeneratedRegex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")]
     private static partial Regex AddressShape();
 
-    [GeneratedRegex("<(script|style|head)[^>]*>.*?</\\1\\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
-    private static partial Regex HiddenBlocks();
-
-    [GeneratedRegex("<br\\s*/?>|</(p|div|tr|li|h[1-6]|blockquote)\\s*>", RegexOptions.IgnoreCase)]
-    private static partial Regex LineBreaks();
-
-    [GeneratedRegex("<[^>]+>")]
-    private static partial Regex Tags();
-
-    [GeneratedRegex("\\n{3,}")]
-    private static partial Regex BlankRuns();
-
     public static MailAddress Parse(string? raw)
     {
         var text = (raw ?? string.Empty).Trim();
@@ -1265,14 +1257,7 @@ internal static partial class MailText
     public static string PlainText(EmailMessageView m)
     {
         if (!string.IsNullOrWhiteSpace(m.TextBody)) return m.TextBody.Trim();
-        if (!string.IsNullOrWhiteSpace(m.HtmlBody))
-        {
-            var html = HiddenBlocks().Replace(m.HtmlBody, string.Empty);
-            html = LineBreaks().Replace(html, "\n");
-            var text = WebUtility.HtmlDecode(Tags().Replace(html, string.Empty)).Replace(" ", " ");
-            text = string.Join('\n', text.Replace("\r", string.Empty).Split('\n').Select(l => l.TrimEnd()));
-            return BlankRuns().Replace(text, "\n\n").Trim();
-        }
+        if (!string.IsNullOrWhiteSpace(m.HtmlBody)) return MailHtml.ToText(m.HtmlBody);
         return (m.Snippet ?? string.Empty).Trim();
     }
 }

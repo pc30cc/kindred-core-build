@@ -64,9 +64,12 @@ async function call<T>(req: ApiRequest, { signOutOn401 = true } = {}): Promise<T
 }
 
 const get = <T>(path: string, query?: ApiRequest['query']) => call<T>({ method: 'GET', path, query })
-const send = (method: ApiRequest['method'], path: string, body?: unknown, query?: ApiRequest['query']) =>
-  call<null>({ method, path, body, query, responseType: 'none' })
-const post = <T>(path: string, body?: unknown) => call<T>({ method: 'POST', path, body })
+const send = (method: ApiRequest['method'], path: string, body?: unknown, query?: ApiRequest['query'], timeoutMs?: number) =>
+  call<null>({ method, path, body, query, timeoutMs, responseType: 'none' })
+const post = <T>(path: string, body?: unknown, timeoutMs?: number) => call<T>({ method: 'POST', path, body, timeoutMs })
+
+/** A file takes as long as the line needs, not the seconds a normal request gets. */
+const FILE_TIMEOUT_MS = 10 * 60_000
 
 export type InboxFilter = 'open' | 'needsHuman' | 'pending' | 'ai' | 'resolved' | 'spam'
 
@@ -192,11 +195,11 @@ export const api = {
     await send('POST', `/api/conversation-attachments/${reserve.attachment_id}/upload`, {
       workspace_id: p.workspaceId,
       data: toBase64(p.data),
-    })
+    }, undefined, FILE_TIMEOUT_MS)
     return reserve.attachment_id
   },
   attachmentData: (id: string) =>
-    call<Uint8Array>({ method: 'GET', path: `/api/conversation-attachments/${encodeURIComponent(id)}/file`, responseType: 'bytes' }),
+    call<Uint8Array>({ method: 'GET', path: `/api/conversation-attachments/${encodeURIComponent(id)}/file`, responseType: 'bytes', timeoutMs: FILE_TIMEOUT_MS }),
 
   // Calls on a conversation
   inviteToCall: async (conversationId: string, workspaceId: string, channel: CallChannel) =>
@@ -224,8 +227,9 @@ export const api = {
     send('POST', `/api/email-inbox/${workspaceId}/threads/${threadId}/read`, { is_read: isRead }),
   setEmailStarred: (workspaceId: string, threadId: string, starred: boolean) =>
     send('POST', `/api/email-inbox/${workspaceId}/threads/${threadId}/star`, { starred }),
-  sendEmail: (workspaceId: string, p: { threadId?: string | null; to: string[]; subject: string; body: string }) =>
-    send('POST', `/api/email-inbox/${workspaceId}/send`, { thread_id: p.threadId ?? null, to: p.to, subject: p.subject, text_body: p.body }),
+  /** The server asks the mail provider before it answers, hence the wait; `requestId` makes a repeat safe. */
+  sendEmail: (workspaceId: string, p: { threadId?: string | null; to: string[]; subject: string; body: string }, requestId: string) =>
+    send('POST', `/api/email-inbox/${workspaceId}/send`, { thread_id: p.threadId ?? null, to: p.to, subject: p.subject, text_body: p.body, client_request_id: requestId }, undefined, 60_000),
   gmailConnection: async (workspaceId: string) =>
     (await get<{ connection?: GmailConnection | null }>('/api/plugins/gmail/connection', { workspace_id: workspaceId })).connection ?? null,
 
@@ -272,7 +276,7 @@ export const api = {
     return api.account()
   },
   uploadAvatar: async (data: Uint8Array, contentType: string, fileName: string | null) =>
-    (await post<{ profile?: AccountProfile | null }>('/api/account/avatar', { data: toBase64(data), contentType, fileName })).profile ?? null,
+    (await post<{ profile?: AccountProfile | null }>('/api/account/avatar', { data: toBase64(data), contentType, fileName }, FILE_TIMEOUT_MS)).profile ?? null,
   deleteAvatar: () => send('DELETE', '/api/account/avatar'),
   sessions: () => get<{ sessions: AccountSession[]; current_session_id?: string | null }>('/api/account/security/sessions'),
   revokeSession: (id: string) => send('DELETE', `/api/account/security/sessions/${id}`),

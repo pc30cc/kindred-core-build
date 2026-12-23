@@ -151,6 +151,7 @@ public static class ErrorText
             ApiFailure.Transport => s["offlineBody"],
             ApiFailure.Unauthorized => unauthorized ?? s["sessionExpired"],
             ApiFailure.Decoding => s["errorUnreadableAnswer"],
+            _ when e.IsNotAiManaged => s["sayNowNotAiManaged"],
             _ when s.Language == Language.En && e.ServerMessage is { Length: > 0 } m && !MachineCode.IsMatch(m) => m,
             _ => (e.Status ?? 500) switch
             {

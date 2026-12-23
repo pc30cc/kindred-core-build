@@ -977,10 +977,12 @@ final class AppModel {
     /// still in the room until this operator joins; the banner offers to join it.
     private func noticeHandedCalls(_ calls: [CallSession]) {
         guard let me = user?.id else { return }
-        let mine = calls.filter { c in
+        let handed = calls.filter { c in
             c.assignedAgentId == me && c.transferFromAgentId != nil && c.transferFromAgentId != me
-                && CallCoordinator.shared.activeCallId != c.id
         }
+        // Handed back or over: should it come to me again, that is a new handover.
+        handedSeen.formIntersection(handed.map(\.id))
+        let mine = handed.filter { CallCoordinator.shared.activeCallId != $0.id }
         // Over, or joined from somewhere else: the banner goes.
         if let h = handedCall, !mine.contains(where: { $0.id == h.id }) {
             handedCall = nil

@@ -422,29 +422,12 @@ export async function getAccountView(config: ServerConfig, workspaceId: string):
   };
 }
 
-export interface LedgerPage {
-  items: LedgerRow[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
-/** The account's history as the workspace reads it (toWorkspaceLedger). */
-export async function listLedger(
-  config: ServerConfig,
-  workspaceId: string,
-  page: { page: number; pageSize: number },
-): Promise<LedgerPage> {
-  const result = await listFullLedger(config, workspaceId, page);
-  return { ...result, items: result.items.map(toWorkspaceLedger) };
-}
-
 /** The account's history with who acted and what they wrote: for the Super Admin only. */
 export async function listFullLedger(
   config: ServerConfig,
   workspaceId: string,
   page: { page: number; pageSize: number },
-): Promise<LedgerPage> {
+): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
   const pageSize = wholeNumberIn(page.pageSize, 20, 1, 100);
   const current = wholeNumberIn(page.page, 1, 1, MAX_PAGE);
   const from = (current - 1) * pageSize;
@@ -483,13 +466,23 @@ export async function listFullLedger(
   };
 }
 
+/** The account's history as the workspace reads it (toWorkspaceLedger). */
+export async function listLedger(
+  config: ServerConfig,
+  workspaceId: string,
+  page: { page: number; pageSize: number },
+): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
+  const result = await listFullLedger(config, workspaceId, page);
+  return { ...result, items: result.items.map(toWorkspaceLedger) };
+}
+
 /** One ledger row of this workspace that carries a receipt, as the workspace reads it, or null. */
 export async function getReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
   const row = await getFullReceipt(config, workspaceId, ledgerId);
   return row ? toWorkspaceLedger(row) : null;
 }
 
-/** The same with who acted: for the Super Admin only. */
+/** The same row with who acted: for the Super Admin only. */
 export async function getFullReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
   const { data, error } = await getServiceClient(config)
     .from('billing_account_ledger')

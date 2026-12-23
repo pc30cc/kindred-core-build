@@ -8,6 +8,9 @@
  * Lifecycle rules that matter in production:
  *  • Token rotation UPSERTS on (user_id, device_id) — the stable install
  *    identity — so a rotating FCM token never creates endless rows.
+ *  • A token that reappears under another device id of the SAME user is the
+ *    same phone with a new id: its old row is deleted, so a phone never has
+ *    two rows and the new one is not refused by the unique addresses.
  *  • A token that reappears under a DIFFERENT user (shared phone, logout →
  *    login) is re-owned: any other row holding that exact token is deleted
  *    first, so a customer's operator can never receive another operator's
@@ -80,6 +83,22 @@ export async function registerDevice(
       .update({ voip_token: null, voip_token_updated_at: now })
       .eq('voip_token', input.voipToken)
       .neq('user_id', input.userId);
+  }
+
+  // The same phone under an id it had before (a reinstall, a phone set up
+  // from another one's backup, an app that renewed its id): an address is
+  // unique, so the old row goes, or the phone could never register again.
+  for (const [column, address] of [
+    ['push_token', input.pushToken],
+    ['voip_token', input.voipToken],
+  ] as const) {
+    if (!address) continue;
+    await sb
+      .from('mobile_push_devices')
+      .delete()
+      .eq(column, address)
+      .eq('user_id', input.userId)
+      .neq('device_id', input.deviceId);
   }
 
   // Each address is written only by the registration that carries it. The

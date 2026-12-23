@@ -263,11 +263,14 @@ describe('what the app reads about the device', () => {
     expect(filesMatching(/advertisingIdentifier|ASIdentifierManager|AppTrackingTransparency/)).toEqual([]);
   });
 
-  it('identifies an install with a UUID it generated itself', () => {
-    const controller = files.find((f) => f.path === 'Core/Push/PushController.swift')!.text;
-    // Both of these are code, not prose, so the stripped text still has them.
-    expect(controller).toContain('UUID().uuidString');
-    expect(controller).toContain('push.deviceId');
+  it('identifies a phone with a UUID it generated itself and no backup carries', () => {
+    const id = files.find((f) => f.path === 'Core/Push/PushDeviceID.swift')!.text;
+    // All of these are code, not prose, so the stripped text still has them.
+    expect(id).toContain('UUID().uuidString');
+    expect(id).toContain('kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly');
+    // UserDefaults travels to another iPhone: an id there is two phones'.
+    expect(id).not.toContain('UserDefaults');
+    expect(filesMatching(/"push\.deviceId"/)).toEqual([]);
   });
 });
 

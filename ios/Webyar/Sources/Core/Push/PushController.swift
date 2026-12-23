@@ -104,28 +104,27 @@ final class PushController {
 
     private let api: any WebyarAPI
 
-    init(api: any WebyarAPI = Backend.current, retryDelay: TimeInterval = 30) {
+    init(
+        api: any WebyarAPI = Backend.current,
+        retryDelay: TimeInterval = 30,
+        identity: PushDeviceID = .keychain
+    ) {
         self.api = api
         self.retryDelay = retryDelay
+        self.identity = identity
     }
 
     // MARK: - Identity of this install
 
-    private static let deviceIDKey = "push.deviceId"
+    @ObservationIgnored private var identity: PushDeviceID
 
-    /// A stable id for this installation.
+    /// A stable id for this phone (`PushDeviceID`).
     ///
-    /// Generated once and kept in `UserDefaults`, rather than read from
-    /// `identifierForVendor`. It is the same thing for the server's purposes
-    /// — one row per install, surviving token rotation — and it is not a
-    /// device identifier, so there is nothing to declare and nothing that
-    /// follows the operator to another app.
-    var deviceID: String {
-        if let existing = UserDefaults.standard.string(forKey: Self.deviceIDKey) { return existing }
-        let fresh = UUID().uuidString
-        UserDefaults.standard.set(fresh, forKey: Self.deviceIDKey)
-        return fresh
-    }
+    /// Generated once and kept, rather than read from `identifierForVendor`.
+    /// It is the same thing for the server's purposes — one row per phone,
+    /// surviving token rotation — and it says nothing about the hardware and
+    /// follows the operator to no other app.
+    var deviceID: String { identity.value() }
 
     /// What the device row is labelled with in the operator's session list.
     ///

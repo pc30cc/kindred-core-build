@@ -20,6 +20,7 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { hashPassword } from '../services/auth/password.js';
+import { stripInvisible } from '../../shared/latinKeyboard.js';
 import { getPlatformEdition } from '../services/platformRegion.js';
 import { readEditionSettingsRow, respondEditionUnavailable, saveEditionSettingsRow } from '../services/editionSettings.js';
 import { invalidateMobileAppSettingsCache, mobileInsertDefaults } from '../services/mobileApp/settings.js';
@@ -31,7 +32,7 @@ function serverConfigOf(req: Request): ServerConfig {
 }
 
 const seedSchema = z.object({
-  password: z.string().min(8).max(200).optional(),
+  password: z.string().min(8).max(200).refine((v) => stripInvisible(v).length >= 8).optional(),
 });
 
 const enabledSchema = z.object({

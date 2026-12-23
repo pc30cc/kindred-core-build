@@ -29,6 +29,7 @@ import {
 } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { hashPassword } from '../services/auth/password.js';
+import { stripInvisible } from '../../shared/latinKeyboard.js';
 import { allowedOrigins } from '../services/platformOrigins.js';
 import { getClientIp, hashIp } from '../utils/clientIp.js';
 import {
@@ -1122,7 +1123,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
 });
 
 const acceptNewSchema = tokenBody.extend({
-  password: z.string().min(10).max(200),
+  password: z.string().min(10).max(200).refine((v) => stripInvisible(v).length >= 10),
   consent: z.literal(true),
   termsVersionId: z.string().uuid(),
   privacyVersionId: z.string().uuid(),

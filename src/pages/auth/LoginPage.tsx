@@ -218,7 +218,9 @@ export default function LoginPage() {
                       type={showPassword ? 'text' : 'password'}
                       placeholder="••••••••"
                       value={password}
-                      onChange={(e) => setPassword(toLatinKeyboard(e.target.value))}
+                      // Kept as typed: a password may hold any letter. The
+                      // server also reads it by the Latin keys it was typed on.
+                      onChange={(e) => setPassword(e.target.value)}
                       onFocus={() => setFocused('password')}
                       onBlur={() => setFocused(null)}
                       required

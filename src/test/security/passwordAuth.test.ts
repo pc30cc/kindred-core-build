@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   hashPassword,
   verifyPassword,
+  matchTypedPassword,
   needsRehash,
   InvalidPasswordError,
   CURRENT_PARAMS,
@@ -77,5 +78,41 @@ describe('password.ts — first-party Argon2id password hashing', () => {
       hashPassword('correct horse battery staple'),
     ]);
     expect(a).not.toBe(b);
+  });
+});
+
+/** The forms and the apps send one password in more than one form: as typed,
+ *  or as the Latin keys it was typed on (shared/latinKeyboard.ts). */
+describe('password.ts: one password, however it was typed', () => {
+  it('accepts the letters of a password kept as its Latin keys', async () => {
+    // Set on a form that keeps the Latin keys, typed in an app that sends letters.
+    await expect(verifyPassword(await hashPassword('ifre12345'), 'şifre12345')).resolves.toBe(true);
+    await expect(verifyPassword(await hashPassword("'bv12345"), 'گذر۱۲۳۴۵')).resolves.toBe(true);
+  });
+
+  it('accepts a password kept with its own letters', async () => {
+    const hash = await hashPassword('şifre1234');
+    await expect(verifyPassword(hash, 'şifre1234')).resolves.toBe(true);
+    await expect(verifyPassword(hash, 'sifre1234')).resolves.toBe(false);
+    await expect(verifyPassword(hash, 'ifre1234')).resolves.toBe(false);
+  });
+
+  it('keeps no invisible mark in a new password, and ignores one in a typed password', async () => {
+    const hash = await hashPassword('Pass\u200Fword\u00A012');
+    await expect(verifyPassword(hash, 'Password 12')).resolves.toBe(true);
+    await expect(verifyPassword(hash, 'Pass\u200Fword\u00A012')).resolves.toBe(true);
+  });
+
+  it('counts the length of a new password without its invisible marks', async () => {
+    await expect(hashPassword('short1\u200B\u200B')).rejects.toBeInstanceOf(InvalidPasswordError);
+  });
+
+  it('names the form that matched, so an upgraded hash keeps the same password', async () => {
+    const hash = await hashPassword('ifre12345');
+    await expect(matchTypedPassword(hash, 'şifre12345')).resolves.toBe('ifre12345');
+    await expect(matchTypedPassword(hash, 'ifre12345')).resolves.toBe('ifre12345');
+    await expect(matchTypedPassword(hash, 'wrong password')).resolves.toBeNull();
+    // Nothing is left of it on the Latin keys: still only a wrong password.
+    await expect(matchTypedPassword(hash, 'şşş')).resolves.toBeNull();
   });
 });

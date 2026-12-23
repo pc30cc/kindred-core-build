@@ -103,6 +103,22 @@ class SayNowTest {
     }
 
     /**
+     * The answer was lost and the message showed up in the thread anyway, so
+     * the operator empties the box. Later the same words are wanted again.
+     */
+    @Test
+    fun `the same words after the box was emptied are said again`() = runTest(dispatcher) {
+        val chat = chat()
+        api.failure = ApiError.Transport()
+        dictate(chat, "One moment, please")
+        chat.setDraft("")
+        api.failure = null
+        dictate(chat, "One moment, please")
+
+        assertEquals(2, api.ids.toSet().size)
+    }
+
+    /**
      * The AI handed the conversation over in the meantime. Nothing was sent:
      * the words stay, and the row is read again so that the composer becomes
      * the operator's own.

@@ -154,7 +154,7 @@ class ChatViewModel(
         gone = false
         _chat.value = ChatState.Loading
         _conversation.value = known
-        _draft.value = ""
+        setDraft("")
         _notes.value = emptyList()
         usedShortcuts.clear()
         seenUpTo = null
@@ -338,6 +338,9 @@ class ChatViewModel(
 
     fun setDraft(value: String) {
         _draft.value = value
+        // An emptied box ends the dictation in it: the same words typed
+        // later are said again, not taken for a repeat of these.
+        if (value.isBlank()) sayNowAttempt = null
     }
 
     /**

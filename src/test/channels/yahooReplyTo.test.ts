@@ -18,6 +18,7 @@ vi.mock('imapflow', () => ({
     close() {}
     async getMailboxLock() { return { release() {} }; }
     async search() { return [...mails.keys()]; }
+    async fetchAll() { return [...mails].map(([uid, source]) => ({ uid, size: source.length })); }
     async fetchOne(uid: string) { return { uid: Number(uid), source: Buffer.from(mails.get(Number(uid))!) }; }
   },
 }));

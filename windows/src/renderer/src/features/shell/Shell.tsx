@@ -20,6 +20,7 @@ import { toast } from 'sonner'
 
 export function Shell() {
   const section = useApp((s) => s.section)
+  const workspaceId = useApp((s) => s.workspace?.id)
   const go = useApp((s) => s.go)
   const setPaletteOpen = useApp((s) => s.setPaletteOpen)
   const showContacts = useApp(contactsVisible)
@@ -65,8 +66,9 @@ export function Shell() {
         <main className="min-w-0 flex-1 overflow-hidden border-s border-line bg-surface">
           {section === 'inbox' && <InboxSection />}
           {section === 'colleagues' && <ColleaguesSection />}
-          {section === 'email' && <EmailSection />}
-          {section === 'contacts' && <ContactsSection />}
+          {/* Their lists live in the section, so each workspace gets one of its own: nothing of the last one stays or lands late. */}
+          {section === 'email' && <EmailSection key={workspaceId} />}
+          {section === 'contacts' && <ContactsSection key={workspaceId} />}
           {section === 'settings' && <SettingsSection />}
         </main>
       </div>

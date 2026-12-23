@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { api } from '@/api/client'
 import type { AvailabilityPrefs, AvailabilityResponse } from '@/api/types'
+import { forgetWithAccount } from '@/lib/accountData'
 
 // Whether visitors can see this operator. The app sends each switch on its own and
 // takes the server's recomputed status back rather than working the rule out here.
@@ -38,6 +39,8 @@ const useStore = create<AvailabilityStore>((set, get) => ({
     }
   },
 }))
+
+forgetWithAccount(() => useStore.setState({ availability: null, saving: false, failed: false }))
 
 export function useAvailability() {
   const store = useStore()

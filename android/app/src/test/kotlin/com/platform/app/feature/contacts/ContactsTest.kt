@@ -10,6 +10,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.platform.app.core.model.Contact
 import com.platform.app.core.model.InboxFilter
+import com.platform.app.core.model.Contact
+import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
 import com.platform.app.core.model.VisitorProfile
@@ -94,6 +96,40 @@ class ContactsTest {
         contacts.setQuery("مریم")
         contacts.setQuery("")
         assertEquals(5, ids(contacts.state.value).size)
+    }
+
+    private class FailingApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        var failing = true
+        override suspend fun contacts(workspaceId: String): List<Contact> {
+            if (failing) throw ApiError.Transport()
+            return real.contacts(workspaceId)
+        }
+    }
+
+    /**
+     * Coming back to the tab hands the search's text over again, empty as it
+     * is: a book that could not be read stays a failure with a Retry, not
+     * "no contacts yet".
+     */
+    @Test
+    fun `a search over a book never read leaves the loader and the failure alone`() = runTest(dispatcher) {
+        val api = FailingApi()
+        val contacts = ContactsViewModel(api) { Language.FA }
+        contacts.bind("ws-1")
+        contacts.setQuery("")
+        assertEquals(ContactsState.Loading, contacts.state.value)
+        testScheduler.advanceUntilIdle()
+        assertTrue(contacts.state.value is ContactsState.Failed)
+
+        contacts.setQuery("")
+        assertTrue(contacts.state.value is ContactsState.Failed)
+
+        // What was typed meanwhile applies once the book is there.
+        contacts.setQuery("مریم")
+        api.failing = false
+        contacts.retry()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-1"), ids(contacts.state.value))
     }
 
     @Test

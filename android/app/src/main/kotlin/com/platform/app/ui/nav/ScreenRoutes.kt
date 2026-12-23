@@ -44,7 +44,6 @@ import com.platform.app.i18n.StrAndroid
 import androidx.compose.material3.Snackbar
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import com.platform.app.feature.chat.RecordedVoice
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -111,7 +110,7 @@ import android.content.pm.PackageManager
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.platform.app.feature.chat.VoiceRecorder
+import com.platform.app.feature.chat.rememberVoiceNotes
 import com.platform.app.i18n.Str
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -175,7 +174,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import android.content.ActivityNotFoundException
 import androidx.activity.result.ActivityResultLauncher
-import androidx.lifecycle.compose.LifecycleEventEffect
 import com.platform.app.feature.settings.AvailabilityState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -229,6 +227,7 @@ fun InboxRoute(
     val syncProblem by conversations.syncProblem.collectAsStateWithLifecycle()
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val colleaguesShown by conversations.colleaguesShown.collectAsStateWithLifecycle()
+    val session by appState.session.collectAsStateWithLifecycle()
 
     // Closing the field on a queue change is the same rule the view model
     // applies to the terms: a search box left open over a list it no longer
@@ -313,6 +312,7 @@ fun InboxRoute(
         language = language,
         onOpen = { onOpenConversation(it.id) },
         modifier = Modifier.statusBarsPadding(),
+        myId = (session as? Session.SignedIn)?.user?.id,
         contentPadding = PaddingValues(bottom = bottomInset),
         filter = filter,
         allFilters = allFilters,
@@ -397,7 +397,7 @@ fun ChatRoute(
     val chatModel: ChatViewModel =
         viewModel(factory = viewModelFactory {
             val sync = graph?.syncGraph()
-            if (sync != null) ChatViewModel(api, sync, outlive = graph.appScope, language = currentLanguage)
+            if (sync != null) ChatViewModel(api, sync, outlive = graph.appScope, unsent = graph.unsent, language = currentLanguage)
             else ChatViewModel(api, language = currentLanguage)
         })
     // Read only while it is in front: under another screen, in a tab left
@@ -415,8 +415,10 @@ fun ChatRoute(
     val cachedConversation by chatModel.conversation.collectAsStateWithLifecycle()
     val draft by chatModel.draft.collectAsStateWithLifecycle()
     val sending by chatModel.sending.collectAsStateWithLifecycle()
+    val unsentFile by chatModel.unsentFile.collectAsStateWithLifecycle()
     val canLoadEarlier by chatModel.canLoadEarlier.collectAsStateWithLifecycle()
     val loadingEarlier by chatModel.loadingEarlier.collectAsStateWithLifecycle()
+    val earlierFailed by chatModel.earlierFailed.collectAsStateWithLifecycle()
     val shortcuts by chatModel.shortcuts.collectAsStateWithLifecycle()
     val notes by chatModel.notes.collectAsStateWithLifecycle()
     val members by chatModel.members.collectAsStateWithLifecycle()
@@ -494,59 +496,7 @@ fun ChatRoute(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(send) }
 
-    // The recorder holds the microphone, so it is remembered against the
-    // context rather than created per recomposition, and it is stopped when
-    // the screen goes away — a recorder left running keeps the mic and the
-    // next app to ask for it is told no.
-    val recorder = remember(context) { VoiceRecorder(context) }
-    var recordingSeconds by remember { mutableStateOf<Int?>(null) }
-    DisposableEffect(recorder) { onDispose { recorder.cancel() } }
-    // A finished recording, held until it is sent or thrown away. Its file
-    // goes with the screen if neither happens — a note left in the cache is
-    // a stranger's voice on the next operator's phone.
-    var recorded by remember { mutableStateOf<RecordedVoice?>(null) }
-    val pendingClip = rememberUpdatedState(recorded)
-    DisposableEffect(Unit) { onDispose { pendingClip.value?.file?.delete() } }
-    // The app leaving the screen mid-recording ends the recording there,
-    // kept to be heard like any finished one. From Android 9 an app in the
-    // background hears only silence, and a note left recording would go on
-    // filling with it — its timer still counting — until the operator comes
-    // back, up to the five-minute cap.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (recordingSeconds != null) {
-            recordingSeconds = null
-            recorder.finishToFile()?.let { file ->
-                recorded = RecordedVoice(file, recorder.fileName, recorder.mimeType)
-            }
-        }
-    }
-
-    LaunchedEffect(recordingSeconds != null) {
-        if (recordingSeconds == null) return@LaunchedEffect
-        while (true) {
-            kotlinx.coroutines.delay(1_000)
-            recordingSeconds = (recordingSeconds ?: 0) + 1
-        }
-    }
-
-    fun beginRecording() {
-        when (recorder.start()) {
-            null -> recordingSeconds = 0
-            VoiceRecorder.Failure.PERMISSION_DENIED ->
-                chatModel.report(Str.microphoneDenied(language))
-            VoiceRecorder.Failure.UNAVAILABLE ->
-                chatModel.report(Str.recordingFailed(language))
-        }
-    }
-
-    // Asked at the moment the operator taps the microphone, never at launch:
-    // a permission dialog on first run, before anyone has asked for anything,
-    // is how an app teaches people to say no.
-    val micPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) beginRecording() else chatModel.report(Str.microphoneDenied(language))
-    }
+    val voiceNotes = rememberVoiceNotes(language, report = chatModel::report, send = chatModel::sendAttachment)
 
     ChatScreen(
         state = chat,
@@ -590,51 +540,16 @@ fun ChatRoute(
             showShortcuts = true
             chatModel.loadShortcuts()
         },
-        onStartRecording = {
-            val already = ContextCompat.checkSelfPermission(
-                context, android.Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (already) beginRecording() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-        },
-        recordingSeconds = recordingSeconds,
-        onDiscardRecording = {
-            recorder.cancel()
-            recordingSeconds = null
-        },
-        onFinishRecording = {
-            val file = recorder.finishToFile()
-            recordingSeconds = null
-            if (file == null) {
-                // Under a second is a mis-tap, not a message.
-                chatModel.report(Str.recordingFailed(language))
-            } else {
-                // Held, not sent: the operator hears it first, then sends
-                // it or throws it away.
-                recorded = RecordedVoice(file, recorder.fileName, recorder.mimeType)
-            }
-        },
-        recorded = recorded,
-        onSendRecorded = {
-            recorded?.let { clip ->
-                recorded = null
-                // Read off the main thread: five minutes of a note is a few
-                // megabytes, and reading it here would hold the whole screen.
-                routeScope.launch {
-                    val bytes = withContext(Dispatchers.IO) {
-                        runCatching { clip.file.readBytes() }.getOrNull().also { clip.file.delete() }
-                    }
-                    if (bytes == null) {
-                        chatModel.report(Str.recordingFailed(language))
-                    } else {
-                        chatModel.sendAttachment(bytes, clip.fileName, clip.mimeType)
-                    }
-                }
-            }
-        },
-        onDiscardRecorded = {
-            recorded?.file?.delete()
-            recorded = null
-        },
+        onStartRecording = voiceNotes.start,
+        recordingSeconds = voiceNotes.recordingSeconds,
+        onDiscardRecording = voiceNotes.discardRecording,
+        onFinishRecording = voiceNotes.finish,
+        recorded = voiceNotes.recorded,
+        onSendRecorded = voiceNotes.sendRecorded,
+        onDiscardRecorded = voiceNotes.discardRecorded,
+        unsentFile = unsentFile,
+        onRetryFile = chatModel::retryFile,
+        onDiscardFile = chatModel::discardFile,
         loadAttachment = { id -> runCatching { api.attachmentData(id) }.getOrNull() },
         attachments = attachmentSource,
         onRetry = chatModel::retry,
@@ -642,6 +557,8 @@ fun ChatRoute(
         canLoadEarlier = canLoadEarlier,
         loadingEarlier = loadingEarlier,
         onLoadEarlier = chatModel::loadEarlier,
+        earlierFailed = earlierFailed,
+        onTopMoved = chatModel::topMoved,
         visitor = intel[conversationId],
         onOpenVisitor = conversation?.let { c ->
             {
@@ -925,13 +842,19 @@ fun TeamThreadRoute(
      */
     callOn: () -> Boolean = { false },
 ) {
+    val graph = LocalAppGraph.current
+    val currentLanguage = liveLanguage(language)
     val thread: TeamThreadViewModel =
-        viewModel(factory = liveLanguage(language).let { l -> viewModelFactory { TeamThreadViewModel(api, l) } })
+        viewModel(factory = viewModelFactory {
+            if (graph != null) TeamThreadViewModel(api, outlive = graph.appScope, unsent = graph.unsent, language = currentLanguage)
+            else TeamThreadViewModel(api, language = currentLanguage)
+        })
     val workspace by appState.selectedWorkspace.collectAsStateWithLifecycle()
     val state by thread.state.collectAsStateWithLifecycle()
     val me by thread.me.collectAsStateWithLifecycle()
     val draft by thread.draft.collectAsStateWithLifecycle()
     val sending by thread.sending.collectAsStateWithLifecycle()
+    val unsentFile by thread.unsentFile.collectAsStateWithLifecycle()
     val sendFailed by thread.sendFailed.collectAsStateWithLifecycle()
     val notice by thread.notice.collectAsStateWithLifecycle()
 
@@ -940,7 +863,6 @@ fun TeamThreadRoute(
     val colleaguesState by colleagues.state.collectAsStateWithLifecycle()
     val colleague = remember(peerId, colleaguesState) { colleagues.colleague(peerId) }
     val context = LocalContext.current
-    val graph = LocalAppGraph.current
     val session by appState.session.collectAsStateWithLifecycle()
     val attachmentSource = remember(graph, workspace?.id, session) {
         val user = (session as? Session.SignedIn)?.user
@@ -999,6 +921,7 @@ fun TeamThreadRoute(
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(sendPicked) }
+    val voiceNotes = rememberVoiceNotes(language, report = thread::report, send = thread::sendAttachment)
 
     val myAvatar by appState.avatarUrl.collectAsStateWithLifecycle()
 
@@ -1138,7 +1061,16 @@ fun TeamThreadRoute(
                     // An internal thread has no saved replies and no AI voice:
                     // both are things you say to a customer.
                     onOpenShortcuts = {},
-                    onStartRecording = {},
+                    onStartRecording = voiceNotes.start,
+                    recordingSeconds = voiceNotes.recordingSeconds,
+                    onDiscardRecording = voiceNotes.discardRecording,
+                    onFinishRecording = voiceNotes.finish,
+                    recorded = voiceNotes.recorded,
+                    onSendRecorded = voiceNotes.sendRecorded,
+                    onDiscardRecorded = voiceNotes.discardRecorded,
+                    unsentFile = unsentFile,
+                    onRetryFile = thread::retryFile,
+                    onDiscardFile = thread::discardFile,
                 )
             }
 

@@ -54,6 +54,7 @@ import com.platform.app.core.sync.MessageRepository
 import com.platform.app.core.sync.OutgoingSender
 import com.platform.app.core.sync.SyncCoordinator
 import com.platform.app.core.sync.SyncGraph
+import com.platform.app.core.sync.UnsentStore
 import com.platform.app.i18n.Language
 import com.platform.app.ui.SessionHooks
 import com.platform.app.ui.components.AttachmentCache
@@ -117,6 +118,9 @@ class AppGraph(private val app: Application) {
         appScope = appScope,
         diag = diag,
     )
+
+    /** Files and team messages that could not be sent, for their threads to offer again. */
+    val unsent = UnsentStore()
 
     private val retention = CacheRetention(cache, diag = diag)
 
@@ -362,6 +366,9 @@ class AppGraph(private val app: Application) {
         }
 
         override suspend fun signedOut(accountId: String?) {
+            // First: a send still on its way is no longer this phone's to
+            // keep, nor to make under the next session.
+            unsent.clear()
             session.workspaceId = null
             session.appLocked = false
             session.lockedWorkspaces = null

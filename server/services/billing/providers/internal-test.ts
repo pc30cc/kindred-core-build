@@ -6,6 +6,7 @@ import type {
   CheckoutResult,
   WebhookEvent,
 } from '../types.js';
+import { platformSigningSecret } from '../../../lib/platformSecret.js';
 
 // ─────────────────────────────────────────────────────────────────────
 // INTERNAL TEST GATEWAY (`internal_test`)
@@ -29,14 +30,18 @@ import type {
 
 export const INTERNAL_TEST_PROVIDER = 'internal_test';
 
-/** Signing key for the simulated gateway. Never a payment credential. */
+/** With no secret configured at all (never on a running server), links work until the next start. */
+const PROCESS_KEY = randomBytes(32).toString('hex');
+
+/** Signing key for the simulated gateway: always this installation's own. Never a payment credential. */
 function signingKey(): string {
+  const root = platformSigningSecret();
   return (
     process.env.INTERNAL_TEST_GATEWAY_SECRET ||
     process.env.SESSION_SECRET ||
     process.env.JWT_SECRET ||
     process.env.CORE_INTERNAL_SECRET ||
-    'webyar-internal-test-gateway'
+    (root ? `internal-test-gateway:${root}` : PROCESS_KEY)
   );
 }
 

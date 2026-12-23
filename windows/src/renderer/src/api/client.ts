@@ -279,8 +279,11 @@ export const api = {
     await send('PATCH', '/api/account/me', { full_name: fullName })
     return api.account()
   },
-  uploadAvatar: async (data: Uint8Array, contentType: string, fileName: string | null) =>
-    (await post<{ profile?: AccountProfile | null }>('/api/account/avatar', { data: toBase64(data), contentType, fileName })).profile ?? null,
+  /** The profile with its new photo, read again because the upload answers without it; null when that read failed. */
+  async uploadAvatar(data: Uint8Array, contentType: string, fileName: string | null): Promise<AccountProfile | null> {
+    await send('POST', '/api/account/avatar', { data: toBase64(data), contentType, fileName })
+    return api.account().then((a) => a.profile ?? null, () => null)
+  },
   deleteAvatar: () => send('DELETE', '/api/account/avatar'),
   sessions: () => get<{ sessions: AccountSession[]; current_session_id?: string | null }>('/api/account/security/sessions'),
   revokeSession: (id: string) => send('DELETE', `/api/account/security/sessions/${id}`),

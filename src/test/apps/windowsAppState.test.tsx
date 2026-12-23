@@ -104,6 +104,48 @@ describe('Windows (Electron): saving the name', () => {
   });
 });
 
+describe('Windows (Electron): a new profile photo', () => {
+  const NEW = 'https://files.example.com/new.png';
+  let account: () => WindowsAnswer;
+  let toast: ReturnType<typeof vi.fn> & { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
+
+  async function upload() {
+    toast = Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() });
+    installWebyar((req) => {
+      if (req.path === '/api/account/avatar') return answer({ success: true, url: NEW, fileKey: 'k', provider: 'resolved' });
+      if (req.path === '/api/account/me') return account();
+      return answer({});
+    });
+    const { app, section } = loadWindowsApp({ app: 'renderer/src/store/app.ts', section: 'renderer/src/features/settings/SettingsSection.tsx' }, { sonner: { toast } });
+    app.useApp.setState({ session: { kind: 'signedIn', user: ME }, workspace: WS });
+    render(<section.SettingsSection />);
+    await pass();
+    return { store: app.useApp, choose: async () => {
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [{ name: 'me.png', type: 'image/png', size: 1, arrayBuffer: async () => new ArrayBuffer(1) }] } });
+      await pass();
+    } };
+  }
+  const profile = (avatar_url: string | null) => () => answer({ id: ME.id, email: ME.email, profile: { full_name: 'Sara', avatar_url } });
+  beforeEach(() => { account = profile(null); });
+
+  it('shows at once', async () => {
+    const { store, choose } = await upload();
+    account = profile(NEW);
+    await choose();
+    expect(store.getState().profile?.avatar_url).toBe(NEW);
+    expect(document.querySelector(`img[src="${NEW}"]`)).not.toBeNull();
+    expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it('is reported as saved even when the account cannot be read again', async () => {
+    const { choose } = await upload();
+    account = () => offline;
+    await choose();
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
 describe('Windows (Electron): clicking a chat notification', () => {
   const OTHER = { id: 'ws-2', name: 'Second shop' };
   const chat = (id: string, workspace_id = WS.id, status = 'open') => ({ id, workspace_id, status, ai_state: 'human_active', contacts: { name: `Visitor ${id}` } });

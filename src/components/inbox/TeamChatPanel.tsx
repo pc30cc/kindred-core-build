@@ -10,7 +10,7 @@
  * (TeamCallLogBubble) that calls back through the same gate, and the list
  * previews it by its icon and title.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Send, Users, MessageSquare, Loader2, ArrowLeft,
   Paperclip, Mic, Square, Trash2, FileText, ImageIcon, X, Phone, Video,
@@ -18,10 +18,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { toast } from '@/hooks/use-toast';
-import { conversationsApi } from '@/lib/conversations-api';
 import { EmojiPicker } from '@/components/inbox/EmojiPicker';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
+import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
@@ -51,7 +51,8 @@ const ALLOWED_TEAM_MIMES = new Set([
   'application/pdf', 'text/plain',
   'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav',
 ]);
-const MAX_TEAM_BYTES = 25 * 1024 * 1024;
+/** What the server takes in one message (routes/teamChat.ts, sendSchema). */
+const MAX_TEAM_TEXT = 5000;
 
 function clock(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -65,7 +66,6 @@ export default function TeamChatPanel() {
   const workspace = useCurrentWorkspace();
   const [search, setSearch] = useState('');
   const [peerId, setPeerId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -82,27 +82,9 @@ export default function TeamChatPanel() {
   const teamCall = useTeamCall();
   const plan = usePlanAccess(workspace?.id);
 
-  // ─── Pending attachment (single per draft, mirrors the Inbox composer) ───
-  const [att, setAtt] = useState<{
-    file: File | null;
-    attachmentId: string | null;
-    fileName: string;
-    mimeType: string;
-    sizeBytes: number;
-    status: 'idle' | 'uploading' | 'ready' | 'error';
-    progress: number;
-    error: string;
-  }>({
-    file: null, attachmentId: null, fileName: '', mimeType: '',
-    sizeBytes: 0, status: 'idle', progress: 0, error: '',
-  });
-
-  const resetAttachment = useCallback(() => {
-    setAtt({
-      file: null, attachmentId: null, fileName: '', mimeType: '',
-      sizeBytes: 0, status: 'idle', progress: 0, error: '',
-    });
-  }, []);
+  // The message being written, with its file: each colleague has their own.
+  const composer = useComposerDraft({ box: 'team', workspaceId: workspace?.id, threadId: peerId, allowedMimes: ALLOWED_TEAM_MIMES });
+  const { text: draft, setText: setDraft, attachment: att } = composer;
 
   const colleagues = dirData?.colleagues ?? [];
   const peer: Colleague | undefined = colleagues.find(c => c.user_id === peerId);
@@ -139,61 +121,14 @@ export default function TeamChatPanel() {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, peerId]);
 
-  // Switching colleague drops any half-composed draft attachment.
-  useEffect(() => { resetAttachment(); recorder.cancel(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [peerId]);
-
-  /** Upload through the same authenticated operator attachment endpoints. */
-  const beginUpload = useCallback(async (file: File) => {
-    if (!workspace?.id) return;
-    if (!ALLOWED_TEAM_MIMES.has(file.type)) {
-      toast({
-        title: t('inbox.attachInvalidType') || 'File type not allowed',
-        description: file.type || 'unknown',
-        variant: 'destructive',
-      });
-      return;
-    }
-    if (file.size > MAX_TEAM_BYTES) {
-      toast({
-        title: t('inbox.attachTooLarge') || 'File too large',
-        description: humanSize(MAX_TEAM_BYTES),
-        variant: 'destructive',
-      });
-      return;
-    }
-    setAtt({
-      file, attachmentId: null, fileName: file.name, mimeType: file.type,
-      sizeBytes: file.size, status: 'uploading', progress: 5, error: '',
-    });
-    try {
-      const init = await conversationsApi.initAttachment({
-        workspace_id: workspace.id,
-        conversation_id: null, // internal message — never bound to a visitor thread
-        file,
-      });
-      setAtt((s) => ({ ...s, attachmentId: init.attachment_id, progress: 20 }));
-      await conversationsApi.uploadAttachment({
-        workspace_id: workspace.id,
-        attachment_id: init.attachment_id,
-        file,
-        onProgress: (pct) => setAtt((s) => ({ ...s, progress: Math.max(s.progress, pct) })),
-      });
-      setAtt((s) => ({ ...s, status: 'ready', progress: 100 }));
-    } catch (e) {
-      const message = (e as { message?: string } | null)?.message;
-      setAtt((s) => ({ ...s, status: 'error', error: message || 'Upload failed' }));
-      toast({
-        title: t('inbox.attachUploadFailed') || 'Upload failed',
-        description: message || '',
-        variant: 'destructive',
-      });
-    }
-  }, [workspace?.id, t]);
+  // Switching colleague drops a voice note still being recorded.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { recorder.cancel(); }, [peerId]);
 
   const onFilePicked: React.ChangeEventHandler<HTMLInputElement> = (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (file) void beginUpload(file);
+    if (file) void composer.upload(file);
   };
 
   const insertEmoji = (emoji: string) => {
@@ -212,21 +147,30 @@ export default function TeamChatPanel() {
 
   const stopAndSendVoice = async () => {
     const file = await recorder.stop();
-    if (file) void beginUpload(file);
+    if (file) void composer.upload(file);
   };
 
-  const hasAttachment = att.status === 'ready' && !!att.attachmentId;
-  const sendDisabled = (!draft.trim() && !hasAttachment)
-    || !peerId || send.isPending || att.status === 'uploading';
+  // This colleague's own message on its way; another's is not waited for.
+  const sending = send.isPending && send.variables?.recipient_id === peerId;
+  const sendDisabled = !composer.canSend || !peerId || sending;
 
-  const submit = () => {
-    const body = draft.trim();
-    if (!peerId || send.isPending) return;
-    if (!body && !hasAttachment) return;
-    const attachmentId = hasAttachment ? att.attachmentId : null;
-    setDraft('');
-    resetAttachment();
-    send.mutate({ recipient_id: peerId, body, attachment_id: attachmentId });
+  const submit = async () => {
+    if (!peerId || sendDisabled) return;
+    if (draft.trim().length > MAX_TEAM_TEXT) {
+      toast({
+        title: t('inbox.sendFailed'),
+        description: t('inbox.messageTooLong', { max: MAX_TEAM_TEXT }),
+        variant: 'destructive',
+      });
+      return;
+    }
+    const taken = composer.take();
+    if (!taken) return;
+    try {
+      await send.mutateAsync({ recipient_id: peerId, body: taken.text.trim(), attachment_id: taken.attachmentId });
+    } catch (err) {
+      toastSendFailed(t, err, { lostFile: taken.restore() });
+    }
   };
 
   // Internal presence: active / away / disconnected / offline. `isOnline`
@@ -527,14 +471,14 @@ export default function TeamChatPanel() {
                     </div>
                     {att.status === 'error' && att.file && (
                       <button
-                        onClick={() => void beginUpload(att.file as File)}
+                        onClick={composer.retryUpload}
                         className="text-[11px] font-medium text-primary hover:underline px-1.5"
                       >
                         {t('inbox.attachRetry') || 'Retry'}
                       </button>
                     )}
                     <button
-                      onClick={resetAttachment}
+                      onClick={composer.removeAttachment}
                       className="p-1 rounded hover:bg-secondary text-muted-foreground hover:text-destructive transition-colors shrink-0"
                       aria-label={t('inbox.attachRemove') || 'Remove'}
                     >
@@ -608,7 +552,7 @@ export default function TeamChatPanel() {
                         value={draft}
                         onChange={e => setDraft(e.target.value)}
                         onKeyDown={e => {
-                          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+                          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
                         }}
                         rows={1}
                         dir={dir}
@@ -616,13 +560,13 @@ export default function TeamChatPanel() {
                         className="flex-1 min-h-[36px] max-h-32 resize-none border-0 bg-transparent text-[14px] leading-relaxed focus:outline-none px-1.5 py-1.5"
                       />
                       <Button
-                        onClick={submit}
+                        onClick={() => void submit()}
                         disabled={sendDisabled}
                         title={t('inbox.send') || 'Send'}
                         aria-label={t('inbox.send') || 'Send'}
                         className="h-9 gap-1.5 px-3 shrink-0 transition-transform active:scale-95"
                       >
-                        {send.isPending
+                        {sending
                           ? <Loader2 className="w-4 h-4 animate-spin" />
                           : <Send className={cn('w-4 h-4', dir === 'rtl' && '-scale-x-100')} />}
                         <span className="hidden sm:inline text-[12.5px]">{t('inbox.send') || 'Send'}</span>

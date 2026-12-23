@@ -423,30 +423,39 @@ export function applySeenToThread(qc: QueryClient, conversationId: string, paylo
  *
  * If realtime is not configured, the publish is a no-op and the
  * widget falls back to polling (already wired in runtime.js).
+ *
+ * A send that waited for something first (a reopen) names the conversation it
+ * was written in: another one may be open by the time it goes out.
  */
 export function useSendMessage(
   conversationId: string | undefined,
   workspaceId: string | undefined,
 ) {
   const qc = useQueryClient();
+  type Send = {
+    /** The conversation it is for; the open one when left out. */
+    conversationId?: string;
+    workspaceId?: string;
+    body: string;
+    senderId?: string;
+    attachmentId?: string | null;
+    postSendAction?: 'none' | 'wait_for_customer' | 'resolve';
+    /** Idempotency key — same key on retry collapses the duplicate server-side. */
+    clientMessageId?: string;
+  };
   return useMutation({
     mutationFn: async ({
+      conversationId: cid = conversationId,
+      workspaceId: wsId = workspaceId,
       body,
       attachmentId,
       postSendAction,
       clientMessageId,
-    }: {
-      body: string;
-      senderId?: string;
-      attachmentId?: string | null;
-      postSendAction?: 'none' | 'wait_for_customer' | 'resolve';
-      /** Idempotency key — same key on retry collapses the duplicate server-side. */
-      clientMessageId?: string;
-    }) => {
-      if (!conversationId || !workspaceId) throw new Error('Missing conversation or workspace');
+    }: Send) => {
+      if (!cid || !wsId) throw new Error('Missing conversation or workspace');
       const result = await conversationsApi.sendMessage({
-        workspace_id: workspaceId,
-        conversation_id: conversationId,
+        workspace_id: wsId,
+        conversation_id: cid,
         body,
         attachment_id: attachmentId ?? null,
         post_send_action: postSendAction ?? 'none',
@@ -456,10 +465,10 @@ export function useSendMessage(
       return result;
     },
 
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['messages', conversationId] });
+    onSuccess: (_sent, { conversationId: cid = conversationId, workspaceId: wsId = workspaceId }) => {
+      qc.invalidateQueries({ queryKey: ['messages', cid] });
       // Only this thread's row changed: re-read it, not every list.
-      if (workspaceId && conversationId) refreshConversations(qc, workspaceId, [conversationId]);
+      if (wsId && cid) refreshConversations(qc, wsId, [cid]);
       else qc.invalidateQueries({ queryKey: ['conversations'] });
       // A post-send action moves the thread between Open/Pending/Resolved.
       qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });

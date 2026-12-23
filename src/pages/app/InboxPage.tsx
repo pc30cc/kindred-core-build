@@ -73,6 +73,7 @@ import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
 import { CannedResponsePicker, type CannedPickerHandle } from '@/components/canned-responses/CannedResponsePicker';
 import { interpolate, unresolvedPlaceholders } from '@/components/canned-responses/interpolation';
 import { useTrackCannedResponseUse } from '@/hooks/useCannedResponses';
+import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
 import type { CannedLocale, CannedResponse } from '@/lib/canned-responses-api';
 import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
@@ -115,7 +116,6 @@ const ALLOWED_OPERATOR_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/webp', 'image/gif',
   'application/pdf', 'text/plain',
 ]);
-const MAX_OPERATOR_BYTES = 25 * 1024 * 1024;
 
 
 // ─── Constants ───
@@ -329,7 +329,11 @@ export default function InboxPage() {
     writeStoredInboxScope(next);
   }, []);
   const scope: InboxScope = effectiveInboxScope(wsRole, inboxScope);
-  const [message, setMessage] = useState('');
+  // The reply being written, with its file: each conversation has its own.
+  const composer = useComposerDraft({
+    box: 'inbox', workspaceId: workspace?.id, threadId: selectedId, allowedMimes: ALLOWED_OPERATOR_MIMES,
+  });
+  const { text: message, setText: setMessage, attachment: att, removeAttachment, retryUpload } = composer;
   const [search, setSearch] = useState('');
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
   // Art: below 1024px the details are a drawer over the thread, so they wait
@@ -739,93 +743,12 @@ export default function InboxPage() {
   });
   const keepScroll = useKeepScrollOnPrepend(messagesContainerRef, rawMessages);
 
-  // ─── Phase 2 — Operator attachment composer state ───
-  // Single pending attachment per draft (mirrors widget's design).
-  // State machine: idle → uploading → ready → (sent → idle) | error
-  type AttState = {
-    file: File | null;
-    attachmentId: string | null;
-    fileName: string;
-    mimeType: string;
-    sizeBytes: number;
-    status: 'idle' | 'uploading' | 'ready' | 'error';
-    progress: number;
-    error: string;
-  };
-  const initialAttState: AttState = {
-    file: null, attachmentId: null, fileName: '', mimeType: '',
-    sizeBytes: 0, status: 'idle', progress: 0, error: '',
-  };
-  const [att, setAtt] = useState<AttState>(initialAttState);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const resetAttachment = useCallback(() => setAtt(initialAttState), []);
-
-  const beginUpload = useCallback(async (file: File) => {
-    if (!workspace?.id) return;
-    if (!ALLOWED_OPERATOR_MIMES.has(file.type)) {
-      toast({
-        title: t('inbox.attachInvalidType') || 'File type not allowed',
-        description: file.type || 'unknown',
-        variant: 'destructive',
-      });
-      return;
-    }
-    if (file.size > MAX_OPERATOR_BYTES) {
-      toast({
-        title: t('inbox.attachTooLarge') || 'File too large',
-        description: humanSize(MAX_OPERATOR_BYTES),
-        variant: 'destructive',
-      });
-      return;
-    }
-    setAtt({
-      file, attachmentId: null, fileName: file.name, mimeType: file.type,
-      sizeBytes: file.size, status: 'uploading', progress: 5, error: '',
-    });
-    try {
-      const init = await conversationsApi.initAttachment({
-        workspace_id: workspace.id,
-        conversation_id: selectedId ?? null,
-        file,
-      });
-      setAtt((s) => ({ ...s, attachmentId: init.attachment_id, progress: 20 }));
-      await conversationsApi.uploadAttachment({
-        workspace_id: workspace.id,
-        attachment_id: init.attachment_id,
-        file,
-        onProgress: (pct) => setAtt((s) => ({ ...s, progress: Math.max(s.progress, pct) })),
-      });
-      setAtt((s) => ({ ...s, status: 'ready', progress: 100 }));
-    } catch (e) {
-      setAtt((s) => ({ ...s, status: 'error', error: errorText(e) || 'Upload failed' }));
-      toast({
-        title: t('inbox.attachUploadFailed') || 'Upload failed',
-        description: errorText(e) || '',
-        variant: 'destructive',
-      });
-    }
-  }, [workspace?.id, selectedId, t]);
-
   const onFilePicked: React.ChangeEventHandler<HTMLInputElement> = (e) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow re-picking the same file later
-    if (file) beginUpload(file);
+    if (file) void composer.upload(file);
   };
-
-  const retryUpload = useCallback(() => {
-    if (att.file) beginUpload(att.file);
-  }, [att.file, beginUpload]);
-
-  const removeAttachment = useCallback(() => {
-    if (att.attachmentId && workspace?.id) {
-      // Best-effort cleanup; ignore failures.
-      conversationsApi.deleteAttachment({
-        workspace_id: workspace.id, attachment_id: att.attachmentId,
-      }).catch(() => {});
-    }
-    resetAttachment();
-  }, [att.attachmentId, workspace?.id, resetAttachment]);
 
   // Phase 1 — operator typing emit (throttled to ≤1 publish per 2s while typing).
   // Declared early so the canned-responses onMessageChange can reference it.
@@ -881,7 +804,8 @@ export default function InboxPage() {
   // Pending tracked rows: snippet of inserted body → row id.
   // We only fire track-use on real send AND only if the inserted snippet is
   // still present in the final message body (operator may have deleted it).
-  const pendingTrackRef = useRef<{ id: string; snippet: string }[]>([]);
+  // Each waits with the draft of the conversation it was inserted in.
+  const pendingTrackRef = useRef<{ conversationId: string | null; id: string; snippet: string }[]>([]);
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
@@ -891,7 +815,7 @@ export default function InboxPage() {
   }, []);
 
   // Reset picker when switching conversations.
-  useEffect(() => { closePicker(); pendingTrackRef.current = []; }, [selectedId, closePicker]);
+  useEffect(() => { closePicker(); }, [selectedId, closePicker]);
 
   // Slash-trigger detection on the current caret position.
   // A trigger exists when the character before the caret-token is line-start
@@ -930,7 +854,7 @@ export default function InboxPage() {
       // Slash got cancelled (user deleted '/' or typed a space).
       closePicker();
     }
-  }, [detectSlashTrigger, emitTyping, pickerSlash, closePicker]);
+  }, [setMessage, detectSlashTrigger, emitTyping, pickerSlash, closePicker]);
 
   // Insert a canned row into the current draft.
   const insertCanned = useCallback((row: CannedResponse) => {
@@ -971,7 +895,7 @@ export default function InboxPage() {
       const needsTrailingSpace = after.length > 0 && !/^\s/.test(after);
       const inserted = `${needsLeadingSep ? '\n' : ''}${expanded}${needsTrailingSpace ? ' ' : ''}`;
       // Track only the expanded body for later send-time verification.
-      pendingTrackRef.current.push({ id: row.id, snippet: expanded });
+      pendingTrackRef.current.push({ conversationId: selectedId, id: row.id, snippet: expanded });
       const next = before + inserted + after;
       // Restore caret after insertion.
       requestAnimationFrame(() => {
@@ -984,14 +908,15 @@ export default function InboxPage() {
       return next;
     });
     closePicker();
-  }, [closePicker, pickerSlash, profile?.full_name, profile?.email, selected?.contacts, user?.email, workspace?.name]);
+  }, [setMessage, selectedId, closePicker, pickerSlash, profile?.full_name, profile?.email, selected?.contacts, user?.email, workspace?.name]);
 
   // Fire track-use only for inserted rows whose body is still present in the
   // final sent message. We DO NOT track on preview / open / browse.
-  const flushPendingTrackUse = useCallback((sentBody: string) => {
+  const flushPendingTrackUse = useCallback((conversationId: string, sentBody: string) => {
     const remaining: typeof pendingTrackRef.current = [];
     const seenIds = new Set<string>();
     for (const entry of pendingTrackRef.current) {
+      if (entry.conversationId !== conversationId) { remaining.push(entry); continue; }
       if (sentBody.includes(entry.snippet) && !seenIds.has(entry.id)) {
         seenIds.add(entry.id);
         trackUseMut.mutate(entry.id);
@@ -1041,10 +966,13 @@ export default function InboxPage() {
   // a new one. Replying here reopens it first, so the answer arrives in this
   // thread (ClosedConversationNotice says so above the composer).
   const selectedClosed = replyNeedsReopen(selected?.status);
-  const [reopening, setReopening] = useState(false);
+  const [reopeningId, setReopeningId] = useState<string | null>(null);
+  const reopening = !!selectedId && reopeningId === selectedId;
+  const openIdRef = useRef(selectedId);
+  openIdRef.current = selectedId;
   const reopenSelected = useCallback(async (): Promise<boolean> => {
     if (!workspace?.id || !selectedId) return false;
-    setReopening(true);
+    setReopeningId(selectedId);
     try {
       // One the AI held with nobody on it (the system's inactivity close
       // leaves the AI's hold as it was; only the Closed tab lists it):
@@ -1064,8 +992,9 @@ export default function InboxPage() {
       // Reopened from the Resolved tab, it would drop out of that list (and
       // out of the selection) under the operator's hands: show every status,
       // read afresh (a cached "every status" list predates the reopen and
-      // would drop the selection before its refetch lands).
-      if (filter === 'resolved' || filter === 'closed') {
+      // would drop the selection before its refetch lands). Not when another
+      // conversation was opened meanwhile: that one's list stays.
+      if (openIdRef.current === selectedId && (filter === 'resolved' || filter === 'closed')) {
         qc.removeQueries({ queryKey: ['conversations', workspace.id], predicate: (q) => q.queryKey[3] === undefined });
         setFilter('all');
       }
@@ -1074,25 +1003,16 @@ export default function InboxPage() {
       toast({ title: t('inbox.reopenFailed'), variant: 'destructive' });
       return false;
     } finally {
-      setReopening(false);
+      setReopeningId((id) => (id === selectedId ? null : id));
     }
   }, [workspace?.id, selectedId, selected, updateConv, qc, t, filter, setFilter, takeOverFailed]);
 
-  const sendDisabled =
-    sendMessage.isPending ||
-    reopening ||
-    att.status === 'uploading' ||
-    (!message.trim() && att.status !== 'ready');
-
-  const pendingSendKeyRef = useRef<string | null>(null);
+  // The open conversation's own send; one of another conversation is not waited for.
+  const sending = sendMessage.isPending && sendMessage.variables?.conversationId === selectedId;
+  const sendDisabled = sending || reopening || !composer.canSend;
 
   const handleSend = async (actionOverride?: PostSendAction) => {
-    if (!selectedId || !user) return;
-    const hasText = message.trim().length > 0;
-    const hasAttachment = att.status === 'ready' && !!att.attachmentId;
-    if (!hasText && !hasAttachment) return;
-    if (att.status === 'uploading') return; // wait for upload to finish
-    if (reopening) return;
+    if (!workspace?.id || !selectedId || !user || reopening || !composer.canSend) return;
     // A placeholder that did not resolve (a typo, an unknown variable) never
     // reaches the visitor as raw braces (I-08); the draft stays as it is.
     const leftover = unresolvedPlaceholders(message);
@@ -1104,75 +1024,87 @@ export default function InboxPage() {
       });
       return;
     }
+    // Taken out of the composer at once, so the operator can keep typing
+    // without waiting on the network round-trip. From here on this message is
+    // about the conversation it was written in, whichever is open when the
+    // answers come. The realtime publish + React-Query invalidate (in
+    // useSendMessage.onSuccess) reconcile it into the thread.
+    const target = { workspaceId: workspace.id, conversationId: selectedId };
+    const action = actionOverride ?? sendAction;
+    const draft = composer.take();
+    if (!draft) return;
     // Reopen a closed conversation before the reply goes in; if that fails
-    // the draft stays where it is.
-    if (selectedClosed && !(await reopenSelected())) return;
-    // Snapshot draft, then clear UI immediately so the operator can keep
-    // typing without waiting on the network round-trip. The realtime
-    // publish + React-Query invalidate (in useSendMessage.onSuccess) will
-    // reconcile the message into the thread within milliseconds.
-    const draftBody = message;
-    const draftAttachmentId = hasAttachment ? att.attachmentId : null;
-    // One idempotency key per logical message. It survives a failed attempt so
-    // that retrying the restored draft can never deliver the message twice.
-    const clientMessageId = pendingSendKeyRef.current ?? newClientMessageId();
-    pendingSendKeyRef.current = clientMessageId;
-    setMessage('');
-    resetAttachment();
-    flushPendingTrackUse(draftBody);
-    sendMessage.mutate(
-      {
-        body: draftBody,
-        attachmentId: draftAttachmentId,
-        clientMessageId,
+    // (it says so itself) the draft is back where it was.
+    if (selectedClosed && !(await reopenSelected())) {
+      draft.restore();
+      return;
+    }
+    flushPendingTrackUse(target.conversationId, draft.text);
+    try {
+      // `mutateAsync`: every send hears its own answer, also when the next
+      // one is already on its way.
+      const sent = await sendMessage.mutateAsync({
+        ...target,
+        body: draft.text,
+        attachmentId: draft.attachmentId,
+        clientMessageId: draft.clientMessageId,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
         // really exists — a failed send leaves the status untouched.
-        postSendAction: actionOverride ?? sendAction,
-      },
-      {
-        onSuccess: (sent: unknown) => {
-          const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
-          pendingSendKeyRef.current = null;
-          const action = actionOverride ?? sendAction;
-          if (action === 'none') return;
-          // Status buckets changed → refresh tab counters immediately, and
-          // tell the operator when the server refused the transition
-          // (a newer customer message, or a failed provider delivery).
-          qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
-          if (res?.post_send?.changed) {
-            toast({
-              title: action === 'resolve'
-                ? (t('inbox.sendAndResolve') || 'Send & resolve')
-                : (t('inbox.sendAndWait') || 'Send & wait for customer'),
-            });
-          } else if (res?.post_send?.blocked && res.post_send.blocked !== 'no_change') {
-            toast({
-              variant: 'destructive',
-              title: t('inbox.sendActionBlocked') || 'Status was not changed',
-              description: String(res.post_send.blocked),
-            });
-          }
-        },
-        onError: () => {
-          // Restore draft on failure so the operator can retry without
-          // losing what they typed.
-          setMessage(draftBody);
-        },
-      },
-    );
-
-
+        postSendAction: action,
+      });
+      if (action === 'none') return;
+      const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
+      // Status buckets changed → refresh tab counters immediately, and
+      // tell the operator when the server refused the transition
+      // (a newer customer message, or a failed provider delivery).
+      qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
+      if (res?.post_send?.changed) {
+        toast({
+          title: action === 'resolve'
+            ? (t('inbox.sendAndResolve') || 'Send & resolve')
+            : (t('inbox.sendAndWait') || 'Send & wait for customer'),
+        });
+      } else if (res?.post_send?.blocked && res.post_send.blocked !== 'no_change') {
+        toast({
+          variant: 'destructive',
+          title: t('inbox.sendActionBlocked') || 'Status was not changed',
+          description: String(res.post_send.blocked),
+        });
+      }
+    } catch (err) {
+      toastSendFailed(t, err, { lostFile: draft.restore() });
+    }
   };
 
-  // Reset visitor typing indicator + pending attachment when switching conversations.
+  // The suggestion card's "Send now". It keeps the key of an attempt that
+  // failed: pressed again, the same suggestion is still one message.
+  const failedSuggestionRef = useRef<{ conversationId: string; text: string; clientMessageId: string } | null>(null);
+  const sendSuggestion = async (text: string, action?: PostSendAction): Promise<boolean> => {
+    if (!workspace?.id || !selectedId || !user) return false;
+    const target = { workspaceId: workspace.id, conversationId: selectedId };
+    if (selectedClosed && !(await reopenSelected())) return false;
+    const failed = failedSuggestionRef.current;
+    const clientMessageId = failed?.conversationId === target.conversationId && failed.text === text
+      ? failed.clientMessageId : newClientMessageId();
+    failedSuggestionRef.current = null;
+    try {
+      await sendMessage.mutateAsync({ ...target, body: text, attachmentId: null, clientMessageId, postSendAction: action ?? sendAction });
+      return true;
+    } catch (err) {
+      failedSuggestionRef.current = { conversationId: target.conversationId, text, clientMessageId };
+      toastSendFailed(t, err, { kept: false });
+      return false;
+    }
+  };
+
+  // Reset the visitor typing indicator and the composer's mode when switching conversations.
   useEffect(() => {
     setComposerMode('reply');
     setGuidanceRequestId(null);
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
-    resetAttachment();
-  }, [selectedId, resetAttachment]);
+  }, [selectedId]);
 
   const getInitials = (name?: string | null, email?: string | null) => {
     if (name) return name.charAt(0).toUpperCase();
@@ -2783,26 +2715,7 @@ export default function InboxPage() {
                     });
                   }}
                   sendAction={sendAction}
-                  
-                  onSendNow={async (text, action) => {
-                    if (selectedClosed && !(await reopenSelected())) return false;
-                    return new Promise<boolean>((resolve) => {
-                      if (!user) { resolve(false); return; }
-                      sendMessage.mutate(
-                        {
-                          body: text,
-                          attachmentId: null,
-                          clientMessageId: newClientMessageId(),
-                          postSendAction: action ?? sendAction,
-                        },
-                        {
-                          onSuccess: () => resolve(true),
-                          onError: () => resolve(false),
-                        },
-                      );
-                    });
-                  }}
-
+                  onSendNow={sendSuggestion}
                 />
               )}
               {selectedId && !aiManagedConversation && (
@@ -2998,7 +2911,7 @@ export default function InboxPage() {
                     data-inbox="send"
                     className="h-9 gap-1.5 px-2.5 rounded-none transition-transform active:scale-95"
                   >
-                    {sendMessage.isPending || reopening
+                    {sending || reopening
                       ? <Loader2 className="w-4 h-4 animate-spin" />
                       : <Send className="w-4 h-4 rtl:-scale-x-100" />}
                     <span className="hidden md:inline text-[11px] font-medium max-w-[9rem] truncate">
@@ -3009,7 +2922,7 @@ export default function InboxPage() {
                   <DropdownMenu open={sendMenuOpen} onOpenChange={setSendMenuOpen}>
                     <DropdownMenuTrigger asChild>
                       <Button
-                        disabled={sendMessage.isPending}
+                        disabled={sending}
                         aria-label={t('inbox.sendActions') || 'Send actions'}
                         className="h-9 w-7 px-0 rounded-none border-s border-primary-foreground/20"
                       >
@@ -3035,9 +2948,7 @@ export default function InboxPage() {
                               // Picking an action with a draft ready sends
                               // right away — the operator expects one click,
                               // not "choose, then press Send".
-                              const ready = message.trim().length > 0
-                                || (att.status === 'ready' && !!att.attachmentId);
-                              if (ready && !sendDisabled) void handleSend(a);
+                              if (!sendDisabled) void handleSend(a);
                             }}
 
                             className="gap-2 items-start"

@@ -178,7 +178,7 @@ export interface IndexedProductRow {
  * present in the row. Left in, one filler word is enough to match nothing:
  * "هدفون" finds two products, "هدفون & خوب" finds none.
  */
-/** Row window for category aggregation — bounded so a big catalogue cannot turn it into a scan. */
+/** Row window of the category count without its function (categoriesOfWindow). */
 const CATEGORY_SCAN_ROWS = 500;
 
 const QUESTION_WORDS = new Set([
@@ -266,6 +266,11 @@ export function buildSearchTerms(text: string | null | undefined): string[] {
   return out;
 }
 
+/** The database does not have the called function yet (its migration is still to come). */
+function isMissingFunction(error: { code?: string }): boolean {
+  return error.code === '42883' || error.code === 'PGRST202';
+}
+
 const PRODUCT_COLUMNS =
   'id, external_id, product_type, sku, title, short_description, canonical_url, image_url, currency, regular_price_minor, sale_price_minor, effective_price_minor, stock_state, stock_quantity, categories, tags, attributes, is_virtual, is_downloadable, updated_at';
 
@@ -306,7 +311,7 @@ async function rankedCandidates(
   }
   const { data, error } = result;
   if (error) {
-    if (error.code === '42883' || error.code === 'PGRST202') return null;
+    if (isMissingFunction(error)) return null;
     throw new Error(`product search failed: ${error.message}`);
   }
   return (data ?? []) as IndexedProductRow[];
@@ -381,6 +386,13 @@ function rankByTerms(rows: IndexedProductRow[], terms: string[], limit: number):
     .map((x) => x.r);
 }
 
+export interface IndexedCategory {
+  name: string;
+  slug: string | null;
+  /** Products of the shop in it; null when only a part of them was counted. */
+  productCount: number | null;
+}
+
 /**
  * The catalogue's categories, counted from the index.
  *
@@ -389,15 +401,29 @@ function rankByTerms(rows: IndexedProductRow[], terms: string[], limit: number):
  * model's own idea of what the business sells — which for this store was a
  * list of AI website products that do not exist in its catalogue.
  *
- * Aggregated here rather than in SQL because `categories` is a jsonb array on
- * each product row and there is no category table to join; the row window is
- * bounded so this never grows into a scan of a large catalogue.
+ * Counted by the database over every product of the shop
+ * (public.commerce_category_counts, migration 378d): the assistant gives the
+ * numbers as facts.
  */
 export async function listIndexedCategories(
   config: ServerConfig,
   connectionId: string,
   limit = 12,
-): Promise<Array<{ name: string; slug: string | null; productCount: number }>> {
+): Promise<IndexedCategory[]> {
+  const { data, error } = await getServiceClient(config)
+    .rpc('commerce_category_counts', { p_connection_id: connectionId, p_limit: limit });
+  if (error && !isMissingFunction(error)) throw new Error(`category read failed: ${error.message}`);
+  if (error || !Array.isArray(data)) return categoriesOfWindow(config, connectionId, limit);
+  return (data as Array<{ name: string; slug: string | null; product_count: number }>)
+    .map((row) => ({ name: row.name, slug: row.slug, productCount: row.product_count }));
+}
+
+/**
+ * The same from a bounded window of rows, for a database without the function
+ * (before 378d). A shop larger than the window gets its categories without
+ * their numbers.
+ */
+async function categoriesOfWindow(config: ServerConfig, connectionId: string, limit: number): Promise<IndexedCategory[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_products')
@@ -405,9 +431,10 @@ export async function listIndexedCategories(
     .eq('connection_id', connectionId)
     .limit(CATEGORY_SCAN_ROWS);
   if (error) throw new Error(`category read failed: ${error.message}`);
+  const rows = (data ?? []) as Array<{ categories: unknown }>;
 
   const counts = new Map<string, { name: string; slug: string | null; productCount: number }>();
-  for (const row of (data ?? []) as Array<{ categories: unknown }>) {
+  for (const row of rows) {
     if (!Array.isArray(row.categories)) continue;
     for (const raw of row.categories) {
       if (!raw || typeof raw !== 'object') continue;
@@ -421,7 +448,8 @@ export async function listIndexedCategories(
       else counts.set(key, { name, slug, productCount: 1 });
     }
   }
-  return [...counts.values()].sort((a, b) => b.productCount - a.productCount || a.name.localeCompare(b.name)).slice(0, limit);
+  const listed = [...counts.values()].sort((a, b) => b.productCount - a.productCount || a.name.localeCompare(b.name)).slice(0, limit);
+  return rows.length < CATEGORY_SCAN_ROWS ? listed : listed.map((c) => ({ ...c, productCount: null }));
 }
 
 export async function getIndexedProductsByIds(

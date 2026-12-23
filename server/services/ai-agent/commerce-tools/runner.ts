@@ -373,7 +373,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           results.push({ name: 'commerce.list_categories', data: { error_code: 'no_categories' } });
         } else {
           for (const c of categories) {
-            results.push({ name: 'commerce.list_categories', data: { category: c.name, product_count: c.productCount } });
+            results.push({ name: 'commerce.list_categories', data: { category: c.name, ...(c.productCount === null ? {} : { product_count: c.productCount }) } });
           }
         }
         toolsUsed.push('commerce.list_categories');

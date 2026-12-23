@@ -14,7 +14,10 @@
  *        sides (Arabic yeh and kaf, Persian and Arabic-Indic digits, the
  *        half space); a compound written with a space or without one is the
  *        same words; the price, stock and category filters and the shop's
- *        own rows hold; without the function the plain query answers.
+ *        own rows hold; without the function the plain query answers;
+ *   378d the shop's categories are counted over all of its products, not over
+ *        the first few hundred; without the function no part is given as the
+ *        whole.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -133,6 +136,45 @@ suite('the product index of a synced shop (real PostgreSQL)', () => {
     });
   });
 
+  describe('the categories of the shop', () => {
+    const cat = (name: string, slug: string | null = name.toLowerCase()) => ({ id: '1', name, slug });
+    /** `n` products of one category, written straight to the index. */
+    const shelf = (conn: string, n: number, categories: unknown) =>
+      q(`INSERT INTO public.commerce_products (workspace_id, connection_id, external_id, title, currency, entity_version, categories)
+         SELECT $1, $2, 'shelf-' || md5($4::text) || '-' || g, 'P', 'IRT', '2026-06-01T10:00:00+00:00', $4::jsonb FROM generate_series(1, $3::int) g`,
+        [ws, conn, n, JSON.stringify(categories)]);
+
+    it('are counted over every product, the largest first', async () => {
+      const conn = await connection();
+      const other = await connection();
+      await shelf(conn, 700, [cat('Phones'), cat('New')]);
+      await shelf(conn, 650, [cat('Shoes')]);
+      await shelf(conn, 2, [cat('Bags')]);
+      await shelf(other, 5, [cat('Books')]);
+      expect(await index.listIndexedCategories(config, conn)).toEqual([
+        { name: 'New', slug: 'new', productCount: 700 },
+        { name: 'Phones', slug: 'phones', productCount: 700 },
+        { name: 'Shoes', slug: 'shoes', productCount: 650 },
+        { name: 'Bags', slug: 'bags', productCount: 2 },
+      ]);
+      expect((await index.listIndexedCategories(config, conn, 2)).map((c) => c.name)).toEqual(['New', 'Phones']);
+      expect(await index.listIndexedCategories(config, await connection())).toEqual([]);
+    });
+
+    it('are one per slug, by the name last seen, and a product counts once', async () => {
+      const conn = await connection();
+      await put(conn, product('1', 'A', { categories: [cat('Mobile', 'mobile')] }));
+      await put(conn, product('2', 'B', { categories: [cat('Phones & Tablets', 'mobile'), cat('Phones & Tablets', 'mobile'), cat('Loose', null)] }));
+      // What no category is made of.
+      await shelf(conn, 1, [{ slug: 'nameless' }, { name: '  ', slug: 'blank' }, 'text', null, 7]);
+      await shelf(conn, 1, { name: 'Not a list', slug: 'object' });
+      expect(await index.listIndexedCategories(config, conn)).toEqual([
+        { name: 'Phones & Tablets', slug: 'mobile', productCount: 2 },
+        { name: 'Loose', slug: null, productCount: 1 },
+      ]);
+    });
+  });
+
   describe('whatever keyboard either side typed on', () => {
     it.each([
       ['گوشی شیائومی', 'گوشي شيائومي', 'Arabic yeh typed'],
@@ -195,7 +237,7 @@ suite('the product index of a synced shop (real PostgreSQL)', () => {
   });
 
   describe('the migrations themselves', () => {
-    const FILES = ['378_commerce_same_version_writes.sql', '378b_commerce_product_search.sql'];
+    const FILES = ['378_commerce_same_version_writes.sql', '378b_commerce_product_search.sql', '378d_commerce_category_counts.sql'];
 
     it('index the rows that were there, and change nothing on a second run', async () => {
       const conn = await connection();
@@ -229,13 +271,23 @@ suite('the product index of a synced shop (real PostgreSQL)', () => {
                                   has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role
                              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                             WHERE n.nspname = 'public'
-                              AND p.proname IN ('commerce_upsert_product', 'commerce_upsert_variant', 'commerce_product_search_vector', 'commerce_search_products')`);
-      expect(fns).toHaveLength(4);
+                              AND p.proname IN ('commerce_upsert_product', 'commerce_upsert_variant', 'commerce_product_search_vector', 'commerce_search_products', 'commerce_category_counts')`);
+      expect(fns).toHaveLength(5);
       for (const fn of fns) expect(fn).toMatchObject({ anon: false, authenticated: false, service_role: true });
     });
   });
 
-  // Last: it takes the function away.
+  // Last: these take the functions away.
+  it('without the counting function a part of the shop is not given as the whole', async () => {
+    const conn = await connection();
+    await q('DROP FUNCTION public.commerce_category_counts(uuid, integer)');
+    await q(`INSERT INTO public.commerce_products (workspace_id, connection_id, external_id, title, currency, entity_version, categories)
+             SELECT $1, $2, g::text, 'P', 'IRT', '2026-06-01T10:00:00+00:00', '[{"id":"1","name":"Shoes","slug":"shoes"}]' FROM generate_series(1, 499) g`, [ws, conn]);
+    expect(await index.listIndexedCategories(config, conn)).toEqual([{ name: 'Shoes', slug: 'shoes', productCount: 499 }]);
+    await q(`INSERT INTO public.commerce_products (workspace_id, connection_id, external_id, title, currency, entity_version) VALUES ($1, $2, '500', 'P', 'IRT', '2026-06-01T10:00:00+00:00')`, [ws, conn]);
+    expect(await index.listIndexedCategories(config, conn)).toEqual([{ name: 'Shoes', slug: 'shoes', productCount: null }]);
+  });
+
   it('without the function the plain query still answers', async () => {
     const conn = await connection();
     await put(conn, product('1', 'گوشی سامسونگ'));

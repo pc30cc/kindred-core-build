@@ -33,6 +33,11 @@ describe('a Persian name', () => {
     expect(textMentionsName('ماهی تازه', 'ماه')).toBe(false);
   });
 
+  it('is found in its plural, not in a longer word that begins like one', () => {
+    for (const ending of ['ها', 'های', 'هایی']) expect([ending, textMentionsName(`قیمت آیفون${ZWNJ}${ending} نو`, 'آیفون')]).toEqual([ending, true]);
+    expect(textMentionsName(`اسنپ${ZWNJ}هاب`, 'اسنپ')).toBe(false);
+  });
+
   it('is the same in the Arabic letters, and with a space, a half space or none inside', () => {
     for (const text of ['ديجي كالا', `دیجی${ZWNJ}کالا`, 'دیجیکالا', 'دیجی کالا']) {
       expect([text, textMentionsName(`از ${text} بخرید`, 'دیجی کالا')]).toEqual([text, true]);

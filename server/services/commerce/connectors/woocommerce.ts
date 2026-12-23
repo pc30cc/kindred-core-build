@@ -221,7 +221,14 @@ export class WooCommerceConnector implements CommerceConnector {
     if (res.status === 401 || res.status === 403) {
       throw new CommerceError('commerce_permission_denied', `plugin rejected request: ${res.status}`);
     }
-    if (res.status === 404) throw new CommerceError('product_not_found', 'not found');
+    if (res.status === 404) {
+      // The plugin's own "not there" is handed on: only the caller knows what
+      // was asked for (an order, a variation, a product). Any other 404 is a
+      // store without this route, which says nothing about either.
+      const body = wire(res.json);
+      if (body.found === false) return body;
+      throw new CommerceError('commerce_live_unavailable', 'plugin route not found');
+    }
     if (res.status >= 500) throw new CommerceError('commerce_live_unavailable', `plugin error: ${res.status}`);
     if (res.status >= 400) throw new CommerceError('commerce_invalid_response', `plugin rejected request: ${res.status}`);
 

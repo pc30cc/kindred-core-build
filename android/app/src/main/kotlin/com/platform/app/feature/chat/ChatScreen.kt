@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -61,7 +62,7 @@ import com.platform.app.ui.components.Glyph
 import com.platform.app.ui.design.Size
 import com.platform.app.ui.components.AttachmentView
 import com.platform.app.ui.components.KeepPositionOnPrepend
-import com.platform.app.ui.components.StickToNewest
+import com.platform.app.ui.components.rememberStickToNewest
 import com.platform.app.ui.components.DayHeader
 import com.platform.app.ui.components.MessageBubble
 import com.platform.app.ui.components.bidiContent
@@ -363,9 +364,9 @@ private fun Transcript(
     val keys = remember(rows) { rows.map { it.message.stableKey } }
 
     // A transcript opens on its newest message, not its oldest, and stays
-    // there while that message settles — see [StickToNewest]. Only a new
+    // there while that message settles — see [rememberStickToNewest]. Only a new
     // newest message re-pins it: an earlier page put in front does not.
-    StickToNewest(listState, rows.size, newestKey = keys.lastOrNull())
+    val readingBack = rememberStickToNewest(listState, rows.size, newestKey = keys.lastOrNull())
     // An earlier page put in front leaves the operator where they were reading.
     KeepPositionOnPrepend(listState, keys)
     // The top in view after the operator scrolled up (or a thread that fits
@@ -388,7 +389,7 @@ private fun Transcript(
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().testTag(A11y.CHAT_TRANSCRIPT),
+        modifier = Modifier.fillMaxSize().nestedScroll(readingBack).testTag(A11y.CHAT_TRANSCRIPT),
         contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.lg),
     ) {
         // The local id, not the server's: a message sent from here keeps its

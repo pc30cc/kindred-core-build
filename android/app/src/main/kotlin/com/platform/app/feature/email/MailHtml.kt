@@ -36,7 +36,9 @@ internal object MailHtml {
     )
 
     private val URL_ATTRIBUTES = setOf("href", "src", "background", "poster", "srcset", "longdesc", "cite", "xlink:href")
-    private val DROPPED_ATTRIBUTES = setOf("srcdoc", "action", "formaction", "ping", "http-equiv")
+
+    /** `popover` among them: the browser draws one above the whole page, out of the mail's box. */
+    private val DROPPED_ATTRIBUTES = setOf("srcdoc", "action", "formaction", "ping", "http-equiv", "popover")
     private val SCRIPT_URLS = listOf("javascript:", "vbscript:", "data:text/html")
 
     private val NUMERIC_ENTITY = Regex("&#(x[0-9a-f]+|[0-9]+);?", RegexOption.IGNORE_CASE)
@@ -95,7 +97,7 @@ internal object MailHtml {
                     // mail as CSS: the mail is cut there.
                     val stop = closingTag(html, "style", i)
                     if (stop < 0) break
-                    out.append("<style>").append(MailCss.scope(html.substring(i, stop), scope).replace("</", "<\\/")).append("</style>")
+                    out.append("<style>").append(MailCss.scope(html.substring(i, stop), scope)).append("</style>")
                     i = tagAt(html, stop + 2)?.end ?: html.length
                 }
                 tag.name in WITH_CONTENT && tag.name !in unclosed -> {

@@ -52,9 +52,12 @@ internal object MailCss {
     /** `@media` inside `@media` inside … goes no deeper than any mail needs. */
     private const val MAX_DEPTH = 6
 
-    private val FIXED_WIDTH = Regex("(^|[;\\s])(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px(\\s*!\\s*important)?", RegexOption.IGNORE_CASE)
+    private val FIXED_WIDTH = Regex("(^|[;\\s])(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px(\\s*!\\s*important)?(?=\\s*(?:;|$))", RegexOption.IGNORE_CASE)
 
-    /** A rule's declarations with a desktop column's width let go of. */
+    /**
+     * A rule's declarations with a desktop column's width let go of. Only
+     * whole declarations go: nothing left behind may join what stood after.
+     */
     private fun fluid(declarations: String): String = FIXED_WIDTH.replace(declarations) { d ->
         val separator = d.groupValues[1]
         when {
@@ -66,7 +69,10 @@ internal object MailCss {
 
     /** [css] with every rule applying inside `.[scope]` only. */
     fun scope(css: String, scope: String): String {
-        val text = CDO_CDC.replace(withoutComments(css), " ")
+        // Put as the WebView will read it before anything is decided: `</`
+        // never stands in a style element, and a NUL is no character.
+        val read = css.replace("</", "<\\/").replace('\u0000', '\uFFFD')
+        val text = CDO_CDC.replace(withoutComments(read), " ")
         val out = StringBuilder(text.length + 64)
         rules(text, 0, text.length, ".$scope", out, depth = 0)
         return out.toString()
@@ -109,7 +115,8 @@ internal object MailCss {
             i = block.block(stop)
             // A sheet that ends inside its last rule: the rule ends with it.
             val body = css.substring(stop + 1, if (block.closed) i - 1 else to)
-            if (!head.whole) continue
+            // An escaped blank at the end is not there after the trim: its backslash would take the `{`.
+            if (!head.whole || prelude.endsWith('\\')) continue
             if (prelude.startsWith("@")) {
                 val name = prelude.drop(1).takeWhile { it.isLetterOrDigit() || it == '-' }.lowercase()
                 if (name in GROUPING && depth < MAX_DEPTH) {
@@ -138,6 +145,7 @@ internal object MailCss {
         split(list).mapNotNull { one(it.trim(::isBlank), scope) }.joinToString(",")
 
     private fun one(selector: String, scope: String): String? {
+        if (selector.endsWith('\\')) return null
         var rest = selector
         if (ROOT.containsMatchIn(rest)) {
             rest = rest.substring(compoundEnd(rest)).trimStart()
@@ -267,6 +275,17 @@ internal object MailCss {
 
         private fun isEscape(i: Int) = css[i] == '\\' && i + 1 < to && css[i + 1] != '\n' && css[i + 1] != '\r' && css[i + 1] != '\u000C'
 
+        /** Just past the escape at [i]; one written in hex takes a blank after it along. */
+        private fun escape(i: Int): Int {
+            var end = i + 1
+            while (end < to && end <= i + 6 && css[end].isHex()) end++
+            if (end == i + 1) return i + 2
+            if (end + 1 < to && css[end] == '\r' && css[end + 1] == '\n') return end + 2
+            return if (end < to && isBlank(css[end])) end + 1 else end
+        }
+
+        private fun Char.isHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
         /** The end of the run of name characters at [start]. */
         private fun name(start: Int): Int {
             var i = start
@@ -276,7 +295,7 @@ internal object MailCss {
                 when {
                     c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_' -> i++
                     c.code >= 0x80 -> { plain = false; i++ }
-                    isEscape(i) -> { plain = false; i += 2 }
+                    isEscape(i) -> { plain = false; i = escape(i) }
                     else -> break
                 }
             }

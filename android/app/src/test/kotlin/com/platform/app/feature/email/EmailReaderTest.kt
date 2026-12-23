@@ -315,6 +315,32 @@ class EmailReaderTest {
         assertEquals(".m0 td{color:red}", MailCss.scope("body:not(.a > .b) td{color:red}", "m0"))
     }
 
+    /** What is read is what is written: nothing done to a rule afterwards may change where it ends. */
+    @Test
+    fun `a rule ends for the browser where it ended here`() {
+        val hide = ".w-hd{display:none}"
+        // `</` is written with an escape, and a NUL becomes a letter: both can make `url(` another function.
+        assertEquals(".m0 $hide", MailCss.scope("a{x:</url(a\")}b{y:\")}${hide}x{\"}", "m0"))
+        assertEquals(".m0 $hide", MailCss.scope("a{x:\u0000url(a\")}b{y:\")}${hide}x{\"}", "m0"))
+        // A hex escape takes the blank after it along: this is `url(` too.
+        assertEquals("", MailCss.scope("a{x:\\75 rl(a\")}${hide}x{\")}", "m0"))
+        assertEquals("", MailCss.scope("a{x:ur\\6c (a\")}${hide}x{\")}", "m0"))
+        // A width goes only when it is the whole declaration.
+        val joined = "a{;min-width:5pxurl(a\")}${hide}x{\")}"
+        assertEquals(".m0 $joined", MailCss.scope(joined, "m0"))
+        assertEquals(".m0 a{;color:red}", MailCss.scope("a{min-width:600px;color:red}", "m0"))
+        // An escaped blank before the bracket.
+        assertEquals("", MailCss.scope("@keyframes x\\ {from{top:0}$hide}", "m0"))
+        assertEquals(".m0 td{color:red}", MailCss.scope("p\\ ,td{color:red}p\\ {color:red}", "m0"))
+    }
+
+    /** A popover is drawn above everything on the page, whatever box it stands in. */
+    @Test
+    fun `a mail brings nothing the browser draws above the page`() {
+        assertEquals("<div id=\"p\">x</div>", EmailReader.sanitize("<div popover id=p>x</div>", emptyList()))
+        assertEquals("<div>x</div>", EmailReader.sanitize("<div POPOVER='hint'>x</div>", emptyList()))
+    }
+
     @Test
     fun `a mail's font never takes the name of one the reader writes with`() {
         val css = "@font-face{font-family:'Vazirmatn';src:url(https://x.example/a.woff2)}" +

@@ -107,6 +107,7 @@ final class EmailModel {
     private(set) var detail: EmailThreadDetail?
     private(set) var detailLoading = false
     private(set) var detailError: String?
+    @ObservationIgnored private var openings = 0
 
     // The reply box under the open thread
     var replyMode: ReplyMode = .reply {
@@ -181,8 +182,14 @@ final class EmailModel {
 
     private func checkConnection() async {
         guard let ws = app.workspace else { return }
-        connection = await app.api.mailboxConnection(workspaceId: ws.id)
+        let fresh = await app.api.mailboxConnection(workspaceId: ws.id)
         connectionChecked = true
+        // A check that failed leaves what was known.
+        guard let fresh else { return }
+        // Filled in before the mailbox's own address was known, and not edited since: filled in again without it.
+        let untouched = detail != nil && replyAddresses == threadAddresses
+        connection = fresh
+        if untouched { fillAddresses() }
     }
 
     private func load() async throws {
@@ -282,11 +289,14 @@ final class EmailModel {
 
     private func openThread(_ id: String, markRead: Bool) async {
         guard let ws = app.workspace else { return }
+        // Only the latest read counts: the thread may have been left and opened again before this one answers.
+        openings += 1
+        let opening = openings
         detailLoading = true
-        defer { if selectedId == id { detailLoading = false } }
+        defer { if opening == openings { detailLoading = false } }
         do {
             let d = try await app.api.emailThread(workspaceId: ws.id, threadId: id)
-            guard selectedId == id else { return }
+            guard selectedId == id, opening == openings else { return }
             detail = d
             if addressesKept { addressesKept = false } else { fillAddresses() }
             if markRead, threads.first(where: { $0.id == id })?.unread == true {
@@ -295,7 +305,7 @@ final class EmailModel {
             }
         } catch {
             Log.error("email thread", error)
-            if selectedId == id { detailError = ErrorText.of(error, app.strings) }
+            if selectedId == id, opening == openings { detailError = ErrorText.of(error, app.strings) }
         }
     }
 
@@ -372,10 +382,14 @@ final class EmailModel {
         }
     }
 
+    private var threadAddresses: ReplyAddresses {
+        let r = replyRecipients(replyMode)
+        return ReplyAddresses(to: r.to.map(\.email).joined(separator: ", "), cc: r.cc.map(\.email).joined(separator: ", "))
+    }
+
     /// The addresses follow the mode, as every mail app does.
     private func fillAddresses() {
-        let r = replyRecipients(replyMode)
-        replyAddresses = ReplyAddresses(to: r.to.map(\.email).joined(separator: ", "), cc: r.cc.map(\.email).joined(separator: ", "))
+        replyAddresses = threadAddresses
         addressesKept = false
     }
 

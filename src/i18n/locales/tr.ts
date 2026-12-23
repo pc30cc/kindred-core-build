@@ -6822,7 +6822,7 @@ const tr: TranslationKeys = {
     featureFlags: { title: 'Özellik Bayrakları', subtitle: 'Özelliklerin platform genelindeki kullanılabilirliğini yönetin.', key: 'Anahtar', updated: 'Özellik bayrağı güncellendi', updateFailed: 'Özellik bayrağı güncellenemedi' },
     security: {
       title: 'Güvenlik Merkezi', subtitle: 'Gerçek zamanlı güvenlik izleme, tehdit algılama ve erişim kontrolü.', liveMonitoring: 'Canlı izleme',
-      stats: { failedLogins: 'Başarısız girişler (24 sa)', rateLimited: 'Hız sınırı (24 sa)', captchaFailed: 'Captcha hataları (24 sa)', blockedIps: 'Engellenen IP’ler', unresolved: 'Çözülmemiş kritik' },
+      stats: { failedLogins: 'Başarısız girişler (24 sa)', rateLimited: 'Hız sınırı (24 sa)', blockedIps: 'Engellenen IP’ler', unresolved: 'Çözülmemiş kritik' },
       threats: { title: 'Etkin tehditler algılandı:', bruteForce: '{{count}} kaba kuvvet denemesi.', abuse: '{{count}} kötüye kullanım olayı.', critical: '{{count}} kritik olay.' },
       tabs: { events: 'Güvenlik olayları', blocked: 'Engellenen IP’ler ({{count}})', config: 'Koruma yapılandırması' },
       event: 'Olay', severity: 'Önem', email: 'E-posta', endpoint: 'Uç nokta', status: 'Durum', emptyEvents: 'Henüz güvenlik olayı kaydedilmedi', resolved: 'Çözüldü', open: 'Açık', resolve: 'Çöz',
@@ -6831,8 +6831,7 @@ const tr: TranslationKeys = {
       blocklist: { title: 'IP engelleme listesi', ip: 'IP adresi', ipPlaceholder: 'IP adresi (örn. 192.168.1.1)', reason: 'Neden', block: 'IP’yi engelle', blockedAt: 'Engellenme zamanı', expires: 'Bitiş', empty: 'Engellenen IP yok', permanent: 'Kalıcı', unblock: 'Engeli kaldır' },
       config: {
         rateLimiting: 'Hız sınırlama', authEndpoints: 'Kimlik doğrulama uç noktaları', authLimit: 'IP başına dakikada 5 istek', emailSending: 'E-posta gönderimi', emailLimit: 'Çalışma alanı başına dakikada 10 istek', widgetEndpoints: 'Widget uç noktaları', widgetLimit: 'IP başına dakikada 300 istek', visitorTracking: 'Ziyaretçi izleme', visitorLimit: 'IP başına dakikada 200 istek', adminEndpoints: 'Yönetici uç noktaları', adminLimit: 'IP başına dakikada 30 istek', globalAbuse: 'Genel kötüye kullanım', globalLimit: 'IP başına 5 dakikada 500 istek',
-        bruteForceProtection: 'Kaba kuvvet koruması', detectionWindow: 'Algılama aralığı', fifteenMinutes: '15 dakika', maxFailures: 'En fazla hata', fivePerIdentity: 'IP ve e-posta başına 5', lockoutBase: 'Temel kilitleme', fiveMinutes: '5 dakika', lockoutScaling: 'Kilitleme ölçeği', progressive: 'Kademeli (her kilitte 2×)', captchaTrigger: 'Captcha tetikleyicisi', afterThree: '3 hatadan sonra', ipBlocking: 'IP engelleme', afterAbuse: 'Sürekli kötüye kullanımdan sonra',
-        captchaProtection: 'Captcha koruması', provider: 'Sağlayıcı', turnstile: 'Cloudflare Turnstile (birincil)', fallback: 'Yedek', enforcedOn: 'Uygulandığı yer', signupLogin: 'Hatalardan sonra kayıt ve giriş', verification: 'Doğrulama', serverSide: 'Edge işlevi üzerinden sunucu tarafında', configSource: 'Yapılandırma kaynağı',
+        bruteForceProtection: 'Kaba kuvvet koruması', detectionWindow: 'Algılama aralığı', fifteenMinutes: '15 dakika', maxFailures: 'En fazla hata', fivePerIdentity: 'IP ve e-posta başına 5', lockoutBase: 'Temel kilitleme', fiveMinutes: '5 dakika', lockoutScaling: 'Kilitleme ölçeği', progressive: 'Kademeli (her kilitte 2×)', ipBlocking: 'IP engelleme', afterAbuse: 'Sürekli kötüye kullanımdan sonra',
         abuseDetection: 'Kötüye kullanım algılama', detection: 'Algılama', detectionLimit: '5 dakikada 500’den fazla istek', logFlag: 'Kaydet ve işaretle; tekrarda otomatik engelle', emailAbuse: 'E-posta kötüye kullanımı', emailAbuseLimit: 'Çalışma alanı başına dakikada 10 e-posta', widgetAbuse: 'Widget kötüye kullanımı', manualAutomatic: 'Manuel ve otomatik', cacheTtl: 'Önbellek TTL', cacheValue: '60 saniyelik IP engel kontrolü',
         architecture: 'Güvenlik mimarisi', rlsValue: '23 tablonun tamamında RLS etkin', adminAccess: 'Yönetici erişimi', session: 'Oturum', sessionValue: 'Otomatik yenilemeli Supabase JWT', serviceRole: 'Servis rolü anahtarı', serviceRoleValue: 'Yalnızca sunucu tarafında; arayüzde asla gösterilmez', inputValidation: 'Girdi doğrulama', inputValidationValue: 'Tüm API uç noktalarında Zod şemaları', corsValue: 'Kimlik bilgileri etkin, yapılandırılabilir kaynaklar', headers: 'Başlıklar', headersValue: 'Helmet.js güvenlik başlıkları', auditLogging: 'Denetim kaydı', auditValue: 'Tüm güvenlik olayları ve sağlayıcı değişiklikleri',
       },
@@ -11441,7 +11440,7 @@ const tr: TranslationKeys = {
       feature_flag: { label: 'Özellik bayrakları', desc: 'Çalışma zamanı özellik anahtarları' },
       widget: { label: 'Widget dağıtımı', desc: 'Sohbet widget çalışma zamanı için barındırma ve CDN' },
       billing: { label: 'Faturalama', desc: 'Ödeme ağ geçitleri, planlar ve abonelikler' },
-      captcha: { label: 'Captcha', desc: 'Bot ve kötüye kullanım koruması' },
+      captcha: { label: 'Captcha', desc: 'Bot ve kötüye kullanım koruması. Henüz kullanılmıyor: hiçbir sayfa captcha göstermiyor.' },
       cdn: { label: 'CDN', desc: 'Varlık dağıtımı ve önbellek temizleme' },
       geo_enrichment: { label: 'Coğrafi zenginleştirme', desc: 'Ziyaretçi IP adresini ülke, şehir ve konuma çözer' },
       map_tiles: { label: 'Harita döşemeleri', desc: 'Ziyaretçi haritası döşeme kaynağı' },

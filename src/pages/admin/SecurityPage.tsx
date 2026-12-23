@@ -66,17 +66,9 @@ export default function AdminSecurityPage() {
       [t('admin.security.config.maxFailures'), t('admin.security.config.fivePerIdentity')],
       [t('admin.security.config.lockoutBase'), t('admin.security.config.fiveMinutes')],
       [t('admin.security.config.lockoutScaling'), t('admin.security.config.progressive')],
-      [t('admin.security.config.captchaTrigger'), t('admin.security.config.afterThree')],
       [t('admin.security.config.ipBlocking'), t('admin.security.config.afterAbuse')],
     ] },
-    { icon: ShieldCheck, tone: 'success', title: t('admin.security.config.captchaProtection'), rows: [
-      [t('admin.security.config.provider'), t('admin.security.config.turnstile')],
-      [t('admin.security.config.fallback'), 'Google reCAPTCHA', true],
-      [t('admin.security.config.enforcedOn'), t('admin.security.config.signupLogin')],
-      [t('admin.security.config.verification'), t('admin.security.config.serverSide')],
-      [t('admin.security.config.configSource'), 'app_runtime_config.captcha_provider', true],
-    ] },
-    { icon: Activity, tone: 'warning', title: t('admin.security.config.abuseDetection'), rows: [
+    { icon: Activity, tone: 'warning', title: t('admin.security.config.abuseDetection'), wide: true, rows: [
       [t('admin.security.config.detection'), t('admin.security.config.detectionLimit')],
       [t('admin.common.action'), t('admin.security.config.logFlag')],
       [t('admin.security.config.emailAbuse'), t('admin.security.config.emailAbuseLimit')],
@@ -118,12 +110,11 @@ export default function AdminSecurityPage() {
         actions={<StatusPill tone="success" icon={Activity}>{t('admin.security.liveMonitoring')}</StatusPill>}
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatTile icon={XCircle} tone="danger" label={t('admin.security.stats.failedLogins')} value={stats?.failed_logins_24h ?? '—'} loading={statsLoading} />
         <StatTile icon={Clock} tone="warning" label={t('admin.security.stats.rateLimited')} value={stats?.rate_limited_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Shield} tone="violet" label={t('admin.security.stats.captchaFailed')} value={stats?.captcha_failed_24h ?? '—'} loading={statsLoading} />
         <StatTile icon={Ban} tone="sky" label={t('admin.security.stats.blockedIps')} value={stats?.blocked_ips ?? '—'} loading={statsLoading} />
-        <StatTile icon={AlertTriangle} tone="info" className="col-span-2 md:col-span-1" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={statsLoading} />
+        <StatTile icon={AlertTriangle} tone="info" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={statsLoading} />
       </div>
 
       {stats && (stats.brute_force_24h > 0 || stats.abuse_detected_24h > 0 || stats.critical_events_24h > 0) && (

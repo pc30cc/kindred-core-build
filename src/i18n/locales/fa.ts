@@ -6819,7 +6819,7 @@ const fa: TranslationKeys = {
     featureFlags: { title: 'پرچم‌های ویژگی', subtitle: 'دسترسی سراسری قابلیت‌ها را در کل پلتفرم کنترل کنید.', key: 'کلید', updated: 'پرچم ویژگی به‌روزرسانی شد', updateFailed: 'به‌روزرسانی پرچم ویژگی ناموفق بود' },
     security: {
       title: 'مرکز امنیت', subtitle: 'پایش لحظه‌ای امنیت، شناسایی تهدید و کنترل دسترسی.', liveMonitoring: 'پایش زنده',
-      stats: { failedLogins: 'ورودهای ناموفق (۲۴ ساعت)', rateLimited: 'محدودشده‌ها (۲۴ ساعت)', captchaFailed: 'خطاهای کپچا (۲۴ ساعت)', blockedIps: 'IPهای مسدود', unresolved: 'بحرانی‌های حل‌نشده' },
+      stats: { failedLogins: 'ورودهای ناموفق (۲۴ ساعت)', rateLimited: 'محدودشده‌ها (۲۴ ساعت)', blockedIps: 'IPهای مسدود', unresolved: 'بحرانی‌های حل‌نشده' },
       threats: { title: 'تهدید فعال شناسایی شد:', bruteForce: '{{count}} تلاش ورود اجباری.', abuse: '{{count}} رخداد سوءاستفاده.', critical: '{{count}} رخداد بحرانی.' },
       tabs: { events: 'رخدادهای امنیتی', blocked: 'IPهای مسدود ({{count}})', config: 'پیکربندی حفاظت' },
       event: 'رخداد', severity: 'شدت', email: 'ایمیل', endpoint: 'نقطه پایانی', status: 'وضعیت', emptyEvents: 'هنوز رخداد امنیتی ثبت نشده است', resolved: 'حل‌شده', open: 'باز', resolve: 'حل کردن',
@@ -6828,8 +6828,7 @@ const fa: TranslationKeys = {
       blocklist: { title: 'فهرست IPهای مسدود', ip: 'نشانی IP', ipPlaceholder: 'نشانی IP (مثلاً 192.168.1.1)', reason: 'دلیل', block: 'مسدود کردن IP', blockedAt: 'زمان مسدودی', expires: 'انقضا', empty: 'IP مسدودی وجود ندارد', permanent: 'دائمی', unblock: 'رفع مسدودی' },
       config: {
         rateLimiting: 'محدودیت نرخ', authEndpoints: 'نقاط پایانی احراز هویت', authLimit: '۵ درخواست در دقیقه برای هر IP', emailSending: 'ارسال ایمیل', emailLimit: '۱۰ درخواست در دقیقه برای هر فضای کاری', widgetEndpoints: 'نقاط پایانی ویجت', widgetLimit: '۳۰۰ درخواست در دقیقه برای هر IP', visitorTracking: 'ردیابی بازدیدکنندگان', visitorLimit: '۲۰۰ درخواست در دقیقه برای هر IP', adminEndpoints: 'نقاط پایانی مدیریت', adminLimit: '۳۰ درخواست در دقیقه برای هر IP', globalAbuse: 'سوءاستفاده سراسری', globalLimit: '۵۰۰ درخواست در ۵ دقیقه برای هر IP',
-        bruteForceProtection: 'حفاظت در برابر ورود اجباری', detectionWindow: 'بازه شناسایی', fifteenMinutes: '۱۵ دقیقه', maxFailures: 'حداکثر خطا', fivePerIdentity: '۵ بار برای هر IP و ایمیل', lockoutBase: 'مسدودی پایه', fiveMinutes: '۵ دقیقه', lockoutScaling: 'افزایش زمان مسدودی', progressive: 'تصاعدی (۲ برابر در هر نوبت)', captchaTrigger: 'فعال‌سازی کپچا', afterThree: 'پس از ۳ خطا', ipBlocking: 'مسدودسازی IP', afterAbuse: 'پس از سوءاستفاده مداوم',
-        captchaProtection: 'حفاظت کپچا', provider: 'ارائه‌دهنده', turnstile: 'Cloudflare Turnstile (اصلی)', fallback: 'جایگزین', enforcedOn: 'محل اجرا', signupLogin: 'ثبت‌نام و ورود پس از خطا', verification: 'اعتبارسنجی', serverSide: 'سمت سرور از طریق تابع Edge', configSource: 'منبع پیکربندی',
+        bruteForceProtection: 'حفاظت در برابر ورود اجباری', detectionWindow: 'بازه شناسایی', fifteenMinutes: '۱۵ دقیقه', maxFailures: 'حداکثر خطا', fivePerIdentity: '۵ بار برای هر IP و ایمیل', lockoutBase: 'مسدودی پایه', fiveMinutes: '۵ دقیقه', lockoutScaling: 'افزایش زمان مسدودی', progressive: 'تصاعدی (۲ برابر در هر نوبت)', ipBlocking: 'مسدودسازی IP', afterAbuse: 'پس از سوءاستفاده مداوم',
         abuseDetection: 'شناسایی سوءاستفاده', detection: 'شناسایی', detectionLimit: 'بیش از ۵۰۰ درخواست در ۵ دقیقه', logFlag: 'ثبت و علامت‌گذاری؛ مسدودی خودکار در تکرار', emailAbuse: 'سوءاستفاده ایمیل', emailAbuseLimit: '۱۰ ایمیل در دقیقه برای هر فضای کاری', widgetAbuse: 'سوءاستفاده ویجت', manualAutomatic: 'دستی و خودکار', cacheTtl: 'عمر کش', cacheValue: 'بررسی مسدودی IP هر ۶۰ ثانیه',
         architecture: 'معماری امنیت', rlsValue: 'RLS برای هر ۲۳ جدول فعال است', adminAccess: 'دسترسی مدیر', session: 'نشست', sessionValue: 'JWT سوپابیس با نوسازی خودکار', serviceRole: 'کلید نقش سرویس', serviceRoleValue: 'فقط سمت سرور و هرگز در رابط کاربری', inputValidation: 'اعتبارسنجی ورودی', inputValidationValue: 'طرح‌واره Zod در تمام نقاط پایانی API', corsValue: 'مبدأهای قابل تنظیم با اعتبارنامه فعال', headers: 'هدرها', headersValue: 'هدرهای امنیتی Helmet.js', auditLogging: 'ثبت ممیزی', auditValue: 'تمام رخدادهای امنیتی و تغییرات ارائه‌دهندگان',
       },
@@ -11439,7 +11438,7 @@ const fa: TranslationKeys = {
       feature_flag: { label: 'پرچم قابلیت', desc: 'کلیدهای فعال‌سازی قابلیت‌ها در زمان اجرا' },
       widget: { label: 'تحویل ویجت', desc: 'میزبانی و CDN برای اجرای ویجت گفتگو' },
       billing: { label: 'پرداخت و صورتحساب', desc: 'درگاه‌های پرداخت، پلن‌ها و اشتراک‌ها' },
-      captcha: { label: 'کپچا', desc: 'محافظت در برابر ربات و سوءاستفاده' },
+      captcha: { label: 'کپچا', desc: 'محافظت در برابر ربات و سوءاستفاده. هنوز استفاده نمی‌شود: هیچ صفحه‌ای کپچا نشان نمی‌دهد.' },
       cdn: { label: 'CDN', desc: 'تحویل فایل‌های ایستا و پاک‌سازی کش' },
       geo_enrichment: { label: 'موقعیت جغرافیایی', desc: 'تبدیل IP بازدیدکننده به کشور، شهر و مختصات' },
       map_tiles: { label: 'کاشی‌های نقشه', desc: 'منبع کاشی نقشه بازدیدکنندگان' },

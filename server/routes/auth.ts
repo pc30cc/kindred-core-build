@@ -88,9 +88,8 @@ export const authSecurityRouter = Router();
 const loginSchema = z.object({
   email: z.string().email().max(255),
   password: z.string().min(1).max(255),
-  captchaToken: z.string().optional(),
   // Native (Capacitor) clients ask for a Bearer-transport session instead of
-  // a cookie. Everything else about this endpoint — brute force, captcha,
+  // a cookie. Everything else about this endpoint — brute force,
   // Argon2id verification, rehash, disabled-account checks, auditing — is
   // the SAME code path; only the session's transport and lifetime policy
   // differ. There is no separate mobile login handler.
@@ -103,7 +102,6 @@ const signupSchema = z.object({
   fullName: z.string().trim().max(120).optional(),
   website: z.string().trim().max(255).optional().default(''),
   locale: z.string().trim().min(2).max(10).optional(),
-  captchaToken: z.string().optional(),
   metadata: z.record(z.any()).optional(),
 });
 
@@ -120,14 +118,17 @@ authSecurityRouter.post('/check-brute-force', authRateLimiter, async (req, res) 
     blocked: result.blocked || !!result.accountLocked,
     retryAfter: Math.max(result.retryAfter || 0, result.accountLocked ? result.accountRetryAfter || 0 : 0),
     failCount: result.failCount || 0,
-    requiresCaptcha: (result.failCount || 0) >= 3,
   });
 });
 
 /**
  * POST /api/auth/login
- * Real first-party login: brute force + captcha, Argon2id password
- * verification against `user_credentials`, then an application session.
+ * Real first-party login: brute force, Argon2id password verification
+ * against `user_credentials`, then an application session.
+ *
+ * No captcha step: no web or native client can show one, so asking for one
+ * after a few failures would only lock people out. The locks of
+ * checkBruteForce are the protection (middleware/security.ts).
  */
 authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
   try {
@@ -137,7 +138,7 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten().fieldErrors });
     }
 
-    const { password, captchaToken } = parsed.data;
+    const { password } = parsed.data;
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const sb = getServiceClient(config);
 
@@ -158,32 +159,6 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
         error: 'Account temporarily locked due to too many failed attempts.',
         retryAfter: bruteCheck.accountRetryAfter,
       });
-    }
-
-    // 3+ recent failures requires a verified captcha before we even touch credentials.
-    if ((bruteCheck.failCount || 0) >= 3) {
-      const { data: captchaConfig } = await sb
-        .from('app_runtime_config')
-        .select('value')
-        .eq('key', 'captcha_provider')
-        .single();
-
-      if (captchaConfig?.value) {
-        const captchaSettings = captchaConfig.value as CaptchaSettings;
-        if (!captchaToken) {
-          return res.status(400).json({ error: 'Captcha verification required', requiresCaptcha: true });
-        }
-        const verification = await verifyCaptcha(
-          captchaToken,
-          captchaSettings.provider || 'turnstile',
-          captchaSettings.secretKey,
-          req.ip
-        );
-        if (!verification.success) {
-          await logSecurityEvent(req, 'captcha_failed', 'warn', { email: normalizedEmail, provider: captchaSettings.provider });
-          return res.status(400).json({ error: 'Captcha verification failed' });
-        }
-      }
     }
 
     const genericInvalid = async () => {
@@ -778,7 +753,8 @@ authSecurityRouter.post('/impersonate/stop', sessionActionRateLimiter, async (re
 
 /**
  * POST /api/auth/verify-captcha
- * Standalone captcha verification for signup and other actions
+ * Checks one captcha answer against the configured provider. No page calls it
+ * today (see POST /login).
  */
 authSecurityRouter.post('/verify-captcha', authRateLimiter, async (req, res) => {
   try {

@@ -6835,7 +6835,7 @@ const en = {
     featureFlags: { title: 'Feature Flags', subtitle: 'Control global feature availability across the entire platform.', key: 'Key', updated: 'Feature flag updated', updateFailed: 'Could not update the feature flag' },
     security: {
       title: 'Security Center', subtitle: 'Real-time security monitoring, threat detection and access control.', liveMonitoring: 'Live monitoring',
-      stats: { failedLogins: 'Failed logins (24h)', rateLimited: 'Rate limited (24h)', captchaFailed: 'Captcha failures (24h)', blockedIps: 'Blocked IPs', unresolved: 'Unresolved critical' },
+      stats: { failedLogins: 'Failed logins (24h)', rateLimited: 'Rate limited (24h)', blockedIps: 'Blocked IPs', unresolved: 'Unresolved critical' },
       threats: { title: 'Active threats detected:', bruteForce: '{{count}} brute-force attempts.', abuse: '{{count}} abuse incidents.', critical: '{{count}} critical events.' },
       tabs: { events: 'Security events', blocked: 'Blocked IPs ({{count}})', config: 'Protection configuration' },
       event: 'Event', severity: 'Severity', email: 'Email', endpoint: 'Endpoint', status: 'Status', emptyEvents: 'No security events recorded yet', resolved: 'Resolved', open: 'Open', resolve: 'Resolve',
@@ -6844,8 +6844,7 @@ const en = {
       blocklist: { title: 'IP blocklist', ip: 'IP address', ipPlaceholder: 'IP address (e.g. 192.168.1.1)', reason: 'Reason', block: 'Block IP', blockedAt: 'Blocked at', expires: 'Expires', empty: 'No blocked IPs', permanent: 'Permanent', unblock: 'Unblock' },
       config: {
         rateLimiting: 'Rate limiting', authEndpoints: 'Authentication endpoints', authLimit: '5 requests/min per IP', emailSending: 'Email sending', emailLimit: '10 requests/min per workspace', widgetEndpoints: 'Widget endpoints', widgetLimit: '300 requests/min per IP', visitorTracking: 'Visitor tracking', visitorLimit: '200 requests/min per IP', adminEndpoints: 'Admin endpoints', adminLimit: '30 requests/min per IP', globalAbuse: 'Global abuse', globalLimit: '500 requests/5 min per IP',
-        bruteForceProtection: 'Brute-force protection', detectionWindow: 'Detection window', fifteenMinutes: '15 minutes', maxFailures: 'Maximum failures', fivePerIdentity: '5 per IP and email', lockoutBase: 'Base lockout', fiveMinutes: '5 minutes', lockoutScaling: 'Lockout scaling', progressive: 'Progressive (2× per lock)', captchaTrigger: 'Captcha trigger', afterThree: 'After 3 failures', ipBlocking: 'IP blocking', afterAbuse: 'After persistent abuse',
-        captchaProtection: 'Captcha protection', provider: 'Provider', turnstile: 'Cloudflare Turnstile (primary)', fallback: 'Fallback', enforcedOn: 'Applied to', signupLogin: 'Signup and login after failures', verification: 'Verification', serverSide: 'Server-side through an edge function', configSource: 'Configuration source',
+        bruteForceProtection: 'Brute-force protection', detectionWindow: 'Detection window', fifteenMinutes: '15 minutes', maxFailures: 'Maximum failures', fivePerIdentity: '5 per IP and email', lockoutBase: 'Base lockout', fiveMinutes: '5 minutes', lockoutScaling: 'Lockout scaling', progressive: 'Progressive (2× per lock)', ipBlocking: 'IP blocking', afterAbuse: 'After persistent abuse',
         abuseDetection: 'Abuse detection', detection: 'Detection', detectionLimit: '500+ requests in 5 minutes', logFlag: 'Log and flag; auto-block on repetition', emailAbuse: 'Email abuse', emailAbuseLimit: '10 emails/min per workspace', widgetAbuse: 'Widget abuse', manualAutomatic: 'Manual and automatic', cacheTtl: 'Cache TTL', cacheValue: '60-second IP block check',
         architecture: 'Security architecture', rlsValue: 'RLS enabled on all 23 tables', adminAccess: 'Administrator access', session: 'Session', sessionValue: 'Supabase JWT with automatic refresh', serviceRole: 'Service-role key', serviceRoleValue: 'Server-side only; never exposed to the frontend', inputValidation: 'Input validation', inputValidationValue: 'Zod schemas on every API endpoint', corsValue: 'Configurable origins with credentials enabled', headers: 'Headers', headersValue: 'Helmet.js security headers', auditLogging: 'Audit logging', auditValue: 'All security events and provider changes',
       },
@@ -11458,7 +11457,7 @@ const en = {
       feature_flag: { label: 'Feature flags', desc: 'Runtime toggles for features and rollouts' },
       widget: { label: 'Widget delivery', desc: 'Hosting and CDN for the chat widget runtime' },
       billing: { label: 'Billing', desc: 'Payment gateways, plans and subscriptions' },
-      captcha: { label: 'Captcha', desc: 'Bot and abuse protection' },
+      captcha: { label: 'Captcha', desc: 'Bot and abuse protection. Not used yet: no page shows a captcha.' },
       cdn: { label: 'CDN', desc: 'Asset delivery and cache purging' },
       geo_enrichment: { label: 'Geo enrichment', desc: 'Resolve visitor IP to country, city and coordinates' },
       map_tiles: { label: 'Map tiles', desc: 'Tile source for the visitor map' },

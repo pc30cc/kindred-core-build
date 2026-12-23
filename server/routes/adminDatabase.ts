@@ -13,6 +13,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
@@ -147,19 +148,51 @@ adminDatabaseRouter.get('/backup', async (req, res) => {
 
 
 // ─── Restore ─────────────────────────────────────────────────────────────
+// admin_restore_database (331) loads every table of the file or changes
+// nothing: a table that cannot be loaded is an error here, never a success.
+
+/**
+ * Whether this database ran migrations the file was made without. Its
+ * structure is then the newer one, and the file's would put older functions
+ * back while the migration ledger says they are up to date.
+ */
+async function structureIsNewerThan(sb: SupabaseClient, actorId: string, tables: Record<string, unknown>): Promise<boolean> {
+  const LEDGER = '_schema_migrations';
+  if (!(await listBackupTables(sb, actorId)).includes(LEDGER)) return false;
+  const rows = Array.isArray(tables[LEDGER]) ? (tables[LEDGER] as ({ filename?: unknown } | null)[]) : [];
+  const inFile = new Set(rows.map((r) => r?.filename));
+  for await (const page of exportTablePages(sb, actorId, LEDGER, EXPORT_PAGE_SIZE)) {
+    if (page.some((r) => !inFile.has(r.filename))) return true;
+  }
+  return false;
+}
+
 adminDatabaseRouter.post('/restore', async (req, res) => {
   const actorId = await requirePlatformAdmin(req, res);
   if (!actorId) return;
   const payload = req.body?.payload;
-  if (!payload || typeof payload !== 'object' || !payload.tables) {
+  if (!payload || typeof payload !== 'object' || !payload.tables || typeof payload.tables !== 'object') {
     return res.status(400).json({ error: 'Invalid backup payload' });
+  }
+  // The mark of an export that stopped half way: refused before the structure
+  // step below touches anything.
+  if ('__error__' in payload.tables) {
+    return res.status(400).json({ error: 'backup_incomplete' });
   }
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
 
   // Full dumps carry the DDL: rebuild the structure first, then load the rows.
   let schemaResult: unknown = null;
+  let schemaKept = false;
   if (Array.isArray(payload.schema) && payload.schema.length > 0) {
+    try {
+      schemaKept = await structureIsNewerThan(sb, actorId, payload.tables);
+    } catch (err) {
+      return res.status(500).json({ error: (err as Error).message });
+    }
+  }
+  if (Array.isArray(payload.schema) && payload.schema.length > 0 && !schemaKept) {
     const { data: applied, error: schemaError } = await sb.rpc('admin_apply_schema', {
       _actor_user_id: actorId,
       _statements: payload.schema,
@@ -173,7 +206,11 @@ adminDatabaseRouter.post('/restore', async (req, res) => {
     _payload: payload,
   });
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ ok: true, result: data, schema: schemaResult });
+  const adjusted = (data as { adjusted?: Record<string, number> } | null)?.adjusted ?? {};
+  if (Object.keys(adjusted).length > 0) {
+    console.warn('[admin-database] restore: rows whose parent was not in the file, by foreign key:', JSON.stringify(adjusted));
+  }
+  res.json({ ok: true, result: data, schema: schemaResult, schemaKept });
 });
 
 

@@ -70,10 +70,11 @@ function MaintenanceCard() {
       if (res.schema && res.schema.failed_count > 0) {
         toast.warning(t('admin.database.schemaPartial', { count: res.schema.failed_count }));
       } else {
-        toast.success(t('admin.database.restoreDone'));
+        toast.success(t(res.schemaKept ? 'admin.database.restoreDoneSchemaKept' : 'admin.database.restoreDone'));
       }
     } catch (e) {
-      toast.error(errorMessage(e) || t('admin.database.opFailed'));
+      const message = errorMessage(e);
+      toast.error(message === 'backup_incomplete' ? t('admin.database.backupIncomplete') : message || t('admin.database.opFailed'));
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = '';

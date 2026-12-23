@@ -1128,7 +1128,7 @@ export async function downloadDatabaseBackup(full = false): Promise<void> {
 }
 
 export function restoreDatabaseBackup(payload: unknown) {
-  return request<{ ok: boolean; result: unknown; schema?: { applied: number; failed_count: number } | null }>(
+  return request<{ ok: boolean; result: unknown; schema?: { applied: number; failed_count: number } | null; schemaKept?: boolean }>(
     '/api/admin/database/restore',
     {
       method: 'POST',

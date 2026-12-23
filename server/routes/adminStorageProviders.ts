@@ -87,7 +87,7 @@ export function __resetStorageAdminRateLimit(): void {
  * one is a leaked key.
  */
 function isSecretKey(key: string): boolean {
-  return /key|secret|password|token|credential|service_account/i.test(key);
+  return /key|secret|password|token|credential|service_account|connection_string/i.test(key);
 }
 
 function redactConfig(config: Record<string, unknown>): {

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { cn } from '@/lib/utils';
+import { toLatinDigits } from '@/lib/persian-digits';
 import { toast } from '@/hooks/use-toast';
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -68,6 +69,9 @@ export default function ContactsPage() {
     toast({ title: t('contacts.featureLockedTitle'), description: t('contacts.featureLockedDesc'), variant: 'destructive' });
   };
 
+  const openCreate = () => (canCreate ? setCreateOpen(true) : (lockedToast(), goBilling()));
+  const openImport = () => (canImport ? setImportOpen(true) : (lockedToast(), goBilling()));
+
   const [importOpen, setImportOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -77,7 +81,7 @@ export default function ContactsPage() {
   const [filterHasPhone, setFilterHasPhone] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey>('last_active');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [picked, setSelected] = useState<Set<string>>(new Set());
   const [createForm, setCreateForm] = useState({ name: '', email: '', phone: '' });
 
   const allTags = useMemo(() => {
@@ -90,6 +94,12 @@ export default function ContactsPage() {
   // listed in place, blurred, not clickable, never selected or exported.
   // (A locked row has no name, email or tags, so any filter or search leaves it out.)
   const lockedCount = useMemo(() => (contacts ?? []).filter((c) => c.locked).length, [contacts]);
+  // Only contacts still in the list count as selected: one deleted elsewhere
+  // (or locked meanwhile) leaves the selection with its row.
+  const selected = useMemo(
+    () => new Set((contacts ?? []).filter((c) => !c.locked && picked.has(c.id)).map((c) => c.id)),
+    [contacts, picked],
+  );
 
   const filtered = useMemo(() => {
     if (!contacts) return [];
@@ -98,9 +108,10 @@ export default function ContactsPage() {
       if (filterHasPhone && !c.phone) return false;
       if (filterTag && !(c.tags ?? []).includes(filterTag)) return false;
       if (search) {
-        const q = search.toLowerCase();
-        const haystack = [c.name, c.email, c.phone, getCompanyFromMetadata(c)]
-          .filter(Boolean).join(' ').toLowerCase();
+        // Phones are stored with Latin digits, whatever the keyboard typed.
+        const q = toLatinDigits(search).toLowerCase();
+        const haystack = toLatinDigits([c.name, c.email, c.phone, getCompanyFromMetadata(c)]
+          .filter(Boolean).join(' ')).toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -300,7 +311,7 @@ export default function ContactsPage() {
               variant="outline"
               size="sm"
               className={cn('h-9 text-xs gap-1.5', !canImport && 'opacity-60')}
-              onClick={() => (canImport ? setImportOpen(true) : (lockedToast(), goBilling()))}
+              onClick={openImport}
               title={canImport ? undefined : t('contacts.featureLockedDesc')}
             >
               {canImport ? <Upload className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
@@ -319,7 +330,7 @@ export default function ContactsPage() {
                   data-page-action="new"
                   size="sm"
                   className="h-9 text-xs gap-1.5 opacity-60"
-                  onClick={() => { lockedToast(); goBilling(); }}
+                  onClick={openCreate}
                   title={t('contacts.featureLockedDesc')}
                 >
                   <Lock className="w-3.5 h-3.5" />{t('contacts.newContact')}
@@ -345,7 +356,11 @@ export default function ContactsPage() {
                 </div>
                 <DialogFooter>
                   <Button variant="outline" onClick={() => setCreateOpen(false)}>{t('contacts.cancel')}</Button>
-                  <Button onClick={handleCreate} disabled={createContact.isPending}>
+                  {/* A contact needs a name, an e-mail or a phone (as the CSV import asks). */}
+                  <Button
+                    onClick={handleCreate}
+                    disabled={createContact.isPending || !Object.values(createForm).some((v) => v.trim())}
+                  >
                     {createContact.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : t('contacts.create')}
                   </Button>
                 </DialogFooter>
@@ -432,8 +447,10 @@ export default function ContactsPage() {
           <EmptyState
             t={t}
             hasContacts={!!contacts?.length}
-            onAdd={() => setCreateOpen(true)}
-            onImport={() => setImportOpen(true)}
+            canCreate={canCreate}
+            canImport={canImport}
+            onAdd={openCreate}
+            onImport={openImport}
           />
         ) : (
           <table className="w-full text-sm">
@@ -675,7 +692,15 @@ function Th({ col, label, sortKey, current, dir, onClick, icon: Icon }: {
   );
 }
 
-function EmptyState({ t, hasContacts, onAdd, onImport }: { t: (k: TranslationKey, p?: Record<string, string>) => string; hasContacts: boolean; onAdd: () => void; onImport: () => void }) {
+function EmptyState({ t, hasContacts, canCreate, canImport, onAdd, onImport }: {
+  t: (k: TranslationKey, p?: Record<string, string>) => string;
+  hasContacts: boolean;
+  /** The plan includes adding / importing; when false the button is the header's locked one. */
+  canCreate: boolean;
+  canImport: boolean;
+  onAdd: () => void;
+  onImport: () => void;
+}) {
   return (
     <div className="flex flex-col items-center justify-center py-24 px-6 text-center">
       <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mb-4">
@@ -689,11 +714,20 @@ function EmptyState({ t, hasContacts, onAdd, onImport }: { t: (k: TranslationKey
       </p>
       {!hasContacts && (
         <div className="flex gap-2 mt-5">
-          <Button onClick={onAdd} className="gap-1.5">
-            <Plus className="w-4 h-4" />{t('contacts.addContact')}
+          <Button
+            onClick={onAdd}
+            className={cn('gap-1.5', !canCreate && 'opacity-60')}
+            title={canCreate ? undefined : t('contacts.featureLockedDesc')}
+          >
+            {canCreate ? <Plus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t('contacts.addContact')}
           </Button>
-          <Button variant="outline" onClick={onImport} className="gap-1.5">
-            <Upload className="w-4 h-4" />{t('contacts.importCsv')}
+          <Button
+            variant="outline"
+            onClick={onImport}
+            className={cn('gap-1.5', !canImport && 'opacity-60')}
+            title={canImport ? undefined : t('contacts.featureLockedDesc')}
+          >
+            {canImport ? <Upload className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t('contacts.importCsv')}
           </Button>
         </div>
       )}

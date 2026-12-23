@@ -17,6 +17,7 @@
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getServiceClient } from '../../supabase.js';
+import { normalizeDomain } from '../../utils/domain.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
 
 /** Widget setting column → capability key. Modules are reused, not cloned. */
@@ -282,13 +283,22 @@ export interface PatchGuardResult {
   denied: string[];
 }
 
+/** Does the list name a site the stored one does not (a host and its `www.` are one, as the matcher reads them)? */
+function addsDomain(list: unknown[], stored: unknown): boolean {
+  const before = new Set((Array.isArray(stored) ? stored : []).map((d) => normalizeDomain(String(d))));
+  return list.some((d) => !before.has(normalizeDomain(String(d))));
+}
+
 /**
  * Reject a settings patch that turns ON a behaviour the plan denies, or that
- * grows the embed allowlist past the plan's cap.
+ * grows the embed allowlist past the plan's cap. `storedDomains` is the
+ * allowlist as it is now: a list above the cap (the plan was changed) may be
+ * shortened or resent, so a site can always be taken off it.
  */
 export function guardWidgetSettingsPatch(
   patch: Record<string, unknown>,
   ent: WidgetEntitlements,
+  storedDomains: unknown = null,
 ): PatchGuardResult {
   const denied: string[] = [];
 
@@ -328,7 +338,7 @@ export function guardWidgetSettingsPatch(
     const list = Array.isArray(patch.allowed_domains) ? patch.allowed_domains : null;
     if (ent.features.widget_domain_allowlist === false && (list?.length || patch.allow_subdomains === true)) {
       denied.push('widget_domain_allowlist');
-    } else if (list && ent.maxDomains >= 0 && list.length > ent.maxDomains) {
+    } else if (list && ent.maxDomains >= 0 && list.length > ent.maxDomains && addsDomain(list, storedDomains)) {
       denied.push('max_widget_domains');
     }
   }

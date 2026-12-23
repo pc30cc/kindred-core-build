@@ -462,7 +462,15 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
   // on a widget behaviour the workspace plan does not grant, or exceed the
   // embed-domain cap.
   const entitlements = await resolveWidgetEntitlements(config, workspaceId);
-  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements);
+  const sb = getServiceClient(config);
+  // Only a list above the cap is compared with the stored one (it may shrink).
+  let storedDomains: unknown = null;
+  if (entitlements.maxDomains >= 0 && (parsed.data.allowed_domains?.length ?? 0) > entitlements.maxDomains) {
+    const stored = await sb.from('widget_settings').select('allowed_domains').eq('workspace_id', workspaceId).maybeSingle();
+    if (stored.error) return res.status(500).json({ error: stored.error.message });
+    storedDomains = stored.data?.allowed_domains;
+  }
+  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, storedDomains);
   if (!guard.ok) {
     return res.status(403).json({
       error: 'plan_upgrade_required',
@@ -507,7 +515,6 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     patch.widget_template_options = options.value;
   }
 
-  const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('widget_settings')
     .update({ ...patch, updated_at: new Date().toISOString() })

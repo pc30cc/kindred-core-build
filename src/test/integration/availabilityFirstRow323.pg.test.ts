@@ -103,7 +103,7 @@ suite('323 — the first availability row (real PostgreSQL, whole chain)', () =>
     for (const file of readdirSync(DIR).filter((f) => f.endsWith('.sql') && f > FILE).sort()) {
       await applyMigrationSql(db, readFileSync(resolve(DIR, file), 'utf8'));
     }
-  });
+  }, 120_000);
 
   it('R: a status choice stores no zone; starting the schedule stores the one shown', async () => {
     Object.assign(process.env, {

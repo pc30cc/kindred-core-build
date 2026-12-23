@@ -133,6 +133,21 @@
     try { console.log.apply(console, arguments); } catch (_) {}
   }
 
+  // A history that did not come (no connection, a 5xx, too many requests) is
+  // no empty conversation: `failed`, beside the empty list, for the caller to
+  // ask again. One the server refuses (gone, not this visitor's) stays empty:
+  // asking again would not change it.
+  function readHistory(r) {
+    if (r.ok) return r.json();
+    var e = new Error('history_http_' + r.status);
+    e.status = r.status;
+    throw e;
+  }
+  function historyFailed(conversationId, err) {
+    var st = err && err.status;
+    return { conversationId: conversationId, messages: [], failed: st !== 400 && st !== 403 && st !== 404 };
+  }
+
   window.__gs_mod_chat = {
     sendMessage: function (opts) {
       var apiBase = opts.apiBase;
@@ -315,12 +330,12 @@
         var h = init.headers || {}; h['X-Widget-Token'] = opts.sessionToken || '';
         init.headers = h; return fetch(url, init);
       };
-      var onResult = opts.onResult; // ({ conversationId, messages })
+      var onResult = opts.onResult; // ({ conversationId, messages, failed? })
 
       if (!apiBase || !workspaceId) return;
 
       fetchWith(buildUrl(apiBase, '/api/widget/identity/history', { workspace_id: workspaceId }), {})
-        .then(function (r) { return r.json(); })
+        .then(readHistory)
         .then(function (data) {
           if (onResult) {
             onResult({
@@ -329,8 +344,8 @@
             });
           }
         })
-        .catch(function () {
-          if (onResult) onResult({ conversationId: null, messages: [] });
+        .catch(function (err) {
+          if (onResult) onResult(historyFailed(null, err));
         });
     },
 
@@ -349,7 +364,7 @@
         var h = init.headers || {}; h['X-Widget-Token'] = opts.sessionToken || '';
         init.headers = h; return fetch(url, init);
       };
-      var onResult = opts.onResult; // ({ conversationId, messages })
+      var onResult = opts.onResult; // ({ conversationId, messages, failed? })
 
       if (!apiBase || !workspaceId || !conversationId) {
         if (onResult) onResult({ conversationId: conversationId || null, messages: [] });
@@ -363,10 +378,7 @@
         // leaves the parameter out, and the answer as it always was.
         operator: opts.operator,
       }), {})
-        .then(function (r) {
-          if (!r.ok) throw new Error('history_http_' + r.status);
-          return r.json();
-        })
+        .then(readHistory)
         .then(function (data) {
           if (onResult) {
             onResult({
@@ -379,8 +391,8 @@
             });
           }
         })
-        .catch(function () {
-          if (onResult) onResult({ conversationId: conversationId, messages: [] });
+        .catch(function (err) {
+          if (onResult) onResult(historyFailed(conversationId, err));
         });
     },
 

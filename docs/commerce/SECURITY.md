@@ -188,7 +188,9 @@ live `session.check`. Logout, a new login, an account switch, a password
 change, a closed account, 30 minutes idle or 12 hours of age end the grant.
 Then the WHMCS user's permission on that account is checked live, and the
 reader's SQL is scoped to that account. Chat text (names, emails, ids) is
-never accepted as proof. See [WHMCS.md](WHMCS.md) §3–§5.
+never accepted as proof. The login proves the WHMCS user id; the profile's
+address selects an existing contact only when WHMCS says the user has confirmed
+it (`email_verified`). See [WHMCS.md](WHMCS.md) §3–§5.
 
 ## Guest order verification
 

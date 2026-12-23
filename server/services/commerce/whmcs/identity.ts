@@ -66,6 +66,8 @@ const payloadSchema = z.object({
   sub: z.string().min(16).max(64).regex(HEX),
   name: z.string().max(120).optional(),
   email: z.string().email().max(254).optional(),
+  // True only when WHMCS says its user has confirmed `email` (addon 1.2.4+).
+  email_verified: z.boolean().optional().catch(undefined),
 });
 
 export type WhmcsAssertionPayload = z.infer<typeof payloadSchema>;
@@ -183,7 +185,7 @@ export async function verifyAndBindWhmcsIdentity(
   const syncContact = async () => {
     const result = await syncWhmcsContact(sb, {
       workspaceId, visitorId, installationId: payload.iss, userId: payload.uid,
-      name: payload.name, email: payload.email,
+      name: payload.name, email: payload.email, emailVerified: payload.email_verified,
     });
     if (result?.changed) {
       await publishOperatorEvent(config, {

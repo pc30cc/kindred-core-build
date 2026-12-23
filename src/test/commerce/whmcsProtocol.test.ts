@@ -71,4 +71,10 @@ describe('identity assertion (shared vector)', () => {
     expect(code(() => parseWhmcsAssertion('whmcs1.onlytwo', ws, now))).toBe('identity_expired');
     expect(code(() => parseWhmcsAssertion(token.replace(/^whmcs1\./, 'woo1.'), ws, now))).toBe('identity_expired');
   });
+
+  it('reads the address as confirmed only from an explicit true', () => {
+    const flag = (over: Record<string, unknown>) => parseWhmcsAssertion(mint(over), ws, now).payload.email_verified;
+    expect(flag({ email_verified: true })).toBe(true);
+    for (const value of [undefined, false, 'true', 1, null]) expect(flag({ email_verified: value }) === true, String(value)).toBe(false);
+  });
 });

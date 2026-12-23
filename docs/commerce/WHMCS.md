@@ -114,7 +114,8 @@ read the grant from the PHP session and write nothing.
 client-area page to the widget. Payload: `v, typ, iss` (installation),
 `wid` (workspace), `aud`, `iat`, `exp` (addon mints 300 s), `jti`, `gid`
 (grant), `uid`, `cid`, `sub` (opaque subject hash), optional `name`,
-`email`. Web Yar checks, in order: prefix, size, HMAC with that
+`email`, and `email_verified: true` when WHMCS says the user has confirmed
+that address (addon 1.2.4+). Web Yar checks, in order: prefix, size, HMAC with that
 installation's secret, schema, workspace, audience, `iat` not in the future
 (60 s skew), `exp` not passed, lifetime ≤ 600 s, age ≤ 600 s, installation
 belongs to a live WHMCS connection of that workspace, and the `jti` nonce is
@@ -186,7 +187,7 @@ renew, cancel, DNS, password, reboot, suspend or ticket submission.
 | `plugin_secrets` | installation secret, AES-256-GCM (existing envelope) | request signing |
 | `commerce_customer_links` (one row per visitor who signed in and chatted) | WHMCS client id, user id, grant id, subject_since, expiry, revoked_at | which grant to ask WHMCS about |
 | `commerce_nonce_cache` | assertion `jti`, until expiry | replay protection |
-| `contacts` (existing, on verified profile changes) | the WHMCS user's name and email on the chatting visitor's contact | the operator sees who they are talking to (same as the WooCommerce identity bridge) |
+| `contacts` (existing, on signed profile changes) | the WHMCS user's name and email on the chatting visitor's contact, plus the installation and user id that recognise them next time | the operator sees who they are talking to (same as the WooCommerce identity bridge) |
 | conversation messages and `ai_agent_runs` (existing) | the visitor's question and the assistant's reply | the chat transcript, like any other reply. A reply may quote a figure it was given, such as an invoice balance |
 | process memory only | cache entries (§8), rate/breaker counters, per-turn metric event | cost control; gone on restart |
 
@@ -492,9 +493,27 @@ copy. Short update status and last-check time are filesystem state, not DB logs.
 The widget reconciles the signed WHMCS user's name and email on every page,
 even when the login grant is unchanged. An existing guest contact is enriched
 in place, preserving its visitor code, phone, notes, location and conversation
-history. If the email already has a contact, only the current visitor's
-sessions and conversations are attached to that contact. No contacts are
-deleted. WHMCS users sharing a company account remain separate people.
+history. No contacts are deleted. WHMCS users sharing a company account remain
+separate people.
+
+**Which contact.** A WHMCS login proves the user id, so a returning customer is
+found by it (`contacts.metadata.whmcs_installation_id` / `whmcs_user_id`, index
+of migration 313), on any device. The address in the profile is only what the
+user typed in WHMCS, who may sign in without confirming it:
+
+- with `email_verified` (WHMCS says it is confirmed; addon 1.2.4+) the address
+  is proven: if another contact owns it, this visitor's sessions and
+  conversations (and no one else's) are attached to that contact; a contact
+  that only claimed the address gives it up;
+- without it (an unconfirmed address, and every addon before 1.2.4) the address
+  is a claim, like one typed in the chat (`server/services/widget/claimedIdentity.ts`):
+  it is stored on the visitor's own contact, marked `metadata.unverified_email`,
+  and never selects another contact. When another contact holds it, it stays in
+  metadata only; beside an address the contact has proven it is noted as
+  `metadata.other_email`.
+
+So turning on WHMCS's email verification is what joins a customer who chatted
+as a guest elsewhere with their WHMCS account.
 
 Profile synchronization errors fail the identity request and are retried by
 the loader (up to three attempts for network, 429 or 5xx errors). Repeating an

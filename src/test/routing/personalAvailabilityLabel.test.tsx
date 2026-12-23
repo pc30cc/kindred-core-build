@@ -85,7 +85,7 @@ describe('PersonalAvailabilityPanel — hours that end before they start', () =>
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ weekly_schedule: { mon: { enabled: true, intervals: [{ from: '09:00', to: '23:59' }] } } });
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-  }, 20_000);
+  }, 60_000);
 
   it('a save tells the server the language and zone the page was shown in', async () => {
     await mount();

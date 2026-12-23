@@ -355,35 +355,59 @@ async function syncCardForStatus(
   });
 }
 
+/**
+ * Takes a pending invitation to its end (a cancel, a decline), and says what
+ * it is now. One that is not pending any more, also when the visitor's join
+ * landed while this ran, is answered as it is: its card, its timeline and
+ * its call belong to whoever settled it.
+ */
+async function settlePendingInvitation(
+  config: ServerConfig,
+  invitationId: string,
+  end: { status: 'cancelled' | 'declined'; cancel_reason?: string },
+): Promise<
+  | { ok: true; invitation: CallInvitationRow; settled: boolean }
+  | { ok: false; reason: 'not_found' | 'update_failed' }
+> {
+  const sb = getServiceClient(config);
+  const { data: updated, error } = await sb
+    .from('call_invitations')
+    .update({ ...end, ended_at: new Date().toISOString() })
+    .eq('id', invitationId)
+    .eq('status', 'pending')
+    .select('*')
+    .maybeSingle();
+  if (!error && updated) return { ok: true, invitation: updated as CallInvitationRow, settled: true };
+  if (!error) {
+    const { data: row, error: readErr } = await sb
+      .from('call_invitations')
+      .select('*')
+      .eq('id', invitationId)
+      .maybeSingle();
+    if (!readErr) {
+      return row
+        ? { ok: true, invitation: row as CallInvitationRow, settled: false }
+        : { ok: false, reason: 'not_found' };
+    }
+    console.warn(`[invitations] ${end.status}: read failed:`, readErr.message);
+  } else {
+    console.warn(`[invitations] ${end.status}: update failed:`, error.message);
+  }
+  return { ok: false, reason: 'update_failed' };
+}
+
 export async function cancelInvitation(
   config: ServerConfig,
   invitationId: string,
   actorUserId: string,
   reason: string = 'operator_cancelled',
 ): Promise<{ ok: boolean; reason?: string; invitation?: CallInvitationRow }> {
-  const sb = getServiceClient(config);
-  const { data: row } = await sb
-    .from('call_invitations')
-    .select('*')
-    .eq('id', invitationId)
-    .maybeSingle();
-  if (!row) return { ok: false, reason: 'not_found' };
-  const invitation = row as CallInvitationRow;
-  if (invitation.status !== 'pending') {
-    return { ok: true, invitation }; // already terminal
-  }
-  const { data: updated } = await sb
-    .from('call_invitations')
-    .update({
-      status: 'cancelled',
-      cancel_reason: reason,
-      ended_at: new Date().toISOString(),
-    })
-    .eq('id', invitationId)
-    .eq('status', 'pending')
-    .select('*')
-    .maybeSingle();
-  const next = (updated as CallInvitationRow | null) ?? { ...invitation, status: 'cancelled' };
+  const result = await settlePendingInvitation(config, invitationId, {
+    status: 'cancelled',
+    cancel_reason: reason,
+  });
+  if (!result.ok || !result.settled) return result;
+  const next = result.invitation;
 
   await syncCardForStatus(config, next);
 
@@ -403,27 +427,9 @@ export async function declineInvitation(
   config: ServerConfig,
   invitationId: string,
 ): Promise<{ ok: boolean; reason?: string; invitation?: CallInvitationRow }> {
-  const sb = getServiceClient(config);
-  const { data: row } = await sb
-    .from('call_invitations')
-    .select('*')
-    .eq('id', invitationId)
-    .maybeSingle();
-  if (!row) return { ok: false, reason: 'not_found' };
-  const invitation = row as CallInvitationRow;
-  if (invitation.status !== 'pending') return { ok: true, invitation };
-
-  const { data: updated } = await sb
-    .from('call_invitations')
-    .update({
-      status: 'declined',
-      ended_at: new Date().toISOString(),
-    })
-    .eq('id', invitationId)
-    .eq('status', 'pending')
-    .select('*')
-    .maybeSingle();
-  const next = (updated as CallInvitationRow | null) ?? { ...invitation, status: 'declined' };
+  const result = await settlePendingInvitation(config, invitationId, { status: 'declined' });
+  if (!result.ok || !result.settled) return result;
+  const next = result.invitation;
 
   await syncCardForStatus(config, next);
 

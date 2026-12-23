@@ -63,6 +63,7 @@ final class AppModel {
     @ObservationIgnored private(set) var realtime: InboxRealtime?
     /// Realtime has been up before in this workspace: a new connection is a reconnect after a gap.
     @ObservationIgnored private var realtimeWasUp = false
+    @ObservationIgnored private var teamRealtimeWasUp = false
 
     /// This operator's saved messages and lists for the open workspace (see LocalStore). Nil
     /// until both are known, and between workspaces.
@@ -578,6 +579,7 @@ final class AppModel {
         guard let ws = workspace else { return }
         let rt = InboxRealtime(api: api, workspaceId: ws.id, allowed: { [weak self] in self?.config.realtimeEnabled ?? false })
         realtimeWasUp = false
+        teamRealtimeWasUp = false
         rt.onEvent = { [weak self] e in
             // Before anyone reads again: no list read before this event is handed out as current.
             self?.lists?.invalidate()
@@ -585,7 +587,14 @@ final class AppModel {
         }
         rt.onVisitorEvent = { [weak self] v in self?.visitorEvents.send(v) }
         rt.onTeamEvent = { [weak self] e in self?.teamEvents.send(e) }
-        rt.onTeamChannelChanged = { [weak self] up in self?.teamRealtime = up }
+        rt.onTeamChannelChanged = { [weak self] up in
+            guard let self else { return }
+            self.teamRealtime = up
+            guard up else { return }
+            // With no inbox channel (a role without an Inbox) only this says that team chat came back after a gap.
+            if self.teamRealtimeWasUp, !self.realtimeConnected { self.reconcile(reason: "team reconnect") }
+            self.teamRealtimeWasUp = true
+        }
         rt.onConnectionChanged = { [weak self] up in
             guard let self else { return }
             self.realtimeConnected = up

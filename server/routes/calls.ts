@@ -323,11 +323,13 @@ async function emitVisitorIncomingEnvelope(
 }
 
 // ─── POST /api/calls/create ───────────────────────────────────────────────
+// A call with a chat's visitor. One between members is a colleague call:
+// POST /api/team-calls, with its own plan feature and its minutes counted.
 const createSchema = z.object({
   workspace_id: z.string().uuid(),
   call_type: z.enum(['audio', 'video', 'screenshare', 'meeting']),
-  context_type: z.enum(['conversation', 'internal', 'verification']),
-  context_id: z.string().uuid().nullable().optional(),
+  context_type: z.literal('conversation'),
+  context_id: z.string().uuid(),
   recording_enabled: z.boolean().optional(),
   metadata: z.record(z.unknown()).optional(),
 });
@@ -418,10 +420,7 @@ callsRouter.post('/create', async (req, res) => {
     // from a conversation, so the exact session that produced that thread is
     // the same one Inbox/Visitors resolve — reuse that helper instead of
     // picking "the contact's newest session" here.
-    const visitorSessionId =
-      body.context_type === 'conversation' && body.context_id
-        ? await resolveConversationSessionId(config, body.workspace_id, body.context_id)
-        : null;
+    const visitorSessionId = await resolveConversationSessionId(config, body.workspace_id, body.context_id);
     // The plan ceiling again, race-free: counted and written under the
     // workspace's lock (migration 302), so two creations at limit − 1 do not
     // both pass the check above.
@@ -430,7 +429,7 @@ callsRouter.post('/create', async (req, res) => {
       provider: providerId,
       call_type: body.call_type,
       context_type: body.context_type,
-      context_id: body.context_id ?? null,
+      context_id: body.context_id,
       visitor_session_id: visitorSessionId,
       state: 'pending',
       initiated_by: auth.userId,

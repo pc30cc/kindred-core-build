@@ -78,8 +78,9 @@ export interface CallTokenResponse {
 export interface CreateCallInput {
   workspace_id: string;
   call_type: CallType;
-  context_type: CallContextType;
-  context_id?: string | null;
+  /** A chat's call. One between members goes through /api/team-calls. */
+  context_type: 'conversation';
+  context_id: string;
   recording_enabled?: boolean;
 }
 

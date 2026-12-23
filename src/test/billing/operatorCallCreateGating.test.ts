@@ -188,7 +188,7 @@ const WS = "11111111-1111-1111-1111-111111111111";
 const baseBody = {
   workspace_id: WS,
   context_type: "conversation",
-  context_id: null,
+  context_id: "33333333-3333-3333-3333-333333333333",
 };
 
 describe("operator call /create gating — deny-on-create / allow-cleanup", () => {
@@ -196,6 +196,22 @@ describe("operator call /create gating — deny-on-create / allow-cleanup", () =
     state.effective = { ...fullEff };
     insertedRows.length = 0;
     resolveProviderMock.mockClear();
+  });
+
+  it("only a chat's call is made here: one between members is a colleague call (/api/team-calls), and one on no conversation has nobody to ring", async () => {
+    const handler = findHandler("post", "/create");
+    for (const body of [
+      { ...baseBody, context_type: "internal", context_id: null },
+      { ...baseBody, context_type: "verification", context_id: null },
+      { ...baseBody, context_id: null },
+    ]) {
+      const { req, res, get } = makeReqRes({ ...body, call_type: "audio" });
+      await handler(req, res, () => {});
+      expect(get().statusCode).toBe(400);
+      expect(get().jsonBody?.error).toBe("invalid_body");
+    }
+    expect(resolveProviderMock).not.toHaveBeenCalled();
+    expect(insertedRows).toHaveLength(0);
   });
 
   it("audio create: 403 plan_forbidden when voice_enabled=false", async () => {

@@ -78,6 +78,7 @@ const WS = '22222222-2222-4222-8222-222222222222';
 const OTHER_WS = '99999999-9999-4999-8999-999999999999';
 const NEW_CALL = 'aaaaaaaa-0000-4000-8000-000000000001';
 const OTHER_CALL = 'bbbbbbbb-0000-4000-8000-000000000002';
+const CHAT = 'dddddddd-0000-4000-8000-000000000004';
 const A = '00000000-0000-4000-8000-00000000000a';
 const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'SERVICE_KEY' };
 
@@ -119,7 +120,7 @@ beforeEach(() => {
 
 describe('the room a call is made in', () => {
   const create = (metadata: Row) => api.post('/api/calls/create', {
-    workspace_id: WS, call_type: 'audio', context_type: 'internal', metadata,
+    workspace_id: WS, call_type: 'audio', context_type: 'conversation', context_id: CHAT, metadata,
   });
 
   it('says whose call it is with the server\'s own ids, whatever metadata the caller sends', async () => {
@@ -224,7 +225,7 @@ describe('one recording at a time (POST /api/calls/:id/recording/start)', () => 
   });
 
   it('a call created with recording asked for is not recorded until a start', async () => {
-    await api.post('/api/calls/create', { workspace_id: WS, call_type: 'audio', context_type: 'internal', recording_enabled: true });
+    await api.post('/api/calls/create', { workspace_id: WS, call_type: 'audio', context_type: 'conversation', context_id: CHAT, recording_enabled: true });
     expect(callOf(NEW_CALL)).toMatchObject({ recording_enabled: true, recording_state: 'disabled' });
     expect((await start()).body).toEqual({ recording_id: 'EG_1', status: 'recording' });
   });

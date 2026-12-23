@@ -90,7 +90,7 @@ public sealed partial class ColleaguesPage : Page
         if (Host.Presence is { } presence) presence.Changed -= ShowPresence;
         _listPoller?.Dispose();
         _threadPoller?.Dispose();
-        if (_recorder is not null) _ = StopRecordingAsync(keep: false);
+        _ = StopRecordingAsync(keep: false);
     }
 
     /// <summary>
@@ -193,7 +193,7 @@ public sealed partial class ColleaguesPage : Page
         ThreadEmpty.Visibility = Visibility.Collapsed;
         ClearPendingFile();
         ClearReply();
-        if (_recorder is not null) _ = StopRecordingAsync(keep: false);
+        _ = StopRecordingAsync(keep: false);
         _threadPoller?.Dispose();
         var peer = item.Id;
         _threadPoller = new Poller("team-thread", ct => LoadThreadAsync(peer, ct), () => TimeSpan.FromSeconds(5));
@@ -351,6 +351,7 @@ public sealed partial class ColleaguesPage : Page
 
     private async void OnAttach(object sender, RoutedEventArgs e)
     {
+        var chat = _peer;
         try
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -368,6 +369,7 @@ public sealed partial class ColleaguesPage : Page
             var buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
             var data = new byte[buffer.Length];
             using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(buffer)) reader.ReadBytes(data);
+            if (chat != _peer) return; // another chat was opened meanwhile: the file is not for it
             await SetPendingAsync(file.Name, Mime.ForUpload(file.Name, file.ContentType), data);
             Composer.Focus(FocusState.Programmatic);
         }
@@ -580,12 +582,12 @@ public sealed partial class ColleaguesPage : Page
 
     // ── Voice notes ──
 
-    private VoiceRecorder? _recorder;
+    private readonly RecorderSlot<VoiceRecorder> _recorder = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _recordTimer;
 
     private async void OnMic(object sender, RoutedEventArgs e)
     {
-        if (_recorder is { IsRecording: true }) await StopRecordingAsync(keep: true);
+        if (_recorder.Running is not null) await StopRecordingAsync(keep: true);
         else await StartRecordingAsync();
     }
 
@@ -594,16 +596,14 @@ public sealed partial class ColleaguesPage : Page
     private async Task StartRecordingAsync()
     {
         var s = Host.Strings;
-        _recorder = new VoiceRecorder();
         try
         {
-            await _recorder.StartAsync();
+            // Pressed again while the microphone opens, or the chat left by the time it has: nothing records.
+            if (!await _recorder.StartAsync(new VoiceRecorder())) return;
         }
         catch (Exception ex)
         {
             Log.Error("team voice record", ex);
-            await _recorder.DisposeAsync();
-            _recorder = null;
             Error.Severity = InfoBarSeverity.Error;
             Error.Message = ex is UnauthorizedAccessException || (uint)ex.HResult == 0x80070005 ? s["micBlocked"] : s["micFailed"];
             var open = new Button { Content = s["openWindowsSettings"] };
@@ -619,8 +619,8 @@ public sealed partial class ColleaguesPage : Page
 
     private async Task StopRecordingAsync(bool keep)
     {
-        if (_recorder is not { } recorder) return;
-        _recorder = null;
+        if (_recorder.Release() is not { } recorder) return;
+        var chat = _peer;
         _recordTimer?.Stop();
         ShowRecording(false);
         try
@@ -633,6 +633,7 @@ public sealed partial class ColleaguesPage : Page
             var length = DateTimeOffset.Now - recorder.StartedAt;
             var data = await recorder.StopAsync();
             if (length < TimeSpan.FromSeconds(1) || data.Length < 1024) return;
+            if (chat != _peer) return; // another chat was opened meanwhile: the note is not for it
             await SetPendingAsync($"voice-note-{DateTime.Now:yyyyMMdd-HHmmss}.m4a", "audio/mp4", data);
         }
         catch (Exception ex)
@@ -665,7 +666,7 @@ public sealed partial class ColleaguesPage : Page
         t.Interval = TimeSpan.FromMilliseconds(500);
         t.Tick += (_, _) =>
         {
-            if (_recorder is not { IsRecording: true } r) return;
+            if (_recorder.Running is not { } r) return;
             var e = DateTimeOffset.Now - r.StartedAt;
             RecordTime.Text = $"{(int)e.TotalMinutes}:{e.Seconds:00}";
             RecordDot.Opacity = RecordDot.Opacity > 0.5 ? 0.25 : 1;

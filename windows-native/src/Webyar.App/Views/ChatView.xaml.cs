@@ -212,6 +212,7 @@ public sealed partial class ChatView : UserControl
         Host.InboxChanged -= OnInboxChanged;
         Host.PlanChanged -= OnPlanChanged;
         Host.RealtimeChanged -= OnRealtimeChanged;
+        _ = StopRecordingAsync(keep: false);
         _id = null;
         Details.Close();
     }
@@ -225,7 +226,6 @@ public sealed partial class ChatView : UserControl
         _lastSeenMessage = null;
         _serverShown = false;
         _messages.Clear();
-        if (_recorder is not null) _ = StopRecordingAsync(keep: false);
         ClearPendingFile();
         ClearReply();
         SetComposerMode(false);
@@ -498,7 +498,7 @@ public sealed partial class ChatView : UserControl
         var s = Host.Strings;
         if (ai && !_aiMode)
         {
-            if (_recorder is not null) _ = StopRecordingAsync(keep: false);
+            _ = StopRecordingAsync(keep: false);
             ClearPendingFile();
         }
         _aiMode = ai;
@@ -712,6 +712,7 @@ public sealed partial class ChatView : UserControl
 
     private async void OnAttach(object sender, RoutedEventArgs e)
     {
+        var chat = _id;
         try
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -729,6 +730,7 @@ public sealed partial class ChatView : UserControl
             var buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
             var data = new byte[buffer.Length];
             using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(buffer)) reader.ReadBytes(data);
+            if (chat != _id) return; // another chat was opened meanwhile: the file is not for it
             await SetPendingAsync(file.Name, Mime.ForUpload(file.Name, file.ContentType), data);
             Composer.Focus(FocusState.Programmatic);
         }
@@ -834,12 +836,12 @@ public sealed partial class ChatView : UserControl
 
     // ── Voice notes ──
 
-    private VoiceRecorder? _recorder;
+    private readonly RecorderSlot<VoiceRecorder> _recorder = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _recordTimer;
 
     private async void OnMic(object sender, RoutedEventArgs e)
     {
-        if (_recorder is { IsRecording: true }) await StopRecordingAsync(keep: true);
+        if (_recorder.Running is not null) await StopRecordingAsync(keep: true);
         else await StartRecordingAsync();
     }
 
@@ -848,16 +850,14 @@ public sealed partial class ChatView : UserControl
     private async Task StartRecordingAsync()
     {
         var s = Host.Strings;
-        _recorder = new VoiceRecorder();
         try
         {
-            await _recorder.StartAsync();
+            // Pressed again while the microphone opens, or the chat left by the time it has: nothing records.
+            if (!await _recorder.StartAsync(new VoiceRecorder())) return;
         }
         catch (Exception ex)
         {
             Log.Error("voice record", ex);
-            await _recorder.DisposeAsync();
-            _recorder = null;
             // Windows keeps desktop apps off the microphone until allowed in Privacy settings.
             Error.Severity = InfoBarSeverity.Error;
             Error.Message = ex is UnauthorizedAccessException || (uint)ex.HResult == 0x80070005 ? s["micBlocked"] : s["micFailed"];
@@ -874,8 +874,8 @@ public sealed partial class ChatView : UserControl
 
     private async Task StopRecordingAsync(bool keep)
     {
-        if (_recorder is not { } recorder) return;
-        _recorder = null;
+        if (_recorder.Release() is not { } recorder) return;
+        var chat = _id;
         _recordTimer?.Stop();
         ShowRecording(false);
         try
@@ -889,6 +889,7 @@ public sealed partial class ChatView : UserControl
             var data = await recorder.StopAsync();
             // A tap on the mic by mistake is not a message.
             if (length < TimeSpan.FromSeconds(1) || data.Length < 1024) return;
+            if (chat != _id) return; // another chat was opened meanwhile: the note is not for it
             await SetPendingAsync($"voice-note-{DateTime.Now:yyyyMMdd-HHmmss}.m4a", "audio/mp4", data);
         }
         catch (Exception ex)
@@ -921,7 +922,7 @@ public sealed partial class ChatView : UserControl
         t.Interval = TimeSpan.FromMilliseconds(500);
         t.Tick += (_, _) =>
         {
-            if (_recorder is not { IsRecording: true } r) return;
+            if (_recorder.Running is not { } r) return;
             var e = DateTimeOffset.Now - r.StartedAt;
             RecordTime.Text = $"{(int)e.TotalMinutes}:{e.Seconds:00}";
             RecordDot.Opacity = RecordDot.Opacity > 0.5 ? 0.25 : 1;

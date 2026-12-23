@@ -18,6 +18,7 @@
  */
 
 import type { XDmEvent } from '../../../../shared/channels/xDmEvent.js';
+import { updatesPerFile } from '../updatesPerFile.js';
 
 type BotUpdate = Record<string, any>;
 
@@ -40,17 +41,6 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
     if (!event.dmConversationId || !event.senderId) continue;
     if (selfUserId && event.senderId === selfUserId) continue;
 
-    const attachments: Record<string, any> = {};
-    for (const media of event.mediaUrls) {
-      if (media.kind === 'photo') {
-        attachments.photo = [{ file_id: media.url, file_size: null }];
-      } else {
-        attachments[media.kind] = { file_id: media.url, mime_type: null, file_name: null, file_size: null };
-      }
-    }
-
-    if (!event.text && Object.keys(attachments).length === 0) continue;
-
     const messageId = shortMessageId(event.id);
     const date = event.createdAt ? Math.floor(new Date(event.createdAt).getTime() / 1000) : Math.floor(Date.now() / 1000);
     const from = {
@@ -66,17 +56,12 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
     // becomes the Bot-API chat id every downstream feature stores and reuses.
     const chat = { id: event.dmConversationId, type: 'private' };
 
-    updates.push({
-      update_id: event.id,
-      message: {
-        message_id: messageId,
-        from,
-        chat,
-        date,
-        ...(event.text ? { text: event.text } : {}),
-        ...attachments,
-      },
-    });
+    updates.push(...updatesPerFile({
+      updateId: event.id,
+      message: { message_id: messageId, from, chat, date },
+      text: event.text || null,
+      files: event.mediaUrls,
+    }));
   }
 
   return updates;

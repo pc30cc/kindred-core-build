@@ -8,6 +8,7 @@
  */
 
 import { readButtonTap } from '../buttonTap.js';
+import { updatesPerFile, type SharedFile } from '../updatesPerFile.js';
 
 type BotUpdate = Record<string, any>;
 
@@ -86,35 +87,23 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
         continue;
       }
 
-      const attachments: Record<string, any> = {};
+      const files: SharedFile[] = [];
       const list: any[] = Array.isArray(event?.message?.attachments) ? event.message.attachments : [];
       for (const attachment of list) {
-        const target = ATTACHMENT_KINDS[String(attachment?.type ?? '').toLowerCase()];
+        const kind = ATTACHMENT_KINDS[String(attachment?.type ?? '').toLowerCase()];
         const url = attachment?.payload?.url ? String(attachment.payload.url) : null;
-        if (!target || !url) continue;
         // Instagram media arrives as an absolute CDN url; the url itself is
         // the file reference (see `channels/providers/instagram/client.ts`).
-        if (target === 'photo') {
-          attachments.photo = [{ file_id: url, file_size: null }];
-        } else {
-          attachments[target] = { file_id: url, mime_type: null, file_name: null, file_size: null };
-        }
+        if (kind && url) files.push({ kind, url });
       }
 
       const text = tap?.text ?? (event?.message?.text ? String(event.message.text) : null);
-      if (!text && Object.keys(attachments).length === 0) continue;
-
-      updates.push({
-        update_id: `${mid || messageId}`,
-        message: {
-          message_id: messageId,
-          from,
-          chat,
-          date,
-          ...(text ? { text } : {}),
-          ...attachments,
-        },
-      });
+      updates.push(...updatesPerFile({
+        updateId: `${mid || messageId}`,
+        message: { message_id: messageId, from, chat, date },
+        text,
+        files,
+      }));
     }
   }
 

@@ -903,6 +903,18 @@ function tokenHashOf(token: string): string {
   return sha256Hex(token);
 }
 
+/**
+ * Why an invitation could not be read, for the person who opened its link:
+ * 404 says nothing about the reason (unknown, expired, revoked, used), and is
+ * final. A read that failed, or a request still running, is not that answer.
+ */
+function publicReadFailure(res: Response, error: { message?: string } | null | undefined) {
+  const { code } = error ? mapRpcError(error.message) : { code: 'INVITATION_NOT_FOUND' };
+  if (code === 'INTERNAL_ERROR') return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  if (code === 'IDEMPOTENCY_IN_PROGRESS') return res.status(409).json({ error: code });
+  return res.status(404).json(PUBLIC_ERROR);
+}
+
 workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, publicLimiter, async (req, res) => {
   const parsed = tokenBody.safeParse(req.body);
   if (!parsed.success) return res.status(404).json(PUBLIC_ERROR);
@@ -912,7 +924,7 @@ workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, pub
     _token_hash: tokenHashOf(parsed.data.token),
     _purpose: parsed.data.purpose,
   });
-  if (error || !data) return res.status(404).json(PUBLIC_ERROR);
+  if (error || !data) return publicReadFailure(res, error);
 
   const locale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, locale);
@@ -945,7 +957,7 @@ workspaceInvitationsRouter.post('/login-context', requireOrigin, rejectTokenInUr
       expires_at: new Date(Date.now() + CONTEXT_TTL_MS).toISOString(),
     },
   });
-  if (outcome.error) return res.status(404).json(PUBLIC_ERROR);
+  if (outcome.error) return publicReadFailure(res, outcome.error);
 
   res.cookie(CONTEXT_COOKIE_NAME, handle, {
     httpOnly: true,
@@ -970,7 +982,7 @@ workspaceInvitationsRouter.post('/context-preview', requireOrigin, rejectTokenIn
   const { data, error } = await getServiceClient(config).rpc('wi_preview_login_context', {
     _handle_hash: sha256Hex(String(handle)),
   });
-  if (error || !data) return res.status(404).json(PUBLIC_ERROR);
+  if (error || !data) return publicReadFailure(res, error);
   const contextLocale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, contextLocale);
 

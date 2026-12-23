@@ -145,4 +145,42 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/login?invited=1'));
     expect(fetchMock).toHaveBeenCalledTimes(1); // the preview, from the context cookie
   });
+
+  it.each([
+    ['a lost connection', () => { throw new TypeError('Failed to fetch'); }],
+    ['a server error', () => jsonResponse({}, 502)],
+    ['too many requests', () => ({ ok: false, status: 429, json: async () => { throw new SyntaxError('text'); } })],
+  ])('says nothing about the invitation after %s, and tries again with the token it still holds', async (_name, fail) => {
+    const tokens: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      tokens.push(JSON.parse(init.body).token);
+      return tokens.length === 1 ? fail() : jsonResponse(PREVIEW_OK);
+    }));
+    render(<InvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }));
+    await screen.findByRole('button', { name: /send code/i });
+    expect(tokens).toEqual([TOKEN, TOKEN]);
+  });
+
+  it('keeps the token when "Go to login" is refused for too many requests', async () => {
+    navigate.mockClear();
+    let logins = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.endsWith('/login-context')) return jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, account_exists: true } });
+      logins += 1;
+      return logins === 1 ? jsonResponse({}, 429) : jsonResponse({ loginPath: '/auth/login?invited=1' });
+    }));
+    render(<InvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
+    await waitFor(() => expect(logins).toBe(1));
+    fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/login?invited=1'));
+  });
+
+  it('says a dead invitation is dead', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'INVITATION_NOT_FOUND' }, 404)));
+    render(<InvitePage />);
+    await screen.findByText('Invalid Invitation');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 });

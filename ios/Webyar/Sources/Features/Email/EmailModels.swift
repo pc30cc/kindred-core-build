@@ -484,11 +484,14 @@ final class EmailInboxModel {
         markStale([threadID])
     }
 
-    /// A mail went: the thread it answered is read again when it is back on
-    /// screen, and the list too.
+    /// A mail went: the thread it answered is read again, and the list too.
+    /// The thread is told here, since the composer is a sheet over it: it
+    /// never left the screen, and the list read below moves the change cursor
+    /// past the reply, so no later signal would name it.
     func noteSent(answering threadID: String?) async {
         sentCount += 1
         noteChanged(threadID)
+        if let threadID { threadChange = ThreadChange(id: threadChange.id + 1, threads: [threadID]) }
         await refresh()
     }
 
@@ -603,6 +606,10 @@ final class EmailThreadModel {
     @ObservationIgnored private var provider: String?
     @ObservationIgnored private var folder: String?
     @ObservationIgnored private var remember: (@MainActor (EmailThreadResponse) -> Void)?
+    /// Taps on the star the server has not answered yet, and the star as it
+    /// was before them or as the last one it took left it.
+    @ObservationIgnored private var starsUnderway = 0
+    @ObservationIgnored private var savedStar = false
 
     init(api: any EmailAPI = Backend.current) {
         self.api = api
@@ -684,14 +691,26 @@ final class EmailThreadModel {
         }
     }
 
-    /// Starred, optimistically: the star flips under the thumb and the
-    /// request follows.
-    func toggleStar() async {
-        guard let workspace = workspaceID, var current = thread else { return }
-        let next = current.isStarred != true
-        current.isStarred = next
-        thread = current
-        try? await api.setEmailThreadStarred(workspaceID: workspace, threadID: current.id, starred: next, mailbox: provider)
+    /// Starred, optimistically: the star flips under the thumb, the request
+    /// follows, and a star the server did not take goes back to what it was.
+    /// False when it did not take it; `isStarred` is then what the row shows too.
+    @discardableResult
+    func toggleStar() async -> Bool {
+        guard let workspace = workspaceID, let id = thread?.id else { return false }
+        let next = !isStarred
+        if starsUnderway == 0 { savedStar = !next }
+        starsUnderway += 1
+        defer { starsUnderway -= 1 }
+        thread?.isStarred = next
+        do {
+            try await api.setEmailThreadStarred(workspaceID: workspace, threadID: id, starred: next, mailbox: provider)
+            savedStar = next
+            return true
+        } catch {
+            // Tapped again since: the later tap says what it is.
+            if thread?.id == id, isStarred == next { thread?.isStarred = savedStar }
+            return false
+        }
     }
 }
 

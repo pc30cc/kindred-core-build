@@ -72,15 +72,15 @@ struct EmailThreadView: View {
             if let workspaceID {
                 PushController.clearDelivered(.email(workspaceID: workspaceID, threadID: ref.id))
             }
-            // A change made while it was behind another screen — a reply
-            // just sent from the composer — is read now.
+            // A change made while it was behind another screen is read now.
             if inbox.consumeStale(ref.id) { Task { await model.reloadQuietly() } }
         }
         .onDisappear {
             guard PushController.shared.viewingEmailThread == ref.id else { return }
             PushController.shared.viewingEmailThread = nil
         }
-        // New mail in this thread while it is open: read again, in place.
+        // New mail in this thread while it is open, or the reply just sent
+        // from the composer over it: read again, in place.
         .onChange(of: inbox.threadChange) { _, change in
             guard change.threads?.contains(ref.id) ?? true else { return }
             _ = inbox.consumeStale(ref.id)
@@ -140,7 +140,11 @@ struct EmailThreadView: View {
             let starred = model.isStarred
             Button {
                 inbox.setStarredLocally(ref.id, starred: !starred)
-                Task { await model.toggleStar() }
+                Task {
+                    guard await !model.toggleStar() else { return }
+                    inbox.setStarredLocally(ref.id, starred: model.isStarred)
+                    notice = Str.saveFailed(language)
+                }
             } label: {
                 Image(systemName: starred ? "star.fill" : "star")
                     .foregroundStyle(starred ? Theme.Palette.warning : Theme.Palette.brand)

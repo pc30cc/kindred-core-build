@@ -312,9 +312,20 @@ final class EmailInboxModelTests: XCTestCase {
         let before = await server.pageReads.count
         await model.noteSent(answering: "t1")
         XCTAssertEqual(model.sentCount, 1)
+        // The composer is a sheet over the thread, so the thread never left
+        // the screen: it is told, rather than asked when it appears.
+        XCTAssertEqual(model.threadChange, .init(id: 1, threads: ["t1"]))
         XCTAssertTrue(model.consumeStale("t1"))
         let after = await server.pageReads.count
         XCTAssertEqual(after, before + 1, "the list is read again")
+    }
+
+    func testANewMailTellsNoThread() async {
+        let (model, _) = await bound([thread("t1")])
+        await model.noteSent(answering: nil)
+        XCTAssertEqual(model.sentCount, 1)
+        XCTAssertEqual(model.threadChange.id, 0)
+        XCTAssertFalse(model.consumeStale("t1"))
     }
 }
 
@@ -371,6 +382,28 @@ final class EmailThreadModelTests: XCTestCase {
         XCTAssertTrue(model.isStarred)
         let stars = await server.stars.map(\.starred)
         XCTAssertEqual(stars, [true])
+    }
+
+    func testAStarTheServerRefusedIsPutBack() async {
+        let server = MailServer()
+        let summary = thread("t1")
+        await server.set(body: EmailThreadResponse(thread: summary, messages: []))
+        let model = EmailThreadModel(api: server)
+        await model.open(workspaceID: "w1", threadID: "t1", known: summary, mailbox: "gmail", cached: nil, folder: nil, remember: { _ in })
+        await server.failWrites(.transport)
+        await model.toggleStar()
+        XCTAssertFalse(model.isStarred, "the server has no star")
+        // Two taps, neither of which arrived.
+        async let first = model.toggleStar()
+        async let second = model.toggleStar()
+        _ = await (first, second)
+        XCTAssertFalse(model.isStarred)
+        await server.failWrites(nil)
+        await model.toggleStar()
+        XCTAssertTrue(model.isStarred)
+        await server.failWrites(.transport)
+        await model.toggleStar()
+        XCTAssertTrue(model.isStarred, "and none is taken away unless the server took it")
     }
 }
 

@@ -73,10 +73,30 @@ public sealed partial class DetailsPanel : UserControl
         }
     }
 
+    /// <summary>The conversation was left: nothing of it stays for the next one to stand beside.</summary>
     public void Close()
     {
         _conversation = null;
         _loadedFor = null;
+        ContactAvatar.DisplayName = null;
+        ContactAvatar.Email = null;
+        ContactAvatar.Os = null;
+        ContactAvatar.CountryCode = null;
+        ContactAvatar.ImageUrl = null;
+        ContactName.Text = string.Empty;
+        ContactEmail.Text = string.Empty;
+        CodeText.Text = string.Empty;
+        LocationText.Text = string.Empty;
+        DeviceText.Text = string.Empty;
+        CodeRow.Visibility = Visibility.Collapsed;
+        LocationRow.Visibility = Visibility.Collapsed;
+        DeviceRow.Visibility = Visibility.Collapsed;
+        StatusValue.Text = PriorityValue.Text = AssigneeValue.Text = StartedValue.Text = string.Empty;
+        TagsPanel.Children.Clear();
+        NotesList.Children.Clear();
+        NoTags.Visibility = Visibility.Collapsed;
+        NoNotes.Visibility = Visibility.Collapsed;
+        Error.IsOpen = false;
     }
 
     private void ApplyLanguage()

@@ -94,14 +94,25 @@ public sealed partial class ChatView : UserControl
     {
         if (id == _id) return;
         Start(id);
+        // Nothing of the conversation before it may stand beside its messages:
+        // until its own data comes (or if it never does) the header is a blank visitor's.
         _conversation = null;
         NameText.Text = Host.Strings["unknownVisitor"];
         PlatformChip.Visibility = Visibility.Collapsed;
+        StatusChip.Visibility = Visibility.Collapsed;
+        PriorityChip.Visibility = Visibility.Collapsed;
         HeaderAvatar.DisplayName = null;
+        HeaderAvatar.Email = null;
         HeaderAvatar.Os = null;
+        HeaderAvatar.CountryCode = null;
+        HeaderAvatar.ImageUrl = null;
+        HeaderAvatar.PresenceState = null;
         SubText.Text = string.Empty;
+        AudioCallButton.Visibility = Visibility.Collapsed;
+        VideoCallButton.Visibility = Visibility.Collapsed;
         AssignButton.Visibility = Visibility.Collapsed;
         StatusButton.Visibility = Visibility.Collapsed;
+        ApplyDetailsVisibility();
     }
 
     /// <summary>New list data for the open conversation: header, actions and details follow it.</summary>
@@ -159,6 +170,7 @@ public sealed partial class ChatView : UserControl
         StatusChip.Background = Palette.Resource(back);
         StatusText.Foreground = Palette.Resource(fore);
         StatusText.Text = StatusLabel(c.Status, s);
+        StatusChip.Visibility = Visibility.Visible;
 
         var showPriority = c.Priority is ConversationPriorities.High or ConversationPriorities.Urgent or ConversationPriorities.Low;
         PriorityChip.Visibility = showPriority ? Visibility.Visible : Visibility.Collapsed;

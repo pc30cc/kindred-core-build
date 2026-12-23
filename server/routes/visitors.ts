@@ -35,6 +35,7 @@ import { canonicalWorkspaceId } from '../lib/workspaceId.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
 import { upsertVisitorPresence } from '../services/widget/crossWidgetIdentity.js';
 import { isConversationId } from '../services/conversationIds.js';
+import { contactLockedBody, lockedContactsOf } from '../services/contactChatLocks.js';
 
 export const visitorRouter = Router();
 
@@ -640,7 +641,11 @@ visitorsAdminRouter.get('/network', async (req: Request, res: Response) => {
     const policy = await resolveIpVisibilityPolicy(config, workspaceId, auth.role);
 
     if (req.query.contact_id) {
-      const profile = await resolveContactNetworkProfile(config, workspaceId, String(req.query.contact_id), policy);
+      const contactId = String(req.query.contact_id);
+      // Locked by the plan: as GET /api/contacts/:id answers.
+      const { locked, state } = await lockedContactsOf(config, workspaceId, [contactId]);
+      if (locked.size) return res.status(403).json(contactLockedBody(state));
+      const profile = await resolveContactNetworkProfile(config, workspaceId, contactId, policy);
       return res.json({ profile });
     }
 
@@ -788,9 +793,12 @@ visitorsAdminRouter.post('/network/batch', async (req: Request, res: Response) =
       const map = await resolveNetworkProfiles(config, workspaceId, sessIds, policy);
       for (const [id, profile] of map) bySession[id] = profile;
     }
-    const contactIds = parsed.data.contact_ids ?? [];
+    // As the database writes an id, so a locked one is recognised in any case.
+    const contactIds = (parsed.data.contact_ids ?? []).map((id) => id.toLowerCase());
     if (contactIds.length) {
-      const map = await resolveContactsNetworkProfiles(config, workspaceId, contactIds, policy);
+      // Contacts the plan locks are left out, as their row is in the list.
+      const { locked } = await lockedContactsOf(config, workspaceId, contactIds);
+      const map = await resolveContactsNetworkProfiles(config, workspaceId, contactIds.filter((id) => !locked.has(id)), policy);
       for (const [id, profile] of map) byContact[id] = profile;
     }
     return res.json({ by_conversation: byConversation, by_session: bySession, by_contact: byContact });

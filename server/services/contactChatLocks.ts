@@ -21,6 +21,8 @@
  * read, nothing is locked and every route behaves exactly as before.
  */
 import type { ServerConfig } from '../config.js';
+import { getServiceClient } from '../supabase.js';
+import { selectInChunks } from '../lib/chunkedIn.js';
 import {
   clearLockStateCache,
   resolveLockState,
@@ -77,6 +79,27 @@ export function isContactLocked(state: LockState, row: ContactLockRow | null | u
   if (!state.enabled || !state.contact?.cut || !row?.id) return false;
   if (!isCountableContact(row)) return false;
   return isRowLocked(state, 'contact', { id: row.id, created_at: row.created_at ?? null });
+}
+
+/**
+ * The contacts among `contactIds` that are locked, for the routes that answer
+ * by a contact's id without loading it. Nothing is read while no contact of
+ * the workspace is locked.
+ */
+export async function lockedContactsOf(
+  config: ServerConfig,
+  workspaceId: string,
+  contactIds: string[],
+): Promise<{ locked: Set<string>; state: LockState }> {
+  const state = await resolveContactChatLocks(config, workspaceId);
+  if (!state.enabled || !state.contact?.locked) return { locked: new Set(), state };
+  const sb = getServiceClient(config);
+  const rows = await selectInChunks<ContactLockRow & { id: string }>(
+    contactIds,
+    (chunk) => sb.from('contacts').select(CONTACT_LOCK_COLUMNS).eq('workspace_id', workspaceId).in('id', chunk),
+    'contactChatLocks contacts',
+  );
+  return { locked: new Set(rows.filter((row) => isContactLocked(state, row)).map((row) => row.id)), state };
 }
 
 export interface ConversationLockRow {

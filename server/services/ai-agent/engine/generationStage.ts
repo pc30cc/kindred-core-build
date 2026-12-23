@@ -355,6 +355,7 @@ export async function runGenerationStage(
       toolResults: toolBlock,
       nudgeContext: nudgeContext || null,
       clarifyingQuestionAllowed: clarificationPolicy.canAskNow,
+      retrievalQuery: built?.retrievalQuery ?? null,
     }) + (hoursFromSettings ? `\n\n${BUSINESS_HOURS_DIRECTIVE}` : '')
       + (directive ? `\n\n${directive}` : '') + (decisionStage.assistFirstActive
       ? `\n\nTURN DIRECTIVE — the visitor asked for a human. A transfer has NOT happened. Acknowledge the request in one short sentence, then make exactly ONE genuinely useful attempt at their actual problem, and close by offering the transfer. Never imply the transfer is already in progress. Suggested tone: "${assistFirstMessage(locale)}"`

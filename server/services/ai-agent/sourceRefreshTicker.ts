@@ -69,32 +69,12 @@ export async function runSourceRefreshOnce(config: ServerConfig, now = Date.now(
     const mayRefresh = new Map<string, boolean>();
     for (const source of await sourcesPastTheirInterval(config, now)) {
       if (queued.length >= MAX_PER_PASS) break;
-      if (await jobSince(config, source, now)) continue;
-      if (!mayRefresh.has(source.workspace_id)) {
-        mayRefresh.set(source.workspace_id, await assistantReadsWebsites(config, source.workspace_id));
+      try {
+        if (await refresh(config, source, now, mayRefresh)) queued.push(source.id);
+      } catch (err) {
+        // This one waits for the next pass; the others do not.
+        console.error('[ai-source-refresh] source skipped:', source.id, errorMessage(err));
       }
-      if (!mayRefresh.get(source.workspace_id)) continue;
-      const crawl = await queueWebsiteCrawl(config, {
-        workspaceId: source.workspace_id,
-        sourceId: source.id,
-        jobType: 'website_sync',
-        createdBy: null,
-        priority: SCHEDULED_PRIORITY,
-        metadata: { trigger: 'schedule', refresh_interval: source.refresh_interval },
-      });
-      if (crawl.ok === false) {
-        mayRefresh.set(source.workspace_id, false); // the month's sync jobs are used up
-        continue;
-      }
-      if (crawl.reused) continue;
-      queued.push(source.id);
-      await recordSourceSyncLog(config, {
-        workspaceId: source.workspace_id,
-        sourceId: source.id,
-        status: 'queued',
-        message: `Sync job queued (${source.refresh_interval} refresh)`,
-        metadata: { job_id: crawl.job.id, trigger: 'schedule' },
-      });
     }
   } catch (err) {
     console.error('[ai-source-refresh] pass failed:', errorMessage(err));
@@ -103,6 +83,36 @@ export async function runSourceRefreshOnce(config: ServerConfig, now = Date.now(
   }
   if (queued.length) console.info(`[ai-source-refresh] queued ${queued.length} website sync(s)`);
   return queued;
+}
+
+/** Queues the source's sync, or leaves it: `mayRefresh` is what this pass knows of each workspace. */
+async function refresh(config: ServerConfig, source: RefreshingSource, now: number, mayRefresh: Map<string, boolean>): Promise<boolean> {
+  if (await jobSince(config, source, now)) return false;
+  if (!mayRefresh.has(source.workspace_id)) {
+    mayRefresh.set(source.workspace_id, await assistantReadsWebsites(config, source.workspace_id));
+  }
+  if (!mayRefresh.get(source.workspace_id)) return false;
+  const crawl = await queueWebsiteCrawl(config, {
+    workspaceId: source.workspace_id,
+    sourceId: source.id,
+    jobType: 'website_sync',
+    createdBy: null,
+    priority: SCHEDULED_PRIORITY,
+    metadata: { trigger: 'schedule', refresh_interval: source.refresh_interval },
+  });
+  if (crawl.ok === false) {
+    mayRefresh.set(source.workspace_id, false); // the month's sync jobs are used up
+    return false;
+  }
+  if (crawl.reused) return false;
+  await recordSourceSyncLog(config, {
+    workspaceId: source.workspace_id,
+    sourceId: source.id,
+    status: 'queued',
+    message: `Sync job queued (${source.refresh_interval} refresh)`,
+    metadata: { job_id: crawl.job.id, trigger: 'schedule' },
+  });
+  return true;
 }
 
 /** One tick short of the interval, so a daily sync does not slip an hour a day. */

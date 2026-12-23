@@ -15,7 +15,7 @@ const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 let db: KnowledgeTables;
 let leased: boolean;
 let jobsPerMonth: number;
-let off: { platform?: string; websites?: boolean; plan?: string };
+let off: { platform?: string; websites?: boolean; plan?: string; unreadable?: string };
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client() }));
 vi.mock('../../../server/services/observability/tickerLease.js', () => ({
@@ -31,7 +31,10 @@ vi.mock('../../../server/services/ai-agent/platformGuards.js', () => ({
   assertFeatureEnabled: async (_c: unknown, feature: string) => ({ ok: !(feature === 'websites' && off.websites) }),
 }));
 vi.mock('../../../server/middleware/featureGating.js', () => ({
-  checkModuleAccess: async (_u: string, _k: string, ws: string, module: string) => ({ allowed: module === 'ai_assistant' && off.plan !== ws }),
+  checkModuleAccess: async (_u: string, _k: string, ws: string, module: string) => {
+    if (off.unreadable === ws) throw new Error('connection reset');
+    return { allowed: module === 'ai_assistant' && off.plan !== ws };
+  },
 }));
 
 import { queueWebsiteCrawl } from '../../../server/services/ai-agent/sourceJobs';
@@ -98,6 +101,14 @@ describe('the refresh of website sources', () => {
     off = { websites: true };
     db.rows.ai_source_sync_jobs = [];
     expect(await pass()).toEqual([]);
+  });
+
+  it('a source that cannot be asked about does not hold the others up', async () => {
+    db.rows.ai_data_sources = ['ws-1', 'ws-2', 'ws-3'].map((ws) => source(ws, 'daily', 48, { workspace_id: ws }));
+    off = { unreadable: 'ws-2' };
+    expect(await pass()).toEqual(['ws-1', 'ws-3']);
+    off = {};
+    expect(await pass()).toEqual(['ws-2']);
   });
 
   it('stands behind the syncs people start, until someone asks for it', async () => {

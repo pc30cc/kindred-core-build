@@ -8,7 +8,7 @@ import { THREAD_PAGE_SIZE, mergeNewestPage, mergeOlderPage, type ThreadCursor } 
 import { applyReactionToggle } from '../../shared/messageReactions';
 import { refreshConversations } from '@/hooks/inboxListCache';
 import {
-  fetchVisitorNetworkForConversations,
+  addVisitorNetwork,
   type VisitorNetworkProfile,
 } from '@/hooks/useVisitorNetwork';
 
@@ -123,21 +123,7 @@ export function useConversations(
       // (the contact's newest session is only a legacy fallback), so a
       // returning visitor no longer makes older threads show the newest
       // visit's country.
-      // A chat locked by the plan's retention shows nothing about its visitor.
-      const ids = convos.filter((c) => !c.locked_by_retention).map((c) => c.id).filter(Boolean);
-      try {
-        const netByConv = await fetchVisitorNetworkForConversations(workspaceId!, ids);
-        for (const c of convos) {
-          const p = netByConv[c.id] ?? null;
-          c.visitor_network = p;
-          c.visitor_os = p?.device.os ?? null;
-          c.visitor_device = p?.device.device ?? null;
-          c.visitor_country_code = p?.geo.country_code ?? null;
-          c.visitor_country_name = p?.geo.country ?? null;
-        }
-      } catch {
-        // Enrichment is decorative for the list — never block the inbox.
-      }
+      await addVisitorNetwork(workspaceId!, convos);
 
       return convos;
     },

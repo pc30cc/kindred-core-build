@@ -96,6 +96,7 @@ import {
 } from '@/features/notifications/operatorMessageSound';
 import { Volume2, VolumeX, Lock } from 'lucide-react';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import { useLinkedConversation } from '@/hooks/useLinkedConversation';
 import { useStickToBottom } from '@/hooks/useStickToBottom';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { usePanelTheme } from '@/themes/usePanelTheme';
@@ -283,7 +284,13 @@ export default function InboxPage() {
     setSearchParams(next, { replace: true });
   }, [queueParam, searchParams, setSearchParams]);
 
+  // The conversation a link opened. It is read by its id and stays open
+  // though the list does not hold it, until the list does or another
+  // conversation, tab, filter or scope is chosen.
+  const [linkedId, setLinkedId] = useState<string | null>(null);
+
   const updateUrl = useCallback((updates: Record<string, string | null>) => {
+    setLinkedId(null);
     // Always derive from the latest URL. Portal-hosted tab clicks can happen
     // between location renders; closing over searchParams could otherwise
     // restore a stale filter and make the next tab appear unresponsive.
@@ -325,6 +332,7 @@ export default function InboxPage() {
   const canSwitchScope = canSeeAllConversations(wsRole);
   const [inboxScope, setInboxScope] = useState<InboxScope>(() => readStoredInboxScope());
   const chooseInboxScope = useCallback((next: InboxScope) => {
+    setLinkedId(null);
     setInboxScope(next);
     writeStoredInboxScope(next);
   }, []);
@@ -441,12 +449,17 @@ export default function InboxPage() {
 
   // Deep link: /inbox?c=<conversationId> — open that conversation directly
   // (e.g. coming from the contact detail page). We switch to the "all"
-  // status filter so the target conversation is guaranteed to be in the list.
+  // status filter, so the list shows it when it is in this queue and scope.
   const deepLinkConvId = searchParams.get('c');
   useEffect(() => {
     if (!deepLinkConvId) return;
     setSelectedId(deepLinkConvId);
+    setLinkedId(deepLinkConvId);
     setShowMobileList(false);
+    // A cached "every status" list may predate the conversation.
+    if (workspace?.id) {
+      void qc.invalidateQueries({ queryKey: ['conversations', workspace.id], predicate: (q) => q.queryKey[3] === undefined });
+    }
     pendingScrollConvRef.current = deepLinkConvId;
     const next = new URLSearchParams(searchParams);
     next.delete('c');
@@ -457,7 +470,7 @@ export default function InboxPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
-  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos } = useConversations(
+  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos, isFetching: isFetchingConvos } = useConversations(
     workspace?.id,
     filter === 'all' ? undefined : filter === 'resolved' ? 'resolved,closed' : filter,
     queue,
@@ -470,9 +483,13 @@ export default function InboxPage() {
       : { scope },
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
+  const linkHeld = !!linkedId && linkedId === selectedId;
+  const { data: linkedRows, isPending: isLinkPending } = useLinkedConversation(workspace?.id, linkHeld ? linkedId : null);
+  const rawSelected = conversations?.find((c) => c.id === selectedId)
+    ?? (linkHeld ? (linkedRows as InboxConversation[] | undefined)?.[0] : undefined);
   // A chat locked by the plan's retention (phase 4) is never read: the server
   // answers 403 conversation_locked, and the thread shows the locked panel.
-  const selectedLocked = !!conversations?.find((c) => c.id === selectedId)?.locked_by_retention;
+  const selectedLocked = !!rawSelected?.locked_by_retention;
   const {
     data: rawMessages,
     hasOlder: threadHasOlder,
@@ -667,7 +684,6 @@ export default function InboxPage() {
     }
   };
 
-  const rawSelected = conversations?.find(c => c.id === selectedId);
   if (rawSelected) selectedSnapshotRef.current = rawSelected;
   const selected = rawSelected ?? (
     selectedId && activeCallConversationId === selectedId && selectedSnapshotRef.current?.id === selectedId
@@ -702,18 +718,23 @@ export default function InboxPage() {
   // current queue/filter (AI handoff, takeover, spam toggle, platform AI
   // disabled repair, filter change), clear the selection on desktop and
   // return to the list on mobile. We keep selection if the conversation
-  // is in an active call (handled by the snapshot fallback above).
+  // is in an active call (handled by the snapshot fallback above), or was
+  // opened by a link and is still being read, or lives in another list.
   useEffect(() => {
+    if (linkedId && linkedId !== selectedId) setLinkedId(null);
     if (!selectedId) return;
     if (!conversations) return; // still loading
     // Another tab's rows shown while this one loads say nothing about it.
     if (isStaleConvos) return;
     const inList = conversations.some(c => c.id === selectedId);
+    // In a list read since the link: from here on it is a row like any other.
+    if (inList && linkedId && !isFetchingConvos) setLinkedId(null);
     if (inList) return;
+    if (linkHeld && (isLinkPending || linkedRows?.length)) return;
     if (activeCallConversationId === selectedId) return;
     setSelectedId(null);
     setShowMobileList(true);
-  }, [conversations, isStaleConvos, selectedId, activeCallConversationId]);
+  }, [conversations, isStaleConvos, isFetchingConvos, selectedId, activeCallConversationId, linkedId, linkHeld, isLinkPending, linkedRows]);
 
   // Deep-link scroll: once the target conversation is rendered in the list,
   // bring it into view (centered) so the operator lands right on it.

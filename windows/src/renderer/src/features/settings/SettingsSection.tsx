@@ -575,7 +575,7 @@ function DeleteAccount({ open, onClose }: { open: boolean; onClose: () => void }
         {owns ? (
           <>
             <div className="mt-3 font-semibold">{t('deleteAccountOwnsTitle')}</div>
-            <p className="mt-1 text-[13.5px] text-fg-2">{t('deleteAccountOwnsBody', { workspaces: owns.join('، ') })}</p>
+            <p className="mt-1 text-[13.5px] text-fg-2">{t('deleteAccountOwnsBody', { workspaces: owns.join(language === 'fa' ? '، ' : ', ') })}</p>
             <div className="mt-5 flex justify-end">
               <Button onClick={onClose}>{t('ok')}</Button>
             </div>

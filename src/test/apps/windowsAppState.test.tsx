@@ -146,6 +146,30 @@ describe('Windows (Electron): a new profile photo', () => {
   });
 });
 
+describe('Windows (Electron): deleting an account that still owns workspaces', () => {
+  for (const [language, list] of [['en', 'Shop A, Shop B'], ['tr', 'Shop A, Shop B'], ['fa', 'Shop A، Shop B']]) {
+    it(`lists them with the comma of the language (${language})`, async () => {
+      localStorage.setItem('app.language', language);
+      installWebyar((req) => (req.method === 'DELETE' ? { ok: false, kind: 'server', status: 409, body: { error: 'owns_workspaces', workspaces: ['Shop A', 'Shop B'] } } : answer({})));
+      const { app, section, i18n } = loadWindowsApp({ app: 'renderer/src/store/app.ts', section: 'renderer/src/features/settings/SettingsSection.tsx', i18n: 'renderer/src/i18n/index.ts' }, SONNER);
+      const t = (key: string) => i18n.translate(language, key);
+      const press = async (key: string) => { fireEvent.click(screen.getAllByText(t(key)).at(-1)!); await pass(); };
+      app.useApp.setState({ session: { kind: 'signedIn', user: ME }, workspace: WS });
+      render(<section.SettingsSection />);
+      await press('security');
+      await press('deleteAccount');
+      fireEvent.change(screen.getAllByPlaceholderText(t('passwordLabel')).at(-1)!, { target: { value: 'x' } });
+      await pass();
+      const buttons = () => screen.getAllByRole('button', { name: t('deleteAccountFinal') });
+      fireEvent.click(buttons().at(-1)!);
+      await pass();
+      fireEvent.click(buttons().at(-1)!);
+      await pass();
+      expect(document.body.textContent).toContain(list);
+    });
+  }
+});
+
 describe('Windows (Electron): clicking a chat notification', () => {
   const OTHER = { id: 'ws-2', name: 'Second shop' };
   const chat = (id: string, workspace_id = WS.id, status = 'open') => ({ id, workspace_id, status, ai_state: 'human_active', contacts: { name: `Visitor ${id}` } });

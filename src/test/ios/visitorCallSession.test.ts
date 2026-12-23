@@ -9,6 +9,7 @@
  * - the loudspeaker is what the button says from the first second, whatever
  *   the call before it chose (LiveKit keeps that choice for the whole app);
  * - a join that cannot go on ends through `finish`, which tells the server;
+ * - an ended call's screen only ever closes itself, never a newer call's.
  *
  * There is no Xcode here: the sources are read as text; CI's ios.yml builds
  * them, and ios/Webyar/Tests/App/VisitorCallJoinTests.swift runs the joins
@@ -93,5 +94,14 @@ describe('a visitor call on the iPhone that cannot be joined', () => {
   it('ends through finish, never by setting the phase alone', () => {
     expect(JOIN).toContain('await finish(.failed("no_server_url"))');
     expect(JOIN).not.toContain('phase = .ended');
+  });
+});
+
+describe('the screen of an ended visitor call', () => {
+  it('closes only its own call, not one placed since', () => {
+    const cover = body(swift('Features/Chat/ChatView.swift'), '.fullScreenCover(item: $actions.pendingInvitation) {');
+    expect(cover).toMatch(
+      /onClose: \{ (guard|if) actions\.pendingInvitation\?\.id == invitation\.id (else \{ return \} |\{ )actions\.pendingInvitation = nil/,
+    );
   });
 });

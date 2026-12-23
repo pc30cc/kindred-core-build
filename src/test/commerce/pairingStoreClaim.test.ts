@@ -91,6 +91,20 @@ describe('who holds a store', () => {
     expect(request.consumed_at ?? null).toBeNull();
   });
 
+  it('a store paired again starts its catalogue from the first page', async () => {
+    await (await pair(OWNER_WS)).exchange();
+    const [connection] = active();
+    // It was disconnected in the middle of a walk: page 7 was to come next.
+    db.tables.commerce_sync_cursors = [
+      { connection_id: connection.id, cursor_type: 'products', page: 7, modified_after: null },
+      { connection_id: 'another-connection', cursor_type: 'products', page: 3, modified_after: null },
+    ];
+
+    await (await pair(OWNER_WS)).exchange();
+    expect(active()).toEqual([expect.objectContaining({ id: connection.id })]);
+    expect(db.tables.commerce_sync_cursors).toEqual([expect.objectContaining({ connection_id: 'another-connection' })]);
+  });
+
   it('re-pairing in the same workspace keeps its own connection', async () => {
     await (await pair(OWNER_WS)).exchange();
     db.tables.commerce_connections[0].last_success_at = new Date().toISOString();

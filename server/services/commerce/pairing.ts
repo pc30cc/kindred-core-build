@@ -410,6 +410,12 @@ export async function exchangePairingCode(
     .select('id')
     .single();
   if (connError) throw new Error(`connection create failed: ${connError.message}`);
+  // A store paired again keeps its connection row, and with it the place of a
+  // catalogue walk that its disconnection cut short: the first sync of this
+  // pairing starts from page 1. Not worth failing a pairing over: the next
+  // full sync reads every page anyway.
+  const { error: cursorError } = await sb.from('commerce_sync_cursors').delete().eq('connection_id', connectionRow.id);
+  if (cursorError) console.warn('[commerce.pairing] old sync cursor kept', { connectionId: connectionRow.id, error: cursorError.message });
   // A (re)paired connection starts with no capabilities: the widget's
   // track-order row (configSnapshot.ts getStoreOrders) reads it afresh.
   publishCacheInvalidation([`widget:${data.workspace_id}`]);

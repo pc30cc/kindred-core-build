@@ -2419,7 +2419,7 @@
     var retryTimer = null; // the next try, or the time left to the one under way
     var retryAt = 0;       // when the wait for the next try began (0: nothing to try)
     var retries = 0;
-    var attempt = null;    // the try under way, one at a time: { driver }
+    var attempt = null;    // the try under way, one at a time: { driver, cid } (the conversation it subscribes)
     function stopRetrying() {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       var tried = attempt && attempt.driver;
@@ -2436,7 +2436,7 @@
     function retryRealtime() {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       if (document.hidden) return; // once the visitor is back
-      attempt = { driver: null };
+      attempt = { driver: null, cid: null };
       retryTimer = setTimeout(retryLater, CONNECT_WAIT_MS);
       resolveRealtimeAndStart('reconnect', attempt);
     }
@@ -2589,7 +2589,7 @@
                     // (or the driver didn't tell us which one — be permissive).
                     if (e && e.conversationId && activeCid && e.conversationId !== activeCid) return;
                     var before = waysBack;
-                    if (cur === 'subscribing' || cur === 'reconnecting' || cur === 'waking' || cur === 'degraded') {
+                    if (cur === 'connecting' || cur === 'subscribing' || cur === 'reconnecting' || cur === 'waking' || cur === 'degraded') {
                       fsm.transition('connected', 'driver:subscribed');
                     }
                     // Live from here on. What was published between the
@@ -2615,14 +2615,15 @@
                     setTimeout(function () { if (attempt === again) retryLater(); }, 0);
                     return false;
                   }
-                  var on = name === 'onSubscribed' && e ? e.conversationId : null;
                   if (name !== 'onSubscribed' && e !== 'online') return false;
                   var cid = conversationNow();
-                  if (on && on !== cid) driver.unsubscribeConversation(on);
-                  if (cid && (name !== 'onSubscribed' || on && on !== cid)) {
-                    driver.subscribeConversation(cid);
-                    return false;
+                  var moved = again.cid !== cid;
+                  if (moved) {
+                    if (again.cid) driver.unsubscribeConversation(again.cid);
+                    again.cid = cid;
+                    if (cid) driver.subscribeConversation(cid);
                   }
+                  if (cid && (moved || name !== 'onSubscribed')) return false;
                   rtDriver = driver;
                   stopRetrying();
                   stopPolling();
@@ -2639,11 +2640,11 @@
                   hooks[name] = function (e) { if (driver && (rtDriver === driver || goesLive(name, e))) hook(e); };
                 });
                 driver = mod.create(ctx, resolved, hooks);
-                if (again) again.driver = driver;
+                var cidNow = conversationNow();
+                if (again) { again.driver = driver; again.cid = cidNow; }
                 else rtDriver = driver;
                 driver.connect();
                 if (!again) watchConnect();
-                var cidNow = conversationNow();
                 if (cidNow) {
                   subscribedConversation = cidNow;
                   driver.subscribeConversation(cidNow);

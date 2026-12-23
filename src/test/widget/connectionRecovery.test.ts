@@ -85,6 +85,8 @@ interface Net {
   history?: () => Array<Dict>;
   /** The server answers 503 to everything but the negotiation. */
   down?: () => boolean;
+  /** GET /history and /poll get no answer. */
+  silent?: () => boolean;
 }
 
 /** A visitor on thread c1; every request fails while the browser is offline. */
@@ -104,6 +106,7 @@ function start(net: Net = {}) {
           : { vendor: 'centrifugo', token: 'ct', ws_url: 'wss://rt.test', expires_at: Date.now() + 1_800_000, fallback_policy: net.policy } };
       }
       if (net.down && net.down() && !/identity\/me|conversations/.test(url)) return { status: 503 };
+      if (net.silent && net.silent() && /widget\/(history|poll)/.test(url)) return new Promise<ApiAnswer>(() => {});
       if (url.includes('/api/realtime/subscribe')) {
         return net.subscribe ? net.subscribe() : { body: { vendor: 'centrifugo', token: 'st', channel: `ws:ws-test:conv:${CID}` } };
       }
@@ -369,6 +372,38 @@ describe('polling stands in for realtime', () => {
     expect(sock.readyState).toBe(1);
     expect(sock.channels).toEqual(['ws:ws-test:conv:c2']);
     expect(await polls(s)).toBe(0);
+  });
+
+  it('a new conversation is started during the try: the one left behind is not subscribed', async () => {
+    const s = await fallen();
+    await wait(60_000);
+    FakeSocket.up = true;
+    const sockets = FakeSocket.all.length;
+    tab(true);
+    for (let ms = 0; ms < 500 && FakeSocket.all.length === sockets; ms++) await wait(1);
+    s.h.runtime.__test.startNew();
+    await wait(1_000);
+    const sock = FakeSocket.all[FakeSocket.all.length - 1];
+    expect(sock.readyState).toBe(1);
+    expect(sock.channels).toEqual([]);
+    expect(await polls(s)).toBe(0);
+    s.send('something else');
+    await wait(500);
+    expect(s.sent()).toEqual(['something else']);
+  });
+
+  it('nothing but the negotiation has answered yet: live is live, and what is written goes', async () => {
+    let away = true;
+    const s = start({ connect: () => (away ? { body: { vendor: 'polling_builtin', source: 'fallback' } } : null), silent: () => away });
+    tab(false);
+    await wait(70_000);
+    away = false;
+    tab(true);
+    await wait(1_000);
+    expect(live()).toBe(1);
+    s.send('hello');
+    await wait(500);
+    expect(s.sent()).toEqual(['hello']);
   });
 
   it.each<[string, ApiAnswer]>([

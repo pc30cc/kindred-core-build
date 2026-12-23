@@ -41,7 +41,8 @@ together with the code.
   placed at the same moment that share a member never both ring.
 - Every phone of the callee rings. The first to answer wins; the others stop
   (`answered_elsewhere`). The caller's own other phones are not rung.
-- Either side hangs up → `ended` for both. A participant whose app dies is
+- Either side hangs up → `ended` for both, also when the caller's hang-up
+  (`/hangup`) meets the callee's answer on its way. A participant whose app dies is
   ended by the LiveKit webhook when it leaves the room, or by the ticker's
   room check when that webhook is lost.
 

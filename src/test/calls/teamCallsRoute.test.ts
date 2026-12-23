@@ -674,6 +674,28 @@ describe('decline, cancel and hang-up', () => {
     expect((await request(app).post(`/api/team-calls/${second}/hangup`).set(as(CALLEE))).body.call.outcome).toBe('declined');
   });
 
+  it('the caller’s hang-up that meets the answer on its way ends the answered call; the callee’s decline leaves it', async () => {
+    const { hangUpTeamCall, loadTeamCall } = await import('../../../server/services/calls/teamCallLifecycle.js');
+    // Each hang-up works from what it read while the call still rang.
+    const crossed = async (by: string) => {
+      const { id } = (await place()).body.call;
+      const ringing = (await loadTeamCall(config as never, id))!;
+      await request(app).post(`/api/team-calls/${id}/accept`).set(as(CALLEE)).send({ device_id: 'android-install-1' });
+      const move = await hangUpTeamCall(config as never, structuredClone(ringing), by);
+      await move.effects;
+      return { id, move };
+    };
+    const declined = await crossed(CALLEE);
+    expect(declined.move).toMatchObject({ moved: false, row: { state: 'connecting' } });
+    expect(callRow(declined.id)).toMatchObject({ state: 'connecting', ended_at: null });
+    await request(app).post(`/api/team-calls/${declined.id}/hangup`).set(as(CALLEE));
+
+    const left = await crossed(CALLER);
+    expect(left.move).toMatchObject({ moved: true, row: { state: 'ended' } });
+    expect(callRow(left.id)).toMatchObject({ state: 'ended', ended_by_user_id: CALLER, end_reason: 'operator_ended' });
+    expect(h.roomsClosed).toContain(`room-${left.id}`);
+  });
+
   it('an iPhone is never sent a VoIP push but the ring', async () => {
     const a = (await place()).body.call.id;
     await request(app).post(`/api/team-calls/${a}/decline`).set(as(CALLEE));

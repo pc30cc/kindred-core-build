@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { missingSettings, providerFetch } from './providerHttp.js';
+import { missingSettings, providerFetch, readProviderJson } from './providerHttp.js';
 
 // ─── Local, minimal parsers (Create/session + testConnection only) ───
 // Deliberately scoped: no shared billing helper, no verify/refund parsing.
@@ -83,7 +83,7 @@ export const paratikaProvider: BillingProviderHandler = {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: params.toString(),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Paratika', res, 'create session');
     if (readParatikaResponseCode(data) !== '00') {
       throw new Error(readParatikaError(data) || 'Paratika session failed');
     }
@@ -126,7 +126,7 @@ export const paratikaProvider: BillingProviderHandler = {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: params.toString(),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Paratika', res, 'refund payment');
     return { success: readParatikaResponseCode(data) === '00', refundId: readParatikaPgTranId(data) };
   },
 
@@ -151,7 +151,7 @@ export const paratikaProvider: BillingProviderHandler = {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString(),
       });
-      const data = await res.json();
+      const data = await readProviderJson('Paratika', res, 'test connection');
       // Success only when a payment session was actually issued ('00').
       if (readParatikaResponseCode(data) === '00' && readParatikaSessionToken(data)) return { success: true, latencyMs: Date.now() - start };
       return { success: false, latencyMs: Date.now() - start, error: `Paratika ${readParatikaResponseCode(data) ?? `HTTP ${res.status}`}: ${readParatikaError(data) || 'session refused'}` };

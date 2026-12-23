@@ -7,8 +7,8 @@
  *   - the deadline covers the whole answer: a gateway that sends its headers
  *     and then stops fails as one that never answered does;
  *   - an answer read in time stays read: the deadline passing later changes nothing;
- *   - an answer that is not JSON names the gateway and the HTTP status, and
- *     so do Paddle, Stripe, PayPal and Lemon Squeezy where they show it.
+ *   - an answer that is not JSON names the gateway and the HTTP status, for
+ *     every card gateway.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -18,6 +18,12 @@ import { paddleProvider } from '../../../server/services/billing/providers/paddl
 import { stripeProvider } from '../../../server/services/billing/providers/stripe.js';
 import { paypalProvider } from '../../../server/services/billing/providers/paypal.js';
 import { lemonSqueezyProvider } from '../../../server/services/billing/providers/lemonsqueezy.js';
+import { craftgateProvider } from '../../../server/services/billing/providers/craftgate.js';
+import { iyzicoProvider } from '../../../server/services/billing/providers/iyzico.js';
+import { paratikaProvider } from '../../../server/services/billing/providers/paratika.js';
+import { paytrProvider } from '../../../server/services/billing/providers/paytr.js';
+import { sipayProvider } from '../../../server/services/billing/providers/sipay.js';
+import { zarinpalProvider, ZARINPAL_TIMEOUT_MS } from '../../../server/services/billing/providers/zarinpal.js';
 import type { BillingProviderConfig, CheckoutRequest } from '../../../server/services/billing/types.js';
 
 describe('providerFetch', () => {
@@ -51,6 +57,25 @@ describe('providerFetch', () => {
     await expect(readProviderJson('Acme', res, 'create payment')).rejects.toThrow('Acme gateway unreachable: no answer within 1 s');
   });
 
+  it('ZarinPal keeps the same deadline: one that stops after its headers fails the call', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'));
+        init.signal!.addEventListener('abort', () => controller.error(init.signal!.reason));
+      },
+    }))));
+    try {
+      const verify = expect(zarinpalProvider.verifyPayment!({ provider: 'zarinpal', merchant_id: 'm' }, { Authority: 'A-1', amount: '1000' }))
+        .rejects.toThrow('ZarinPal gateway unreachable: no answer within 20 s');
+      await vi.advanceTimersByTimeAsync(ZARINPAL_TIMEOUT_MS + 1);
+      await verify;
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it('an answer read in time is not touched when the deadline passes', async () => {
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
@@ -73,10 +98,16 @@ describe('an HTML error page from a gateway', () => {
   const stripe: BillingProviderConfig = { provider: 'stripe', secret_key: 'sk_live_x', webhook_secret: 'whsec_x' };
   const paypal: BillingProviderConfig = { provider: 'paypal', client_id: 'html-page', client_secret: 's', webhook_id: 'w' };
   const lemon: BillingProviderConfig = { provider: 'lemon_squeezy', api_key: 'k', store_id: '1', variant_id: '2', webhook_secret: 's' };
+  const craftgate: BillingProviderConfig = { provider: 'craftgate', api_key: 'k', secret_key: 's' };
+  const iyzico: BillingProviderConfig = { provider: 'iyzico', api_key: 'k', secret_key: 's' };
+  const paratika: BillingProviderConfig = { provider: 'paratika', merchant_code: 'c', merchant_user: 'u', merchant_password: 'p' };
+  const paytr: BillingProviderConfig = { provider: 'paytr', merchant_id: '1', merchant_key: 'k', merchant_salt: 's' };
+  const sipay: BillingProviderConfig = { provider: 'sipay', merchant_key: 'm', app_key: 'k', app_secret: 's' };
   const checkout: CheckoutRequest = {
     workspaceId: 'ws-1', planId: 'plan-1', interval: 'monthly', currency: 'USD', intentId: 'pay-1',
     callbackUrl: 'https://app.test.localhost/billing', metadata: { amount: '2900' },
   };
+  const lira: CheckoutRequest = { ...checkout, currency: 'TRY', customerEmail: 'buyer@example.com' };
   function answer(status: number, body: string) {
     const fn = vi.fn(async (_url: string, _init?: RequestInit) => new Response(body, { status }));
     vi.stubGlobal('fetch', fn);
@@ -89,6 +120,11 @@ describe('an HTML error page from a gateway', () => {
     ['Stripe', () => stripeProvider.createCheckoutSession(stripe, checkout)],
     ['PayPal', () => paypalProvider.createCheckoutSession(paypal, checkout)],
     ['Lemon Squeezy', () => lemonSqueezyProvider.createCheckoutSession(lemon, checkout)],
+    ['Craftgate', () => craftgateProvider.createCheckoutSession(craftgate, lira)],
+    ['iyzico', () => iyzicoProvider.createCheckoutSession(iyzico, lira)],
+    ['Paratika', () => paratikaProvider.createCheckoutSession(paratika, lira)],
+    ['PayTR', () => paytrProvider.createCheckoutSession(paytr, lira)],
+    ['Sipay', () => sipayProvider.createCheckoutSession(sipay, lira)],
   ])('%s: the checkout fails naming the gateway and the status, and the call had a deadline', async (gateway, create) => {
     const fn = answer(502, PAGE);
     await expect(create()).rejects.toThrow(new RegExp(`^${gateway} gateway unreachable: .* returned a non-JSON response \\(HTTP 502\\)`));
@@ -99,6 +135,10 @@ describe('an HTML error page from a gateway', () => {
     ['Paddle', () => paddleProvider.testConnection(paddle)],
     ['PayPal', () => paypalProvider.testConnection(paypal)],
     ['Lemon Squeezy', () => lemonSqueezyProvider.testConnection(lemon)],
+    ['Craftgate', () => craftgateProvider.testConnection(craftgate)],
+    ['iyzico', () => iyzicoProvider.testConnection(iyzico)],
+    ['Paratika', () => paratikaProvider.testConnection(paratika)],
+    ['PayTR', () => paytrProvider.testConnection(paytr)],
   ])('%s: the Test button says so too', async (gateway, test) => {
     answer(502, PAGE);
     expect(await test()).toMatchObject({ success: false, error: expect.stringMatching(new RegExp(`^${gateway} gateway unreachable: .*HTTP 502`)) });
@@ -107,9 +147,16 @@ describe('an HTML error page from a gateway', () => {
   it.each([
     ['Paddle', () => paddleProvider.testConnection(paddle)],
     ['Lemon Squeezy', () => lemonSqueezyProvider.testConnection(lemon)],
-  ])('%s: an error status with no body is not a working connection', async (gateway, test) => {
-    answer(503, '');
-    expect(await test()).toMatchObject({ success: false, error: expect.stringMatching(new RegExp(`^${gateway} gateway unreachable: .*HTTP 503`)) });
+  ])('%s: an error status whose body names no error is not a working connection', async (gateway, test) => {
+    for (const body of ['', '{"message":"Service unavailable"}']) {
+      answer(503, body);
+      expect(await test()).toMatchObject({ success: false, error: expect.stringMatching(new RegExp(`^${gateway} gateway unreachable: .*HTTP 503`)) });
+    }
+  });
+
+  it('Craftgate: nor is an answer with nothing in it', async () => {
+    answer(200, '');
+    expect(await craftgateProvider.testConnection(craftgate)).toMatchObject({ success: false });
   });
 
   it('Paddle: a customer who comes back while Paddle answers so may still be settled later', async () => {

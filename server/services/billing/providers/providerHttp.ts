@@ -1,7 +1,6 @@
 /**
  * Shared transport rules for the payment gateways that have no SDK of their
- * own here (every one but ZarinPal and Paddle's subscription calls, which
- * keep theirs).
+ * own here (Paddle's subscription calls keep theirs, paddleSubscriptions.ts).
  *
  *   - every call gives up after PROVIDER_TIMEOUT_MS: a gateway that does not
  *     answer (IDPay and SEP did not, from the production server) fails the

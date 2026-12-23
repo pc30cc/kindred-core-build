@@ -88,7 +88,8 @@ async function lsApi(config: BillingProviderConfig, path: string, method = 'GET'
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const data = await readProviderJson('Lemon Squeezy', res, `${method} ${path}`);
-  if (data === null && !res.ok) throw new Error(`Lemon Squeezy gateway unreachable: ${method} ${path} returned no body (HTTP ${res.status})`);
+  // An error status whose body names no error is still an error.
+  if (!res.ok && readLemonSqueezyError(data) === null) throw new Error(`Lemon Squeezy gateway unreachable: ${method} ${path} failed (HTTP ${res.status})`);
   return data;
 }
 

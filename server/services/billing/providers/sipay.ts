@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { missingSettings, providerFetch, settingText } from './providerHttp.js';
+import { missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // ─── Local response parsers (checkout/create path only) ───────────
@@ -98,7 +98,7 @@ export const sipayProvider: BillingProviderHandler = {
         items: JSON.stringify([{ name: `Plan ${req.planId}`, price: amount, quantity: 1 }]),
       }),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Sipay', res, 'create checkout');
     if (data === null || data === undefined) {
       throw new TypeError("Cannot read properties of null (reading 'success')");
     }
@@ -137,7 +137,7 @@ export const sipayProvider: BillingProviderHandler = {
         refund_amount: amount ? (amount / 100).toFixed(2) : undefined,
       }),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Sipay', res, 'refund payment');
     if (data === null || data === undefined) {
       throw new TypeError("Cannot read properties of null (reading 'status_code')");
     }

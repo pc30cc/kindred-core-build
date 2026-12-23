@@ -2948,8 +2948,9 @@ conversationsRouter.delete('/', async (req, res) => {
       }
     } finally {
       // Every open panel and app reads its lists again, also when it stopped
-      // part way. About no one conversation: no id, which the apps read as
-      // "all of them". `at` makes two of these two events.
+      // part way. It names no conversation: the iPhone and the Windows app
+      // read that as "all of them"; Android catches up on its next sync.
+      // `at` makes two of these two events.
       if (deleted > 0) {
         void publishOperatorEvent(config, {
           kind: 'conversations_deleted',

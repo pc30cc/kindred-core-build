@@ -39,6 +39,7 @@ interface InboxStore {
 }
 
 let loadToken = 0
+let channelsToken = 0
 
 export const useInbox = create<InboxStore>((set, get) => ({
   workspaceId: null,
@@ -91,13 +92,15 @@ export const useInbox = create<InboxStore>((set, get) => ({
   },
 
   async loadChannels(workspaceId) {
+    const token = ++channelsToken
     try {
       const channels = await api.channelInboxes(workspaceId)
+      if (token !== channelsToken) return
       set({ channels })
       const current = get().channel
       if (current && !channels.includes(current)) set({ channel: null })
     } catch {
-      set({ channels: [] })
+      if (token === channelsToken) set({ channels: [] })
     }
   },
 

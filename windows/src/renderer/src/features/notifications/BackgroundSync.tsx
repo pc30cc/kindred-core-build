@@ -121,6 +121,8 @@ export function BackgroundSync() {
     async () => {
       if (!workspaceId) return
       const conversations = await api.conversations(workspaceId, 'open')
+      // The answer for a workspace that was left is neither the next one's count nor its baseline.
+      if (useApp.getState().workspace?.id !== workspaceId) return
       const unread = conversations.reduce((n, c) => n + (c.unread_count ?? 0), 0)
       useApp.getState().setUnread('inbox', unread)
 
@@ -176,6 +178,7 @@ export function BackgroundSync() {
         return
       }
       await refreshColleagues(workspaceId)
+      if (useApp.getState().workspace?.id !== workspaceId) return
       const data = useColleagues.getState().data
       if (!data) return
       const stamp = (t?: string | null) => parseDate(t)?.getTime() ?? 0

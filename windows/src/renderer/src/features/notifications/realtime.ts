@@ -6,7 +6,9 @@ import { realtimeAllowed, setRealtimeConnected } from './pollBudget'
 /**
  * Fired on `window` for every message or operator event in the workspace, so
  * anything that polls (the inbox list, the open thread, the notifier) can
- * refresh at once instead of waiting for its next tick.
+ * refresh at once instead of waiting for its next tick. Also fired, without a
+ * detail, when the subscription begins and when it is lost: what was published
+ * meanwhile never arrives, and each poller takes up the cadence that now holds.
  */
 export const INBOX_EVENT = 'webyar:inbox'
 
@@ -73,6 +75,7 @@ export function useInboxRealtime(workspaceId: string | null): void {
       const socket = new WebSocket(url)
       ws = socket
       let id = 0
+      let subscribed = false
       const send = (frame: object) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame))
 
       socket.onopen = () => send({ id: ++id, connect: { token: connectToken, name: 'webyar-desktop' } })
@@ -101,7 +104,9 @@ export function useInboxRealtime(workspaceId: string | null): void {
           }
           if (frame.id === 2 && frame.subscribe) {
             attempt = 0
+            subscribed = true
             setRealtimeConnected(true)
+            window.dispatchEvent(new CustomEvent(INBOX_EVENT))
             console.warn('[realtime] subscribed', channel)
             // setTimeout fires at once past ~24.8 days, so a long-lived token is renewed daily instead.
             if (Number.isFinite(expiresAt)) later(Math.min(86_400_000, Math.max(10_000, expiresAt - Date.now() - REFRESH_LEAD_MS)), 'refresh')
@@ -127,6 +132,7 @@ export function useInboxRealtime(workspaceId: string | null): void {
         if (ws !== socket || cancelled) return
         ws = null
         setRealtimeConnected(false)
+        if (subscribed) window.dispatchEvent(new CustomEvent(INBOX_EVENT))
         console.warn('[realtime] closed')
         retry()
       }

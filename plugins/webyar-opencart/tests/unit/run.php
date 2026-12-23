@@ -149,7 +149,26 @@ check('deterministic: different input differs', Crypto::encryptDeterministic($ke
 check('tampered ciphertext is rejected', Crypto::decrypt($key, substr($enc, 0, -2) . 'AA', 'aad') === null);
 
 // ── text ──────────────────────────────────────────────────────────────
-check('markup stripped', Text::clean('<b>Hi</b><script>x</script>') === 'Hix');
+// OpenCart escapes what the admin form sends before it saves it, so a
+// description's own markup reaches the extension as &lt;p&gt;…
+$stored = fn (string $html): string => htmlspecialchars($html, ENT_COMPAT, 'UTF-8');
+$long = str_repeat('box-sizing: border-box; font-family: &quot;Segoe UI&quot;; ', 30);
+
+foreach ([
+	'markup and scripts'           => ['<b>Hi</b><script>x</script>', 'Hi'],
+	'a long inline style'          => ['<div style="' . $long . '" title="a > b">Waterproof jacket</div>', 'Waterproof jacket'],
+	'a style block and a comment'  => ['<style type="text/css">p > b {color: red}</style><!--[if mso]><p>x</p><![endif]--><![if !mso]><p>Two pockets</p><![endif]>', 'Two pockets'],
+	'entities'                     => ['<p>Weight&nbsp;300&nbsp;g, 5&quot; screen</p>', 'Weight 300 g, 5" screen'],
+	'paragraphs, breaks and lists' => ["<p>RAM: 2<br>4 GB</p><ul><li>Red</li>\n<li>Blue</li></ul>", 'RAM: 2 4 GB Red Blue'],
+	'markup inside a word'         => ['<b>W</b>eb 10<sup>th</sup>', 'Web 10th'],
+	'plain text with signs'        => ['Tom & Jerry, S<M, <10 ms, a < b > c', 'Tom & Jerry, S<M, <10 ms, a < b > c'],
+	'Persian'                      => ['<p>ضد&zwnj;آب</p><p>۳۰۰ گرم</p>', "ضد\u{200C}آب ۳۰۰ گرم"],
+] as $what => [$html, $text]) {
+	check("text of a stored description: $what", Text::clean($stored($html)) === $text, Text::clean($stored($html)));
+	check("text written to the database unescaped: $what", Text::clean($html) === $text, Text::clean($html));
+}
+
+check('only the text counts towards the limit', Text::clean($stored('<p style="' . $long . '">' . str_repeat('آ', 12) . '</p>'), 10) === str_repeat('آ', 10) . '…');
 check('bounded', mb_strlen(Text::clean(str_repeat('ا', 500), 10)) === 11);
 check('terms keep letters, drop SQL', Text::terms(["آیفون", "x' OR 1=1 --", 'a']) === ['آیفون', 'xOR11--']);
 check('terms are capped', count(Text::terms(array_fill(0, 20, 'abcd'))) === 1 && count(Text::terms(['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh'])) === Protocol::MAX_TERMS);

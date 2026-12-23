@@ -3,6 +3,8 @@ package com.platform.app.feature.settings
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.net.Uri
 import android.media.ExifInterface
@@ -62,8 +64,17 @@ object AvatarPhoto {
         val upright = if (matrix.isIdentity) decoded
         else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
 
+        // A JPEG has no transparency, and a clear pixel written into one is
+        // black: a cut-out portrait or a logo goes onto white first.
+        val opaque = if (!upright.hasAlpha()) upright
+        else Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888).also {
+            it.eraseColor(Color.WHITE)
+            Canvas(it).drawBitmap(upright, 0f, 0f, null)
+        }
+
         val out = ByteArrayOutputStream()
-        upright.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        opaque.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        if (opaque !== upright) opaque.recycle()
         if (upright !== decoded) upright.recycle()
         decoded.recycle()
         AvatarUpload(out.toByteArray(), "image/jpeg")

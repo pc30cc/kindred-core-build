@@ -111,7 +111,12 @@ class EmailThreadViewModel(
                         runCatching { api.setEmailThreadRead(workspace, id, isRead = true, mailbox = mailbox) }
                     }
                 }
-                .onFailure { _state.value = EmailThreadState.Failed(it.displayText(language())) }
+                .onFailure {
+                    if (workspace != workspaceId || id != threadId) return@onFailure
+                    // A mail on screen stays there when it could not be read again.
+                    if (_state.value is EmailThreadState.Loaded) return@onFailure
+                    _state.value = EmailThreadState.Failed(it.displayText(language()))
+                }
         }
     }
 
@@ -165,12 +170,12 @@ class EmailThreadViewModel(
         messages.lastOrNull { !it.isOutbound }?.fromAddress
             ?.let(EmailComposeViewModel::address)?.takeIf { it.isNotEmpty() }
             ?.let { return listOf(it) }
+        EmailComposeViewModel.sentTo(messages, mailbox).takeIf { it.isNotEmpty() }?.let { return it }
 
         val all = _thread.value?.participants.orEmpty()
             .map { EmailComposeViewModel.address(it.email) }
             .filter { it.isNotEmpty() }
         if (mailbox == null) return all
-        EmailComposeViewModel.sentTo(messages, mailbox).takeIf { it.isNotEmpty() }?.let { return it }
         return all.filterNot { EmailComposeViewModel.sameAddress(it, mailbox) }
     }
 

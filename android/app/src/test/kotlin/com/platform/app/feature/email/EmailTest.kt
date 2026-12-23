@@ -1,5 +1,10 @@
 package com.platform.app.feature.email
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -11,6 +16,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import com.platform.app.core.model.EmailAddress
+import com.platform.app.core.model.EmailFolder
+import com.platform.app.core.model.EmailMailFolder
+import com.platform.app.core.model.EmailMailbox
+import com.platform.app.core.model.EmailMessageView
+import com.platform.app.core.model.EmailThreadResponse
+import com.platform.app.core.model.EmailThreadSummary
+import com.platform.app.core.model.EmailThreadsResponse
+import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Format
@@ -34,6 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -132,6 +147,52 @@ class EmailTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals(listOf("billing@example.com"), model.recipients("support@example.org"))
+    }
+
+    /** A thread nobody has answered: the server names only its sender, the mailbox. */
+    @Test
+    fun `a reply in a thread we only sent to goes to whoever the mail went to`() = runTest(dispatcher) {
+        val own = "support@example.org"
+        val real = SampleApi()
+        val api = object : ServerApi by real {
+            override suspend fun emailThread(workspaceId: String, threadId: String, mailbox: String?, mailFolder: String?) =
+                EmailThreadResponse(
+                    thread = EmailThreadSummary(threadId, participants = listOf(EmailAddress(own)), isRead = true),
+                    messages = listOf(
+                        EmailMessageView("m-1", direction = "outbound", fromAddress = own, toAddresses = listOf(EmailAddress("deniz@example.com"))),
+                    ),
+                )
+        }
+        val model = thread(api)
+        model.open("ws-1", "t-1", known = null)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf("deniz@example.com"), model.recipients(own))
+    }
+
+    /** On an unsteady network the mail being read stays; a first read that fails still says so. */
+    @Test
+    fun `a mail on screen stays when it cannot be read again`() = runTest(dispatcher) {
+        var offline = false
+        val real = SampleApi()
+        val api = object : ServerApi by real {
+            override suspend fun emailThread(workspaceId: String, threadId: String, mailbox: String?, mailFolder: String?) =
+                if (offline) throw ApiError.Server(503, null) else real.emailThread(workspaceId, threadId, mailbox, mailFolder)
+        }
+        val model = thread(api)
+        model.open("ws-1", "t-1", known = null)
+        testScheduler.advanceUntilIdle()
+        val read = model.state.value
+        assertTrue(read is EmailThreadState.Loaded)
+
+        offline = true
+        model.reloadQuietly()
+        testScheduler.advanceUntilIdle()
+        assertEquals(read, model.state.value)
+
+        model.retry()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.state.value is EmailThreadState.Failed)
     }
 
     @Test

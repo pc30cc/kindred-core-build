@@ -249,16 +249,8 @@ async function emitVisitorIncomingEnvelope(
     }
   } catch { /* fall through with conversation-based identity */ }
 
-  // Operator display name (best-effort; non-blocking).
-  let operatorName: string | null = null;
-  try {
-    const { data: prof } = await sb
-      .from('profiles')
-      .select('full_name')
-      .eq('id', inviterUserId)
-      .maybeSingle();
-    operatorName = (prof as { full_name: string | null } | null)?.full_name || null;
-  } catch { /* */ }
+  // The operator's name as a visitor may see it (best-effort).
+  const operatorName = (await publicMemberName(config, inviterUserId)) || null;
 
   // Mint a fresh visitor participant token.
   let visitorToken: { token: string; expiresAt: number } | null = null;

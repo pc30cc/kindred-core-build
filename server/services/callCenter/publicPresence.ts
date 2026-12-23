@@ -33,6 +33,7 @@ import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
 import { createStorageUrlResolver, hydrateUserAvatars } from '../storage/urlResolver.js';
 import { widgetTeamMembers } from '../../../shared/widgetTeam.js';
 import { launcherInitial } from '../../../shared/launcherStyles.js';
+import { visitorDisplayName } from '../../../shared/systemMessages.js';
 
 /** An operator as the call widget draws them: their photo, else the person silhouette (never a letter). */
 export interface PublicCallOperator {
@@ -100,13 +101,14 @@ onInvalidate('user', (userId, { resync }) => {
 
 /**
  * An operator's name as a visitor may see it: their profile's own name,
- * trimmed, or null, never anything from their e-mail. A name with nothing
- * that shows (only marks, spaces or control characters) is no name, as the
- * chat's team stack reads it (shared/widgetTeam.ts): the widget then says
- * "operator". Also the call status endpoint's `operator_name`.
+ * trimmed, or null, never anything from their e-mail. An e-mail address typed
+ * as the name (shared/systemMessages.ts visitorDisplayName) and a name with
+ * nothing that shows (only marks, spaces or control characters) are no name,
+ * as the chat's team stack reads it (shared/widgetTeam.ts): the widget then
+ * says "operator". Also the call status endpoint's `operator_name`.
  */
 export function operatorOwnName(fullName: unknown): string | null {
-  const name = typeof fullName === 'string' ? fullName.trim() : '';
+  const name = visitorDisplayName(fullName);
   return name && launcherInitial([name]) ? name : null;
 }
 

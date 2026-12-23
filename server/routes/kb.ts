@@ -40,6 +40,7 @@ import { resolveWorkspaceIdFromOrigin } from '../services/widget/public.js';
 import { isPlatformWorkspace } from '../services/platformHosts.js';
 import { getPlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { brandTokensFor } from '../../shared/brand.js';
+import { visitorDisplayName } from '../../shared/systemMessages.js';
 import { sanitizeKbArticleHtml } from '../services/knowledge-base/articleHtml.js';
 import { kbFoldedSearch } from '../services/knowledge-base/foldedSearch.js';
 import { resolveKbLock, type KbLock } from '../services/knowledge-base/locks.js';
@@ -324,7 +325,8 @@ const AUTHOR_NAME_MAX = 80;
 /**
  * The name the article view shows as its author (`meta=1` only): the
  * author's profile name while they are still a member of the workspace,
- * else null. A failed read is null too: the byline is decoration.
+ * else null (an e-mail address typed as the name is none). A failed read is
+ * null too: the byline is decoration.
  */
 async function articleAuthorName(config: ServerConfig, workspaceId: string, authorUserId: unknown): Promise<string | null> {
   if (typeof authorUserId !== 'string' || !authorUserId) return null;
@@ -335,8 +337,8 @@ async function articleAuthorName(config: ServerConfig, workspaceId: string, auth
       sb.from('profiles').select('full_name').eq('id', authorUserId).maybeSingle(),
     ]);
     if (!member) return null;
-    const name = String((profile as { full_name?: unknown } | null)?.full_name ?? '').replace(/\s+/g, ' ').trim();
-    return name ? name.slice(0, AUTHOR_NAME_MAX) : null;
+    const name = visitorDisplayName((profile as { full_name?: unknown } | null)?.full_name);
+    return name ? name.replace(/\s+/g, ' ').slice(0, AUTHOR_NAME_MAX) : null;
   } catch {
     return null;
   }

@@ -657,7 +657,7 @@ async function itemViews(config: ServerConfig, sb: ServiceClient, rows: MessageR
     const resolver = createStorageUrlResolver(config);
     const { data: profiles } = await sb.from('profiles').select('id, full_name, avatar_storage_key').in('id', agentIds);
     for (const p of (profiles ?? []) as Array<{ id: string; full_name: string | null; avatar_storage_key: string | null }>) {
-      agents.set(p.id, { name: p.full_name || null, avatar: await resolver.user(p.id, p.avatar_storage_key) });
+      agents.set(p.id, { name: visitorDisplayName(p.full_name), avatar: await resolver.user(p.id, p.avatar_storage_key) });
     }
   }
   const files = await attachmentsByMessage(sb, rows.filter((r) => r.sender_type !== 'system'));

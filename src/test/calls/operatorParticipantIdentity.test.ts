@@ -270,9 +270,14 @@ describe('publicMemberName: the name a room shows for a member', () => {
     expect(await ids.publicMemberName(CONFIG as never, OUTSIDER)).toBe('');
   });
 
+  it('an e-mail address typed as the profile\'s name is no name', async () => {
+    db.profiles = [{ id: A, full_name: ' sara@shop.example ', email: 'sara@shop.example' }];
+    expect(await ids.publicMemberName(CONFIG as never, A)).toBe('');
+  });
+
   it('the same rule as the call status\'s operator_name', async () => {
     const { operatorOwnName } = await import('../../../server/services/callCenter/publicPresence.js');
-    for (const v of ['Sara', '  Sara Ahmadi  ', '', '   ', '\u200c', '\u0301', '\u0000x', 'علی', 42, null, undefined, { a: 1 }]) {
+    for (const v of ['Sara', '  Sara Ahmadi  ', '', '   ', '\u200c', '\u0301', '\u0000x', 'علی', 'sara@shop.example', ' reza@shop.example ', 'a colleague', 42, null, undefined, { a: 1 }]) {
       expect(ids.publicNameOf(v)).toBe(operatorOwnName(v) ?? '');
     }
   });

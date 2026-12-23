@@ -322,7 +322,8 @@ export async function getGeography(
   } else if (dimension === 'city') {
     rows = buildBreakdown(sessions, pvBySession, (s) => resolveCity(s));
   } else {
-    rows = buildBreakdown(sessions, pvBySession, (s) => s.language);
+    // A language is one row whatever region the browser adds (en-US, en-GB).
+    rows = buildBreakdown(sessions, pvBySession, (s) => (s.language || '').trim().toLowerCase().split(/[-_]/)[0] || null);
   }
   return { rows, truncated: truncatedSessions || truncatedPageViews };
 }

@@ -3190,7 +3190,8 @@
       utm_campaign: trackQuery.utm_campaign || null,
       utm_term: trackQuery.utm_term || null,
       utm_content: trackQuery.utm_content || null,
-      language: (configData.locale || document.documentElement.lang || navigator.language || null),
+      // The visitor's language, not the one the widget speaks.
+      language: (navigator.language || document.documentElement.lang || configData.locale || null),
     }, tokenNow())
       .then(function (r) { return r.json(); })
       .then(function (data) {

@@ -49,6 +49,7 @@ export function useStickToBottom(
   const [content, setContent] = useState<HTMLElement | null>(null);
 
   // After every commit, before the paint: a no-op unless an element changed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a ref's element changes without telling
   useLayoutEffect(() => {
     setPane(containerRef.current);
     setContent(contentRef.current);

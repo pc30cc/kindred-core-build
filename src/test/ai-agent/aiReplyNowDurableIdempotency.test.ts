@@ -194,8 +194,7 @@ describe('AI Reply Now — durable idempotency across instances', () => {
     expect(await a.replyNowWithGuidance(config, args())).toEqual({ ok: false, reason: 'handoff_in_progress' });
 
     aiState = 'ai_managed';
-    const again: any = await a.replyNowWithGuidance(config, args());
-    expect(again).toMatchObject({ ok: true, deduplicated: false });
+    expect(await a.replyNowWithGuidance(config, args())).toMatchObject({ ok: true, deduplicated: false });
     expect(engineCalls).toHaveLength(1);
   });
 

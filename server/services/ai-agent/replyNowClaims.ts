@@ -150,7 +150,7 @@ export async function failReplyNowClaim(
     const sb = getServiceClient(config);
     await sb
       .from('ai_agent_reply_now_claims')
-      .update({ status: 'failed', result: refusal as any, updated_at: new Date().toISOString() })
+      .update({ status: 'failed', result: refusal, updated_at: new Date().toISOString() })
       .eq('claim_key', buildClaimKey(scope));
   } catch (err: any) {
     console.warn('[ai-agent.replyNow] claim fail failed:', err?.message || err);

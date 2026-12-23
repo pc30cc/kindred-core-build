@@ -485,10 +485,7 @@ async function resolveCallbackScreen(
     if (payload === 'faq' || payload.startsWith('faq:p:')) {
       return buildFaqList(settings, faq, locale, fallbackLocale, { provider, page: Number.parseInt(payload.slice('faq:p:'.length), 10) });
     }
-    const index = Number.parseInt(payload.slice(4), 10);
-    return Number.isFinite(index)
-      ? buildFaqAnswer(settings, faq, locale, index, fallbackLocale, { provider })
-      : buildFaqList(settings, faq, locale, fallbackLocale, { provider });
+    return buildFaqAnswer(settings, faq, locale, payload.slice('faq:'.length), fallbackLocale, { provider });
   }
 
   if (payload === 'kb' || payload.startsWith('kb:')) {

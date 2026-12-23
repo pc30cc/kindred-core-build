@@ -111,3 +111,24 @@ describe('a list that fits', () => {
     expect(state.queued.find((action) => action.kind === 'edit_message')?.text).toMatch(/\(1\/2\)/);
   });
 });
+
+describe('a question tapped after the list changed', () => {
+  const entry = (n: number) => ({ id: `7a0e7f1e-0000-4000-8000-00000000000${n}`, question: `Question ${n}`, answer: `Answer ${n}`, locale: 'en' });
+  const screen = async (data: string) => {
+    await tap('telegram', data);
+    return String(state.queued.find((action) => action.kind === 'edit_message')!.text);
+  };
+
+  it('opens the question that was on the button', async () => {
+    state.qna = [entry(1), entry(2), entry(3)];
+    const [first, second] = await tap('telegram', 'tg:faq');
+    // Telegram drops a button whose payload is over 64 bytes.
+    expect(Buffer.byteLength(second)).toBeLessThanOrEqual(64);
+    // Edited since: the newest change comes first, and one is gone.
+    state.qna = [entry(4), entry(3), entry(2)];
+    expect(await screen(second)).toBe('<b>Question 2</b>\n\nAnswer 2');
+    // The one that is gone, and a button that names a place in the list: the list.
+    expect(await screen(first)).toContain('Frequently asked questions');
+    expect(await screen('tg:faq:1')).toContain('Frequently asked questions');
+  });
+});

@@ -328,7 +328,7 @@ export function buildFaqList(
   const page = listPage(items, view, 1);
   const rows: Button[][] = page.items.map((item, offset) => {
     const index = page.start + offset;
-    return [{ text: `${index + 1}. ${shortLabel(item.question)}`, callback_data: `tg:faq:${index}` }];
+    return [{ text: `${index + 1}. ${shortLabel(item.question)}`, callback_data: `tg:faq:${item.id}` }];
   });
   rows.push(...pageButtons(page, 'tg:faq:p:', s));
   rows.push([{ text: s.back, callback_data: 'tg:menu' }]);
@@ -338,16 +338,17 @@ export function buildFaqList(
   };
 }
 
+/** The question a button names by its id, so the list may change under it. One that is gone: the list. */
 export function buildFaqAnswer(
   settings: TelegramSettings,
   items: FaqEntry[],
   locale: string | null | undefined,
-  index: number,
+  id: string,
   fallback?: string | null,
   view: ListView = {},
 ) {
   const s = menuStrings(settings, locale, fallback);
-  const item = items[index];
+  const item = items.find((entry) => entry.id === id);
   if (!item) return buildFaqList(settings, items, locale, fallback, view);
   return {
     text: `<b>${escapeHtml(item.question)}</b>\n\n${escapeHtml(item.answer)}`,

@@ -983,13 +983,18 @@ public sealed partial class ChatView : UserControl
         if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput) _ = LoadShortcutsAsync(sender.Text);
     }
 
+    /// <summary>Numbers the searches: only the latest one's answer is shown, however the answers arrive.</summary>
+    private int _shortcutSearch;
+
     private async Task LoadShortcutsAsync(string query)
     {
         if (Host.Workspace is not { } ws) return;
+        var search = ++_shortcutSearch;
         var s = Host.Strings;
         try
         {
             var items = await Host.Api.CannedResponsesAsync(ws.Id, Strings.Code(s.Language), query);
+            if (search != _shortcutSearch) return;
             ShortcutList.ItemsSource = items.Select(i => new ShortcutItem(i)).ToList();
             ShortcutEmpty.Text = s["shortcutsEmptyTitle"];
             ShortcutEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -997,6 +1002,7 @@ public sealed partial class ChatView : UserControl
         catch (Exception ex)
         {
             Log.Error("saved replies", ex);
+            if (search != _shortcutSearch) return;
             ShortcutList.ItemsSource = null;
             ShortcutEmpty.Text = s["shortcutsUnavailableTitle"];
             ShortcutEmpty.Visibility = Visibility.Visible;

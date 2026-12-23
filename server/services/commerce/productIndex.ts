@@ -259,7 +259,7 @@ export async function searchIndexedProducts(
   if (filters.minPrice) query = query.gte('effective_price_minor', Number(filters.minPrice.amountMinor));
   if (filters.maxPrice) query = query.lte('effective_price_minor', Number(filters.maxPrice.amountMinor));
   if (filters.inStockOnly) query = query.eq('stock_state', 'in_stock');
-  if (filters.categorySlug) query = query.contains('categories', [{ slug: filters.categorySlug }]);
+  if (filters.categorySlug) query = query.contains('categories', JSON.stringify([{ slug: filters.categorySlug }]));
 
   // Over-fetch only when there is something to re-rank; a bounded window so
   // a large catalogue cannot turn this into a full scan.

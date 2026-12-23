@@ -164,6 +164,9 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   the job or writing results.
 - A crawl that is run again (its worker died) replaces the issues and sitemaps
   of the attempt before it.
+- A run whose job goes back to the queue after a failed attempt (two attempts
+  by default) is shown as `queued` again, without an error, so the page keeps
+  following it. `failed` is the last attempt's.
 
 ## Backlinks module (plan-gated, provider-agnostic)
 

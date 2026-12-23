@@ -5,7 +5,9 @@
  *
  *   · a job is held while its run lasts, however long a step takes;
  *   · every claim has its own holder, so a run that lost its job to a later
- *     claim, of the same process too, neither ends the job nor writes results.
+ *     claim, of the same process too, neither ends the job nor writes results;
+ *   · an attempt that failed and will be made again is shown as waiting, not
+ *     as failed: a page stops following a run that failed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from '../seo/testUtils/fakeSupabase.js';
@@ -117,5 +119,44 @@ describe('a job is held by the run that has it', () => {
     await second;
     expect(job.status).toBe('completed');
     expect(row.status).toBe('completed');
+  });
+});
+
+describe('an attempt that failed', () => {
+  it.each(KINDS)('%s: waits for the next one, and the last one is the failure', async (jobType, table) => {
+    const { job, row } = await queued(jobType, table);
+    await fakeSb.from('seo_performance_results').insert({ audit_id: row.id, url: 'https://example.com/', status: 'pending' });
+    const [measured] = tables.seo_performance_results;
+    work = async () => {
+      Object.assign(row, { progress: 40, progress_stage: 'crawling' });
+      throw new Error('fetch_error: timeout');
+    };
+    await tick(config);
+    expect(job).toMatchObject({ status: 'queued', attempts: 1 });
+    expect(row).toMatchObject({ status: 'queued', progress: 0, progress_stage: null, error_message: null, error_category: null, finished_at: null });
+    expect(measured.status).toBe('pending');
+
+    await tick(config);
+    expect(job).toMatchObject({ status: 'failed', attempts: 2 });
+    expect(row).toMatchObject({ status: 'failed', error_message: 'fetch_error: timeout' });
+    expect(row.finished_at).not.toBeNull();
+    expect(measured.status).toBe(jobType === 'seo_performance_audit' ? 'unavailable' : 'pending');
+  });
+
+  it('that is not worth repeating is a failure at once', async () => {
+    const { job, row } = await queued('seo_crawl', 'seo_crawls');
+    work = async () => { throw new Error('blocked_host'); };
+    await tick(config);
+    expect([job.status, row.status, row.error_category]).toEqual(['failed', 'failed', 'blocked_target']);
+  });
+
+  it('leaves nothing on a crawl that then succeeds', async () => {
+    const { row } = await queued('seo_crawl', 'seo_crawls');
+    Object.assign(row, { error_message: 'an older failure', error_category: 'timeout', finished_at: '2026-01-01T00:00:00Z' });
+    let failures = 1;
+    work = async () => { if (failures-- > 0) throw new Error('timeout'); };
+    await tick(config);
+    await tick(config);
+    expect(row).toMatchObject({ status: 'completed', error_message: null, error_category: null });
   });
 });

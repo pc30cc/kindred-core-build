@@ -58,6 +58,9 @@ export function serverConfigOf(req: object): ServerConfig {
  * session, all indistinguishable to the caller (no information about
  * *why* auth failed is ever leaked here).
  *
+ * A session read that FAILS is a 503, never a 401: the apps keep their
+ * session on a 5xx and drop it on a 401.
+ *
  * CSRF: for state-changing methods, also requires `verifyOriginForMutation`
  * to pass. This is the single choke point essentially every authenticated
  * dashboard route already goes through (directly, or via
@@ -106,7 +109,14 @@ export async function requireUser(req: AuthRequest, res: AuthResponse): Promise<
     res.status(401).json({ error: 'Not authenticated' });
     return null;
   }
-  const session = await validateSessionToken(config, token);
+  let session: Awaited<ReturnType<typeof validateSessionToken>>;
+  try {
+    session = await validateSessionToken(config, token);
+  } catch (err) {
+    console.error('[auth] session lookup failed:', err instanceof Error ? err.message : err);
+    res.status(503).json({ error: 'Service temporarily unavailable', retryable: true });
+    return null;
+  }
   if (!session) {
     res.status(401).json({ error: 'Not authenticated' });
     return null;

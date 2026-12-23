@@ -495,6 +495,8 @@ authSecurityRouter.get('/session', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const { token, transport } = readSessionToken(req);
+    // `user: null` means "nobody is signed in", and the apps drop their
+    // session on it: a failed read throws and is answered 503 below.
     const session = await validateSessionToken(config, token);
     if (!session) return res.json({ user: null });
 
@@ -505,7 +507,8 @@ authSecurityRouter.get('/session', async (req, res) => {
     // it can show the banner with "back to Super Admin".
     let impersonator: { id: string; email: string } | null = null;
     if (transport === 'cookie') {
-      const admin = await resolveImpersonator(config, req, session.userId);
+      // Only the banner: a failed lookup never costs the session's own answer.
+      const admin = await resolveImpersonator(config, req, session.userId).catch(() => null);
       if (admin) impersonator = { id: admin.session.userId, email: admin.session.email };
     }
 
@@ -520,7 +523,7 @@ authSecurityRouter.get('/session', async (req, res) => {
     });
   } catch (err) {
     console.error('[auth] Session check error:', err);
-    return res.status(500).json({ error: 'Internal error' });
+    return res.status(503).json({ error: 'Service temporarily unavailable', retryable: true });
   }
 });
 

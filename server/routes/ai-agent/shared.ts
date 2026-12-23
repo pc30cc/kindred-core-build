@@ -19,7 +19,7 @@ import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
 export async function resolveCurrentUserId(
   req: Request,
   config: ServerConfig,
-): Promise<{ userId: string | null; reason?: 'missing' | 'invalid' }> {
+): Promise<{ userId: string | null; reason?: 'missing' | 'invalid' | 'unavailable' }> {
   const token = readSessionToken(req as any).token;
   if (!token) return { userId: null, reason: 'missing' };
   try {
@@ -27,8 +27,16 @@ export async function resolveCurrentUserId(
     if (!session) return { userId: null, reason: 'invalid' };
     return { userId: session.userId };
   } catch {
-    return { userId: null, reason: 'invalid' };
+    // The read failed: nothing is known about the session.
+    return { userId: null, reason: 'unavailable' };
   }
+}
+
+/** The answer when `resolveCurrentUserId` found nobody: a 401 only for a session that is really gone. */
+export function sendUnresolvedUser(res: Response, reason?: 'missing' | 'invalid' | 'unavailable') {
+  return reason === 'unavailable'
+    ? res.status(503).json({ error: 'Service temporarily unavailable', retryable: true })
+    : res.status(401).json({ error: 'unauthenticated' });
 }
 
 // ─── Auth: workspace member (or global admin) ───

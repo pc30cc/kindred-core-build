@@ -319,10 +319,11 @@ export interface ValidatedSession {
 /**
  * Pure read: looks up the session by token hash, returns null for
  * anything other than "exists, not revoked, not expired". Never throws for
- * a missing/invalid token — callers treat null as "not authenticated". A
- * read that fails is null too, unless `throwOnReadError` asks for an error
- * (a caller that must fail closed, e.g. the onboarding route's check for a
- * Super Admin signed in as someone).
+ * a missing/invalid token — callers treat null as "not authenticated".
+ *
+ * A read that FAILS throws: it says nothing about the session, and every
+ * app drops its stored session on a 401. Callers answer it with a 5xx
+ * (requireUser: 503) and leave the cookies alone.
  *
  * Mobile sessions are additionally bounded by `absolute_expires_at`: even
  * a session whose sliding idle window is still open dies at its absolute
@@ -332,7 +333,6 @@ export interface ValidatedSession {
 export async function validateSessionToken(
   config: ServerConfig,
   token: string | null | undefined,
-  opts: { throwOnReadError?: boolean } = {},
 ): Promise<ValidatedSession | null> {
   if (!token || typeof token !== 'string') return null;
   const sb = getServiceClient(config);
@@ -361,11 +361,11 @@ export async function validateSessionToken(
     res = await read(BASE);
   }
 
-  if (res.error && opts.throwOnReadError) {
+  if (res.error) {
     throw new Error(`auth_sessions read failed: ${(res.error as { message?: string }).message ?? 'unknown error'}`);
   }
   const data = res.data as unknown as Record<string, unknown> | null;
-  if (res.error || !data) return null;
+  if (!data) return null;
 
   const now = Date.now();
   if (new Date(data.expires_at as string).getTime() < now) return null;
@@ -507,10 +507,9 @@ export async function resolveRequestSession(
  * genuine database failure on the write itself MUST surface: this is a
  * security-critical mutation (callers like POST /api/auth/logout decide
  * whether the browser may be told "you're safely logged out" based on
- * this succeeding), so — unlike validateSessionToken's deliberate "errors
- * mean not-authenticated" contract — an `{ error }` here is never silently
- * swallowed. PostgREST/Supabase database failures are returned as
- * `{ error }`, not thrown, so this must be checked explicitly.
+ * this succeeding), so an `{ error }` here is never silently swallowed.
+ * PostgREST/Supabase database failures are returned as `{ error }`, not
+ * thrown, so this must be checked explicitly.
  */
 export async function revokeSession(config: ServerConfig, sessionId: string, reason: RevokeReason): Promise<void> {
   const sb = getServiceClient(config);

@@ -1967,10 +1967,12 @@
     if (this.callbackCooldownUntil && Date.now() < this.callbackCooldownUntil) {
       return fail('err_wait_seconds', { n: Math.ceil((this.callbackCooldownUntil - Date.now()) / 1000) });
     }
-    // Require contact if the platform demands it: what the form holds, as the
-    // server does (a known contact's e-mail and phone are pre-filled there).
-    if (policy.require_contact && !(this.formData.email || '').trim() && !(this.formData.phone || '').trim()) {
-      return fail('err_contact_required');
+    // Require contact if the platform demands it.
+    if (policy.require_contact) {
+      var email = (this.formData.email || '').trim();
+      var phone = (this.formData.phone || '').trim();
+      var alreadyId = !!(this.identifiedContact && this.identifiedContact.id);
+      if (!alreadyId && !email && !phone) return fail('err_contact_required');
     }
     // Minimum message length.
     var minMsg = Number(policy.min_message_length || 0);

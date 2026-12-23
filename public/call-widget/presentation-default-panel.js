@@ -101,8 +101,6 @@
     }
     function isVideo(ctrl) { return (ctrl.call && ctrl.call.call_type === 'video') || (ctrl.formData && ctrl.formData.call_type === 'video'); }
     function identified() { return !!(C.identifiedContact && C.identifiedContact.id); }
-    /** Known, and with an e-mail or a phone: a callback needs one to reach them. */
-    function reachable() { return identified() && !!(C.identifiedContact.email || C.identifiedContact.phone); }
     function opName() { return C.operatorName || ui.lastOperatorName || null; }
     function focusInside(node) {
       var root = node.getRootNode && node.getRootNode();
@@ -806,7 +804,7 @@
       ]));
       var list = (boot().departments || {}).callback || [];
       if (list.length) fm.appendChild(deptChips(list));
-      if (reachable() && !ui.editingContact) fm.appendChild(knownCard());
+      if (identified() && !ui.editingContact) fm.appendChild(knownCard());
       else {
         fm.appendChild(contactGroup(!!p.require_contact, fields));
         fields.slice(1).forEach(function (x) { x.match = function (e) { return e === t('err_contact_required'); }; });
@@ -1485,7 +1483,7 @@
       error: [error, function () { return ''; }],
       offline: [offline, function () { return cfg().offline_behavior || ''; }],
       callback: [callback, function () {
-        return [ui.callbackStep, ui.editingContact, reachable(), JSON.stringify(pol()), JSON.stringify(boot().departments || {})].join('|');
+        return [ui.callbackStep, ui.editingContact, identified(), JSON.stringify(pol()), JSON.stringify(boot().departments || {})].join('|');
       }],
       scheduled: [scheduled, function (c) { var b = booking(c); return [b.id, b.at, b.channel, b.urgency].join('|'); }],
       connecting: [connecting, function (c) { var f = c.formData || {}; return [f.call_type, f.department_id, JSON.stringify(boot().departments || {})].join('|'); }],

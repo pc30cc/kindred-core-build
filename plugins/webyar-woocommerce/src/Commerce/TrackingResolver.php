@@ -27,7 +27,8 @@ final class TrackingResolver {
 		$items = $order->get_meta( '_wc_shipment_tracking_items' );
 		if ( is_array( $items ) && ! empty( $items ) ) {
 			$first = $items[0];
-			$tracking['carrier']        = $first['tracking_provider'] ?? $first['custom_tracking_provider'] ?? null;
+			// A carrier typed by hand leaves the list's own field empty, not absent.
+			$tracking['carrier']        = ( $first['tracking_provider'] ?? '' ) ?: ( ( $first['custom_tracking_provider'] ?? '' ) ?: null );
 			$tracking['trackingNumber'] = $first['tracking_number'] ?? null;
 			$tracking['trackingUrl']    = $first['custom_tracking_link'] ?? null;
 			$tracking['status']         = $order->get_status();

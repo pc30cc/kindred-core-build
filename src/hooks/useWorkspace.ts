@@ -99,6 +99,8 @@ export function useCreateWorkspace() {
       return workspaceId as string;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['workspaces'] }),
+    // Created or refused at the plan's limit: the count shown before is old.
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['workspace-capacity'] }); },
   });
 }
 

@@ -14,7 +14,7 @@ import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
-import { useWorkspaceCapacity, type WorkspaceCapacity } from './useWorkspaceCapacity';
+import { useWorkspaceCapacity } from './useWorkspaceCapacity';
 
 interface CreateWorkspaceDialogProps {
   open: boolean;
@@ -33,9 +33,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
 
   // Plan capacity is resolved server-side (max_workspaces is an
   // account-level cap enforced at creation), so the dialog only mirrors it.
-  const { data: fetchedCapacity, isLoading: capacityLoading } = useWorkspaceCapacity(open);
-  const [override, setOverride] = useState<WorkspaceCapacity | null>(null);
-  const capacity = override ?? fetchedCapacity ?? null;
+  const { data: capacity, isLoading: capacityLoading } = useWorkspaceCapacity(open);
 
   const locked = capacity ? !capacity.canCreate : false;
 
@@ -64,7 +62,6 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
           description: t('workspaceCreate.verifyRequiredDesc'),
         });
       } else if (msg.includes('workspace_limit_reached')) {
-        setOverride(capacity ? { ...capacity, canCreate: false } : null);
         toast.error(t('workspaceCreate.limitTitle'));
       } else if (isDomainRefusal(err)) {
         toast.error(settingsErrorMessage(err, t));

@@ -10,7 +10,8 @@
  *   - Widget → Appearance: without `widget_appearance` the colour, position,
  *     name and language take only their defaults, as the template does;
  *   - Widget → Behaviour: without `widget_behavior` the tab's settings take no
- *     change, except the inactivity close, which every plan has.
+ *     change, except the inactivity close, which every plan has;
+ *   - a plan that could not be read is no refusal: 503, nothing saved.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -23,6 +24,7 @@ const state = vi.hoisted(() => ({
   db: null as unknown as FakeServiceDb,
   features: {} as Record<string, boolean>,
   maxDomains: 1,
+  degraded: false,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
@@ -38,7 +40,7 @@ vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
 }));
 vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
   ...(await orig<object>()),
-  resolveWidgetEntitlements: async () => ({ features: state.features, maxDomains: state.maxDomains }),
+  resolveWidgetEntitlements: async () => ({ features: state.features, maxDomains: state.maxDomains, degraded: state.degraded }),
 }));
 
 const { widgetSettingsRouter } = await import('../../../server/routes/widgetSettings.js');
@@ -73,6 +75,7 @@ const SITES = ['a.example', 'b.example', 'c.example', 'd.example', 'e.example'];
 beforeEach(() => {
   state.features = {};
   state.maxDomains = 1;
+  state.degraded = false;
   state.db = createFakeServiceDb();
   state.db.tables.widget_settings = [{
     id: 'row-1', workspace_id: WS, allowed_domains: [...SITES], allow_subdomains: false,
@@ -163,4 +166,16 @@ it('a plan with both takes every one of them', async () => {
   const res = await patch({ primary_color: '#FF0000', position: 'bottom-left', brand_name: 'Other', widget_language: 'fa', chat_enabled: false });
   expect(res.status).toBe(200);
   expect(row()).toMatchObject({ primary_color: '#FF0000', brand_name: 'Other', chat_enabled: false });
+});
+
+it('a plan that could not be read answers 503, not "not in your plan"', async () => {
+  // What a failed read resolves to: everything denied, `degraded`.
+  Object.assign(state, { degraded: true, maxDomains: 0, features: { widget_appearance: false, widget_behavior: false } });
+  const before = { ...row() };
+  for (const body of [{ primary_color: '#FF0000' }, { chat_enabled: false }, { allowed_domains: ['f.example'] }]) {
+    const res = await patch(body);
+    expect(res.status, JSON.stringify(body)).toBe(503);
+    expect(res.body).toEqual({ error: 'entitlements_unavailable' });
+  }
+  expect(row()).toEqual(before);
 });

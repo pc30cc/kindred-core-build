@@ -278,8 +278,9 @@ export function applyWidgetEntitlementsToSettings<T extends Record<string, unkno
     if (ent.features[capability] === false) out[column] = false;
   }
   // Appearance fields the plan does not allow authoring fall back to default.
+  // Only a plan that was read says so: a failed read leaves the stored look.
   for (const [column, def] of Object.entries(WIDGET_CUSTOMIZATION_CAPABILITY)) {
-    if (!(column in out)) continue;
+    if (!(column in out) || ent.degraded) continue;
     if (ent.features[def.capability] === false) out[column] = def.reset;
   }
   if (ent.features.widget_business_hours === false && out.business_hours) {

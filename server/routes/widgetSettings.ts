@@ -472,6 +472,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
   }
   const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, storedDomains);
   if (!guard.ok) {
+    // A plan that could not be read refuses nothing for good: try again.
+    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
     return res.status(403).json({
       error: 'plan_upgrade_required',
       denied: guard.denied,

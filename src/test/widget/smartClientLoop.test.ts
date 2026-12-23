@@ -11,6 +11,7 @@
  *   - a new page is a new address, not every history call;
  *   - a page is scrolled by the visitor, or short once it has settled, not
  *     short while it still loads;
+ *   - a tablet is a tablet, whatever its browser calls itself;
  *   - a browser that keeps nothing of the site's still runs the messages.
  *
  * @vitest-environment jsdom
@@ -317,6 +318,31 @@ describe('how far the page was scrolled', () => {
     expect(page.bubbles()).toHaveLength(0);
     await page.advance(3_000);
     expect(page.bubbles()).toHaveLength(1);
+  });
+});
+
+describe('the visitor\'s device', () => {
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
+  it.each([
+    ['an iPad, which asks for the desktop site as a Mac', MAC, 5, 'tablet'],
+    ['an iPad on the mobile site', 'Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 5, 'tablet'],
+    ['an Android tablet', 'Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 5, 'tablet'],
+    ['Firefox on an Android tablet', 'Mozilla/5.0 (Android 14; Tablet; rv:133.0) Gecko/133.0 Firefox/133.0', 5, 'tablet'],
+    ['a Mac', MAC, 0, 'desktop'],
+    ['a Windows laptop with a touch screen', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 10, 'desktop'],
+    ['an Android phone', 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', 5, 'mobile'],
+    ['an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 5, 'mobile'],
+  ])('%s', (_name, userAgent, maxTouchPoints, device) => {
+    const page = visit({
+      rules: ['desktop', 'mobile', 'tablet'].map((value) => rule('launcher_nudge', {
+        id: value, audience_config: { match: 'all', conditions: [{ field: 'device', operator: 'equals', value }] },
+      })),
+      browser: (win) => {
+        Object.defineProperty(win.navigator, 'userAgent', { value: userAgent });
+        Object.defineProperty(win.navigator, 'maxTouchPoints', { value: maxTouchPoints });
+      },
+    });
+    expect(page.shownEvents().map((e) => e.body.rule_id)).toEqual([device]);
   });
 });
 

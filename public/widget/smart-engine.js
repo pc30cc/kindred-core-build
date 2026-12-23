@@ -1104,7 +1104,11 @@ window.__gs_smart_start = function (host, config) {
   function buildContext() {
     var q = currentQuery();
     var ua = navigator.userAgent || "";
-    var device = /iPad|Tablet/i.test(ua) ? "tablet" : (/Mobi|Android/i.test(ua) ? "mobile" : "desktop");
+    // An iPad asks for the desktop site as a Mac (only its touch screen tells
+    // it apart), and an Android tablet is the one that does not say "Mobile".
+    var tablet = /iPad|Tablet/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ||
+      (/Android/i.test(ua) && !/Mobi/i.test(ua));
+    var device = tablet ? "tablet" : (/Mobi/i.test(ua) ? "mobile" : "desktop");
     var snap = interactionSnapshot();
     return {
       masterEnabled: true,

@@ -7840,6 +7840,7 @@ const en = {
       confirm: 'Confirm & delete',
       working: 'Working...',
       backupDownloaded: 'Backup file downloaded',
+      downloadIncomplete: 'The export stopped before its end, so no file was saved. Try again.',
       restoreDone: 'Data restored successfully',
       restoreDoneSchemaKept: "Data restored. This database's structure is newer than the file's, so it was kept.",
       backupIncomplete: 'This backup file is incomplete: its download stopped half way. Nothing was changed.',

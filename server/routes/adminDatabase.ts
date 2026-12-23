@@ -67,6 +67,16 @@ const scopeSchema = z.object({
 // and stream each one in pages, writing the JSON document as we go.
 const EXPORT_PAGE_SIZE = 1000;
 
+/**
+ * Ends an export that cannot be finished. Its answer has begun, so the status
+ * can no longer say so: only a broken connection makes the browser's download
+ * fail, where a normal end would save the part as if it were the whole.
+ */
+function breakOff(res: Response, what: string, err: unknown) {
+  console.error(`[admin-database] ${what} stopped half way:`, (err as Error)?.message);
+  res.destroy();
+}
+
 adminDatabaseRouter.get('/backup', async (req, res) => {
   const actorId = await requirePlatformAdmin(req, res);
   if (!actorId) return;
@@ -120,29 +130,22 @@ adminDatabaseRouter.get('/backup', async (req, res) => {
   };
 
   let first = true;
-  let inTable = false;
   try {
     for (const table of tableNames) {
       await write(`${first ? '' : ','}${JSON.stringify(table)}:[`);
       first = false;
-      inTable = true;
       let firstRow = true;
       for await (const page of exportTablePages(sb, actorId, table, EXPORT_PAGE_SIZE)) {
         await write(`${firstRow ? '' : ','}${page.map((row) => JSON.stringify(row)).join(',')}`);
         firstRow = false;
       }
       await write(']');
-      inTable = false;
     }
     await write('}}');
     res.end();
   } catch (err) {
     if (closed) return;
-    // Headers are already sent — close the stream with an explicit error marker
-    // so a truncated backup can never be mistaken for a complete one. A table
-    // cut off mid-way is closed first so the marker is still valid JSON.
-    res.write(`${inTable ? ']' : ''}${first ? '' : ','}"__error__":${JSON.stringify(String((err as Error).message))}}}`);
-    res.end();
+    breakOff(res, 'the JSON backup', err);
   }
 });
 
@@ -174,8 +177,8 @@ adminDatabaseRouter.post('/restore', async (req, res) => {
   if (!payload || typeof payload !== 'object' || !payload.tables || typeof payload.tables !== 'object') {
     return res.status(400).json({ error: 'Invalid backup payload' });
   }
-  // The mark of an export that stopped half way: refused before the structure
-  // step below touches anything.
+  // The mark older versions left in an export that stopped half way: refused
+  // before the structure step below touches anything.
   if ('__error__' in payload.tables) {
     return res.status(400).json({ error: 'backup_incomplete' });
   }
@@ -330,20 +333,12 @@ adminDatabaseRouter.get('/dump.sql.gz', async (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.setHeader('Content-Disposition', `attachment; filename="database_${stamp}.sql.gz"`);
 
-  const gzip = createGzip({ level: 6 });
-  gzip.pipe(res);
-
   try {
-    for await (const chunk of generateSqlDump(sb, actorId, { includeSchema, includeData })) {
-      if (!gzip.write(chunk)) {
-        await new Promise<void>((resolve) => gzip.once('drain', () => resolve()));
-      }
-    }
-    gzip.end();
+    await pipeline(generateSqlDump(sb, actorId, { includeSchema, includeData }), createGzip({ level: 6 }), res);
   } catch (err) {
-    // Headers are already sent — close the archive with an explicit marker so a
-    // truncated dump can never be mistaken for a complete one.
-    gzip.end(`\n-- DUMP FAILED: ${String((err as Error).message).replace(/\n/g, ' ')}\n`);
+    // The browser went away: there is nobody left to tell.
+    if ((err as NodeJS.ErrnoException)?.code === 'ERR_STREAM_PREMATURE_CLOSE') return;
+    breakOff(res, 'the SQL dump', err);
   }
 });
 

@@ -7823,6 +7823,7 @@ const tr: TranslationKeys = {
       confirm: 'Onayla ve sil',
       working: 'Isleniyor...',
       backupDownloaded: 'Yedek dosyasi indirildi',
+      downloadIncomplete: 'Dışa aktarma yarıda kaldı, bu yüzden dosya kaydedilmedi. Tekrar deneyin.',
       restoreDone: 'Veriler geri yuklendi',
       restoreDoneSchemaKept: 'Veriler geri yuklendi. Bu veritabaninin yapisi dosyadakinden yeni oldugu icin korundu.',
       backupIncomplete: 'Bu yedek dosyasi eksik: indirme yarida kalmis. Hicbir sey degismedi.',

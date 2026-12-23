@@ -154,6 +154,9 @@ above are the ones to rely on.
   sequence, exactly as on the source; what the target gives new objects by
   default is taken back. Compare (Super Admin → Database) lists them as
   "Access rights".
+- **A download that ends is a whole one.** An export that cannot be finished
+  breaks its connection: the browser saves no file, the page says so, and the
+  reason is in the backend's log.
 - The one-click migration's "empty the target first" empties every table once,
   before the first row is copied.
 
@@ -165,8 +168,8 @@ at most 50 MB; a larger database is moved with the SQL dump or a `.dump`.
 
 - **All or nothing.** The tables are loaded in one transaction. A table that
   cannot be loaded is an error naming it, and the database stays as it was. A
-  file whose download stopped half way (it says so inside) is refused before
-  anything is touched.
+  file whose download stopped half way (one saved by an older version says so
+  inside) is refused before anything is touched.
 - **The structure** of a full backup is applied before the rows, statement by
   statement: it adds what is missing and replaces functions. When this database
   ran a migration the file was made without, its own structure is the newer one

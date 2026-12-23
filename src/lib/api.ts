@@ -1108,6 +1108,15 @@ export async function resendMyVerificationEmail(locale?: string): Promise<Resend
 
 // ─── Admin: database maintenance (backup / restore / purge) ──────
 
+/** The whole file of an export, or `download_incomplete`: the server breaks the connection of one it cannot finish. */
+async function wholeFile(res: Response): Promise<Blob> {
+  try {
+    return await res.blob();
+  } catch {
+    throw new Error('download_incomplete');
+  }
+}
+
 export async function downloadDatabaseBackup(full = false): Promise<void> {
   const res = await fetch(`${API_BASE}/api/admin/database/backup${full ? '?full=1' : ''}`, {
     credentials: 'include',
@@ -1116,7 +1125,7 @@ export async function downloadDatabaseBackup(full = false): Promise<void> {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(body.error || `API error: ${res.status}`);
   }
-  const blob = await res.blob();
+  const blob = await wholeFile(res);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -1259,7 +1268,7 @@ export async function downloadSqlDump(): Promise<void> {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(String((body as { error?: string }).error || `API error: ${res.status}`));
   }
-  const blob = await res.blob();
+  const blob = await wholeFile(res);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -941,7 +941,7 @@ class AppState(
                     if (user?.id != userId) return@onSuccess
                     // Profile set a photo while this was on its way: this
                     // answer may be from before it.
-                    if (asked == avatarSetByProfile) _avatarUrl.value = account.profile?.avatarUrl
+                    if (asked == avatarSetByProfile) setAvatar(account.profile?.avatarUrl)
                     // The name too, which the session only read at sign-in:
                     // otherwise one changed in Profile, or on the web, stays
                     // the old one in Settings' header and on a message still
@@ -970,7 +970,13 @@ class AppState(
     fun avatarChanged(url: String?) {
         if (_session.value !is Session.SignedIn) return
         avatarSetByProfile++
+        setAvatar(url)
+    }
+
+    /** On screen, and on the messages this operator sends from now on. */
+    private fun setAvatar(url: String?) {
         _avatarUrl.value = url
+        hooks.avatarChanged(url)
     }
 
     private var workspacesJob: Job? = null

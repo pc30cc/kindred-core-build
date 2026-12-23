@@ -244,6 +244,21 @@ class FastLaunchTest {
     }
 
     @Test
+    fun `the operator's own photo reaches the messages they send`() = runTest(dispatcher) {
+        val photos = mutableListOf<String?>()
+        val hooks = object : SessionHooks {
+            override fun avatarChanged(url: String?) { photos += url }
+        }
+        val app = AppState(OfflineApi(), remember(SampleApi().currentUser()), Preferences(store), hooks)
+        app.avatarUrl.first { it != null }
+        assertEquals("https://files.example/sara.jpg", photos.last())
+
+        app.avatarChanged(null)
+        assertNull(photos.last())
+        app.settle()
+    }
+
+    @Test
     fun `a name changed on the web reaches the header once the server answers`() = runTest(dispatcher) {
         val api = SlowServerApi()
         val app = AppState(api, remember(remembered), Preferences(store))

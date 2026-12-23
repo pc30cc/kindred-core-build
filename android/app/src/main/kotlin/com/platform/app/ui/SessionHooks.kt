@@ -18,6 +18,9 @@ interface SessionHooks {
 
     fun workspaceSelected(user: User, workspace: Workspace, all: List<Workspace>) {}
 
+    /** The operator's own photo, as the server has just given it; null without one. */
+    fun avatarChanged(url: String?) {}
+
     fun languageChanged(language: Language) {}
 
     /**

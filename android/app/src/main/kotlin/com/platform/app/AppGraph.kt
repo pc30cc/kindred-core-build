@@ -334,6 +334,10 @@ class AppGraph(private val app: Application) {
             session.lockedWorkspaces = workspaceIds
         }
 
+        override fun avatarChanged(url: String?) {
+            session.avatarUrl = url
+        }
+
         override fun languageChanged(language: Language) {
             session.language = language
             Notifications.ensureChannels(app, language)
@@ -397,10 +401,6 @@ class AppGraph(private val app: Application) {
             Notifications.cancelAll(app)
             diag.info("Session", "signed out: realtime off, push revoked, caches purged")
         }
-    }
-
-    fun setAvatar(url: String?) {
-        session.avatarUrl = url
     }
 
     // MARK: - Lifecycle

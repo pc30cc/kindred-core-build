@@ -128,6 +128,7 @@ import { logRun as logAiRun } from '../services/ai-agent/logs.js';
 import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason } from '../services/ai-agent/handoffState.js';
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { ensureVisitorContact } from '../services/widget/anonymousContact.js';
+import { storeMessageIdentity } from '../services/widget/messageIdentity.js';
 import { isContactIdentityConflict, placeUnverifiedIdentifiers } from '../services/widget/claimedIdentity.js';
 import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import {
@@ -2571,6 +2572,18 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       }
     }
 
+    // The contact details the site passed with identify(), on the contact
+    // this visitor already has too (a new one was made with them above).
+    // Before the message is announced and routed, which read who they are.
+    if (signedVisitorId) {
+      await storeMessageIdentity(config, supabase, {
+        workspaceId,
+        visitorId: signedVisitorId,
+        details: { name: body.visitor_name, email: body.visitor_email, phone: body.visitor_phone },
+        ipAddress: getClientIp(req),
+        cfCountry: getClientCountry(req),
+      });
+    }
 
     // NOTE: the "awaiting customer reply" resume runs AFTER the visitor
     // message is committed (below), so a failed insert can never un-park a

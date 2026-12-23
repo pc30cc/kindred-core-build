@@ -61,7 +61,7 @@ export function Composer({
   const t = useT()
   const language = useApp((s) => s.language)
   const [text, setText] = useState(() => drafts.get(draftKey) ?? '')
-  const [files, setFiles] = useState<PendingFile[]>([])
+  const [files, setFiles] = useState<PendingFile[]>(() => fileDrafts.get(draftKey) ?? [])
   const [voice, setVoice] = useState<'specialist' | 'assistant'>('specialist')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [emojiAnchor, setEmojiAnchor] = useState<HTMLElement | null>(null)
@@ -76,6 +76,21 @@ export function Composer({
   useEffect(() => {
     drafts.set(draftKey, text)
   }, [draftKey, text])
+  useEffect(() => {
+    fileDrafts.set(draftKey, files)
+  }, [draftKey, files])
+
+  // The composer on screen for a thread takes what an earlier one of the same thread hands back.
+  useEffect(() => {
+    const reread = () => {
+      setText(drafts.get(draftKey) ?? '')
+      setFiles(fileDrafts.get(draftKey) ?? [])
+    }
+    shown.set(draftKey, reread)
+    return () => {
+      if (shown.get(draftKey) === reread) shown.delete(draftKey)
+    }
+  }, [draftKey])
 
   // Grow with the text, up to about eight lines.
   useLayoutEffect(() => {
@@ -146,16 +161,22 @@ export function Composer({
       setSuggestions([])
       return
     }
+    // Only the answer for what is typed now counts: a late one would take the next Enter.
+    let current = true
     const id = setTimeout(() => {
       api
         .cannedResponses(canned.workspaceId, language, slash)
         .then((items) => {
+          if (!current) return
           setSuggestions(items.slice(0, 8))
           setHighlight(0)
         })
-        .catch(() => setSuggestions([]))
+        .catch(() => current && setSuggestions([]))
     }, 150)
-    return () => clearTimeout(id)
+    return () => {
+      current = false
+      clearTimeout(id)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slash, canned?.workspaceId, language])
 
@@ -173,10 +194,9 @@ export function Composer({
   /** Puts what was not sent back, before anything typed or added since. */
   function handBack(unsent: Unsent) {
     // Through the drafts, so it is kept even when the operator has moved to another thread.
-    const next = [unsent.text, drafts.get(draftKey)].filter(Boolean).join('\n')
-    drafts.set(draftKey, next)
-    setText(next)
-    setFiles((added) => [...unsent.files, ...added])
+    drafts.set(draftKey, [unsent.text, drafts.get(draftKey)].filter(Boolean).join('\n'))
+    fileDrafts.set(draftKey, [...unsent.files, ...(fileDrafts.get(draftKey) ?? [])])
+    shown.get(draftKey)?.()
   }
 
   function keyOf(body: string, first?: PendingFile): string {
@@ -197,7 +217,8 @@ export function Composer({
       setSayNowBusy(false)
       if (ok) {
         attempt.current = null
-        setText('')
+        drafts.set(draftKey, '')
+        shown.get(draftKey)?.()
       }
       return
     }
@@ -254,7 +275,8 @@ export function Composer({
     const clip = await recorder.stop()
     if (!clip) return
     const note: PendingFile = { id: crypto.randomUUID(), name: `voice-${Date.now()}.webm`, mime: 'audio/webm', data: clip }
-    await onSend('', [note], note.id)
+    const unsent = await onSend('', [note], note.id)
+    if (unsent) handBack(unsent)
   }
 
   const busy = sending || sayNowBusy
@@ -422,7 +444,10 @@ export function Composer({
   )
 }
 
+/** What is written and attached in each thread and not sent, and how to show it again in the composer that is on screen. */
 const drafts = new Map<string, string>()
+const fileDrafts = new Map<string, PendingFile[]>()
+const shown = new Map<string, () => void>()
 
 function SendButton({ enabled, busy, onClick, label }: { enabled: boolean; busy: boolean; onClick: () => void; label: string }) {
   return (
@@ -449,13 +474,17 @@ function CannedPicker({ open, onClose, workspaceId, onPick }: { open: boolean; o
 
   useEffect(() => {
     if (!open) return
+    let current = true
     const id = setTimeout(() => {
       api
         .cannedResponses(workspaceId, language, query)
-        .then((items) => setState({ kind: 'loaded', items }))
-        .catch((e) => setState({ kind: 'failed', missing: !!(e as { isFeatureMissing?: boolean }).isFeatureMissing }))
+        .then((items) => current && setState({ kind: 'loaded', items }))
+        .catch((e) => current && setState({ kind: 'failed', missing: !!(e as { isFeatureMissing?: boolean }).isFeatureMissing }))
     }, 200)
-    return () => clearTimeout(id)
+    return () => {
+      current = false
+      clearTimeout(id)
+    }
   }, [open, query, workspaceId, language])
 
   return (
@@ -508,8 +537,11 @@ function useRecorder() {
   const stream = useRef<MediaStream | null>(null)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
   const resolveStop = useRef<((data: Uint8Array | null) => void) | null>(null)
+  /** Goes up when a recording ends, so a microphone that opens after that is closed again. */
+  const turn = useRef(0)
 
   const cleanup = () => {
+    turn.current++
     if (timer.current) clearInterval(timer.current)
     stream.current?.getTracks().forEach((tr) => tr.stop())
     stream.current = null
@@ -526,15 +558,24 @@ function useRecorder() {
     async start() {
       if (state !== 'idle') return
       setState('starting')
+      const mine = ++turn.current
+      let opened: MediaStream
       try {
-        stream.current = await navigator.mediaDevices.getUserMedia({ audio: true })
+        opened = await navigator.mediaDevices.getUserMedia({ audio: true })
       } catch {
+        // Discarded or left meanwhile: there is nothing to tell any more.
+        if (mine !== turn.current) return
         setState('idle')
         toast.error(t('microphoneDenied'), { description: t('mediaPermission') })
         return
       }
+      if (mine !== turn.current) {
+        opened.getTracks().forEach((tr) => tr.stop())
+        return
+      }
+      stream.current = opened
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
-      const r = new MediaRecorder(stream.current, { mimeType: mime })
+      const r = new MediaRecorder(opened, { mimeType: mime })
       chunks.current = []
       r.ondataavailable = (e) => e.data.size && chunks.current.push(e.data)
       r.onstop = async () => {

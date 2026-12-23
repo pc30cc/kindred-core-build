@@ -19,7 +19,7 @@ import * as ReactDom from 'react-dom';
 import { vi } from 'vitest';
 
 // The first test of a file waits for its bundle.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 120_000 });
 
 type Packages = Record<string, unknown>;
 

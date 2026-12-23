@@ -10,6 +10,8 @@
  *          24 h answers the same ids with nothing inserted, pushed or mailed.
  *        Without client_message_id (the leave-a-message form) the request is
  *        checked, stored and answered exactly as before.
+ *        Either may name the department the visitor chose: stored on the
+ *        message, as POST /message does.
  *   The owners' mail (`offline_message_received`): the visitor's name, address
  *   and message are text, never markup, and never in the subject or the
  *   template's text part.
@@ -92,6 +94,7 @@ vi.mock('../../../server/routes/widgetAttachments.js', async (orig) => ({
 const { widgetRouter, escapeMailText } = await import('../../../server/routes/widget.js');
 const { __resetWidgetRateLimitsForTests } = await import('../../../server/services/widget/security.js');
 const { __resetEmailQuotaMemoryForTests } = await import('../../../server/services/email/sendQuota.js');
+const { invalidateDepartmentCache } = await import('../../../server/services/calls/departments.js');
 
 const app = express();
 app.use((req, _res, next) => { Object.assign(req, { serverConfig: { supabaseUrl: 'https://x.test', supabaseServiceRoleKey: 'k' } }); next(); });
@@ -368,6 +371,35 @@ describe('POST /offline-messages with client_message_id (the away thread)', () =
     expect((await leave({ message: 'hi', client_message_id: 'short' })).status).toBe(400);
     expect((await leave({ message: 'hi', client_message_id: 'x'.repeat(65) })).status).toBe(400);
     expect(state.db.inserts).toHaveLength(0);
+  });
+});
+
+describe('POST /offline-messages: the department the visitor chose', () => {
+  const BILLING = '33333333-3333-4333-8333-333333333333';
+  const NO_CHAT = '44444444-4444-4444-8444-444444444444';
+  const CMID = 'local_1760778000000_ab12cd';
+  beforeEach(() => {
+    invalidateDepartmentCache(WS);
+    state.db.tables.workspace_departments = [
+      { id: BILLING, workspace_id: WS, name: 'Billing', enabled: true, chat_enabled: true, audio_enabled: false, video_enabled: false, sort_order: 0 },
+      { id: NO_CHAT, workspace_id: WS, name: 'Phones', enabled: true, chat_enabled: false, audio_enabled: true, video_enabled: false, sort_order: 1 },
+    ];
+  });
+  afterEach(() => { invalidateDepartmentCache(WS); });
+  const stored = () => state.db.inserts.filter((i) => i.table === 'conversation_messages').map((i) => (i.row.metadata as Row).department_id);
+
+  it('is on the message, where routing reads it, for the away thread and for the form', async () => {
+    expect((await leave({ message: 'سلام', client_message_id: CMID, department_id: BILLING })).status).toBe(200);
+    expect((await leave({ message: 'سلام', email: 'ali@example.com', department_id: BILLING })).status).toBe(200);
+    expect(stored()).toEqual([BILLING, BILLING]);
+    expect(state.routed).toHaveLength(2);
+  });
+
+  it('one the workspace has no chat for, an unknown one or none is left out, and never costs the message', async () => {
+    for (const department_id of [NO_CHAT, '55555555-5555-4555-8555-555555555555', 'sales', null, undefined]) {
+      expect((await leave({ message: 'سلام', email: 'ali@example.com', department_id })).status).toBe(200);
+    }
+    expect(stored()).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

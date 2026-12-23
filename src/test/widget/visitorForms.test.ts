@@ -151,6 +151,33 @@ describe('the leave-a-message form (the team away)', () => {
     expect(h.q('[data-prechat-submit]')).toBeNull();
   });
 
+  it('the department chosen in the picker goes with the message left', async () => {
+    const DEPT = '66666666-6666-4666-8666-666666666666';
+    const h = await chat({
+      config: { availability: AWAY },
+      identity: asked,
+      api: (u) => {
+        if (u.endsWith('/api/widget/offline-messages')) return { body: { ok: true, captured: true, conversation_id: 'c-off', transitioning: false } };
+        if (!u.includes('/api/widget/departments/visible')) return undefined;
+        return {
+          body: {
+            mode: 'multi', channel: 'chat', default_department_id: null,
+            visible_departments: [
+              { id: DEPT, name: 'مالی', capabilities: { chat: true, audio: false, video: false }, online: false },
+              { id: '77777777-7777-4777-8777-777777777777', name: 'فروش', capabilities: { chat: true, audio: false, video: false }, online: false },
+            ],
+          },
+        };
+      },
+    });
+    click(h.q(`[data-dept-id="${DEPT}"]`));
+    await flush(10);
+    fill(h, { email: 'ali@example.com', message: 'فاکتور من نرسیده' });
+    click(h.q('[data-fb-submit]'));
+    await flush(20);
+    expect(offlinePosts(h).map((p) => p.body)).toEqual([expect.objectContaining({ message: 'فاکتور من نرسیده', department_id: DEPT })]);
+  });
+
   it('V-32: a way to reach the visitor is asked in words; the server\'s refusals say why', async () => {
     const answers: ApiAnswer[] = [
       { status: 400, body: { error: 'invalid_payload', details: { fieldErrors: { email: ['Invalid email'] }, formErrors: [] } } },

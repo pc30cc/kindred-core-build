@@ -1933,12 +1933,12 @@ async function signedVisitorSessionId(
 
 /**
  * The department a visitor picked (the widget's picker, GET
- * /departments/visible), as /message stores it on the message: one of this
- * workspace's enabled chat departments, else none. Routing reads it from
- * there (chatRouting.ts resolveConversationDepartment) and keeps it on the
- * conversation, where the Inbox shows it and the queue counts per
- * department (280b), so an id from elsewhere is dropped here like the
- * other lenient fields. An unreadable department list keeps the choice:
+ * /departments/visible), as /message and /offline-messages store it on the
+ * message: one of this workspace's enabled chat departments, else none.
+ * Routing reads it from there (chatRouting.ts resolveConversationDepartment)
+ * and keeps it on the conversation, where the Inbox shows it and the queue
+ * counts per department (280b), so an id from elsewhere is dropped here like
+ * the other lenient fields. An unreadable department list keeps the choice:
  * routing then checks it again against the same list.
  */
 async function widgetChatDepartmentId(config: ServerConfig, workspaceId: string, id: string | null | undefined): Promise<string | null> {
@@ -4135,6 +4135,9 @@ const offlineMessageSchema = z.object({
   email: z.string().email().max(255).optional(),
   name: z.string().max(120).optional(),
   phone: z.string().max(40).optional(),
+  // The department chosen in the widget's picker, as POST /message takes it
+  // (widgetChatDepartmentId); one that is no id never costs the message.
+  department_id: z.string().uuid().optional().nullable().catch(null),
   locale: z.string().min(2).max(10).optional(),
   honeypot: z.string().max(0).optional(),
 });
@@ -4219,7 +4222,7 @@ async function priorOfflineCapture(
 async function appendAwayMessage(
   config: ServerConfig,
   supabase: ReturnType<typeof getServiceClient>,
-  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; locale?: string },
+  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; locale?: string },
 ): Promise<{ messageId: string } | null> {
   const findPrior = async () => {
     const { data } = await supabase
@@ -4239,7 +4242,10 @@ async function appendAwayMessage(
     conversation_id: input.conversationId,
     sender_type: 'contact',
     body: input.message,
-    metadata: { source: 'offline_capture', visitor_id: input.visitorId, client_message_id: input.clientMessageId },
+    metadata: {
+      source: 'offline_capture', visitor_id: input.visitorId, client_message_id: input.clientMessageId,
+      ...(input.departmentId ? { department_id: input.departmentId } : {}),
+    },
   }).select('id, conversation_id, sender_type, body, created_at, metadata, seen_at').single();
   if (error || !row) {
     // Lost the race against a concurrent retry of the same message.
@@ -4385,6 +4391,9 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     }
   }
 
+  // Stored on the message, where routing reads the visitor's choice.
+  const departmentId = await widgetChatDepartmentId(config, workspace_id, parsed.data.department_id);
+
   // The away thread's first message while the visitor has a live
   // conversation (another tab, a stale fresh one): it goes on there
   // (appendAwayMessage), never in a second conversation, and the widget
@@ -4405,6 +4414,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
         name: name ? name.trim() || null : null,
         email: email ? email.trim().toLowerCase() : null,
         phone: normalizeVisitorPhone(phone),
+        departmentId,
         locale: locale || undefined,
       });
       if (!appended) return res.status(500).json({ error: 'capture_failed' });
@@ -4572,7 +4582,11 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     conversation_id: conv.id,
     sender_type: 'contact',
     body: message,
-    metadata: { source: 'offline_capture', visitor_id: visitorId, ...(clientMessageId ? { client_message_id: clientMessageId } : {}) },
+    metadata: {
+      source: 'offline_capture', visitor_id: visitorId,
+      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+      ...(departmentId ? { department_id: departmentId } : {}),
+    },
   }).select('id').single();
 
   // A message left while nobody was there is still a customer's message: on

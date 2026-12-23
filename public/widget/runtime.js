@@ -5465,6 +5465,8 @@
         if (payload.name) body.name = payload.name;
         if (payload.email) body.email = payload.email;
         if (payload.phone) body.phone = Util.asciiDigits(payload.phone);
+        var departmentId = ctx.departments && ctx.departments.getSelectedId();
+        if (departmentId) body.department_id = departmentId;
         if (identity.privacyAccepted()) body.privacy_consent = true;
 
         ctx.fetchWith(ctx.apiBase + '/api/widget/offline-messages', {

@@ -211,6 +211,7 @@ vi.mock('../../../server/routes/widgetDepartments.js', () => ({ widgetDepartment
 vi.mock('../../../server/routes/widgetCallInvitations.js', () => ({ widgetCallInvitationsRouter: express.Router() }));
 
 const { widgetRouter } = await import('../../../server/routes/widget.js');
+const { invalidateDepartmentCache } = await import('../../../server/services/calls/departments.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -775,6 +776,18 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(state.aiRuns).toEqual([]);
     expect(state.restores).toEqual([expect.objectContaining({ conversationId: live.id, reason: 'platform_ai_disabled' })]);
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, platformAiOff: true, quiet: true })]);
+  });
+
+  it('the department the visitor chose is on the message, where routing reads it', async () => {
+    const BILLING = '66666666-6666-4666-8666-666666666666';
+    invalidateDepartmentCache(WS);
+    state.db.tables.workspace_departments = [
+      { id: BILLING, workspace_id: WS, name: 'Billing', enabled: true, chat_enabled: true, audio_enabled: false, video_enabled: false, sort_order: 0 },
+    ];
+    const live = conversation({ status: 'open' });
+    await away({ department_id: BILLING });
+    invalidateDepartmentCache(WS);
+    expect(messagesOf(live.id)[0].metadata).toMatchObject({ source: 'offline_capture', department_id: BILLING });
   });
 
   it('a retry of it answers the same message, with no second row', async () => {

@@ -118,7 +118,8 @@ stands rather than Manual.
 2. **The chosen department's operators** who receive chats and are available.
    If none is available, the whole team, unless the Super Admin turned "Use
    the general pool" off (then the chat waits for the department). No
-   department chosen: the whole team.
+   department chosen: the whole team. A message left while the team is away
+   (the away thread or the leave-a-message form) carries the choice too.
 3. Among them, by the workspace's **mode**:
    - **Auto**: the one with the fewest open and waiting-on-visitor
      conversations right now (not spam); on a tie, whoever received one

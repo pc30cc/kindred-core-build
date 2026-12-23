@@ -776,6 +776,7 @@
       if (c.name) body.name = c.name;
       if (c.email) body.email = c.email;
       if (c.phone) body.phone = c.phone;
+      if (req.departmentId) body.department_id = req.departmentId;
       captured[id] = 1;
       later = [];
       for (var k = 0; k < held.length; k++) if (held[k] !== id) later.push(held[k], null);

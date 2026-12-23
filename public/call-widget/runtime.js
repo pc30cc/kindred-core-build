@@ -877,6 +877,11 @@
     try { window.sessionStorage.setItem(this.activeSessionKey, this.session); } catch (_) {}
   };
 
+  /** The session of the call this browser tab was in, kept over a refresh or a click to the site's next page. */
+  CallCenterWidgetCtor.prototype._ownSession = function () {
+    try { return window.sessionStorage.getItem(this.activeSessionKey); } catch (_) {}
+  };
+
   CallCenterWidgetCtor.prototype.clearActiveSession = function () {
     // The call is over for the site's other pages too.
     if (this._bc && !this.heldCall) {
@@ -938,13 +943,8 @@
     }
     var headers = { 'Content-Type': 'application/json' };
     if (this.session) headers['x-cc-session'] = this.session;
-    try {
-      if (this.activeSessionKey) {
-        var activeSession = window.sessionStorage.getItem(this.activeSessionKey);
-        if (activeSession) headers['x-cc-active-call'] = activeSession;
-      }
-    } catch (_) {}
-    var self = this;
+    var self = this, mine = this._ownSession();
+    if (mine) headers['x-cc-active-call'] = mine;
     return fetch(this.apiBase + path, {
       method: opts.method || 'GET',
       headers: Object.assign(headers, opts.headers || {}),
@@ -1747,12 +1747,13 @@
       self.open = true;
       self._enter(ac, true);
     };
-    var wait, bc = this._tabs(ac.call_id, function (said) {
+    // This tab's own call goes on at once; a page of another tab asks first.
+    var wait, bc = !this._ownSession() && this._tabs(ac.call_id, function (said) {
       if (said !== 'held' || !idle()) return;
       clearTimeout(wait);
       self._elsewhere(ac);
     });
-    if (!bc) { go(); return; }
+    if (!bc) return go();
     wait = setTimeout(go, 250);
     bc.postMessage('ask');
   };
@@ -1761,7 +1762,8 @@
   // one identity per call, so one page holds it, the last that entered it.
   // The pages speak over a BroadcastChannel named by the call (`ask`: does a
   // page hold it? `held`; `take`: it goes on here; `free`: it is over), open
-  // only while there is such a call. A browser without one resumes at once.
+  // only while there is such a call. Without one, LiveKit's word that the
+  // identity joined again does the same (connectMedia).
   CallCenterWidgetCtor.prototype._tabs = function (id, heard) {
     var bc = null;
     if (this._bc) this._bc.close();

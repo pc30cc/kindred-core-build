@@ -24,8 +24,8 @@
 import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/test';
 import { AssetServer, CORS, applyStep, attachFakeMedia, runAction, typeOf, type Mode } from './callScreens';
 import {
-  BRAND_INFO, CALL_ID, DEMO, DESKTOP_VIEWPORT, PHONE_VIEWPORT, SAFE_AREA, SITE_ORIGIN, WIDGET_ORIGIN, WORKSPACE_ID,
-  baseBootstrap, frozenNow, mergeJson,
+  ACTIVE_SESSION_KEY, BRAND_INFO, CALL_ID, DEMO, DESKTOP_VIEWPORT, PHONE_VIEWPORT, SAFE_AREA, SITE_ORIGIN, WIDGET_ORIGIN, WORKSPACE_ID,
+  baseBootstrap, frozenNow, mergeJson, resumedCallStorage,
   type Brand, type CallState, type FieldStep, type JsonObject,
 } from './callScreensFixture';
 import { NAME_SHIM } from './callReference';
@@ -357,7 +357,7 @@ export interface CallWin {
   __ccwAudio?: { isActive(): boolean; isMuted(): boolean; needsGesture(): boolean };
 }
 
-export const ACTIVE_SESSION_KEY = `ccw_active_call_session:${WORKSPACE_ID}:${WIDGET_ORIGIN}`;
+export { ACTIVE_SESSION_KEY };
 
 export class CallSession {
   readonly server = new FakeCallServer();
@@ -643,6 +643,7 @@ export async function openFixtureState(browser: Browser, brand: Brand, state: Ca
   const status = state.live.status;
   const s = await openCallSession(browser, {
     brand, mobile: !!state.live.mobile, boot: state.live.boot, clock: 'fixed',
+    sessionStorage: resumedCallStorage(state.live.boot),
     intercept: status ? (r) => (r.path === `/api/call-widget/calls/${CALL_ID}/status` ? { json: status } : undefined) : undefined,
     ...extra,
   });

@@ -40,11 +40,11 @@ function browser() {
 }
 
 /** A page of the site: with `resumes`, its bootstrap finds the visitor's call. */
-function tab(s: CallServerState, opts: { setup?: MountOptions['setup']; resumes?: boolean; bootstrap?: Record<string, unknown> } = {}) {
+function tab(s: CallServerState, opts: { setup?: MountOptions['setup']; resumes?: boolean; mountExtra?: Record<string, unknown>; bootstrap?: Record<string, unknown> } = {}) {
   const api = fakeApi(callRoutes(s, (req) => (req.path.endsWith('/calls/request')
     ? { body: { status: opts.resumes === false ? 'queued' : 'resumed', call_id: 'c1', session: 'S1', call_state: s.state, call_type: 'audio', queue_position: 1 } } : undefined)));
   const m = mountCallWidget({
-    locale: 'en', now: NOW, liveKit: true, fetch: api.fetch, setup: opts.setup,
+    locale: 'en', now: NOW, liveKit: true, fetch: api.fetch, setup: opts.setup, mountExtra: opts.mountExtra,
     bootstrap: {
       ...(opts.resumes === false ? {} : { active_call: { call_id: 'c1', state: s.state, session: 'S1', call_type: 'audio', created_at: new Date(NOW - 60_000).toISOString(), queue_position: 1 } }),
       ...opts.bootstrap,
@@ -154,7 +154,18 @@ describe('a second page of the site during a call', () => {
 });
 
 describe('a page alone with its call', () => {
-  it('a refresh or a click to another page resumes it as before', async () => {
+  it('a refresh or a click to the site\'s next page goes on with it at once', () => {
+    const b = browser();
+    const key = 'ccw_active_call_session:t';
+    const { c } = tab({ state: 'active' }, {
+      mountExtra: { activeSessionKey: key },
+      setup: (win) => { b.setup(win); (win as unknown as Window).sessionStorage.setItem(key, 'S1'); },
+    });
+    expect(c.callId).toBe('c1');
+    expect(c.open).toBe(true);
+  });
+
+  it('a new page, no other holding the call, continues it a moment later', async () => {
     const b = browser();
     const s: CallServerState = { state: 'active' };
     const { m, c } = tab(s, b);

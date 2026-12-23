@@ -77,7 +77,7 @@ import type { Edition } from '../../shared/edition.js';
 import { widgetDateHints } from '../../shared/widgetTemplates.js';
 import { callLauncherNeedsPresence, resolveCallLauncher, type CallLauncherStyle } from '../../shared/callLauncherStyles.js';
 import { CALLBACK_BOOKING_MAX_AHEAD_MS, computeCallbackSlots, isBookableSlot, type CallbackSlot } from '../../shared/callbackSlots.js';
-import { visitorPageUrl } from '../../shared/callCenter/visitorPageUrl.js';
+import { shortPageUrl, visitorPageUrl } from '../../shared/callCenter/visitorPageUrl.js';
 import { INTL_BRAND } from '../../shared/internationalMode.js';
 import { WEBYAR_BRAND, isWebyarKitEdition } from '../../shared/webyarBrand.js';
 import { resolveBrandAssets } from '../services/platformBrandAssets.js';
@@ -1102,14 +1102,19 @@ function getSession(req, config: ServerConfig) {
 }
 
 // ── Request a call ────────────────────────────────────────────────────────
+// The page the visitor is on is context for the operator, never a reason to
+// refuse them: a long address is kept without its query, a long title by its
+// first 500 characters.
+const pageUrlField = z.string().transform(shortPageUrl).optional().nullable();
+const pageTitleField = z.string().transform((s) => (s.length > 500 ? [...s].slice(0, 500).join('') : s)).optional().nullable();
 const requestSchema = z.object({
   call_type: z.enum(['voice', 'video']),
   visitor_name: z.string().max(120).optional().nullable(),
   visitor_email: z.string().email().max(200).optional().nullable(),
   visitor_phone: z.string().max(40).optional().nullable(),
   subject: z.string().max(500).optional().nullable(),
-  page_url: z.string().max(2000).optional().nullable(),
-  page_title: z.string().max(500).optional().nullable(),
+  page_url: pageUrlField,
+  page_title: pageTitleField,
   consent_recording: z.boolean().optional(),
   recording_consent: z.boolean().optional(),
   recording_consent_at: z.string().datetime().optional().nullable(),
@@ -1747,7 +1752,7 @@ const callbackSchema = z.object({
   channel: z.enum(['audio', 'video']).optional().nullable(),
   urgency: z.enum(['normal', 'urgent']).optional().nullable(),
   scheduled_for: z.string().datetime().optional().nullable(),
-  page_url: z.string().max(2000).optional().nullable(),
+  page_url: pageUrlField,
   department_id: z.string().uuid().optional().nullable(),
   /** Anti-bot: invisible field that humans never fill. */
   hp_company: z.string().max(200).optional().nullable(),

@@ -6,12 +6,13 @@
  * scheme and host, shared/callCenter/visitorPageUrl.ts); anything else is
  * stored as null, and the call or callback goes ahead. What is stored has no
  * fragment and no credential or contact detail in its query
- * (shared/pageUrlPrivacy.ts).
+ * (shared/pageUrlPrivacy.ts). An address or a title longer than what is kept
+ * is shortened, never a reason to refuse the visitor.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, fakeClient } from './fakeDb';
 import { startTestServer } from './callWidgetHttp';
-import { httpPageUrl, pageLinkLabel, visitorPageUrl } from '../../../shared/callCenter/visitorPageUrl';
+import { httpPageUrl, pageLinkLabel, shortPageUrl, visitorPageUrl } from '../../../shared/callCenter/visitorPageUrl';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => fakeClient }));
@@ -113,6 +114,23 @@ describe('visitorPageUrl (the rule)', () => {
   });
 });
 
+/** A page of `n` characters: the query makes it long, or the path itself. */
+const longQuery = (n: number) => `${ORIGIN}/search?q=`.padEnd(n, 'x');
+const longPath = (n: number) => `${ORIGIN}/`.padEnd(n, 'x');
+
+describe('shortPageUrl', () => {
+  it('leaves an address of up to 2,000 characters as it is', () => {
+    for (const raw of [LEGIT, longQuery(2000), 'not a url']) expect(shortPageUrl(raw)).toBe(raw);
+  });
+
+  it('keeps the page of a longer one without its query, and nothing when the page alone is too long', () => {
+    expect(shortPageUrl(longQuery(2001))).toBe(`${ORIGIN}/search`);
+    expect(shortPageUrl(`${LEGIT}${'x'.repeat(2000)}`)).toBe(`${ORIGIN}/checkout`);
+    expect(shortPageUrl(longPath(2001))).toBeNull();
+    expect(shortPageUrl('x'.repeat(2001))).toBeNull();
+  });
+});
+
 db.platform_call_center_settings = [{
   singleton: true, call_center_enabled: true, voice_calls_enabled: true, video_calls_enabled: true, callback_requests_enabled: true,
   call_recording_enabled: false, departments_enabled: false, ringback_enabled: false, ringback_mode: 'off', ringback_queue_audio_paths: {},
@@ -150,10 +168,10 @@ beforeEach(async () => {
   session = boot.body.session;
 });
 
-async function requestCall(pageUrl: string) {
+async function requestCall(pageUrl: string, pageTitle = 'https://shop.example/checkout') {
   const res = await server.post<{ status?: string; call_id?: string; error?: string }>(
     '/api/call-widget/calls/request',
-    { call_type: 'voice', page_url: pageUrl, page_title: 'https://shop.example/checkout' },
+    { call_type: 'voice', page_url: pageUrl, page_title: pageTitle },
     { 'x-cc-session': session },
   );
   expect(res.status, res.text).toBe(200);
@@ -179,6 +197,16 @@ describe('POST /calls/request', () => {
     expect(await requestCall(LEGIT)).toEqual({ stored: KEPT, logged: KEPT, origin: ORIGIN });
   });
 
+  it.each([['query', longQuery(2531), `${ORIGIN}/search`], ['path', longPath(2531), null]])('a page with a long %s still calls, its address without it', async (_part, pageUrl, kept) => {
+    expect(await requestCall(pageUrl)).toEqual({ stored: kept, logged: kept, origin: ORIGIN });
+  });
+
+  it('a page with a long title still calls: the title by its first 500 characters', async () => {
+    // Cut between characters, never inside one (an emoji is two code units).
+    await requestCall(LEGIT, `${'a'.repeat(499)}😀😀`);
+    expect(db.call_sessions.at(-1)?.page_title).toBe(`${'a'.repeat(499)}😀`);
+  });
+
   it.each(HOSTILE)('stores no page for %j, and the call still starts', async (pageUrl) => {
     expect(await requestCall(pageUrl)).toEqual({ stored: null, logged: null, origin: ORIGIN });
   });
@@ -187,6 +215,10 @@ describe('POST /calls/request', () => {
 describe('POST /callbacks/request', () => {
   it('stores the page the widget sends', async () => {
     expect(await requestCallback(LEGIT)).toBe(KEPT);
+  });
+
+  it('a page with a long address still asks for its callback', async () => {
+    expect(await requestCallback(longQuery(2531))).toBe(`${ORIGIN}/search`);
   });
 
   it.each(HOSTILE)('stores no page for %j, and the callback is still taken', async (pageUrl) => {

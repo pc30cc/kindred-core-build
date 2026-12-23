@@ -98,7 +98,8 @@ export function getAppDateLocale(): AppDateLocale {
 
 /** Map an app locale (or raw BCP47 tag) to a calendar-correct BCP47 tag. */
 export function resolveDateLocale(locale?: string | string[] | null): string | string[] | undefined {
-  if (locale == null) return bcp47(activeLocale);
+  // An empty list names no locale either (`toLocaleString([], …)`).
+  if (locale == null || (Array.isArray(locale) && locale.length === 0)) return bcp47(activeLocale);
   if (Array.isArray(locale)) return locale.map((l) => resolveDateLocale(l) as string);
   if (locale === 'fa' || locale.startsWith('fa-') || locale.startsWith('fa_')) {
     // Iran: Jalali (an explicit persian-calendar tag is kept as given).

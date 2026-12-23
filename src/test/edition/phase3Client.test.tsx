@@ -45,8 +45,10 @@ import {
   formatLongDate,
   formatPattern,
   getAppCalendar,
+  getAppDateLocale,
   resolveDateLocale,
   setAppCalendar,
+  setAppDateLocale,
 } from '@/lib/date';
 import { artDateTag } from '@/themes/art/charts/format';
 import { defaultPhoneCountry, isValidIntlPhone, normalizeIntlPhone, sanitizeIntlPhoneInput } from '@/lib/phone-countries';
@@ -98,6 +100,20 @@ describe('src/lib/date.ts — the Persian calendar follows the edition', () => {
     expect(resolveDateLocale('tr')).toBe('tr-TR');
     expect(artDateTag('fa')).toBe('fa-IR-u-ca-gregory');
     expect(artDateTag('en')).toBe('en-US');
+  });
+
+  it('an empty list names no locale: the dashboard\'s, as with none given', () => {
+    rememberEdition('iran');
+    const before = getAppDateLocale();
+    try {
+      for (const locale of ['fa', 'en', 'tr'] as const) {
+        setAppDateLocale(locale);
+        expect(resolveDateLocale([])).toBe(resolveDateLocale());
+      }
+      expect(resolveDateLocale(['fa', 'en'])).toEqual(['fa-IR-u-ca-persian', 'en-US']);
+    } finally {
+      setAppDateLocale(before);
+    }
   });
 
   it('an explicit calendar override wins (tests, previews)', () => {

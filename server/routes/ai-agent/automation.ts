@@ -314,8 +314,14 @@ automationRouter.post('/topics/seed-defaults', async (req: Request, res: Respons
     system: true,
   }));
   if (toInsert.length === 0) return res.json({ ok: true, created: 0 });
-  const { data, error } = await sb.from('ai_agent_topics').insert(toInsert).select('*');
-  if (error) return res.status(500).json({ error: error.message });
+  // Seeded twice at once: a topic the other request added stays as it is.
+  const { data, error } = await sb.from('ai_agent_topics')
+    .upsert(toInsert, { onConflict: 'workspace_id,slug', ignoreDuplicates: true })
+    .select('id');
+  if (error) {
+    console.error('[ai-agent] default topics seed failed:', error.message);
+    return res.status(500).json({ error: 'topics_seed_failed' });
+  }
   return res.json({ ok: true, created: data?.length ?? 0 });
 });
 

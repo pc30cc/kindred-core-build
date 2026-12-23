@@ -132,7 +132,8 @@ export async function enqueueCall(
 
   const sb = getServiceClient(config);
   // Reuse an active entry for the same visitor+channel if present.
-  if (input.visitorSessionId) {
+  const activeEntry = async (): Promise<QueueEntry | null> => {
+    if (!input.visitorSessionId) return null;
     const { data: existing } = await sb
       .from('call_queue_entries')
       .select('*')
@@ -141,8 +142,10 @@ export async function enqueueCall(
       .eq('channel', input.channel)
       .in('state', ['queued', 'offered'])
       .maybeSingle();
-    if (existing) return existing as QueueEntry;
-  }
+    return (existing as QueueEntry | null) ?? null;
+  };
+  const existing = await activeEntry();
+  if (existing) return existing;
 
   const { data, error } = await sb
     .from('call_queue_entries')
@@ -159,6 +162,11 @@ export async function enqueueCall(
     })
     .select('*')
     .single();
+  if (error?.code === '23505') {
+    // Asked twice at once: the other request made the entry in between.
+    const made = await activeEntry();
+    if (made) return made;
+  }
   if (error || !data) throw new Error(error?.message || 'enqueue_failed');
 
   await publishQueueEvent(config, input.workspaceId, {

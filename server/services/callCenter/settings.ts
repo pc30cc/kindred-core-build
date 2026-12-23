@@ -177,6 +177,14 @@ export async function getPlatformCallCenterSettings(
       .select('*')
       .maybeSingle();
     row = ins.data;
+    if (ins.error?.code === UNIQUE_VIOLATION) {
+      // Another first read made it in between: that row is the one.
+      const again = await sb.from('platform_call_center_settings').select('*').eq('singleton', true).maybeSingle();
+      if (again.error) throw again.error;
+      row = again.data;
+    } else if (ins.error) {
+      throw ins.error;
+    }
   }
   const value = row as PlatformCallCenterSettings;
   _platformCache = { value, at: Date.now() };
@@ -200,6 +208,9 @@ export async function updatePlatformCallCenterSettings(
   return data as PlatformCallCenterSettings;
 }
 
+/** PostgreSQL's unique_violation: another request made the row first. */
+const UNIQUE_VIOLATION = '23505';
+
 function generatePublicKey(): string {
   return 'cck_' + crypto.randomBytes(18).toString('base64url');
 }
@@ -208,18 +219,20 @@ export async function getOrCreateWorkspaceSettings(
   config: ServerConfig,
   workspaceId: string,
 ): Promise<WorkspaceCallCenterSettings> {
+  const existing = await findWorkspaceSettings(config, workspaceId);
+  if (existing) return existing;
   const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('call_center_settings')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .maybeSingle();
-  if (data) return data as WorkspaceCallCenterSettings;
   const { data: created, error } = await sb
     .from('call_center_settings')
     .insert({ workspace_id: workspaceId, public_key: generatePublicKey() })
     .select('*')
     .maybeSingle();
+  if (error?.code === UNIQUE_VIOLATION) {
+    // The panel asks from several places at once: another first read made
+    // the row in between, and that row is the workspace's.
+    const made = await findWorkspaceSettings(config, workspaceId);
+    if (made) return made;
+  }
   if (error) throw error;
   // The call widget bootstrap and the chat widget's call channels, on every process.
   publishCacheInvalidation([`widget:${workspaceId}`]);

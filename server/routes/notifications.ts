@@ -196,17 +196,18 @@ notificationsRouter.patch('/prefs', async (req, res) => {
 
     const sb = getServiceClient(config);
 
-    const { data: existing } = await sb
+    const findRow = () => sb
       .from('user_notification_prefs')
       .select('id')
       .eq('user_id', user.id)
       .eq('platform', platform)
       .is('workspace_id', null)
       .maybeSingle();
+    let { data: existing } = await findRow();
 
     // Written with the new switches, and — on a database without them yet —
     // again without, so the rest of the change still saves.
-    const write = (patch: Record<string, unknown>, columns: string) => existing?.id
+    const writeOnce = (patch: Record<string, unknown>, columns: string) => existing?.id
       ? sb
         .from('user_notification_prefs')
         .update(patch)
@@ -218,6 +219,13 @@ notificationsRouter.patch('/prefs', async (req, res) => {
         .insert({ user_id: user.id, workspace_id: null, platform, ...patch })
         .select(columns)
         .maybeSingle();
+    // Two first saves at once: the second finds the row the first one made.
+    const write = async (patch: Record<string, unknown>, columns: string) => {
+      const saved = await writeOnce(patch, columns);
+      if (saved.error?.code !== '23505' || existing?.id) return saved;
+      ({ data: existing } = await findRow());
+      return existing?.id ? writeOnce(patch, columns) : saved;
+    };
 
     let { data, error } = await write(parsed.data, COLUMNS);
     if (isMissingColumn(error)) ({ data, error } = await write(withoutEventKeys(parsed.data), LEGACY_COLUMNS));

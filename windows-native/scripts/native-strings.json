@@ -1,5 +1,6 @@
 {
   "en": {
+    "sendFailedTo": "Your message to {name} was not sent",
     "emailCompose": "Write email",
     "emailUnreadCount": "{n} unread",
     "emailFilterAll": "All",
@@ -492,6 +493,7 @@
     "clearCacheAllConfirm": "Delete everything Webyar has saved on this PC? You stay signed in and nothing is removed from your conversations."
   },
   "fa": {
+    "sendFailedTo": "پیام شما به {name} ارسال نشد",
     "emailCompose": "نوشتن ایمیل",
     "emailUnreadCount": "{n} خوانده‌نشده",
     "emailFilterAll": "همه",
@@ -984,6 +986,7 @@
     "clearCacheAllConfirm": "همه‌ی داده‌هایی که وب‌یار روی این کامپیوتر ذخیره کرده پاک شود؟ از حساب خارج نمی‌شوید و چیزی از گفتگوهایتان حذف نمی‌شود."
   },
   "tr": {
+    "sendFailedTo": "{name} için yazdığınız mesaj gönderilmedi",
     "emailCompose": "E-posta yaz",
     "emailUnreadCount": "{n} okunmamış",
     "emailFilterAll": "Tümü",

@@ -957,8 +957,15 @@ public sealed partial class EmailPage : Page
     private void ClearSent(Draft sent)
     {
         SetStatus(null);
+        var rest = MailDraftText.AfterSend(sent.Body, MailText.Normalize(BodyBox.Text));
         if (sent.Mode == ComposeMode.New)
         {
+            if (rest.Trim().Length > 0)
+            {
+                BodyBox.Text = rest.TrimStart('\r');
+                BodyBox.SelectionStart = BodyBox.Text.Length;
+                return;
+            }
             _composer.Turn();
             BodyBox.Text = string.Empty;
             SubjectBox.Text = string.Empty;
@@ -966,7 +973,6 @@ public sealed partial class EmailPage : Page
             ShowState(ReadState.Placeholder);
             return;
         }
-        var rest = MailDraftText.AfterSend(sent.Body, MailText.Normalize(BodyBox.Text));
         if (_mode != sent.Mode)
         {
             // The same thread, but another kind of mail was started while this one was on its way.

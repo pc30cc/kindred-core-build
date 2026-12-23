@@ -327,6 +327,34 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
     });
   }
 
+  // The fonts stylesheet sits in the customer's own <head>, after the site's
+  // CSS: a face there under a family the site may have too (IRANSans, Figtree)
+  // redraws the site's text with the widget's file. The widgets' families
+  // carry a name of their own, and the widgets' stylesheets name those.
+  it('every face has a family name of the widgets\' own, and no stylesheet names a family nobody declares', () => {
+    const families = new Set(fontsStylesheets.flatMap((s) => parseFaces(read(`${CHAT_DIR}/${s}`))).map((f) => f.family));
+    expect(families.size).toBeGreaterThan(0);
+    for (const f of families) expect(f, `"${f}" may be the site's own family`).toMatch(/WY$/);
+    const SYSTEM = new Set(['Segoe UI', 'SF Mono']);
+    const sheets = unique([
+      ...fontsStylesheets.map((s) => `${CHAT_DIR}/${s}`),
+      ...chatTemplates.flatMap((t) => [t.style, t.skin].filter(Boolean).map((f) => `${CHAT_DIR}/${f}`)),
+      ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
+      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`,
+    ]);
+    let named = 0;
+    for (const sheet of sheets) {
+      postcss.parse(read(sheet)).walkDecls(/^(?:font|font-family|--font|--gs-presentation-font)$/, (decl) => {
+        for (const [, family] of decl.value.matchAll(/['"]([^'"]+)['"]/g)) {
+          if (SYSTEM.has(family)) continue;
+          named += 1;
+          expect(families.has(family), `${sheet}:${decl.source?.start?.line} names "${family}"`).toBe(true);
+        }
+      });
+    }
+    expect(named).toBeGreaterThan(0);
+  });
+
   it('every font file is named by a fonts stylesheet, and no two files are the same bytes', () => {
     const faces = fontsStylesheets.flatMap((s) => parseFaces(read(`${CHAT_DIR}/${s}`)));
     const named = new Set(faces.map((f) => f.file));
@@ -334,7 +362,7 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
     const all = readdirSync(resolve(ROOT, FONT_DIR));
     for (const f of all.filter((n) => n.endsWith('.txt'))) {
       const family = (f.match(/^OFL-([A-Za-z]+)\.txt$/) || [])[1];
-      expect(family && faces.some((face) => face.family === family), `${FONT_DIR}/${f}: not the licence of a shipped family`).toBe(true);
+      expect(family && faces.some((face) => face.family === `${family}WY`), `${FONT_DIR}/${f}: not the licence of a shipped family`).toBe(true);
     }
     const files = all.filter((n) => !n.endsWith('.txt'));
     for (const f of files) {

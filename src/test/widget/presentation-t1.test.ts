@@ -162,7 +162,7 @@ describe('t1: registration', () => {
       expect(asked).toEqual(['500 16px InterWY']);
       asked.length = 0;
       await w.__gs_presentation_t1.prepare({ locale: 'fa' });
-      expect(asked).toEqual(['400 16px IRANSans', '500 16px IRANSans', '600 16px IRANSans']);
+      expect(asked).toEqual(['400 16px IRANSansWY', '500 16px IRANSansWY', '600 16px IRANSansWY']);
     } finally {
       Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
     }
@@ -2088,8 +2088,8 @@ describe('t1-intl: the International edition\'s skin over t1 (presentation-t1-in
   });
 
   it('Persian keeps IRANSans first; left-to-right text leads with Figtree', () => {
-    expect(SKIN).toContain(".panel { color: #16142B; font-family: 'IRANSans', 'Figtree',");
-    expect(SKIN).toContain(".panel[dir='ltr'], .smart-nudge[dir='ltr'] { font-family: 'Figtree', 'IRANSans',");
+    expect(SKIN).toContain(".panel { color: #16142B; font-family: 'IRANSansWY', 'FigtreeWY',");
+    expect(SKIN).toContain(".panel[dir='ltr'], .smart-nudge[dir='ltr'] { font-family: 'FigtreeWY', 'IRANSansWY',");
     expect(SKIN).not.toMatch(/@font-face|@import/);
   });
 

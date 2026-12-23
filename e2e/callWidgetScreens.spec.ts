@@ -258,7 +258,7 @@ for (const brand of BRANDS) {
         }
         // The design's fonts are Vazirmatn / DM Mono; production names IRANSans for Persian and Figtree for Respok (D3, §8.3 #1).
         const first = live.font.split(',')[0].replace(/["']/g, '').trim();
-        const wantFont = BRAND_INFO[brand].locale === 'fa' ? 'IRANSans' : 'Figtree';
+        const wantFont = BRAND_INFO[brand].locale === 'fa' ? 'IRANSansWY' : 'FigtreeWY';
         if (first !== wantFont) problems.push(`${accent} font: ${live.font} (expected ${wantFont} first)`);
         if (isDefault) {
           for (const r of ['sm', 'md', 'lg'] as const) {

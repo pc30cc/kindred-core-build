@@ -1900,7 +1900,7 @@
     var loads = [];
     if (persian) {
       [400, 500, 600].forEach(function (weight) {
-        loads.push(document.fonts.load(weight + ' 16px IRANSans', 'سلام دنیا'));
+        loads.push(document.fonts.load(weight + ' 16px IRANSansWY', 'سلام دنیا'));
       });
     }
     if (!persian || c.templateId === 'intl') loads.push(document.fonts.load('500 16px InterWY', 'Aa'));

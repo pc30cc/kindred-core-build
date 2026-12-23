@@ -98,14 +98,14 @@
   background: #fff;
   box-shadow: 0 0 0 1px rgba(15, 18, 23, .05), 0 14px 32px -14px rgba(15, 18, 23, .22), 0 50px 100px -40px rgba(15, 18, 23, .38);
   color: #0F1217;
-  font: 14px/1.7 'IRANSans', 'InterWY', system-ui, sans-serif;
+  font: 14px/1.7 'IRANSansWY', 'InterWY', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   opacity: 0;
   transform: translateY(36px) scale(.9);
   pointer-events: none;
   transition: opacity .2s ease, transform .26s cubic-bezier(.55, 0, .75, .2);
 }
-.panel[dir='ltr'] { font-family: 'InterWY', 'IRANSans', system-ui, sans-serif; }
+.panel[dir='ltr'] { font-family: 'InterWY', 'IRANSansWY', system-ui, sans-serif; }
 .panel.bottom-right { right: 0; bottom: 0; transform-origin: bottom right; }
 .panel.bottom-left { left: 0; bottom: 0; transform-origin: bottom left; }
 .panel.visible { opacity: 1; transform: none; pointer-events: auto; animation: t1-open .38s var(--wy-ease); }

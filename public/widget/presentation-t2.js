@@ -2035,7 +2035,7 @@
     var lang = String(c.locale || 'fa').toLowerCase().split('-')[0];
     var fa = lang === 'fa';
     var loads = (fa ? [400, 500, 600] : [500]).map(function (w) {
-      return document.fonts.load(w + (fa ? ' 16px IRANSans' : /-intl$/.test(c.templateId) ? ' 16px Figtree' : ' 16px InterWY'),
+      return document.fonts.load(w + (fa ? ' 16px IRANSansWY' : /-intl$/.test(c.templateId) ? ' 16px FigtreeWY' : ' 16px InterWY'),
         fa ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () { return []; });
     });
     return Promise.race([

@@ -1980,8 +1980,8 @@ describe('t2-intl: the International edition\'s skin over t2 (presentation-t2-in
   });
 
   it('Persian keeps IRANSans first; left-to-right text leads with Figtree', () => {
-    expect(SKIN).toContain(".shell, .shell * { font-family: 'IRANSans', 'Figtree',");
-    expect(SKIN).toMatch(/\.shell\[dir='ltr'\][^{]*\{\s*font-family: 'Figtree', 'IRANSans',/);
+    expect(SKIN).toContain(".shell, .shell * { font-family: 'IRANSansWY', 'FigtreeWY',");
+    expect(SKIN).toMatch(/\.shell\[dir='ltr'\][^{]*\{\s*font-family: 'FigtreeWY', 'IRANSansWY',/);
     expect(SKIN).not.toMatch(/@font-face|@import/);
   });
 

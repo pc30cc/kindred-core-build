@@ -186,9 +186,11 @@ describe('without a style, the launcher is the starting commit\'s, byte for byte
     // to the open panel (V-27), a rule about the bubble, not the launcher.
     // And the bubble's own rules are no longer the loader's: they come with
     // Smart Engagement (smartClient.js), on a page that has active rules.
+    // And the badge's Persian face goes by the widgets' own family name first.
     expect(after.styles.map((s) => s!.replace('.launcher.lk-kit.square{border-radius:18px;}', '')
       .replace('.launcher.open~.smart-nudge{display:none!important;}', '')
-      .replace(PHONE_SHELL, `@media(max-width:640px){${PHONE_SHELL}}`))).toEqual(before.styles.map(withoutSmart));
+      .replace(PHONE_SHELL, `@media(max-width:640px){${PHONE_SHELL}}`)
+      .replace('24px IRANSansWY,IRANSans,', '24px IRANSans,'))).toEqual(before.styles.map(withoutSmart));
     expect(after.links).toBe(0);
   }, 20_000);
 

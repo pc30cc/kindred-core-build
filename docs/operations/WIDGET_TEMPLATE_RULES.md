@@ -271,6 +271,14 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   when text on screen needs one of its characters. Only a family's LAST face
   may omit the range (the fallback for a browser without unicode-range). No
   face may claim emoji or symbol blocks.
+- Every family has a name of the widgets' own, ending in `WY`: `IRANSansWY`,
+  `InterWY`, `FigtreeWY`. The faces sit in the customer's own `<head>`, after
+  the site's CSS, and family names are the page's: a face declared under the
+  typeface's plain name would redraw the text of a site that uses the same
+  typeface (IRANSans is common on Iranian sites). Every `font-family` of the
+  widgets' stylesheets and every `document.fonts.load()` of a renderer uses
+  that name (`templateRules.test.ts`); below, IRANSans, Inter and Figtree are
+  the typefaces.
 - Font files: woff2 only, under `public/widget/fonts/`, at most 45 KB each,
   every file named by a fonts stylesheet (no dead weight), no two files with
   the same bytes (point two weights at one file instead).
@@ -307,9 +315,9 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   ğ ş İ): en 18.5 KB, tr 20.9 KB. Code in articles is the system monospace
   (no DM Mono), as is the call widget's reference code.
 - Call widget faces: the family stacks live in the skins only (the call
-  scripts name no family; `designContract.test.ts`). WebYar: `IRANSans`
+  scripts name no family; `designContract.test.ts`). WebYar: `IRANSansWY`
   first in RTL, `InterWY` first in LTR (an English page never downloads
-  IRANSans); Respok: `Figtree` first in LTR, `IRANSans` first in RTL. At page
+  IRANSans); Respok: `FigtreeWY` first in LTR, `IRANSansWY` first in RTL. At page
   load the host stays hidden until both stylesheets have loaded and, for a
   launcher that shows text (every style but `round` and `dark_square`), the
   faces that text needs are in (1 s at most; Persian: IRANSans 400 + 700;

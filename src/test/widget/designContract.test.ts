@@ -80,11 +80,11 @@ describe('typography ownership', () => {
     expect(PRES_CSS).not.toMatch(/@font-face/);
     expect(PRES_CSS).not.toMatch(/base64,/);
     expect(PRES_CSS).not.toMatch(/url\(['"]?[^)]*\.woff2/);
-    expect(PRES_CSS).toMatch(/\.shell \*\s*\{\s*\n?\s*font-family: 'IRANSans'/);
+    expect(PRES_CSS).toMatch(/\.shell \*\s*\{\s*\n?\s*font-family: 'IRANSansWY'/);
     expect(PRES_CSS).toMatch(/font-family: 'InterWY'/);
 
     // Font asset: the faces, each its own (build-hashed) file; no inlined bytes.
-    const faces = PRES_FONTS_CSS.match(/@font-face\s*\{[^}]*'IRANSans'[^}]*\}/g) || [];
+    const faces = PRES_FONTS_CSS.match(/@font-face\s*\{[^}]*'IRANSansWY'[^}]*\}/g) || [];
     expect(faces.length).toBe(4);
     expect(PRES_FONTS_CSS).not.toMatch(/data:|base64,/);
     for (const w of [400, 500, 600, 700]) {
@@ -96,7 +96,7 @@ describe('typography ownership', () => {
   });
 
   it('maps the design 600 and 700 weights to the same licensed Bold file', () => {
-    const faces = PRES_FONTS_CSS.match(/@font-face\s*\{[^}]*'IRANSans'[^}]*\}/g) || [];
+    const faces = PRES_FONTS_CSS.match(/@font-face\s*\{[^}]*'IRANSansWY'[^}]*\}/g) || [];
     const src = (w: number) => {
       const f = faces.find((x) => new RegExp(`font-weight:\\s*${w}\\b`).test(x));
       return f ? (f.match(/url\(([^)]+)\)/) || [])[1] : undefined;
@@ -152,11 +152,11 @@ describe('typography ownership', () => {
     // WebYar's English and Turkish read InterWY first, its Persian IRANSans
     // first (the chat's WebYar stacks); Respok's Figtree first, IRANSans in RTL.
     const wy = readFileSync('public/call-widget/presentation-default.css', 'utf8');
-    expect(wy).toMatch(/\.ccw-presentation-default \{ --font: 'InterWY', 'IRANSans',/);
-    expect(wy).toMatch(/\.ccw-presentation-default\[dir="rtl"\] \{ --font: 'IRANSans', 'InterWY',/);
+    expect(wy).toMatch(/\.ccw-presentation-default \{ --font: 'InterWY', 'IRANSansWY',/);
+    expect(wy).toMatch(/\.ccw-presentation-default\[dir="rtl"\] \{ --font: 'IRANSansWY', 'InterWY',/);
     const rp = readFileSync('public/call-widget/presentation-intl.css', 'utf8');
-    expect(rp).toMatch(/--font: 'Figtree', 'IRANSans',/);
-    expect(rp).toMatch(/\.ccw-presentation-intl\[dir="rtl"\] \{ --font: 'IRANSans', 'Figtree',/);
+    expect(rp).toMatch(/--font: 'FigtreeWY', 'IRANSansWY',/);
+    expect(rp).toMatch(/\.ccw-presentation-intl\[dir="rtl"\] \{ --font: 'IRANSansWY', 'FigtreeWY',/);
     expect(readFileSync('public/call-widget/presentation-default-panel.css', 'utf8')).toMatch(/\.code \{ font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;/);
     for (const f of callSheets) {
       expect(readFileSync(`public/call-widget/${f}`, 'utf8'), f).not.toMatch(/@font-face|\.woff2/);
@@ -164,7 +164,7 @@ describe('typography ownership', () => {
   });
 
   it('keeps all controls on presentation-owned inherited typography', () => {
-    expect(PRES_CSS).toMatch(/\.shell \*\s*\{[^}]*font-family:\s*'IRANSans'/);
+    expect(PRES_CSS).toMatch(/\.shell \*\s*\{[^}]*font-family:\s*'IRANSansWY'/);
     expect(RUNTIME_CSS).toMatch(/button\s*\{[^}]*font:\s*inherit/);
     expect(RUNTIME_CSS).toMatch(/input,\s*\n?textarea\s*\{[^}]*font:\s*inherit/);
   });

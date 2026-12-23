@@ -1505,9 +1505,9 @@
     var c = context || {};
     var lang = String(c.locale || 'fa').toLowerCase().split('-')[0];
     var persian = lang === 'fa';
-    var latin = /-intl$/.test(c.templateId) ? ' 16px Figtree' : ' 16px InterWY';
+    var latin = /-intl$/.test(c.templateId) ? ' 16px FigtreeWY' : ' 16px InterWY';
     var loads = (persian ? ['400', '500', '600'] : ['500']).map(function (w) {
-      return document.fonts.load(w + (persian ? ' 16px IRANSans' : latin), persian ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () {});
+      return document.fonts.load(w + (persian ? ' 16px IRANSansWY' : latin), persian ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () {});
     });
     return Promise.race([
       Promise.all(loads).then(function () {}),

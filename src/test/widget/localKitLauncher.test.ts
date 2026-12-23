@@ -78,7 +78,7 @@ describe('the loader carries the kit byte-for-byte', () => {
   });
 
   it('draws the badge\'s digits in the widget\'s Persian face, never Vazirmatn', () => {
-    expect(LOCAL_KIT_LAUNCHER_CSS).toContain("font:800 13px/24px IRANSans,Tahoma,'Segoe UI',sans-serif");
+    expect(LOCAL_KIT_LAUNCHER_CSS).toContain("font:800 13px/24px IRANSansWY,IRANSans,Tahoma,'Segoe UI',sans-serif");
     expect(LOCAL_KIT_LAUNCHER_CSS).not.toMatch(/Vazirmatn/i);
     expect(LOADER_SRC).not.toMatch(/Vazirmatn/i);
   });

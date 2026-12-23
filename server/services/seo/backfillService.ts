@@ -15,10 +15,16 @@
  * their natural keys, observations are keyed (crawl_id, url_id) and the delta
  * hash keeps unchanged pages from producing a second full observation.
  *
+ * Only what the legacy tables hold is converted: an ended crawl with rows
+ * there that the canonical tables do not know yet. A crawl run since the
+ * change of tables stored itself, its summary included, and is left alone.
+ *
  * NOTHING is deleted: legacy rows are read-only inputs here.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { keyPage } from '../../lib/pagedRows.js';
+import { readEveryRow } from './everyRow.js';
 import { recordObservation } from './urlRepository.js';
 import { persistLinkEdges, persistCrawlSummary, type LinkEdgeInput } from './canonicalRepository.js';
 
@@ -54,17 +60,38 @@ interface CrawlRow {
   pages_failed: number | null;
 }
 
-async function pendingCrawls(config: ServerConfig, limit: number): Promise<CrawlRow[]> {
+/** The crawls still to convert, oldest first. */
+async function pendingCrawls(config: ServerConfig): Promise<CrawlRow[]> {
   const sb = getServiceClient(config);
-  const { data: done } = await sb.from('seo_backfill_state').select('crawl_id').eq('status', 'completed');
-  const skip = new Set(((done || []) as { crawl_id: string }[]).map((r) => r.crawl_id));
+  const [states, summaries, crawls] = await Promise.all([
+    readEveryRow<{ crawl_id: string; status: string }>('backfill state', 'crawl_id', (after, size) =>
+      keyPage(sb.from('seo_backfill_state').select('crawl_id, status'), 'crawl_id', after, size)),
+    readEveryRow<{ crawl_id: string }>('crawl summaries', 'crawl_id', (after, size) =>
+      keyPage(sb.from('seo_crawl_summaries').select('crawl_id'), 'crawl_id', after, size)),
+    readEveryRow<CrawlRow>('crawls', 'id', (after, size) =>
+      keyPage(sb.from('seo_crawls')
+        .select('id, workspace_id, website_id, status, created_at, pages_discovered, pages_crawled, pages_failed')
+        .in('status', ['completed', 'failed', 'cancelled']), 'id', after, size)),
+  ]);
+  const stateOf = new Map(states.map((s) => [s.crawl_id, s.status]));
+  const summarised = new Set(summaries.map((s) => s.crawl_id));
 
-  const { data } = await sb
-    .from('seo_crawls')
-    .select('id, workspace_id, website_id, status, created_at, pages_discovered, pages_crawled, pages_failed')
-    .order('created_at', { ascending: true });
+  const hasRows = async (table: string, crawlId: string): Promise<boolean> => {
+    const { data, error } = await sb.from(table).select('crawl_id').eq('crawl_id', crawlId).limit(1);
+    if (error) throw new Error(`seo_read_failed: ${table}: ${error.message}`);
+    return !!data?.length;
+  };
 
-  return ((data || []) as CrawlRow[]).filter((c) => !skip.has(c.id)).slice(0, limit);
+  const pending: CrawlRow[] = [];
+  for (const crawl of crawls) {
+    const state = stateOf.get(crawl.id);
+    if (state === 'completed' || (!state && summarised.has(crawl.id))) continue;
+    if (!(await hasRows('seo_pages', crawl.id))) continue;
+    // Canonical rows without a pass of this backfill are the crawl's own.
+    if (!state && (await hasRows('seo_crawl_url_membership', crawl.id))) continue;
+    pending.push(crawl);
+  }
+  return pending.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 }
 
 async function legacyPageBatch(config: ServerConfig, crawlId: string, offset: number): Promise<Record<string, unknown>[]> {
@@ -217,16 +244,20 @@ export async function backfillCrawl(config: ServerConfig, crawl: CrawlRow): Prom
       if (pages.length < PAGE_BATCH) break;
     }
 
-    await persistCrawlSummary(config, {
-      crawlId: crawl.id,
-      workspaceId: crawl.workspace_id,
-      siteId: crawl.website_id,
-      urlsDiscovered: crawl.pages_discovered ?? totals.pagesProcessed,
-      urlsCrawled: crawl.pages_crawled ?? totals.pagesProcessed,
-      urlsFailed: crawl.pages_failed ?? 0,
-      internalLinks: 0,
-      externalLinks: 0,
-    });
+    const { data: summary, error: summaryError } = await sb.from('seo_crawl_summaries').select('crawl_id').eq('crawl_id', crawl.id).maybeSingle();
+    if (summaryError) throw new Error(`seo_read_failed: crawl summary: ${summaryError.message}`);
+    if (!summary) {
+      await persistCrawlSummary(config, {
+        crawlId: crawl.id,
+        workspaceId: crawl.workspace_id,
+        siteId: crawl.website_id,
+        urlsDiscovered: crawl.pages_discovered ?? totals.pagesProcessed,
+        urlsCrawled: crawl.pages_crawled ?? totals.pagesProcessed,
+        urlsFailed: crawl.pages_failed ?? 0,
+        internalLinks: 0,
+        externalLinks: 0,
+      });
+    }
 
     await sb.from('seo_backfill_state').update({
       status: 'completed',
@@ -270,11 +301,11 @@ export async function backfillCrawl(config: ServerConfig, crawl: CrawlRow): Prom
 
 /** One bounded pass. Safe to call repeatedly until `crawlsRemaining` is 0. */
 export async function runCanonicalBackfill(config: ServerConfig, maxCrawls = 5): Promise<BackfillRunResult> {
-  const crawls = await pendingCrawls(config, Math.min(Math.max(maxCrawls, 1), 25));
+  const pending = await pendingCrawls(config);
   const results: BackfillCrawlResult[] = [];
-  for (const crawl of crawls) results.push(await backfillCrawl(config, crawl));
-  const remaining = (await pendingCrawls(config, 1000)).length;
-  return { crawlsProcessed: results.length, crawlsRemaining: remaining, results };
+  for (const crawl of pending.slice(0, Math.min(Math.max(maxCrawls, 1), 25))) results.push(await backfillCrawl(config, crawl));
+  const converted = results.filter((r) => r.status === 'completed').length;
+  return { crawlsProcessed: results.length, crawlsRemaining: pending.length - converted, results };
 }
 
 /** Read-only parity/validation report used before trusting canonical reads. */

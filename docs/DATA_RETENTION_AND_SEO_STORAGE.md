@@ -130,7 +130,9 @@ rows, so historical trends survive.
 
 ### Backfill
 `POST /api/admin/retention/seo-storage/backfill` (or the button on the SEO
-storage tab) converts existing crawls incrementally, 25 crawls per pass.
+storage tab) converts existing crawls incrementally, 25 crawls per pass: the
+ended ones that only the older tables hold. A crawl that stored itself in the
+canonical tables, and any summary already there, is left as it is.
 
 ## Rollout order
 1. Apply migrations 169 and 170.

@@ -105,7 +105,10 @@ widget's leave-a-message form is routed too (no visitor notice: the form
 confirmed it), waiting for the ticker when nobody can take it. The away
 thread's first message while the visitor has a live conversation joins that
 one as its next message: routed (or left to the AI that answers it) like any
-other, again with no notice, since the away card told the visitor. If the
+other, again with no notice, since the away card told the visitor. On a bot
+channel (Telegram, Bale, WhatsApp, Instagram, X) a message nobody is there to
+answer gets the plugin's away screen, once in ten minutes (45 seconds while
+"close writing" is on), and is routed all the same: the chat waits. If the
 visitor is asked the pre-chat form (the form they actually get: the Super
 Admin's policy, the plan and the workspace's own, timing not "never"; never
 on a channel), routing waits for it, once per conversation, and routes

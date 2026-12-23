@@ -10,7 +10,6 @@
 import { Router } from 'express';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
-import { readRows } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import {
@@ -153,24 +152,19 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules/stats', async (req, res
   try {
     const sb = getServiceClient(serverConfigOf(req));
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-    // Up to 5000 events, page by page: the data layer caps a single read at
-    // DATABASE_MAX_ROWS (1000).
-    const { data, error } = await readRows<{ id: string; rule_id: string; event_type: string }>((from, to) => sb
-      .from('widget_smart_events')
-      .select('id, rule_id, event_type')
-      .eq('workspace_id', workspaceId)
-      .gte('created_at', since)
-      .order('id', { ascending: true })
-      .range(from, to), 5000);
+    // Counted whole by the database (migration 323b), the rules' own events only.
+    const { data, error } = await sb.rpc('widget_smart_rule_stats', { p_workspace_id: workspaceId, p_since: since });
     if (error) return res.status(500).json({ error: error.message });
     const map: Record<string, { shown: number; opened: number; dismissed: number; cta: number; conversations: number }> = {};
-    for (const row of (data || []) as Array<{ rule_id: string; event_type: string }>) {
-      const entry = (map[row.rule_id] ||= { shown: 0, opened: 0, dismissed: 0, cta: 0, conversations: 0 });
-      if (row.event_type === 'shown') entry.shown++;
-      else if (row.event_type === 'opened' || row.event_type === 'widget_opened') entry.opened++;
-      else if (row.event_type === 'dismissed') entry.dismissed++;
-      else if (row.event_type === 'cta_clicked') entry.cta++;
-      else if (row.event_type === 'conversation_started') entry.conversations++;
+    for (const [ruleId, counts] of Object.entries((data || {}) as Record<string, Record<string, number>>)) {
+      const of = (type: string) => Number(counts[type]) || 0;
+      map[ruleId] = {
+        shown: of('shown'),
+        opened: of('opened') + of('widget_opened'),
+        dismissed: of('dismissed'),
+        cta: of('cta_clicked'),
+        conversations: of('conversation_started'),
+      };
     }
     res.json({ stats: map });
   } catch (err) {
@@ -334,41 +328,36 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-    const [{ data: events }, { data: nudges }, { data: runs, error: runsError }, currency] = await Promise.all([
-      // Up to the same bounds as before, page by page: the data layer caps a
-      // single read at DATABASE_MAX_ROWS (1000).
-      readRows<{ id: string; event_type: string }>((from, to) => sb.from('widget_smart_events').select('id, event_type, ai_nudge_id')
-        .eq('workspace_id', workspaceId).eq('source', 'ai_proactive').gte('created_at', since)
-        .order('id', { ascending: true }).range(from, to), 5000),
-      readRows<{ id: string; topic?: string | null; page_path?: string | null }>((from, to) => sb.from('widget_ai_nudges').select('id, topic, page_path, status')
-        .eq('workspace_id', workspaceId).gte('created_at', since)
-        .order('id', { ascending: true }).range(from, to), 2000),
-      readRows<{ id: string; customer_charge_irr?: unknown }>((from, to) => sb.from('ai_runs').select('id, customer_charge_irr')
-        .eq('workspace_id', workspaceId).eq('entry_point', 'proactive_nudge').gte('created_at', since)
-        .order('id', { ascending: true }).range(from, to), 5000),
+    // Counted whole by the database (migration 323b); a failed read is an error, never zeros.
+    const [{ data, error }, currency] = await Promise.all([
+      sb.rpc('widget_ai_nudge_stats', { p_workspace_id: workspaceId, p_since: since }),
       accountCurrency(config, workspaceId).catch(() => null),
     ]);
-    const counters = { shown: 0, dismissed: 0, cta_clicked: 0, widget_opened: 0, conversation_started: 0 };
-    for (const row of (events || []) as Array<{ event_type: string }>) {
-      if (row.event_type in counters) (counters as Record<string, number>)[row.event_type]++;
-    }
-    const topicCounts: Record<string, number> = {};
-    const pageCounts: Record<string, number> = {};
-    for (const n of (nudges || []) as Array<{ topic?: string | null; page_path?: string | null }>) {
-      if (n.topic) topicCounts[n.topic] = (topicCounts[n.topic] || 0) + 1;
-      if (n.page_path) pageCounts[n.page_path] = (pageCounts[n.page_path] || 0) + 1;
-    }
-    let chargeIrr = 0;
-    for (const r of runs) chargeIrr += Number(r.customer_charge_irr) || 0;
-    // The AI wallet counts in IRR; without a rate (or a whole read) no amount is answered.
-    const rate = currency && !runsError ? await aiWalletRate(config, currency) : null;
-    const charge = rate === null ? null : Math.round((chargeIrr / rate) * 1e6) / 1e6;
+    if (error) return res.status(500).json({ error: error.message });
+    const found = (data || {}) as {
+      events?: Record<string, number>;
+      nudges?: number;
+      topics?: Array<{ topic: string; count: number }>;
+      pages?: Array<{ page: string; count: number }>;
+      runs?: number;
+      charge_irr?: number;
+    };
+    const of = (type: string) => Number(found.events?.[type]) || 0;
+    // The AI wallet counts in IRR; without a rate no amount is answered.
+    const rate = currency ? await aiWalletRate(config, currency) : null;
+    const charge = rate === null ? null : Math.round(((Number(found.charge_irr) || 0) / rate) * 1e6) / 1e6;
     res.json({
-      counters,
-      nudgesGenerated: (nudges || []).length,
-      topTopics: Object.entries(topicCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([topic, count]) => ({ topic, count })),
-      topPages: Object.entries(pageCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([page, count]) => ({ page, count })),
-      aiUsage: { charge, currency, runs: runs.length },
+      counters: {
+        shown: of('shown'),
+        dismissed: of('dismissed'),
+        cta_clicked: of('cta_clicked'),
+        widget_opened: of('widget_opened'),
+        conversation_started: of('conversation_started'),
+      },
+      nudgesGenerated: Number(found.nudges) || 0,
+      topTopics: found.topics || [],
+      topPages: found.pages || [],
+      aiUsage: { charge, currency, runs: Number(found.runs) || 0 },
     });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });

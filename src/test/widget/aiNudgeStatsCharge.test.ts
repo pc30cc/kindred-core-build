@@ -2,7 +2,9 @@
 /**
  * GET /api/workspaces/:id/ai-nudge-settings/stats: a workspace sees what it
  * was charged for the AI, in its account's currency, and never the
- * provider's cost (server/routes/aiBilling.ts: final numbers only).
+ * provider's cost (server/routes/aiBilling.ts: final numbers only). The
+ * figures come counted from the database (widget_ai_nudge_stats, migration
+ * 323b; its own test: src/test/integration/smartEngagementStats323b.pg.test.ts).
  *
  * The REAL router over an in-memory data layer.
  */
@@ -36,17 +38,20 @@ const app = express();
 app.use((req, _res, next) => { Object.assign(req, { serverConfig: {} }); next(); });
 app.use('/api/workspaces', workspaceSmartRulesRouter);
 
-const run = (id: string, workspace: string, charge: string, entry = 'proactive_nudge') => ({
-  id, workspace_id: workspace, entry_point: entry, customer_charge_irr: charge, provider_cost_usd: '0.0042', created_at: new Date().toISOString(),
-});
+const counted = {
+  events: { shown: 12000, dismissed: 40, cta_clicked: 7, conversation_started: 3 },
+  nudges: 12500,
+  topics: [{ topic: 'pricing', count: 9000 }],
+  pages: [{ page: '/pricing', count: 8000 }],
+  runs: 2,
+  charge_irr: 2000,
+};
+let answer: { data: unknown; error: unknown };
 
 beforeEach(() => {
   state.db = createFakeServiceDb();
-  state.db.rpc = (fn) => ({ data: fn === 'billing_ai_wallet_rate' ? state.rate : null, error: null });
-  state.db.tables.ai_runs = [
-    run('r1', 'ws-1', '1200.5'), run('r2', 'ws-1', '799.5'),
-    run('r3', 'ws-1', '5000', 'widget_chat'), run('r4', 'ws-2', '9000'),
-  ];
+  answer = { data: counted, error: null };
+  state.db.rpc = (fn) => (fn === 'widget_ai_nudge_stats' ? answer : { data: fn === 'billing_ai_wallet_rate' ? state.rate : null, error: null });
   state.currency = 'IRR';
   state.rate = 1;
 });
@@ -58,7 +63,19 @@ describe('AI nudge statistics: the workspace\'s own charge only', () => {
     const res = await stats();
     expect(res.status).toBe(200);
     expect(res.body.aiUsage).toEqual({ charge: 2000, currency: 'IRR', runs: 2 });
-    expect(JSON.stringify(res.body)).not.toMatch(/usd|provider|0\.0042/i);
+    expect(JSON.stringify(res.body)).not.toMatch(/usd|provider/i);
+    const call = state.db.rpcs.find((c) => c.fn === 'widget_ai_nudge_stats');
+    expect(call?.args.p_workspace_id).toBe('ws-1');
+    expect(Date.now() - Date.parse(String(call?.args.p_since))).toBeGreaterThan(29.9 * 86_400_000);
+  });
+
+  it('answers the counts as the database counted them', async () => {
+    expect((await stats()).body).toMatchObject({
+      counters: { shown: 12000, dismissed: 40, cta_clicked: 7, widget_opened: 0, conversation_started: 3 },
+      nudgesGenerated: 12500,
+      topTopics: [{ topic: 'pricing', count: 9000 }],
+      topPages: [{ page: '/pricing', count: 8000 }],
+    });
   });
 
   it('in the account\'s currency elsewhere', async () => {
@@ -75,11 +92,31 @@ describe('AI nudge statistics: the workspace\'s own charge only', () => {
     const res = await stats();
     expect(res.status).toBe(200);
     expect(res.body.aiUsage).toEqual({ charge: null, currency: null, runs: 2 });
-    expect(res.body.counters).toBeTruthy();
+    expect(res.body.counters.shown).toBe(12000);
   });
 
-  it('no amount when the charges cannot be read whole', async () => {
-    state.db.failing.add('ai_runs');
-    expect((await stats()).body.aiUsage.charge).toBeNull();
+  it('an error when the figures cannot be read, never zeros', async () => {
+    answer = { data: null, error: { message: 'read failed' } };
+    const res = await stats();
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'read failed' });
+  });
+});
+
+describe('smart rule statistics', () => {
+  it('per rule, as the database counted them; opened counts the widget opened by the rule too', async () => {
+    state.db.rpc = (fn) => ({
+      data: fn === 'widget_smart_rule_stats'
+        ? { 'rule-1': { shown: 9000, opened: 20, widget_opened: 5, dismissed: 30, cta_clicked: 4, conversation_started: 2 }, 'rule-2': { shown: 1 } }
+        : null,
+      error: null,
+    });
+    const res = await request(app).get('/api/workspaces/ws-1/smart-rules/stats');
+    expect(res.status).toBe(200);
+    expect(res.body.stats).toEqual({
+      'rule-1': { shown: 9000, opened: 25, dismissed: 30, cta: 4, conversations: 2 },
+      'rule-2': { shown: 1, opened: 0, dismissed: 0, cta: 0, conversations: 0 },
+    });
+    expect(state.db.rpcs.map((c) => [c.fn, c.args.p_workspace_id])).toEqual([['widget_smart_rule_stats', 'ws-1']]);
   });
 });

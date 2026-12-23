@@ -191,6 +191,15 @@ enum AnalyticsFormat {
 
     static func day(_ text: String) -> Date? { dayParser.date(from: text) }
 
+    /// Noon of a UTC day, where the chart draws it and writes its name.
+    static func middle(of day: Date) -> Date { day.addingTimeInterval(43_200) }
+
+    /// The days named under the chart, about six of them, each where its own mark stands.
+    static func axisDays(_ days: [Date]) -> [Date] {
+        let step = max(1, Int((Double(days.count) / 6).rounded()))
+        return stride(from: 0, to: days.count, by: step).map { middle(of: days[$0]) }
+    }
+
     /// "12 Mehr" / "4 Oct": the day on the chart's axis and in its tooltip.
     static func dayLabel(_ date: Date, _ s: Strings, long: Bool = false) -> String {
         let f = DateFormatter()

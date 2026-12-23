@@ -213,6 +213,9 @@ private struct TrendCard: View {
         let date: Date
         let value: Int
         var id: Date { date }
+        /// Where the day is drawn: a moment of it, never a calendar unit, which the chart would
+        /// count in the Mac's own time zone while the server's days are UTC.
+        var middle: Date { AnalyticsFormat.middle(of: date) }
     }
 
     private var points: [Point] {
@@ -258,19 +261,19 @@ private struct TrendCard: View {
             } else {
                 Chart {
                     ForEach(pts) { p in
-                        AreaMark(x: .value("day", p.date, unit: .day), y: .value("n", p.value))
+                        AreaMark(x: .value("day", p.middle), y: .value("n", p.value))
                             .interpolationMethod(.monotone)
                             .foregroundStyle(LinearGradient(colors: [tint.opacity(0.26), tint.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-                        LineMark(x: .value("day", p.date, unit: .day), y: .value("n", p.value))
+                        LineMark(x: .value("day", p.middle), y: .value("n", p.value))
                             .interpolationMethod(.monotone)
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                             .foregroundStyle(tint)
                     }
                     if let sel = nearest(pts) {
-                        RuleMark(x: .value("day", sel.date, unit: .day))
+                        RuleMark(x: .value("day", sel.middle))
                             .foregroundStyle(Palette.text3.opacity(0.45))
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        PointMark(x: .value("day", sel.date, unit: .day), y: .value("n", sel.value))
+                        PointMark(x: .value("day", sel.middle), y: .value("n", sel.value))
                             .symbolSize(70)
                             .foregroundStyle(tint)
                             .annotation(position: .top, spacing: 8, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
@@ -301,7 +304,7 @@ private struct TrendCard: View {
                     }
                 }
                 .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 6)) { value in
+                    AxisMarks(values: AnalyticsFormat.axisDays(pts.map(\.date))) { value in
                         AxisValueLabel {
                             if let d = value.as(Date.self) { Text(AnalyticsFormat.dayLabel(d, s)).appFont(10.5).foregroundStyle(Palette.text3) }
                         }
@@ -316,7 +319,7 @@ private struct TrendCard: View {
 
     private func nearest(_ pts: [Point]) -> Point? {
         guard let selected else { return nil }
-        return pts.min { abs($0.date.timeIntervalSince(selected)) < abs($1.date.timeIntervalSince(selected)) }
+        return pts.min { abs($0.middle.timeIntervalSince(selected)) < abs($1.middle.timeIntervalSince(selected)) }
     }
 }
 

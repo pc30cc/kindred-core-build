@@ -568,7 +568,8 @@ describe('settings chain (International edition)', () => {
       await choose(document.querySelector<HTMLElement>('[data-call-position]')!, S.positionOptions.top_left);
     });
     expect(status).toBe(200);
-    expect(sent).toMatchObject({ launcher_style: 'pill', widget_position: 'top_left', widget_template_id: 'intl' });
+    // Only what was changed is sent; the bootstrap below still wears the edition's template.
+    expect(sent).toEqual({ launcher_style: 'pill', widget_position: 'top_left' });
 
     const body = await bootstrap();
     expect(body.config).toMatchObject({ launcher_style: 'pill', widget_position: 'top_left', widget_template_id: 'intl', logoDirection: 'open' });
@@ -973,8 +974,8 @@ describe('rolling deploy: dashboards, backends and widgets of either release', (
     }, backend6f8af41(row));
     expect(quiet.status).toBe(200);
     expect(PUT_6F8AF41.safeParse(quiet.sent).success).toBe(true);
-    // The stored older spelling goes back as loaded (that backend's widget reads it).
-    expect(quiet.sent.widget_position).toBe('bottom-left');
+    // The stored older spelling is left as it is (that backend's widget reads it).
+    expect(quiet.sent).toEqual({ display_name: 'Help desk' });
     cleanup();
     vi.unstubAllGlobals();
 
@@ -997,8 +998,8 @@ describe('rolling deploy: dashboards, backends and widgets of either release', (
     });
     expect(status).toBe(200);
     for (const k of ['launcher_style', 'callback_slots_enabled', 'callback_slot_minutes', 'callback_days_ahead', 'callback_slot_capacity', 'business_hours']) expect(sent).not.toHaveProperty(k);
-    // The placement goes back canonical (the new GET normalises it): what both widgets read the same way.
-    expect(db.call_center_settings[0]).toMatchObject({ display_name: 'Help desk', widget_position: 'left' });
+    // An untouched older placement stays stored; the bootstrap reads it as the new spelling.
+    expect(db.call_center_settings[0]).toMatchObject({ display_name: 'Help desk', widget_position: 'bottom-left' });
     const body = await bootstrap();
     expect(body.config).toMatchObject({ launcher_style: 'round_label', widget_position: 'left', logoDirection: 'thread' });
     expect((body.callback_policy as Dict).slots).toBeUndefined();

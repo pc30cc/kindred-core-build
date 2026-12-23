@@ -56,6 +56,7 @@
     var pending = {};                 // id → { resolve, reject, timeout }
     var subscribedChannels = {};      // channel → true
     var subscribedConversation = null;
+    var subscribing = null;           // the subscription on its way: { cid, tries, timer }
     var connectToken = resolved.token;
     var connectTokenExpiresAt = resolved.expires_at || 0;
     var wsUrl = resolved.ws_url;
@@ -149,7 +150,7 @@
 
     /** Enter bounded degraded mode — no further realtime auth attempts. */
     function stopOnAuthFailure(reason) {
-      if (authStopped) return;
+      if (authStopped || manuallyClosed) return;
       authStopped = true;
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       log('[rt:centrifugo] realtime auth unrecoverable → degraded', reason);
@@ -168,6 +169,9 @@
     // A refused session (401/403: the token expired while the page slept)
     // is recovered once, then asked again with the fresh token; it used to
     // leave the conversation without live messages until the next refresh.
+    // Resolves with { channel, token }; null when it may work the next time
+    // (a 5xx, a 429, a dropped request); 'refused' when it will not (the
+    // session, the conversation, or a server without Centrifugo now).
     function fetchSubToken(cid, isRetry) {
       return fetch(ctx.apiBase + '/api/realtime/subscribe', {
         method: 'POST',
@@ -177,11 +181,11 @@
       })
         .then(function (r) {
           if ((r.status === 401 || r.status === 403) && !isRetry && !authStopped) {
-            return recoverWidgetSession().then(function (t) { return t ? fetchSubToken(cid, true) : null; });
+            return recoverWidgetSession().then(function (t) { return t ? fetchSubToken(cid, true) : 'refused'; });
           }
-          if (!r.ok) return null;
+          if (!r.ok) return r.status >= 500 || r.status === 429 || r.status === 408 ? null : 'refused';
           return r.json().then(function (data) {
-            if (!data || data.vendor !== 'centrifugo' || !data.token) return null;
+            if (!data || data.vendor !== 'centrifugo' || !data.token) return 'refused';
             return { channel: data.channel || buildChannel(cid), token: data.token };
           });
         })
@@ -471,7 +475,26 @@
       pending = {};
     }
 
+    /**
+     * Lets go of the socket, closed or not: from here on nothing it says is
+     * heard (its handlers compare themselves with `ws`), however late the
+     * browser gets to closing it. Centrifugo needs every channel subscribed
+     * again on the next one.
+     */
+    function releaseSocket(reason) {
+      var old = ws;
+      ws = null;
+      clientId = null;
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      stopSubscribing();
+      rejectAllPending(reason);
+      subscribedChannels = {};
+      if (old) { try { old.close(); } catch (_) {} }
+    }
+
     function openSocket() {
+      // Disconnected while a token was on its way, or already connected.
+      if (manuallyClosed || ws) return;
       if (!wsUrl || !connectToken) {
         log('[rt:centrifugo] missing url/token → fallback to polling');
         if (hooks.fallbackToPolling) hooks.fallbackToPolling('no_token');
@@ -481,8 +504,9 @@
         if (hooks.fallbackToPolling) hooks.fallbackToPolling('no_websocket');
         return;
       }
+      var sock;
       try {
-        ws = new WebSocket(wsUrl);
+        sock = ws = new WebSocket(wsUrl);
       } catch (e) {
         log('[rt:centrifugo] WS construct failed', e);
         scheduleReconnect();
@@ -490,7 +514,8 @@
       }
       setState('connecting');
 
-      ws.onopen = function () {
+      sock.onopen = function () {
+        if (sock !== ws) return;
         // v5 connect frame — field-based, NOT {method,params}.
         command('connect', { token: connectToken, name: 'widget' }, { timeoutMs: 10000 })
           .then(function (reply) {
@@ -512,6 +537,7 @@
             }
           })
           .catch(function (err) {
+            if (sock !== ws) return; // closed meanwhile, and dealt with
             log('[rt:centrifugo] connect rejected', err);
             // If server rejected our token (code 109 / message contains
             // "expired"/"token"), invalidate the local expiry so the next
@@ -522,11 +548,13 @@
               connectTokenExpiresAt = 0;
               connectToken = '';
             }
-            try { ws.close(); } catch (_) {}
+            releaseSocket('connect_rejected');
+            scheduleReconnect();
           });
       };
 
-      ws.onmessage = function (ev) {
+      sock.onmessage = function (ev) {
+        if (sock !== ws) return;
         var raw = ev.data;
         // Centrifugo can batch frames separated by '\n'.
         var lines = String(raw == null ? '' : raw).split('\n');
@@ -539,43 +567,82 @@
         }
       };
 
-      ws.onclose = function () {
-        ws = null;
-        clientId = null;
-        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
-        rejectAllPending('socket_closed');
-        // Forget channel subscription state — Centrifugo requires re-subscribe after reconnect.
-        subscribedChannels = {};
-        if (manuallyClosed) { setState('idle'); return; }
+      sock.onclose = function () {
+        if (sock !== ws) return;
+        releaseSocket('socket_closed');
         scheduleReconnect();
       };
 
-      ws.onerror = function () {
+      sock.onerror = function () {
         log('[rt:centrifugo] socket error');
       };
     }
 
     // ── Subscriptions ───────────────────────────────────────────────────
+    // One subscription is on its way at a time, the active conversation's.
+    // Until its ack the runtime holds the visitor's messages, so a failure
+    // that may pass is tried again (with a new token, spread out: a deploy
+    // makes every visitor subscribe at once), and one that does not hands
+    // the chat to polling.
+    var SUBSCRIBE_RETRY_MS = [1000, 2000, 4000, 8000];
+
+    function stopSubscribing() {
+      if (subscribing && subscribing.timer) clearTimeout(subscribing.timer);
+      subscribing = null;
+    }
+
     function doSubscribe(cid) {
-      var fallbackChannel = buildChannel(cid);
-      if (subscribedChannels[fallbackChannel]) return;
-      fetchSubToken(cid).then(function (tk) {
-        if (!tk || !ws || ws.readyState !== 1) return;
-        var channel = tk.channel || fallbackChannel;
-        if (subscribedChannels[channel]) return;
-        command('subscribe', { channel: channel, token: tk.token }, { timeoutMs: 8000 })
-          .then(function () {
-            subscribedChannels[channel] = true;
-            // Fire the subscribe-ack hook so the runtime FSM can transition
-            // 'subscribing' → 'connected'. Without this signal the widget
-            // stays in 'subscribing' forever after refresh, leaving the
-            // composer non-sendable even though incoming pushes work.
-            if (hooks.onSubscribed) {
-              try { hooks.onSubscribed({ channel: channel, conversationId: cid }); } catch (_) {}
-            }
-          })
-          .catch(function (err) { log('[rt:centrifugo] subscribe failed', channel, err); });
+      if (subscribedChannels[buildChannel(cid)] || (subscribing && subscribing.cid === cid)) return;
+      stopSubscribing();
+      subscribing = { cid: cid, tries: 0, timer: null };
+      trySubscribe(subscribing);
+    }
+
+    // `job` is `subscribing` until it is done, given up (the conversation was
+    // left, the socket closed) or replaced by another conversation's.
+    function trySubscribe(job) {
+      job.timer = null;
+      fetchSubToken(job.cid).then(function (tk) {
+        if (subscribing !== job) return;
+        if (tk === 'refused') return giveUpSubscribing();
+        if (!tk) return retrySubscribe(job);
+        command('subscribe', { channel: tk.channel, token: tk.token }, { timeoutMs: 8000 })
+          .then(function () { onSubscribeAck(job, tk.channel); }, function (err) {
+            // 105: this socket is subscribed already.
+            if (err && err.code === 105) return onSubscribeAck(job, tk.channel);
+            if (subscribing !== job) return;
+            log('[rt:centrifugo] subscribe failed', tk.channel, err);
+            retrySubscribe(job);
+          });
       });
+    }
+
+    function retrySubscribe(job) {
+      var wait = SUBSCRIBE_RETRY_MS[job.tries++];
+      if (!wait) return giveUpSubscribing();
+      job.timer = setTimeout(function () { trySubscribe(job); }, Math.round(wait * (0.75 + Math.random() * 0.5)));
+    }
+
+    function giveUpSubscribing() {
+      stopSubscribing();
+      if (hooks.fallbackToPolling) hooks.fallbackToPolling('subscribe_failed');
+    }
+
+    function onSubscribeAck(job, channel) {
+      subscribedChannels[channel] = true;
+      if (subscribing !== job) {
+        // Left while the command was on its way: the channel is left again.
+        if (subscribedConversation !== job.cid) doUnsubscribe(job.cid);
+        return;
+      }
+      subscribing = null;
+      // Fire the subscribe-ack hook so the runtime FSM can transition
+      // 'subscribing' → 'connected'. Without this signal the widget
+      // stays in 'subscribing' forever after refresh, leaving the
+      // composer non-sendable even though incoming pushes work.
+      if (hooks.onSubscribed) {
+        try { hooks.onSubscribed({ channel: channel, conversationId: job.cid }); } catch (_) {}
+      }
     }
 
     function doUnsubscribe(cid) {
@@ -604,10 +671,7 @@
       disconnect: function () {
         manuallyClosed = true;
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
-        rejectAllPending('manual_disconnect');
-        subscribedChannels = {};
-        if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+        releaseSocket('manual_disconnect');
         setState('idle');
       },
       subscribeConversation: function (cid) {
@@ -618,6 +682,7 @@
       unsubscribeConversation: function (cid) {
         if (!cid) return;
         if (subscribedConversation === cid) subscribedConversation = null;
+        if (subscribing && subscribing.cid === cid) stopSubscribing();
         if (ws && ws.readyState === 1) doUnsubscribe(cid);
       },
       sendTyping: function (payload) {

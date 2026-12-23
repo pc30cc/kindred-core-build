@@ -2265,7 +2265,12 @@
 
     function unsubscribeConversation(cid) {
       if (subscribedConversation === cid) subscribedConversation = null;
-      if (fsm && fsm.getConversation() === cid) fsm.setConversation(null);
+      if (fsm && fsm.getConversation() === cid) {
+        fsm.setConversation(null);
+        // Left while its subscription was on its way: no ack will come, and
+        // the connection itself is up.
+        if (fsm.get() === 'subscribing') fsm.transition('connected', 'unsubscribed');
+      }
       if (rtDriver && rtDriver.unsubscribeConversation) rtDriver.unsubscribeConversation(cid);
     }
 

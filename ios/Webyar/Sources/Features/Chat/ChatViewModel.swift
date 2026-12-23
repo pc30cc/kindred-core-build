@@ -518,7 +518,7 @@ final class ChatViewModel {
 
     /// The composer's text once the words of a send that failed are back in
     /// it: above whatever was typed since, which is not theirs to replace.
-    private static func handedBack(_ failed: String, to draft: String) -> String {
+    static func handedBack(_ failed: String, to draft: String) -> String {
         guard !failed.isEmpty else { return draft }
         guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return failed }
         return failed + "\n" + draft

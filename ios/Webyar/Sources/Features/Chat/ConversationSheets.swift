@@ -1,5 +1,15 @@
 import SwiftUI
 
+extension View {
+    /// Says that a change did not go through, from the sheet it was made on:
+    /// the chat under a sheet cannot show an alert over it.
+    fileprivate func saysSaveFailed(_ failed: Binding<Bool>, language: Language) -> some View {
+        alert(Str.saveFailed(language), isPresented: failed) {
+            Button(Str.cancel(language), role: .cancel) {}
+        }
+    }
+}
+
 // MARK: - Transfer
 
 /// Hands the conversation to somebody else, or back to the queue.
@@ -175,6 +185,7 @@ struct TagsSheet: View {
             }
             .onAppear { focused = true }
         }
+        .saysSaveFailed($model.saveFailed, language: language)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -200,7 +211,6 @@ struct NotesSheet: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    @State private var draft = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -217,6 +227,7 @@ struct NotesSheet: View {
                     composer
                 }
         }
+        .saysSaveFailed($model.saveFailed, language: language)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
@@ -271,16 +282,14 @@ struct NotesSheet: View {
 
     private var composer: some View {
         PlainComposer(
-            text: $draft,
+            text: $model.noteDraft,
             placeholder: Str.writeNote(language),
             sendLabel: Str.send(language),
-            isEnabled: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            isEnabled: !model.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             isSending: model.isSaving,
             isWriting: $focused
         ) {
-            let text = draft
-            draft = ""
-            Task { await model.addNote(text, appState: appState) }
+            Task { await model.addNote(appState: appState) }
         }
         .padding(.horizontal, Theme.screenInset)
         .padding(.vertical, Theme.Space.sm)

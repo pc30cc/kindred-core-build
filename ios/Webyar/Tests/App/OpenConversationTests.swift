@@ -13,6 +13,9 @@ private actor ConversationAPI: TestAPIBase {
     private var saveDelay: UInt64 = 0
     private var saveError: APIError?
     private var sayNowError: APIError?
+    private(set) var savedNotes: [String] = []
+    private var noteError: APIError?
+    private var notesFail = false
 
     init(_ row: Conversation) { self.row = row }
 
@@ -21,6 +24,8 @@ private actor ConversationAPI: TestAPIBase {
     func setReadDelay(_ nanoseconds: UInt64) { readDelay = nanoseconds }
     func setSaveDelay(_ nanoseconds: UInt64) { saveDelay = nanoseconds }
     func setSaveError(_ error: APIError?) { saveError = error }
+    func setNoteError(_ error: APIError?) { noteError = error }
+    func setNotesFail(_ fail: Bool) { notesFail = fail }
     func setSayNowError(_ error: APIError?) { sayNowError = error }
 
     /// The answer is the row as it stood when the read arrived.
@@ -47,6 +52,16 @@ private actor ConversationAPI: TestAPIBase {
 
     func takeOverConversation(conversationID: String, workspaceID: String) async throws {
         row = try openRow(ai: "human_active", tags: row.tags ?? [])
+    }
+
+    func addNote(conversationID: String, workspaceID: String, body: String) async throws {
+        if let noteError { throw noteError }
+        savedNotes.append(body)
+    }
+
+    func notes(conversationID: String, workspaceID: String) async throws -> [ConversationNote] {
+        if notesFail { throw APIError.transport }
+        return []
     }
 
     func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws {
@@ -273,6 +288,32 @@ final class OpenConversationTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty)
         XCTAssertEqual(actions.tags, full, "what the server has, once read")
         XCTAssertTrue(actions.saveFailed)
+    }
+
+    // MARK: - Notes
+
+    func testANoteThatIsNotSavedIsStillItsWriters() async throws {
+        let api = ConversationAPI(try openRow(ai: nil))
+        await api.setNoteError(.server(status: 403, message: nil))
+        let actions = model(try openRow(ai: nil), api)
+        actions.noteDraft = "call back on Monday"
+        await actions.addNote(appState: appState)
+        XCTAssertEqual(actions.noteDraft, "call back on Monday")
+        XCTAssertTrue(actions.saveFailed)
+        XCTAssertFalse(actions.isSaving)
+    }
+
+    /// Reported as failed, it would be written a second time.
+    func testASavedNoteIsSavedEvenWhenTheListCannotBeReadAfter() async throws {
+        let api = ConversationAPI(try openRow(ai: nil))
+        await api.setNotesFail(true)
+        let actions = model(try openRow(ai: nil), api)
+        actions.noteDraft = " call back on Monday "
+        await actions.addNote(appState: appState)
+        XCTAssertEqual(actions.noteDraft, "")
+        XCTAssertFalse(actions.saveFailed)
+        let saved = await api.savedNotes
+        XCTAssertEqual(saved, ["call back on Monday"])
     }
 
     // MARK: - Send with AI on a conversation the AI let go of

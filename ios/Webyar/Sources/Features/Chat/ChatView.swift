@@ -336,7 +336,11 @@ struct ChatView: View {
             }
             .alert(
                 Str.saveFailed(language),
-                isPresented: $actions.saveFailed
+                // A sheet over the chat says it itself (`ConversationSheets`).
+                isPresented: Binding(
+                    get: { actions.saveFailed && sheet == nil },
+                    set: { actions.saveFailed = $0 }
+                )
             ) {
                 Button(Str.cancel(language), role: .cancel) {}
             }

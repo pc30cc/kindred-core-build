@@ -28,6 +28,8 @@ final class ConversationActionsModel {
 
     private(set) var members: [WorkspaceMember] = []
     private(set) var notes: LoadState<[ConversationNote]> = .loading
+    /// The note being written.
+    var noteDraft = ""
     private(set) var isSaving = false
     /// Set when a change was rejected, so the screen can say so instead of
     /// silently reverting under the operator's hands.
@@ -321,9 +323,13 @@ final class ConversationActionsModel {
 
     // MARK: - Notes
 
-    func addNote(_ body: String, appState: AppState) async {
-        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Saves the note being written. Its words leave the field at once and
+    /// come back to it when they were not saved, whether or not the notes
+    /// are still open by then.
+    func addNote(appState: AppState) async {
+        let text = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        noteDraft = ""
         beganSaving()
         defer { endedSaving() }
         do {
@@ -332,13 +338,19 @@ final class ConversationActionsModel {
                 workspaceID: workspaceID,
                 body: text
             )
-            // Re-reading is cheap and gives the note its server id, author and
-            // timestamp — all three of which a local guess would get wrong.
-            notes = .loaded(try await api.notes(conversationID: conversationID, workspaceID: workspaceID))
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
+            return
         } catch {
+            noteDraft = ChatViewModel.handedBack(text, to: noteDraft)
             saveFailed = true
+            return
+        }
+        // Re-reading is cheap and gives the note its server id, author and
+        // timestamp — all three of which a local guess would get wrong. The
+        // note is saved by now, whether or not the list can be read.
+        if let fresh = try? await api.notes(conversationID: conversationID, workspaceID: workspaceID) {
+            notes = .loaded(fresh)
         }
     }
 

@@ -225,6 +225,7 @@ window.__gs_smart_start = function (host, config) {
   var exitIntent = false;
   var lastSurfaceAt = null;
   var activeSurface = null;   // { ruleId, el }
+  var pendingSurface = null;  // a surface waiting for the runtime (showPanelSurface)
   var suppressedThisPage = {}; // dedupe: "ruleId::reason" -> true
 
   function resetPageSignals() {
@@ -428,9 +429,9 @@ window.__gs_smart_start = function (host, config) {
         settled();
         // Discard a stale response if the visitor already moved to
         // another page, opened the widget, or another surface appeared
-        // while this request was in flight.
+        // (or waits for the runtime) while this request was in flight.
         if (capturedGen !== navGeneration) return;
-        if (activeSurface) return;
+        if (activeSurface || pendingSurface) return;
         if (interactionSnapshot().widgetOpen) return;
         if (!data || data.decision !== "show" || !data.nudgeId || !data.message) return;
         showAiNudge(data);
@@ -780,10 +781,16 @@ window.__gs_smart_start = function (host, config) {
     if (pres.mode === "open_widget") { onResult(preview ? showNudge(rule, content, tap) : true); return; }
     // The surface waits in the runtime, booted silently for a preview.
     preloadRuntimeForSmart();
+    // One wait at a time: no pass of the loop picks a surface until this one
+    // has its outcome, however long the runtime takes, and a new page drops
+    // it (onNav): it was picked for the page the visitor has left.
+    var mine = pendingSurface = {};
     var tries = 0;
     (function waitReady() {
+      if (pendingSurface !== mine) return;
       var inst = runtimeInstance();
       if (inst && inst.showSmart) {
+        pendingSurface = null;
         var delivered = inst.showSmart({
           id: rule.id,
           mode: pres.mode,
@@ -794,12 +801,13 @@ window.__gs_smart_start = function (host, config) {
           onDismiss: function () {
             markRule(rule, "dismissed");
             report(rule, "dismissed");
-            activeSurface = null;
+            // With its preview beside the launcher, when that is still up.
+            clearSurface();
           },
           onCta: function () {
             markRule(rule, "cta");
             report(rule, "cta_clicked");
-            activeSurface = null;
+            clearSurface();
             runAction(rule);
           },
         });
@@ -808,7 +816,7 @@ window.__gs_smart_start = function (host, config) {
         onResult(delivered);
         return;
       }
-      if (tries++ > 60) { onResult(false); return; }
+      if (tries++ > 60) { pendingSurface = null; onResult(false); return; }
       setTimeout(waitReady, 150);
     })();
   }
@@ -857,7 +865,7 @@ window.__gs_smart_start = function (host, config) {
   var ticking = null;
 
   function tick() {
-    if (!SmartEngineRef || activeSurface || !tracks()) return;
+    if (!SmartEngineRef || activeSurface || pendingSurface || !tracks()) return;
     measureScroll();
     var ctx = buildContext();
     var now = new Date();
@@ -896,6 +904,7 @@ window.__gs_smart_start = function (host, config) {
     // shared history bus so pushState/replaceState are patched only once
     // process-wide (shared with startTracking's page-view pings).
     var onNav = function () {
+      pendingSurface = null;
       clearSurface();
       resetPageSignals();
       setTimeout(tick, 60);

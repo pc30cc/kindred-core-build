@@ -5,7 +5,9 @@
  * moves.
  *
  *   - an AI nudge request that failed waits like an answered one, it is not
- *     sent again on the next pass.
+ *     sent again on the next pass;
+ *   - a message meant for the panel is shown once, however long the runtime
+ *     takes, and only on the page it was picked for.
  *
  * @vitest-environment jsdom
  */
@@ -138,5 +140,68 @@ describe('an AI nudge request that failed', () => {
     const page = visit({ ai: true });
     await page.advance(20_000);
     expect(page.evaluations()).toHaveLength(1);
+  });
+});
+
+describe('a message meant for the panel, while the runtime loads', () => {
+  for (const mode of ['announcement', 'home_card', 'chat_message'] as const) {
+    it(`${mode}: one surface, one bubble, one "shown", however long it takes`, async () => {
+      const page = visit({ rules: [rule(mode)] });
+      await page.advance(3_500);
+      expect(page.surfaces).toHaveLength(0);
+      page.runtimeArrives();
+      await page.advance(400);
+      expect(page.surfaces).toHaveLength(1);
+      expect(page.bubbles()).toHaveLength(1);
+      expect(page.shownEvents()).toHaveLength(1);
+      expect(page.session().rules.r1).toBe(1);
+      // Its X takes it away, and nothing is left under it.
+      (page.bubbles()[0].querySelector('[data-smart-dismiss]') as HTMLElement).click();
+      expect(page.bubbles()).toHaveLength(0);
+    });
+  }
+
+  it('is not shown on the next page when the visitor moved on before it could be', async () => {
+    const page = visit({ rules: [rule('announcement', { audience_config: { match: 'all', conditions: [{ field: 'page_path', operator: 'equals', value: '/shoes' }] } })] });
+    await page.advance(1_500);
+    page.history('pushState', '/cart');
+    await page.advance(1_500);
+    page.runtimeArrives();
+    await page.advance(1_000);
+    expect(page.surfaces).toHaveLength(0);
+    expect(page.bubbles()).toHaveLength(0);
+    expect(page.shownEvents()).toHaveLength(0);
+    // Back on its page, it is still due.
+    page.history('pushState', '/shoes');
+    await page.advance(1_000);
+    expect(page.surfaces).toHaveLength(1);
+    expect(page.bubbles()).toHaveLength(1);
+  });
+
+  it('an AI answer that comes meanwhile does not add a second bubble', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const page = visit({
+      ai: true,
+      answer: () => new Promise((r) => { answer = r; }),
+      rules: [rule('announcement', { trigger_config: { type: 'time_on_page', seconds: 60.3 } })],
+    });
+    expect(page.evaluations()).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 400)); // the rule's own time comes
+    await page.advance(1_000);
+    answer({ ok: true, json: () => Promise.resolve({ decision: 'show', nudgeId: 'n1', message: 'کمک؟', topic: 'shoes' }) });
+    await page.flush();
+    page.runtimeArrives();
+    await page.advance(1_000);
+    expect(page.surfaces).toHaveLength(1);
+    expect(page.bubbles().map((b) => b.querySelector('.smart-body')!.textContent)).toEqual(['ارسال رایگان']);
+  });
+
+  it('dismissed inside the panel, it takes its bubble beside the launcher with it', async () => {
+    const page = visit({ rules: [rule('home_card')] });
+    page.runtimeArrives();
+    await page.advance(400);
+    expect(page.bubbles()).toHaveLength(1);
+    page.surfaces[0].onDismiss();
+    expect(page.bubbles()).toHaveLength(0);
   });
 });

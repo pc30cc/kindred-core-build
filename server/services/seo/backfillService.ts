@@ -24,7 +24,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { keyPage } from '../../lib/pagedRows.js';
-import { readEveryRow } from './everyRow.js';
+import { mustSucceed, readEveryRow } from './everyRow.js';
 import { recordObservation } from './urlRepository.js';
 import { persistLinkEdges, persistCrawlSummary, type LinkEdgeInput } from './canonicalRepository.js';
 
@@ -96,22 +96,23 @@ async function pendingCrawls(config: ServerConfig): Promise<CrawlRow[]> {
 
 async function legacyPageBatch(config: ServerConfig, crawlId: string, offset: number): Promise<Record<string, unknown>[]> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('seo_pages')
     .select('*')
     .eq('crawl_id', crawlId)
     .order('id', { ascending: true })
     .range(offset, offset + PAGE_BATCH - 1);
+  mustSucceed('seo_pages', error);
   return (data || []) as Record<string, unknown>[];
 }
 
 async function legacyLinksForPage(config: ServerConfig, pageId: string): Promise<LinkEdgeInput[]> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const links = await readEveryRow<Record<string, unknown> & { id: string }>('seo_links', 'id', (after, size) => keyPage(sb
     .from('seo_links')
-    .select('target_url, target_normalized_url, is_external, anchor_text, rel')
-    .eq('source_page_id', pageId);
-  return ((data || []) as Record<string, unknown>[]).map((l) => ({
+    .select('id, target_url, target_normalized_url, is_external, anchor_text, rel')
+    .eq('source_page_id', pageId), 'id', after, size));
+  return links.map((l) => ({
     targetUrl: l.target_url as string,
     targetNormalizedUrl: (l.target_normalized_url as string | null) ?? null,
     isExternal: l.is_external === true,
@@ -128,12 +129,13 @@ async function linkLegacyReferences(
   urlId: string,
 ): Promise<number> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from(table)
     .update({ url_id: urlId })
     .eq('page_id', legacyPageId)
     .is('url_id', null)
     .select('id');
+  mustSucceed(table, error);
   return ((data || []) as unknown[]).length;
 }
 
@@ -141,7 +143,8 @@ export async function backfillCrawl(config: ServerConfig, crawl: CrawlRow): Prom
   const sb = getServiceClient(config);
   const nowIso = new Date().toISOString();
 
-  const { data: stateRow } = await sb.from('seo_backfill_state').select('*').eq('crawl_id', crawl.id).maybeSingle();
+  const { data: stateRow, error: stateError } = await sb.from('seo_backfill_state').select('*').eq('crawl_id', crawl.id).maybeSingle();
+  mustSucceed('seo_backfill_state', stateError);
   const state = (stateRow as Record<string, number | string | null> | null) || null;
   let offset = Number(state?.cursor_offset ?? 0);
 
@@ -259,12 +262,13 @@ export async function backfillCrawl(config: ServerConfig, crawl: CrawlRow): Prom
       });
     }
 
-    await sb.from('seo_backfill_state').update({
+    const { error: doneError } = await sb.from('seo_backfill_state').update({
       status: 'completed',
       finished_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       error: null,
     }).eq('crawl_id', crawl.id);
+    mustSucceed('seo_backfill_state', doneError);
 
     return {
       crawlId: crawl.id,

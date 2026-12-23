@@ -206,7 +206,11 @@ function projectJoins(row: any, selectCols: string | undefined): any {
   return out;
 }
 
-export function makeFakeSupabase(tables: FakeTables) {
+/** The rows one read returns at most, as the data layer has it (`DATABASE_MAX_ROWS`). */
+const MAX_ROWS = 1000;
+
+/** `failing` names the calls the database refuses: they change nothing and return an error. */
+export function makeFakeSupabase(tables: FakeTables, failing: (table: string, call: 'read' | 'insert' | 'update' | 'upsert' | 'delete') => boolean = () => false) {
   function from(name: string) {
     if (!tables[name]) tables[name] = [];
     const filters: Array<{ col: string; op: string; val: any }> = [];
@@ -230,6 +234,7 @@ export function makeFakeSupabase(tables: FakeTables) {
     }
 
     async function execute(mode: 'maybeSingle' | 'single' | 'bare') {
+      if (failing(name, pendingOp?.type ?? 'read')) return { data: null, error: { message: 'terminating connection' }, count: null };
       if (pendingOp) {
         if (pendingOp.type === 'insert') {
           const rows = Array.isArray(pendingOp.payload) ? pendingOp.payload : [pendingOp.payload];
@@ -284,6 +289,7 @@ export function makeFakeSupabase(tables: FakeTables) {
       }
       if (rangeSpec) rows = rows.slice(rangeSpec[0], rangeSpec[1] + 1);
       else if (limitSpec !== null) rows = rows.slice(0, limitSpec);
+      rows = rows.slice(0, MAX_ROWS);
       rows = rows.map((r) => resolveJoins(projectJoins(r, selectCols)));
       return finish(rows, mode, total);
     }

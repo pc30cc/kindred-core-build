@@ -10,6 +10,8 @@
  *     it is read there when the bare domain does not answer;
  *   · a site no page of which can be read has no audit and no score: the crawl
  *     failed, for the reason the site gave;
+ *   · a call to the database that fails is never taken for "there is none":
+ *     the crawl is run again and says what it would have said;
  *   · a crawl that a limit cut short says so, and a page it did not reach is
  *     not a page that was removed.
  */
@@ -32,6 +34,8 @@ let fakeSb: ReturnType<typeof makeFakeSupabase>;
 /** The network: address → its answer. Anything else on a known host is a 404. */
 let network: Record<string, Answer>;
 let limits: Record<string, number>;
+/** The database calls that fail, while the worker runs. */
+let refuse: (table: string, call: string) => boolean;
 const asked: string[] = [];
 
 /** Hosts the network knows have a public address, others have no DNS record. */
@@ -84,12 +88,14 @@ let domainCount = 0;
 let domain: string;
 
 /** One audit of the site, through the worker's own poll until its job is over. */
-async function audit() {
+async function audit(refused: typeof refuse = () => false) {
   for (const row of tables.seo_crawls) row.created_at = new Date(Date.parse(String(row.created_at)) - 25 * 3_600_000).toISOString();
   const { id } = await createCrawl(config, { workspaceId: WS, siteId: SITE, userId: USER });
   const crawl = tables.seo_crawls.find((c) => c.id === id)!;
   Object.assign(crawl.limits, limits);
+  refuse = refused;
   while (await tick(config)) { /* until nothing is queued */ }
+  refuse = () => false;
   const { pages } = await listCrawlPages(config, WS, id, { limit: 200 });
   const { issues } = await listCrawlIssues(config, WS, id, { limit: 200 });
   const { links } = await listCrawlLinks(config, WS, id, { limit: 200 });
@@ -109,7 +115,8 @@ beforeEach(() => {
     workspace_domains: [{ id: SITE, workspace_id: WS, domain, verified: false, is_primary: true, created_at: new Date().toISOString() }],
     background_jobs: [], seo_crawls: [], seo_sitemaps: [], seo_crawl_summaries: [],
   };
-  fakeSb = makeFakeSupabase(tables);
+  refuse = () => false;
+  fakeSb = makeFakeSupabase(tables, (table, call) => refuse(table, call));
   network = {};
   limits = { seo_crawl_delay_ms: 0 };
   asked.length = 0;
@@ -298,6 +305,67 @@ describe('the issues of a report', () => {
     expect(await ids({})).toEqual({ total: 6, ids: ['critical-1', 'high-1', 'medium-7', 'medium-2', 'low-1', 'info-9'] });
     expect(await ids({ limit: 2, offset: 2 })).toEqual({ total: 6, ids: ['medium-7', 'medium-2'] });
     expect(await ids({ severity: 'medium', limit: 1 })).toEqual({ total: 2, ids: ['medium-7'] });
+  });
+});
+
+describe('a crawl during which a database call fails', () => {
+  const at = (path: string) => `https://${domain}${path}`;
+  /** The site audited once, then changed: one page has other text, two are gone, one is new and one link is dead. */
+  let before: FakeTables;
+  beforeEach(async () => {
+    network = {
+      [at('/robots.txt')]: text(`User-agent: *\nSitemap: ${at('/sitemap.xml')}\n`),
+      [at('/sitemap.xml')]: sitemap(at('/'), at('/lonely')),
+      [at('/')]: page('Home', '/a', '/b', '/gone'), [at('/a')]: page('Page A', '/'), [at('/b')]: page('Page B', '/'), [at('/lonely')]: page('Lonely'),
+    };
+    await audit();
+    network[at('/')] = page('Home', '/a', '/c', '/dead');
+    network[at('/a')] = page('Page A, changed', '/');
+    network[at('/c')] = page('Page C', '/c');
+    before = structuredClone(tables);
+  });
+
+  /** All that the next audit leaves behind, its `fails`-th call to the database refused. */
+  const next = async (fails: number | null) => {
+    Object.assign(tables, structuredClone(before));
+    let calls = 0;
+    let refused = '';
+    const { id, crawl, links, pages } = await audit((table, call) => {
+      if (!table.startsWith('seo_') || ++calls !== fails) return false;
+      refused = `${call} ${table}`;
+      return true;
+    });
+    const summary = tables.seo_crawl_summaries.find((s) => s.crawl_id === id)!;
+    return {
+      calls, refused, attempts: tables.background_jobs.at(-1)!.attempts,
+      told: {
+        crawl: [crawl.status, crawl.score, crawl.pages_crawled, crawl.error_message],
+        links: links.map((l) => [l.source_page.url, l.target_url, l.is_broken]).sort(),
+        pages: Object.entries(pages).map(([url, p]) => [url, p.title, p.depth]).sort(),
+        states: tables.seo_crawl_url_membership.filter((m) => m.crawl_id === id)
+          .map((m) => [tables.seo_urls.find((u) => u.id === m.url_id)!.normalized_url, m.state]).sort(),
+        issues: tables.seo_issues.filter((i) => i.crawl_id === id)
+          .map((i) => [i.issue_type, i.status, i.affected_count, tables.seo_issue_pages.filter((a) => a.issue_id === i.id).length]).sort(),
+        sitemaps: tables.seo_sitemaps.filter((s) => s.crawl_id === id).map((s) => [s.url, s.status]),
+        active: Object.fromEntries(tables.seo_urls.map((u) => [new URL(u.normalized_url).pathname, u.is_active])),
+        summary: [summary.urls_new, summary.urls_changed, summary.urls_unchanged, summary.urls_removed, summary.internal_links],
+      },
+    };
+  };
+
+  it('is run again, and tells the same', async () => {
+    const { calls, attempts, told } = await next(null);
+    expect(attempts).toBe(1);
+    expect(told).toMatchObject({
+      active: { '/': true, '/a': true, '/b': false, '/lonely': true, '/gone': false, '/c': true, '/dead': true },
+      summary: [2, 1, 2, 2, 5],
+    });
+    const differ: string[] = [];
+    for (let n = 1; n <= calls; n++) {
+      const again = await next(n);
+      if (again.attempts !== 2 || JSON.stringify(again.told) !== JSON.stringify(told)) differ.push(`${n}: ${again.refused}`);
+    }
+    expect(differ).toEqual([]);
   });
 });
 

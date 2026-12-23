@@ -37,6 +37,8 @@ import { getRobotsRules, isPathAllowedByRobots } from '../../ai-agent/crawler/ro
 import { canonicalize, isSameDomain, normalizeHost } from '../../ai-agent/crawler/urlRules.js';
 import { heartbeatJob } from '../../jobs/queue.js';
 import { persistPage, REDIRECT_EXTERNAL, type LinkEdgeInput } from '../canonicalRepository.js';
+import { mustSucceed } from '../everyRow.js';
+import { storable } from '../storable.js';
 
 type DiscoveredVia = 'start' | 'link' | 'sitemap';
 
@@ -130,8 +132,8 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const { error: clearError } = await sb.from('seo_sitemaps').delete().eq('crawl_id', args.crawlId);
   if (clearError) throw new Error(`seo_sitemaps_clear_failed: ${clearError.message}`);
   if (sitemapResults.length) {
-    await sb.from('seo_sitemaps').insert(
-      sitemapResults.map((sm) => ({
+    const { error } = await sb.from('seo_sitemaps').insert(
+      storable(sitemapResults.map((sm) => ({
         crawl_id: args.crawlId,
         workspace_id: args.workspaceId,
         url: sm.url,
@@ -140,8 +142,9 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
         http_status: sm.httpStatus,
         url_count: sm.urlCount,
         error_message: sm.errorMessage,
-      })),
+      }))),
     );
+    mustSucceed('seo_sitemaps', error);
   }
 
   const sitemapUrls = new Set(sitemapResults.flatMap((sm) => sm.urls));

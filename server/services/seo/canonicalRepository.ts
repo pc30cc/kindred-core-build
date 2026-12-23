@@ -28,7 +28,8 @@ import type { ServerConfig } from '../../config.js';
 import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
 import { canonicalize } from '../ai-agent/crawler/urlRules.js';
-import { readByIds, readEveryRow } from './everyRow.js';
+import { mustSucceed, readByIds, readEveryRow } from './everyRow.js';
+import { storable } from './storable.js';
 import { recordObservation, type RecordObservationResult } from './urlRepository.js';
 
 const CHUNK = 500;
@@ -77,7 +78,8 @@ function edgeKey(link: LinkEdgeInput): string {
  * Persists ONE crawled page: canonical identity, delta observation, membership,
  * current state and its outgoing link edges. Never requires a legacy page row.
  */
-export async function persistPage(args: PersistPageArgs): Promise<PersistPageResult> {
+export async function persistPage(given: PersistPageArgs): Promise<PersistPageResult> {
+  const args = { ...given, page: storable(given.page), links: storable(given.links) };
   const sb = getServiceClient(args.config);
   const observedAt = new Date().toISOString();
 
@@ -556,8 +558,9 @@ export async function persistCrawlSummary(
   let indexable = 0;
   let nonIndexable = 0;
 
-  const { data: memberships } = await sb.from('seo_crawl_url_membership').select('state').eq('crawl_id', args.crawlId);
-  for (const row of ((memberships || []) as { state: string }[])) counts[row.state] = (counts[row.state] || 0) + 1;
+  const memberships = await readEveryRow<{ url_id: string; state: string }>('seo_crawl_url_membership', 'url_id', (after, size) => keyPage(
+    sb.from('seo_crawl_url_membership').select('url_id, state').eq('crawl_id', args.crawlId), 'url_id', after, size));
+  for (const row of memberships) counts[row.state] = (counts[row.state] || 0) + 1;
 
   for (const page of pages) {
     const status = page.page.http_status as number | null;
@@ -566,7 +569,7 @@ export async function persistCrawlSummary(
     if (page.page.is_indexable === false) nonIndexable++; else indexable++;
   }
 
-  await sb.from('seo_crawl_summaries').upsert(
+  const { error } = await sb.from('seo_crawl_summaries').upsert(
     {
       crawl_id: args.crawlId,
       workspace_id: args.workspaceId,
@@ -589,6 +592,7 @@ export async function persistCrawlSummary(
     },
     { onConflict: 'crawl_id' },
   );
+  mustSucceed('seo_crawl_summaries', error);
 }
 
 export async function getCrawlSummary(config: ServerConfig, crawlId: string): Promise<Record<string, unknown> | null> {

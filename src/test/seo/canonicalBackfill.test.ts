@@ -1,13 +1,16 @@
 /**
  * The backfill of the canonical SEO tables converts what the older tables
  * hold, and only that: a crawl that stored itself in the canonical tables
- * keeps its own figures, and one that still runs is not touched.
+ * keeps its own figures, and one that still runs is not touched. A crawl
+ * counts as converted once all of it was read and stored.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
 
 let tables: FakeTables;
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
+/** The database calls that fail. */
+let refuse: (call: string) => boolean;
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 const recordObservation = vi.fn(async (args: { crawlId: string; normalizedUrl: string }) => {
   tables.seo_crawl_url_membership.push({ crawl_id: args.crawlId, url_id: `url-${args.normalizedUrl}`, state: 'new' });
@@ -31,7 +34,8 @@ beforeEach(() => {
     seo_crawls: [], seo_pages: [], seo_links: [], seo_urls: [], seo_crawl_url_membership: [], seo_crawl_observations: [],
     seo_crawl_summaries: [], seo_backfill_state: [], seo_issue_pages: [], seo_performance_results: [],
   };
-  fakeSb = makeFakeSupabase(tables);
+  refuse = () => false;
+  fakeSb = makeFakeSupabase(tables, (table, call) => refuse(`${call} ${table}`));
   const from = fakeSb.from;
   fakeSb.from = ((name: string) => {
     const query = from(name);
@@ -76,5 +80,25 @@ describe('the canonical backfill', () => {
     tables.seo_crawl_summaries.push(ownSummary('half'));
     expect(await runCanonicalBackfill(config)).toMatchObject({ crawlsProcessed: 1, crawlsRemaining: 0 });
     expect(tables.seo_crawl_summaries).toEqual([ownSummary('half')]);
+  });
+
+  it('is not done with a crawl of which a part could not be read or stored', async () => {
+    tables.seo_crawls.push(crawl('old', 1));
+    tables.seo_pages.push(legacyPage('old'));
+    tables.seo_links.push(...Array.from({ length: 1_200 }, (_, n) => ({
+      id: `link-${String(n).padStart(4, '0')}`, source_page_id: 'page-old', target_url: `https://example.com/${n}`, target_normalized_url: `https://example.com/${n}`,
+    })));
+    const edges = () => new Set((tables.seo_link_edges ?? []).map((e) => e.target_url)).size;
+    for (const [failing, nth] of [['read seo_pages', 2], ['read seo_links', 1], ['read seo_links', 2], ['update seo_issue_pages', 1], ['upsert seo_crawl_summaries', 1]] as const) {
+      let seen = 0;
+      refuse = (call) => call === failing && ++seen === nth;
+      expect([failing, (await runCanonicalBackfill(config)).results.map((r) => [r.status, r.error])])
+        .toEqual([failing, [['failed', expect.stringContaining('terminating connection')]]]);
+      expect(tables.seo_backfill_state).toMatchObject([{ crawl_id: 'old', status: 'failed' }]);
+    }
+    refuse = () => false;
+    expect(await runCanonicalBackfill(config)).toMatchObject({ crawlsProcessed: 1, crawlsRemaining: 0, results: [{ status: 'completed' }] });
+    // More links than one read returns.
+    expect(edges()).toBe(1_200);
   });
 });

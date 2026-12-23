@@ -185,8 +185,15 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   `error_category` names the kind, which the page puts in words
   (`seo.empty.failedReason`). The addresses the site had stay as they were.
   Only a site that did not answer, or answered 5xx, 408 or 429, is tried again.
-- A crawl that is run again (its worker died) replaces the issues and sitemaps
-  of the attempt before it.
+- **A crawl is completed once all of it was read and stored.** Every read of
+  what it stored goes to the end of the rows (`readEveryRow`: one read returns
+  1000 at most), and a read or write that the database refuses ends the attempt
+  (`mustSucceed`): "it failed" is never taken for "there is none". Text the
+  database takes in no field (a NUL, half of an emoji cut at a length limit) is
+  left out before a page is stored (`storable`), so a page's text never ends a
+  crawl.
+- A crawl that is run again (its worker died, or a call to the database failed)
+  replaces the issues and sitemaps of the attempt before it.
 - A run whose job goes back to the queue after a failed attempt (two attempts
   by default) is shown as `queued` again, without an error, so the page keeps
   following it. `failed` is the last attempt's.

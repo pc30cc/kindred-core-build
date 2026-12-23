@@ -7,7 +7,8 @@
  *   · every claim has its own holder, so a run that lost its job to a later
  *     claim, of the same process too, neither ends the job nor writes results;
  *   · an attempt that failed and will be made again is shown as waiting, not
- *     as failed: a page stops following a run that failed.
+ *     as failed: a page stops following a run that failed. An attempt whose
+ *     row could not be read is one of them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from '../seo/testUtils/fakeSupabase.js';
@@ -20,6 +21,8 @@ let tables: FakeTables;
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
 /** What a run does before it ends its job. */
 let work: () => Promise<void>;
+/** The table that cannot be read just now. */
+let unreadable: string | null;
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 vi.mock('../../../server/services/seo/crawler/crawlSite.js', () => ({
@@ -72,7 +75,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   tables = { background_jobs: [] };
-  fakeSb = makeFakeSupabase(tables);
+  unreadable = null;
+  fakeSb = makeFakeSupabase(tables, (table, call) => call === 'read' && table === unreadable);
   work = async () => {};
 });
 afterEach(() => {
@@ -141,6 +145,31 @@ describe('an attempt that failed', () => {
     expect(row).toMatchObject({ status: 'failed', error_message: 'fetch_error: timeout' });
     expect(row.finished_at).not.toBeNull();
     expect(measured.status).toBe(jobType === 'seo_performance_audit' ? 'unavailable' : 'pending');
+  });
+
+  it.each(KINDS)('%s: a row that could not be read is not a row that is missing', async (jobType, table) => {
+    const { job, row } = await queued(jobType, table);
+    unreadable = table;
+    await tick(config);
+    expect(job).toMatchObject({ status: 'queued', attempts: 1 });
+    expect(row).toMatchObject({ status: 'queued', error_message: null });
+    unreadable = null;
+    await tick(config);
+    expect(job).toMatchObject({ status: 'completed', attempts: 2 });
+
+    Object.assign(tables, { background_jobs: [], [table]: [] });
+    const again = await queued(jobType, table);
+    unreadable = table;
+    await tick(config);
+    await tick(config);
+    expect([again.job.status, again.row.status]).toEqual(['failed', 'failed']);
+
+    Object.assign(tables, { background_jobs: [], [table]: [] });
+    unreadable = null;
+    const gone = await queued(jobType, table);
+    tables[table] = [];
+    await tick(config);
+    expect(gone.job).toMatchObject({ status: 'failed', attempts: 1, error_message: `${table}_row_missing` });
   });
 
   it('that is not worth repeating is a failure at once', async () => {

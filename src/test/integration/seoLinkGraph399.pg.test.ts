@@ -13,7 +13,11 @@
  *     since the crawl before;
  *   · what a crawl measured itself (these two, how a page was found, its
  *     response time) is read back from that row, never from the stored
- *     content of an older crawl.
+ *     content of an older crawl;
+ *   · a page is stored whatever its text holds, also what the database takes
+ *     in no text: a NUL, or half of an emoji cut at a length limit;
+ *   · on a site of more addresses than one read returns, every one the crawl
+ *     did not find is removed, once, and the summary counts all of them.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -152,5 +156,44 @@ suite('the link graph of a crawl (399)', () => {
     });
     // The first crawl still says what it measured.
     expect((await read(first))['/lonely']).toEqual({ depth: null, via: 'sitemap', ms: 40, incoming: 0, change: 'new' });
+  }, 60_000);
+
+  it('stores a page whatever its text holds', async () => {
+    const crawlId = await crawl();
+    const address = 'https://links.test/odd';
+    const stored = await repo.persistPage({
+      config, crawlId, workspaceId: ws, siteId: site, normalizedUrl: address, finalUrl: null,
+      page: { url: address, http_status: 200, title: 'Sale \u0000 \u{1F389} \uD83C', meta_description: 'a\u0000b', structured_data_errors: ['x\uDF89'], discovered_via: 'link' },
+      links: [{ targetUrl: `${address}/x`, targetNormalizedUrl: `${address}/x`, isExternal: false, anchorText: 'Go \uD83C', rel: 'a\u0000b' }],
+    });
+    expect(stored.observationId).not.toBeNull();
+    const [{ page }] = await repo.getCrawlPages(config, crawlId);
+    expect(page).toMatchObject({ http_status: 200, title: 'Sale  \u{1F389} ', meta_description: 'ab', structured_data_errors: ['x'] });
+    expect((await repo.getCrawlLinks(config, { crawlId, workspaceId: ws, siteId: site })).map((l) => [l.anchorText, l.rel])).toEqual([['Go ', 'ab']]);
+  }, 60_000);
+
+  it('removes and counts every address of a site larger than one read', async () => {
+    const urls = await import('../../../server/services/seo/urlRepository.js');
+    const GONE = 1_300;
+    const FOUND = 1_100;
+    await q('DELETE FROM public.seo_urls WHERE site_id = $1', [site]);
+    await q(
+      `INSERT INTO public.seo_urls (workspace_id, site_id, normalized_url, url_hash)
+       SELECT $1, $2, 'https://links.test/big/' || g, md5('https://links.test/big/' || g) FROM generate_series(1, $3::int) g`, [ws, site, GONE + FOUND]);
+    const crawlId = await crawl();
+    await q(
+      `INSERT INTO public.seo_crawl_url_membership (crawl_id, url_id, workspace_id, site_id, state, status_code)
+       SELECT $1, id, workspace_id, site_id, 'unchanged', 200 FROM public.seo_urls WHERE site_id = $2 ORDER BY id LIMIT $3`, [crawlId, site, FOUND]);
+
+    expect(await urls.finalizeCrawlUrlModel(config, { crawlId, workspaceId: ws, siteId: site })).toEqual({ removed: GONE });
+    expect(await q('SELECT is_active, count(*)::int AS n FROM public.seo_urls WHERE site_id = $1 GROUP BY 1 ORDER BY 1', [site]))
+      .toEqual([{ is_active: false, n: GONE }, { is_active: true, n: FOUND }]);
+    expect(await urls.finalizeCrawlUrlModel(config, { crawlId, workspaceId: ws, siteId: site })).toEqual({ removed: 0 });
+
+    await repo.persistCrawlSummary(config, {
+      crawlId, workspaceId: ws, siteId: site, urlsDiscovered: FOUND, urlsCrawled: FOUND, urlsFailed: 0, internalLinks: 0, externalLinks: 0,
+    });
+    expect(await q('SELECT urls_unchanged, urls_removed FROM public.seo_crawl_summaries WHERE crawl_id = $1', [crawlId]))
+      .toEqual([{ urls_unchanged: FOUND, urls_removed: GONE }]);
   }, 60_000);
 });

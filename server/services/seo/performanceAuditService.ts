@@ -13,7 +13,7 @@
 import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { getCrawl } from './crawlService.js';
 import { getCrawlPages } from './canonicalRepository.js';
 import { resolvePerformanceLimits, getMostRecentPerformanceAuditStart } from './performanceLimits.js';
@@ -141,7 +141,13 @@ export async function createPerformanceAudit(
       status: 'pending',
       audit_id: auditRow.id,
     }));
-    await sb.from('seo_performance_results').insert(rows);
+    const { error: pagesError } = await sb.from('seo_performance_results').insert(rows);
+    if (pagesError) {
+      // Without its pages the audit would end as completed with nothing in it.
+      await cancelQueuedJob(config, job.id);
+      await sb.from('seo_performance_audits').update({ status: 'failed', error_category: 'internal_error', finished_at: new Date().toISOString() }).eq('id', auditRow.id);
+      throw new Error(`create_performance_audit_pages_failed: ${pagesError.message}`);
+    }
   }
 
   return auditRow;
@@ -187,7 +193,7 @@ export async function requestPerformanceAuditCancel(config: ServerConfig, worksp
   await requestJobCancel(config, audit.job_id);
   await cancelQueuedJob(config, audit.job_id);
   const job = await getJob(config, audit.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_performance_audits').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', auditId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

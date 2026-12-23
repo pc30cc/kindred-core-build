@@ -16,8 +16,9 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { randomUUID } from 'node:crypto';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { normalizeExplorerDomain } from './siteResolver.js';
+import { readRows } from '../../lib/pagedRows.js';
 import {
   resolveExplorerLimits, countActiveWorkspaceExplorerScans,
   getMostRecentCompletedExplorerBacklinkScan, getMostRecentCompletedExplorerKeywordScan,
@@ -259,7 +260,7 @@ export async function requestExplorerBacklinkScanCancel(config: ServerConfig, wo
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_explorer_backlink_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };
@@ -357,7 +358,7 @@ export async function requestExplorerKeywordScanCancel(config: ServerConfig, wor
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_explorer_keyword_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };
@@ -491,7 +492,7 @@ export async function requestExplorerCompetitorScanCancel(config: ServerConfig, 
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_explorer_competitor_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

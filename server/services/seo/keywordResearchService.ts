@@ -7,7 +7,7 @@
 import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveKeywordsLimits, countActiveWorkspaceKeywordRuns, getMostRecentKeywordRunStart } from './keywordsLimits.js';
 
@@ -188,7 +188,7 @@ export async function requestKeywordRunCancel(config: ServerConfig, workspaceId:
   await requestJobCancel(config, run.job_id);
   await cancelQueuedJob(config, run.job_id);
   const job = await getJob(config, run.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_keyword_research_runs').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', runId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

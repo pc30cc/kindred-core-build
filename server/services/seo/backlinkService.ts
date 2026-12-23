@@ -11,7 +11,7 @@
 import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveBacklinksLimits, countActiveWorkspaceBacklinkScans, getMostRecentBacklinkScanStart } from './backlinksLimits.js';
 
@@ -180,7 +180,7 @@ export async function requestBacklinkScanCancel(config: ServerConfig, workspaceI
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_backlink_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

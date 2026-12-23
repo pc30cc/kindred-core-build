@@ -863,7 +863,7 @@
       if (self.state !== STATES.OFFLINE || --left < 0) { clearInterval(self._presenceTimer); self._presenceTimer = null; return; }
       var page = window.document;
       if (page && page.visibilityState === 'hidden') return;
-      fetch(self.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(b.workspace_id), { credentials: 'include', headers: self._asVisitor({ Accept: 'application/json' }) })
+      fetch(self.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(b.workspace_id), { credentials: 'include', headers: self._asVisitor({}) })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           if (!j || j.status !== 'ok' || !j.presence || j.presence.any_available !== true || self.state !== STATES.OFFLINE) return;
@@ -1075,7 +1075,7 @@
         // The visitor cancelled meanwhile: cancel the call this made, with
         // the session its answer is bound to; no queue, no ring.
         var made = r.ok && r.body;
-        if (made && made.call_id) self._sendCancel(made.call_id, made.session || self.session);
+        if (made && made.call_id) self._send(made.call_id, '/cancel', made.session || self.session);
         return;
       }
       if (!r.ok) {
@@ -1200,24 +1200,11 @@
     // Once per call: a second tap while it is on its way sends nothing.
     if (!self.endedCallId || !self.ratingValue || self.ratingSending || self.ratingSubmitted) return;
     var id = self.endedCallId;
-    var path = '/api/call-widget/calls/' + id + '/rate';
-    var opts = {
-      method: 'POST',
-      body: { rating: self.ratingValue, comment: self.ratingComment || null },
-      headers: { 'x-cc-session': self.session },
-    };
-    var send = function () {
-      return self.api(path, opts).then(function (r) { if (r.status >= 500) throw r; });
-    };
     self.ratingSending = true;
-    send().catch(function () {
-      // Not saved: once more in a while, with this call's session. The
-      // visitor is thanked all the same, never stuck.
-      setTimeout(function () { send().catch(function () {}); }, 5000);
-    }).then(function () {
+    // Saved or not, the visitor is thanked, never stuck.
+    self._send(id, '/rate', self.session, { rating: self.ratingValue, comment: self.ratingComment || null }).then(function () {
       // Late, once the visitor has left that call: nothing of the next one's.
       if (self.endedCallId !== id) return;
-      self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();
     });
@@ -1893,19 +1880,19 @@
         self.reset();
       }
     };
-    return this._sendCancel(id, sess).then(done);
+    return this._send(id, '/cancel', sess).then(done);
   };
 
   /**
-   * POSTs the cancel of call `id` with its own session; settles once
-   * answered, never rejects. A failed answer (no answer, not JSON, 5xx, 429)
-   * is sent once more 1.5 s later (E4; also the call a cancelled start
+   * POSTs call `id`'s cancel or rating (`what`) with its own session; settles
+   * once answered, never rejects. A failed answer (no answer, not JSON, 5xx,
+   * 429) is sent once more 1.5 s later (E4; also the call a cancelled start
    * request made, E21).
    */
-  CallCenterWidgetCtor.prototype._sendCancel = function (id, sess) {
+  CallCenterWidgetCtor.prototype._send = function (id, what, sess, body) {
     var self = this;
     var send = function () {
-      return self.api('/api/call-widget/calls/' + id + '/cancel', { method: 'POST', headers: { 'x-cc-session': sess } });
+      return self.api('/api/call-widget/calls/' + id + what, { method: 'POST', body: body, headers: { 'x-cc-session': sess } });
     };
     var retry = function () { setTimeout(function () { send().catch(noop); }, 1500); };
     return send().then(function (r) { if (r.status >= 500 || r.status === 429) retry(); }, retry);

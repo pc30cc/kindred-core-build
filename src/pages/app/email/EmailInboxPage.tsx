@@ -179,7 +179,8 @@ function ThreadListItem({
       </Avatar>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span dir="auto" className={cn('min-w-0 flex-1 truncate text-sm', unread ? 'font-semibold text-foreground' : 'text-foreground/85')}>
+          {/* The other side's own name or address, as written: no Persian digits. */}
+          <span dir="auto" data-latin-digits="" className={cn('min-w-0 flex-1 truncate text-sm', unread ? 'font-semibold text-foreground' : 'text-foreground/85')}>
             {sender.name}
           </span>
           {thread.isStarred && <Star className="h-3.5 w-3.5 shrink-0 self-center fill-amber-400 text-amber-400" />}
@@ -451,7 +452,7 @@ function ReplyComposer({
   return (
     <div ref={composerRef} data-email="composer" className="rounded-lg border border-border bg-card">
       <div data-email="composer-to" className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-        {t('emailInbox.replyingTo')} {defaultTo.join(', ')}
+        {t('emailInbox.replyingTo')} <span data-latin-digits="">{defaultTo.join(', ')}</span>
         {isArt && (
           <button
             type="button"
@@ -660,12 +661,12 @@ function LatestMessageHeader({ message }: { message: EmailMessageView }) {
       </Avatar>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span dir="auto" className="truncate text-sm font-semibold text-foreground">{from.name}</span>
-          <span dir="ltr" className="hidden truncate text-xs text-muted-foreground sm:inline">&lt;{from.email}&gt;</span>
+          <span dir="auto" data-latin-digits="" className="truncate text-sm font-semibold text-foreground">{from.name}</span>
+          <span dir="ltr" className="hidden truncate text-xs text-muted-foreground sm:inline" data-latin-digits="">&lt;{from.email}&gt;</span>
           <DeliveryStatusBadge message={message} />
           <span className="ms-auto shrink-0 text-xs text-muted-foreground">{fullDate(message.sentAt, locale)}</span>
         </div>
-        <div dir="auto" className="mt-0.5 truncate text-xs text-muted-foreground">
+        <div dir="auto" data-latin-digits="" className="mt-0.5 truncate text-xs text-muted-foreground">
           {t('emailInbox.to')}: {formatAddresses(message.toAddresses)}
           {message.ccAddresses.length > 0 && ` · Cc: ${formatAddresses(message.ccAddresses)}`}
         </div>
@@ -838,7 +839,6 @@ function ThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, data?.thread?.isRead]);
 
-  if (isLoading || !data) {
   if (error && !data) {
     const gone = error instanceof EmailInboxApiError && error.status === 404;
     return (
@@ -854,6 +854,7 @@ function ThreadView({
     );
   }
 
+  if (isLoading || !data) {
     return (
       <div data-email="reader" className="flex min-w-0 flex-1 flex-col gap-4 p-4">
         <Skeleton className="h-6 w-2/3" />
@@ -1090,7 +1091,6 @@ export default function EmailInboxPage() {
     return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
 
-  if (!mailbox || !connectedAccount) {
   // Asked and not answered: whether a mailbox is connected is not known, so
   // connecting one is not offered.
   const unanswered = [gmailConnection, yahooConnection].filter((q) => q.isError && !q.data);
@@ -1104,6 +1104,7 @@ export default function EmailInboxPage() {
     );
   }
 
+  if (!mailbox || !connectedAccount) {
     return <ConnectEmailCard workspaceId={workspaceId} />;
   }
 
@@ -1132,7 +1133,7 @@ export default function EmailInboxPage() {
             ))}
           </select>
         ) : (
-          <span className="text-sm font-medium text-foreground">{connectedAccount}</span>
+          <span className="text-sm font-medium text-foreground" data-latin-digits="">{connectedAccount}</span>
         )}
         <Button size="sm" className="ms-auto gap-1.5" onClick={() => setComposeOpen(true)}>
           <Send className="h-3.5 w-3.5" />

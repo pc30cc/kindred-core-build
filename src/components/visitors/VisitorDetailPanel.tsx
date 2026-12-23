@@ -123,7 +123,7 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
                   <Badge variant="outline" className="text-[10px]">{t(`visitors.${data.status}` as 'visitors.online')}</Badge>
                 </div>
                 {data.contact?.email && (
-                  <p className="text-xs text-muted-foreground truncate">{data.contact.email}</p>
+                  <p className="text-xs text-muted-foreground truncate" data-latin-digits="">{data.contact.email}</p>
                 )}
               </div>
             </div>
@@ -170,13 +170,13 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
 
             {/* Info grid */}
             <div className="space-y-3 text-sm">
-              <Row icon={<Globe className="w-3.5 h-3.5" />} label={t('visitors.currentPage')} value={data.current_page} truncate />
+              <Row icon={<Globe className="w-3.5 h-3.5" />} label={t('visitors.currentPage')} value={data.current_page} truncate latin />
               <LocationRow data={data} t={t} locale={locale} />
               <IpRow data={data} t={t} onCopy={copy} />
               <Row icon={<Monitor className="w-3.5 h-3.5" />} label={t('visitors.browser')}
                 value={[data.browser, data.os].filter(Boolean).join(' · ') || '—'} />
               <Row icon={<Monitor className="w-3.5 h-3.5" />} label={t('visitors.device')} value={data.device || '—'} />
-              <Row icon={<ExternalLink className="w-3.5 h-3.5" />} label={t('visitors.referrer')} value={data.referrer || '—'} truncate />
+              <Row icon={<ExternalLink className="w-3.5 h-3.5" />} label={t('visitors.referrer')} value={data.referrer || '—'} truncate latin />
               <Row icon={<Clock className="w-3.5 h-3.5" />} label={t('visitors.lastActivity')}
                 value={formatDateTime(data.last_activity_at)} />
             </div>
@@ -214,15 +214,16 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
   );
 }
 
-function Row({ icon, label, value, hint, truncate }: {
-  icon: React.ReactNode; label: string; value: string | null; hint?: string; truncate?: boolean;
+/** `latin`: an address, shown as written (no Persian digits), so it can be copied. */
+function Row({ icon, label, value, hint, truncate, latin }: {
+  icon: React.ReactNode; label: string; value: string | null; hint?: string; truncate?: boolean; latin?: boolean;
 }) {
   return (
     <div className="flex items-start gap-2.5">
       <span className="mt-0.5 text-muted-foreground">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="text-[11px] text-muted-foreground uppercase tracking-wide">{label}</div>
-        <div className={`text-sm text-foreground ${truncate ? 'truncate' : ''}`}>
+        <div className={`text-sm text-foreground ${truncate ? 'truncate' : ''}`} data-latin-digits={latin ? '' : undefined}>
           {value || '—'}{hint && <span className="ms-1 text-[11px] text-muted-foreground">({hint})</span>}
         </div>
       </div>
@@ -287,7 +288,7 @@ function PageJourney({
               {entry.landing_title}
             </div>
           )}
-          <div className={`text-[11px] truncate ${entry.landing_title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={entry.landing_url}>
+          <div className={`text-[11px] truncate ${entry.landing_title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={entry.landing_url} data-latin-digits="">
             {entry.landing_url}
           </div>
           <div className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
@@ -319,7 +320,7 @@ function PageJourney({
               {current.title}
             </div>
           )}
-          <div className={`text-[11px] truncate ${current.title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={current.url}>
+          <div className={`text-[11px] truncate ${current.title ? 'text-muted-foreground/90 font-mono' : 'text-foreground font-medium'}`} title={current.url} data-latin-digits="">
             {current.url}
           </div>
           {current.viewed_at && (
@@ -349,7 +350,7 @@ function PageJourney({
                 {p.title && (
                   <div className="text-xs text-foreground truncate font-medium" title={p.title}>{p.title}</div>
                 )}
-                <div className={`text-[11px] truncate ${p.title ? 'text-muted-foreground/90 font-mono' : 'text-xs text-foreground'}`} title={p.url}>
+                <div className={`text-[11px] truncate ${p.title ? 'text-muted-foreground/90 font-mono' : 'text-xs text-foreground'}`} title={p.url} data-latin-digits="">
                   {p.url}
                 </div>
                 <div className="text-[10px] text-muted-foreground">

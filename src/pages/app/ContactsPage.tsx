@@ -550,7 +550,7 @@ export default function ContactsPage() {
                         )}
                       </div>
                     </td>
-                    <td data-col="email" className="p-3 text-muted-foreground truncate max-w-[200px]">{c.email || '—'}</td>
+                    <td data-col="email" className="p-3 text-muted-foreground truncate max-w-[200px]" data-latin-digits="">{c.email || '—'}</td>
                     <td data-col="source" className="p-3">
                       <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
                     </td>

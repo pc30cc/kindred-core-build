@@ -244,8 +244,8 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                   {previewBuild.contacts.slice(0, 50).map((c, i) => (
                     <tr key={i} className="border-t border-border">
                       <td className="p-2">{c.name || '—'}</td>
-                      <td className="p-2 text-muted-foreground">{c.email || '—'}</td>
-                      <td className="p-2 text-muted-foreground">{c.phone || '—'}</td>
+                      <td className="p-2 text-muted-foreground" data-latin-digits="">{c.email || '—'}</td>
+                      <td className="p-2 text-muted-foreground" data-latin-digits="">{c.phone || '—'}</td>
                       <td className="p-2 text-muted-foreground">{(c.tags ?? []).join(', ') || '—'}</td>
                     </tr>
                   ))}

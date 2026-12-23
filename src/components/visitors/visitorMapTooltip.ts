@@ -101,7 +101,7 @@ export function buildTooltipHtml(m: MapMarker, locale: string, t: Translate): st
       <div class="vm-tip-row vm-tip-loc">
         ${flag}<span class="vm-loc-text">${loc}</span>
       </div>
-      ${page ? `<div class="vm-tip-row vm-page">${page}</div>` : ''}
+      ${page ? `<div class="vm-tip-row vm-page" data-latin-digits>${page}</div>` : ''}
       ${m.source === 'centroid'
         ? `<div class="vm-tip-row vm-approx">${escapeHtml(t('visitors.approxLocation'))}</div>` : ''}
     </div>

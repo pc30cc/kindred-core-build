@@ -486,7 +486,7 @@ export default function VisitorsPage() {
                           {v.current_page && (
                             <div className="mt-1 text-[11px] text-muted-foreground/80 truncate flex items-center gap-1">
                               <Globe2 className="w-3 h-3 shrink-0" />
-                              <span className="truncate">{v.current_page}</span>
+                              <span className="truncate" data-latin-digits="">{v.current_page}</span>
                             </div>
                           )}
                         </div>

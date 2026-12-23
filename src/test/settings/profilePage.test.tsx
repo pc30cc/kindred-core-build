@@ -2,7 +2,8 @@
  * Settings → Profile saves each field as it is left, so an answer often
  * arrives while the next field is being typed: it never replaces what the
  * person typed, and the first/last split they chose stays. The password
- * dialog opens empty however it was closed.
+ * dialog opens empty however it was closed. A photo that could not be removed
+ * is said so.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -10,7 +11,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
-vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-toast', () => ({ toast }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePanelLanguages: () => ({ locales: ['en', 'fa'], switcher: false }) }));
 vi.mock('@/features/phone-verification/AccountPhoneField', () => ({
   AccountPhoneField: ({ fallback }: { fallback: React.ReactNode }) => <>{fallback}</>,
@@ -18,13 +20,15 @@ vi.mock('@/features/phone-verification/AccountPhoneField', () => ({
 
 const { default: ProfilePage } = await import('@/pages/app/settings/ProfilePage');
 
-let stored: { full_name: string; phone: string };
+let stored: { full_name: string; phone: string; avatar_url?: string };
 let saves: Array<Record<string, string>>;
 
 beforeEach(() => {
   stored = { full_name: 'Mohammad Karimi', phone: '' };
   saves = [];
+  toast.mockReset();
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') return new Response(JSON.stringify({ error: 'x' }), { status: 500 });
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as Record<string, string>;
       saves.push(body);
@@ -34,7 +38,7 @@ beforeEach(() => {
     }
     return new Response(JSON.stringify({
       id: 'u1', email: 'a@example.com', email_confirmed_at: 'x', phone: stored.phone || null, created_at: 'x',
-      profile: { id: 'u1', email: 'a@example.com', full_name: stored.full_name, avatar_url: null, preferred_locale: 'en' },
+      profile: { id: 'u1', email: 'a@example.com', full_name: stored.full_name, avatar_url: stored.avatar_url ?? null, preferred_locale: 'en' },
     }));
   }));
 });
@@ -95,6 +99,18 @@ describe('name', () => {
     fireEvent.blur(field('phone'));
     await settle();
     expect(stored.phone).toBe('+90 530');
+  });
+});
+
+describe('photo', () => {
+  it('one that could not be removed is still there, and it is said', async () => {
+    stored.avatar_url = 'https://files.example/a.png';
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: A.removeImage }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: A.avatarRemoveFailed, variant: 'destructive',
+    })));
+    expect(screen.getByRole('button', { name: A.removeImage })).toBeTruthy();
   });
 });
 

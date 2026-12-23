@@ -129,8 +129,13 @@ export default function SettingsIntegrationsPage() {
     [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
-  const handleCopy = (key: string, value: string) => {
-    void navigator.clipboard.writeText(value);
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      toast({ title: t('common.copyFailed'), variant: 'destructive' });
+      return;
+    }
     setCopied(key);
     toast({ title: t('common.copied') });
     window.setTimeout(() => setCopied(c => (c === key ? null : c)), 1800);
@@ -288,7 +293,7 @@ export default function SettingsIntegrationsPage() {
           />
           <Button
             type="button"
-            onClick={() => handleCopy('wsid', workspace.id)}
+            onClick={() => void handleCopy('wsid', workspace.id)}
             variant="default"
             className="shrink-0 gap-1.5"
           >
@@ -404,7 +409,7 @@ export default function SettingsIntegrationsPage() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => handleCopy(`snippet-${openChannel.id}`, embedSnippet)}
+                    onClick={() => void handleCopy(`snippet-${openChannel.id}`, embedSnippet)}
                     className="h-7 gap-1.5 text-xs"
                   >
                     {copied === `snippet-${openChannel.id}` ? (

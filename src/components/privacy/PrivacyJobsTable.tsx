@@ -12,6 +12,7 @@ import { useCancelPrivacyJob, downloadExport } from '@/hooks/usePrivacyJobs';
 import { toast } from '@/hooks/use-toast';
 import type { PrivacyJob } from '@/lib/privacy-api';
 import { useTranslation } from '@/i18n';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 
 function maskEmail(email?: string | null): string {
   if (!email) return '—';
@@ -70,6 +71,16 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
     }
   };
 
+  const handleCancel = (id: string) => cancel.mutate(id, {
+    onError: (e) => toast({
+      title: t('privacy.requests.cancelFailed'),
+      description: (e as { status?: number }).status === 409
+        ? t('privacy.requests.cancelTooLate')
+        : settingsErrorMessage(e, t),
+      variant: 'destructive',
+    }),
+  });
+
   return (
     <Table>
       <TableHeader>
@@ -124,7 +135,7 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => cancel.mutate(j.id)}
+                    onClick={() => handleCancel(j.id)}
                     disabled={cancel.isPending}
                     className="gap-1.5"
                   >

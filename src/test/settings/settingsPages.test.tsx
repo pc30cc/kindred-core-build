@@ -5,7 +5,10 @@
  *     "none yet".
  *   - General: a phone number pasted with its prefix or separators is read
  *     whole, never cut into another number.
- *   - Integrations: a channel that is a plugin leads to its page.
+ *   - Integrations: a channel that is a plugin leads to its page; "copied" is
+ *     said once it is.
+ *   - A change that was refused says so: canned responses, a privacy request.
+ *   - Notifications: settings that could not be read are not a skeleton.
  *   - Providers: the call permissions table is there once, and nothing is
  *     offered that the platform does not do.
  */
@@ -20,7 +23,8 @@ import tr from '@/i18n/locales/tr';
 import { PLUGIN_REGISTRY } from '../../../server/plugins/registry';
 
 const edition = vi.hoisted(() => ({ value: 'international' as 'iran' | 'international' }));
-vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast }) }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 vi.mock('@/hooks/useWorkspace', () => {
   const workspace = { id: 'ws-1', name: 'Acme', slug: 'acme' };
@@ -42,20 +46,26 @@ const { default: PrivacyPage } = await import('@/pages/app/settings/PrivacyPage'
 const { default: PrivacyRequestsPage } = await import('@/pages/app/PrivacyRequestsPage');
 const { default: GeneralPage } = await import('@/pages/app/settings/GeneralPage');
 const { default: IntegrationsPage } = await import('@/pages/app/settings/IntegrationsPage');
+const { default: NotificationsPage } = await import('@/pages/app/settings/NotificationsPage');
 const { default: ProvidersPage } = await import('@/pages/app/settings/ProvidersPage');
 
 type Answer = { status?: number; body: unknown };
-let answers: Record<string, Answer>;
+/** By path, or by method and path when a change answers otherwise than a read. */
+let answers: Record<string, Answer | ((body: never) => Answer | Promise<Answer>)>;
 let requests: Array<{ method: string; url: URL; body: Record<string, unknown> | null }>;
 
 beforeEach(() => {
   edition.value = 'international';
+  toast.mockReset();
   answers = {};
   requests = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
-    requests.push({ method: init?.method ?? 'GET', url, body: init?.body ? JSON.parse(String(init.body)) : null });
-    const answer = answers[url.pathname] ?? { status: 404, body: { error: 'none' } };
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    requests.push({ method, url, body });
+    const given = answers[`${method} ${url.pathname}`] ?? answers[url.pathname] ?? { status: 404, body: { error: 'none' } };
+    const answer = typeof given === 'function' ? await given(body as never) : given;
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
   }));
 });
@@ -87,6 +97,50 @@ describe('Canned responses', () => {
   });
 });
 
+describe('a change that was refused says so', () => {
+  const refused = { status: 500, body: { error: 'x' } };
+  const said = (title: string) => waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title, variant: 'destructive' })));
+  const row = { id: 'c1', shortcut: 'hi', title: 'Hello', body: 'Hello there', locale: 'en', is_active: true, usage_count: 0, last_used_at: null, created_by: 'u1' };
+
+  it('a canned response switched off', async () => {
+    answers['/api/canned-responses'] = { body: { items: [row] } };
+    answers['PATCH /api/canned-responses/c1'] = refused;
+    mount(<CannedPage />);
+    fireEvent.click(await screen.findByRole('switch'));
+    await said(en.canned.updateFailed);
+  });
+
+  it('a canned response deleted: the question stays until it is gone', async () => {
+    answers['/api/canned-responses'] = { body: { items: [row] } };
+    answers['DELETE /api/canned-responses/c1'] = refused;
+    mount(<CannedPage />);
+    fireEvent.click(await screen.findByTitle(en.canned.delete));
+    const confirm = () => within(screen.getByRole('alertdialog')).getByRole('button', { name: en.canned.delete });
+    fireEvent.click(confirm());
+    await said(en.canned.deleteFailed);
+    expect(screen.getByText(en.canned.deleteTitle)).toBeTruthy();
+
+    answers['DELETE /api/canned-responses/c1'] = { body: { ok: true } };
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    fireEvent.click(confirm());
+    await waitFor(() => expect(screen.queryByText(en.canned.deleteTitle)).toBeNull());
+  });
+
+  it.each([
+    ['the server failed', refused, en.settings.errors.generic],
+    ['it had started', { status: 409, body: { error: 'Only pending jobs can be cancelled' } }, en.privacy.requests.cancelTooLate],
+    ['it started meanwhile', { body: { job: null } }, en.privacy.requests.cancelTooLate],
+  ])('a privacy request cancelled: %s', async (_name, answer, description) => {
+    const job = { id: 'j1', actor_user_id: 'u1', subject_type: 'contact', action: 'delete', status: 'pending', requested_at: null };
+    answers['/api/privacy/jobs'] = { body: { jobs: [job] } };
+    answers['POST /api/privacy/jobs/j1/cancel'] = answer;
+    mount(<PrivacyRequestsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: en.common.cancel }));
+    await said(en.privacy.requests.cancelFailed);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description }));
+  });
+});
+
 describe('a list that could not be read', () => {
   it('Domains says so, and reads it again', async () => {
     const path = '/api/workspaces/ws-1/domains';
@@ -110,14 +164,25 @@ describe('a list that could not be read', () => {
   });
 });
 
+describe('Notifications', () => {
+  it('settings that could not be read say so, and are read again', async () => {
+    answers['/api/notifications/prefs'] = { status: 500, body: { error: 'x' } };
+    mount(<NotificationsPage />);
+    expect(await screen.findByText(en.notifications.loadFailed)).toBeTruthy();
+    const reads = requests.length;
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
+    await waitFor(() => expect(requests.length).toBeGreaterThan(reads));
+  });
+});
+
 describe('General: a pasted phone number', () => {
   /** What a browser does with a paste: the text is cut at maxLength before the page sees it. */
   async function paste(text: string) {
     answers['/api/workspaces/ws-1/branding'] = { body: { branding: { contact_info: {} } } };
     answers['/api/workspaces/ws-1/primary-domain'] = { body: { domain: null } };
     const view = mount(<GeneralPage />);
-    await wait(20);
     const input = view.container.querySelector<HTMLInputElement>('input[type="tel"]')!;
+    await waitFor(() => expect(input).toBeEnabled());
     const cut = input.maxLength > 0 ? text.slice(0, input.maxLength) : text;
     fireEvent.change(input, { target: { value: cut } });
     fireEvent.blur(input);
@@ -142,6 +207,22 @@ describe('General: a pasted phone number', () => {
 });
 
 describe('Integrations', () => {
+  it('says "copied" only when the browser copied', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+    mount(<IntegrationsPage />);
+    const button = screen.getByRole('button', { name: en.common.copy });
+    fireEvent.click(button);
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast.mock.calls).toEqual([[{ title: en.common.copyFailed, variant: 'destructive' }]]);
+    expect(button).toHaveTextContent(en.common.copy);
+    expect(button).not.toHaveTextContent(en.common.copied);
+
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveTextContent(en.common.copied));
+    expect(toast).toHaveBeenLastCalledWith({ title: en.common.copied });
+  });
+
   const channels = PLUGIN_REGISTRY.filter((p) => p.category === 'channels' && p.status === 'available').map((p) => p.id);
   const catalog = (hidden: string[] = [], soon: string[] = []) => ({
     body: {

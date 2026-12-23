@@ -50,6 +50,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import {
   AlertCircle,
   Camera,
@@ -187,6 +188,9 @@ export default function SettingsProfilePage() {
       qc.invalidateQueries({ queryKey: ['account', 'me'] });
       qc.invalidateQueries({ queryKey: ['profile'] });
       toast({ title: t('account.avatarRemoved') });
+    },
+    onError: (err: Error) => {
+      toast({ title: t('account.avatarRemoveFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 

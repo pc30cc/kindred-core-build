@@ -6,7 +6,8 @@
  *   - General: a phone number pasted with its prefix or separators is read
  *     whole, never cut into another number.
  *   - Integrations: a channel that is a plugin leads to its page.
- *   - Providers: the call permissions table is there once.
+ *   - Providers: the call permissions table is there once, and nothing is
+ *     offered that the platform does not do.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -34,9 +35,6 @@ vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ edition: edition.val
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }) }));
 vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: undefined }) }));
 vi.mock('@/components/privacy/VisitorPrivacyCard', () => ({ VisitorPrivacyCard: () => null }));
-vi.mock('@/hooks/useWorkspaceProviders', async (original) => ({
-  ...(await original<object>()), useWorkspaceProviders: () => ({ data: [], isLoading: false }),
-}));
 
 const { default: CannedPage } = await import('@/pages/app/settings/CannedResponsesPage');
 const { default: DomainsPage } = await import('@/pages/app/settings/DomainsPage');
@@ -191,6 +189,12 @@ describe('Integrations', () => {
 });
 
 describe('Providers', () => {
+  it('offers no webhook: nothing sends a workspace\'s events to an address of its own', async () => {
+    mount(<ProvidersPage />);
+    await wait(20);
+    expect(screen.queryByText(/webhook/i)).toBeNull();
+  });
+
   it('shows the call permissions of the roles once', async () => {
     const path = '/api/workspace-calls/ws-1';
     answers[`${path}/settings`] = { body: { overrides: {}, global_gates: { enabled: true }, effective: {} } };

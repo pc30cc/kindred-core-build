@@ -120,29 +120,29 @@ describe('the email provider resolves from platform config only', () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// 1 (route half) + 8. Workspaces keep AI and webhook; email is refused.
+// 1 (route half) + 8. A workspace provider row is never email.
 // ───────────────────────────────────────────────────────────────────────────
 
-describe('workspace provider settings still cover everything except email', () => {
+describe('workspace provider settings never cover email', () => {
   const route = stripTs(read('server/routes/workspaceIntegrations.ts'));
 
-  it('the upsert schema accepts ai and webhook, not email', () => {
+  it('the upsert schema accepts ai only: not email, and not webhook, which nothing sends', () => {
     const m = route.match(/provider_type:\s*z\.enum\(\[([^\]]*)\]\)/);
     expect(m, 'provider_type enum not found').toBeTruthy();
     const values = m![1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-    expect(values.sort()).toEqual(['ai', 'webhook']);
+    expect(values.sort()).toEqual(['ai']);
   });
 
   it('the workspace Providers screen no longer offers an email card', () => {
     const page = read('src/pages/app/settings/ProvidersPage.tsx');
     expect(page).not.toContain('EmailProviderCard');
     expect(stripTs(page)).not.toMatch(/provider_type:\s*'email'/);
-    // and still offers the one a workspace does own. The AI card went too
-    // (2026-12-16, docs/operations/AI_MODELS.md "Workspace model choice"):
-    // it wrote a row the AI resolver never read; the model is chosen on the
-    // AI section's Behavior page when the plan allows it.
+    // The AI card went too (2026-12-16, docs/operations/AI_MODELS.md
+    // "Workspace model choice"): it wrote a row the AI resolver never read;
+    // the model is chosen on the AI section's Behavior page when the plan
+    // allows it. The webhook card likewise: nothing sends to its address.
     expect(page).not.toContain('AIProviderCard');
-    expect(page).toContain('WebhookCard');
+    expect(page).not.toContain('WebhookCard');
   });
 });
 

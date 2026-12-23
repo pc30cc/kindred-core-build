@@ -1,9 +1,8 @@
 /**
  * Email logs, contact channel badges/call history, workspace provider
- * settings (email/ai/webhook), and workspace privacy-export storage
+ * settings, and workspace privacy-export storage
  * override. Replaces direct browser supabase.from() calls from
- * useEmailLogs.ts / useContactChannels.ts / useWorkspaceProviders.ts /
- * useWorkspacePrivacyStorage.ts — all auth.uid()-RLS-gated, silently
+ * useEmailLogs.ts / useContactChannels.ts / useWorkspacePrivacyStorage.ts — all auth.uid()-RLS-gated, silently
  * broken today under first-party auth.
  *
  * Authorization mirrors the RLS policies being replaced:
@@ -271,7 +270,9 @@ workspaceIntegrationsRouter.get('/:workspaceId/providers', async (req, res) => {
  * `provider_type: 'email'` is told no instead of silently writing nothing.
  */
 const upsertProviderSchema = z.object({
-  provider_type: z.enum(['ai', 'webhook']),
+  // Only what something reads or once wrote: `webhook` is refused, because no
+  // event is ever sent from it (GET and DELETE still serve a row saved before).
+  provider_type: z.enum(['ai']),
   provider_name: z.string().min(1).max(100),
   enabled: z.boolean(),
   config: z.record(z.string(), z.unknown()),

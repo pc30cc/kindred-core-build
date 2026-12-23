@@ -2,7 +2,8 @@
  * In-memory tables behind the query builder the AI Agent's knowledge routes
  * and services use, with the data layer's rule that decides these tests: a
  * read returns at most `maxRows` rows (DATABASE_MAX_ROWS, 1000), an explicit
- * larger `.limit()` included. `failOn` makes one table and operation answer an
+ * larger `.limit()` included. A counted read that starts past the last row is
+ * an error (416). `failOn` makes one table and operation answer an
  * error, as a dropped connection does. A text PostgreSQL cannot store (a NUL,
  * half of a surrogate pair) refuses the write it is in, all its rows.
  */
@@ -115,6 +116,9 @@ class Query implements PromiseLike<Answer> {
     for (const { column, ascending } of [...this.orders].reverse()) {
       // Equal values keep the order the next column gave them.
       hits.sort((a, b) => (String(a[column]) === String(b[column]) ? 0 : (String(a[column]) < String(b[column]) ? -1 : 1) * (ascending ? 1 : -1)));
+    }
+    if (this.counted && this.from > hits.length) {
+      return { data: null, error: { message: 'Requested range not satisfiable' }, count: null };
     }
     return {
       data: this.head ? null : hits.slice(this.from, this.from + Math.min(this.max, this.db.maxRows)).map((row) => ({ ...row })),

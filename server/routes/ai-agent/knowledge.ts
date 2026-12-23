@@ -62,25 +62,29 @@ knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const offset = queryNumber(req.query.offset, 0, 0, 1_000_000);
   const locale = typeof req.query.locale === 'string' ? req.query.locale.trim().slice(0, 10) : '';
   const search = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
-  let list = sb.from('ai_agent_qna').select('*', { count: 'exact' }).eq('workspace_id', workspaceId);
-  if (locale) list = list.eq('locale', locale);
-  if (search) {
+  const listed = () => sb.from('ai_agent_qna').select('*').eq('workspace_id', workspaceId);
+  const counted = () => sb.from('ai_agent_qna').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  const matching = <Q extends ReturnType<typeof listed>>(query: Q): Q => {
+    const ofLocale = locale ? query.eq('locale', locale) : query;
+    if (!search) return ofLocale;
     // LIKE's and the filter syntax's own characters stand for any one character.
     const like = `%${search.replace(/[\\%_*,()"]/g, '_')}%`;
-    list = list.or(`question.ilike.${like},answer.ilike.${like}`);
-  }
-  const countOf = () => sb.from('ai_agent_qna').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
-  const [page, all, enabled] = await Promise.all([
+    return ofLocale.or(`question.ilike.${like},answer.ilike.${like}`);
+  };
+  const [page, total, all, enabled] = await Promise.all([
     // An import gives its entries one created_at: the id keeps the pages apart.
-    list.order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit - 1),
-    countOf(),
-    countOf().eq('enabled', true),
+    // Counted by itself: a page past the end is an error once it is counted, and
+    // entries deleted meanwhile put the next page there.
+    matching(listed()).order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit - 1),
+    matching(counted()),
+    counted(),
+    counted().eq('enabled', true),
   ]);
-  const error = page.error || all.error || enabled.error;
+  const error = page.error || total.error || all.error || enabled.error;
   if (error) return res.status(500).json({ error: error.message });
   return res.json({
     items: page.data || [],
-    total: page.count ?? 0,
+    total: total.count ?? 0,
     counts: { all: all.count ?? 0, enabled: enabled.count ?? 0 },
   });
 });

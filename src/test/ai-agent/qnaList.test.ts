@@ -60,6 +60,12 @@ describe('the Q&A list', () => {
     expect(seen.at(-1)).toBe('Question 0');
   });
 
+  it('a page past the end is an empty one: entries were deleted meanwhile', async () => {
+    const res = await list({ q: 'answer 119', offset: 100 });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ items: [], total: 11, counts: { all: 1200, enabled: 1190 } }); // 119, 1190-1199
+  });
+
   it('a text finds an entry of any age, in its question or its answer', async () => {
     expect(questions(await list({ q: 'question 7 ' }))).toContain('Question 7');
     const res = await list({ q: 'ANSWER 11', limit: 5 });

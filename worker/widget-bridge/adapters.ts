@@ -196,11 +196,23 @@ export class CrispAdapter implements BridgeAdapter {
  * no answer for («استان», «مقصد سفر») gets a dash: Raychat takes no message
  * until every field of a forced form has a value.
  */
-export function raychatFieldValue(hint: string, identity: BridgeIdentity): string {
-  return goftinoFieldValue(hint.toLowerCase(), identity) ?? '-';
+export function raychatFieldValue(hint: string, identity: BridgeIdentity, type = 'text'): string {
+  const value = goftinoFieldValue(hint.toLowerCase(), identity);
+  // A number field takes digits only («کد سفارش», chenaarmarket.ir): "-"
+  // cannot be typed there, and the whole site failed on it.
+  if (type === 'number') return value === '' ? '' : (value ?? '').replace(/\D/g, '') || '0';
+  return value ?? '-';
 }
 
 /** Current Raychat visitor SDK; never use its display-only offline method. */
+/**
+ * The site's own elements can lie over the widget and take the click
+ * (retopi.com, 2026-12-23): then press the button itself. A click that timed
+ * out was never made, so nothing is pressed twice.
+ */
+const pressCovered = (button: Locator) => button.click({ timeout: 1500 })
+  .catch(() => button.dispatchEvent('click', undefined, { timeout: 1500 }));
+
 export class RaychatAdapter implements BridgeAdapter {
   private messages: RemoteMessage[] = [];
   private sent = new Map<string, number>();
@@ -256,12 +268,18 @@ export class RaychatAdapter implements BridgeAdapter {
       // the opening animation is lost, so it is tried again while still there.
       else if (!submitted && starts < 3 && i % 4 === 1 && await start.isVisible().catch(() => false)) {
         starts++;
-        await start.click({ timeout: 3000 }).catch(() => {});
+        await pressCovered(start).catch(() => {});
       }
       await new Promise(resolve => setTimeout(resolve, 500));
     }
-    // The form refused our answers: nothing was sent, so say so before sending.
-    if (submitted) throw new Error('identity_required');
+    // No message box: a message would be lost, so say so before sending.
+    if (submitted) {
+      if (await form.isVisible().catch(() => false)) throw new Error('identity_required');
+      // The form was accepted and no box followed: the site closes its chat
+      // outside its office hours (aminansar.ir, glorimi.ir, 2026-12-23).
+      throw new Error('widget_offline');
+    }
+    if (starts) throw new Error('composer_unavailable');
   }
   private async fillForm(form: Locator, identity: BridgeIdentity) {
     const fields = form.locator('input, textarea');
@@ -273,13 +291,13 @@ export class RaychatAdapter implements BridgeAdapter {
         const input = node as unknown as { type: string; placeholder: string; labels?: ArrayLike<{ textContent: string | null }> | null };
         return [...Array.from(input.labels ?? []).map(label => label.textContent ?? ''), input.placeholder, input.type].join(' ');
       });
-      const value = raychatFieldValue(hint, identity);
+      const value = raychatFieldValue(hint, identity, await field.getAttribute('type') ?? 'text');
       if (!value) throw new Error('identity_required');
       values.push({ field, value });
     }
     for (const { field, value } of values) await field.fill(value, { timeout: 5000 });
     await pickDepartments(form);
-    await form.locator('button[type="submit"]').first().click({ timeout: 5000 });
+    await pressCovered(form.locator('button[type="submit"]').first());
   }
   async send(body: string) {
     const before = this.sent.get(body) || 0;

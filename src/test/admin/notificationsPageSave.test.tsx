@@ -45,7 +45,7 @@ beforeEach(() => {
 const page = () => render(
   <I18nProvider initialLocale="en" initialTranslations={en}><AdminNotificationsPage /></I18nProvider>,
 );
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (label: string) => fireEvent.click(screen.getByText(label));
 
 describe('Super Admin → Notifications, Save', () => {
   it('sends the one switch that was flipped', async () => {

@@ -55,9 +55,9 @@ function mail(over: Partial<EmailMessageView>): EmailMessageView {
 
 const ours = (to: string[]) => mail({ direction: 'outbound', fromAddress: 'Shop <team@shop.example>', toAddresses: to.map((email) => ({ email })) });
 
-function openThread(messages: EmailMessageView[], participants: string[]) {
+function openThread(messages: EmailMessageView[], participants: string[], subject: string | null = 'Order') {
   state.detail = {
-    thread: { id: 't1', provider: 'gmail', subject: 'Order', participants: participants.map((email) => ({ email })), lastMessageAt: null, isRead: true, isStarred: false, labels: [], lastMessageSnippet: null },
+    thread: { id: 't1', provider: 'gmail', subject, participants: participants.map((email) => ({ email })), lastMessageAt: null, isRead: true, isStarred: false, labels: [], lastMessageSnippet: null },
     messages,
   };
   render(
@@ -119,6 +119,26 @@ describe('Email Inbox: the text part of a reply', () => {
     const sent = await reply('<p>Tom &amp; Jerry</p><p>second line</p>');
     expect(sent.textBody).toBe('Tom & Jerry\n\nsecond line');
     expect(sent.htmlBody).toBe('<p>Tom &amp; Jerry</p><p>second line</p>');
+  });
+});
+
+describe('Email Inbox: a mail without a subject', () => {
+  it('is answered without one', async () => {
+    openThread([mail({})], [], null);
+    expect(await reply()).toMatchObject({ threadId: 't1', subject: '' });
+  });
+
+  it('can be written: only a recipient and a text are asked for', async () => {
+    openThread([ours(['team@shop.example'])], []);
+    fireEvent.click(document.querySelector('[data-email="bar"] button')!);
+    const dialog = await screen.findByRole('dialog');
+    const send = () => Array.from(dialog.querySelectorAll('button')).find((b) => b.querySelector('.lucide-send'))!;
+    fireEvent.change(dialog.querySelectorAll('input')[0], { target: { value: 'ali@example.com' } });
+    expect(send().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('editor'), { target: { value: '<p>hi</p>' } });
+    fireEvent.click(send());
+    await waitFor(() => expect(state.send).toHaveBeenCalledTimes(1));
+    expect(state.send.mock.calls[0][0]).toMatchObject({ to: ['ali@example.com'], subject: '', textBody: 'hi' });
   });
 });
 

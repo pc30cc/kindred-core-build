@@ -725,8 +725,10 @@ export function sanitizeEmailSubject(subject: string): string {
   return String(subject ?? '').replace(/[\r\n\0]+/g, ' ');
 }
 
+/** The answer's subject. A mail without a subject is answered without one. */
 export function subjectWithReplyPrefix(subject: string): string {
   const clean = sanitizeEmailSubject(subject);
+  if (!clean.trim()) return '';
   return /^re:/i.test(clean.trim()) ? clean : `Re: ${clean}`;
 }
 
@@ -850,7 +852,8 @@ export async function composeReply(
           integration_id: integration.id,
           provider: integration.provider,
           external_thread_id: isGmail ? `pending-${messageId}` : messageId,
-          subject,
+          // Null when there is none, as a received mail's is kept.
+          subject: subject.trim() ? subject : null,
           participants: input.to.map((email) => ({ email })),
           last_message_at: sentAt,
           is_read: true,

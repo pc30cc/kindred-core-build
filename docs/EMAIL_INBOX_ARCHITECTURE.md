@@ -82,6 +82,8 @@ Flow:
    inline (base64, 20 MB total) and are not stored. Apps that stage first
    (`POST /attachments`) get their bytes back as an `inline:` key and return
    it with `/send`; nothing is written in between.
+   The subject may be empty, new mail or answer: it is sent without one, and a
+   thread without a subject is answered without one (no bare `Re:`).
 7. **Errors:** a revoked grant (invalid_grant, 401, missing scope) answers
    409 `email_not_connected` and marks the integration errored, so every app
    shows it disconnected and drops its cache. Quota/rate limits answer 429

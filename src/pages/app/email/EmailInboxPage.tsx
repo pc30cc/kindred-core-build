@@ -422,8 +422,8 @@ function ReplyComposer({
       setOpen(false);
       requestIdRef.current = crypto.randomUUID();
       toast({ title: t('emailInbox.sent') });
-    } catch {
-      toast({ title: t('emailInbox.sendFailed'), variant: 'destructive' });
+    } catch (err) {
+      toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     } finally {
       setSending(false);
     }
@@ -911,7 +911,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
   const toList = useMemo(() => to.split(',').map((s) => s.trim()).filter(Boolean), [to]);
 
   const handleSend = async () => {
-    if (!toList.length || !subject.trim() || !plainText || sendEmailMutation.isPending) return;
+    if (!toList.length || !plainText || sendEmailMutation.isPending) return;
     try {
       await sendEmailMutation.mutateAsync({
         clientRequestId: requestIdRef.current,
@@ -924,8 +924,8 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
       setTo(''); setSubject(''); setHtml('');
       onOpenChange(false);
       toast({ title: t('emailInbox.sent') });
-    } catch {
-      toast({ title: t('emailInbox.sendFailed'), variant: 'destructive' });
+    } catch (err) {
+      toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     }
   };
 
@@ -943,7 +943,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
         <DialogFooter>
           <Button
             onClick={handleSend}
-            disabled={!toList.length || !subject.trim() || !plainText || sendEmailMutation.isPending}
+            disabled={!toList.length || !plainText || sendEmailMutation.isPending}
             className="gap-1.5"
           >
             {sendEmailMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}

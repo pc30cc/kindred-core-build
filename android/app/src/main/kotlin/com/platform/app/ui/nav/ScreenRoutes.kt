@@ -2299,6 +2299,9 @@ fun ProfileRoute(
         )
     }
 }
+            loaded = form.loaded,
+            loadError = form.loadError,
+            onRetryLoad = model::loadProfile,
 
 /**
  * How this operator wants to be told that something happened.

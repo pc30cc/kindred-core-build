@@ -198,6 +198,7 @@ object A11y {
     const val PROFILE_PHONE_FIELD = "profile.phoneField"
     const val PROFILE_NAME = "profile.name"
     const val PROFILE_PHONE = "profile.phone"
+    const val PROFILE_RETRY = "profile.retry"
     const val SECURITY_REVOKE_OTHERS = "security.revokeOthers"
     const val NOTIFICATIONS_LIST = "notifications.list"
     const val NOTIFICATIONS_RETRY = "notifications.retry"

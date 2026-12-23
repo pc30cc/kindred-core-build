@@ -5,6 +5,7 @@
  *    operator is free and offers a callback; only a call the visitor was in
  *    asks for a rating. (The server takes no rating for the other either:
  *    src/test/calls/callStateGuards.test.ts.)
+ *  - A join token that did not come is asked for again with the polling.
  *
  * @vitest-environment node
  */
@@ -93,5 +94,33 @@ describe('a call nobody answered', () => {
     expect(c.endedDuration).toBe(30);
     // The room is left too: no microphone stays open behind the rating.
     expect(m.lk!.room().disconnected).toBe(true);
+  });
+});
+
+describe('a join token that did not come', () => {
+  it.each<[string, ApiAnswer]>([['a dropped connection', 'network'], ['a page that is not JSON', 'html'], ['a server error', { status: 500, body: { error: 'x' } }]])('%s: asked again with each poll, then the room', async (_name, failure) => {
+    let down = true;
+    const { m, c, posts } = call({ state: 'active' }, (req) => (down && /\/join-token$/.test(req.path) ? failure : undefined));
+    await settle();
+    expect(c.connectStatus).toBe('pending');
+    expect(m.screenId()).toBe('joining');
+    const asked = posts('/join-token').length;
+    await next();
+    expect(posts('/join-token')).toHaveLength(asked + 1);
+    expect(m.lk!.rooms).toHaveLength(0);
+    down = false;
+    await next();
+    expect(posts('/join-token')).toHaveLength(asked + 2);
+    expect(m.lk!.rooms).toHaveLength(1);
+    expect(c.connectStatus).toBe('waiting_for_operator');
+    // In the room: nothing more is asked.
+    await next(20_000);
+    expect(posts('/join-token')).toHaveLength(asked + 2);
+  });
+
+  it('one still on its way is not asked for twice', async () => {
+    const { posts } = call({ state: 'active' }, (req) => (/\/join-token$/.test(req.path) ? new Promise<ApiAnswer>(() => {}) : undefined));
+    await next(20_000);
+    expect(posts('/join-token')).toHaveLength(1);
   });
 });

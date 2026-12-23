@@ -1272,6 +1272,9 @@
           Ringback.stop();
           self.state = STATES.IN_CALL; self.render();
           self.requestJoinToken();
+        } else if (self.connectStatus === 'pending') {
+          // The token did not come (a dropped connection, a server restart): asked for again with each poll.
+          self.requestJoinToken();
         }
         // If we've reached connected state and have a start time, ensure
         // the duration ticker is running (survives across re-renders).
@@ -1289,6 +1292,7 @@
 
   CallCenterWidgetCtor.prototype.requestJoinToken = function () {
     var self = this, id = this.callId;
+    this.connectStatus = null;
     this.api('/api/call-widget/calls/' + id + '/join-token', { method: 'POST' }).then(function (r) {
       if (self.callId !== id) return;
       if (!r.ok) {

@@ -577,8 +577,7 @@ Defects and wishes found while building, outside the scope the owner set (D29):
 
 - Engine: `submitCallback`, `pollOnce`, `toggleMic` / `toggleCam` have no `.catch` (a network error or a non-JSON 503
   shows nothing; an unhandled rejection every 5 s while offline); `api()` rejects on any non-JSON body (Coolify's 503
-  page while the backend is down); a failed `join-token` is never retried ("connecting" forever); the honeypot's fake
-  id shows as a reference code; `reset()` leaves the queue and poll intervals running; `_remoteCount` can count an
+  page while the backend is down); the honeypot's fake id shows as a reference code; `_remoteCount` can count an
   operator twice (ParticipantConnected and the post-connect scan).
 - No grace period before `operator_left` when the **same** operator drops and rejoins.
 - The remote audio's autoplay after a restored call (LiveKit `AudioPlaybackStatusChanged` + `room.startAudio()` from a

@@ -1040,6 +1040,10 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
 }
 .kb-article-body img { max-width: 100%; height: auto; border-radius: 12px; }
 .kb-article-body pre, .kb-article-body code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; direction: ltr; unicode-bidi: isolate; }
+/* Wider than the panel: each scrolls in its own box (the panel's scroller hides
+   what is past its edge). */
+.kb-article-body pre { max-width: 100%; overflow-x: auto; }
+.kb-article-body table { display: block; max-width: 100%; overflow-x: auto; }
 .fb { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; padding: 12px 18px 4px; border-top: 1px solid var(--line); background: #fff; }
 .kb-feedback-q { font-size: 13px; font-weight: 600; }
 .kb-feedback-actions { display: flex; gap: 6px; }

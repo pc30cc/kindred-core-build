@@ -1815,6 +1815,10 @@ a.wy-powered:hover { color: var(--wy-text); }
 .kb-article-body a { color: var(--wy-accent); }
 .kb-article-body h2, .kb-article-body h3 { font-size: 14.5px; font-weight: 600; margin: 14px 0 6px; }
 .kb-article-body ul, .kb-article-body ol { padding-inline-start: 20px; }
+/* Wider than the panel: each scrolls in its own box (the panel's scroller hides
+   what is past its edge). */
+.kb-article-body pre { max-width: 100%; overflow-x: auto; direction: ltr; }
+.kb-article-body table { display: block; max-width: 100%; overflow-x: auto; }
 .kb-article-footer { padding-top: 8px; }
 .kb-open-browser { font-size: 12px; color: var(--wy-accent); text-decoration: none; }
 

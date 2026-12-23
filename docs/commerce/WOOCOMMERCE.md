@@ -52,6 +52,9 @@ Only what the shop shows every visitor: published, listed in the catalogue
 variable product, the enabled variations. `ProductReader::is_public()` is the
 one rule. The catalogue export, search, `products/resolve`, availability and
 reviews leave everything else out or answer as for a missing product (1.2.7+).
+The export and the search ask WooCommerce for such products only
+(`ProductReader::PUBLIC_ONLY`), so a page of the export that promises more is
+never empty.
 
 A product that stops being public (draft, private, pending, scheduled, hidden,
 password) is reported as `product.deleted` when it is saved, and comes back

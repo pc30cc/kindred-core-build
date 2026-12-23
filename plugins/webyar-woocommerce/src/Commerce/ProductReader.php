@@ -17,6 +17,9 @@ final class ProductReader {
 	private const MAX_VARIANTS      = 50;
 	private const SHORT_DESC_LENGTH = 500;
 
+	/** Private wc_get_products() query var: only products is_public() says yes to (query_public_only()). */
+	public const PUBLIC_ONLY = 'webyar_public_only';
+
 	/** Unix time of the last change that moved every price at once (tax settings, rates, currency). */
 	public const PRICES_SINCE_OPTION = 'webyar_wc_prices_since';
 
@@ -35,6 +38,29 @@ final class ProductReader {
 			return $parent instanceof \WC_Product && ! $parent->is_type( 'variation' ) && self::is_public( $parent );
 		}
 		return 'hidden' !== $product->get_catalog_visibility() && '' === (string) $product->get_post_password();
+	}
+
+	/**
+	 * is_public() as a condition of the query itself, so that a page or a limit
+	 * counts only products that may leave the shop: a page of the export that
+	 * is cut from the hidden ones as well can come out empty with more to
+	 * follow. Hooked beside ProductController's price range.
+	 *
+	 * @param array<string,mixed> $wp_query_args
+	 * @param array<string,mixed> $query_vars
+	 * @return array<string,mixed>
+	 */
+	public static function query_public_only( array $wp_query_args, array $query_vars ): array {
+		if ( empty( $query_vars[ self::PUBLIC_ONLY ] ) ) {
+			return $wp_query_args;
+		}
+		$listed = array( 'relation' => 'OR' ); // hidden is both of these at once
+		foreach ( array( 'exclude-from-catalog', 'exclude-from-search' ) as $term ) {
+			$listed[] = array( 'taxonomy' => 'product_visibility', 'field' => 'slug', 'terms' => array( $term ), 'operator' => 'NOT IN' );
+		}
+		$wp_query_args['has_password'] = false;
+		$wp_query_args['tax_query'][]  = $listed; // phpcs:ignore
+		return $wp_query_args;
 	}
 
 	public static function to_canonical( \WC_Product $product ): array {

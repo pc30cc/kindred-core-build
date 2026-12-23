@@ -22,6 +22,7 @@ final class PublicProductsTest extends TestCase {
 
 	protected function tearDown(): void {
 		$GLOBALS['__webyar_test_options'] = array();
+		$GLOBALS['__webyar_test_filters'] = array();
 	}
 
 	/** @return array<string,array{0:array<string,string>}> */
@@ -108,6 +109,25 @@ final class PublicProductsTest extends TestCase {
 
 		$this->assertSame( array( '4' ), array_column( $rest->search( new WP_REST_Request() )->get_data()['products'], 'externalId' ) );
 		$this->assertSame( array( '4' ), array_column( ( new CatalogController() )->export( new WP_REST_Request() )->get_data()['products'], 'externalId' ) );
+	}
+
+	/** @dataProvider withheld */
+	public function test_a_page_of_the_export_with_more_to_come_is_never_empty( array $props ): void {
+		// A walk that is told of more after nothing at all has no way to know
+		// an end: withheld products take no place on a page.
+		foreach ( range( 1, 6 ) as $id ) {
+			new WC_Product( array( 'id' => $id ) + ( $id < 6 ? $props : array() ) );
+		}
+		new WC_Product( array( 'id' => 7, 'catalog_visibility' => 'search' ) );
+		new WC_Product( array( 'id' => 8, 'catalog_visibility' => 'catalog' ) );
+		ProductController::register_query_filters();
+		$walk = array();
+		$page = 0;
+		do {
+			$answer = ( new CatalogController() )->export( new WP_REST_Request( array( 'page' => ++$page, 'per_page' => 2 ) ) )->get_data();
+			$walk[] = array_column( $answer['products'], 'externalId' );
+		} while ( $answer['has_more'] );
+		$this->assertSame( array( array( '6', '7' ), array( '8' ) ), $walk );
 	}
 
 	// ── Published or withdrawn without a WooCommerce save ──────────────

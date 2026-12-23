@@ -10,9 +10,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Paginated, bounded catalog export for initial/incremental sync
  * (docs/commerce/CONNECTOR_PROTOCOL.md §Sync). Never a full unbounded dump.
- * A page can hold fewer products than `per_page`, or none, with more to come:
- * it is cut from the published ones, and those a visitor cannot find in the
- * shop (ProductReader::is_public()) are left out of it.
+ * A page is cut from the products a visitor can find in the shop
+ * (ProductReader::PUBLIC_ONLY), so one with more to come is never empty: Web
+ * Yar takes such a page for a walk that has no end.
  */
 final class CatalogController {
 
@@ -32,6 +32,8 @@ final class CatalogController {
 			'order'    => 'ASC',
 			'paginate' => true,
 			'return'   => 'ids',
+
+			ProductReader::PUBLIC_ONLY => true,
 		);
 		// Trim first: strtotime() reads a whitespace-only string as "now",
 		// which would filter the export down to nothing on every run.

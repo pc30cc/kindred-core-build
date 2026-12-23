@@ -25,10 +25,12 @@ final class ProductController {
 
 	/**
 	 * Registered once from Plugin::boot() — teaches wc_get_products() the
-	 * price-range query var used by search().
+	 * price-range query var used by search(), and the one that leaves out what
+	 * a visitor cannot find in the shop.
 	 */
 	public static function register_query_filters(): void {
 		add_filter( 'woocommerce_product_data_store_cpt_get_products_query', array( __CLASS__, 'apply_price_range' ), 10, 2 );
+		add_filter( 'woocommerce_product_data_store_cpt_get_products_query', array( ProductReader::class, 'query_public_only' ), 10, 2 );
 	}
 
 	/**
@@ -88,6 +90,8 @@ final class ProductController {
 			'status'   => 'publish',
 			'limit'    => $limit,
 			'paginate' => false,
+
+			ProductReader::PUBLIC_ONLY => true,
 		);
 		if ( $text = $request->get_param( 'text' ) ) {
 			$args['s'] = sanitize_text_field( $text );

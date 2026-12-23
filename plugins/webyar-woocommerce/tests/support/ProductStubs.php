@@ -73,18 +73,49 @@ if ( ! class_exists( 'WC_Product' ) ) {
 
 if ( ! function_exists( 'wc_get_product' ) ) {
 	function wc_get_product( $id = false ) { return $GLOBALS['__webyar_test_products'][ (int) $id ] ?? false; }
-	/** Only what the readers ask for: every product of one status, changed after a moment, as ids or objects. */
+	/**
+	 * Only what the readers ask for: a page of the products of one status,
+	 * changed after a moment, as ids or objects. As in WooCommerce, a query var
+	 * it does not know changes nothing by itself: a filter turns it into
+	 * WP_Query arguments, of which the password and the visibility terms are
+	 * read here.
+	 */
 	function wc_get_products( array $args ) {
+		$query = apply_filters( 'woocommerce_product_data_store_cpt_get_products_query', array(), $args );
 		$found = array_values( array_filter(
 			$GLOBALS['__webyar_test_products'] ?? array(),
-			static function ( $p ) use ( $args ) {
+			static function ( $p ) use ( $args, $query ) {
 				$after = (int) ltrim( $args['date_modified'] ?? '', '>' );
-				return ! $p->is_type( 'variation' ) && $p->get_status() === $args['status'] && $p->get_date_modified()->getTimestamp() > $after;
+				return ! $p->is_type( 'variation' ) && $p->get_status() === $args['status'] && $p->get_date_modified()->getTimestamp() > $after
+					&& ( ! isset( $query['has_password'] ) || $query['has_password'] === ( '' !== $p->get_post_password() ) )
+					&& webyar_test_has_terms( $p, $query['tax_query'] ?? array() );
 			}
 		) );
-		$ids = 'ids' === ( $args['return'] ?? '' );
-		$out = $ids ? array_map( static function ( $p ) { return $p->get_id(); }, $found ) : $found;
-		return empty( $args['paginate'] ) ? $out : (object) array( 'products' => $out, 'max_num_pages' => 1 );
+		$limit = (int) ( $args['limit'] ?? 10 );
+		$page  = array_slice( $found, ( (int) ( $args['page'] ?? 1 ) - 1 ) * $limit, $limit );
+		$ids   = 'ids' === ( $args['return'] ?? '' );
+		$out   = $ids ? array_map( static function ( $p ) { return $p->get_id(); }, $page ) : $page;
+		return empty( $args['paginate'] ) ? $out : (object) array( 'products' => $out, 'max_num_pages' => (int) ceil( count( $found ) / $limit ) );
+	}
+	/** WP_Tax_Query over the two terms WooCommerce keeps a product's catalogue visibility in. */
+	function webyar_test_has_terms( $product, array $clauses ): bool {
+		$excluded = array(
+			'visible' => array(),
+			'catalog' => array( 'exclude-from-search' ),
+			'search'  => array( 'exclude-from-catalog' ),
+			'hidden'  => array( 'exclude-from-catalog', 'exclude-from-search' ),
+		)[ $product->get_catalog_visibility() ];
+		$any      = 'OR' === ( $clauses['relation'] ?? 'AND' );
+		unset( $clauses['relation'] );
+		foreach ( $clauses as $clause ) {
+			$ok = isset( $clause['taxonomy'] )
+				? ( 'NOT IN' === $clause['operator'] ) === ! array_intersect( (array) $clause['terms'], $excluded )
+				: webyar_test_has_terms( $product, $clause );
+			if ( $ok === $any ) {
+				return $any;
+			}
+		}
+		return ! $any || ! $clauses;
 	}
 	function wc_attribute_label( $name ) { return $name; }
 	function get_woocommerce_currency(): string { return 'EUR'; }

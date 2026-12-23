@@ -471,6 +471,35 @@ class TeamChatTest {
         poll.cancel()
     }
 
+    /** Retry over a failure, while a poll asked for before it is still on its way and brings the thread. */
+    @Test
+    fun `a read that fails leaves the thread another read has brought`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val answers = ArrayDeque(List(4) { CompletableDeferred<Boolean>() })
+        val waiting = answers.toList()
+        val team = TeamThreadViewModel(
+            object : ServerApi by real {
+                override suspend fun teamThread(workspaceId: String, peerId: String): TeamThreadResponse =
+                    if (answers.removeFirst().await()) real.teamThread(workspaceId, peerId) else throw ApiError.Transport()
+            },
+        ) { Language.FA }
+        team.open("ws-1", "u-2")
+        waiting[0].complete(false)
+        testScheduler.runCurrent()
+        assertTrue(team.state.value is TeamThreadState.Failed)
+
+        val poll = backgroundScope.launch { team.pollWhileVisible() }
+        testScheduler.advanceTimeBy(10_001)
+        team.retry()
+        testScheduler.runCurrent()
+        waiting[1].complete(true)
+        testScheduler.runCurrent()
+        waiting[2].complete(false)
+        testScheduler.runCurrent()
+        assertTrue(team.state.value is TeamThreadState.Loaded)
+        poll.cancel()
+    }
+
     @Test
     fun `the colleague list follows the team channel, and polls when it hears nothing`() = runTest(dispatcher) {
         val api = CountingApi()

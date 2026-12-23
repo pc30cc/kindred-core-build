@@ -182,7 +182,12 @@ class TeamThreadViewModel(
                     // is a lie.
                     runCatching { api.markTeamThreadRead(workspace, peer) }
                 }
-                .onFailure { _state.value = TeamThreadState.Failed(it.displayText(language())) }
+                .onFailure {
+                    // A thread that another read has put on screen stays there.
+                    if (_state.value !is TeamThreadState.Loaded) {
+                        _state.value = TeamThreadState.Failed(it.displayText(language()))
+                    }
+                }
         }
     }
 

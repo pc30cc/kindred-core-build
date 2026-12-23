@@ -5,6 +5,8 @@
  *     "none yet".
  *   - General: a phone number pasted with its prefix or separators is read
  *     whole, never cut into another number.
+ *     The contact fields are each kept when two are left in a row, wait for
+ *     what is stored, and are not said to be shown to visitors.
  *   - Integrations: a channel that is a plugin leads to its page; "copied" is
  *     said once it is.
  *   - A change that was refused says so: canned responses, a privacy request.
@@ -12,6 +14,7 @@
  *   - Providers: the call permissions table is there once, and nothing is
  *     offered that the platform does not do.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -172,6 +175,61 @@ describe('Notifications', () => {
     const reads = requests.length;
     fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
     await waitFor(() => expect(requests.length).toBeGreaterThan(reads));
+  });
+});
+
+describe('General: the contact information', () => {
+  const path = '/api/workspaces/ws-1/branding';
+  let stored: Record<string, string>;
+  const field = (placeholder: string) => screen.getByPlaceholderText(placeholder);
+  const leave = (input: HTMLElement, value: string) => { fireEvent.change(input, { target: { value } }); fireEvent.blur(input); };
+
+  beforeEach(() => {
+    stored = { instagram: 'shop' };
+    answers[`GET ${path}`] = () => ({ body: { branding: { contact_info: stored } } });
+    // As the server does: the JSON column is replaced whole.
+    answers[`PATCH ${path}`] = async (body: { contact_info: Record<string, string> }) => {
+      await new Promise((r) => setTimeout(r, 30));
+      stored = body.contact_info;
+      return { body: { branding: { contact_info: stored } } };
+    };
+  });
+
+  it('two fields left in a row are both kept', async () => {
+    mount(<GeneralPage />);
+    await waitFor(() => expect(field(en.workspaceInfo.telegramPlaceholder)).toBeEnabled());
+    leave(field(en.workspaceInfo.telegramPlaceholder), 'shop_tg');
+    leave(field(en.workspaceInfo.twitterPlaceholder), 'shop_x');
+    await waitFor(() => expect(requests.filter((r) => r.method === 'PATCH')).toHaveLength(2));
+    await wait(60);
+    expect(stored).toEqual({ instagram: 'shop', telegram: 'shop_tg', twitter: 'shop_x' });
+  });
+
+  it('each refused save says so', async () => {
+    answers[`PATCH ${path}`] = { status: 500, body: { error: 'x' } };
+    mount(<GeneralPage />);
+    await waitFor(() => expect(field(en.workspaceInfo.telegramPlaceholder)).toBeEnabled());
+    leave(field(en.workspaceInfo.telegramPlaceholder), 'shop_tg');
+    leave(field(en.workspaceInfo.twitterPlaceholder), 'shop_x');
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
+  });
+
+  it('what is stored could not be read: nothing can be written over it', async () => {
+    answers[`GET ${path}`] = { status: 500, body: { error: 'x' } };
+    mount(<GeneralPage />);
+    expect(await screen.findByText(en.workspaceInfo.contactLoadFailed)).toBeTruthy();
+    expect(field(en.workspaceInfo.telegramPlaceholder)).toBeDisabled();
+    answers[`GET ${path}`] = { body: { branding: { contact_info: stored } } };
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
+    await waitFor(() => expect(field(en.workspaceInfo.instagramPlaceholder)).toHaveValue('shop'));
+    expect(field(en.workspaceInfo.telegramPlaceholder)).toBeEnabled();
+  });
+
+  it('is not said to reach visitors while the widget is not given it', () => {
+    expect(readFileSync('server/services/widget/configSnapshot.ts', 'utf8')).not.toContain('contact_info');
+    expect(en.workspaceInfo.contactSubtitle).toContain('not shown to visitors');
+    expect(fa.workspaceInfo.contactSubtitle).toContain('به بازدیدکنندگان نمایش داده نمی‌شود');
+    expect(tr.workspaceInfo.contactSubtitle).toContain('ziyaretçilere gösterilmez');
   });
 });
 

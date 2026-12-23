@@ -32,6 +32,10 @@ type ContactInfo = {
   instagram?: string;
 };
 
+function contactInfoOf(branding: unknown): ContactInfo {
+  return (branding as { contact_info?: ContactInfo | null } | null | undefined)?.contact_info || {};
+}
+
 /**
  * Workspace information — Crisp-style editor.
  *
@@ -50,8 +54,8 @@ export default function SettingsGeneralPage() {
   const { isIran } = useEdition();
   const workspace = useCurrentWorkspace();
   const qc = useQueryClient();
-  const { data: branding } = useBranding(workspace?.id);
-  const updateBranding = useUpdateBranding(workspace?.id);
+  const { data: branding, isError: brandingFailed, isFetching: brandingFetching, refetch: refetchBranding } = useBranding(workspace?.id);
+  const updateBranding = useUpdateBranding();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [savedFlash, setSavedFlash] = useState(0);
@@ -87,24 +91,28 @@ export default function SettingsGeneralPage() {
 
   const flashSaved = () => setSavedFlash(Date.now());
 
-  const saveBranding = (patch: Record<string, unknown>) => {
-    updateBranding.mutate(patch as Parameters<typeof updateBranding.mutate>[0], {
-      onSuccess: () => flashSaved(),
-      onError: (e: Error) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
-    });
+  // mutateAsync: every save reports its own end, not only the last one.
+  const saveBranding = (updates: Parameters<typeof updateBranding.mutateAsync>[0]['updates']) => {
+    if (!workspace) return;
+    updateBranding.mutateAsync({ workspaceId: workspace.id, updates }).then(
+      flashSaved,
+      (e: unknown) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
+    );
   };
 
-  const contactInfo: ContactInfo = useMemo(() => {
-    return ((branding as { contact_info?: ContactInfo } | null | undefined)?.contact_info || {}) as ContactInfo;
-  }, [branding]);
+  const contactInfo = useMemo(() => contactInfoOf(branding), [branding]);
 
+  // The column is one JSON value: the next one is built from what is stored
+  // when this save runs, so two fields left in a row are both kept.
   const saveContact = (key: keyof ContactInfo, value: string) => {
-    const next = { ...contactInfo, [key]: value || undefined };
-    // Strip empties so the JSON stays compact
-    Object.keys(next).forEach(k => {
-      if (!next[k as keyof ContactInfo]) delete next[k as keyof ContactInfo];
+    saveBranding((stored) => {
+      const next = { ...contactInfoOf(stored), [key]: value || undefined };
+      // Strip empties so the JSON stays compact
+      Object.keys(next).forEach(k => {
+        if (!next[k as keyof ContactInfo]) delete next[k as keyof ContactInfo];
+      });
+      return { contact_info: next };
     });
-    saveBranding({ contact_info: next });
   };
 
   const handleIconUpload = async (file: File) => {
@@ -292,8 +300,18 @@ export default function SettingsGeneralPage() {
           <p className="text-sm text-muted-foreground mt-1">{t('workspaceInfo.contactSubtitle')}</p>
         </div>
 
+        {brandingFailed && !branding && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+            {t('workspaceInfo.contactLoadFailed')}
+            <Button type="button" variant="outline" size="sm" disabled={brandingFetching} onClick={() => void refetchBranding()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        )}
+
         <div className="grid gap-4 sm:grid-cols-2">
           <ContactField
+            disabled={!branding}
             icon={<Mail className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.email')}
             placeholder="support@acme.com"
@@ -302,6 +320,7 @@ export default function SettingsGeneralPage() {
             type="email"
           />
           <ContactField
+            disabled={!branding}
             icon={<Phone className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.phone')}
             placeholder={isIran ? '۰۲۱۱۲۳۴۵۶۷۸' : INTL_PHONE_PLACEHOLDER}
@@ -312,6 +331,7 @@ export default function SettingsGeneralPage() {
             intlPhoneError={t('workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
+            disabled={!branding}
             icon={<MessageCircle className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.messenger')}
             placeholder={t('workspaceInfo.messengerPlaceholder')}
@@ -319,6 +339,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('messenger', v)}
           />
           <ContactField
+            disabled={!branding}
             icon={<Send className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.telegram')}
             placeholder={t('workspaceInfo.telegramPlaceholder')}
@@ -326,6 +347,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('telegram', v)}
           />
           <ContactField
+            disabled={!branding}
             icon={<Twitter className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.twitter')}
             placeholder={t('workspaceInfo.twitterPlaceholder')}
@@ -333,6 +355,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('twitter', v)}
           />
           <ContactField
+            disabled={!branding}
             icon={<MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.whatsapp')}
             placeholder={isIran ? '۰۹۱۲۳۴۵۶۷۸۹' : INTL_PHONE_PLACEHOLDER}
@@ -343,6 +366,7 @@ export default function SettingsGeneralPage() {
             intlPhoneError={t('workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
+            disabled={!branding}
             icon={<Instagram className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.instagram')}
             placeholder={t('workspaceInfo.instagramPlaceholder')}
@@ -403,6 +427,7 @@ function ContactField({
   iranPhone = false,
   intlPhone = false,
   intlPhoneError,
+  disabled = false,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -414,6 +439,8 @@ function ContactField({
   /** International edition: an E.164 number of any country. */
   intlPhone?: boolean;
   intlPhoneError?: string;
+  /** While the stored values are not known: an empty field would be a lie. */
+  disabled?: boolean;
 }) {
   const phone = iranPhone || intlPhone;
   const [value, setValue] = useState(defaultValue || '');
@@ -434,6 +461,7 @@ function ContactField({
         <Input
           type={phone ? 'tel' : type}
           value={value}
+          disabled={disabled}
           placeholder={placeholder}
           dir={phone ? 'ltr' : undefined}
           inputMode={iranPhone ? 'numeric' : intlPhone ? 'tel' : undefined}

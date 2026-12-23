@@ -28,14 +28,17 @@ public sealed partial class ChatView : UserControl
     private static bool _detailsOpen = true;
 
     private readonly ObservableCollection<MessageItem> _messages = [];
-    private readonly List<MessageItem> _outbox = [];
-
-    /// <summary>The file each optimistic reply carries, so a retry resends its own file and no other.</summary>
-    private readonly Dictionary<MessageItem, (string Name, string Mime, byte[] Data)> _outboxFiles = [];
     private Poller? _poller;
 
-    /// <summary>Numbers each sync as it starts; a reply confirmed by the server is dropped from the outbox by the first sync after it.</summary>
-    private int _syncStarted;
+    /// <summary>The view a thread is open in, if any: a send that outlives its view reports to the one on screen by then.</summary>
+    private static ChatView? _onScreen;
+
+    /// <summary>
+    /// Numbers each sync as it starts, across the views of the session as the
+    /// unsent replies are; a reply confirmed by the server is dropped from them
+    /// by the first sync of its thread after it.
+    /// </summary>
+    private static int _syncStarted;
 
     /// <summary>The server's answer is on screen for this thread; the PC's copy (read in parallel) must not replace it.</summary>
     private bool _serverShown;
@@ -191,6 +194,7 @@ public sealed partial class ChatView : UserControl
 
     public void Close()
     {
+        if (_onScreen == this) _onScreen = null;
         _poller?.Dispose();
         _poller = null;
         Host.InboxChanged -= OnInboxChanged;
@@ -204,17 +208,11 @@ public sealed partial class ChatView : UserControl
     {
         Close();
         _id = id;
+        _onScreen = this;
         DockSlot.CallKey = $"conv:{id}";
         _lastSeenMessage = null;
         _serverShown = false;
         _messages.Clear();
-        // Replies that failed and are left behind: their picked files need not stay in memory.
-        foreach (var o in _outbox.Where(o => o.Failed))
-        {
-            foreach (var a in o.Attachments) AttachmentItem.Forget(a.Id);
-        }
-        _outbox.Clear();
-        _outboxFiles.Clear();
         if (_recorder is not null) _ = StopRecordingAsync(keep: false);
         ClearPendingFile();
         ClearReply();
@@ -230,6 +228,8 @@ public sealed partial class ChatView : UserControl
         Host.PlanChanged += OnPlanChanged;
         Host.RealtimeChanged += OnRealtimeChanged;
         _poller = new Poller("thread", ct => LoadAsync(id, ct), () => Host.PollInterval(TimeSpan.FromSeconds(Math.Min(5, Host.Config.PollIntervalSeconds))));
+        // This conversation's own unsent replies, even when the thread cannot be read.
+        if (Unsent.Replies.For(id).Count > 0) Render([], sync: 0);
         // The thread as this PC last saw it, at once (offline too); the sync then brings only what changed.
         _ = ShowLocalAsync(id);
         _poller.Start();
@@ -308,18 +308,16 @@ public sealed partial class ChatView : UserControl
     /// </summary>
     private void Render(IReadOnlyList<Message> list, int sync)
     {
+        if (_id is not { } id) return;
         var s = Host.Strings;
         var contact = _conversation?.Contacts;
         var os = _conversation?.VisitorOs;
 
-        var pending = Outbox.StillPending(_outbox, o => o.ClientId, list)
+        var unsent = Unsent.Replies.For(id);
+        var pending = Outbox.StillPending(unsent, o => o.ClientId, list)
             .Where(o => !(o.ConfirmedBySync > 0 && sync >= o.ConfirmedBySync))
-            .ToHashSet();
-        foreach (var done in _outbox.Where(o => !pending.Contains(o)).ToList())
-        {
-            _outbox.Remove(done);
-            _outboxFiles.Remove(done);
-        }
+            .ToList();
+        foreach (var done in unsent.Except(pending)) Unsent.Replies.Remove(id, done);
 
         var wanted = new List<MessageItem>();
         DateTime? day = null;
@@ -346,7 +344,7 @@ public sealed partial class ChatView : UserControl
         {
             if (w.ReplyToId is { } rid && byId.TryGetValue(rid, out var target)) w.SetQuote(target, s);
         }
-        wanted.AddRange(_outbox);
+        wanted.AddRange(pending);
         Group(wanted);
         Sync(wanted);
     }
@@ -605,51 +603,90 @@ public sealed partial class ChatView : UserControl
             AvatarUrl = Host.Account?.AvatarUrl,
         };
         if (local is not null) _ = local.LoadPreviewAsync();
-        _outbox.Add(item);
-        if (file is { } picked) _outboxFiles[item] = picked;
+        var send = new OutgoingMessage(ws.Id, NameText.Text, file);
+        Unsent.Replies.Add(id, item, send);
         _messages.Add(item);
         Group(_messages);
-        await SendAsync(id, ws.Id, item, file);
+        await SendAsync(id, item, send);
     }
 
-    private async Task SendAsync(string conversationId, string workspaceId, MessageItem item, (string Name, string Mime, byte[] Data)? file)
+    /// <summary>
+    /// Sends one reply to the conversation it was written to. It may end after
+    /// another conversation was opened, or the inbox left: whatever is on
+    /// screen by then hears of it, and a reply that failed stays its own
+    /// conversation's.
+    /// </summary>
+    private static async Task SendAsync(string conversationId, MessageItem item, OutgoingMessage send)
     {
         try
         {
             item.Failed = false;
             item.Pending = true;
+            item.Meta = item.Time;
             string? attachmentId = null;
-            if (file is { } f)
+            if (send.File is { } f)
             {
-                attachmentId = await Host.Api.UploadAttachmentAsync(workspaceId, conversationId, f.Name, f.Mime, f.Data);
-                if (attachmentId is not null && item.Attachments.FirstOrDefault() is { } local) AttachmentItem.Alias(local.Id, attachmentId, workspaceId);
+                attachmentId = await Host.Api.UploadAttachmentAsync(send.WorkspaceId, conversationId, f.Name, f.Mime, f.Data);
+                if (attachmentId is not null && item.Attachments.FirstOrDefault() is { } local) AttachmentItem.Alias(local.Id, attachmentId, send.WorkspaceId);
             }
             // The same client id on every attempt: the server keeps one copy however often this is retried.
-            await Host.Api.SendMessageAsync(conversationId, workspaceId, item.Body, item.ClientId!, attachmentId, item.ReplyToId);
+            await Host.Api.SendMessageAsync(conversationId, send.WorkspaceId, item.Body, item.ClientId!, attachmentId, item.ReplyToId);
             // Stored. The bubble stays until the thread brings the stored copy (realtime, a delta or
             // the next sync), which then takes its place — one message, never two, never none.
             item.Pending = false;
             item.ConfirmedBySync = _syncStarted + 1;
-            _poller?.Kick();
-            StatusChanged?.Invoke();
+            // Its thread is not on show: opening it reads the stored copy.
+            if (_onScreen?._id != conversationId) Unsent.Replies.Remove(conversationId, item);
+            _onScreen?._poller?.Kick();
+            _onScreen?.StatusChanged?.Invoke();
         }
         catch (Exception ex)
         {
             Log.Error("send", ex);
-            if (conversationId != _id) return;
+            // The stored copy came although the answer did not, or the operator signed out.
+            if (!Unsent.Replies.TryGet(conversationId, item, out _)) return;
+            var s = Host.Strings;
             item.Pending = false;
             item.Failed = true;
-            item.Meta = $"{Host.Strings["sendFailed"]} · {item.Time}";
-            Error.Severity = InfoBarSeverity.Error;
-            Error.Message = ErrorText.For(ex, Host.Strings);
-            Error.ActionButton = RetryButton(() =>
+            item.Meta = $"{s["supportNotSent"]} · {item.Time}";
+            item.MetaVisibility = Visibility.Visible;
+            if (_onScreen is not { } view)
             {
-                Error.IsOpen = false;
-                foreach (var failed in _outbox.Where(o => o.Failed).ToList())
-                    _ = SendAsync(conversationId, workspaceId, failed, _outboxFiles.TryGetValue(failed, out var own) ? own : null);
+                Unsent.Notify(send, ex, "conversation", conversationId);
+                return;
+            }
+            view.Error.Severity = InfoBarSeverity.Error;
+            view.Error.Message = view._id == conversationId ? ErrorText.For(ex, s) : Unsent.Notice(send, ex, s);
+            view.Error.ActionButton = view.RetryButton(() =>
+            {
+                view.Error.IsOpen = false;
+                foreach (var failed in Unsent.Replies.For(conversationId)) Retry(conversationId, failed);
             });
-            Error.IsOpen = true;
+            view.Error.IsOpen = true;
         }
+    }
+
+    private static void Retry(string conversationId, MessageItem item)
+    {
+        if (item.Failed && Unsent.Replies.TryGet(conversationId, item, out var send)) _ = SendAsync(conversationId, item, send);
+    }
+
+    /// <summary>On the bubble itself, so a notice that took the bar's place leaves a way to send it.</summary>
+    private void OnRetryClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MessageItem item || _id is not { } id) return;
+        Error.IsOpen = false;
+        Retry(id, item);
+    }
+
+    private void OnDiscardClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MessageItem { Failed: true } item || _id is not { } id) return;
+        Error.IsOpen = false;
+        foreach (var a in item.Attachments) AttachmentItem.Forget(a.Id);
+        Unsent.Replies.Remove(id, item);
+        _messages.Remove(item);
+        Group(_messages);
     }
 
     private Button RetryButton(Action retry)

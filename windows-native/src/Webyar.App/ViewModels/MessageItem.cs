@@ -62,6 +62,8 @@ public sealed partial class MessageItem : ObservableObject
         ReplyTip = s["replyToMessage"];
         CopyLabel = s["copy"];
         CopyTip = s["copyMessage"];
+        RetryLabel = s["retry"];
+        DiscardLabel = s["callNoteDiscard"];
     }
 
     /// <summary>An optimistic bubble for a reply that is on its way.</summary>
@@ -161,7 +163,11 @@ public sealed partial class MessageItem : ObservableObject
     private bool _pending;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FailedVisibility))]
     private bool _failed;
+
+    /// <summary>A reply that was not sent carries its own Retry and Discard until it is.</summary>
+    public Visibility FailedVisibility => Failed ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     private double _opacity = 1;
@@ -172,6 +178,8 @@ public sealed partial class MessageItem : ObservableObject
     public string ReplyTip { get; private set; } = string.Empty;
     public string CopyLabel { get; private set; } = string.Empty;
     public string CopyTip { get; private set; } = string.Empty;
+    public string RetryLabel { get; private set; } = string.Empty;
+    public string DiscardLabel { get; private set; } = string.Empty;
 
     /// <summary>Reply is offered once the message exists on the server.</summary>
     [ObservableProperty]

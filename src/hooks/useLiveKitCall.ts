@@ -405,6 +405,10 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       : undefined;
     roomRef.current = room;
     wireRoom(room);
+    // disconnect() lets go of the room, which ends this connect wherever it
+    // is: a device the browser allows after that is closed, not published or
+    // asked for again.
+    const over = () => roomRef.current !== room;
     try {
       // eslint-disable-next-line no-console
       console.debug('[livekit] room.connect() →', wsUrl);
@@ -414,9 +418,15 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       // now orphaned — tear it down immediately or LiveKit will mark it
       // CLIENT_REQUEST_LEAVE on its own timeout. This is the precise
       // disconnect path that produced the operator's premature leave.
-      if (roomRef.current !== room) {
+      if (over()) {
         precaptured.dispose();
         try { await room.disconnect(); } catch { /* ignore */ }
+        return;
+      }
+      // The browser's prompt can take seconds on a first call.
+      await precaptured.ready;
+      if (over()) {
+        precaptured.dispose();
         return;
       }
       // Mic and camera publish together. A device the early capture could not
@@ -426,7 +436,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         publishMic
           ? (async () => {
               const pub = await publishPrecaptured(room, precaptured, 'audio', Track.Source.Microphone);
-              if (!pub) await room.localParticipant.setMicrophoneEnabled(true);
+              if (!pub && !over()) await room.localParticipant.setMicrophoneEnabled(true);
               setMicEnabled(true);
             })()
           : Promise.resolve(),
@@ -434,7 +444,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
           ? (async () => {
               try {
                 const pub = await publishPrecaptured(room, precaptured, 'video', Track.Source.Camera);
-                if (!pub) {
+                if (!pub && !over()) {
                   const preset = presetForQuality(videoQualityRef.current);
                   await room.localParticipant.setCameraEnabled(true, { resolution: preset.resolution });
                 }
@@ -452,7 +462,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       precaptured.dispose();
       // Re-check after the (potentially long) device-publish phase too —
       // device prompts can take seconds on first call.
-      if (roomRef.current !== room) {
+      if (over()) {
         try { await room.disconnect(); } catch { /* ignore */ }
         return;
       }
@@ -460,8 +470,10 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       refreshRemotes();
     } catch (e: unknown) {
       precaptured.dispose();
-      setError((e as { message?: string } | null)?.message || 'Failed to connect');
-      setState('failed');
+      if (!over()) {
+        setError((e as { message?: string } | null)?.message || 'Failed to connect');
+        setState('failed');
+      }
       try { await room.disconnect(); } catch { /* ignore */ }
       // Only clear the ref if we still own it. If disconnect() already
       // cleared and replaced it (unlikely but defensive), don't stomp.
@@ -498,8 +510,10 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       stack: new Error('disconnect-trace').stack,
     });
     // Clear the ref BEFORE awaiting so any concurrent disconnect/connect
-    // call sees a clean slate and does not double-fire.
+    // call sees a clean slate and does not double-fire. A connect still on
+    // its way ends by itself; the next call does not wait for it.
     roomRef.current = null;
+    connectingRef.current = false;
     try { await room.disconnect(); } catch { /* ignore */ }
     setRemote([]);
     setLocalVideoTrack(null);

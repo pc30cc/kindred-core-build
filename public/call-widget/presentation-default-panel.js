@@ -997,11 +997,18 @@
     function soundBtn(cls, size, ups) {
       var b = el('button', { class: cls, type: 'button', 'data-action': 'sound' });
       var shown = null;
+      var pressed = null;
+      // The press itself may start the sound the browser held back (Ringback's
+      // own handlers): its click does what the button showed under the finger
+      // (a key's click, detail 0, what it shows now).
+      b.addEventListener('pointerdown', function () { pressed = shown; });
       b.addEventListener('click', function (e) {
         e.stopPropagation();
         var a = au();
+        var off = e.detail && pressed != null ? pressed : shown;
+        pressed = null;
         try {
-          if (aq('isMuted') || aq('needsGesture')) {
+          if (off) {
             a.setMuted(false);
             // In the click: a gesture may start what autoplay refused.
             if (aq('needsGesture')) a.startFromGesture(qx());

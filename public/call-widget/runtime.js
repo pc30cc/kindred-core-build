@@ -261,7 +261,8 @@
       if (unlockHandlersInstalled) return;
       unlockHandlersInstalled = true;
       var retry = function () {
-        if (!active) return;
+        // Only what the browser holds back: a sound that plays goes on as it is.
+        if (!active || !needsGesture) return;
         try { Ringback.startFromGesture(lastCfg || {}); } catch (_) {}
       };
       window.addEventListener('pointerdown', retry, { capture: true, passive: true });
@@ -270,9 +271,12 @@
     }
     /** The browser wants a gesture before it plays: the next one starts the sound. */
     function blocked() { needsGesture = true; installUnlockHandlers(); }
+    /** Did play() fail for want of a gesture? Any other name: the file itself does not play. */
+    function denied(err) { return /^(NotAllowedError)?$/i.test((err && err.name) || ''); }
     function hush() { try { window.speechSynthesis.cancel(); } catch (_) {} }
     function pause(el) { try { el.pause(); } catch (_) {} }
-    function setVolume() { try { audioEl.volume = muted ? 0 : (phase === 'ring' ? 0.62 : 0.38); } catch (_) {} }
+    /** iOS takes no volume from a page: muted is the element's own `muted`. */
+    function setVolume() { try { audioEl.muted = muted; audioEl.volume = phase === 'ring' ? 0.62 : 0.38; } catch (_) {} }
     function unlock() {
       var c = ensure();
       if (!c) return null;
@@ -385,7 +389,7 @@
         announceAudioEl.currentTime = 0;
         var p = announceAudioEl.play();
         lastSpeakAt = now;
-        if (p && p.then) p.then(function () { needsGesture = false; }).catch(blocked);
+        if (p && p.then) p.then(function () { needsGesture = false; }).catch(function (err) { if (denied(err)) blocked(); });
         return true;
       } catch (_) { blocked(); return true; }
     }
@@ -503,9 +507,7 @@
             audioEl.onerror = function () { if (active) toTone(); };
             var p = audioEl.play();
             if (p && p.then) p.then(function () { needsGesture = false; }).catch(function (err) {
-              var name = String((err && err.name) || '').toLowerCase();
-              if (name && name !== 'notallowederror') { toTone(); return; }
-              blocked();
+              if (denied(err)) blocked(); else toTone();
             });
           } catch (_) { blocked(); }
           startPhase();

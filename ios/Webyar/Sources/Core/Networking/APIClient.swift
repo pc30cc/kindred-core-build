@@ -1342,21 +1342,47 @@ actor APIClient {
         var contact_ids: [String]?
     }
 
+    /// The ids once each, in the order given, in requests of a size the
+    /// server takes: its batch route refuses more than 500 ids at once.
+    static func visitorIntelBatches(_ ids: [String], size: Int = 500) -> [[String]] {
+        var seen = Set<String>()
+        let unique = ids.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return stride(from: 0, to: unique.count, by: size).map {
+            Array(unique[$0..<min($0 + size, unique.count)])
+        }
+    }
+
+    /// Every batch's answer together. One that fails keeps what the ones
+    /// before it said, unless it is the first.
+    private func visitorIntel(
+        _ ids: [String],
+        body: ([String]) -> VisitorIntelBody,
+        answer: (VisitorIntelResponse) -> [String: VisitorProfile]?
+    ) async throws -> [String: VisitorProfile] {
+        var profiles: [String: VisitorProfile] = [:]
+        for (index, batch) in Self.visitorIntelBatches(ids).enumerated() {
+            do {
+                let request = try makeRequest("POST", "/api/visitor-intel/network/batch", body: body(batch))
+                let response = try await perform(request, as: VisitorIntelResponse.self)
+                profiles.merge(answer(response) ?? [:]) { _, new in new }
+            } catch where index > 0 {
+                break
+            }
+        }
+        return profiles
+    }
+
     /// Fetches the visitor device and location behind a page of conversations.
     ///
     /// Batched on purpose — one request per page, never one per row — and the
     /// result is decorative: the inbox renders fine without it, so callers
     /// treat a failure as "no extra detail" rather than as an error.
     func visitorIntel(workspaceID: String, conversationIDs: [String]) async throws -> [String: VisitorProfile] {
-        let ids = Array(Set(conversationIDs.filter { !$0.isEmpty })).prefix(500)
-        guard !ids.isEmpty else { return [:] }
-
-        let request = try makeRequest(
-            "POST",
-            "/api/visitor-intel/network/batch",
-            body: VisitorIntelBody(workspace_id: workspaceID, conversation_ids: Array(ids))
+        try await visitorIntel(
+            conversationIDs,
+            body: { VisitorIntelBody(workspace_id: workspaceID, conversation_ids: $0) },
+            answer: \.byConversation
         )
-        return try await perform(request, as: VisitorIntelResponse.self).byConversation ?? [:]
     }
 
     /// The same read, keyed by contact instead.
@@ -1366,15 +1392,11 @@ actor APIClient {
     /// screen and not another. Same endpoint, same server-side privacy policy
     /// — the console's Contacts page reads it exactly this way.
     func visitorIntel(workspaceID: String, contactIDs: [String]) async throws -> [String: VisitorProfile] {
-        let ids = Array(Set(contactIDs.filter { !$0.isEmpty })).prefix(500)
-        guard !ids.isEmpty else { return [:] }
-
-        let request = try makeRequest(
-            "POST",
-            "/api/visitor-intel/network/batch",
-            body: VisitorIntelBody(workspace_id: workspaceID, contact_ids: Array(ids))
+        try await visitorIntel(
+            contactIDs,
+            body: { VisitorIntelBody(workspace_id: workspaceID, contact_ids: $0) },
+            answer: \.byContact
         )
-        return try await perform(request, as: VisitorIntelResponse.self).byContact ?? [:]
     }
 
     // MARK: - Account

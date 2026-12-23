@@ -126,6 +126,11 @@ translated and a CI check could reuse the same verdicts without the prose.
   app registers the matching `UNNotificationCategory` in
   `ios/Webyar/Sources/Core/Push/PushController.swift`. An id that exists on only one side
   produces a banner with no buttons — never a crash.
+- **Mentions** come from internal notes: a colleague whose full name the note
+  says, or `@` and the first name (`server/services/noteMentions.ts`), is told
+  "X mentioned you" also under "Only when I am mentioned", with notes switched
+  off, and (unless this policy says otherwise) in quiet hours. The payload's
+  `type` stays `internal_note`.
 - **Templates** are per event type and per locale, with a separate variant for
   a recipient who turned previews off. That private variant is the text that
   reaches a locked screen, so it must never contain the message body.

@@ -54,6 +54,7 @@ import { getServiceClient } from '../supabase.js';
 import { recordConversationEvent } from '../services/conversationEvents.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
 import { notifyInboundMessage } from '../services/push/index.js';
+import { membersNamedInNote } from '../services/noteMentions.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { authorizeInboxAccess } from '../lib/inboxAccess.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
@@ -236,8 +237,13 @@ conversationNotesRouter.post('/:id/notes', async (req, res) => {
     });
 
     // On the phones of those the conversation's messages reach — its
-    // assignee, or everyone following an unassigned one — never the author's.
-    void notifyInboundMessage(config, {
+    // assignee, or everyone following an unassigned one — and of the
+    // colleagues the note names (noteMentions.ts), never the author's.
+    void membersNamedInNote(config, {
+      workspaceId: parsed.data.workspace_id,
+      authorId: auth.userId,
+      text: parsed.data.body,
+    }).then((mentionedUserIds) => notifyInboundMessage(config, {
       workspaceId: parsed.data.workspace_id,
       conversationId,
       messageId: inserted.id,
@@ -245,7 +251,8 @@ conversationNotesRouter.post('/:id/notes', async (req, res) => {
       senderName: profile?.full_name || null,
       eventType: 'internal_note',
       actorId: auth.userId,
-    });
+      mentionedUserIds,
+    }));
 
     return res.json({ ok: true, note: { ...inserted, author: profile ?? null } });
   } catch (err) {

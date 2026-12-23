@@ -63,6 +63,7 @@ export interface InboundPushInput {
   channel?: string | null;
   eventType?: PushEventType;
   actorId?: string | null;
+  /** Who an internal note names (services/noteMentions.ts). */
   mentionedUserIds?: string[];
   attachmentCount?: number;
   /** The workspace's name, for templates that use `{{workspace}}`. */
@@ -386,14 +387,19 @@ export async function notifyInboundMessage(
       const badge = policy.badge_enabled
         ? await unreadBadgeCount(config, recipient.userId, input.workspaceId)
         : undefined;
+      // The colleague a note names reads that they were mentioned; everyone
+      // else it reaches reads that there is a note.
+      const told: PushEventType = eventType === 'internal_note' && input.mentionedUserIds?.includes(recipient.userId)
+        ? 'mention'
+        : eventType;
       const { title, body } = renderContent(
         { ...content, senderName: senderFor(recipient.locale) },
-        eventType,
+        told,
         recipient.preview,
         policy,
         recipient.locale,
       );
-      const apns = apnsDeliveryFor(policy, eventType, input);
+      const apns = apnsDeliveryFor(policy, told, input);
 
       const collapseId = policy.collapse_enabled ? `conv-${input.conversationId}` : undefined;
 

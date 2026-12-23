@@ -8,7 +8,8 @@
  *     with a text the text leaves, and the answer says the file did not;
  *   · reaching out to one visitor twice at the same moment, or while the
  *     visitor writes, makes one conversation;
- *   · the timeline is the newest events, oldest first.
+ *   · the timeline is the newest events, oldest first;
+ *   · a note that names a colleague tells that colleague.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -235,5 +236,34 @@ suite('operator replies, outreach, timeline and notes', () => {
     expect(await tags()).toEqual(Array.from({ length: 200 }, (_, i) => `t${i + 51}`));
     expect(await tags({ limit: 3 })).toEqual(['t248', 't249', 't250']);
     expect(await tags({ limit: 500 })).toHaveLength(250);
+  });
+
+  // ─── Notes ─────────────────────────────────────────────────────────────
+
+  it('a note that names a colleague tells them; hidden members and people outside the workspace are never named', async () => {
+    const outsider = randomUUID();
+    await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, $2, 'Omar Outside')`, [outsider, `p-${outsider.slice(0, 8)}@test.local`]);
+    const cid = await conversation({ assigned: owner });
+    const note = async (body: string, user = ali) => {
+      state.pushes.length = 0;
+      expect((await request(app).post(`/api/conversations/${cid}/notes`).set(as(user)).send({ workspace_id: ws, body })).status).toBe(200);
+      for (let i = 0; i < 60 && !state.pushes.length; i++) await new Promise((r) => setTimeout(r, 25));
+      expect(state.pushes).toHaveLength(1);
+      expect(state.pushes[0]).toMatchObject({ eventType: 'internal_note', conversationId: cid, text: body, actorId: user });
+      return state.pushes[0].mentionedUserIds;
+    };
+    expect(await note('Waiting for the bank')).toEqual([]);
+    expect(await note('@Olivia can you check this?')).toEqual([owner]);
+    expect(await note('از بهار كريمي بپرسید')).toEqual([bahar]);
+    expect(await note('@Omar Outside knows')).toEqual([]);
+
+    const [low, high] = [ali, bahar].sort();
+    await q(`INSERT INTO public.workspace_member_hidden_pairs (workspace_id, user_a, user_b) VALUES ($1, $2, $3)`, [ws, low, high]);
+    try {
+      expect(await note('@بهار و @Olivia')).toEqual([owner]);
+      expect(await note('@بهار و @Ali', owner)).toEqual(expect.arrayContaining([ali, bahar]));
+    } finally {
+      await q(`DELETE FROM public.workspace_member_hidden_pairs WHERE workspace_id = $1`, [ws]);
+    }
   });
 });

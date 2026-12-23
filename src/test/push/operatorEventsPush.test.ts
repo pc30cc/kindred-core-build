@@ -227,6 +227,22 @@ describe('an internal note', () => {
     await dispatch.notifyInboundMessage(CONFIG, note);
     expect(sent.fcm).toHaveLength(0);
   });
+
+  it('a colleague it names reads that they were mentioned, on somebody else\'s conversation too; one push each', async () => {
+    db.user_notification_prefs = [
+      prefs(OTHER, { push_scope: 'mentions', quiet_hours_enabled: true, quiet_hours_start: '00:00', quiet_hours_end: '23:59' }),
+      prefs(ME, { push_preview: false }),
+    ];
+    await dispatch.notifyInboundMessage(CONFIG, { ...note, mentionedUserIds: [OTHER] });
+    expect(sent.fcm.map((m) => m.token).sort()).toEqual([`token-${ME}`, `token-${OTHER}`].sort());
+    const bens = sent.fcm.find((m) => m.token === `token-${OTHER}`)!;
+    expect(bens).toMatchObject({ title: 'Sara mentioned you', body: 'Refund approved', data: { type: 'internal_note', conversationId: 'conv-1' } });
+    expect(sent.fcm.find((m) => m.token === `token-${ME}`)!.body).toBe('یادداشت داخلی جدید');
+
+    sent.fcm = [];
+    await dispatch.notifyInboundMessage(CONFIG, { ...note, messageId: 'note-2', mentionedUserIds: [ME] });
+    expect(sent.fcm.map((m) => [m.token, m.body])).toEqual([[`token-${ME}`, 'شما منشن شدید']]);
+  });
 });
 
 describe('a new email', () => {

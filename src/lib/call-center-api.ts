@@ -440,6 +440,10 @@ export interface CallCenterOverview {
   active_calls: number;
   missed_today: number;
   callbacks_pending: number;
+  /** Today's answered calls, their share (%) and their average length (server/services/callCenter/callDay.ts). Null: nothing to count. */
+  answered_today?: number | null;
+  answer_rate?: number | null;
+  avg_handle_seconds?: number | null;
   provider: { provider: string; ready: boolean; error?: string };
   recording?: RecordingCapability;
 }
@@ -701,10 +705,11 @@ export const callCenterApi = {
       `/api/call-center/calls/${callId}/reject?workspaceId=${encodeURIComponent(workspaceId)}`,
       { method: 'POST', body: JSON.stringify({ workspaceId }) },
     ),
-  endCall: (workspaceId: string, callId: string) =>
+  /** `onlyMine`: never a call that has gone to a colleague (`call_not_yours`). */
+  endCall: (workspaceId: string, callId: string, onlyMine = false) =>
     jsonFetch<{ ok: boolean }>(
       `/api/call-center/calls/${callId}/end?workspaceId=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST', body: JSON.stringify({ workspaceId }) },
+      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
     ),
   getCallbacks: (workspaceId: string, status?: string) => {
     const p = new URLSearchParams({ workspaceId });

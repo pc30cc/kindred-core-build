@@ -452,7 +452,11 @@ below are ones the shipped clients already handle):
   callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action
   again by the same operator is `ok`.
 - The overview's "today" and "missed today" count from midnight in the workspace's zone: the one of its call hours
-  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`).
+  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`). So do
+  its answer rate and handle time (`servedToday` there; additive `answered_today`, `answer_rate`, `avg_handle_seconds`):
+  answered is a call the visitor and an operator were both in (`connected_at`), the rate is out of the day's calls that
+  are not still waiting, and the handle time is the average length of the answered calls that ended; null, drawn as
+  "—", when there is nothing to count.
 - `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
   `409 call_already_accepted`. A declined call's room closes with it.
 - Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's

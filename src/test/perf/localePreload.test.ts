@@ -20,13 +20,16 @@ function preloaded(brand: string): string {
   return links.length ? Object.entries(FILES).find(([, href]) => links[0].getAttribute('href') === href)![0] : 'en';
 }
 
-/** What the app answers in the same browser. */
-async function shown(brand: string): Promise<string> {
-  flags.__SHIPS_IRAN_KIT__ = brand !== 'respok';
+/** The app's own answer (it reads the browser's storage at each call), as each build carries it. */
+async function appOf(shipsIranKit: boolean) {
+  flags.__SHIPS_IRAN_KIT__ = shipsIranKit;
   vi.resetModules();
   const { getStoredLocale } = await import('@/i18n');
-  return getStoredLocale();
+  delete flags.__SHIPS_IRAN_KIT__;
+  return getStoredLocale;
 }
+const respokApp = await appOf(false);
+const iranApp = await appOf(true);
 
 beforeEach(() => {
   localStorage.clear();
@@ -36,7 +39,6 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear();
   document.head.querySelectorAll('link[rel="modulepreload"]').forEach((el) => el.remove());
-  delete flags.__SHIPS_IRAN_KIT__;
   delete page.__APP_RUNTIME_CONFIG__;
   delete page.Capacitor;
 });
@@ -54,10 +56,10 @@ describe('the preloaded locale file', () => {
     ['both', 'the International edition', { 'wy-edition': 'international' }, 'en'],
     ['both', 'the International edition, by its older cache', { 'wy-site-mode': 'multi_language' }, 'en'],
     ['both', 'a default the panel does not have', { 'wy-edition': 'iran', 'wy-default-locale': 'de' }, 'fa'],
-  ])('%s build, %s', async (brand, _when, remembered, locale) => {
+  ])('%s build, %s', (brand, _when, remembered, locale) => {
     for (const [key, value] of Object.entries(remembered)) localStorage.setItem(key, value);
     expect(preloaded(brand)).toBe(locale);
-    expect(await shown(brand)).toBe(locale);
+    expect((brand === 'respok' ? respokApp : iranApp)()).toBe(locale);
   });
 
   it('is none in the native apps, which start in English', () => {

@@ -3,7 +3,7 @@
  * used of it, cannot be read: an outage to try again (503), with no call made
  * and none of the plan's numbers in the visitor's answer.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, fakeClient } from './fakeDb';
 import { startTestServer } from './callWidgetHttp';
 
@@ -50,6 +50,10 @@ afterAll(() => server.close());
 const allowed = { allowed: true, limit: 5, used: 0, plan: 'pro' };
 const unread = { allowed: false, reason: 'usage_unavailable', limit: 5, plan: 'pro' };
 
+let session = '';
+beforeAll(async () => {
+  session = (await server.get<{ session: string }>(`/api/call-widget/bootstrap?workspaceId=${WS}`)).body.session;
+}, 30_000);
 beforeEach(() => {
   Object.assign(ceilings, { concurrency: allowed, minutes: allowed });
   db.call_sessions = [];
@@ -61,9 +65,8 @@ describe('POST /calls/request with a ceiling that cannot be read', () => {
     ['minutes', 'max_call_minutes_per_month'],
   ] as const)('%s: 503, retryable, and no call', async (which, capability) => {
     ceilings[which] = unread;
-    const boot = await server.get<{ session: string }>(`/api/call-widget/bootstrap?workspaceId=${WS}`);
     const res = await server.post<Record<string, unknown>>(
-      '/api/call-widget/calls/request', { call_type: 'voice', page_url: `${ORIGIN}/`, page_title: 'Shop' }, { 'x-cc-session': boot.body.session },
+      '/api/call-widget/calls/request', { call_type: 'voice', page_url: `${ORIGIN}/`, page_title: 'Shop' }, { 'x-cc-session': session },
     );
     expect(res.status, res.text).toBe(503);
     expect(res.body).toEqual({ error: 'usage_unavailable', capability, retryable: true });

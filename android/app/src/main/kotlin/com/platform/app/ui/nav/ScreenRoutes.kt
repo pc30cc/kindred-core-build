@@ -2100,7 +2100,10 @@ fun SettingsRoute(
     // Not while its own first ask is still on the way.
     LifecycleResumeEffect(settings) {
         if (settings.availability.value !is AvailabilityState.Loading) settings.load()
-        onPauseOrDispose { }
+        // A failed save was said on this visit, and the next one reads the
+        // switches again. Taken away on leaving, not on coming back: a save
+        // that fails while the operator is elsewhere is still news then.
+        onPauseOrDispose { settings.dismissSaveFailure() }
     }
     val appearance by appState.appearance.collectAsStateWithLifecycle()
     val workspaces by appState.workspaces.collectAsStateWithLifecycle()
@@ -2299,6 +2302,9 @@ fun ProfileRoute(
             nameEditable = config.profileNameEditable,
             phoneEditable = config.profilePhoneEditable,
             photoEditable = config.profilePhotoEditable,
+            loaded = form.loaded,
+            loadError = form.loadError,
+            onRetryLoad = model::loadProfile,
         )
     }
 }
@@ -2316,6 +2322,8 @@ fun NotificationsRoute(
     api: ServerApi,
     language: Language,
     onBack: () -> Unit,
+    teamChat: Boolean,
+    emailInbox: Boolean,
 ) {
     val model: NotificationsViewModel =
         viewModel(factory = liveLanguage(language).let { l -> viewModelFactory { NotificationsViewModel(api, l) } })
@@ -2369,6 +2377,8 @@ fun NotificationsRoute(
             onSet = model::set,
             onRetry = model::load,
             modifier = Modifier.padding(padding),
+            teamChat = teamChat,
+            emailInbox = emailInbox,
         )
     }
 }

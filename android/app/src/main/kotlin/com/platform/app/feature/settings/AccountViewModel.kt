@@ -25,6 +25,8 @@ data class ProfileForm(
     val busy: Boolean = false,
     val error: String? = null,
     val loaded: Boolean = false,
+    /** Why the account could not be read, while this form has nothing of it yet. */
+    val loadError: String? = null,
     /**
      * Somebody has edited this form.
      *
@@ -97,8 +99,13 @@ class AccountViewModel(
     // MARK: - Profile
 
     fun loadProfile() {
+        _profile.update { it.copy(loadError = null) }
         viewModelScope.launch {
-            runCatching { api.account() }.onSuccess { account ->
+            runCatching { api.account() }.onFailure { error ->
+                // A form that was read once keeps what it has; one that never
+                // was says so, because until it is, nothing here can be saved.
+                _profile.update { if (it.loaded) it else it.copy(loadError = error.displayText(language())) }
+            }.onSuccess { account ->
                 _profile.update {
                     // Only seed the field if the operator has not started
                     // typing: re-reading the account after a save must not
@@ -125,6 +132,7 @@ class AccountViewModel(
                         phone = seed(it.phone, account.phone.orEmpty()),
                         avatarUrl = account.profile?.avatarUrl,
                         loaded = true,
+                        loadError = null,
                     )
                 }
             }
@@ -149,6 +157,10 @@ class AccountViewModel(
      * A locked field is left out rather than sent back unchanged: the server
      * treats a missing key as "leave it", so a name renamed on the web while
      * this screen was open is not overwritten with the copy the phone loaded.
+     *
+     * Nor before the account has been read: an empty family name or number
+     * is then one this form does not know, not one the operator cleared, and
+     * the server cannot tell the two apart.
      */
     fun saveProfile(
         nameEditable: Boolean = true,
@@ -157,6 +169,7 @@ class AccountViewModel(
     ) {
         if (!nameEditable && !phoneEditable) return
         val form = _profile.value
+        if (!form.loaded) return
         val first = form.firstName.trim()
         val last = form.lastName.trim()
         // A family name is optional — plenty of people have one name — but a

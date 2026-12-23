@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,11 @@ fun ProfileScreen(
     nameEditable: Boolean = true,
     phoneEditable: Boolean = true,
     photoEditable: Boolean = true,
+    /** The stored name and number are in the fields; until they are, nothing can be saved. */
+    loaded: Boolean = true,
+    /** Why they are not, once the read has failed. */
+    loadError: String? = null,
+    onRetryLoad: () -> Unit = {},
 ) {
     val name = listOf(firstName, lastName)
         .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
@@ -215,6 +221,19 @@ fun ProfileScreen(
             }
         }
 
+        if (loadError != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    loadError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onRetryLoad, modifier = Modifier.testTag(A11y.PROFILE_RETRY)) {
+                    Text(Str.retry(language))
+                }
+            }
+        }
+
         if (error != null) {
             Text(
                 error,
@@ -230,7 +249,7 @@ fun ProfileScreen(
                 onSave,
                 busy = busy,
                 // A family name is optional; plenty of people have one name.
-                enabled = !nameEditable || firstName.isNotBlank(),
+                enabled = loaded && (!nameEditable || firstName.isNotBlank()),
             )
         }
     }

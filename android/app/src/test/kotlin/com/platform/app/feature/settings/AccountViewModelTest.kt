@@ -115,6 +115,61 @@ class AccountViewModelTest {
         assertEquals("Karimi", api.lastSavedLast)
     }
 
+    /**
+     * The account could not be read, so the form does not know the stored
+     * family name or number. A save would send them empty, which the server
+     * reads as "clear them": nothing goes until the account has been read.
+     */
+    @Test
+    fun `nothing is saved while the account has not been read`() = runTest(dispatcher) {
+        val api = StubAccountApi(accountError = ApiError.Transport())
+        val account = model(api)
+        assertFalse(account.profile.value.loaded)
+
+        account.setFirstName("رضا")
+        account.saveProfile()
+        account.saveProfile(nameEditable = false, phoneEditable = true)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals("a form that was never filled was saved", 0, api.profileSaves)
+        assertFalse(account.profile.value.busy)
+    }
+
+    /** It says why, and a retry fills in what was not typed — which can then be saved. */
+    @Test
+    fun `an account that could not be read says so until a retry reads it`() = runTest(dispatcher) {
+        val api = StubAccountApi(accountError = ApiError.Server(503, null))
+        val account = model(api)
+        assertEquals(Str.errorServerProblem(Language.FA), account.profile.value.loadError)
+
+        account.setFirstName("رضا")
+        assertNotNull("typing does not make it readable", account.profile.value.loadError)
+
+        api.accountError = null
+        account.loadProfile()
+        testScheduler.advanceUntilIdle()
+        assertNull(account.profile.value.loadError)
+
+        account.saveProfile()
+        testScheduler.advanceUntilIdle()
+        assertEquals("رضا", api.lastSavedFirst)
+        assertEquals("Karimi", api.lastSavedLast)
+    }
+
+    /** Read once, the form keeps what it has when a later read fails. */
+    @Test
+    fun `a later failed read says nothing over a filled form`() = runTest(dispatcher) {
+        val api = StubAccountApi()
+        val account = model(api)
+
+        api.accountError = ApiError.Transport()
+        account.loadProfile()
+        testScheduler.advanceUntilIdle()
+
+        assertNull(account.profile.value.loadError)
+        assertEquals("Sara Karimi", account.profile.value.name)
+    }
+
     @Test
     fun `an empty name is not saved at all`() = runTest(dispatcher) {
         val api = StubAccountApi()
@@ -426,6 +481,7 @@ class AccountViewModelTest {
     private class StubAccountApi(
         private val real: SampleApi = SampleApi(),
         private val accountAnswer: Account? = null,
+        var accountError: Throwable? = null,
         private val profileError: Throwable? = null,
         private val avatarAnswer: AccountProfile? = null,
         private val avatarError: Throwable? = null,
@@ -444,7 +500,10 @@ class AccountViewModelTest {
         var lastPassword: Pair<String, String>? = null
             private set
 
-        override suspend fun account(): Account = accountAnswer ?: real.account()
+        override suspend fun account(): Account {
+            accountError?.let { throw it }
+            return accountAnswer ?: real.account()
+        }
 
         var lastSavedFirst: String? = null
             private set

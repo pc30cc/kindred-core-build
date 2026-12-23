@@ -772,7 +772,7 @@ class AppState(
 
     private var signOutJob: Job? = null
 
-    /** A sign-out the server did not confirm, until the shell has said so. */
+    /** A sign-out the server did not confirm, until the app has said so. */
     private val _signOutFailed = MutableStateFlow(false)
     val signOutFailed: StateFlow<Boolean> = _signOutFailed.asStateFlow()
 

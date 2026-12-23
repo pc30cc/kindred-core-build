@@ -309,7 +309,7 @@ final class ChatViewModel {
         if let failed = lastFailedSend, delivered.contains(failed.clientID) {
             // The send that "failed" had reached the server after all: its
             // words are on screen, so they leave the composer.
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == failed.body { draft = "" }
+            draft = Self.taken(failed.body, outOf: draft)
             if let attachmentID = failed.attachmentID, photos.attachmentID == attachmentID {
                 photos.discard()
             }
@@ -498,7 +498,9 @@ final class ChatViewModel {
                 // Hand the text and the photo back so nothing the operator
                 // put in is lost — and keep the key for when they press Send
                 // again. The photo is already uploaded; it does not go again.
-                if draft.isEmpty { draft = body }
+                // The next message may have been begun meanwhile: it stays,
+                // under the one that did not go.
+                draft = Self.handedBack(body, to: draft)
                 if let photo { photos.putBack(photo) }
                 lastFailedSend = (body, clientID, attachmentID)
                 sendFailed = true
@@ -506,6 +508,23 @@ final class ChatViewModel {
         }
 
         isSending = false
+    }
+
+    /// The composer's text once the words of a send that failed are back in
+    /// it: above whatever was typed since, which is not theirs to replace.
+    private static func handedBack(_ failed: String, to draft: String) -> String {
+        guard !failed.isEmpty else { return draft }
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return failed }
+        return failed + "\n" + draft
+    }
+
+    /// The composer's text without words handed back earlier, once they are
+    /// on their way or in the thread after all. Anything else in it stays.
+    private static func taken(_ failed: String, outOf draft: String) -> String {
+        guard !failed.isEmpty else { return draft }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == failed { return "" }
+        guard draft.hasPrefix(failed + "\n") else { return draft }
+        return String(draft.dropFirst(failed.count + 1))
     }
 
     // MARK: - A photo in the composer
@@ -536,6 +555,8 @@ final class ChatViewModel {
         appState: AppState
     ) async {
         let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isSending else { return }
+        draft = ""
         // One key for this message, whatever happens between the steps.
         let pending = PendingAttachment(data: data, fileName: fileName, mimeType: mimeType, caption: caption, clientID: UUID().uuidString)
         await send(pending, appState: appState)
@@ -546,7 +567,7 @@ final class ChatViewModel {
         guard let pending = failedAttachment else { return }
         failedAttachment = nil
         // The caption handed back to the composer goes with the file, not twice.
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == pending.caption { draft = "" }
+        draft = Self.taken(pending.caption, outOf: draft)
         Task { await send(pending, appState: appState) }
     }
 
@@ -560,7 +581,6 @@ final class ChatViewModel {
         isSending = true
         sendFailed = false
         failedAttachment = nil
-        draft = ""
 
         do {
             let attachmentID: String
@@ -589,7 +609,7 @@ final class ChatViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch {
-            if draft.isEmpty { draft = caption }
+            draft = Self.handedBack(caption, to: draft)
             failedAttachment = pending
             sendFailed = true
         }

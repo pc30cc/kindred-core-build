@@ -166,6 +166,70 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertNotEqual(keys[0], keys[1])
     }
 
+    /// The next message was begun while the first was on its way: both are in
+    /// the composer after the first fails.
+    func testAFailedMessageComesBackAboveWhatWasTypedMeanwhile() async throws {
+        await api.setPages("c1", [ThreadPage(messages: [], delta: false, cursor: nil)])
+        await api.setSendFailures([.beforeInsert])
+        await api.setSendDelay(200_000_000)
+        let vm = try model()
+        await vm.load(appState: appState)
+
+        vm.draft = "first"
+        let sending = Task { await vm.send(appState: appState) }
+        _ = await eventually { vm.isSending && vm.draft.isEmpty }
+        vm.draft = "second"
+        await sending.value
+
+        XCTAssertTrue(vm.sendFailed)
+        XCTAssertEqual(vm.draft, "first\nsecond", "nothing typed is lost")
+    }
+
+    /// The same, when only the answer was lost: once the message turns up in
+    /// the thread, its words leave the composer and the others stay.
+    func testAMessageThatHadArrivedLeavesOnlyWhatWasTypedMeanwhile() async throws {
+        await api.setPages("c1", [ThreadPage(messages: [], delta: false, cursor: nil)])
+        await api.setSendFailures([.afterInsert])
+        await api.setSendDelay(200_000_000)
+        let vm = try model()
+        await vm.load(appState: appState)
+
+        vm.draft = "first"
+        let sending = Task { await vm.send(appState: appState) }
+        _ = await eventually { vm.isSending && vm.draft.isEmpty }
+        vm.draft = "second"
+        await sending.value
+        XCTAssertEqual(vm.draft, "first\nsecond")
+
+        await vm.reload(appState: appState)
+        XCTAssertEqual(vm.state.value?.map(\.body), ["first"])
+        XCTAssertEqual(vm.draft, "second")
+        XCTAssertFalse(vm.sendFailed)
+    }
+
+    /// A file's caption is handed back the same way, and "Try again" takes it
+    /// out of the composer again without touching the rest.
+    func testAFailedFilesCaptionComesBackAndGoesWithTheRetry() async throws {
+        await api.setPages("c1", [ThreadPage(messages: [], delta: false, cursor: nil)])
+        await api.setUploadFailures(1)
+        await api.setUploadDelay(200_000_000)
+        let vm = try model()
+        await vm.load(appState: appState)
+
+        vm.draft = "caption"
+        let sending = Task { await vm.sendAttachment(data: Data("x".utf8), fileName: "a.pdf", mimeType: "application/pdf", appState: appState) }
+        _ = await eventually { vm.isSending && vm.draft.isEmpty }
+        vm.draft = "next"
+        await sending.value
+        XCTAssertEqual(vm.draft, "caption\nnext")
+
+        await api.setUploadDelay(0)
+        vm.retryFailedAttachment(appState: appState)
+        let sent = await eventually { vm.state.value?.map(\.body) == ["caption"] && !vm.isSending }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(vm.draft, "next")
+    }
+
     // 10. Push for a message already here: nothing is read for it
 
     func testAPushForAMessageAlreadyShownReadsNothing() async throws {

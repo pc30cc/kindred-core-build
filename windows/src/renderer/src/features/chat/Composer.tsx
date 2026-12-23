@@ -5,6 +5,7 @@ import { api, newClientMessageId } from '@/api/client'
 import type { CannedResponse } from '@/api/types'
 import { useApp } from '@/store/app'
 import { useT } from '@/hooks/useT'
+import { forgetWithAccount } from '@/lib/accountData'
 import { interpolate, type CannedContext } from '@/lib/canned'
 import { fileSize, voiceTime } from '@/lib/format'
 import type { Unsent } from '@/lib/outgoing'
@@ -448,6 +449,11 @@ export function Composer({
 const drafts = new Map<string, string>()
 const fileDrafts = new Map<string, PendingFile[]>()
 const shown = new Map<string, () => void>()
+forgetWithAccount(() => {
+  for (const files of fileDrafts.values()) for (const f of files) if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
+  drafts.clear()
+  fileDrafts.clear()
+})
 
 function SendButton({ enabled, busy, onClick, label }: { enabled: boolean; busy: boolean; onClick: () => void; label: string }) {
   return (

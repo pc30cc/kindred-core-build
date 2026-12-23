@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { api, ApiError, type InboxFilter } from '@/api/client'
 import type { Conversation, ConversationStatus, InboxCounts, VisitorProfile } from '@/api/types'
 import { attachmentPreview, channelKeyOf, parseDate, preview, systemText } from '@/lib/format'
+import { forgetWithAccount } from '@/lib/accountData'
 import type { Language } from '@/i18n'
 
 export interface FieldFilter {
@@ -145,9 +146,22 @@ export const useInbox = create<InboxStore>((set, get) => ({
   },
 
   reset() {
-    set({ workspaceId: null, state: { kind: 'loading' }, counts: null, visitors: {}, channel: null, channels: [], filter: 'open', search: '' })
+    set({
+      workspaceId: null,
+      state: { kind: 'loading' },
+      counts: null,
+      visitors: {},
+      refreshedAt: null,
+      channel: null,
+      channels: [],
+      filter: 'open',
+      search: '',
+      fields: { name: '', email: '', subject: '' },
+      quick: 'all',
+    })
   },
 }))
+forgetWithAccount(() => useInbox.getState().reset())
 
 async function loadVisitors(conversations: Conversation[], workspaceId: string) {
   if (!conversations.length) return

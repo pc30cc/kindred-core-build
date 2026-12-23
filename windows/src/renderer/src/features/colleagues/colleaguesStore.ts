@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api, ApiError } from '@/api/client'
 import type { Colleague, ColleaguesResponse } from '@/api/types'
+import { forgetWithAccount } from '@/lib/accountData'
 import { useApp } from '@/store/app'
 
 export function colleagueName(c: Pick<Colleague, 'full_name' | 'email'>): string {
@@ -16,6 +17,10 @@ export const useColleagues = create<{ data: ColleaguesResponse | null; error: Ap
 
 /** The workspace the list in the store belongs to. */
 let listed: string | null = null
+forgetWithAccount(() => {
+  listed = null
+  useColleagues.getState().set(null)
+})
 
 export async function refreshColleagues(workspaceId: string) {
   // The list on screen is the current workspace's: not the last one's, and not a late answer for it.

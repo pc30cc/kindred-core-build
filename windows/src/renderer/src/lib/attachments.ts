@@ -1,4 +1,5 @@
 import { api } from '@/api/client'
+import { forgetWithAccount } from '@/lib/accountData'
 
 // The bytes behind an attachment stream through the API on the operator's
 // token, so an <img> cannot fetch them itself. They are fetched once, kept as
@@ -6,6 +7,12 @@ import { api } from '@/api/client'
 
 const cache = new Map<string, { url: string; data: Uint8Array; mime: string }>()
 const inFlight = new Map<string, Promise<{ url: string; data: Uint8Array; mime: string }>>()
+
+forgetWithAccount(() => {
+  for (const { url } of cache.values()) URL.revokeObjectURL(url)
+  cache.clear()
+  inFlight.clear()
+})
 
 export function attachmentBlob(id: string, mime: string): Promise<{ url: string; data: Uint8Array; mime: string }> {
   const hit = cache.get(id)

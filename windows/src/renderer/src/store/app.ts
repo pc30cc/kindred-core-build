@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { api, ApiError, setUnauthorizedHandler } from '@/api/client'
 import type { AccountProfile, Entitlements, User, Workspace, CallInvitation } from '@/api/types'
 import { translate, type Language } from '@/i18n'
+import { forgetAccountData } from '@/lib/accountData'
 import { featureEnabled, moduleInPlan } from '@/lib/entitlements'
 
 export type Appearance = 'system' | 'light' | 'dark'
@@ -74,6 +75,8 @@ let planTimer: ReturnType<typeof setTimeout> | undefined
 let workspacesTimer: ReturnType<typeof setTimeout> | undefined
 /** The workspace the loaded plan belongs to. */
 let planWorkspaceId: string | null = null
+/** Whose data the app has in memory. */
+let owner: string | null = null
 
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -147,6 +150,7 @@ export const useApp = create<AppStore>((set, get) => ({
     }
     try {
       const user = await api.currentUser()
+      owner = user.id
       save(SESSION_CACHE_KEY, JSON.stringify(user))
       set({ session: { kind: 'signedIn', user } })
       await get().loadWorkspaces()
@@ -162,6 +166,7 @@ export const useApp = create<AppStore>((set, get) => ({
       // last saw; the first 401 from any screen signs out properly.
       const cached = cachedUser()
       if (cached) {
+        owner = cached.id
         set({ session: { kind: 'signedIn', user: cached } })
         await get().loadWorkspaces()
       } else {
@@ -171,6 +176,9 @@ export const useApp = create<AppStore>((set, get) => ({
   },
 
   async signedIn(user) {
+    // After a session that ended by itself the same person finds their unsent text again; another one does not.
+    if (owner !== user.id) forgetAccountData()
+    owner = user.id
     save(SESSION_CACHE_KEY, JSON.stringify(user))
     set({ sessionEndedMessage: null, session: { kind: 'signedIn', user } })
     await get().loadWorkspaces()
@@ -183,6 +191,7 @@ export const useApp = create<AppStore>((set, get) => ({
       if (!(e instanceof ApiError && e.kind === 'unauthorized')) return false
     }
     reset(set)
+    forgetAccountData()
     return true
   },
 
@@ -196,6 +205,7 @@ export const useApp = create<AppStore>((set, get) => ({
   accountWasDeleted() {
     void api.discardSession()
     reset(set)
+    forgetAccountData()
     set({ sessionEndedMessage: translate(get().language, 'accountDeleted') })
   },
 

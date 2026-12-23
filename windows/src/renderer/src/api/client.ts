@@ -32,6 +32,7 @@ import type {
   Workspace,
   WorkspaceMember,
 } from './types'
+import { accountGeneration } from '@/lib/accountData'
 
 /** Every way a request can fail, in the terms the UI reacts to — the same four the iOS app has. */
 export class ApiError extends Error {
@@ -57,7 +58,11 @@ export function setUnauthorizedHandler(handler: () => void): void {
 }
 
 async function call<T>(req: ApiRequest, { signOutOn401 = true } = {}): Promise<T> {
+  const account = accountGeneration()
   const result = (await window.webyar.api.request<T>(req)) as ApiResult<T>
+  // The answer to someone who has signed out since: it must not reach the next person's lists,
+  // drafts or session, and the screen that asked is gone, so nobody is told.
+  if (account !== accountGeneration()) return new Promise<never>(() => undefined)
   if (result.ok) return result.data
   if (result.kind === 'unauthorized' && signOutOn401) onUnauthorized?.()
   throw new ApiError(result.kind, result.status, result.message, result.body)

@@ -96,6 +96,8 @@ export function BackgroundSync() {
     const total = inboxUnread + colleaguesUnread
     void window.webyar.app.setBadge(total, total > 0 ? badgeImage(total) : null)
   }, [inboxUnread, colleaguesUnread])
+  // Signed out: the taskbar counts nobody's messages.
+  useEffect(() => () => void window.webyar.app.setBadge(0, null), [])
 
   async function preferences(): Promise<NotificationPrefs | null> {
     if (prefs.current && Date.now() - prefsAt.current < 5 * 60_000) return prefs.current

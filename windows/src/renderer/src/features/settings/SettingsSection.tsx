@@ -24,6 +24,7 @@ import { LANGUAGES } from '@/i18n'
 import type { DesktopSettings } from '../../../../shared/ipc'
 import { useApp, currentUser, displayNameOf, type Appearance } from '@/store/app'
 import { useT } from '@/hooks/useT'
+import { forgetWithAccount } from '@/lib/accountData'
 import { deviceLabel, errorText, fullDateTime } from '@/lib/format'
 import { Avatar, Flag } from '@/components/Avatar'
 import { BrandMark } from '@/components/Brand'
@@ -320,6 +321,9 @@ function AvailabilityPage() {
 // ---------------------------------------------------------------------------
 
 const prefsCache: { value: NotificationPrefs | null } = { value: null }
+forgetWithAccount(() => {
+  prefsCache.value = null
+})
 
 function NotificationsPage() {
   const t = useT()

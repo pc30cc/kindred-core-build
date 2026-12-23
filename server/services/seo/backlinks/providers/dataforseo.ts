@@ -224,6 +224,7 @@ export function createDataForSeoAdapter(
           target,
           mode: 'as_is',
           limit: Math.max(1, Math.min(limit, 1000)),
+          // Live links only, so an answer says nothing about lost ones.
           backlinks_status_type: 'live',
           // API default is a 0-1000 scale; the UI shows 0-100 rank values
           rank_scale: 'one_hundred',
@@ -252,7 +253,6 @@ export function createDataForSeoAdapter(
       const items: BacklinkResultItem[] = [];
       let dofollowCount = 0;
       let newCount = 0;
-      let lostCount = 0;
       const domains = new Set<string>();
       for (const raw of rawItems) {
         const parsed = parseItem(raw);
@@ -260,7 +260,6 @@ export function createDataForSeoAdapter(
         items.push(parsed);
         if (parsed.isDofollow) dofollowCount++;
         if (parsed.isNew) newCount++;
-        if (parsed.isLost) lostCount++;
         if (parsed.sourceDomain) domains.add(parsed.sourceDomain);
       }
 
@@ -271,7 +270,6 @@ export function createDataForSeoAdapter(
         dofollowCount,
         nofollowCount: items.length - dofollowCount,
         newCount,
-        lostCount,
       };
     },
 

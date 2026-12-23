@@ -12915,6 +12915,10 @@ const en = {
         empty: 'No striking-distance opportunities found in this period.',
       },
     },
+    dataNote: {
+      market: 'Search volumes, positions and traffic are for Google searches in English in the United States.',
+      backlinksRead: 'Referring domains, dofollow and new links are counted over {{read}} of the {{total}} backlinks.',
+    },
     explorer: {
       errors: {
         invalid_domain: 'Enter a valid domain, e.g. example.com',
@@ -12954,7 +12958,6 @@ const en = {
         trafficEstimate: 'Est. Traffic',
         dofollow: 'Dofollow',
         new: 'New',
-        lost: 'Lost',
         competingDomains: 'Competing Domains',
       },
       column: {

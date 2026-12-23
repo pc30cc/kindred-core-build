@@ -12896,6 +12896,10 @@ const tr: TranslationKeys = {
         empty: 'Bu dönemde yakın mesafe fırsatı bulunamadı.',
       },
     },
+    dataNote: {
+      market: "Arama hacimleri, sıralamalar ve trafik, Amerika Birleşik Devletleri'ndeki İngilizce Google aramalarına aittir.",
+      backlinksRead: 'Yönlendiren alan adları, dofollow ve yeni bağlantılar, {{total}} geri bağlantının {{read}} tanesi üzerinden sayılmıştır.',
+    },
     explorer: {
       errors: {
         invalid_domain: 'Geçerli bir alan adı girin, örn. example.com',
@@ -12935,7 +12939,6 @@ const tr: TranslationKeys = {
         trafficEstimate: 'Tah. Trafik',
         dofollow: 'Dofollow',
         new: 'Yeni',
-        lost: 'Kaybedilen',
         competingDomains: 'Rakip Alan Adları',
       },
       column: {

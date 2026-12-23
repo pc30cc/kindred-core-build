@@ -92,7 +92,6 @@ export async function processBacklinkScan(
     dofollow_count: result.dofollowCount,
     nofollow_count: result.nofollowCount,
     new_backlinks: result.newCount,
-    lost_backlinks: result.lostCount,
   });
 
   await completeJob(config, { jobId, workerId });

@@ -12894,6 +12894,10 @@ const fa: TranslationKeys = {
         empty: 'در این بازه فرصت رشدی یافت نشد.',
       },
     },
+    dataNote: {
+      market: 'حجم جست‌وجو، رتبه‌ها و ترافیک مربوط به جست‌وجوی انگلیسی گوگل در ایالات متحده است.',
+      backlinksRead: 'دامنه‌های ارجاع‌دهنده، لینک‌های دوفالو و لینک‌های جدید از روی {{read}} بک‌لینک از مجموع {{total}} بک‌لینک شمرده شده‌اند.',
+    },
     explorer: {
       errors: {
         invalid_domain: 'یک دامنه معتبر وارد کنید، مثلاً example.com',
@@ -12933,7 +12937,6 @@ const fa: TranslationKeys = {
         trafficEstimate: 'ترافیک تخمینی',
         dofollow: 'دوفالو',
         new: 'جدید',
-        lost: 'از دست‌رفته',
         competingDomains: 'دامنه‌های رقیب',
       },
       column: {

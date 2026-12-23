@@ -5,7 +5,7 @@
  * Both sides answer the SAME question with the SAME SQL: the source through
  * the SECURITY DEFINER RPC `admin_database_inventory` (whose body is this very
  * statement — keep the two in sync, see
- * database/migrations/166_admin_database_inventory.sql), the target through a
+ * database/migrations/331b_admin_export_complete.sql), the target through a
  * direct `pg` connection. The diff is then computed here, in one place.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -53,7 +53,28 @@ select jsonb_build_object(
       select cl.relname || '.' || co.conname as v
         from pg_constraint co join pg_class cl on cl.oid = co.conrelid
         join pg_namespace n on n.oid = cl.relnamespace
-       where n.nspname = 'public') s), '[]'::jsonb)
+       where n.nspname = 'public') s), '[]'::jsonb),
+  'privileges', coalesce((select jsonb_agg(s.v order by s.v) from (
+      select o.name || ' ' || g.who || ' ' || g.rights as v
+        from (
+          select p.oid::regprocedure::text as name, coalesce(p.proacl, acldefault('f', p.proowner)) as acl
+            from pg_proc p
+           where p.pronamespace = 'public'::regnamespace
+             and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+          union all
+          select c.relname::text, coalesce(c.relacl, acldefault(case c.relkind when 'S' then 's' else 'r' end::"char", c.relowner))
+            from pg_class c
+           where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'S')
+             and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')
+        ) o
+        cross join lateral (
+          select coalesce(r.rolname::text, 'PUBLIC') as who, string_agg(a.privilege_type, ',' order by a.privilege_type) as rights
+            from aclexplode(o.acl) a
+            left join pg_roles r on r.oid = a.grantee
+           where (a.grantee = 0 or r.rolname in ('anon', 'authenticated', 'service_role'))
+             and a.privilege_type <> 'MAINTAIN'
+           group by 1
+        ) g) s), '[]'::jsonb)
 ) as inventory`;
 
 export interface Inventory {
@@ -66,10 +87,12 @@ export interface Inventory {
   sequences: string[];
   enums: Record<string, string[]>;
   constraints: string[];
+  /** Who may use what: `<function, table, view or sequence> <role> <rights>`. */
+  privileges: string[];
 }
 
-type ListKey = 'views' | 'functions' | 'triggers' | 'policies' | 'indexes' | 'sequences' | 'constraints';
-const LIST_KEYS: ListKey[] = ['views', 'functions', 'triggers', 'policies', 'indexes', 'sequences', 'constraints'];
+type ListKey = 'views' | 'functions' | 'triggers' | 'policies' | 'indexes' | 'sequences' | 'constraints' | 'privileges';
+const LIST_KEYS: ListKey[] = ['views', 'functions', 'triggers', 'policies', 'indexes', 'sequences', 'constraints', 'privileges'];
 
 export interface ListDiff {
   key: ListKey | 'tables' | 'enums';

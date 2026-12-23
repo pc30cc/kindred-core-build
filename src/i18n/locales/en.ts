@@ -7907,6 +7907,7 @@ const en = {
       compareKey_sequences: 'Sequences',
       compareKey_constraints: 'Constraints',
       compareKey_enums: 'Enum types',
+      compareKey_privileges: 'Access rights',
       compareMissingTables: 'Tables missing on target',
       compareExtraTables: 'Extra tables on target',
       compareMismatchedTables: 'Tables with column or row-count differences',

@@ -7890,6 +7890,7 @@ const tr: TranslationKeys = {
       compareKey_sequences: 'Diziler',
       compareKey_constraints: 'Kısıtlamalar',
       compareKey_enums: 'Enum türleri',
+      compareKey_privileges: 'Erişim hakları',
       compareMissingTables: 'Hedefte eksik tablolar',
       compareExtraTables: 'Hedefteki fazla tablolar',
       compareMismatchedTables: 'Sütun veya satır sayısı farklı tablolar',

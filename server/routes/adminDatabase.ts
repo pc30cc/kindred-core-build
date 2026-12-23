@@ -19,6 +19,7 @@ import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import {
   describeTargetError,
+  fetchSchemaStatements,
   inspectTarget,
   isLikelyPostgresUrl,
   runSelfhostMigration,
@@ -26,6 +27,7 @@ import {
 import { compareWithTarget } from '../services/database/inventoryCompare.js';
 import { generateSqlDump } from '../services/database/sqlDump.js';
 import { listBackupTables } from '../services/database/archiveExport.js';
+import { exportTablePages } from '../services/database/tableExport.js';
 import { createGzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -75,21 +77,14 @@ adminDatabaseRouter.get('/backup', async (req, res) => {
   // public's tables, then billing_v2_archive's (migration 268) as
   // 'billing_v2_archive.<table>': billing v2's records are part of a backup.
   let tableNames: string[];
+  let schema: string[] = [];
   try {
     tableNames = await listBackupTables(sb, actorId);
+    // Read in pages: one call returns at most DATABASE_MAX_ROWS statements,
+    // which ends before the keys, triggers, policies and grants.
+    if (includeSchema) schema = await fetchSchemaStatements(sb, actorId, () => undefined);
   } catch (err) {
     return res.status(500).json({ error: (err as Error).message });
-  }
-
-  let schema: string[] = [];
-  if (includeSchema) {
-    const { data: ddl, error: ddlError } = await sb.rpc('admin_export_schema_ddl', {
-      _actor_user_id: actorId,
-    });
-    if (ddlError) return res.status(500).json({ error: ddlError.message });
-    schema = ((ddl as unknown as (string | { admin_export_schema_ddl: string })[]) ?? []).map((s) =>
-      typeof s === 'string' ? s : s.admin_export_schema_ddl,
-    );
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -109,8 +104,7 @@ adminDatabaseRouter.get('/backup', async (req, res) => {
   // Each page is written as it arrives, so the backend holds one page
   // (EXPORT_PAGE_SIZE rows) at a time, never a whole table: one large table
   // used to be collected and JSON.stringify'd in one piece, which could pass
-  // V8's string limit and take down the backend both brands share. The
-  // SQL function orders every page by the table's first column.
+  // V8's string limit and take down the backend both brands share.
   let closed = false;
   res.on('close', () => { closed = true; });
   const write = async (chunk: string) => {
@@ -132,20 +126,9 @@ adminDatabaseRouter.get('/backup', async (req, res) => {
       first = false;
       inTable = true;
       let firstRow = true;
-      for (let offset = 0; ; offset += EXPORT_PAGE_SIZE) {
-        const { data, error } = await sb.rpc('admin_export_table', {
-          _actor_user_id: actorId,
-          _table: table,
-          _limit: EXPORT_PAGE_SIZE,
-          _offset: offset,
-        });
-        if (error) throw new Error(`${table}: ${error.message}`);
-        const page = (data as unknown[] | null) ?? [];
-        if (page.length > 0) {
-          await write(`${firstRow ? '' : ','}${page.map((row) => JSON.stringify(row)).join(',')}`);
-          firstRow = false;
-        }
-        if (page.length < EXPORT_PAGE_SIZE) break;
+      for await (const page of exportTablePages(sb, actorId, table, EXPORT_PAGE_SIZE)) {
+        await write(`${firstRow ? '' : ','}${page.map((row) => JSON.stringify(row)).join(',')}`);
+        firstRow = false;
       }
       await write(']');
       inTable = false;

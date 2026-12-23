@@ -176,7 +176,7 @@ function fakeSupabase(c: pg.Client): SupabaseClient {
       const keys = Object.keys(args);
       const call = `public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')})`;
       const setof = name === 'admin_list_export_tables';
-      return c.query(setof ? `SELECT * FROM ${call}` : `SELECT ${call} AS r`, keys.map((k) => args[k])).then(
+      return c.query(setof ? `SELECT * FROM ${call}` : `SELECT ${call} AS r`, keys.map((k) => (k === '_after' && args[k] ? JSON.stringify(args[k]) : args[k]))).then(
         (res) => ({ data: setof ? res.rows : res.rows[0].r, error: null }),
         (e: { message: string; code?: string }) => ({ data: null, error: { message: e.message, code: e.code } }),
       );
@@ -495,6 +495,8 @@ suite('268 — billing v2 archived (real PostgreSQL)', () => {
 
     it('A10 Super Admin\'s JSON backup, SQL dump and one-click migration carry the archive', async () => {
       const sb = fakeSupabase(c);
+      // Today's exports page with 331b's function, so this database gets it.
+      await applyMigrationSql(c, readFileSync(resolve(DIR, '331b_admin_export_complete.sql'), 'utf8'));
       // The JSON backup's tables: public's, then the archive's.
       const tables = await listBackupTables(sb, adminUser);
       expect(tables).toContain('workspaces');

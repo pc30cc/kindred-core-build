@@ -30,10 +30,13 @@ function fakeClient() {
         resolve({ data: table === 'provider_configs' ? store.providerConfigs : [], error: null });
       return b;
     },
-    rpc: async (name: string, args: { _table: string; _limit: number; _offset: number }) => {
-      if (name !== 'admin_export_table') return { data: null, error: null };
+    // Pages from the last key of the one before, as admin_export_table_page (331b) gives them.
+    rpc: async (name: string, args: { _table: string; _limit: number; _after: string[] | null }) => {
+      if (name !== 'admin_export_table_page') return { data: null, error: null };
       const rows = store.tables[args._table] ?? [];
-      return { data: rows.slice(args._offset, args._offset + args._limit), error: null };
+      const from = args._after ? Number(args._after[0]) + 1 : 0;
+      const page = rows.slice(from, from + args._limit);
+      return { data: { rows: page, next: page.length ? [String(from + page.length - 1)] : null }, error: null };
     },
   };
 }

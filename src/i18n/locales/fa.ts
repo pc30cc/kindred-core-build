@@ -7888,6 +7888,7 @@ const fa: TranslationKeys = {
       compareKey_sequences: 'شمارنده‌ها',
       compareKey_constraints: 'محدودیت‌ها',
       compareKey_enums: 'انواع فهرستی',
+      compareKey_privileges: 'مجوزها',
       compareMissingTables: 'جدول‌های موجود در مبدا و نبود در مقصد',
       compareExtraTables: 'جدول‌های اضافی در مقصد',
       compareMismatchedTables: 'جدول‌های با تفاوت ستون یا تعداد ردیف',

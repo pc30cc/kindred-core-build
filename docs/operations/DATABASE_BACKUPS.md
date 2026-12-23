@@ -128,7 +128,7 @@ A full `pg_dump` must read it, so the backup login matters:
 
 Super Admin → Database's other exports — the JSON backup, the SQL dump
 (`dump.sql.gz`) and the one-click migration — carry the archive's rows too,
-read through `admin_export_archive_tables` and `admin_export_table`
+read through `admin_export_archive_tables` and `admin_export_table_page`
 (`billing_v2_archive.<table>`), which run as their owner. The JSON backup
 lists them as `billing_v2_archive.<table>`; restoring such a backup reloads
 `public` only. The SQL dump and the migration write them into the target's
@@ -137,6 +137,25 @@ lists them as `billing_v2_archive.<table>`; restoring such a backup reloads
 Coolify's daily dump runs as `postgres` and includes the schema. A restore
 (below) brings the archive back with the rest; the roles it names must exist,
 as for every other schema.
+
+## The other exports
+
+The JSON backup (with or without the structure), the SQL dump (`dump.sql.gz`)
+and the one-click migration read the database through the `admin_export_*`
+functions (331b). They are for moving and copying a database; the backups
+above are the ones to rely on.
+
+- **Rows** are read a page at a time in primary-key order, each page from the
+  last key of the one before (`server/services/database/tableExport.ts`), so a
+  row that is there for the whole export is in it exactly once. The tables are
+  read one after another while the app keeps writing: a row may name one
+  created after its table was read. A `pg_dump` backup is one snapshot.
+- **The structure** ends with who may use each function, table, view and
+  sequence, exactly as on the source; what the target gives new objects by
+  default is taken back. Compare (Super Admin → Database) lists them as
+  "Access rights".
+- The one-click migration's "empty the target first" empties every table once,
+  before the first row is copied.
 
 ## Restore
 

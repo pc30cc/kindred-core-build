@@ -4,8 +4,9 @@
  * Every requirement Apple applies to this app, grouped, with a live verdict:
  *   pass    — verified from the saved settings or from the project on disk
  *   fail    — a value is missing or wrong; the fix text says exactly which
- *   manual  — only a human can confirm it (screenshots uploaded, tested on a
- *             real device); acknowledging it records who confirmed and when
+ *   manual  — not verified: most of these only a human can confirm
+ *             (screenshots uploaded, tested on a real device); acknowledging
+ *             one records who confirmed and when
  *
  * The verdicts come from the server so the same rules apply to a CI check as
  * to this screen; the prose is local so every requirement reads in the
@@ -156,10 +157,6 @@ function CheckRow({
         ? 'text-destructive'
         : 'text-warning';
 
-  // A manual requirement can be acknowledged; a failing one is a real
-  // configuration gap and must be fixed, not ticked off.
-  const acknowledgeable = check.status === 'manual' || acknowledged;
-
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="rounded-xl border border-border/70">
@@ -214,7 +211,9 @@ function CheckRow({
                 {check.evidence}
               </p>
             )}
-            {acknowledgeable && (
+            {/* Only what a tick settles (the server says which); anything else is
+                a value to fill in or a configuration gap to fix. */}
+            {check.acknowledgeable && (
               <Button
                 size="sm"
                 variant={acknowledged ? 'outline' : 'default'}

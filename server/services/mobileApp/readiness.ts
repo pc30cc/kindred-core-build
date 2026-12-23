@@ -43,6 +43,11 @@ export interface ReadinessCheck {
   evidence?: string;
   /** App Store Review Guideline reference, when the rule maps to one. */
   guideline?: string;
+  /**
+   * True for a requirement only a person can confirm: acknowledging it on the
+   * checklist is what makes it pass, so only these offer "Mark as done".
+   */
+  acknowledgeable?: boolean;
 }
 
 export interface ReadinessInput {
@@ -112,6 +117,9 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessCheck[] {
     evidence?: string,
     guideline?: string,
   ) => checks.push({ id, group, severity, status, evidence, guideline });
+  /** A requirement only a person can confirm: open until it is acknowledged. */
+  const addConfirmed = (id: string, group: CheckGroup, severity: CheckSeverity, guideline?: string) =>
+    checks.push({ id, group, severity, status: ack(s, id), guideline, acknowledgeable: true });
 
   // ── Identity ──────────────────────────────────────────────────────────
   add(
@@ -157,7 +165,7 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessCheck[] {
     s.orientations.length > 0 ? 'pass' : 'fail',
     s.orientations.join(','),
   );
-  add('screenshots', 'build', 'blocker', ack(s, 'screenshots'));
+  addConfirmed('screenshots', 'build', 'blocker');
   add('darkMode', 'build', 'info', s.supports_dark_mode ? 'pass' : 'manual');
 
   // ── Privacy ───────────────────────────────────────────────────────────
@@ -265,7 +273,8 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessCheck[] {
     undefined,
     '2.1',
   );
-  add('demoAccountPassword', 'review', 'blocker', !demoNeeded ? 'pass' : ack(s, 'demoAccountPassword'), undefined, '2.1');
+  if (demoNeeded) addConfirmed('demoAccountPassword', 'review', 'blocker', '2.1');
+  else add('demoAccountPassword', 'review', 'blocker', 'pass', undefined, '2.1');
   add(
     'reviewContact',
     'review',
@@ -284,17 +293,11 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessCheck[] {
   add('termsUrl', 'store', 'warning', !s.terms_url || https(s.terms_url) ? 'pass' : 'fail', undefined, '3.1.2');
   add('copyright', 'store', 'warning', filled(s.copyright) ? 'pass' : 'fail');
   add('category', 'store', 'blocker', filled(s.primary_category) ? 'pass' : 'fail');
-  add('ageRating', 'store', 'blocker', ack(s, 'ageRating'));
-  add('storeDescription', 'store', 'blocker', ack(s, 'storeDescription'));
-  add('keywords', 'store', 'warning', ack(s, 'keywords'));
-  add(
-    'contentRights',
-    'store',
-    'warning',
-    s.contains_third_party_content ? ack(s, 'contentRights') : 'pass',
-    undefined,
-    '5.2',
-  );
+  addConfirmed('ageRating', 'store', 'blocker');
+  addConfirmed('storeDescription', 'store', 'blocker');
+  addConfirmed('keywords', 'store', 'warning');
+  if (s.contains_third_party_content) addConfirmed('contentRights', 'store', 'warning', '5.2');
+  else add('contentRights', 'store', 'warning', 'pass', undefined, '5.2');
 
   // ── Push ──────────────────────────────────────────────────────────────
   const pushOn = s.cap_push_notifications;
@@ -333,8 +336,8 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessCheck[] {
   );
   add('encryptionDeclaration', 'compliance', 'blocker', 'pass');
   add('noExternalPayments', 'compliance', 'warning', 'pass', undefined, '3.1.1');
-  add('minimumFunctionality', 'compliance', 'warning', 'manual', undefined, '4.2');
-  add('dataSafetyAccuracy', 'compliance', 'warning', ack(s, 'dataSafetyAccuracy'), undefined, '5.1.1');
+  addConfirmed('minimumFunctionality', 'compliance', 'warning', '4.2');
+  addConfirmed('dataSafetyAccuracy', 'compliance', 'warning', '5.1.1');
 
   // ── Technical ─────────────────────────────────────────────────────────
   add('httpsOnly', 'technical', 'blocker', 'pass');
@@ -348,8 +351,8 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessCheck[] {
     'warning',
     !s.cap_associated_domains || s.associated_domains.length > 0 ? 'pass' : 'fail',
   );
-  add('crashFree', 'technical', 'blocker', ack(s, 'crashFree'), undefined, '2.1');
-  add('deviceTested', 'technical', 'blocker', ack(s, 'deviceTested'), undefined, '2.1');
+  addConfirmed('crashFree', 'technical', 'blocker', '2.1');
+  addConfirmed('deviceTested', 'technical', 'blocker', '2.1');
 
   return checks;
 }

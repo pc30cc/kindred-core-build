@@ -29,6 +29,8 @@ export interface ReadinessCheck {
   status: CheckStatus;
   evidence?: string;
   guideline?: string;
+  /** Only a person can confirm it: "Mark as done" settles it. */
+  acknowledgeable?: boolean;
 }
 
 export interface ReadinessSummary {

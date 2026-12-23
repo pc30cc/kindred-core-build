@@ -484,6 +484,8 @@
     "supportClosedColumnEmpty": "Conversations that end are kept here, with their rating.",
     "supportBackToCurrent": "Back to the current conversation",
     "supportReadOnly": "This conversation has ended — read only.",
+    "sayNowNotAiManaged": "The AI no longer handles this conversation. Your message was not sent.",
+    "unresolvedPlaceholder": "This reply still has a placeholder: \u2066{placeholders}\u2069. Edit or remove it before sending.",
     "clearCacheAllConfirm": "Delete everything Webyar has saved on this PC? You stay signed in and nothing is removed from your conversations."
   },
   "fa": {
@@ -971,6 +973,8 @@
     "supportClosedColumnEmpty": "گفتگوهایی که پایان می‌یابند با امتیازشان اینجا می‌مانند.",
     "supportBackToCurrent": "بازگشت به گفتگوی فعلی",
     "supportReadOnly": "این گفتگو پایان یافته و فقط قابل خواندن است.",
+    "sayNowNotAiManaged": "این گفتگو دیگر در دست هوش مصنوعی نیست. پیام شما ارسال نشد.",
+    "unresolvedPlaceholder": "این پاسخ هنوز متغیری جایگزین‌نشده دارد: \u2066{placeholders}\u2069. پیش از ارسال آن را ویرایش یا حذف کنید.",
     "clearCacheAllConfirm": "همه‌ی داده‌هایی که وب‌یار روی این کامپیوتر ذخیره کرده پاک شود؟ از حساب خارج نمی‌شوید و چیزی از گفتگوهایتان حذف نمی‌شود."
   },
   "tr": {
@@ -1458,6 +1462,8 @@
     "supportClosedColumnEmpty": "Biten görüşmeler puanlarıyla burada kalır.",
     "supportBackToCurrent": "Geçerli görüşmeye dön",
     "supportReadOnly": "Bu görüşme bitti; yalnızca okunabilir.",
+    "sayNowNotAiManaged": "Bu görüşme artık yapay zekâda değil. Mesajınız gönderilmedi.",
+    "unresolvedPlaceholder": "Bu yanıtta hâlâ doldurulmamış bir değişken var: \u2066{placeholders}\u2069. Göndermeden önce düzenleyin veya kaldırın.",
     "clearCacheAllConfirm": "Webyar'ın bu bilgisayarda kaydettiği her şey silinsin mi? Oturumunuz açık kalır ve konuşmalarınızdan hiçbir şey kaldırılmaz."
   }
 }

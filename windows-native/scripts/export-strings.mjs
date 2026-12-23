@@ -50,5 +50,7 @@ for (const lang of Object.keys(out)) {
   out[lang] = { ...Object.fromEntries(placed), ...out[lang] }
 }
 mkdirSync(dirname(target), { recursive: true })
-writeFileSync(target, JSON.stringify(out, null, 1) + '\n')
+// Direction marks stay visible in the file, as escapes.
+const text = JSON.stringify(out, null, 1).replace(/[\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
+writeFileSync(target, text + '\n')
 console.log(`Wrote ${Object.keys(out.en).length} keys × 3 languages to ${target}`)

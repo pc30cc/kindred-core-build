@@ -43,10 +43,11 @@ export const SMART_FREQUENCY_MODES = [
   'always', 'once_per_session', 'once_per_visitor', 'max_per_day', 'max_per_week', 'cooldown_hours',
 ] as const;
 
-/** Personalization variables that are actually resolvable at runtime. */
-export const SMART_VARIABLES = [
-  'visitor.name', 'visitor.first_name', 'workspace.name', 'page.title', 'page.path',
-] as const;
+/**
+ * The variables the editor offers: the ones the visitor's page fills
+ * (smartClient.js). It does not know the visitor's name.
+ */
+export const SMART_VARIABLES = ['workspace.name', 'page.title', 'page.path'] as const;
 
 const conditionSchema = z.object({
   field: z.enum(SMART_CONDITION_FIELDS),
@@ -211,6 +212,19 @@ export function draftToSmartRule(draft: SmartRuleDraft): SmartRule {
     behavior_config: (draft.behavior_config || {}) as SmartRule['behavior_config'],
   };
   return rule;
+}
+
+type SmartRuleContent = SmartRuleDraft['content_config'];
+
+/**
+ * A message without the languages nothing is written in (the visitor then
+ * reads the default one). The default language stays, written in or not: it
+ * is the one a rule needs.
+ */
+export function withoutEmptyLanguages(content: SmartRuleContent): SmartRuleContent {
+  const written = Object.entries(content.locales || {}).filter(([locale, text]) =>
+    locale === content.default_locale || [text?.title, text?.body, text?.cta_label].some((part) => part?.trim()));
+  return { ...content, locales: Object.fromEntries(written) };
 }
 
 export function createEmptySmartRule(locale: string, timezone: string | null): SmartRuleDraft {

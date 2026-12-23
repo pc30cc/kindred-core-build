@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import {
   SMART_ACTIONS, SMART_CONDITION_FIELDS, SMART_FREQUENCY_MODES, SMART_LIMITS,
   SMART_OPERATORS, SMART_PRESENTATIONS, SMART_TRIGGERS, SMART_VARIABLES,
-  validateSmartRuleForPublish, type SmartRuleDraft,
+  validateSmartRuleForPublish, withoutEmptyLanguages, type SmartRuleDraft,
 } from '@/lib/widget/smartRules';
 import { isSafeSmartUrl } from '@/lib/widget/smartEngine';
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
@@ -54,10 +54,11 @@ export function SmartRuleEditor({
   const [contentLocale, setContentLocale] = useState(value.content_config.default_locale);
 
   useEffect(() => {
-    if (!value.content_config.locales[contentLocale]) {
+    // A language nothing is written in yet stays open; one that is not offered does not.
+    if (!value.content_config.locales[contentLocale] && !locales.includes(contentLocale)) {
       setContentLocale(value.content_config.default_locale);
     }
-  }, [value.content_config, contentLocale]);
+  }, [value.content_config, contentLocale, locales]);
 
   const patch = (next: Partial<SmartRuleDraft>) => onChange({ ...value, ...next });
   const patchIn = <K extends keyof SmartRuleDraft>(key: K, next: Partial<SmartRuleDraft[K]>) =>
@@ -76,9 +77,10 @@ export function SmartRuleEditor({
   const content = value.content_config.locales[contentLocale]
     || { title: '', body: '', cta_label: '' };
   const setContent = (nextPart: Partial<typeof content>) =>
-    patchIn('content_config', {
+    patchIn('content_config', withoutEmptyLanguages({
+      ...value.content_config,
       locales: { ...value.content_config.locales, [contentLocale]: { ...content, ...nextPart } },
-    });
+    }));
 
   const stepIndex = STEPS.indexOf(step);
 
@@ -299,14 +301,7 @@ export function SmartRuleEditor({
                   <button
                     key={loc}
                     type="button"
-                    onClick={() => {
-                      if (!value.content_config.locales[loc]) {
-                        patchIn('content_config', {
-                          locales: { ...value.content_config.locales, [loc]: { title: '', body: '', cta_label: '' } },
-                        });
-                      }
-                      setContentLocale(loc);
-                    }}
+                    onClick={() => setContentLocale(loc)}
                     className={cn(
                       'rounded-full px-3 py-1 text-xs font-medium transition-colors',
                       contentLocale === loc ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70',

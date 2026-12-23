@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { toast } from '@/hooks/use-toast';
 import { Sparkles, Wand2 } from 'lucide-react';
 import {
   useAiNudgeSettings, useSaveAiNudgeSettings, useAiNudgeStats, useAiNudgePreview,
@@ -53,7 +54,9 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
   const effective = data?.effective;
   const enabled = settings?.enabled === true;
 
-  const patch = (p: Partial<NonNullable<typeof settings>>) => save.mutate(p as any);
+  const patch = (p: Partial<NonNullable<typeof settings>>) => save.mutate(p, {
+    onError: () => toast({ variant: 'destructive', description: t('widgetPage.smart.actionFailed') }),
+  });
 
   return (
     <Card className="card-elevated overflow-hidden">

@@ -11722,6 +11722,7 @@ const en = {
       saved: 'Smart action saved.',
       published: 'Smart action is live.',
       deleted: 'Smart action deleted.',
+      actionFailed: 'That did not work. Please try again.',
       validationFailed: 'Some fields need attention before this can go live.',
       ai: {
         title: 'AI proactive assistant',

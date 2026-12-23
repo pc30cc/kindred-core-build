@@ -11703,6 +11703,7 @@ const tr: TranslationKeys = {
       saved: 'Akıllı eylem kaydedildi.',
       published: 'Akıllı eylem yayında.',
       deleted: 'Akıllı eylem silindi.',
+      actionFailed: 'Bu işlem yapılamadı. Lütfen tekrar deneyin.',
       validationFailed: 'Yayına almadan önce bazı alanların düzeltilmesi gerekiyor.',
       ai: {
         title: 'Proaktif yapay zeka asistanı',

@@ -116,44 +116,47 @@ export async function requestTelegramConnect(
   }
 
   const slots = keys(integration.provider);
-  const hadToken = await hasPluginSecret(config, integration.installation_id, slots.live).catch(
-    () => false,
-  );
+  // An unreadable credential is not a missing one: a rollback decided on that
+  // would take a working channel down.
+  const hadToken = await hasPluginSecret(config, integration.installation_id, slots.live);
 
-  // Stage the credential: write-only slot, the live one is untouched.
-  try {
-    await storePluginSecret(config, integration.installation_id, slots.pending, botToken);
-  } catch (err) {
-    throw new TelegramConnectError(
-      'credential_store_failed',
-      redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300),
-    );
-  }
-
-  try {
-    return await requestProviderOperation(config, {
-      provider: integration.provider,
-      operation: 'connect',
-      workspaceId: integration.workspace_id,
-      integrationId: integration.id,
-      installationId: integration.installation_id,
-      requestedBy: requestedBy ?? null,
-      // The credential is NOT here — only the state a rollback needs.
-      request: {
-        snapshot: {
-          previous_account_id: integration.external_account_id,
-          previous_status: integration.status,
-          had_working_integration: hadToken && integration.status === 'connected',
-        } satisfies ConnectSnapshot,
+  return requestProviderOperation(config, {
+    provider: integration.provider,
+    operation: 'connect',
+    workspaceId: integration.workspace_id,
+    integrationId: integration.id,
+    installationId: integration.installation_id,
+    requestedBy: requestedBy ?? null,
+    // The credential is NOT here — only the state a rollback needs. Without a
+    // live credential an account id on the row is what an earlier attempt
+    // claimed and never finished: nothing to go back to.
+    request: {
+      snapshot: {
+        previous_account_id: hadToken ? integration.external_account_id : null,
+        previous_status: integration.status,
+        had_working_integration: hadToken && integration.status === 'connected',
+      } satisfies ConnectSnapshot,
+    },
+    // A connect must not be silently retried against the provider: the
+    // operator sees the failure and decides.
+    maxAttempts: 1,
+    // The staged credential belongs to THIS operation: it is written once the
+    // operation exists, so a second Connect that is refused while one is open
+    // leaves the first one's alone. Write-only slot, the live one is untouched.
+    staging: {
+      stage: async () => {
+        try {
+          await storePluginSecret(config, integration.installation_id, slots.pending, botToken);
+        } catch (err) {
+          throw new TelegramConnectError(
+            'credential_store_failed',
+            redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300),
+          );
+        }
       },
-      // A connect must not be silently retried against the provider: the
-      // operator sees the failure and decides.
-      maxAttempts: 1,
-    });
-  } catch (err) {
-    await deletePluginSecret(config, integration.installation_id, slots.pending).catch(() => {});
-    throw err;
-  }
+      discard: () => deletePluginSecret(config, integration.installation_id, slots.pending),
+    },
+  });
 }
 
 // ── 2. Preflight: ownership is decided by the DB, before any mutation ──

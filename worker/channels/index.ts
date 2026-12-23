@@ -1381,6 +1381,18 @@ async function processBatch(): Promise<number> {
         ).catch((reportErr) => {
           console.error(`[channels-worker] outbound failure report failed for job ${job.id}:`, reportErr);
         });
+      } else if (outcome === 'failed' && (job.payload as ChannelJobPayload | null)?.operation_id && !isCoreGone(err)) {
+        // An operation whose job is over is over too: while it stays open,
+        // Core refuses every later one of its kind for this integration. One
+        // Core has already closed stays as it is.
+        await coreCall('/internal/channels/operation-result', {
+          operation_id: job.payload.operation_id,
+          status: 'failed',
+          error_code: err instanceof PermanentOperationError ? err.code : 'provider_operation_failed',
+          error_message: message.slice(0, 500),
+        }).catch((reportErr) => {
+          console.error(`[channels-worker] operation failure report failed for job ${job.id}:`, reportErr);
+        });
       }
       console.error(`[channels-worker] job ${job.id} (${job.job_type}) ${outcome}: ${message}`);
     }

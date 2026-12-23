@@ -61,6 +61,7 @@ export type ProviderOperationRecord = {
   workspace_id: string;
   integration_id: string | null;
   installation_id: string | null;
+  status?: string;
   request: Record<string, any>;
 };
 
@@ -110,6 +111,9 @@ export async function executeProviderOperation(
     operation: ProviderOperationRecord;
   };
   if (!operation) throw new PermanentOperationError('unknown_operation', 'operation not found');
+  // Already reported, or closed by Core: its outcome stands, and another run
+  // would only change the provider behind it.
+  if (operation.status === 'succeeded' || operation.status === 'failed') return;
 
   switch (operation.operation) {
     case 'connect':

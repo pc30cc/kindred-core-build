@@ -49,6 +49,8 @@ vi.mock('../../../server/services/channels/operations.js', async (importOriginal
         error_message: null,
       };
       ops.set(operation.id, operation);
+      // Like the real one: the credential is staged once the operation exists.
+      await input.staging?.stage();
       return operation;
     },
     getOperation: async (_config: any, id: string) => ops.get(id) ?? null,

@@ -13,9 +13,8 @@
  * Runs the real Core router and the real worker against the in-memory
  * channels database, with a scripted provider.
  */
-import type { AddressInfo } from 'node:net';
-import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CORE_SECRET, INTEGRATION_ID, MASTER_KEY, WORKSPACE_ID, coreConfig as config, startCore, type RunningCore } from './coreWorkerHarness.js';
 import { FakeChannelsDb } from './fakeChannelsDb.js';
 
 const db = new FakeChannelsDb();
@@ -24,7 +23,7 @@ vi.mock('../../../server/supabase.js', () => ({
   getAnonClient: () => db.client(),
 }));
 
-const inbound = vi.hoisted(() => ({ processed: [] as any[], stopped: false }));
+const inbound = vi.hoisted(() => ({ processed: [] as any[] }));
 vi.mock('../../../server/services/channels/inboundProcessing.js', () => ({
   processInboundMessage: async (_config: unknown, message: any) => {
     inbound.processed.push(message);
@@ -53,15 +52,6 @@ const setup = await import('../../../server/services/channels/telegram/setup.js'
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
 const { __channelsWorkerTesting } = await import('../../../worker/channels/index.js');
 
-const SECRET = 'internal-secret-value';
-const MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
-const WORKSPACE = '5b3c6f0e-8a4b-4c9d-9e1f-2a3b4c5d6e70';
-const config: any = {
-  coreInternalSecret: SECRET,
-  channelsWebhookSigningKey: 'a'.repeat(64),
-  pluginSecretsMasterKey: MASTER_KEY,
-  publicChannelsBaseUrl: 'https://channels.example.com',
-};
 const xCredential = (accessToken: string) =>
   JSON.stringify({ api_key: 'key-0123456789', api_secret: 'secret-0123456789', access_token: accessToken, access_token_secret: 'token-secret-0123' });
 const igCredential = JSON.stringify({ ig_account_id: IG_ID, access_token: 'EAAtoken1234567890123456789' });
@@ -72,31 +62,20 @@ const dm = (id: string, senderId: string, text: string) => ({
 });
 
 describe('a provider account id longer than a JavaScript number holds', () => {
-  let core: { url: string; close: () => Promise<void> };
+  let core: RunningCore;
 
-  beforeAll(async () => {
-    const app = express();
-    app.use(express.json());
-    app.use((req: any, _res, next) => { req.serverConfig = config; next(); });
-    app.use('/internal/channels', internalChannelsRouter);
-    core = await new Promise((resolve) => {
-      const server = app.listen(0, () => resolve({
-        url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-        close: () => new Promise<void>((done) => server.close(() => done())),
-      }));
-    });
-  });
+  beforeAll(async () => { core = await startCore(internalChannelsRouter); });
   afterAll(async () => { await core.close(); });
   beforeEach(() => {
     db.reset();
     inbound.processed = [];
     provider.accountId = X_ID;
     provider.dms = [];
-    __channelsWorkerTesting.configure({ sb: db.client(), coreBaseUrl: core.url, coreSecret: SECRET, masterKey: MASTER_KEY });
+    __channelsWorkerTesting.configure({ sb: db.client(), coreBaseUrl: core.url, coreSecret: CORE_SECRET, masterKey: MASTER_KEY });
   });
 
   const integrationOf = (channel: string, extra: Record<string, unknown> = {}) => db.newIntegration({
-    id: '0d2c6f0e-8a4b-4c9d-9e1f-2a3b4c5d6e7f', workspace_id: WORKSPACE, installation_id: 'inst-1', provider: channel, ...extra,
+    id: INTEGRATION_ID, workspace_id: WORKSPACE_ID, installation_id: 'inst-1', provider: channel, ...extra,
   }) as any;
 
   async function connect(integration: any, credential: string) {

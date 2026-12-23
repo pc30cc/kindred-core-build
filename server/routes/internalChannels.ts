@@ -1526,13 +1526,29 @@ async function applyOperationFailure(
         errorMessage: failure.errorMessage ?? null,
       });
       return;
+    case 'media_fetch': {
+      // The files were never fetched: the message says so, not "on the way".
+      const messageId = String(operation.request.message_id ?? '');
+      const attachments = Array.isArray(operation.request.attachments)
+        ? (operation.request.attachments as Array<{ file_id?: unknown; kind?: unknown }>)
+        : [];
+      if (messageId && attachments.length) {
+        await recordMediaOutcomes(config, messageId, attachments.map((attachment) => ({
+          fileId: String(attachment.file_id ?? ''),
+          kind: String(attachment.kind ?? 'document'),
+          status: 'failed' as const,
+          error: failure.errorCode,
+        })));
+      }
+      break;
+    }
     default:
-      await completeOperation(config, operation.id, {
-        status: 'failed',
-        errorCode: failure.errorCode,
-        errorMessage: failure.errorMessage,
-      });
   }
+  await completeOperation(config, operation.id, {
+    status: 'failed',
+    errorCode: failure.errorCode,
+    errorMessage: failure.errorMessage,
+  });
 }
 
 /**

@@ -111,7 +111,7 @@ export const useInbox = create<InboxStore>((set, get) => ({
     // Optimistic: the row leaves the queue at once, and comes back if the server says no.
     const previous = get().state
     if (previous.kind === 'loaded') {
-      const leaves = !(get().filter === 'resolved' && status === 'resolved')
+      const leaves = get().filter === 'needsHuman' ? status === 'closed' : !(get().filter === 'resolved' && status === 'resolved')
       set({
         state: {
           kind: 'loaded',

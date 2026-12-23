@@ -70,12 +70,13 @@ const post = <T>(path: string, body?: unknown) => call<T>({ method: 'POST', path
 
 export type InboxFilter = 'open' | 'needsHuman' | 'pending' | 'ai' | 'resolved' | 'spam'
 
-function queueOf(filter: InboxFilter): { queue: string; status?: string; needsHuman?: string } {
+function queueOf(filter: InboxFilter): { queue: string; status?: string; needs_human?: string } {
   switch (filter) {
     case 'open':
       return { queue: 'main', status: 'open' }
     case 'needsHuman':
-      return { queue: 'main', status: 'open', needsHuman: 'true' }
+      // Every status but closed, as the count beside it.
+      return { queue: 'main', status: 'open,pending,resolved', needs_human: 'true' }
     case 'pending':
       return { queue: 'main', status: 'pending' }
     case 'resolved':
@@ -267,8 +268,9 @@ export const api = {
 
   // Account
   account: () => get<Account>('/api/account/me'),
-  async updateProfile(fullName: string | null, preferredLocale: string | null): Promise<Account> {
-    await send('PATCH', '/api/account/me', { full_name: fullName, preferred_locale: preferredLocale })
+  async updateProfile(fullName: string | null): Promise<Account> {
+    // Only what changed: a null here clears a field, so the saved language is never named.
+    await send('PATCH', '/api/account/me', { full_name: fullName })
     return api.account()
   },
   uploadAvatar: async (data: Uint8Array, contentType: string, fileName: string | null) =>

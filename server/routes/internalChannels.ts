@@ -70,6 +70,7 @@ import {
 } from '../services/channels/metaSignature.js';
 import { botProvider } from '../../shared/channels/botProviders.js';
 import { handleTelegramCallbackQuery } from '../services/channels/telegram/runtime.js';
+import { getPlatformAllowedLocales } from '../services/platformRegion.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
 import { downloadFile, uploadFile } from '../services/storage/index.js';
 import { emailAttachmentKey } from '../services/storage/keys.js';
@@ -295,6 +296,7 @@ internalChannelsRouter.post('/process-inbound', async (req: Request, res) => {
       workspaceId: parsed.data.workspace_id,
       integrationId: parsed.data.integration_id,
       provider: parsed.data.provider,
+      locale: (await getPlatformAllowedLocales(config).catch(() => []))[0],
     });
     if (!normalized) return res.json({ status: 'ignored' });
 

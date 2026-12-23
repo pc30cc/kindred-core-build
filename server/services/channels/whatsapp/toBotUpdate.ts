@@ -12,6 +12,7 @@
  */
 
 import { readButtonTap } from '../buttonTap.js';
+import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
 
 type BotUpdate = Record<string, any>;
 
@@ -22,6 +23,36 @@ function shortMessageId(wamid: string): number {
   let hash = 0;
   for (let i = 0; i < wamid.length; i++) hash = (hash * 31 + wamid.charCodeAt(i)) % 2_147_483_647;
   return hash || 1;
+}
+
+/** Message types the customer sent and WhatsApp, or this mapper, has no content for. */
+const UNSHOWN_TYPES = new Set(['unsupported', 'unknown', 'interactive']);
+
+/** The text of an order placed from a catalogue: the note, then its lines. */
+function orderText(order: any): string | null {
+  const items: any[] = Array.isArray(order?.product_items) ? order.product_items : [];
+  const lines = items.map((item) => {
+    const price = item?.item_price != null ? ` (${[item.item_price, item.currency].filter(Boolean).join(' ')})` : '';
+    return `🛒 ${item?.quantity ?? 1} × ${item?.product_retailer_id ?? ''}${price}`;
+  });
+  return [order?.text, ...lines].filter(Boolean).join('\n') || null;
+}
+
+/** A place, contact cards or a message without content, under Telegram's names (sharedContent.ts). */
+function sharedContent(message: any): Record<string, unknown> {
+  if (message?.location) {
+    const { latitude, longitude, name, address } = message.location;
+    return { location: { latitude: Number(latitude), longitude: Number(longitude) }, venue: { title: name, address } };
+  }
+  if (Array.isArray(message?.contacts)) {
+    return {
+      contact: message.contacts.map((card: any) => ({
+        first_name: card?.name?.formatted_name,
+        phone_number: (Array.isArray(card?.phones) ? card.phones : []).map((entry: any) => entry?.phone).filter(Boolean).join(', '),
+      })),
+    };
+  }
+  return UNSHOWN_TYPES.has(String(message?.type ?? '')) ? { [UNSUPPORTED_CONTENT]: true } : {};
 }
 
 /**
@@ -105,9 +136,11 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
           message?.image?.caption ??
           message?.document?.caption ??
           message?.video?.caption ??
+          orderText(message?.order) ??
           null;
 
-        if (!text && Object.keys(attachments).length === 0) continue;
+        const shared = text || Object.keys(attachments).length ? {} : sharedContent(message);
+        if (!text && Object.keys(attachments).length + Object.keys(shared).length === 0) continue;
 
         updates.push({
           update_id: `${wamid || messageId}`,
@@ -118,6 +151,7 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
             date,
             ...(text ? { text: String(text) } : {}),
             ...attachments,
+            ...shared,
           },
         });
       }

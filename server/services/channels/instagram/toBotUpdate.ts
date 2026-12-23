@@ -8,6 +8,7 @@
  */
 
 import { readButtonTap } from '../buttonTap.js';
+import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
 import { updatesPerFile, type SharedFile } from '../updatesPerFile.js';
 
 type BotUpdate = Record<string, any>;
@@ -52,6 +53,8 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       const senderId = String(event?.sender?.id ?? '');
       if (!senderId) continue;
       if (event?.message?.is_echo || event?.read || event?.delivery || event?.reaction) continue;
+      // Taken back by the customer: there is nothing to answer.
+      if (event?.message?.is_deleted) continue;
 
       const mid = String(event?.message?.mid ?? event?.postback?.mid ?? '');
       const messageId = mid ? shortMessageId(mid) : Math.floor(Date.now() / 1000);
@@ -97,13 +100,14 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
         if (kind && url) files.push({ kind, url });
       }
 
-      const text = tap?.text ?? (event?.message?.text ? String(event.message.text) : null);
-      updates.push(...updatesPerFile({
-        updateId: `${mid || messageId}`,
-        message: { message_id: messageId, from, chat, date },
-        text,
-        files,
-      }));
+      const heart = list.some((attachment) => attachment?.type === 'like_heart') ? '❤️' : null;
+      const text = tap?.text ?? (event?.message?.text ? String(event.message.text) : heart);
+      const message = { message_id: messageId, from, chat, date };
+      if (!text && !files.length && (list.length || event?.message?.is_unsupported)) {
+        updates.push({ update_id: `${mid || messageId}`, message: { ...message, [UNSUPPORTED_CONTENT]: true } });
+        continue;
+      }
+      updates.push(...updatesPerFile({ updateId: `${mid || messageId}`, message, text, files }));
     }
   }
 

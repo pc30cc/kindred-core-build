@@ -11,6 +11,7 @@
  */
 
 import type { NormalizedInboundMessage } from '../inboundProcessing.js';
+import { sharedContentText } from '../sharedContent.js';
 
 const MAX_TEXT_LENGTH = 8000;
 const MAX_NAME_LENGTH = 120;
@@ -34,7 +35,8 @@ function fileReference(value: unknown): string | null {
   return id && id.length <= MAX_FILE_REFERENCE_LENGTH ? id : null;
 }
 
-type Ctx = { workspaceId: string; integrationId: string; provider?: string };
+/** `locale`: the platform's language, for the line on what cannot be shown. */
+type Ctx = { workspaceId: string; integrationId: string; provider?: string; locale?: string };
 
 export function normalizeTelegramUpdate(
   update: Record<string, any>,
@@ -63,6 +65,7 @@ export function normalizeTelegramUpdate(
     ['voice', 'voice'],
     ['audio', 'audio'],
     ['video', 'video'],
+    ['video', 'video_note'],
   ] as const) {
     const media = message[key];
     const fileId = fileReference(media?.file_id);
@@ -77,7 +80,9 @@ export function normalizeTelegramUpdate(
     }
   }
 
-  const text = sanitizeText(message.text ?? message.caption);
+  let text = sanitizeText(message.text ?? message.caption);
+  // A place that moves arrives again and again as an edit: only the message.
+  if (!text && attachments.length === 0 && update.message) text = sanitizeText(sharedContentText(message, ctx.locale));
   if (!text && attachments.length === 0) return null;
 
   return {

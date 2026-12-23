@@ -1,0 +1,43 @@
+/**
+ * First entry: "Try again" on the verify-your-email screen runs the
+ * provisioning again (the workspace list it re-reads is still the same empty
+ * list, which alone changes nothing).
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { I18nProvider } from '@/i18n';
+import en from '@/i18n/locales/en';
+
+const list = vi.hoisted(() => ({ data: [] as unknown[] }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@/components/brand/BrandLoader', () => ({ BrandLoaderScreen: () => null }));
+const user = { id: 'u1', email: 'owner@example.test' };
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user, signOut: vi.fn() }) }));
+const refetch = vi.fn();
+vi.mock('@/hooks/useWorkspace', () => ({ useWorkspaces: () => ({ data: list.data, isLoading: false, refetch }) }));
+
+const { WorkspaceRedirect } = await import('@/features/workspace/WorkspaceRedirect');
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+describe('the verify-your-email screen of the first entry', () => {
+  it('provisions the workspace on "Try again", once the e-mail is verified', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: 'email_verification_required' }) })
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <I18nProvider initialLocale="en" initialTranslations={en}><WorkspaceRedirect /></I18nProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText(en.auth.checkEmailTitle);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: en.workspaceRedirect.tryAgain }));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

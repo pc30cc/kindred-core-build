@@ -143,6 +143,7 @@ export function WorkspaceRedirect() {
                 attempted.current = false;
                 setNeedsVerification(false);
                 setError(null);
+                setAttempt((n) => n + 1);
                 refetch();
               }}
               className="w-full sm:w-auto gap-2"

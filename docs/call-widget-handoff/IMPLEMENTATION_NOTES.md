@@ -458,6 +458,10 @@ below are ones the shipped clients already handle):
 - Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's
   call center switch, the plan (`voice_video` and `call_recording`), and the Voice & Video recording switches (Super
   Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.
+- A call has one recording at a time (`services/calls/recordingStart.ts`): a start claims it, and one that finds it
+  `pending` or `recording` answers 200 with `idempotent: true` and starts nothing (`recording_id_masked` is null until
+  the id is known); `finalizing` is `409 recording_finalizing`. A stop that failed (`502 recording_stop_failed`) leaves
+  the state as it was, so it can be asked again.
 - Who answers calls is `services/callCenter/operators.ts`: an operator role, not suspended, seat not paused by the plan.
   Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
   it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,

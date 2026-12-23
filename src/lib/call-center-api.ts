@@ -418,8 +418,9 @@ export interface CallCenterRecordingStatus {
 export interface CallCenterRecordingStartResponse {
   ok: true;
   recording_state: 'recording' | 'pending';
-  recording_id_masked: string;
-  has_artifact: true;
+  /** Null while a recording already on its way (`idempotent`) has no id yet. */
+  recording_id_masked: string | null;
+  has_artifact: boolean;
   provider: string;
   started_at: string;
   idempotent?: boolean;

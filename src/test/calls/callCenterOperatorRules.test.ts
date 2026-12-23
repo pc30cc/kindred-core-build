@@ -5,27 +5,43 @@
  *     and Call Center switches, the plan, the workspace's own two), whether
  *     it starts by itself on answer or from the button;
  *   - Decline is for a call nobody has answered yet;
- *   - starting and stopping a recording belongs to whoever holds the call.
+ *   - starting and stopping a recording belongs to whoever holds the call;
+ *   - a call has one recording at a time, and it can be stopped as long as it
+ *     runs.
  *
  * The database is ../callWidget/fakeDb.ts (filters applied for real); LiveKit
  * is a provider whose rooms, tokens and egress are local and recorded.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, fakeClient } from '../callWidget/fakeDb';
+import { db, fakeClient, type FakeQuery } from '../callWidget/fakeDb';
 import { startTestServer, type TestServer } from '../callWidget/callWidgetHttp';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
 
 type Row = Record<string, unknown>;
 type Dict = Record<string, unknown>;
-type StartInput = { onStarted?: (h: { recordingId: string; status: string }) => Promise<void> };
+type StartInput = { onStarting?: () => Promise<void>; onStarted?: (h: { recordingId: string; status: string }) => Promise<void> };
 
-const h = vi.hoisted(() => ({ closed: [] as string[], started: [] as string[], stopped: [] as string[], denied: new Set<string>() }));
+const h = vi.hoisted(() => ({
+  closed: [] as string[], started: [] as string[], stopped: [] as string[], denied: new Set<string>(),
+  /** What the provider says of a recording it was just asked to start. */
+  startStatus: 'recording',
+  /** Runs while the provider starts (or stops) a recording, before it answers; it may throw. */
+  onStart: null as (() => unknown) | null,
+  onStop: null as (() => unknown) | null,
+}));
+
+/** A read's row as the real client gives it: a copy, not the row the next write changes. */
+function reading(table: string): FakeQuery {
+  const q = fakeClient.from(table);
+  const { maybeSingle } = q;
+  return Object.assign(q, { maybeSingle: async () => { const r = await maybeSingle(); return { ...r, data: r.data && { ...r.data } }; } });
+}
 
 /** Plan keys in `h.denied` are off; everything else is allowed without a limit. */
 const planAnswer = (key: unknown) => (h.denied.has(String(key)) ? { allowed: false, reason: 'plan' } : { allowed: true, limit: -1 });
 const client = {
-  from: (table: string) => fakeClient.from(table),
+  from: reading,
   rpc: async (fn: string, args: Record<string, unknown> = {}) => {
     if (fn === 'get_workspace_role') {
       const m = (db.workspace_members || []).find((r) => r.workspace_id === args._workspace_id && r.user_id === args._user_id);
@@ -51,13 +67,20 @@ vi.mock('../../../server/services/calls/providerResolver.js', async (importOrigi
     ...p,
     createRoom: async (_c: unknown, input: { callSessionId: string }) => ({ providerRoomId: `room-${input.callSessionId}` }),
     closeRoom: async (_c: unknown, room: string) => { h.closed.push(room); },
+    // As livekitProvider: the start is written down before the egress is asked for.
     startRecording: async (_c: unknown, room: string, input: StartInput) => {
+      await input.onStarting?.();
       h.started.push(room);
-      const handle = { recordingId: `EG_${room}`, status: 'recording' };
+      const handle = { recordingId: h.started.length > 1 ? `EG_${room}_${h.started.length}` : `EG_${room}`, status: h.startStatus };
+      await h.onStart?.();
       await input.onStarted?.(handle);
       return handle;
     },
-    stopRecording: async (_c: unknown, id: string) => { h.stopped.push(id); return { recordingId: id, status: 'stopping' }; },
+    stopRecording: async (_c: unknown, id: string) => {
+      h.stopped.push(id);
+      await h.onStop?.();
+      return { recordingId: id, status: 'finalizing' };
+    },
   });
   return {
     ...real,
@@ -128,6 +151,7 @@ function workspaceSwitch(on: boolean) {
 
 beforeEach(() => {
   h.closed.length = 0; h.started.length = 0; h.stopped.length = 0; h.denied.clear();
+  h.startStatus = 'recording'; h.onStart = null; h.onStop = null;
   db.platform_call_center_settings = [{ singleton: true, call_center_enabled: true, call_recording_enabled: true }];
   controlPlane({ call_recording_enabled_global: true });
   workspaceSwitch(true);
@@ -236,20 +260,18 @@ describe('Decline is for a call nobody has answered', () => {
   });
 });
 
-describe('a recording is started and stopped by whoever holds the call', () => {
-  beforeEach(() => {
-    // Nothing starts by itself: the button only.
-    db.call_center_settings[0].recording_consent_required = true;
-  });
-  /** A call [user] answered, whose visitor agreed to be recorded. */
-  async function heldBy(user: string): Promise<string> {
-    const id = waitingCall();
-    expect((await post(user, id, 'accept')).status).toBe(200);
-    await settle();
-    callRow(id).metadata = { call_center: true, recording: { consent_given: true } };
-    return id;
-  }
+/** A call [user] answered, whose visitor agreed to be recorded; nothing recorded it by itself. */
+async function heldBy(user: string): Promise<string> {
+  db.call_center_settings[0].recording_consent_required = true;
+  const id = waitingCall();
+  expect((await post(user, id, 'accept')).status).toBe(200);
+  await settle();
+  expect(h.started).toEqual([]);
+  callRow(id).metadata = { call_center: true, recording: { consent_given: true } };
+  return id;
+}
 
+describe('a recording is started and stopped by whoever holds the call', () => {
   it('another agent neither starts nor stops it', async () => {
     const id = await heldBy(A);
     const start = await post(B, id, 'recording/start');
@@ -275,5 +297,117 @@ describe('a recording is started and stopped by whoever holds the call', () => {
     const missing = await post(A, 'c0ffee00-0000-4000-8000-ffffffffffff', 'recording/start');
     expect(missing.status).toBe(404);
     expect(missing.body.error).toBe('not_found');
+  });
+});
+
+describe('a call has one recording at a time', () => {
+  const recordingOf = (id: string) => (callRow(id).metadata as { recording: Dict }).recording;
+  /** Until the start asked for has reached the provider. */
+  const started = () => vi.waitFor(() => expect(h.started.length).toBeGreaterThan(0));
+
+  it('Record pressed while the automatic start is on its way answers with that one, and Stop ends it', async () => {
+    h.startStatus = 'pending';
+    let answer = () => {};
+    h.onStart = () => (h.started.length === 1 ? new Promise<void>((r) => { answer = r; }) : undefined);
+    const id = waitingCall();
+    expect((await post(A, id, 'accept')).status).toBe(200);
+    await started();
+    expect(callRow(id).recording_state).toBe('pending');
+    // Its id is not known yet.
+    const early = await post(A, id, 'recording/start');
+    expect(early.status).toBe(200);
+    expect(early.body).toMatchObject({ ok: true, idempotent: true, recording_state: 'pending', recording_id_masked: null, has_artifact: false });
+    answer();
+    await vi.waitFor(() => expect(recordingOf(id).recording_id).toBe(`EG_room-${id}`));
+
+    for (const user of [A, LEAD]) {
+      const again = await post(user, id, 'recording/start');
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ ok: true, idempotent: true, recording_state: 'pending', has_artifact: true });
+    }
+    expect(h.started).toEqual([`room-${id}`]);
+    expect((await post(A, id, 'recording/stop')).status).toBe(200);
+    expect(h.stopped).toEqual([`EG_room-${id}`]);
+    expect(callRow(id).recording_state).toBe('finalizing');
+  });
+
+  it('of two starts at once one records, and the other leaves it as it is', async () => {
+    const id = await heldBy(A);
+    const both = await Promise.all([post(A, id, 'recording/start'), post(LEAD, id, 'recording/start')]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(both.filter((r) => r.body.idempotent)).toHaveLength(1);
+    expect(h.started).toEqual([`room-${id}`]);
+    expect(callRow(id).recording_state).toBe('recording');
+    expect(recordingOf(id)).toMatchObject({ recording_id: `EG_room-${id}`, last_error: null });
+    expect(db.call_events.filter((e) => e.event_type === 'recording_failed')).toEqual([]);
+  });
+
+  it('while a stopped one is being saved a start waits, and after it a new one may start', async () => {
+    const id = await heldBy(A);
+    await post(A, id, 'recording/start');
+    await post(A, id, 'recording/stop');
+    const early = await post(A, id, 'recording/start');
+    expect(early.status).toBe(409);
+    expect(early.body.error).toBe('recording_finalizing');
+    expect(h.started).toHaveLength(1);
+
+    callRow(id).recording_state = 'available';
+    expect((await post(A, id, 'recording/start')).status).toBe(200);
+    expect((await post(A, id, 'recording/stop')).status).toBe(200);
+    expect(h.stopped).toEqual([`EG_room-${id}`, `EG_room-${id}_2`]);
+  });
+
+  it('a start the provider refuses is failed, with nothing to stop, and may be tried again', async () => {
+    const id = await heldBy(A);
+    h.onStart = () => { throw new Error('egress_unavailable'); };
+    expect((await post(A, id, 'recording/start')).status).toBe(502);
+    expect(callRow(id).recording_state).toBe('failed');
+    expect(recordingOf(id).last_error).toBe('egress_unavailable');
+    expect((await post(A, id, 'recording/stop')).status).toBe(409);
+    h.onStart = null;
+    expect((await post(A, id, 'recording/start')).status).toBe(200);
+    expect(callRow(id).recording_state).toBe('recording');
+  });
+
+  it('the provider\'s word that it records, come before the start is saved, stays', async () => {
+    const id = await heldBy(A);
+    h.startStatus = 'pending';
+    h.onStart = () => { callRow(id).recording_state = 'recording'; };
+    expect((await post(A, id, 'recording/start')).status).toBe(200);
+    expect(callRow(id)).toMatchObject({ recording_state: 'recording', recording_enabled: true });
+    expect(recordingOf(id).recording_id).toBe(`EG_room-${id}`);
+  });
+});
+
+describe('a recording can be stopped as long as it runs', () => {
+  const recordingOf = (id: string) => (callRow(id).metadata as { recording: Dict }).recording;
+
+  it('a stop that failed leaves it recording, and the next one asks again', async () => {
+    const id = await heldBy(A);
+    await post(A, id, 'recording/start');
+    h.onStop = () => { throw new Error('stop_timed_out'); };
+    const failed = await post(A, id, 'recording/stop');
+    expect(failed.status).toBe(502);
+    expect(failed.body.error).toBe('recording_stop_failed');
+    expect(callRow(id).recording_state).toBe('recording');
+    expect(recordingOf(id)).toMatchObject({ state: 'recording', last_error: 'stop_timed_out' });
+    // Still the one that runs: Record starts no other beside it.
+    expect((await post(A, id, 'recording/start')).body.idempotent).toBe(true);
+
+    h.onStop = null;
+    expect((await post(A, id, 'recording/stop')).status).toBe(200);
+    expect(h.stopped).toEqual([`EG_room-${id}`, `EG_room-${id}`]);
+    expect(h.started).toHaveLength(1);
+    expect(callRow(id).recording_state).toBe('finalizing');
+    expect(recordingOf(id).last_error).toBeNull();
+  });
+
+  it('saved already when the stop answers, it stays saved', async () => {
+    const id = await heldBy(A);
+    await post(A, id, 'recording/start');
+    h.onStop = () => { callRow(id).recording_state = 'available'; };
+    const r = await post(A, id, 'recording/stop');
+    expect(r.status).toBe(200);
+    expect(callRow(id).recording_state).toBe('available');
   });
 });

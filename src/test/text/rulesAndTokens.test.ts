@@ -1,14 +1,17 @@
 // @vitest-environment node
 /**
  * Patterns with a repeat in them, over text from outside: a crawl rule with
- * stars, the slashes that end an address. Each reads the text once, and says
- * what it always said.
+ * stars, the slashes that end an address, a token in a log line. Each reads
+ * the text once, and says what it always said.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({}) }));
 
 import { canonicalize, isPathAllowed } from '../../../server/services/ai-agent/crawler/urlRules.js';
+import { redactToken as redactInClient } from '../../../channels/providers/telegram/client.js';
+import { normalizeTelegramUpdate } from '../../../server/services/channels/telegram/normalize.js';
+import { redactToken } from '../../../shared/channels/redact.js';
 import { expectQuick, full } from './fixtures.js';
 
 const matches = (path: string, rule: string) =>
@@ -75,4 +78,35 @@ describe('slashes at the end of an address', () => {
     const path = (size: number) => full('/', size, '', 'x/');
     await expectQuickUpTo(2_000_000, path, (text) => canonicalize(`https://shop.example.ir${text}`), 'a link of a page');
   }, 60_000);
+});
+
+describe('tokens in a text', () => {
+  const TOKEN = '1234567890:AAH_abc-DEFghiJKLmnoPQRstuVWXyz01234';
+
+  it.each([['shared', redactToken], ['the Telegram client', redactInClient]])('%s', async (_name, redact) => {
+    expect(redact(`POST /bot${TOKEN}/getMe, 12:30, 1234567:short`)).toBe('POST /bot[REDACTED_BOT_TOKEN]/getMe, 12:30, 1234567:short');
+    expect(redact(`${TOKEN} ${TOKEN}:${TOKEN}`)).toBe('[REDACTED_BOT_TOKEN] [REDACTED_BOT_TOKEN]:[REDACTED_BOT_TOKEN]');
+    for (const piece of ['1', '123456', '123456:', '123456:A', '1:']) {
+      await expectQuickUpTo(1_000_000, (size) => full(piece, size), redact, piece);
+    }
+  }, 60_000);
+});
+
+describe('the file of a bot message', () => {
+  const update = (message: Record<string, unknown>) =>
+    normalizeTelegramUpdate({ update_id: 1, message: { chat: { id: 5 }, ...message } }, { workspaceId: 'w', integrationId: 'i', provider: 'bale' });
+
+  it('is named by a file id or an address of ordinary length', () => {
+    const url = full('a1', 1_500, 'https://media.example.com/?signature=');
+    expect(update({ photo: [{ file_id: 'small' }, { file_id: url, file_size: 9 }] })?.attachments).toEqual([{ fileId: url, kind: 'photo', size: 9 }]);
+    expect(update({ document: { file_id: 'BQACAgQAAx', file_name: 'a.pdf', mime_type: 'application/pdf' } })?.attachments)
+      .toEqual([{ fileId: 'BQACAgQAAx', kind: 'document', fileName: 'a.pdf', mimeType: 'application/pdf', size: null }]);
+  });
+
+  it('a longer one names no file, and the text still arrives', () => {
+    const file = { file_id: full('1', 900_000) };
+    expect(update({ photo: [file] }) === null).toBe(true);
+    const withText = update({ voice: file, caption: 'سلام' });
+    expect([withText?.text, withText?.attachments?.length]).toEqual(['سلام', 0]);
+  });
 });

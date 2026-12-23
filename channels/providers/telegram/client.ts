@@ -7,6 +7,7 @@
  *   rate-limit failures from permanent 4xx rejections.
  */
 
+import { redactToken } from '../../../shared/channels/redact.js';
 import { BoundedFetchError, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
 
 const TELEGRAM_API_ROOT = 'https://api.telegram.org';
@@ -62,10 +63,7 @@ export function mediaDownloadError(err: unknown, label: string): unknown {
   return new TelegramApiError(`${label} media URL rejected (${err.reason})`, 400, null, null, false);
 }
 
-/** Redacts any bot token accidentally present in a string. */
-export function redactToken(text: string): string {
-  return text.replace(/\d{6,}:[A-Za-z0-9_-]{20,}/g, '[REDACTED_BOT_TOKEN]');
-}
+export { redactToken };
 
 /** The Bot API response envelope, as far as it is read here. */
 type TelegramEnvelope<T> = {

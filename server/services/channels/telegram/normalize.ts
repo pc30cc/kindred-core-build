@@ -14,6 +14,7 @@ import type { NormalizedInboundMessage } from '../inboundProcessing.js';
 
 const MAX_TEXT_LENGTH = 8000;
 const MAX_NAME_LENGTH = 120;
+const MAX_FILE_REFERENCE_LENGTH = 4096;
 
 export function sanitizeText(input: unknown, max = MAX_TEXT_LENGTH): string {
   if (typeof input !== 'string') return '';
@@ -22,6 +23,15 @@ export function sanitizeText(input: unknown, max = MAX_TEXT_LENGTH): string {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .trim()
     .slice(0, max);
+}
+
+/**
+ * What names a file: a provider's own file id, or the address of the media
+ * (Instagram, X). Null for what is none, or longer than either ever is.
+ */
+function fileReference(value: unknown): string | null {
+  const id = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  return id && id.length <= MAX_FILE_REFERENCE_LENGTH ? id : null;
 }
 
 type Ctx = { workspaceId: string; integrationId: string; provider?: string };
@@ -45,7 +55,8 @@ export function normalizeTelegramUpdate(
   const attachments: NormalizedInboundMessage['attachments'] = [];
   if (Array.isArray(message.photo) && message.photo.length) {
     const largest = message.photo[message.photo.length - 1];
-    attachments.push({ fileId: largest.file_id, kind: 'photo', size: largest.file_size ?? null });
+    const fileId = fileReference(largest?.file_id);
+    if (fileId) attachments.push({ fileId, kind: 'photo', size: largest.file_size ?? null });
   }
   for (const [kind, key] of [
     ['document', 'document'],
@@ -54,9 +65,10 @@ export function normalizeTelegramUpdate(
     ['video', 'video'],
   ] as const) {
     const media = message[key];
-    if (media?.file_id) {
+    const fileId = fileReference(media?.file_id);
+    if (fileId) {
       attachments.push({
-        fileId: media.file_id,
+        fileId,
         kind,
         fileName: sanitizeText(media.file_name, MAX_NAME_LENGTH) || null,
         mimeType: sanitizeText(media.mime_type, 120) || null,

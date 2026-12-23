@@ -8,7 +8,10 @@
  * socket to a provider).
  */
 
-/** Redacts any Telegram-shaped bot token accidentally present in a string. */
+/**
+ * Redacts any Telegram-shaped bot token accidentally present in a string. A
+ * run of digits is read from its first one only, however long it is.
+ */
 export function redactToken(text: string): string {
-  return String(text).replace(/\d{6,}:[A-Za-z0-9_-]{20,}/g, '[REDACTED_BOT_TOKEN]');
+  return String(text).replace(/(?<!\d)\d{6,}:[A-Za-z0-9_-]{20,}/g, '[REDACTED_BOT_TOKEN]');
 }

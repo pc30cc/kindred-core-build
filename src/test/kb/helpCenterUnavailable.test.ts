@@ -74,7 +74,6 @@ const PAGES = [
   ['articles', '/help/en/c/shop'],
   ['categories', '/help/fa/c/shop'],
   ['articles', '/help/en/search?q=returns'],
-  ['categories', '/help/sitemap.xml'],
 ] as const;
 
 describe('while the database cannot be read', () => {

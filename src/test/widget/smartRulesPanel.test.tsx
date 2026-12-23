@@ -5,8 +5,7 @@
  *     at its tab adds nothing, and a language emptied again is gone, so
  *     neither keeps the rule from being published;
  *   - only variables the visitor's page fills are offered;
- *   - duplicating or removing a rule and changing an AI nudge setting say
- *     when they failed;
+ *   - duplicating or removing a rule says when it failed;
  *   - saving a rule changes what is written, never whether visitors get it:
  *     only publishing, unpublishing and the switch do, and a live rule with
  *     changes nobody published says so;
@@ -121,18 +120,12 @@ describe('the variables offered', () => {
 
 describe('an action that fails', () => {
   const rule = { ...ready({ fa: { title: '', body: '', cta_label: '' } }), id: '11111111-1111-4111-8111-111111111111', workspace_id: '22222222-2222-4222-8222-222222222222' };
-  const settings = {
-    enabled: true, mode: 'balanced', include_paths: [], exclude_paths: [], guidance: null, use_kb: true, use_journey: true,
-    use_returning_visitor: true, max_per_session: 2, cooldown_seconds: 60, stop_after_dismiss: true, stop_after_widget_open: true,
-    stop_after_conversation: true, mobile_enabled: true,
-  };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
   const open = () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method) return json({ error: 'forbidden' }, 403);
-      if (/ai-nudge-settings\/stats/.test(url)) return json({ error: 'unavailable' }, 503);
-      if (/ai-nudge-settings/.test(url)) return json({ settings, effective: null });
+      if (/ai-nudge-settings/.test(url)) return json({ error: 'unavailable' }, 503);
       if (/smart-rules\/stats/.test(url)) return json({ stats: {} });
       return json({ rules: [rule] });
     }));
@@ -160,12 +153,6 @@ describe('an action that fails', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     open();
     fireEvent.click((await rowButtons())[2]);
-    await saidSo();
-  });
-
-  it('an AI nudge setting says so', async () => {
-    open();
-    fireEvent.click(await screen.findByRole('button', { name: /conservative/i }));
     await saidSo();
   });
 

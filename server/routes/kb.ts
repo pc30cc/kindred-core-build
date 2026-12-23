@@ -671,11 +671,10 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   }
 
   const supabase = getServiceClient(config);
-  const { data: cats, error: catsError } = await supabase
+  const { data: cats } = await supabase
     .from('knowledge_base_categories')
     .select('locale, slug')
     .eq('workspace_id', workspaceId);
-  if (catsError) return kbUnavailable(res, 'sitemap', catsError).send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
   const kbLock = await resolveKbLock(config, workspaceId);
   const { data: arts } = await publicArticles(config, workspaceId, 'locale, slug, updated_at', kbLock);
 

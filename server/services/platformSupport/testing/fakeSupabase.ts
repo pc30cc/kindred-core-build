@@ -315,7 +315,8 @@ export function fakeSupabase(db: FakeDb) {
           error: null,
         };
       }
-      return { data: null, error: { message: `unknown rpc ${name}` } };
+      // As the data layer answers a function the database does not have.
+      return { data: null, error: { message: `Could not find the function public.${name}`, code: 'PGRST202' } };
     },
   };
 }

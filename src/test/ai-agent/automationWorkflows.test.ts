@@ -206,13 +206,13 @@ describe('a step that could not be done is not reported as done', () => {
   };
   const conversation = () => fakeSb.__store.conversations[0];
   /** The next writes to conversations answer an error, or run `before` first. */
-  const onConversations = (wrap: (builder: any) => any) => {
+  const onConversations = (wrap: (builder: ReturnType<typeof fakeSb.from>) => unknown) => {
     const from = fakeSb.from;
     fakeSb.from = ((table: string) => (table === 'conversations' ? wrap(from(table)) : from(table))) as typeof from;
   };
   const failing = { data: null, error: { message: 'database is away' } };
   const failingBuilder = () => {
-    const b: any = new Proxy({}, { get: (_t, k) => (k === 'then' ? (done: any) => done(failing) : k === 'maybeSingle' ? async () => failing : () => b) });
+    const b: object = new Proxy({}, { get: (_t, k) => (k === 'then' ? (done: (r: typeof failing) => unknown) => done(failing) : k === 'maybeSingle' ? async () => failing : () => b) });
     return b;
   };
 
@@ -251,7 +251,7 @@ describe('a step that could not be done is not reported as done', () => {
     let raced = false;
     onConversations((b) => {
       const update = b.update;
-      b.update = (patch: any) => {
+      b.update = (patch: Record<string, unknown>) => {
         if (patch.tags && !raced) { raced = true; conversation().tags = ['old', 'operator']; }
         return update(patch);
       };

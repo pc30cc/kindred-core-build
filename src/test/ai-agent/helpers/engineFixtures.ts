@@ -211,7 +211,7 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
         filters.push((r) => text(r?.[col]) === val);
         return builder;
       },
-      is: (col: string, val: any) => {
+      is: (col: string, val: unknown) => {
         filters.push((r) => (r?.[col] ?? null) === val);
         return builder;
       },

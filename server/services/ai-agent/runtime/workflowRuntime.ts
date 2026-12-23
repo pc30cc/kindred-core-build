@@ -144,12 +144,13 @@ function workflowConditionsMatch(w: WorkflowRecord, ctx: RuntimeEvaluationContex
     const any = (ctx.detectedTopics || []).some((d) => d.slug?.toLowerCase() === want);
     if (top !== want && !any) return false;
   }
-  const conds: any[] = Array.isArray(t.conditions) ? t.conditions : [];
+  const conds: unknown[] = Array.isArray(t.conditions) ? t.conditions : [];
   return conds.every((c) => conditionMet(c, ctx) !== false);
 }
 
 /** Is one condition met? Null when the runtime cannot tell (an unknown or not yet supported one). */
-export function conditionMet(c: any, ctx: RuntimeEvaluationContext): boolean | null {
+export function conditionMet(condition: unknown, ctx: RuntimeEvaluationContext): boolean | null {
+  const c = condition as { key?: string; type?: string; value?: unknown } | null;
   const val = c?.value;
   switch (c?.key || c?.type) {
     case 'topic_equals':
@@ -164,7 +165,7 @@ export function conditionMet(c: any, ctx: RuntimeEvaluationContext): boolean | n
     }
     case 'visitor_email_exists':
       // Named without a value, it asks for one that exists.
-      return !!(ctx.prechat as any)?.email === (val === undefined || val === null ? true : !!val);
+      return !!(ctx.prechat as { email?: unknown } | null | undefined)?.email === (val === undefined || val === null ? true : !!val);
     case 'ai_confidence_below': {
       const th = Number(val);
       const confidence = ctx.answerStrategy?.confidence;

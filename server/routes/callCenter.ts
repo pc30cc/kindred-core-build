@@ -924,6 +924,15 @@ async function operatorRelay(
   }
 }
 
+/**
+ * `takeover: false` in the body of an accept or an end: the client means a
+ * call that is free, or its own operator's, never one a colleague is on. A
+ * phone answering a ring sends it, because the ring may be over by then. The
+ * web console and the desktop apps leave it out, and an elevated role's
+ * accept or end of a colleague's call stays the takeover it is.
+ */
+const refusesTakeover = (req: Request): boolean => req.body?.takeover === false;
+
 callCenterRouter.post('/calls/:id/accept', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -938,6 +947,9 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     const prevState = String(call.state || '');
     if (isTerminalCallState(prevState)) {
       return res.status(409).json({ error: 'call_not_active' });
+    }
+    if (refusesTakeover(req) && call.assigned_agent_id && call.assigned_agent_id !== ctx.userId) {
+      return res.status(409).json({ error: 'call_already_accepted' });
     }
     const { data: queueRowRaw } = await sb.from('call_queue_entries')
       .select('id, offered_to_user_id, accepted_at')
@@ -1212,6 +1224,10 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       void syncAgentActiveCallCount(ctx.config, wid, call.assigned_agent_id as string | null);
       return res.status(409).json({ error: 'call_not_active' });
     }
+    const onlyMine = refusesTakeover(req);
+    if (onlyMine && call.assigned_agent_id !== ctx.userId) {
+      return res.status(409).json({ error: 'call_not_yours' });
+    }
     const { data: qRowRaw } = await sb.from('call_queue_entries')
       .select('id, offered_to_user_id')
       .eq('call_session_id', req.params.id).eq('workspace_id', wid).maybeSingle();
@@ -1235,7 +1251,12 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       end_reason: 'operator_ended',
       ended_by: 'operator',
       ended_by_user_id: ctx.userId,
-    }, 'call_ended', ctx.userId);
+    }, 'call_ended', ctx.userId, onlyMine ? { expectedAssignedAgentId: ctx.userId } : {});
+    if (!ended && onlyMine) {
+      // It went to a colleague meanwhile, who is in the room, or it is over.
+      void syncAgentActiveCallCount(ctx.config, wid, ctx.userId);
+      return res.status(409).json({ error: 'call_not_active' });
+    }
     if (call.provider && call.provider_room_id) {
       try {
         const { provider } = await resolveEffectiveCallProvider(ctx.config, wid);

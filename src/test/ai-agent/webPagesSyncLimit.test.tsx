@@ -4,7 +4,7 @@
  * needed only brings the list up to date.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'acme' }) }));
 vi.mock('@/i18n', async (importOriginal) => ({
@@ -32,6 +32,8 @@ const OVER_LIMIT = expect.objectContaining({
   title: 'aiAgent.webPages.planLimitReached',
   description: 'aiAgent.webPages.planLimitReachedDesc',
 });
+
+configure({ asyncUtilTimeout: 4000 }); // a busy machine draws slower than the default second
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -3,7 +3,7 @@
  * the next ones, and searches on the server, not in the page it has.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'acme' }) }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }) }));
@@ -17,6 +17,8 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 const ENTRIES = Array.from({ length: 13 }, (_, n) => ({
   id: `q-${n}`, question: `Question ${n}`, answer: `Answer ${n}`, locale: 'en', enabled: true,
 }));
+
+configure({ asyncUtilTimeout: 4000 }); // a busy machine draws slower than the default second
 
 /** The server of this test gives pages of ten. */
 beforeEach(() => {

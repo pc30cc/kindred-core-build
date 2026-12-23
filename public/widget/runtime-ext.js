@@ -1176,7 +1176,11 @@
         var article = kb.article;
         if (feat('kbArticleMeta') && vm.article && article) {
           var cat = (s.categories || []).filter(function (c) { return c.id === article.category_id; })[0];
-          var words = String(article.content || '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+          // Its tags are looked for up to the last ">": a "<" after it closes
+          // nothing, and each would read the rest of the text again.
+          var html = String(article.content || '');
+          var end = html.lastIndexOf('>') + 1;
+          var words = (html.slice(0, end).replace(/<[^>]*>/g, ' ') + html.slice(end)).split(/\s+/).filter(Boolean).length;
           vm.article.updatedAt = article.updated_at || null;
           vm.article.categoryTitle = cat ? cat.name : null;
           vm.article.readingMinutes = Math.max(1, Math.round(words / 200));

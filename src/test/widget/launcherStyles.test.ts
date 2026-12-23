@@ -370,12 +370,29 @@ describe('runtime-fab.css', () => {
     expect(LOADER_SRC).toMatch(/\.launcher\.lk-kit\.lk-kit-brand\{[^}]*--lk-kit-dot:#18AD94;/);
   });
 
+  it('while the team is away the agent\'s face loses its dot, and the pill keeps its text', () => {
+    // On a round launcher ::after is the dot, on the pill it is the text.
+    const hidden = [...FAB_CSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{\s*display: none;\s*\}/g)]
+      .flatMap((m) => m[1].split(',')).map((s) => s.trim()).filter((s) => s.endsWith('::after')).map((s) => s.slice(0, -'::after'.length));
+    const afterHidden = (cls: string) => {
+      const el = document.createElement('button');
+      el.className = cls;
+      return hidden.some((s) => el.matches(s));
+    };
+    expect(afterHidden('launcher fx fx-avatar fx-circle fx-off')).toBe(true);
+    expect(afterHidden('launcher fx fx-avatar fx-square fx-off')).toBe(true);
+    expect(afterHidden('launcher fx fx-avatar fx-circle')).toBe(false);
+    for (const icon of STYLED_FAB_ICONS.concat('chat')) {
+      expect(afterHidden(`launcher fx fx-${icon} fx-pill fx-off`), icon).toBe(false);
+      expect(afterHidden(`launcher fx fx-${icon} fx-pill fx-off open`), icon).toBe(true);
+    }
+  });
+
   it('moves nothing of its own, keeps a focus ring, sets RTL by the launcher\'s dir, and guards the masks', () => {
     expect(FAB_CSS.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/animation|transition|@keyframes/);
     expect(FAB_CSS).toMatch(/\.launcher\.fx:not\(\.rpk-kit\):focus-visible \{\s+outline: 2px solid/);
     expect(FAB_CSS).toContain(".launcher.fx-pill[dir='rtl'] { padding: 0 6px 0 20px; }");
     expect(FAB_CSS).toContain('@supports ((-webkit-mask: none) or (mask: none))');
-    expect(FAB_CSS).toContain('.launcher.fx-avatar.fx-off::after { display: none; }');
     // Its own text attributes only, never markup; and the face is no letter (owner, 2026-10-24).
     expect(FAB_CSS).toContain('content: attr(data-fx)');
     expect(FAB_CSS).not.toContain('data-fi');

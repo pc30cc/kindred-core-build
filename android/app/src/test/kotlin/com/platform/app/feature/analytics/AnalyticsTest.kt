@@ -1,5 +1,6 @@
 package com.platform.app.feature.analytics
 
+import com.platform.app.core.AppBrand
 import com.platform.app.core.model.AnalyticsDay
 import com.platform.app.core.model.AnalyticsEvents
 import com.platform.app.core.model.AnalyticsOverview
@@ -57,6 +58,14 @@ class AnalyticsTest {
         assertEquals("2026-08-31" to "2026-09-27", AnalyticsRange.MONTH.bounds(clock))
         assertEquals("2026-08-03" to "2026-08-30", AnalyticsRange.MONTH.previousBounds(clock))
         assertEquals("2026-06-30" to "2026-09-27", AnalyticsRange.QUARTER.bounds(clock))
+    }
+
+    @Test
+    fun `today is the brand's day, whatever the clock's zone`() {
+        // Half past midnight in Tehran.
+        val late = Clock.fixed(Instant.parse("2026-09-27T21:00:00Z"), ZoneOffset.ofHours(-8))
+        val today = if (AppBrand.jalaliDates) "2026-09-28" else "2026-09-27"
+        assertEquals(today, AnalyticsRange.WEEK.bounds(late).second)
     }
 
     // MARK: - The model

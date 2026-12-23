@@ -36,7 +36,7 @@ enum AnalyticsRange: Int, CaseIterable, Identifiable, Sendable {
     case week = 7, month = 28, quarter = 90
     var id: Int { rawValue }
 
-    /// YYYY-MM-DD bounds, in UTC as the server counts days.
+    /// YYYY-MM-DD bounds, in the brand's zone as the server counts days.
     var bounds: (start: String, end: String) { bounds(endingDaysAgo: 0) }
 
     /// The same number of days just before, for "compared with the period before".
@@ -44,7 +44,7 @@ enum AnalyticsRange: Int, CaseIterable, Identifiable, Sendable {
 
     private func bounds(endingDaysAgo offset: Int) -> (start: String, end: String) {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC")!
+        cal.timeZone = TimeZone(secondsFromGMT: AppBrand.analyticsUTCOffset)!
         let end = cal.date(byAdding: .day, value: -offset, to: Date()) ?? Date()
         let start = cal.date(byAdding: .day, value: -(rawValue - 1), to: end) ?? end
         let f = DateFormatter()

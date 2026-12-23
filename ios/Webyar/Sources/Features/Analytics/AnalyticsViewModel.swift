@@ -19,7 +19,7 @@ enum AnalyticsSection: String, CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 /// The date range every report shares: the last 7, 28 or 90 days, today
-/// included, counted in UTC as the server counts them.
+/// included, counted in the brand's zone as the server counts them.
 enum AnalyticsRange: Int, CaseIterable, Identifiable, Hashable, Sendable {
     case week = 7, month = 28, quarter = 90
     var id: Int { rawValue }
@@ -31,7 +31,7 @@ enum AnalyticsRange: Int, CaseIterable, Identifiable, Hashable, Sendable {
 
     private func bounds(endingDaysAgo offset: Int, now: Date) -> AnalyticsDateRange {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? TimeZone(secondsFromGMT: 0) ?? .current
+        calendar.timeZone = TimeZone(secondsFromGMT: AppBrand.analyticsUTCOffset) ?? .current
         let end = calendar.date(byAdding: .day, value: -offset, to: now) ?? now
         let start = calendar.date(byAdding: .day, value: -(rawValue - 1), to: end) ?? end
         return AnalyticsDateRange(start: Self.day(start, calendar), end: Self.day(end, calendar))

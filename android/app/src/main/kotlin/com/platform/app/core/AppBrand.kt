@@ -3,6 +3,7 @@ package com.platform.app.core
 import com.platform.app.BuildConfig
 import com.platform.app.i18n.Language
 import java.net.URI
+import java.time.ZoneOffset
 
 /**
  * The brand this build wears, fixed at build time by its product flavor
@@ -43,6 +44,13 @@ object AppBrand {
      * desktop apps.
      */
     const val jalaliDates: Boolean = BuildConfig.JALALI_DATES
+
+    /**
+     * The zone the server counts analytics days in (docs/operations/EDITIONS.md):
+     * Tehran's for the Iranian edition, UTC for RESPOK. An offset, because
+     * Tehran keeps one all year and an older phone's zone data says otherwise.
+     */
+    val analyticsZone: ZoneOffset = if (jalaliDates) ZoneOffset.ofHoursMinutes(3, 30) else ZoneOffset.UTC
 
     /** The realtime (Centrifugo) client name. Informational: the server does not check it. */
     const val realtimeName: String = BuildConfig.REALTIME_CLIENT_NAME

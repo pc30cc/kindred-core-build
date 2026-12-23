@@ -85,7 +85,7 @@ object AnalyticsFormat {
             .toList()
     }
 
-    /** The server's YYYY-MM-DD, a UTC day. */
+    /** The server's YYYY-MM-DD. */
     fun day(text: String): LocalDate? = runCatching { LocalDate.parse(text) }.getOrNull()
 
     private val dayFormats = ConcurrentHashMap<String, DateFormat>()

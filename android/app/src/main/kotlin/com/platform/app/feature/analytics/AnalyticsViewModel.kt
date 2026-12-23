@@ -2,6 +2,7 @@ package com.platform.app.feature.analytics
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.AppBrand
 import com.platform.app.core.model.AnalyticsEvents
 import com.platform.app.core.model.AnalyticsOverview
 import com.platform.app.core.model.AnalyticsPages
@@ -43,12 +44,14 @@ enum class AnalyticsRange(val days: Int) {
     MONTH(28),
     QUARTER(90);
 
-    /** YYYY-MM-DD bounds, in UTC as the server counts days. */
-    fun bounds(clock: Clock = Clock.systemUTC()): Pair<String, String> = boundsEnding(LocalDate.now(clock))
+    /** YYYY-MM-DD bounds, in the brand's zone as the server counts days, whatever the clock's. */
+    fun bounds(clock: Clock = Clock.systemUTC()): Pair<String, String> = boundsEnding(today(clock))
 
     /** The same number of days just before, for "compared with the period before". */
     fun previousBounds(clock: Clock = Clock.systemUTC()): Pair<String, String> =
-        boundsEnding(LocalDate.now(clock).minusDays(days.toLong()))
+        boundsEnding(today(clock).minusDays(days.toLong()))
+
+    private fun today(clock: Clock): LocalDate = LocalDate.now(clock.withZone(AppBrand.analyticsZone))
 
     private fun boundsEnding(end: LocalDate): Pair<String, String> =
         end.minusDays((days - 1).toLong()).toString() to end.toString()

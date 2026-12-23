@@ -26,6 +26,10 @@ enum AppBrand {
     /// Persian dates in the Persian (Jalali) calendar. Not for RESPOK: in the International
     /// edition Persian is only right-to-left text, so its dates are Gregorian in Persian digits.
     static let jalaliDates = false
+    /// Seconds ahead of UTC of the zone the server counts analytics days in
+    /// (docs/operations/EDITIONS.md): UTC for RESPOK, Tehran's for WebYar, which keeps
+    /// one offset all year.
+    static let analyticsUTCOffset = 0
     #else
     static let id = "webyar"
     static let name = "Webyar"
@@ -36,6 +40,7 @@ enum AppBrand {
     static let realtimeName = "webyar-macos"
     static let fallbackLanguage: Language = .fa
     static let jalaliDates = true
+    static let analyticsUTCOffset = 12_600
     #endif
 
     /// Whether this build may make `url` its API origin: what the platform answers

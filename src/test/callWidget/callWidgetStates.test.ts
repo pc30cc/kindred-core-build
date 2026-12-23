@@ -281,6 +281,45 @@ describe('the light screens draw what their state holds', () => {
     expect((m.q('[data-screen="precall"] input[type="email"]') as HTMLInputElement).value).toBe('ali@example.com');
   });
 
+  it('callback: a visitor known only by name is asked how to be reached; one with an e-mail or a phone is not', async () => {
+    const sent: Record<string, unknown>[] = [];
+    const form = (contact: Record<string, unknown>) => {
+      const api = fakeApi((req) => {
+        if (req.path !== '/api/call-widget/callbacks/request') return undefined;
+        sent.push(req.body!);
+        return { body: { ok: true, callback_id: 'cb-1' } };
+      });
+      const m = mountCallWidget({ now: NOW, locale: 'en', fetch: api.fetch, bootstrap: { callback_policy: { require_contact: true }, visitor: { contact: { id: 'k1', name: null, email: null, phone: null, ...contact } } } });
+      m.open();
+      m.click('[data-screen="home"] [data-action="callback"]');
+      m.click('[data-screen="callback"] [data-action="continue"]');
+      return m;
+    };
+    const m = form({ name: 'Ali Rezaei' });
+    expect(m.q('[data-screen="callback"] .known')).toBeNull();
+    expect((m.q('[data-screen="callback"] input[type="text"]:not(.hp)') as HTMLInputElement).value).toBe('Ali Rezaei');
+    const phone = m.q('[data-screen="callback"] input[type="tel"]') as HTMLInputElement;
+    m.click('[data-screen="callback"] [data-action="submit"]');
+    await settle();
+    expect(sent).toEqual([]);
+    expect(m.q('[data-screen="callback"] [data-error]')!.textContent).toBe(m.ctrl.t('err_contact_required'));
+    expect(phone.getAttribute('aria-invalid')).toBe('true');
+    phone.value = '+989120000000';
+    phone.dispatchEvent(new m.win.Event('input', { bubbles: true }));
+    m.click('[data-screen="callback"] [data-action="submit"]');
+    await settle();
+    expect(sent.pop()).toMatchObject({ name: 'Ali Rezaei', phone: '+989120000000' });
+
+    for (const contact of [{ name: 'Ali Rezaei', email: 'ali@example.com' }, { phone: '+989120000000' }]) {
+      const known = form(contact);
+      expect(known.q('[data-screen="callback"] .known')).not.toBeNull();
+      expect(known.q('[data-screen="callback"] input[type="tel"]')).toBeNull();
+      known.click('[data-screen="callback"] [data-action="submit"]');
+      await settle();
+      expect(sent.pop()).toMatchObject(contact);
+    }
+  });
+
   it('pre-call: a custom schema with its required marker and its field error (named by the label)', () => {
     const m = opened({ locale: 'en', legacy: false }, {
       config: { pre_call_form_enabled: true, pre_call_form_schema: [{ id: 'account_id', type: 'text', label: 'Account ID', required: true }, { id: 'notes', type: 'textarea', label: 'Notes' }] },

@@ -2068,7 +2068,7 @@
       ensureChatModule(function (mod) {
         if (!mod || !mod.loadHistory) {
           markPollFailure();
-          if (opts && opts.onResult) opts.onResult({ conversationId: null, messages: [] });
+          if (opts && opts.onResult) opts.onResult({ conversationId: null, messages: [], failed: true });
           return;
         }
         mod.loadHistory({
@@ -2080,8 +2080,8 @@
           // surfaces as a permanent failure to the user.
           fetchWith: ctx.fetchWith,
           onResult: function (result) {
-            historyLoaded = true;
-            markPollSuccess();
+            if (result.failed) markPollFailure();
+            else { historyLoaded = true; markPollSuccess(); }
             if (!ConvEpoch.valid(startEpoch) || freshIntentArmed()) {
               if (opts && opts.onResult) opts.onResult({ conversationId: null, messages: [], stale: true });
               return;
@@ -2107,7 +2107,7 @@
       ensureChatModule(function (mod) {
         if (!mod || !mod.loadConversationHistory) {
           markPollFailure();
-          if (opts && opts.onResult) opts.onResult({ conversationId: cid, messages: [] });
+          if (opts && opts.onResult) opts.onResult({ conversationId: cid, messages: [], failed: true });
           return;
         }
         mod.loadConversationHistory({
@@ -2118,8 +2118,8 @@
           sessionToken: ctx.sessionToken,
           fetchWith: ctx.fetchWith,
           onResult: function (result) {
-            historyLoaded = true;
-            markPollSuccess();
+            if (result.failed) markPollFailure();
+            else { historyLoaded = true; markPollSuccess(); }
             if (!ConvEpoch.valid(startEpoch)) {
               if (opts && opts.onStale) opts.onStale(cid);
               return;

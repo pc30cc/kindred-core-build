@@ -10,6 +10,7 @@
  *     whether the socket outlived the gap or not, and the thread on screen is
  *     read again for what it missed;
  *   - a chat opened without a network leaves its first state all the same;
+ *   - a history that did not come is no sign of a working connection;
  *   - a driver that was replaced has no more say in the connection's state.
  *
  * @vitest-environment jsdom
@@ -70,6 +71,8 @@ interface Net {
   /** Answers POST /api/realtime/subscribe (default: a token). */
   subscribe?: () => ApiAnswer | Promise<ApiAnswer>;
   history?: () => Array<Dict>;
+  /** The server answers 503 to everything but the negotiation. */
+  down?: () => boolean;
 }
 
 /** A visitor on thread c1; every request fails while the browser is offline. */
@@ -87,6 +90,7 @@ function start(net: Net = {}) {
           ? { vendor: net.vendor }
           : { vendor: 'centrifugo', token: 'ct', ws_url: 'wss://rt.test', expires_at: Date.now() + 1_800_000 } };
       }
+      if (net.down && net.down() && !/identity\/me|conversations/.test(url)) return { status: 503 };
       if (url.includes('/api/realtime/subscribe')) {
         return net.subscribe ? net.subscribe() : { body: { vendor: 'centrifugo', token: 'st', channel: `ws:ws-test:conv:${CID}` } };
       }
@@ -301,5 +305,20 @@ describe('opened without a network', () => {
     h.runtime.__test.send('hello');
     await wait(500);
     expect(h.posts.filter((p) => p.url.endsWith('/api/widget/message')).map((p) => p.body.message)).toEqual(['hello']);
+  });
+});
+
+describe('a history that did not come', () => {
+  it('does not count as a connection: what is written waits until the server answers', async () => {
+    let down = true;
+    const s = start({ vendor: 'polling_builtin', down: () => down });
+    await wait(1_000);
+    expect(s.count('/api/widget/history')).toBeGreaterThan(0);
+    s.send('hello');
+    await wait(1_000);
+    expect(s.sent()).toEqual([]);
+    down = false;
+    await wait(25_000);
+    expect(s.sent()).toEqual(['hello']);
   });
 });

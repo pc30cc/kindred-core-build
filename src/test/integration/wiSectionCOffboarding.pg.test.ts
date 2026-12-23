@@ -356,4 +356,75 @@ suite('Workspace Invitations v5.1 §C.3/C.4 — department/consent atomicity and
     expect((await remove(viewer.memberId, adminCookie, { requestId: h.rid() })).status).toBe(200);
     expect((await remove(otherAdmin.memberId, owner.cookie, { requestId: h.rid() })).status).toBe(200);
   }, 300_000);
+
+  // ── C.4k ────────────────────────────────────────────────────────────────
+  const invitationCount = (id: string) => h.countOf(
+    'SELECT count(*)::int AS n FROM public.workspace_invitations WHERE id = $1', [id]);
+  const consentsOf = (workspaceId: string, userId: string) => h.rows(
+    `SELECT invitation_id, acceptance_method, terms_version_id, privacy_version_id, accepted_at
+       FROM public.workspace_invitation_consents WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, userId]);
+
+  it('C.4k — removing a member clears the invitation that seated them and keeps their consent record', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4k.owner.${Date.now()}@example.test`);
+    // Both paths of the route: with a requestId and without one.
+    for (const body of [{ requestId: h.rid() }, {}]) {
+      const member = await onboardMember(owner);
+      const [before] = await consentsOf(owner.workspaceId, member.userId);
+      expect(before.invitation_id).toBe(member.invitationId);
+
+      const removed = await h.call('DELETE', `/api/workspace-members/${member.memberId}?workspaceId=${owner.workspaceId}`, {
+        cookie: owner.cookie, body,
+      });
+      expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+      expect(await invitationCount(member.invitationId)).toBe(0);
+      expect(await consentsOf(owner.workspaceId, member.userId)).toEqual([{ ...before, invitation_id: null }]);
+    }
+  }, 300_000);
+
+  // ── C.4l ────────────────────────────────────────────────────────────────
+  it('C.4l — an accepted invitation is deleted by hand only once its member is gone', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4l.owner.${Date.now()}@example.test`);
+    const member = await onboardMember(owner);
+    const remove = () => h.call('DELETE', `/api/workspace-invitations/${member.invitationId}`, { cookie: owner.cookie, body: {} });
+
+    const refused = await remove();
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe('INVITATION_ALREADY_ACCEPTED');
+
+    // A member removed while the invitation could not be cleared with them.
+    await h.db.query('SELECT public.offboard_workspace_member($1, $2, $3)', [owner.workspaceId, member.userId, owner.userId]);
+    expect(await invitationCount(member.invitationId)).toBe(1);
+    const deleted = await remove();
+    expect(deleted.status, JSON.stringify(deleted.json)).toBe(200);
+    expect(await invitationCount(member.invitationId)).toBe(0);
+    expect((await consentsOf(owner.workspaceId, member.userId)).map((c) => c.invitation_id)).toEqual([null]);
+  }, 300_000);
+
+  // ── C.4m ────────────────────────────────────────────────────────────────
+  it('C.4m — an invitation that could not be cleared is logged, and the member is removed all the same', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4m.owner.${Date.now()}@example.test`);
+    const member = await onboardMember(owner);
+    await h.db.query(`
+      CREATE FUNCTION public.test_keep_invitation() RETURNS trigger LANGUAGE plpgsql AS
+        $f$ BEGIN RAISE EXCEPTION 'kept for the test'; END $f$;
+      CREATE TRIGGER test_keep_invitation BEFORE DELETE ON public.workspace_invitations
+        FOR EACH ROW EXECUTE FUNCTION public.test_keep_invitation()`);
+    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const removed = await h.call('DELETE', `/api/workspace-members/${member.memberId}?workspaceId=${owner.workspaceId}`, {
+        cookie: owner.cookie, body: { requestId: h.rid() },
+      });
+      expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+      const lines = logged.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('kept for the test'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(owner.workspaceId);
+      expect(lines[0]).not.toContain(member.email);
+    } finally {
+      logged.mockRestore();
+      await h.db.query('DROP TRIGGER test_keep_invitation ON public.workspace_invitations; DROP FUNCTION public.test_keep_invitation()');
+    }
+  }, 300_000);
 });

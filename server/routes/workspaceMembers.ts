@@ -535,20 +535,30 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
   // Removing a member must also clear the invitation that seated them:
   // an already-accepted invitation is a spent record, and leaving it behind
   // both clutters the invitation list and collides with a fresh re-invite.
+  // The consent record given with it stays (migration 319b). A failure is
+  // logged and changes nothing else: the member is removed already, and the
+  // list's own Delete still clears the invitation.
   const purgeAcceptedInvitation = async () => {
-    const { data: profile } = await sb
-      .from('profiles')
-      .select('email')
-      .eq('id', (member as { user_id: string }).user_id)
-      .maybeSingle();
-    const email = String(profile?.email || '').trim().toLowerCase();
-    if (!email) return;
-    await sb
-      .from('workspace_invitations')
-      .delete()
-      .eq('workspace_id', workspaceId)
-      .eq('invited_email_normalized', email)
-      .eq('status', 'accepted');
+    try {
+      const { data: profile, error: profileError } = await sb
+        .from('profiles')
+        .select('email')
+        .eq('id', (member as { user_id: string }).user_id)
+        .maybeSingle();
+      if (profileError) throw new Error(profileError.message);
+      const email = String(profile?.email || '').trim().toLowerCase();
+      if (!email) return;
+      const { error } = await sb
+        .from('workspace_invitations')
+        .delete()
+        .eq('workspace_id', workspaceId)
+        .eq('invited_email_normalized', email)
+        .eq('status', 'accepted');
+      if (error) throw new Error(error.message);
+    } catch (err) {
+      console.warn(`[workspace-members] accepted invitation not cleared in workspace ${workspaceId}:`,
+        err instanceof Error ? err.message : err);
+    }
   };
 
   // Offboarding released the member's open and pending chats in its own
@@ -575,7 +585,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
       _reason: reason,
     });
     if (error) return sendOffboardError(res, error.message);
-    await purgeAcceptedInvitation().catch(() => undefined);
+    await purgeAcceptedInvitation();
     afterSeatChange(config, workspaceId);
     rerouteReleased(data);
     // The widget's team stack and availability follow the member set.
@@ -596,7 +606,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
     }
     return sendOffboardError(res, outcome.error.message);
   }
-  await purgeAcceptedInvitation().catch(() => undefined);
+  await purgeAcceptedInvitation();
   if (!outcome.replayed) {
     afterSeatChange(config, workspaceId);
     rerouteReleased(outcome.result);

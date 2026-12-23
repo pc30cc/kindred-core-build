@@ -843,12 +843,14 @@ workspaceInvitationsRouter.post('/:id/archive', requireOrigin, rejectTokenInUrl,
  *
  * The whole removal is ONE service_role RPC, `wi_delete_invitation`, in one
  * transaction and the canonical lock order: authorisation, the accepted-
- * invitation guard, the consent and idempotency-ledger cleanup, the delete
- * itself (the invitation-scoped child tables cascade) and the audit row. The
- * router never touches the ledger or the consent evidence directly.
+ * invitation guard, the idempotency-ledger cleanup, the delete itself (the
+ * invitation-scoped child tables cascade, a consent record stays without its
+ * invitation) and the audit row. The router never touches the ledger or the
+ * consent evidence directly.
  *
- * An ACCEPTED invitation is never deleted — the membership it produced
- * references it, and deleting it would rewrite the workspace's staff history.
+ * An ACCEPTED invitation is not deleted while its member is there — the
+ * membership it produced references it, and deleting it would rewrite the
+ * workspace's staff history.
  */
 const DELETE_ERRORS: Record<string, { status: number; code: string }> = {
   INVITATION_NOT_FOUND: { status: 404, code: 'INVITATION_NOT_FOUND' },

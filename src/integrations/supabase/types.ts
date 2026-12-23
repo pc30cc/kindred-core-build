@@ -17870,7 +17870,7 @@ export type Database = {
           acceptance_method: string
           accepted_at: string
           id: string
-          invitation_id: string
+          invitation_id: string | null
           ip: string | null
           locale: string | null
           privacy_content_hash: string
@@ -17885,7 +17885,7 @@ export type Database = {
           acceptance_method: string
           accepted_at?: string
           id?: string
-          invitation_id: string
+          invitation_id?: string | null
           ip?: string | null
           locale?: string | null
           privacy_content_hash: string
@@ -17900,7 +17900,7 @@ export type Database = {
           acceptance_method?: string
           accepted_at?: string
           id?: string
-          invitation_id?: string
+          invitation_id?: string | null
           ip?: string | null
           locale?: string | null
           privacy_content_hash?: string

@@ -51,9 +51,11 @@ v2 inverts the direction: **Postgres proposes, Centrifugo confirms.**
 There is exactly one resolver. The Visitors list, a visitor's own card
 (`GET /api/visitor-intel/:id`) and
 `/api/visitor-intel/presence-by-conversation` (the Inbox) all go through
-`resolveVisitorPresenceForSessions()` + `applyVisitorPresence()`, over a
-stored status aged by `mergeStatus()`. The browser shows that answer as it is
-and never ages it by `updated_at`.
+`resolveVisitorPresenceForSessions()` + `visitorStatus()`
+(`server/services/visitors/intelligence.ts`). The stored status ages
+(`mergeStatus()`: online, then idle, then offline) only where realtime cannot
+tell; where it can, a visitor who is not connected is offline. The browser
+shows that answer as it is and never ages it by `updated_at`.
 
 A session has one `visitor_presence` row (unique index
 `visitor_presence_session_unique`, migration 326). The chat widget and the

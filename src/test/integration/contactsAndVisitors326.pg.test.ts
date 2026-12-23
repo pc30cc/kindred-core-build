@@ -347,6 +347,10 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
       live.online = new Set([reading, bare]);
       expect([await card(reading), await card(gone), await card(bare)]).toEqual(['online', 'offline', 'online']);
       expect([await inbox(readingConv), await inbox(goneConv)]).toEqual(['online', 'offline']);
+      // Gone for five minutes, the row still "online": offline everywhere, not idle.
+      await q(`UPDATE public.visitor_presence SET updated_at = now() - interval '5 minutes' WHERE visitor_session_id = $1`, [gone]);
+      const list = (await request(app).get('/api/visitor-intel/live').query({ workspace_id: ws, include_offline: '1' })).body.items as Row[];
+      expect([await card(gone), await inbox(goneConv), list.find((v) => v.id === gone)?.status]).toEqual(['offline', 'offline', 'offline']);
       // Realtime off: the stored row, aged.
       live.online = null;
       expect([await card(reading), await card(bare)]).toEqual(['offline', 'offline']);

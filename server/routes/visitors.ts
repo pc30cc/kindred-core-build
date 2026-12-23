@@ -4,7 +4,6 @@ import { boundedArray } from '../lib/boundedZod.js';
 import { getServiceClient } from '../supabase.js';
 import {
   resolveVisitorPresenceForSessions,
-  applyVisitorPresence,
   resolveVisitorPresenceMode,
   recordVisitorLivenessWrite,
 } from '../services/visitors/presenceSource.js';
@@ -22,7 +21,7 @@ import {
 import type { ServerConfig } from '../config.js';
 import { routeParam } from '../lib/routeParams.js';
 import { isWorkspaceOriginAllowed } from '../services/widget/public.js';
-import { listVisitorIntelligence, getVisitorIntelligence, mergeStatus } from '../services/visitors/intelligence.js';
+import { listVisitorIntelligence, getVisitorIntelligence, visitorStatus } from '../services/visitors/intelligence.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { publishVisitorEvent } from '../services/realtime/publish.js';
 import { getClientIp, hashIp, getClientCountry } from '../utils/clientIp.js';
@@ -736,10 +735,8 @@ visitorsAdminRouter.get('/presence-by-conversation', async (req: Request, res: R
     }
     const presenceRow = presence as { status?: string | null; updated_at?: string | null; current_page?: string | null };
     const updatedAt = presenceRow.updated_at ?? null;
-    // Aged like the list's stored status: a row nobody closed is not online.
-    const stored = mergeStatus(presenceRow.status ?? null, updatedAt, updatedAt ?? '');
     return res.json({
-      status: applyVisitorPresence(resolution, sessionId, stored, updatedAt),
+      status: visitorStatus(resolution, sessionId, presenceRow, null),
       current_page: presenceRow.current_page ?? null,
       updated_at: updatedAt,
     });

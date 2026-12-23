@@ -11,6 +11,8 @@
  * the same behaviour Telegram/Bale already have.
  */
 
+import { readButtonTap } from '../buttonTap.js';
+
 type BotUpdate = Record<string, any>;
 
 const MEDIA_KINDS = ['image', 'document', 'audio', 'voice', 'video', 'sticker'] as const;
@@ -58,21 +60,21 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
         const date = Number(message?.timestamp ?? 0) || Math.floor(Date.now() / 1000);
         const messageId = wamid ? shortMessageId(wamid) : Math.floor(Date.now() / 1000);
 
-        // ── Interactive replies are MENU TAPS, not chat messages. They map to
-        // Telegram callback queries so the existing menu router handles them.
-        const interactive = message?.interactive;
-        const buttonReplyId =
-          interactive?.button_reply?.id ??
-          interactive?.list_reply?.id ??
-          (message?.type === 'button' ? message?.button?.payload : null);
+        // ── Buttons and list rows. A tap on one of the bot's screens is menu
+        // navigation: a Telegram callback query, for the existing menu router.
+        // Any other is a message that reads what the button does.
+        const reply = message?.interactive?.button_reply ?? message?.interactive?.list_reply ?? null;
+        const tap = message?.type === 'button'
+          ? readButtonTap(message?.button?.payload, message?.button?.text)
+          : readButtonTap(reply?.id, reply?.title);
 
-        if (buttonReplyId) {
+        if (tap && 'callback' in tap) {
           updates.push({
             update_id: `${wamid || messageId}`,
             callback_query: {
               id: wamid || String(messageId),
               from,
-              data: String(buttonReplyId),
+              data: tap.callback,
               message: { message_id: messageId, chat, date },
             },
           });
@@ -98,8 +100,8 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
         }
 
         const text =
+          tap?.text ??
           message?.text?.body ??
-          message?.button?.text ??
           message?.image?.caption ??
           message?.document?.caption ??
           message?.video?.caption ??

@@ -7,6 +7,8 @@
  * lock, AI ownership, contact enrichment) stays provider-neutral.
  */
 
+import { readButtonTap } from '../buttonTap.js';
+
 type BotUpdate = Record<string, any>;
 
 /** Stable numeric-ish message id for an opaque Instagram message id. */
@@ -64,17 +66,20 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       };
       const chat = { id: senderId, type: 'private' };
 
-      // ── Quick reply taps and postbacks are MENU actions, so they map to
-      // Telegram callback queries and reach the existing menu router.
-      const payloadData =
-        event?.message?.quick_reply?.payload ?? event?.postback?.payload ?? null;
-      if (payloadData) {
+      // ── Quick replies and postbacks. A tap on one of the bot's screens is
+      // menu navigation: a Telegram callback query, for the existing menu
+      // router. Any other is a message that reads what the button does.
+      const quickReply = event?.message?.quick_reply;
+      const tap = event?.postback
+        ? readButtonTap(event.postback.payload, event.postback.title)
+        : quickReply ? readButtonTap(quickReply.payload, event.message.text) : null;
+      if (tap && 'callback' in tap) {
         updates.push({
           update_id: `${mid || messageId}`,
           callback_query: {
             id: mid || String(messageId),
             from,
-            data: String(payloadData),
+            data: tap.callback,
             message: { message_id: messageId, chat, date },
           },
         });
@@ -96,7 +101,7 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
         }
       }
 
-      const text = event?.message?.text ? String(event.message.text) : null;
+      const text = tap?.text ?? (event?.message?.text ? String(event.message.text) : null);
       if (!text && Object.keys(attachments).length === 0) continue;
 
       updates.push({

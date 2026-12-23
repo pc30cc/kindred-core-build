@@ -27,10 +27,15 @@ final class Page
     /** @param array<string,mixed> $vars WHMCS addon _output vars */
     public static function render(array $vars)
     {
-        $rtl = self::isPersian();
+        $language = self::language();
+        $rtl = $language === 'farsi';
         // Resolve the admin preference once. WHMCS may provide addon strings
         // in the system default language, which can differ from this admin.
-        require __DIR__ . '/../../lang/' . ($rtl ? 'farsi' : 'english') . '.php';
+        // English first: a text a translation lacks is still readable.
+        require __DIR__ . '/../../lang/english.php';
+        if ($language !== 'english') {
+            require __DIR__ . '/../../lang/' . $language . '.php';
+        }
         $lang = $_ADDONLANG;
         $moduleLink = isset($vars['modulelink']) ? (string) $vars['modulelink'] : 'addonmodules.php?module=webyar';
         $notice = null;
@@ -206,7 +211,8 @@ final class Page
         return ($https ? 'https' : 'http') . '://' . $host . $path . '?' . ($query ? $query . '&' : '') . 'a=pair_callback';
     }
 
-    private static function isPersian()
+    /** @return string The lang/ file for this admin: farsi, turkish or english. */
+    private static function language()
     {
         $language = '';
         if (!empty($_SESSION['adminid'])) {
@@ -219,7 +225,10 @@ final class Page
         if ($language === '') {
             $language = strtolower((string) Platform::setting('Language'));
         }
-        return in_array($language, array('farsi', 'persian', 'fa', 'fa_ir'), true);
+        if (in_array($language, array('farsi', 'persian', 'fa', 'fa_ir'), true)) {
+            return 'farsi';
+        }
+        return in_array($language, array('turkish', 'tr', 'tr_tr'), true) ? 'turkish' : 'english';
     }
 
     private static function t(array $lang, $key, $fallback = null)

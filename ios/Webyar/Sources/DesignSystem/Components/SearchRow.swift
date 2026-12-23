@@ -175,12 +175,12 @@ struct SearchableList<Rows: View>: View {
     ///
     /// The tap on the ✕ also takes the keyboard away, and which of the two
     /// lands first is the system's business. If the caret is already gone it
-    /// is asked back here; if it is about to go, the `focused` handler above
-    /// asks it back. A clear that moves no caret at all (VoiceOver's
-    /// activation is not a touch) must not leave the flag up to swallow a
-    /// later, real dismissal, so it lapses on its own.
+    /// is asked back here; if it goes after this, the `focused` handler above
+    /// asks it back. When no blur follows, the flag must not stay up to
+    /// swallow a later, real dismissal, so it lapses on its own.
     private func clear() {
-        if focused { isClearing = true } else { focused = true }
+        isClearing = true
+        if !focused { focused = true }
         isSearching = true
         text = ""
         Task { @MainActor in

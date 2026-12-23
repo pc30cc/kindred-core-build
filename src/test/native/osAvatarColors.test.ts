@@ -30,7 +30,9 @@ describe('operating-system avatar colours', () => {
   it.each(KINDS)('%s: the web’s HSL gradient on both phones', (kind) => {
     const expected = stops(web, new RegExp(`${kind}:`), /hsl\((\d+) (\d+)% (\d+)%\)/g);
     expect(expected).toHaveLength(2);
-    expect(stops(ios, new RegExp(`case \\.${kind}:`), /HSLColor\((\d+), (\d+), (\d+)\)/g)).toEqual(expected);
+    expect(
+      stops(ios, new RegExp(`case \\.${kind}:`), /Color\(hsl: (\d+) \/ 360, saturation: ([\d.]+), lightness: ([\d.]+)\)/g, 100),
+    ).toEqual(expected);
     expect(
       stops(android, new RegExp(`OsKind\\.${kind.toUpperCase()} ->`), /Color\.hsl\((\d+)f, ([\d.]+)f, ([\d.]+)f\)/g, 100),
     ).toEqual(expected);

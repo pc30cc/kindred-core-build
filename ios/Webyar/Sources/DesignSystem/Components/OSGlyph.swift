@@ -21,53 +21,28 @@ enum OSKind: String, Sendable {
 
     /// The same brand gradients the web uses, transcribed from
     /// `OS_GRADIENT` in `ContactAvatar.tsx`. The numbers stay the web's own HSL
-    /// ones, so the two lists can be compared at a glance; `HSLColor` turns
-    /// them into what SwiftUI takes.
+    /// ones, so the lists can be compared at a glance. SwiftUI's own
+    /// `brightness` is not HSL's lightness: read as HSB, the same numbers come
+    /// out much darker.
     var gradient: LinearGradient {
-        let stops: [HSLColor]
+        let stops: [Color]
         switch self {
         case .apple:
-            stops = [HSLColor(220, 8, 42), HSLColor(220, 12, 16)]
+            stops = [Color(hsl: 220 / 360, saturation: 0.08, lightness: 0.42),
+                     Color(hsl: 220 / 360, saturation: 0.12, lightness: 0.16)]
         case .windows:
-            stops = [HSLColor(201, 92, 56), HSLColor(217, 90, 44)]
+            stops = [Color(hsl: 201 / 360, saturation: 0.92, lightness: 0.56),
+                     Color(hsl: 217 / 360, saturation: 0.90, lightness: 0.44)]
         case .linux:
-            stops = [HSLColor(38, 96, 58), HSLColor(22, 90, 48)]
+            stops = [Color(hsl: 38 / 360, saturation: 0.96, lightness: 0.58),
+                     Color(hsl: 22 / 360, saturation: 0.90, lightness: 0.48)]
         case .android:
-            stops = [HSLColor(150, 68, 50), HSLColor(142, 72, 34)]
+            stops = [Color(hsl: 150 / 360, saturation: 0.68, lightness: 0.50),
+                     Color(hsl: 142 / 360, saturation: 0.72, lightness: 0.34)]
         }
         // 140° in CSS runs top-left-ish to bottom-right-ish; these unit points
         // are the SwiftUI equivalent.
-        return LinearGradient(colors: stops.map(\.color), startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-}
-
-/// A colour as CSS writes it: `hsl(38 96% 58%)` is `HSLColor(38, 96, 58)`.
-///
-/// SwiftUI's `Color(hue:saturation:brightness:)` takes HSB, whose brightness
-/// is not HSL's lightness (nor is its saturation the same number): a CSS
-/// triple handed to it unchanged comes out much darker.
-struct HSLColor: Equatable, Sendable {
-    let hue: Double
-    let saturation: Double
-    let lightness: Double
-
-    init(_ hue: Double, _ saturation: Double, _ lightness: Double) {
-        self.hue = hue
-        self.saturation = saturation
-        self.lightness = lightness
-    }
-
-    /// The same colour in HSB, each component 0…1.
-    var hsb: (hue: Double, saturation: Double, brightness: Double) {
-        let s = saturation / 100
-        let l = lightness / 100
-        let brightness = l + s * min(l, 1 - l)
-        return (hue / 360, brightness > 0 ? 2 * (1 - l / brightness) : 0, brightness)
-    }
-
-    var color: Color {
-        let parts = hsb
-        return Color(hue: parts.hue, saturation: parts.saturation, brightness: parts.brightness)
+        return LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 

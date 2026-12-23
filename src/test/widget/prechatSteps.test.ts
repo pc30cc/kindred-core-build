@@ -477,6 +477,16 @@ describe('the phone prefix comes from the edition', () => {
     expect(await phoneOf('iran', '+44 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
     expect(await phoneOf('iran', '0044 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
   });
+  it('Iran: a number that already begins with 98 gets no second prefix', async () => {
+    expect(await phoneOf('iran', '989123456789')).toMatchObject({ phone: '+989123456789', step: undefined });
+    expect(await phoneOf('iran', '۹۸ ۹۱۲ ۳۴۵ ۶۷۸۹')).toMatchObject({ phone: '+989123456789' });
+    // Ten digits beginning with 98 are a local number.
+    expect(await phoneOf('iran', '9812345678')).toMatchObject({ phone: '+989812345678' });
+  });
+  it('Iran: the leading 0 after the country code is no part of the number', async () => {
+    expect(await phoneOf('iran', '+98 0912 345 6789')).toMatchObject({ phone: '+989123456789' });
+    expect(await phoneOf('iran', '0098 0912 345 6789')).toMatchObject({ phone: '+989123456789' });
+  });
   it('International: no prefix; too short is refused in place', async () => {
     expect(await phoneOf('international', '+1 (415) 555-0132')).toEqual({ pre: null, phone: '+14155550132', step: undefined });
     expect(await phoneOf('international', '12')).toEqual({ pre: null, phone: undefined, step: 'phone' });

@@ -544,26 +544,23 @@ knowledgeRouter.patch('/learning-candidates/:id', async (req: Request, res: Resp
       return res.status(400).json({ error: 'answer_required' });
     }
   }
-  const { data, error } = await sb.from('ai_agent_learning_candidates').update(patch).eq('id', req.params.id).select('*').single();
-  if (error) return res.status(500).json({ error: error.message });
   if (willReindex) {
     const finalQuestion = (patch.question_text as string | undefined) ?? cand.question_text;
     const finalAnswer = (patch.suggested_answer as string | undefined) ?? cand.suggested_answer ?? cand.answer_text;
     const finalLocale = (patch.locale as string | undefined) ?? cand.locale ?? 'en';
-    try {
-      await reindexLearnedCandidate(config, {
-        workspaceId: cand.workspace_id,
-        candidateId: cand.id,
-        question: finalQuestion,
-        answer: finalAnswer,
-        locale: finalLocale,
-        actorId: auth.userId,
-        markReindexed: true,
-      });
-    } catch (err) {
-      console.warn('[learning-candidates.patch] reindex failed:', errorMessage(err));
-    }
+    const indexed = await reindexLearnedCandidate(config, {
+      workspaceId: cand.workspace_id,
+      candidateId: cand.id,
+      question: finalQuestion,
+      answer: finalAnswer,
+      locale: finalLocale,
+      actorId: auth.userId,
+      markReindexed: true,
+    });
+    if (!indexed) return res.status(500).json({ error: 'index_failed' });
   }
+  const { data, error } = await sb.from('ai_agent_learning_candidates').update(patch).eq('id', req.params.id).select('*').single();
+  if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });
 
@@ -600,9 +597,20 @@ knowledgeRouter.post('/learning-candidates/:id/approve', async (req: Request, re
   if (!normalized) return res.status(400).json({ error: 'question_required' });
   const locale = ((parsed.data.locale ?? cand.locale ?? 'en') + '').trim().toLowerCase().slice(0, 10) || 'en';
   const nowIso = new Date().toISOString();
-  const sb = getServiceClient(config);
+  // Indexed first: 'approved' says that the assistant answers from it. Until
+  // then its chunk is not used (retrieval asks for an approved candidate).
+  const indexed = await reindexLearnedCandidate(config, {
+    workspaceId: cand.workspace_id,
+    candidateId: cand.id,
+    question,
+    answer,
+    locale,
+    actorId: auth.userId,
+    markReindexed: false,
+  });
+  if (!indexed) return res.status(500).json({ error: 'index_failed' });
   // Persist final_answer + status.
-  await sb.from('ai_agent_learning_candidates').update({
+  const saved = await updateCandidate(config, cand.id, {
     status: 'approved',
     question_text: question,
     normalized_question: normalized,
@@ -612,20 +620,8 @@ knowledgeRouter.post('/learning-candidates/:id/approve', async (req: Request, re
     reviewed_by: auth.userId,
     reviewed_at: nowIso,
     metadata: { ...(cand.metadata || {}), approved_by: auth.userId, approved_at: nowIso },
-  }).eq('id', cand.id);
-  try {
-    await reindexLearnedCandidate(config, {
-      workspaceId: cand.workspace_id,
-      candidateId: cand.id,
-      question,
-      answer,
-      locale,
-      actorId: auth.userId,
-      markReindexed: false,
-    });
-  } catch (err) {
-    console.warn('[learning-candidates.approve] reindex failed:', errorMessage(err));
-  }
+  });
+  if (!saved) return res.status(500).json({ error: 'candidate_update_failed' });
   return res.json({ ok: true, candidate_id: cand.id });
 });
 
@@ -698,9 +694,16 @@ async function loadCandidate(config: ServerConfig, id: string): Promise<Learning
   return (data as LearningCandidateRow | null) ?? null;
 }
 
-// Shared helper: (re)index a learned_qna chunk for an approved candidate.
-// Always wipes prior learned_qna chunks for this candidate first so retrieval
-// never returns stale duplicates.
+/** Writes a review's outcome. False when it was not stored: the review has not happened, and the route says so. */
+async function updateCandidate(config: ServerConfig, id: string, patch: Record<string, unknown>): Promise<boolean> {
+  const { error } = await getServiceClient(config).from('ai_agent_learning_candidates').update(patch).eq('id', id);
+  if (error) console.error('[learning-candidates] update failed:', error.message);
+  return !error;
+}
+
+// Shared helper: (re)index a learned_qna chunk for an approved candidate. The
+// answer is one chunk, written over the one it has, so a failed write leaves
+// that one in place. False when the index was not written.
 async function reindexLearnedCandidate(
   config: ServerConfig,
   args: {
@@ -712,28 +715,29 @@ async function reindexLearnedCandidate(
     actorId: string | null;
     markReindexed?: boolean;
   },
-): Promise<void> {
-  const sb = getServiceClient(config);
-  await sb.from('ai_knowledge_chunks').delete()
-    .eq('workspace_id', args.workspaceId)
-    .eq('source_type', 'learned_qna')
-    .eq('source_id', args.candidateId);
-  const { indexSource, getEmbedderForWorkspace } = await import('../../services/ai-agent/knowledgeIndex/indexer.js');
-  const { chunkQna } = await import('../../services/ai-agent/knowledgeIndex/chunker.js');
-  const embedder = await getEmbedderForWorkspace(config, args.workspaceId);
-  await indexSource(config, {
-    workspaceId: args.workspaceId,
-    sourceType: 'learned_qna',
-    sourceId: args.candidateId,
-    title: (args.question || '').slice(0, 300),
-    locale: args.locale,
-    chunks: chunkQna(args.question, args.answer),
-    metadata: {
-      candidate_id: args.candidateId,
-      approved_by: args.actorId,
-      reindexed_at: args.markReindexed ? new Date().toISOString() : undefined,
-    },
-  }, embedder);
+): Promise<boolean> {
+  try {
+    const { indexSource, getEmbedderForWorkspace } = await import('../../services/ai-agent/knowledgeIndex/indexer.js');
+    const { chunkQna } = await import('../../services/ai-agent/knowledgeIndex/chunker.js');
+    const embedder = await getEmbedderForWorkspace(config, args.workspaceId);
+    const result = await indexSource(config, {
+      workspaceId: args.workspaceId,
+      sourceType: 'learned_qna',
+      sourceId: args.candidateId,
+      title: (args.question || '').slice(0, 300),
+      locale: args.locale,
+      chunks: chunkQna(args.question, args.answer),
+      metadata: {
+        candidate_id: args.candidateId,
+        approved_by: args.actorId,
+        reindexed_at: args.markReindexed ? new Date().toISOString() : undefined,
+      },
+    }, embedder);
+    return result.ok;
+  } catch (err) {
+    console.warn('[learning-candidates] reindex failed:', errorMessage(err));
+    return false;
+  }
 }
 
 // Shared convert helpers — used by both new and legacy routes. Caller must
@@ -772,12 +776,16 @@ async function convertCandidateToQna(
     if (qErr) return { status: 500, payload: { error: qErr.message } };
     qnaId = qna.id;
   }
-  await sb.from('ai_agent_learning_candidates').update({
+  const saved = await updateCandidate(config, cand.id, {
     status: 'converted_to_qna',
     reviewed_by: auth.userId,
     reviewed_at: new Date().toISOString(),
     metadata: { ...(cand.metadata || {}), converted_qna_id: qnaId, deduped_to_existing: duplicate },
-  }).eq('id', cand.id);
+  });
+  if (!saved) {
+    if (!duplicate) await sb.from('ai_agent_qna').delete().eq('id', qnaId);
+    return { status: 500, payload: { error: 'candidate_update_failed' } };
+  }
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').delete({ count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
   syncKnowledgeSource(config, { workspaceId: cand.workspace_id, sourceType: 'qna', sourceId: qnaId }).catch(() => {});
@@ -812,12 +820,17 @@ async function convertCandidateToKb(
     .insert({ workspace_id: cand.workspace_id, title, content, locale, slug, status: publish ? 'published' : 'draft' })
     .select('id').single();
   if (aErr) return { status: 500, payload: { error: aErr.message } };
-  await sb.from('ai_agent_learning_candidates').update({
+  const saved = await updateCandidate(config, cand.id, {
     status: 'converted_to_kb',
     reviewed_by: auth.userId,
     reviewed_at: new Date().toISOString(),
     metadata: { ...(cand.metadata || {}), converted_kb_id: art.id, kb_published: publish },
-  }).eq('id', cand.id);
+  });
+  if (!saved) {
+    // Kept, it would be a second article once the conversion is tried again.
+    await sb.from('knowledge_base_articles').delete().eq('id', art.id);
+    return { status: 500, payload: { error: 'candidate_update_failed' } };
+  }
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').delete({ count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
   if (publish) {
@@ -878,15 +891,13 @@ knowledgeRouter.post('/learning-candidates/:id/reject', async (req: Request, res
   }
   const sb = getServiceClient(config);
   const reason = typeof req.body?.reason === 'string' ? String(req.body.reason).slice(0, 500) : null;
-  await sb
-    .from('ai_agent_learning_candidates')
-    .update({
-      status: 'rejected',
-      reviewed_by: auth.userId,
-      reviewed_at: new Date().toISOString(),
-      metadata: { ...(cand.metadata || {}), rejection_reason: reason },
-    })
-    .eq('id', cand.id);
+  const saved = await updateCandidate(config, cand.id, {
+    status: 'rejected',
+    reviewed_by: auth.userId,
+    reviewed_at: new Date().toISOString(),
+    metadata: { ...(cand.metadata || {}), rejection_reason: reason },
+  });
+  if (!saved) return res.status(500).json({ error: 'candidate_update_failed' });
   // Defense-in-depth: any prior learned_qna chunk for this candidate is hard-deleted.
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').update({ status: 'deleted' }, { count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);

@@ -5,7 +5,9 @@
  * random and maps to one stored target; the redirect never goes anywhere else.
  */
 export const BRIDGE_LINK_TOKEN = /^[A-Za-z0-9]{12}$/;
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+// Letters only: some Persian sites redraw every digit of a chat as ۰-۹, and a
+// link copied from there no longer opened (iranchortke.com, 2026-12-23).
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const URLS = /https?:\/\/[^\s<>"'«»\u200c\u200f]+/g;
 const TRAILING = /[.,;:!?)\]}»،؛…]+$/;
 export const MAX_TRACKED_LINKS = 20;
@@ -15,11 +17,16 @@ export function bridgeLinkToken(randomBytes: (size: number) => Uint8Array): stri
   let token = '';
   while (token.length < 12) {
     for (const byte of randomBytes(16)) {
-      // 248 = 62 * 4: rejecting larger bytes keeps every character equally likely.
-      if (byte < 248 && token.length < 12) token += ALPHABET[byte % 62];
+      // 208 = 52 * 4: rejecting larger bytes keeps every character equally likely.
+      if (byte < 208 && token.length < 12) token += ALPHABET[byte % 52];
     }
   }
   return token;
+}
+
+/** A token as opened, with Persian or Arabic digits read back as 0-9 (older tokens have digits). */
+export function openedLinkToken(value: string): string {
+  return value.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
 }
 
 export interface TrackedBody { body: string; links: { token: string; target: string }[] }

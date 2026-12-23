@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { BRIDGE_LINK_TOKEN, isAutomatedLinkHit } from '../../shared/widgetBridgeLinks.js';
+import { BRIDGE_LINK_TOKEN, isAutomatedLinkHit, openedLinkToken } from '../../shared/widgetBridgeLinks.js';
 import { bridgeConfig, bridgePool } from '../services/widgetBridge/config.js';
 
 /**
@@ -14,7 +14,7 @@ const notFound = (res: Response) => res.status(404).type('text/plain').send('Lin
 
 async function follow(req: Request, res: Response) {
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' });
-  const token = req.params.token;
+  const token = openedLinkToken(req.params.token);
   if (!BRIDGE_LINK_TOKEN.test(token)) { notFound(res); return; }
   let appId: string;
   try { appId = bridgeConfig().appId; } catch { notFound(res); return; }

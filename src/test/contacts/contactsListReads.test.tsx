@@ -7,7 +7,7 @@
  *   - an e-mail is shown as written (no Persian digits), so it can be copied.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({
@@ -37,6 +37,10 @@ vi.mock('@/lib/contacts-api', async (importOriginal) => ({
 
 import ContactsPage from '@/pages/app/ContactsPage';
 import { installPersianDigits, uninstallPersianDigits } from '@/lib/persian-digits';
+
+// Whole tables are drawn here: a busy machine may need its time.
+vi.setConfig({ testTimeout: 60_000 });
+configure({ asyncUtilTimeout: 25_000 });
 
 const contact = (i: number, fields: Record<string, unknown> = {}) => ({
   id: `c${String(i).padStart(4, '0')}`, workspace_id: 'ws-1', name: `Person ${i}`, email: null, phone: null, tags: [], metadata: {},

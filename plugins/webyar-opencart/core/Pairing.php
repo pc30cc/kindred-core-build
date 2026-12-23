@@ -129,9 +129,14 @@ final class Pairing {
 		return (int)$record['store_id'];
 	}
 
-	/** Tells Web Yar (best effort) and forgets the credential locally regardless. */
-	public function disconnect(int $storeId): void {
-		$record = $this->settings->get($storeId, 'conn');
+	/**
+	 * Tells Web Yar (best effort) and forgets the credential locally regardless.
+	 *
+	 * @param array<string,mixed>|null $record the store's connection record when
+	 *        the caller already holds it; read from the settings otherwise
+	 */
+	public function disconnect(int $storeId, ?array $record = null): void {
+		$record = $record ?? $this->settings->get($storeId, 'conn');
 		$conn = is_array($record) ? Connection::fromRecord($record, $this->localKey) : null;
 
 		if ($conn) {

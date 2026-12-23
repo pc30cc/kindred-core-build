@@ -20,7 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
 import { compileMo, parsePo, readMo, respokName, respokText } from '../../../scripts/build/pluginEdition.mjs';
 import { checkDist, editionDownloads } from '../../../scripts/build/assertDist.mjs';
@@ -206,11 +206,11 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
       const tree = join(work, 'octree');
       const src = join(root, 'plugins', 'webyar-opencart');
       const dst = join(tree, 'plugins', 'respok-opencart');
-      for (const sub of ['core', 'i18n', join('tests', 'unit'), join('tests', 'fixtures')]) {
-        for (const name of readdirSync(join(src, sub))) {
-          if (!statSync(join(src, sub, name)).isFile()) continue;
-          mkdirSync(join(dst, sub), { recursive: true });
-          writeFileSync(join(dst, sub, respokName(name)), respokText(readFileSync(join(src, sub, name), 'utf8')));
+      for (const sub of ['core', 'i18n', 'oc3', 'oc4', join('tests', 'unit'), join('tests', 'fixtures')]) {
+        for (const file of walk(join(src, sub))) {
+          const target = join(dst, respokName(relative(src, file)));
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, respokText(readFileSync(file, 'utf8')));
         }
       }
       const vectorFile = join(dst, 'tests', 'fixtures', 'signing-vector.json');

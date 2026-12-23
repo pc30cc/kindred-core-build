@@ -138,11 +138,17 @@ versions, including that the files really changed
 created:
 
 - its event;
-- every `module_webyar` setting row, including the encrypted credentials;
+- every setting row it wrote: the `module_webyar` ones and the encrypted
+  credentials (`webyar_connection`);
 - its `oc_webyar_nonce` table;
 - its key file in `DIR_STORAGE/webyar/`.
 
 It also tells Web Yar to revoke each connected store, on a best-effort basis.
+OpenCart deletes every setting row under `module_webyar` before it calls the
+extension's `uninstall()`, so the connection records sit under a code of their
+own, `webyar_connection` (their key is still `module_webyar_conn`, which is how
+the storefront config reads them). Records written by 1.1.3 or older are moved
+there by the first admin visit after the upgrade.
 OpenCart's products, orders and customers are never touched; the tests check
 that their counts are unchanged.
 
@@ -416,7 +422,8 @@ orders, order items, totals, history, returns, addresses, tracking, and raw
 store responses. `commerce_products` stays empty for OpenCart connections.
 
 **Stored in OpenCart by the extension:**
-- `module_webyar` setting rows (per store; the credential encrypted);
+- setting rows (per store): `module_webyar`, and `webyar_connection` for the
+  connection with its encrypted credential;
 - `oc_webyar_nonce` (one row per accepted signed request, pruned
   opportunistically past 10 minutes);
 - `DIR_STORAGE/webyar/local.key`;
@@ -514,6 +521,7 @@ sanitized; a `tracking_url` must be http(s).
 | Web Yar connector + gateway + identity bridge + AI stage against the store (17 steps incl. timeout, circuit and a one-store workspace) | `src/test/commerce/opencartLive.e2e.test.ts` (opt-in: `OPENCART_E2E_BASE`) | **Real** store; Web Yar DB is an in-memory **counting** stand-in; SSRF guard allows loopback |
 | Connector, cache/breaker, direct stage, identity binding, pairing, intents, panel, loader | `src/test/commerce/opencart*.test.ts`, `liveGuard.test.ts`, `openCartConfigPanel.test.tsx`, `src/test/widget/commerceLazyContext.test.ts` | Unit tests with stand-ins |
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
+| The 3.0 and 4.1 controllers themselves (uninstall, store list) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
 Reproduce everything above on one machine (loopback only, fictitious data):
 

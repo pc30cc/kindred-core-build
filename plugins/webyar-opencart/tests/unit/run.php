@@ -377,5 +377,20 @@ check('template cache: only Web Yar pages are dropped (4.1 and 3.0 names)', Upda
 check('template cache: nothing to do is fine', Updater::clearTemplateCache('') === 0 && Updater::clearTemplateCache($cache . '/missing/') === 0);
 array_map('unlink', glob($cache . '/template/*/*.php'));
 
+// ── the 3.0 and 4.1 controllers on a stand-in shop (wrappers.php) ───
+foreach (['admin', 'catalog'] as $side) {
+	foreach (['3', '4'] as $major) {
+		$lines = [];
+		exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/wrappers.php') . ' ' . $side . ' ' . $major . ' 2>&1', $lines);
+		$result = json_decode((string)end($lines), true);
+		check("the $major.x $side controller runs", is_array($result), $lines);
+		$passed += (int)($result['passed'] ?? 0);
+
+		foreach ((array)($result['failures'] ?? []) as $failure) {
+			check($failure['name'], false, $failure['detail']);
+		}
+	}
+}
+
 echo "core unit tests: $passed passed, $failures failed\n";
 exit($failures ? 1 : 0);

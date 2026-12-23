@@ -288,8 +288,19 @@ trait AdminActions {
 
 		// Tell Web Yar each connected store is going away (best effort).
 		if ($key !== null) {
-			foreach (array_keys($settings->allConnections()) as $storeId) {
-				(new Pairing($settings, $key))->disconnect($storeId);
+			$connections = $settings->allConnections();
+			// The core has just deleted the module's own rows. A shop updated
+			// from 1.1.3 whose settings page was never opened since still had
+			// its records there; this request's config was loaded before, so
+			// the default store's is in it.
+			$loaded = $this->config->get('module_webyar_conn');
+
+			if (is_array($loaded) && ($loaded['store_id'] ?? null) === 0) {
+				$connections += [0 => $loaded];
+			}
+
+			foreach ($connections as $storeId => $record) {
+				(new Pairing($settings, $key))->disconnect($storeId, $record);
 			}
 		}
 
@@ -318,6 +329,7 @@ trait AdminActions {
 		// stored an editable copy.
 		$settings->delete(0, 'app_url');
 		$settings->delete(0, 'api_url');
+		$settings->moveConnections();
 
 		if ($settings->get(0, 'auto_update') === null && $settings->get(0, 'status') !== null) {
 			$settings->set(0, 'auto_update', '1');

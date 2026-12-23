@@ -9,6 +9,7 @@ using Webyar.App.Helpers;
 using Webyar.App.Services;
 using Webyar.App.ViewModels;
 using Webyar.Core.Api;
+using Webyar.Core.Calls;
 using Webyar.Core.Inbox;
 using Webyar.Core.Localization;
 
@@ -356,7 +357,13 @@ public sealed partial class ContactsPage : Page
     private UIElement CallRow(ContactCall call, Strings s)
     {
         var video = call.CallType == "video";
-        var missed = call.State is "missed" or "no_answer" or "rejected" or "failed" or "cancelled";
+        // A call that is still going says so ("Ringing", "On call"), in grey: it is not completed.
+        var (label, fore, back) = CallOutcomes.Of(call.State) switch
+        {
+            CallOutcome.Completed => (s["callStateEnded"], "SuccessBrush", "SuccessSoftBrush"),
+            CallOutcome.Missed => (s["ccStateMissed"], "DangerBrush", "DangerSoftBrush"),
+            _ => (CallText.State(call.State, s), "Text2Brush", "ElevatedBrush"),
+        };
         var g = new Grid { ColumnSpacing = 14 };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -366,15 +373,15 @@ public sealed partial class ContactsPage : Page
             Width = 36,
             Height = 36,
             CornerRadius = new CornerRadius(10),
-            Background = Palette.Resource(missed ? "DangerSoftBrush" : "SuccessSoftBrush"),
-            Child = new FontIcon { Glyph = video ? "" : "", FontSize = 15, Foreground = Palette.Resource(missed ? "DangerBrush" : "SuccessBrush") },
+            Background = Palette.Resource(back),
+            Child = new FontIcon { Glyph = video ? "" : "", FontSize = 15, Foreground = Palette.Resource(fore) },
         });
         var body = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         top.Children.Add(new TextBlock { Text = s[video ? "videoCall" : "voiceCall"], FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         if (call.Direction is { Length: > 0 } dir)
             top.Children.Add(Chip(s[dir == "outbound" ? "callOutbound" : "callInbound"], "Text2Brush", "ElevatedBrush"));
-        top.Children.Add(missed ? Chip(s["ccStateMissed"], "DangerBrush", "DangerSoftBrush") : Chip(s["callStateEnded"], "SuccessBrush", "SuccessSoftBrush"));
+        top.Children.Add(Chip(label, fore, back));
         // Recordings are a plan feature (the web's Recordings tab): only mentioned where the plan keeps them.
         if (call.RecordingAvailable == true && Host.Plan.CallRecordings) top.Children.Add(Chip(s["callRecorded"], "AiBrush", "AiSoftBrush", ""));
         body.Children.Add(top);

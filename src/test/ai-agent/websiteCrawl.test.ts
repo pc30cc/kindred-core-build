@@ -17,12 +17,14 @@ const html = (about: string, links: string[] = []) =>
 
 let db: KnowledgeTables;
 let site: Record<string, string>;
+/** Addresses that answer after a redirect to another one. */
+let answersAt: Record<string, string>;
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client() }));
 vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/ai-agent/crawler/safeCrawlFetch.js')>()),
   safeCrawlFetch: async (url: string) => (
-    site[url] ? { ok: true, status: 200, html: site[url], finalUrl: url } : { ok: false, error: 'timeout', finalUrl: url }
+    site[url] ? { ok: true, status: 200, html: site[url], finalUrl: answersAt[url] ?? url } : { ok: false, error: 'timeout', finalUrl: url }
   ),
 }));
 vi.mock('../../../server/services/ai-agent/crawler/robots.js', () => ({
@@ -49,6 +51,7 @@ const pageRow = (url: string) => db.table('ai_source_pages').find((p) => p.url =
 beforeEach(() => {
   db = new KnowledgeTables();
   site = {};
+  answersAt = {};
 });
 
 describe('a page of a website source has knowledge of its own', () => {
@@ -114,5 +117,33 @@ describe('a page is read once its text is in the index', () => {
     expect(summary.errors).toEqual([`chunk_write_failed: ${ROOT}`, `chunk_write_failed: ${PAGE}`]);
     expect(pageRow(PAGE)).toMatchObject({ status: 'failed', http_status: 200, warning: 'chunk_write_failed' });
     expect(known()).toEqual({ [ROOT]: 'Home', [PAGE]: 'Old prices' });
+  });
+});
+
+describe('a relative link', () => {
+  const read = () => db.table('ai_source_pages').filter((p) => p.status === 'fetched').map((p) => String(p.url)).sort();
+
+  it('starts from the folder the page answered at', async () => {
+    // Stored without its closing slash; the site answers it at /docs/.
+    site = {
+      [ROOT]: html('Home', ['docs/']),
+      [`${ROOT}docs`]: html('Docs', ['install.html', '../prices']),
+      [`${ROOT}docs/install.html`]: html('Install'),
+      [`${ROOT}prices`]: html('Prices'),
+    };
+    answersAt = { [`${ROOT}docs`]: `${ROOT}docs/` };
+    expect(await crawl()).toMatchObject({ pages_failed: 0, errors: [] });
+    expect(read()).toEqual([ROOT, `${ROOT}docs`, `${ROOT}docs/install.html`, `${ROOT}prices`]);
+  });
+
+  it.each([
+    ['the page\'s <base href>', '<base href="/shop/">', `${ROOT}shop/lamp`],
+    ['a <base href> without quotes, after another attribute', '<BASE target=_top href=/shop/>', `${ROOT}shop/lamp`],
+    ['the address, when its <base> has no href', '<base target="_blank">', `${ROOT}lamp`],
+    ['the address, when its <base href> is not one', '<base href="http://">', `${ROOT}lamp`],
+  ])('starts from %s', async (_name, base, target) => {
+    site = { [ROOT]: `<head>${base}</head>${html('Home', ['lamp'])}`, [target]: html('Lamp') };
+    await crawl();
+    expect(read()).toEqual([ROOT, target]);
   });
 });

@@ -865,6 +865,8 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
     // (the widget sends neither), so it never reads another visitor's thread.
     if (conversationId) {
       const ownership = await verifyConversationOwnership(config, conversationId, workspaceId, null, null, req);
+      // A read that failed names no other conversation: the widget asks again.
+      if (ownership.failed) return res.status(500).json({ error: 'Poll failed' });
       if (ownership.valid && ownership.conversation) {
         conv = ownership.conversation;
         activeConversationId = conv.id;

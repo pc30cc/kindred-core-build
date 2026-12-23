@@ -452,7 +452,7 @@
       token = newToken;
       disabled = false;
       consecutiveFailures = 0;
-      scheduleProactiveRefresh();
+      scheduleProactiveRefresh(true);
       notify();
       return token;
     }
@@ -468,33 +468,41 @@
     }
 
     /**
-     * Decode the exp claim from an HMAC session token. We only read the
+     * Decode the exp and iat claims of an HMAC session token: `exp` and its
+     * whole lifetime `life`, in ms (0: not said). We only read the
      * payload — the server is the only authority on validity.
      * Token format: wss_<base64url(payload)>.<base64url(sig)>
      */
     function readExpiry(t) {
+      var none = { exp: 0, life: 0 };
       try {
-        if (!t || typeof t !== 'string' || t.indexOf('wss_') !== 0) return 0;
+        if (!t || typeof t !== 'string' || t.indexOf('wss_') !== 0) return none;
         var raw = t.slice(4);
         var dot = raw.lastIndexOf('.');
-        if (dot < 1) return 0;
+        if (dot < 1) return none;
         var b64 = raw.slice(0, dot).replace(/-/g, '+').replace(/_/g, '/');
         // pad
         while (b64.length % 4) b64 += '=';
         var json = JSON.parse(atob(b64));
-        return (json && typeof json.exp === 'number') ? json.exp * 1000 : 0;
-      } catch (_) { return 0; }
+        if (!json || typeof json.exp !== 'number') return none;
+        return { exp: json.exp * 1000, life: json.iat < json.exp ? (json.exp - json.iat) * 1000 : 0 };
+      } catch (_) { return none; }
     }
 
-    function scheduleProactiveRefresh() {
+    /**
+     * Refresh 60s before the token ends. One that `justCame` has its whole
+     * lifetime ahead, whatever this device's clock says (a clock that runs
+     * ahead of the server's would call every new one over); one of unknown
+     * age is measured on that clock, within its lifetime.
+     */
+    function scheduleProactiveRefresh(justCame) {
       if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
       if (disabled || !token || !apiBase) return;
-      var expMs = readExpiry(token);
-      if (!expMs) return; // unknown TTL — rely on reactive refresh only
-      // Refresh 60s before expiry; never less than 5s away.
-      var now = Date.now();
-      var refreshAt = expMs - 60_000;
-      var delay = Math.max(5_000, refreshAt - now);
+      var read = readExpiry(token);
+      if (!read.exp) return; // unknown TTL — rely on reactive refresh only
+      var left = read.exp - Date.now();
+      if (read.life) left = justCame ? read.life : Math.min(left, read.life);
+      var delay = Math.max(justCame ? 30_000 : 5_000, left - 60_000);
       refreshTimer = setTimeout(function () { refresh().catch(function () {}); }, delay);
     }
 
@@ -568,7 +576,7 @@
           consecutiveFailures = 0;
           Util.log('[token] refreshed');
           notify();
-          scheduleProactiveRefresh();
+          scheduleProactiveRefresh(true);
           return token;
         })
         .catch(function (err) {
@@ -694,7 +702,7 @@
       disabled = false;
       consecutiveFailures = 0;
       if (newToken) token = newToken;
-      scheduleProactiveRefresh();
+      scheduleProactiveRefresh(!!newToken);
       // Best-effort: canonical recovery now (refresh, else bounded
       // re-bootstrap) to confirm we're back online.
       recover().catch(function () { /* swallowed — caller decides next steps */ });
@@ -3304,12 +3312,14 @@
       customLabels = availability.labels || {};
       serverState = stateOf(availability);
       publish();
-      scheduleDue();
+      scheduleDue(true);
     }
-    function scheduleDue() {
+    /** `asked`: the server has just said it: due by this device's clock, but not by the server's, waits a minute more. */
+    function scheduleDue(asked) {
       if (dueTimer) { clearTimeout(dueTimer); dueTimer = null; }
       var wait = Date.parse(availability.next_open_at || '') - Date.now();
       if (!isFinite(wait) || wait > 864e5) return;
+      if (asked && wait <= 0) wait = REFRESH_OPEN_MS;
       dueTimer = setTimeout(function () { refresh(0); }, Math.max(0, wait) + 5000 + Math.floor(Math.random() * 25000));
     }
 

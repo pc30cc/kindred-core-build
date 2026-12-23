@@ -91,7 +91,7 @@ describe('teamCallAllowed — the one rule', () => {
 describe('the colleague thread header', () => {
   beforeEach(() => {
     // jsdom draws no layout: the thread's scroll-to-end has nothing to do.
-    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.scrollTo = vi.fn();
     h.snapshot = snapshot(FULL);
     h.teamCall = { session: null, placeCall: vi.fn(async () => undefined) };
     h.colleagues = [DANIEL];

@@ -10,7 +10,7 @@
  * (TeamCallLogBubble) that calls back through the same gate, and the list
  * previews it by its icon and title.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Send, Users, MessageSquare, Loader2, ArrowLeft,
   Paperclip, Mic, Square, Trash2, FileText, ImageIcon, X, Phone, Video,
@@ -22,6 +22,8 @@ import { EmojiPicker } from '@/components/inbox/EmojiPicker';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
+import { useStickToBottom } from '@/hooks/useStickToBottom';
+import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
@@ -66,14 +68,22 @@ export default function TeamChatPanel() {
   const workspace = useCurrentWorkspace();
   const [search, setSearch] = useState('');
   const [peerId, setPeerId] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  // The thread's rows, and the box they scroll in (the ScrollArea's own).
+  const rowsRef = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const attachRows = useCallback((el: HTMLDivElement | null) => {
+    rowsRef.current = el;
+    scrollerRef.current = el?.closest<HTMLElement>('[data-radix-scroll-area-viewport]') ?? null;
+  }, []);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: dirData, isLoading } = useColleagues(workspace?.id);
   const { data: presence } = useTeamPresence(workspace?.id);
   const pMap = useMemo(() => presenceMap(presence?.presence), [presence]);
-  const { data: threadData, isLoading: threadLoading } = useTeamThread(workspace?.id, peerId);
+  const {
+    data: threadData, isLoading: threadLoading, hasOlder, loadingOlder, loadOlder,
+  } = useTeamThread(workspace?.id, peerId);
   const send = useSendTeamMessage(workspace?.id);
   const markRead = useMarkTeamThreadRead(workspace?.id);
   const recorder = useVoiceRecorder();
@@ -117,9 +127,15 @@ export default function TeamChatPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peerId, peer?.unread]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, peerId]);
+  // Keyed on the newest message, not on how many there are: the page is full
+  // at 200, and an older page put before the rows is no new message.
+  const newest = messages[messages.length - 1];
+  useStickToBottom(scrollerRef, rowsRef, {
+    conversationKey: peerId,
+    revision: newest?.id,
+    own: !!user && newest?.sender_id === user.id,
+  });
+  const keepScroll = useKeepScrollOnPrepend(scrollerRef, threadData?.messages);
 
   // Switching colleague drops a voice note still being recorded.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -372,7 +388,20 @@ export default function TeamChatPanel() {
             </div>
 
             <ScrollArea className="flex-1">
-              <div className="px-4 py-4 space-y-1.5 max-w-3xl mx-auto">
+              <div ref={attachRows} className="px-4 py-4 space-y-1.5 max-w-3xl mx-auto">
+                {hasOlder && (
+                  <div className="flex justify-center pb-3" data-inbox="load-older">
+                    <button
+                      type="button"
+                      className="rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-muted-foreground hover:bg-secondary/60 disabled:opacity-60"
+                      disabled={loadingOlder}
+                      onClick={() => { void loadOlder(keepScroll.prepare); }}
+                    >
+                      {loadingOlder ? <Loader2 className="inline h-3 w-3 animate-spin" aria-hidden /> : null}
+                      <span className={loadingOlder ? 'ms-1.5' : undefined}>{t('inbox.loadOlder')}</span>
+                    </button>
+                  </div>
+                )}
                 {threadLoading && !messages.length ? (
                   <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>
                 ) : !messages.length ? (
@@ -439,7 +468,6 @@ export default function TeamChatPanel() {
                     );
                   })
                 )}
-                <div ref={endRef} />
               </div>
             </ScrollArea>
 

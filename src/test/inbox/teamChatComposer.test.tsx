@@ -77,7 +77,7 @@ const mount = () => {
 };
 
 beforeEach(() => {
-  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.scrollTo = vi.fn();
   Object.assign(net, { sends: [], inits: [], uploads: [], deleted: [] });
   toastSpy.mockClear();
   clearComposerDrafts();

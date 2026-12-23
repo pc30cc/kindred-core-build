@@ -1,9 +1,9 @@
 /**
  * Email logs, contact channel badges/call history, workspace provider
- * settings, and workspace privacy-export storage
- * override. Replaces direct browser supabase.from() calls from
- * useEmailLogs.ts / useContactChannels.ts / useWorkspacePrivacyStorage.ts — all auth.uid()-RLS-gated, silently
- * broken today under first-party auth.
+ * settings, and workspace privacy-export storage override. Replaces direct
+ * browser supabase.from() calls from useEmailLogs.ts / useContactChannels.ts /
+ * useWorkspacePrivacyStorage.ts — all auth.uid()-RLS-gated, silently broken
+ * today under first-party auth.
  *
  * Authorization mirrors the RLS policies being replaced:
  *  - email_logs SELECT: owner/admin only ("Admins can view email logs").
@@ -222,7 +222,7 @@ workspaceIntegrationsRouter.get('/:workspaceId/email-templates', async (req, res
   return res.json({ templates: data });
 });
 
-// ── Workspace provider settings (email/ai/webhook) ─────────────────────
+// ── Workspace provider settings ────────────────────────────────────────
 /**
  * A provider row as the browser may see it: every field but `secrets`, which
  * becomes `secretSet` (which secret names are stored, never their values).
@@ -270,8 +270,8 @@ workspaceIntegrationsRouter.get('/:workspaceId/providers', async (req, res) => {
  * `provider_type: 'email'` is told no instead of silently writing nothing.
  */
 const upsertProviderSchema = z.object({
-  // Only what something reads or once wrote: `webhook` is refused, because no
-  // event is ever sent from it (GET and DELETE still serve a row saved before).
+  // `webhook` is refused: no event is ever sent to a workspace's own address.
+  // GET and DELETE still serve a row saved before.
   provider_type: z.enum(['ai']),
   provider_name: z.string().min(1).max(100),
   enabled: z.boolean(),

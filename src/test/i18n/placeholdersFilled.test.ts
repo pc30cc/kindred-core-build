@@ -35,7 +35,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 
 interface Call { where: string; key: string; hasParams: boolean; params: string[]; filled: string[] }
 
-/** Every t('literal.key', {…}) with the names it passes and the ones filled around it. */
+/** Every t('literal.key', {…}) with the names it passes and what is filled around it. */
 function calls(): Call[] {
   const found: Call[] = [];
   for (const file of sourceFiles(join(process.cwd(), 'src'))) {
@@ -69,12 +69,12 @@ function literals(node: ts.Expression): string[] {
   return [];
 }
 
-/** The names filled outside t(): `t(…).replace('{name}', …)`, or the slot of `withSlot(t(…), 'name', <x/>)`. */
+/** What is filled outside t(), braces included: `t(…).replace('{name}', …)`, or {{name}} of `withSlot(t(…), 'name', <x/>)`. */
 function filledAround(call: ts.Node): string[] {
-  const names: string[] = [];
+  const tokens: string[] = [];
   if (ts.isCallExpression(call.parent) && ts.isIdentifier(call.parent.expression) && call.parent.expression.text === 'withSlot') {
     const slot = call.parent.arguments[1];
-    if (slot && ts.isStringLiteralLike(slot)) names.push(slot.text);
+    if (slot && ts.isStringLiteralLike(slot)) tokens.push(`{{${slot.text}}}`);
   }
   let node: ts.Node = call;
   // String(t('…')).replace(…), (t('…') || '…').replace(…)
@@ -83,11 +83,10 @@ function filledAround(call: ts.Node): string[] {
   while (ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)) {
     const chained = node.parent.parent;
     const arg = chained.arguments[0];
-    const name = arg && ts.isStringLiteralLike(arg) ? /^\{\{?(\w+)\}?\}$/.exec(arg.text)?.[1] : undefined;
-    if (name) names.push(name);
+    if (arg && ts.isStringLiteralLike(arg)) tokens.push(arg.text);
     node = chained;
   }
-  return names;
+  return tokens;
 }
 
 /** Filled by t() itself in every text. */
@@ -124,9 +123,9 @@ describe('values in translated texts', () => {
       for (const locale of Object.keys(LOCALES)) {
         const value = text(locale, key);
         if (!value) continue;
-        for (const name of singles(value)) if (!filled.includes(name) && !params.includes(name)) wrong.push(`${where} ${locale} ${key}: {${name}}`);
+        for (const name of singles(value)) if (!filled.includes(`{${name}}`) && !params.includes(name)) wrong.push(`${where} ${locale} ${key}: {${name}}`);
         if (hasParams) continue;
-        for (const name of doubles(value)) if (!filled.includes(name) && !BRAND.has(name)) wrong.push(`${where} ${locale} ${key}: {{${name}}}`);
+        for (const name of doubles(value)) if (!filled.includes(`{{${name}}}`) && !BRAND.has(name)) wrong.push(`${where} ${locale} ${key}: {{${name}}}`);
       }
     }
     expect(wrong).toEqual([]);

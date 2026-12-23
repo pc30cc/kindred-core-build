@@ -272,13 +272,14 @@ availabilityRouter.patch('/', async (req, res) => {
     }
 
     // What this operator sees for a zone they never picked (as GET answers).
-    // The schedule is read in the stored zone, so the change that starts it
-    // (or its hours) stores the one shown; a status choice stores none, and
-    // the zone keeps following the operator's language until then
-    // (migration 323).
+    // The schedule is read in the stored zone, so a change that starts it, or
+    // finds it on, or sets its hours, stores the one shown; until then a
+    // status choice stores none, and the zone keeps following the operator's
+    // language (migration 323).
     const edition = existing?.timezone ? 'iran' : await getPlatformEditionOrNull(config);
     const { locale, tz } = req.query;
-    if (!existing?.timezone && !patch.timezone && (parsed.data.schedule_enabled || parsed.data.weekly_schedule)) {
+    const scheduled = parsed.data.schedule_enabled ?? existing?.schedule_enabled;
+    if (!existing?.timezone && !patch.timezone && (scheduled || parsed.data.weekly_schedule)) {
       patch.timezone = defaultTimezone(locale, edition, tz);
     }
 

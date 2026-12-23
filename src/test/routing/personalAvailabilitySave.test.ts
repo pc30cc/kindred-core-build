@@ -111,6 +111,12 @@ describe('the first save stores what the page showed', () => {
     expect(stored().timezone).toBe('Europe/Istanbul');
   });
 
+  it('a schedule that is on without a zone gets the one shown at the next change', async () => {
+    state.db.tables.user_availability_prefs = [{ id: randomUUID(), user_id: state.user, workspace_id: null, ...AFTER_323, schedule_enabled: true }];
+    await patch({ force_offline: false }, '?locale=fa');
+    expect(stored()).toMatchObject({ timezone: 'Asia/Tehran', schedule_enabled: true });
+  });
+
   it('a zone the operator picked is kept', async () => {
     await patch({ timezone: 'Asia/Dubai' }, '?locale=fa');
     await patch({ schedule_enabled: true }, '?locale=fa');

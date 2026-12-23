@@ -257,6 +257,47 @@ describe('the light screens draw what their state holds', () => {
     expect(ticks).toHaveLength(0);
   });
 
+  it('a look at the callback form, or a hidden page, only pauses that: thirty questions in all, each while the offline screen is shown', async () => {
+    const ticks: Array<() => void> = [];
+    let cleared = 0;
+    const setup = (win: Mounted['win']) => {
+      const w = win as unknown as { setInterval: (f: () => void, ms: number) => number; clearInterval: (id: number) => void };
+      const real = { set: win.setInterval.bind(win), clear: win.clearInterval.bind(win) };
+      w.setInterval = (f, ms) => (ms === 60000 ? (ticks.push(f), 900_000) : real.set(f, ms));
+      w.clearInterval = (id) => { if (id === 900_000) cleared += 1; else real.clear(id); };
+    };
+    let any = false;
+    let asked = 0;
+    const fetch = async () => { asked += 1; return { ok: true, status: 200, json: async () => ({ status: 'ok', presence: { any_available: any } }), headers: { get: () => null } }; };
+    const m = mountCallWidget({ bootstrap: { presence: { any_available: false } }, setup, fetch });
+    const minutes = async (n: number) => { for (let i = 0; i < n; i++) { if (!cleared) ticks[0](); await new Promise((r) => setTimeout(r, 0)); } };
+    await minutes(1);
+    expect(asked).toBe(1);
+    m.ctrl.openCallback();
+    await minutes(40);
+    expect(asked).toBe(1);
+    m.ctrl.reset();
+    expect(m.ctrl.state).toBe('offline');
+    Object.defineProperty(m.win.document, 'visibilityState', { configurable: true, value: 'hidden' });
+    await minutes(40);
+    expect(asked).toBe(1);
+    Object.defineProperty(m.win.document, 'visibilityState', { configurable: true, value: 'visible' });
+    await minutes(28);
+    expect(asked).toBe(29);
+    any = true;
+    await minutes(1);
+    expect(asked).toBe(30);
+    expect(m.ctrl.state).toBe('online_available');
+    expect(cleared).toBe(1);
+    // Nobody all along: thirty times, then no more.
+    ticks.length = cleared = asked = 0;
+    any = false;
+    mountCallWidget({ bootstrap: { presence: { any_available: false } }, setup, fetch });
+    await minutes(40);
+    expect(asked).toBe(30);
+    expect(cleared).toBe(1);
+  });
+
   it('pre-call with the form switched off: only the consent, no contact or schema field', () => {
     const m = opened({ locale: 'en', legacy: false }, {
       config: { pre_call_form_enabled: false, pre_call_form_schema: [{ id: 'account_id', type: 'text', label: 'Account ID', required: true }] },

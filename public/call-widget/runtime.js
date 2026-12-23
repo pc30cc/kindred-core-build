@@ -811,8 +811,9 @@
 
   /**
    * Offline only because nobody is available: asks again every minute while
-   * the page is shown (30 times at most), and comes online when an operator
-   * does (the bootstrap is memoised on the server, 30 s). Never in the preview.
+   * the offline screen and the page are shown (30 times at most), and comes
+   * online when an operator does (the bootstrap is memoised on the server,
+   * 30 s). Never in the preview.
    */
   CallCenterWidgetCtor.prototype.watchPresence = function () {
     var self = this;
@@ -821,9 +822,9 @@
     if (this.preview || this._presenceTimer || !(caps.voice || caps.video) || !b.presence || b.presence.any_available !== false || !b.workspace_id) return;
     var left = 30;
     this._presenceTimer = setInterval(function () {
-      if (self.state !== STATES.OFFLINE || --left < 0) { clearInterval(self._presenceTimer); self._presenceTimer = null; return; }
-      var page = window.document;
-      if (page && page.visibilityState === 'hidden') return;
+      // Another screen (the callback form) or a hidden page waits, and counts for none of the 30.
+      if (self.state !== STATES.OFFLINE || document.visibilityState === 'hidden') return;
+      if (--left < 0) { clearInterval(self._presenceTimer); self._presenceTimer = null; return; }
       self._refresh().then(function (j) {
         if (!j || !j.presence || j.presence.any_available !== true || self.state !== STATES.OFFLINE) return;
         self.bootstrap.presence = j.presence;

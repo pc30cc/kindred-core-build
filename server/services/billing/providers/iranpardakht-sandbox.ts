@@ -1,4 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
+import { providerFetch } from './providerHttp.js';
 
 // ─────────────────────────────────────────────────────────────────────
 // IranPardakht — IranDargah REST sandbox
@@ -80,7 +81,7 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
       throw new Error(`IranPardakht sandbox: minimum amount is ${MIN_AMOUNT_RIALS} rials (5,000 tomans)`);
     }
     const orderId = buildOrderId(req);
-    const res = await fetch(`${API_BASE}/payment`, {
+    const res = await providerFetch('IranPardakht', `${API_BASE}/payment`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({
@@ -121,7 +122,7 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
       return { verified: false, providerRef: authority, amount, status: 'failed' };
     }
 
-    const res = await fetch(`${API_BASE}/verification`, {
+    const res = await providerFetch('IranPardakht', `${API_BASE}/verification`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({
@@ -175,7 +176,7 @@ export const iranPardakhtSandboxProvider: BillingProviderHandler = {
     const start = Date.now();
     try {
       const orderId = `CONNECTIONTEST-${Date.now()}`;
-      const res = await fetch(`${API_BASE}/payment`, {
+      const res = await providerFetch('IranPardakht', `${API_BASE}/payment`, {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify({

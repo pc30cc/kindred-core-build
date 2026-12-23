@@ -13,7 +13,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { providerFetch, readProviderJson } from '../../../server/services/billing/providers/providerHttp.js';
+import { providerFetch, PROVIDER_TIMEOUT_MS, readProviderJson } from '../../../server/services/billing/providers/providerHttp.js';
 import { paddleProvider } from '../../../server/services/billing/providers/paddle.js';
 import { stripeProvider } from '../../../server/services/billing/providers/stripe.js';
 import { paypalProvider } from '../../../server/services/billing/providers/paypal.js';
@@ -23,6 +23,7 @@ import { iyzicoProvider } from '../../../server/services/billing/providers/iyzic
 import { paratikaProvider } from '../../../server/services/billing/providers/paratika.js';
 import { paytrProvider } from '../../../server/services/billing/providers/paytr.js';
 import { sipayProvider } from '../../../server/services/billing/providers/sipay.js';
+import { iranPardakhtSandboxProvider } from '../../../server/services/billing/providers/iranpardakht-sandbox.js';
 import { zarinpalProvider, ZARINPAL_TIMEOUT_MS } from '../../../server/services/billing/providers/zarinpal.js';
 import type { BillingProviderConfig, CheckoutRequest } from '../../../server/services/billing/types.js';
 
@@ -57,7 +58,10 @@ describe('providerFetch', () => {
     await expect(readProviderJson('Acme', res, 'create payment')).rejects.toThrow('Acme gateway unreachable: no answer within 1 s');
   });
 
-  it('ZarinPal keeps the same deadline: one that stops after its headers fails the call', async () => {
+  it.each([
+    ['ZarinPal', ZARINPAL_TIMEOUT_MS, () => zarinpalProvider.verifyPayment!({ provider: 'zarinpal', merchant_id: 'm' }, { Authority: 'A-1', amount: '1000' })],
+    ['IranPardakht', PROVIDER_TIMEOUT_MS, () => iranPardakhtSandboxProvider.verifyPayment!({ provider: 'iranpardakht_sandbox' }, { authority: 'A-1', amount: '100000', orderId: 'O-1', code: '100' })],
+  ] as const)('%s keeps the same deadline: one that stops after its headers fails the call', async (gateway, deadline, call) => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => new Response(new ReadableStream({
       start(controller) {
@@ -66,9 +70,8 @@ describe('providerFetch', () => {
       },
     }))));
     try {
-      const verify = expect(zarinpalProvider.verifyPayment!({ provider: 'zarinpal', merchant_id: 'm' }, { Authority: 'A-1', amount: '1000' }))
-        .rejects.toThrow('ZarinPal gateway unreachable: no answer within 20 s');
-      await vi.advanceTimersByTimeAsync(ZARINPAL_TIMEOUT_MS + 1);
+      const verify = expect(call()).rejects.toThrow(`${gateway} gateway unreachable: no answer within 20 s`);
+      await vi.advanceTimersByTimeAsync(deadline + 1);
       await verify;
     } finally {
       vi.unstubAllGlobals();

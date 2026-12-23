@@ -1,0 +1,106 @@
+/**
+ * The Live Desk's console for the call the operator answered
+ * (DeskCallContext): the media console with its recording and transfer, and
+ * what the server says of the call. It reads its own call, never the row the
+ * desk has selected, and works the same away from the desk.
+ */
+import { useCallback, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/call-center/OperatorMediaConsole';
+import { useCallCenterCall, useCallCenterSettings } from '@/hooks/useCallCenter';
+import { callCenterApi } from '@/lib/call-center-api';
+import {
+  RecordingStatusStrip, RecordingToolbarButton, useOperatorRecording,
+} from '@/features/calls/OperatorRecordingControls';
+import { TransferCallDialog } from '@/features/calls/TransferCallDialog';
+import type { DeskCallConsoleProps } from '@/features/calls/DeskCallContext';
+
+type EndedReason = 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed';
+
+/** What a call the server has over reads as here; null while it is on. */
+function endedReasonOf(call: { state: string; end_reason?: string | null } | undefined): EndedReason | null {
+  switch (call?.state) {
+    case 'ended': return call.end_reason === 'operator_ended' ? 'ended_by_operator' : 'ended_by_visitor';
+    case 'cancelled': return 'cancelled';
+    case 'missed':
+    case 'failed': return 'failed';
+    default: return null;
+  }
+}
+
+export function DeskCallConsole({ call, onToken, onOver }: DeskCallConsoleProps) {
+  const { workspaceId, callId } = call;
+  const qc = useQueryClient();
+  const { data: detail } = useCallCenterCall(workspaceId, callId);
+  const { data: settings } = useCallCenterSettings(workspaceId);
+  const row = detail?.call;
+  const isOn = !!row && ['active', 'ringing', 'connecting'].includes(row.state);
+  const recording = useOperatorRecording(workspaceId, callId, isOn);
+  const transferEnabled = (settings as { platform?: { call_transfer_enabled?: boolean } } | undefined)
+    ?.platform?.call_transfer_enabled !== false;
+  const endedReason = endedReasonOf(row);
+
+  // Faster status sync while on a call.
+  useEffect(() => {
+    const timer = setInterval(() => { void qc.invalidateQueries({ queryKey: ['call-center'] }); }, 5000);
+    return () => clearInterval(timer);
+  }, [qc]);
+
+  // A call handed to the whole team may still be ended until someone takes
+  // it; one a colleague has is only left, whatever this operator's role.
+  const free = !!row && !row.assigned_agent_id;
+  const end = useCallback(async () => {
+    try {
+      // Backend first; a failure is thrown, so the console offers Retry.
+      await callCenterApi.endCall(workspaceId, callId, !free);
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code !== 'call_not_yours') throw e;
+    }
+    void qc.invalidateQueries({ queryKey: ['call-center'] });
+    // The console says the call is over for a moment, then calls `onOver`.
+  }, [workspaceId, callId, free, qc]);
+
+  const reconnect = useCallback(async () => {
+    const r = await callCenterApi.acceptCall(workspaceId, callId);
+    const connect: OperatorConnectInfo | undefined = r.connect;
+    if (!connect || !r.token) return null;
+    onToken(r.token, connect);
+    return { token: r.token, connect };
+  }, [workspaceId, callId, onToken]);
+
+  return (
+    <OperatorMediaConsole
+      callId={callId}
+      callType={call.callType}
+      connect={call.connect}
+      token={call.token}
+      visitorName={row ? row.visitor_name || row.visitor_email || row.visitor_phone || null : call.visitorName}
+      onEnd={end}
+      onReconnect={reconnect}
+      externalEndedReason={endedReason}
+      onEndedConfirmed={onOver}
+      toolbarSlot={({ isLive }) => (
+        <>
+          <RecordingToolbarButton rec={recording} />
+          {isLive && (
+            <TransferCallDialog
+              workspaceId={workspaceId}
+              callId={callId}
+              enabled={transferEnabled}
+              variant="console"
+            />
+          )}
+        </>
+      )}
+      statusSlot={
+        // Only take a row of the operator's screen when recording is actually
+        // in play: available for this call, already captured, or failed and
+        // needing attention. A workspace with recording switched off gets no
+        // strip at all.
+        recording.effective || recording.hasArtifact || recording.state === 'failed'
+          ? <RecordingStatusStrip rec={recording} recordingsHref={`/${call.slug}/call-center/recordings`} />
+          : null
+      }
+    />
+  );
+}

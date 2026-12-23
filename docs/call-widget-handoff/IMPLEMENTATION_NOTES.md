@@ -447,6 +447,14 @@ below are ones the shipped clients already handle):
   ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
+- The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/
+  DeskCallContext.tsx`, mounted by `AppLayout` around the shell): one console, shown at the desk and, on every other
+  page or in another workspace, in a small window with the way back. No row, page or workspace opened meanwhile takes
+  the operator out of the room. The desk answers one call at a time (Answer is off on the others while a call is on),
+  and the browser asks before the page is closed or reloaded. After a reload the desk leads back: a call in progress
+  assigned to this operator (`GET /calls?status=active`) that is not open there and not in the line shows "Return to
+  the call", an ordinary accept. End in that console only leaves a call a colleague has taken (`takeover: false`),
+  whatever the operator's role.
 - The callback actions (`/callbacks/:id/assign`, `complete`, `cancel`) are compare-and-sets too: assign from `requested`
   or `scheduled`, complete and cancel from any open state. A colleague who got there first is `409
   callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action

@@ -215,7 +215,8 @@ function RetentionOverrideEditor({ row }: { row: AdminRecordingRow }) {
         input = { mode: 'unlimited', reason: reason.trim() || undefined };
       } else if (mode === 'days_from_now') {
         const n = Number(days);
-        if (!Number.isFinite(n) || n < 0 || n > 3650)
+        // An empty box is not a zero: 0 expires the recording at once and has to be typed.
+        if (!days.trim() || !Number.isFinite(n) || n < 0 || n > 3650)
           throw new Error(t('admin.voiceVideo.recordings.daysValidation' as TranslationKey));
         input = { mode: 'days_from_now', days: Math.floor(n), reason: reason.trim() || undefined };
       } else {

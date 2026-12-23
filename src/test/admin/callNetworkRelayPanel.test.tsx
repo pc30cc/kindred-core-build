@@ -275,10 +275,10 @@ describe('the rest of the network form', () => {
 
 describe('the Voice & Video page', () => {
   const o = en.admin.voiceVideo.overview;
-  function renderPage() {
+  function renderPage(at = '/admin/voice-video') {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[at]}>
           <I18nProvider initialLocale="en" initialTranslations={en}>
             <VoiceVideoPage />
           </I18nProvider>
@@ -288,6 +288,19 @@ describe('the Voice & Video page', () => {
   }
   // Radix tabs switch on mouse down (and on keyboard), not on click.
   const openTab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
+
+  it('opens on the tab its link names, and on the overview for one it does not know', async () => {
+    renderPage('/admin/voice-video?tab=queue-sla');
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe(en.admin.voiceVideo.tabs.queueSla);
+    cleanup();
+    renderPage('/admin/voice-video?tab=nothing');
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe(en.admin.voiceVideo.tabs.overview);
+  });
+
+  it('the queue timings say when they could not be read', async () => {
+    renderPage('/admin/voice-video?tab=queue-sla');
+    expect(await screen.findByText(en.admin.voiceVideo.loadFailed)).toBeTruthy();
+  });
 
   it('the overview names who gets the relay and how its credentials are made', async () => {
     replies.push(controlPlane(network()));
@@ -313,5 +326,18 @@ describe('the Voice & Video page', () => {
       expect(screen.getByRole('tab', { name: en.admin.voiceVideo.tabs.channels }).getAttribute('data-state')).toBe('active'),
     );
     expect(await screen.findByLabelText(c.turnSecret)).toBeTruthy();
+  });
+});
+
+describe('the general switches', () => {
+  it('a save, answered with the settings alone, keeps the readiness already shown', async () => {
+    await renderPanel();
+    const marks = () => document.querySelectorAll('svg.text-success').length;
+    const before = marks();
+    expect(before).toBeGreaterThan(0);
+    replies.push(on('PUT', '/api/admin/calls/control-plane', { control_plane: { ...CONTROL_PLANE, enabled: false } }));
+    fireEvent.click(screen.getAllByRole('switch')[0]);
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith({ title: c.saved }));
+    expect(marks()).toBe(before);
   });
 });

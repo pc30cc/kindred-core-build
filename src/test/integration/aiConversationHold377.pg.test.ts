@@ -161,7 +161,7 @@ suite('who holds the chat, on a real database (377)', () => {
       const cid = await conversation({ ai_state: 'ai_managed' });
       const take = async () => {
         await q(`UPDATE public.conversations SET assigned_to = $2 WHERE id = $1`, [cid, owner]);
-        await handoff.markHumanTakeover(config, { workspaceId: ws, conversationId: cid, reason: 'operator_replied' });
+        await handoff.markHumanTakeover(config, { workspaceId: ws, conversationId: cid, operatorId: owner, reason: 'operator_replied' });
       };
       const [, , commit] = await Promise.all([
         take(),

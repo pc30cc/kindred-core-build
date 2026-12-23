@@ -164,6 +164,11 @@ final class LocalFirstTests: XCTestCase {
         XCTAssertEqual(again?.messages.count, 1)
     }
 
+    /// Pictures are kept in the folder the clear empties and the page measures, and nowhere else.
+    func testPicturesHaveNoSecondCopyOnDisk() {
+        XCTAssertNil(ImageStore.sessionConfiguration().urlCache)
+    }
+
     func testAClearedCacheMakesTheNextThreadReadWhole() {
         var sync = ThreadSync()
         _ = sync.beginFetch()

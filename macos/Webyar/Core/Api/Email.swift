@@ -240,6 +240,13 @@ extension WebyarAPI {
         return data
     }
 
+    /// For public links: like the API client, nothing of what it fetches stays in a URLCache.
+    private static let publicFiles: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     private func fetchEmailAttachment(_ a: EmailAttachmentView) async throws -> Data {
         // The signed-in route first: it works for any provider (no public URL, private buckets) and
         // after a provider or CDN change. The public link is only for servers without it.
@@ -248,7 +255,7 @@ extension WebyarAPI {
         if raw.hasPrefix("/api/") { return try await client.bytes(raw) }
         guard let url = client.absolute(raw) else { throw ApiError(failure: .server, status: 404) }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await Self.publicFiles.data(from: url)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { throw ApiError(failure: .server, status: status) }
             return data

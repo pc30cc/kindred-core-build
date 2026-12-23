@@ -190,6 +190,7 @@ final class AppModel {
         // No permission prompt for notifications the platform does not allow.
         notifier.register(askPermission: config.system.notifications)
         FileCache.trimInBackground()
+        SystemURLCache.emptyInBackground()
         startCacheUpkeep()
         Log.write("launch \(Self.version)")
         await refreshPlatform()

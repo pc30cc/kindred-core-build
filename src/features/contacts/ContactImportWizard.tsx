@@ -23,6 +23,9 @@ interface Props {
 
 type Step = 'upload' | 'map' | 'preview' | 'done';
 
+type TextField = 'name' | 'email' | 'phone' | 'notes';
+type ImportedContact = Partial<Record<TextField, string>> & { tags?: string[]; metadata: Record<string, string> };
+
 export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) {
   const { t } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
@@ -79,10 +82,10 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
   };
 
   const buildContacts = () => {
-    const contacts: any[] = [];
+    const contacts: ImportedContact[] = [];
     let skipped = 0;
     rows.forEach((row) => {
-      const c: any = { metadata: {} };
+      const c: ImportedContact = { metadata: {} };
       headers.forEach((h, i) => {
         const target = mapping[h];
         const val = (row[i] ?? '').trim();
@@ -92,7 +95,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
         } else if (target === 'company') {
           c.metadata = { ...c.metadata, company: val };
         } else {
-          c[target] = val;
+          c[target as TextField] = val;
         }
       });
       if (!c.name && !c.email && !c.phone) {

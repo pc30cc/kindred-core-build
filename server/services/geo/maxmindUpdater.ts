@@ -92,7 +92,7 @@ async function acquireLease(config: ServerConfig): Promise<boolean> {
   if (!existing) {
     const { error } = await sb
       .from('app_runtime_config')
-      .insert({ key: LOCK_KEY, value: { lease_until: leaseUntil } as any });
+      .insert({ key: LOCK_KEY, value: { lease_until: leaseUntil } });
     // A concurrent replica may have inserted first — fall through to the
     // conditional update below, which will then correctly refuse.
     if (!error) return true;
@@ -101,7 +101,7 @@ async function acquireLease(config: ServerConfig): Promise<boolean> {
   // already expired. Two replicas racing here → exactly one gets a row back.
   const { data } = await sb
     .from('app_runtime_config')
-    .update({ value: { lease_until: leaseUntil } as any })
+    .update({ value: { lease_until: leaseUntil } })
     .eq('key', LOCK_KEY)
     .lt('value->>lease_until', now.toISOString())
     .select('key');
@@ -113,7 +113,7 @@ async function releaseLease(config: ServerConfig): Promise<void> {
     const sb = getServiceClient(config);
     await sb
       .from('app_runtime_config')
-      .update({ value: { lease_until: new Date(0).toISOString() } as any })
+      .update({ value: { lease_until: new Date(0).toISOString() } })
       .eq('key', LOCK_KEY);
   } catch { /* best effort */ }
 }

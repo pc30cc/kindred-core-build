@@ -126,7 +126,7 @@ export function exportContactsToCSV(contacts: Contact[], columns?: string[]): st
         let val: unknown = '';
         if (col === 'tags') val = (c.tags ?? []).join('|');
         else if (col === 'company') val = getCompanyFromMetadata(c) ?? '';
-        else val = (c as any)[col] ?? '';
+        else val = c[col as keyof Contact] ?? '';
         const s = String(val ?? '').replace(/"/g, '""');
         return /[",\n]/.test(s) ? `"${s}"` : s;
       })

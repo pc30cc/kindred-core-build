@@ -36,7 +36,7 @@ export async function readIpCache(
     .eq('ip_hash', ipHash)
     .maybeSingle();
   if (!data) return null;
-  if (data.expires_at && new Date(data.expires_at as any).getTime() < Date.now()) return null;
+  if (data.expires_at && new Date(data.expires_at).getTime() < Date.now()) return null;
   return {
     source: data.source,
     country_code: data.country_code,

@@ -20,7 +20,7 @@ export interface MapGeoSettings {
   presence: { heartbeat_interval_ms: number; live_refresh_ms: number; stale_after_ms: number };
 }
 
-async function call<T>(method: string, path: string, body?: any): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_BASE}/api/admin/map-geo${path}`, {credentials: 'include',
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -60,7 +60,7 @@ export interface MaxmindRuntimeHealth {
   };
   degraded: boolean;
   degraded_reason: string | null;
-  tiles: any;
+  tiles?: { configured: boolean; health_status: string };
 }
 
 export interface MaxmindUpdateResult {
@@ -76,7 +76,7 @@ export const mapGeoApi = {
   getSettings: () => call<{ settings: MapGeoSettings }>('GET', '/settings'),
   updateSettings: (patch: Partial<MapGeoSettings>) => call<{ settings: MapGeoSettings }>('PUT', '/settings', patch),
   health: () => call<MaxmindRuntimeHealth>('GET', '/health'),
-  testResolve: (ip: string) => call<any>('POST', '/test-resolve', { ip }),
+  testResolve: (ip: string) => call<unknown>('POST', '/test-resolve', { ip }),
   runUpdate: () => call<MaxmindUpdateResult>('POST', '/maxmind/run-update'),
   purgeCache: () => call<{ ok: boolean; purged: number }>('POST', '/cache/purge'),
 };

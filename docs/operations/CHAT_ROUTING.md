@@ -100,7 +100,9 @@ only while unassigned).
 **When a chat is routed.** At the visitor's first message, unless an AI will
 answer it (the AI is off by default; `suggest_only` never answers;
 `auto_reply_when_offline` answers only while nobody is online). When the AI
-does answer, the chat is routed when it hands over. A message left in the
+does answer, the chat is routed when it hands over. The AI answers text: a
+file sent without any hands the chat to the team there and then, unless the
+AI is composing its answer to the question before it. A message left in the
 widget's leave-a-message form is routed too (no visitor notice: the form
 confirmed it), waiting for the ticker when nobody can take it. The away
 thread's first message while the visitor has a live conversation joins that
@@ -298,7 +300,8 @@ chats close at the platform default.
 one replica takes the `chat_routing` lease (`tickerLease`, as the other
 tickers) and asks `chat_routing_due()` for up to 100 due rows of each kind:
 
-- `prechat`: the pre-chat wait ran out (two minutes): route anyway;
+- `prechat`: the pre-chat wait ran out (two minutes): route anyway, and again
+  every two minutes until an attempt comes to an outcome (406);
 - `waiting`: a chat nobody could take: try again. The rows whose retry fell
   due longest ago go first, so more than 100 waiting chats take turns; a
   pass's rows are tried oldest wait first, and a workspace where nobody of
@@ -308,7 +311,8 @@ tickers) and asks `chat_routing_due()` for up to 100 due rows of each kind:
   25 seconds, an older one every 2 minutes; one that nothing but the ticker
   touched for 24 hours is forgotten (it stays in Unassigned, and the
   visitor's next message routes it again), as released chats are;
-- `timeout`: an assignee missed the first-response timeout: reassign.
+- `timeout`: an assignee missed the first-response timeout: reassign, unless
+  they have answered by the time it is their turn (406).
 
 Every step is idempotent (the assignment is `chat_route_claim`'s
 compare-and-set; due rows are handed out under `SKIP LOCKED`), so the lease

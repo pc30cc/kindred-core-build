@@ -504,6 +504,18 @@ describe('widgetapi-10 — the widget’s call queue', () => {
   });
 });
 
+describe('a file with no text', () => {
+  it('is routing\'s, not a question for the AI; a message with text is the AI\'s as before', async () => {
+    const conv = conversation();
+    expect((await send({ attachment_id: randomUUID(), client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
+    expect(state.routed).toEqual([expect.objectContaining({ conversationId: conv.id, fileOnly: true })]);
+    expect(state.aiRuns).toEqual([]);
+    expect((await send({ message: 'سلام', client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
+    expect(state.routed[1]).toMatchObject({ fileOnly: false });
+    expect(state.aiRuns).toHaveLength(1);
+  });
+});
+
 describe('frontend-3 — the visitor’s page URL is an http(s) one', () => {
   it('a javascript: page is not kept; an https one is', async () => {
     const pageOf = async (url: string, cmid: string) => {

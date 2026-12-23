@@ -244,6 +244,11 @@ describe('the close committed before the message', () => {
     await processInboundMessage(config, inbound({ text: '', attachments: [{ fileId: 'f-1', kind: 'voice' }] }));
     expect(rowOf(old.id).status).toBe('open');
     expect(messagesOf(old.id)).toHaveLength(1);
+    // The AI answers text: routing hears that there is none.
+    expect(state.aiRuns).toEqual([]);
+    expect(state.routed).toEqual([expect.objectContaining({ conversationId: old.id, fileOnly: true })]);
+    await processInboundMessage(config, inbound({ text: 'سلام' }));
+    expect(state.routed.at(-1)).toMatchObject({ fileOnly: false });
   });
 
   it('past the grace, or after an operator\'s close, the message starts a new conversation, as before', async () => {

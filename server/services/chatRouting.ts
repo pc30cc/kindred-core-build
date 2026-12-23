@@ -1008,12 +1008,17 @@ export async function routeConversationToOperator(
 ): Promise<RouteResult> {
   try {
     const sb = getServiceClient(config);
-    const { data: conv } = await sb
+    const { data: conv, error: readError } = await sb
       .from('conversations')
       .select('id, assigned_to, status, is_spam, contact_id, metadata')
       .eq('id', args.conversationId)
       .eq('workspace_id', args.workspaceId)
       .maybeSingle();
+    if (readError) {
+      // Unread, so nothing is decided: the ticker tries again.
+      await recordWait(config, args.workspaceId, args.conversationId, 'all_busy', opts.fromTicker === true);
+      return { outcome: 'error', assignedTo: null };
+    }
     if (!conv) return { outcome: 'error', assignedTo: null };
     const row = conv as { assigned_to?: string | null; status?: string | null; is_spam?: boolean | null; contact_id?: string | null };
     let metadata = ((conv as { metadata?: Record<string, unknown> | null }).metadata || {}) as Record<string, unknown>;
@@ -1400,17 +1405,23 @@ export async function aiWillAnswer(
  * queue notice for this message (routing_notice_sent, as routeOfflineCapture).
  * Only when routing runs: a thread the AI answers keeps its notices for the
  * AI's handoff.
+ *
+ * `fileOnly`: the message is a file with no text. The AI answers text alone,
+ * so a conversation it would answer goes to the team with it, as an AI
+ * handoff does (needs_human, the team's phones told once), and routing hands
+ * it out. Not while an AI turn is running there: the file belongs to the
+ * question that turn is answering.
  */
 export function routeHumanBoundConversation(
   config: ServerConfig,
-  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean },
+  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean; fileOnly?: boolean },
 ): Promise<RouteResult | null> {
   return coalesce(`route-human:${args.workspaceId}:${args.conversationId}`, () => routeHumanBoundConversationNow(config, args));
 }
 
 async function routeHumanBoundConversationNow(
   config: ServerConfig,
-  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean },
+  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean; fileOnly?: boolean },
 ): Promise<RouteResult | null> {
   try {
     const { data } = await getServiceClient(config)
@@ -1471,7 +1482,18 @@ async function routeHumanBoundConversationNow(
     // have heard of it).
     if (metadata.routing_pending === true && !prechatWaitOver(metadata)) return null;
     if (aiAnswers === null) aiAnswers = await aiWillAnswer(config, args.workspaceId, metadata, args.platformAiOff);
-    if (aiAnswers) return null;
+    if (aiAnswers) {
+      if (args.fileOnly !== true) return null;
+      const { isAiTurnRunning } = await import('./ai-agent/engine.js');
+      if (isAiTurnRunning(args.conversationId)) return null;
+      const { commitNeedsHuman } = await import('./ai-agent/handoffState.js');
+      const commit = await commitNeedsHuman(config, {
+        workspaceId: args.workspaceId, conversationId: args.conversationId, reason: 'fallback',
+      });
+      if (!commit.ok) return null;
+      if (commit.routingDeferred) return { outcome: 'routing_deferred', assignedTo: null };
+      return await routeConversationToOperator(config, { workspaceId: args.workspaceId, conversationId: args.conversationId });
+    }
     if (args.quiet === true && metadata.routing_notice_sent !== true) {
       await patchConversationMetadata(config, args.conversationId, { routing_notice_sent: true }, args.workspaceId);
     }

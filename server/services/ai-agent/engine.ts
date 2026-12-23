@@ -80,6 +80,11 @@ export async function maybeRunAiAssistantAfterVisitorMessage(
   return run;
 }
 
+/** Whether this process is composing an AI answer in the conversation right now. */
+export function isAiTurnRunning(conversationId: string): boolean {
+  return inFlightByConversation.has(conversationId);
+}
+
 async function runGuarded(
   config: ServerConfig,
   input: MaybeRunInput,

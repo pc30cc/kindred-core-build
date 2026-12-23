@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   planAllows: true,
   /** The plan read fails (resolveWidgetCapability's onUnreadable). */
   planUnreadable: false,
+  aiTurns: new Set<string>(),
   handoffs: [] as Array<Record<string, unknown>>,
   /** chat_route_claim answers with an error (a timeout, a blip). */
   claimFails: false,
@@ -84,6 +85,8 @@ vi.mock('../../../server/services/observability/tickerLease.js', () => ({
   releaseTickerLease: async () => {},
 }));
 
+vi.mock('../../../server/services/ai-agent/engine.js', () => ({ isAiTurnRunning: (id: string) => state.aiTurns.has(id) }));
+
 const routing = await import('../../../server/services/chatRouting.js');
 const { runChatRoutingOnce } = await import('../../../server/services/chatRoutingTicker.js');
 const { invalidateDepartmentCache } = await import('../../../server/services/calls/departments.js');
@@ -117,6 +120,7 @@ beforeEach(() => {
   state.planAllows = true;
   state.planUnreadable = false;
   state.handoffs = [];
+  state.aiTurns.clear();
   state.claimFails = false;
   state.platformAllowed = true;
   state.teamOffline = false;
@@ -204,6 +208,38 @@ describe('R-01 a conversation no AI will answer is routed at the visitor\'s mess
     state.platformAllowed = false;
     const gated = conversation();
     expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: gated.id as string }))?.assignedTo).toBe(ALI);
+  });
+
+  it('a file with no text the AI would be left with goes to the team, told once; not while an AI turn is running', async () => {
+    state.presence.set(ALI, here());
+    settings({ enabled: true, mode: 'auto_reply_always' });
+    const file = (c: Row) => routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string, fileOnly: true });
+    const held = conversation({ ai_state: 'ai_managed', managed_by_ai: true });
+    expect(await file(held)).toEqual({ outcome: 'assigned_auto', assignedTo: ALI });
+    expect(held.metadata).toMatchObject({ ai_state: 'needs_human', managed_by_ai: false, ai_handoff_requested: true });
+    // Nobody can take it: the handoff notification is the team's, once however many files follow.
+    state.presence.clear();
+    const waiting = conversation({ ai_state: 'ai_managed' });
+    expect((await file(waiting))?.outcome).toBe('no_eligible_agent');
+    await file(waiting);
+    expect(state.handoffs.filter((h) => h.conversationId === waiting.id)).toHaveLength(1);
+    // The question before it is being answered: the file is the AI's.
+    state.presence.set(ALI, here());
+    state.aiTurns.add('c-busy');
+    const busy = conversation({ ai_state: 'ai_managed' }, { id: 'c-busy' });
+    expect(await file(busy)).toBeNull();
+    expect(busy).toMatchObject({ assigned_to: null, metadata: { ai_state: 'ai_managed' } });
+  });
+
+  it('a file with no text waits for the pre-chat form as any handoff does', async () => {
+    state.presence.set(ALI, here());
+    settings({ enabled: true, mode: 'auto_reply_always' });
+    state.db.tables.widget_prechat_settings = [{ workspace_id: WS, ask_name: true, ask_email: false, ask_phone: false, prechat_timing: 'after_handoff' }];
+    const c = conversation({ ai_state: 'ai_managed' });
+    expect(await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string, fileOnly: true }))
+      .toEqual({ outcome: 'routing_deferred', assignedTo: null });
+    expect(c.metadata).toMatchObject({ ai_state: 'needs_human', routing_pending: true });
+    expect(c.assigned_to).toBeNull();
   });
 
   it('an AI-held thread routing gives to a person leaves the AI\'s queue (it would be hidden from the Inbox)', async () => {

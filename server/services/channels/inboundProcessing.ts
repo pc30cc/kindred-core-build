@@ -681,6 +681,7 @@ export async function processInboundMessage(
         conversationId: conversation.id,
         platformAiOff: aiAllowed ? undefined : true,
         reopened: lifecycle.transition === 'reopened_resolved',
+        fileOnly: !(aiPromptOverride || input.text.trim()),
       });
     }
 

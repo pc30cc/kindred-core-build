@@ -772,6 +772,8 @@ final class EmailComposeModel {
     @ObservationIgnored private var threadID: String?
     @ObservationIgnored private var provider: String?
     @ObservationIgnored private var started = false
+    /// The mail as it was last sent, with the id it went under; see `identified`.
+    @ObservationIgnored private var lastAttempt: EmailDraft?
     @ObservationIgnored private let makeID: () -> String
 
     init(api: any EmailAPI = Backend.current, makeID: @escaping () -> String = { UUID().uuidString }) {
@@ -780,8 +782,11 @@ final class EmailComposeModel {
     }
 
     /// `mailbox` is the workspace's own address (left out of a reply's To
-    /// and Cc); `provider` the mailbox the mail goes from.
-    func start(workspaceID: String, sourceThreadID: String?, mode: EmailReplyMode?, mailbox: String?, provider: String?) async {
+    /// and Cc); `provider` the mailbox the mail goes from; `folder` where the
+    /// thread was opened, since the server looks for it in no other.
+    func start(
+        workspaceID: String, sourceThreadID: String?, mode: EmailReplyMode?, mailbox: String?, provider: String?, folder: String?
+    ) async {
         guard !started else { return }
         started = true
         self.workspaceID = workspaceID
@@ -794,7 +799,7 @@ final class EmailComposeModel {
         // read: it must not go out as a new conversation because of a failed read.
         if mode != .forward { threadID = sourceThreadID }
         do {
-            let response = try await api.emailThread(workspaceID: workspaceID, threadID: sourceThreadID, mailbox: provider, folder: nil)
+            let response = try await api.emailThread(workspaceID: workspaceID, threadID: sourceThreadID, mailbox: provider, folder: folder)
             let prefill = Self.prefill(mode, thread: response.thread, messages: response.messages, mailbox: mailbox, language: language)
             threadID = prefill.threadID
             fields = ComposeFields(
@@ -865,25 +870,35 @@ final class EmailComposeModel {
         error = nil
         defer { sending = false }
         let body = fields.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = identified(EmailDraft(
+            threadID: threadID,
+            to: EmailAddressing.list(fields.to),
+            cc: EmailAddressing.list(fields.cc),
+            bcc: EmailAddressing.list(fields.bcc),
+            subject: fields.subject.trimmingCharacters(in: .whitespacesAndNewlines),
+            // The server needs a body; a mail of attachments alone still says something.
+            body: body.isEmpty ? " " : body,
+            attachments: attachments.compactMap(\.staged)
+        ))
         do {
-            try await api.sendEmailDraft(
-                workspaceID: workspace,
-                draft: EmailDraft(
-                    threadID: threadID,
-                    to: EmailAddressing.list(fields.to),
-                    cc: EmailAddressing.list(fields.cc),
-                    bcc: EmailAddressing.list(fields.bcc),
-                    subject: fields.subject.trimmingCharacters(in: .whitespacesAndNewlines),
-                    // The server needs a body; a mail of attachments alone still says something.
-                    body: body.isEmpty ? " " : body,
-                    attachments: attachments.compactMap(\.staged)
-                ),
-                mailbox: provider
-            )
+            try await api.sendEmailDraft(workspaceID: workspace, draft: draft, mailbox: provider)
             sent = true
         } catch {
             self.error = emailErrorText(error, language: language)
         }
+    }
+
+    /// `draft` with its id: the last attempt's when it is the same mail, a new
+    /// one once anything in it changed. A send whose answer was lost may have
+    /// gone out, and the server knows it only by its id; but it may answer a
+    /// repeated id with the mail it already has, so a corrected mail must not
+    /// carry the old one.
+    private func identified(_ draft: EmailDraft) -> EmailDraft {
+        var named = draft
+        named.requestID = lastAttempt?.requestID
+        if named != lastAttempt { named.requestID = makeID() }
+        lastAttempt = named
+        return named
     }
 
     private static let re = try! NSRegularExpression(pattern: "^(re|پاسخ|ynt|yanıt)\\s*:", options: .caseInsensitive)

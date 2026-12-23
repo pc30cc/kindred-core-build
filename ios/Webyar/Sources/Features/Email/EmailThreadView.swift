@@ -189,7 +189,7 @@ struct EmailThreadView: View {
 
     private func replyButton(_ title: String, icon: String, prominent: Bool, mode: EmailReplyMode) -> some View {
         Button {
-            composing = EmailComposeRequest(sourceThreadID: ref.id, mode: mode, provider: provider)
+            composing = EmailComposeRequest(sourceThreadID: ref.id, mode: mode, provider: provider, folder: ref.folder)
         } label: {
             HStack(spacing: Theme.Space.xs) {
                 Image(systemName: icon)

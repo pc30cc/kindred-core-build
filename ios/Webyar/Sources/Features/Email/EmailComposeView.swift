@@ -350,7 +350,8 @@ struct EmailComposeView: View {
             sourceThreadID: request.sourceThreadID,
             mode: request.mode,
             mailbox: inbox.address,
-            provider: provider
+            provider: provider,
+            folder: request.folder
         )
         if model.ready, request.mode == nil || request.mode == .forward { focus = .to }
     }

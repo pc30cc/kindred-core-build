@@ -26,9 +26,12 @@ private actor MailServer: EmailAPI {
 
     private(set) var pageReads: [(filter: EmailListFilter, before: String?, mailbox: String?, folder: String?)] = []
     private(set) var threadReads: [String] = []
+    private(set) var threadFolders: [String?] = []
     private(set) var reads: [(id: String, read: Bool)] = []
     private(set) var stars: [(id: String, starred: Bool)] = []
     private(set) var sent: [(draft: EmailDraft, mailbox: String?)] = []
+    /// Every send asked for, the refused ones too.
+    private(set) var attempts: [EmailDraft] = []
     private(set) var changeReads: [String] = []
 
     func set(threads: [EmailThreadSummary], provider: String = "gmail", folder: String = "inbox") {
@@ -67,6 +70,7 @@ private actor MailServer: EmailAPI {
 
     func emailThread(workspaceID: String, threadID: String, mailbox: String?, folder: String?) async throws -> EmailThreadResponse {
         threadReads.append(threadID)
+        threadFolders.append(folder)
         guard let body = bodies[threadID] else { throw APIError.server(status: 404, message: "thread_not_found") }
         return body
     }
@@ -82,6 +86,7 @@ private actor MailServer: EmailAPI {
     }
 
     func sendEmailDraft(workspaceID: String, draft: EmailDraft, mailbox: String?) async throws {
+        attempts.append(draft)
         if let writeFailure { throw writeFailure }
         sent.append((draft, mailbox))
     }
@@ -415,7 +420,7 @@ final class EmailComposeModelTests: XCTestCase {
     func testWhatStopsAMailIsSaidBeforeItGoes() async {
         let server = MailServer()
         let model = EmailComposeModel(api: server)
-        await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: "gmail")
+        await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: "gmail", folder: nil)
         XCTAssertEqual(model.problem(), EmailStr.needsRecipient(.en))
         model.fields.to = "sara@x.com, nope"
         XCTAssertEqual(model.problem(), EmailStr.invalidAddresses(.en, "nope"))
@@ -436,7 +441,7 @@ final class EmailComposeModelTests: XCTestCase {
         let server = MailServer()
         await server.set(body: EmailThreadResponse(thread: thread("t1", subject: "Order 42"), messages: trail))
         let model = EmailComposeModel(api: server, makeID: { "local-1" })
-        await model.start(workspaceID: "w1", sourceThreadID: "t1", mode: .replyAll, mailbox: "shop@acme.com", provider: "gmail")
+        await model.start(workspaceID: "w1", sourceThreadID: "t1", mode: .replyAll, mailbox: "shop@acme.com", provider: "gmail", folder: nil)
         XCTAssertTrue(model.ready)
         XCTAssertEqual(model.fields.to, "sara@x.com")
         XCTAssertEqual(model.fields.cc, "ali@x.com")
@@ -461,7 +466,7 @@ final class EmailComposeModelTests: XCTestCase {
     func testAReplyStaysOnItsThreadEvenIfTheThreadCouldNotBeRead() async {
         let server = MailServer()
         let model = EmailComposeModel(api: server)
-        await model.start(workspaceID: "w1", sourceThreadID: "gone", mode: .reply, mailbox: nil, provider: nil)
+        await model.start(workspaceID: "w1", sourceThreadID: "gone", mode: .reply, mailbox: nil, provider: nil, folder: nil)
         XCTAssertTrue(model.ready)
         XCTAssertNotNil(model.error)
         model.fields = ComposeFields(to: "sara@x.com", subject: "Re: x", body: "")
@@ -474,12 +479,63 @@ final class EmailComposeModelTests: XCTestCase {
     func testARefusedSendIsSaidAndNothingIsLost() async {
         let server = MailServer()
         let model = EmailComposeModel(api: server)
-        await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: nil)
+        await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: nil, folder: nil)
         model.fields = ComposeFields(to: "sara@x.com", subject: "Hi", body: "Body")
         await server.failWrites(.server(status: 502, message: nil))
         await model.send()
         XCTAssertFalse(model.sent)
         XCTAssertNotNil(model.error)
         XCTAssertEqual(model.fields.body, "Body")
+    }
+
+    func testAThreadIsReadInTheFolderItWasOpenedFrom() async {
+        for (mode, folder) in [(EmailReplyMode.reply, "spam"), (.replyAll, "trash"), (.forward, "label:L1")] {
+            let server = MailServer()
+            await server.set(body: EmailThreadResponse(thread: thread("t1", subject: "Order 42"), messages: trail))
+            let model = EmailComposeModel(api: server)
+            await model.start(workspaceID: "w1", sourceThreadID: "t1", mode: mode, mailbox: "shop@acme.com", provider: "gmail", folder: folder)
+            let folders = await server.threadFolders
+            XCTAssertEqual(folders, [folder])
+        }
+    }
+
+    func testTheSameMailTriedAgainKeepsItsIdAndAChangedOneGetsItsOwn() async {
+        let server = MailServer()
+        let model = EmailComposeModel(api: server)
+        await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: nil, folder: nil)
+        model.fields = ComposeFields(to: "sara@x.com", subject: "Hi", body: "Body")
+        await server.failWrites(.transport)
+        await model.send()
+        await model.send()
+        model.fields.body = "Body, corrected"
+        await model.send()
+        await model.attach(data: Data(count: 4), filename: "a.pdf", contentType: "application/pdf")
+        await model.send()
+        await server.failWrites(nil)
+        await model.send()
+        XCTAssertTrue(model.sent)
+
+        let ids = await server.attempts.map(\.requestID)
+        XCTAssertEqual(ids.count, 5)
+        XCTAssertEqual(ids[0], ids[1], "a mail whose answer was lost may have gone out")
+        XCTAssertNotEqual(ids[1], ids[2], "a corrected mail is another mail")
+        XCTAssertNotEqual(ids[2], ids[3], "and so is one with a file more")
+        XCTAssertEqual(ids[3], ids[4])
+        // What the server takes for one: 8 to 100 letters, digits and hyphens.
+        for id in ids {
+            XCTAssertNotNil(id?.range(of: "^[A-Za-z0-9-]{8,100}$", options: .regularExpression), "\(id ?? "none")")
+        }
+    }
+
+    func testTwoMailsNeverShareAnId() async {
+        let server = MailServer()
+        for _ in 0..<2 {
+            let model = EmailComposeModel(api: server)
+            await model.start(workspaceID: "w1", sourceThreadID: nil, mode: nil, mailbox: nil, provider: nil, folder: nil)
+            model.fields = ComposeFields(to: "sara@x.com", subject: "Hi", body: "Body")
+            await model.send()
+        }
+        let ids = await server.attempts.map(\.requestID)
+        XCTAssertEqual(Set(ids).count, 2)
     }
 }

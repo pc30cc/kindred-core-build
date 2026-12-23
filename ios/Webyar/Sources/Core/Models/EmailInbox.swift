@@ -271,6 +271,9 @@ struct EmailDraft: Hashable, Sendable {
     var subject: String
     var body: String
     var attachments: [StagedEmailAttachment] = []
+    /// This mail's own id. The server sends one id once, so the same mail
+    /// tried again after a lost answer does not reach the customer twice.
+    var requestID: String?
 }
 
 /// The connected mailbox, from before `/mailboxes`: what a server that does

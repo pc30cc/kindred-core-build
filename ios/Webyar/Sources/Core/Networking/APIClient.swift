@@ -1069,6 +1069,7 @@ actor APIClient {
         let subject: String
         let text_body: String
         let attachments: [StagedEmailAttachment]?
+        let client_request_id: String?
     }
 
     func sendEmailDraft(workspaceID: String, draft: EmailDraft, mailbox: String?) async throws {
@@ -1082,7 +1083,8 @@ actor APIClient {
                 bcc: draft.bcc.isEmpty ? nil : draft.bcc,
                 subject: draft.subject,
                 text_body: draft.body,
-                attachments: draft.attachments.isEmpty ? nil : draft.attachments
+                attachments: draft.attachments.isEmpty ? nil : draft.attachments,
+                client_request_id: draft.requestID
             )
         )
         // A Gmail reply is sent to Google within this request, carrying its

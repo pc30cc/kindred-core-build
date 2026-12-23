@@ -7,7 +7,8 @@ export interface MapGeoSettings {
     enabled: boolean;
     default_provider: string;
     allow_centroid_fallback: boolean;
-    raw_ip_retention_days: number;
+    /** null: the field is empty on the page; the server refuses it. */
+    raw_ip_retention_days: number | null;
     auto_enrich_on_session_create: boolean;
     cache_ttl_seconds: number;
   };

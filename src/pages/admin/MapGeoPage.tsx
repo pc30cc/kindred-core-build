@@ -310,6 +310,9 @@ export default function MapGeoPage() {
     );
   }
 
+  // Saving a period removes the raw IPs older than it: an emptied field is not 0.
+  const retentionDays = draft.geo.raw_ip_retention_days;
+  const retentionDaysValid = retentionDays !== null && Number.isInteger(retentionDays) && retentionDays >= 0 && retentionDays <= 365;
   const tilesUnconfigured = !settings.tiles.url_template;
   const currentPreset = TILE_PRESETS.find((p) => p.url === settings.tiles.url_template);
   const tilesHealthLabel = (status: string) => (
@@ -320,7 +323,7 @@ export default function MapGeoPage() {
   );
 
   /** Footer with Save / Reset for one or more sections of the draft. */
-  const SectionFooter = ({ sections }: { sections: (keyof MapGeoSettings)[] }) => {
+  const SectionFooter = ({ sections, valid = true }: { sections: (keyof MapGeoSettings)[]; valid?: boolean }) => {
     const dirty = sections.some((s) => isDirty(s));
     return (
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
@@ -331,7 +334,7 @@ export default function MapGeoPage() {
           <Button variant="ghost" size="sm" onClick={() => sections.forEach(resetSection)} disabled={!dirty || saving}>
             <Undo2 className="h-4 w-4 me-2" />{t('admin.mapGeo.actions.reset')}
           </Button>
-          <Button size="sm" onClick={() => saveSections(sections)} disabled={!dirty || saving}>
+          <Button size="sm" onClick={() => saveSections(sections)} disabled={!dirty || !valid || saving}>
             {saving ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : <Save className="h-4 w-4 me-2" />}
             {t('admin.mapGeo.actions.save')}
           </Button>
@@ -419,9 +422,10 @@ export default function MapGeoPage() {
                 </Select></div>
               <div className="flex items-center justify-between gap-4"><Label>{t('admin.mapGeo.geo.allowCentroidFallback')}</Label>
                 <Switch checked={draft.geo.allow_centroid_fallback} onCheckedChange={(v) => setField('geo', { allow_centroid_fallback: v })} /></div>
-              <div className="space-y-2"><Label>{t('admin.mapGeo.geo.rawIpRetentionDays')}</Label>
-                <Input type="number" min={0} max={365} value={draft.geo.raw_ip_retention_days}
-                  onChange={(e) => setField('geo', { raw_ip_retention_days: Number(e.target.value) })} />
+              <div className="space-y-2"><Label htmlFor="raw-ip-retention-days">{t('admin.mapGeo.geo.rawIpRetentionDays')}</Label>
+                <Input id="raw-ip-retention-days" type="number" min={0} max={365} value={draft.geo.raw_ip_retention_days ?? ''}
+                  aria-invalid={!retentionDaysValid}
+                  onChange={(e) => setField('geo', { raw_ip_retention_days: e.target.value === '' ? null : Number(e.target.value) })} />
                 <p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.rawIpRetentionHint')}</p></div>
               <div className="flex items-center justify-between gap-4">
                 <div className="min-w-0"><Label>{t('admin.mapGeo.geo.autoEnrich')}</Label><p className="text-xs text-muted-foreground">{t('admin.mapGeo.geo.autoEnrichHint')}</p></div>
@@ -429,7 +433,7 @@ export default function MapGeoPage() {
               <div className="space-y-2"><Label>{t('admin.mapGeo.geo.cacheTtlSeconds')}</Label>
                 <Input type="number" value={draft.geo.cache_ttl_seconds}
                   onChange={(e) => setField('geo', { cache_ttl_seconds: Number(e.target.value) })} /></div>
-              <SectionFooter sections={['geo']} />
+              <SectionFooter sections={['geo']} valid={retentionDaysValid} />
             </div>
           </AdminPanel>
         </TabsContent>

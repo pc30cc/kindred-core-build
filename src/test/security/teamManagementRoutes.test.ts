@@ -108,6 +108,7 @@ function fakeClient() {
       // inside one database function so it cannot half-happen. The stub does
       // the part this test can observe.
       if (name === 'offboard_workspace_member') {
+        if (db.__offboardError) return { data: null, error: { message: db.__offboardError } };
         db.workspace_members = (db.workspace_members || []).filter(
           (m) => !(m.workspace_id === args._workspace_id && m.user_id === args._user_id),
         );
@@ -121,7 +122,7 @@ function fakeClient() {
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 
 vi.mock('../../../server/middleware/adminBypass.js', () => ({
-  isGlobalAdmin: async () => false,
+  isGlobalAdmin: async (_config: unknown, userId: string) => db.__platformAdmins?.includes(userId) ?? false,
 }));
 
 vi.mock('../../../server/services/auth/sessions.js', () => ({
@@ -490,6 +491,76 @@ describe('Owner/admin privilege boundary — ADMIN cannot touch ownership', () =
       { token: 'owner-token' },
     );
     expect(remove.status).toBe(200);
+  });
+});
+
+describe('admins are the owner\'s to manage', () => {
+  // The rule of invitations and offboarding (wi_can_manage_invitation), kept
+  // by the role change and the suspension too: an admin manages everybody
+  // else, only the owner makes, changes, suspends or removes an admin.
+  const OTHER_ADMIN = crypto.randomUUID();
+  let otherAdminRowId: string;
+  const roleOf = (id: string) => db.workspace_members.find((m: Row) => m.id === id)?.role;
+  const patchRole = (id: string, role: string, token: string) => call(
+    'PATCH', `/api/workspace-members/${id}?workspaceId=${WS}`, { token, body: { role } });
+  const suspend = (id: string, suspended: boolean, token: string) => call(
+    'PATCH', `/api/workspace-members/${id}/suspension?workspaceId=${WS}`, { token, body: { suspended } });
+
+  beforeEach(() => {
+    otherAdminRowId = crypto.randomUUID();
+    db.workspace_members.push({
+      id: otherAdminRowId, workspace_id: WS, user_id: OTHER_ADMIN, role: 'admin', created_at: new Date().toISOString(),
+    });
+  });
+
+  it('an admin makes nobody an admin', async () => {
+    const res = await patchRole(agentMemberRowId, 'admin', 'admin-token');
+    expect(res.status).toBe(403);
+    expect(res.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    expect(roleOf(agentMemberRowId)).toBe('agent');
+  });
+
+  it('an admin changes no other admin: not the role, not the suspension', async () => {
+    const demoted = await patchRole(otherAdminRowId, 'viewer', 'admin-token');
+    expect(demoted.status).toBe(403);
+    expect(demoted.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    expect(roleOf(otherAdminRowId)).toBe('admin');
+
+    for (const suspended of [true, false]) {
+      const res = await suspend(otherAdminRowId, suspended, 'admin-token');
+      expect(res.status).toBe(403);
+      expect(res.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    }
+    expect(db.workspace_members.find((m: Row) => m.id === otherAdminRowId)).not.toHaveProperty('suspended_at');
+  });
+
+  it('an admin still manages everybody else', async () => {
+    expect((await patchRole(agentMemberRowId, 'viewer', 'admin-token')).status).toBe(200);
+    expect(roleOf(agentMemberRowId)).toBe('viewer');
+    expect((await suspend(agentMemberRowId, true, 'admin-token')).status).toBe(200);
+  });
+
+  it('the owner and the platform\'s admin manage admins', async () => {
+    expect((await suspend(otherAdminRowId, true, 'owner-token')).status).toBe(200);
+    expect((await patchRole(otherAdminRowId, 'viewer', 'owner-token')).status).toBe(200);
+    db.__platformAdmins = [OUTSIDER];
+    expect((await patchRole(otherAdminRowId, 'admin', 'outsider-token')).status).toBe(200);
+    expect(roleOf(otherAdminRowId)).toBe('admin');
+  });
+
+  // Removal is decided by offboard_workspace_member; the route says it in the
+  // same words as the routes above.
+  it.each([
+    ['FORBIDDEN_ROLE_ESCALATION', 403, 'FORBIDDEN_ROLE_ESCALATION'],
+    ['CANNOT_REMOVE_WORKSPACE_OWNER', 403, 'cannot_remove_owner'],
+    ['MEMBER_NOT_FOUND', 404, 'member_not_found'],
+    ['connection terminated', 500, 'connection terminated'],
+  ])('a removal refused with %s answers %i', async (raised, status, error) => {
+    db.__offboardError = raised;
+    const res = await call('DELETE', `/api/workspace-members/${otherAdminRowId}?workspaceId=${WS}`, { token: 'admin-token' });
+    expect(res.status).toBe(status);
+    expect(res.json.error).toBe(error);
+    expect(roleOf(otherAdminRowId)).toBe('admin');
   });
 });
 

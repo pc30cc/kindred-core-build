@@ -428,6 +428,7 @@ export function InvitationManagement({
           workspaceId={workspaceId}
           mode={mode}
           invitation={editing}
+          grantsAdmin={myRole !== 'admin'}
           onClose={() => { setShowForm(false); setEditing(null); }}
           onCreated={(link) => { setOneTimeLink(link); invalidate(); }}
           onEdited={() => invalidate()}
@@ -668,10 +669,12 @@ function RevokeDialog({ invitation, pending, onCancel, onConfirm }: {
 /* ─────────────────────────── create / edit form ────────────────────────── */
 
 export function InvitationFormDialog({
-  workspaceId, mode, invitation, onClose, onCreated, onEdited,
+  workspaceId, mode, invitation, grantsAdmin = true, onClose, onCreated, onEdited,
 }: {
   workspaceId: string;
   mode: InvitationMode;
+  /** Only the owner invites admins; the server refuses it to an admin. */
+  grantsAdmin?: boolean;
   invitation: InvitationRow | null;
   onClose: () => void;
   onCreated: (manualLink: string) => void;
@@ -681,7 +684,9 @@ export function InvitationFormDialog({
   const requestIds = useRequestIdBook();
   const isEdit = !!invitation;
 
-  const roles = mode === 'staff' ? STAFF_INVITE_ROLES : CUSTOMER_FACING_INVITE_ROLES;
+  const roles = mode === 'staff'
+    ? STAFF_INVITE_ROLES.filter((r) => grantsAdmin || r !== 'admin' || invitation?.role === r)
+    : CUSTOMER_FACING_INVITE_ROLES;
 
   const [firstName, setFirstName] = useState(invitation?.first_name ?? '');
   const [lastName, setLastName] = useState(invitation?.last_name ?? '');

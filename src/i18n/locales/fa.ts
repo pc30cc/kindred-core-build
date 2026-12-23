@@ -2192,6 +2192,7 @@ const fa: TranslationKeys = {
     removeMember: 'حذف عضو',
     roleUpdated: 'نقش به‌روزرسانی شد',
     memberRemoved: 'عضو حذف شد',
+    adminsByOwner: 'فقط مالک فضای کاری می‌تواند مدیرها را اضافه، حذف یا ویرایش کند.',
     footerTitle: 'دنبال افرادی هستید که پاسخگوی بازدیدکنندگان‌اند؟',
     footerText: 'اعضای تیم و مسیریابی دپارتمان‌ها در این بخش قرار دارند:',
     roles: {

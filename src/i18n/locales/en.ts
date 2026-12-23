@@ -2206,6 +2206,7 @@ const en = {
     removeMember: 'Remove member',
     roleUpdated: 'Role updated',
     memberRemoved: 'Member removed',
+    adminsByOwner: 'Only the workspace owner can add, change or remove admins.',
     footerTitle: 'Looking for people who handle visitor chats?',
     footerText: 'Team members and department routing live on',
     roles: {

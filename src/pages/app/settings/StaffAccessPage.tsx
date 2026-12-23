@@ -133,6 +133,12 @@ export default function StaffAccessPage() {
     m.profile?.email?.toLowerCase().includes(search.toLowerCase()),
   );
 
+  // Admins are the owner's to manage (server/routes/workspaceMembers.ts): an
+  // admin is offered neither the role nor a menu on another admin.
+  const managesAdmins = allMembers.find((m) => m.user_id === user?.id)?.role !== 'admin';
+  const failed = (e: Error) =>
+    toast.error(e.message === 'FORBIDDEN_ROLE_ESCALATION' ? t('staffAccess.adminsByOwner') : e.message);
+
   const updateRole = useMutation({
     mutationFn: async ({ memberId, newRole }: { memberId: string; newRole: string }) => {
       await staffApi(`/api/workspace-members/${memberId}?workspaceId=${wsId}`, {
@@ -144,7 +150,7 @@ export default function StaffAccessPage() {
       toast.success(t('staffAccess.roleUpdated'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: failed,
   });
 
   // Banning keeps the membership row (history/audit intact) but the server
@@ -160,7 +166,7 @@ export default function StaffAccessPage() {
       toast.success(t(v.suspended ? 'memberBan.toastBanned' : 'memberBan.toastUnbanned'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: failed,
   });
 
   const removeMember = useMutation({
@@ -177,7 +183,7 @@ export default function StaffAccessPage() {
       toast.success(t('staffAccess.memberRemoved'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: failed,
   });
 
 
@@ -317,7 +323,7 @@ export default function StaffAccessPage() {
                       {roleHint(m.role)}
                     </div>
                   </div>
-                  {!isOwner && !isCurrent && (
+                  {!isOwner && !isCurrent && (managesAdmins || m.role !== 'admin') && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -325,7 +331,7 @@ export default function StaffAccessPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {STAFF_ROLES.map(r => (
+                        {STAFF_ROLES.filter((r) => managesAdmins || r !== 'admin').map(r => (
                           <DropdownMenuItem
                             key={r}
                             onClick={() => updateRole.mutate({ memberId: m.id, newRole: r })}

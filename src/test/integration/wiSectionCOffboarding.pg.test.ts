@@ -326,4 +326,34 @@ suite('Workspace Invitations v5.1 §C.3/C.4 — department/consent atomicity and
       [owner.workspaceId],
     )).toBe(0);
   }, 300_000);
+
+  // ── C.4j ────────────────────────────────────────────────────────────────
+  it('C.4j — an admin removes members but no admin, and is told why; the owner removes both', async () => {
+    h.freshAddr();
+    const owner = await h.makeOwner(`c4j.owner.${Date.now()}@example.test`);
+    const actor = await onboardMember(owner, { role: 'admin' });
+    const otherAdmin = await onboardMember(owner, { role: 'admin' });
+    const viewer = await onboardMember(owner);
+    const login = await h.call('POST', '/api/auth/login', { body: { email: actor.email, password: 'CorrectHorseBattery1' } });
+    expect(login.status, JSON.stringify(login.json)).toBe(200);
+    const adminCookie = h.cookieOf(login, 'gs_session')!;
+    const remove = (memberId: string, cookie: string, body: Record<string, unknown>) =>
+      h.call('DELETE', `/api/workspace-members/${memberId}?workspaceId=${owner.workspaceId}`, { cookie, body });
+
+    // With and without a requestId: the two paths of the route.
+    for (const body of [{ requestId: h.rid() }, {}]) {
+      const refused = await remove(otherAdmin.memberId, adminCookie, body);
+      expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+      expect(refused.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    }
+    // A role change first does not open the way.
+    const demoted = await h.call('PATCH', `/api/workspace-members/${otherAdmin.memberId}?workspaceId=${owner.workspaceId}`, {
+      cookie: adminCookie, body: { role: 'viewer' },
+    });
+    expect(demoted.status).toBe(403);
+    expect((await h.one('SELECT role FROM public.workspace_members WHERE id = $1', [otherAdmin.memberId]))!.role).toBe('admin');
+
+    expect((await remove(viewer.memberId, adminCookie, { requestId: h.rid() })).status).toBe(200);
+    expect((await remove(otherAdmin.memberId, owner.cookie, { requestId: h.rid() })).status).toBe(200);
+  }, 300_000);
 });

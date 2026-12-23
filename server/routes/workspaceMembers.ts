@@ -43,7 +43,7 @@ import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';
-import { requireUser as requireSessionUser, authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
+import { requireUser as requireSessionUser, authorizeWorkspaceAccess, serverConfigOf, type WorkspaceAuth } from '../lib/workspaceAuth.js';
 import { runIdempotent, peekCommitted } from '../services/invitations/idempotency.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { clearLockStateCache, resolveLockState } from '../services/billing/locks/state.js';
@@ -125,6 +125,11 @@ const workspaceRoleSchema = z.enum([
 // an UPDATE policy on workspace_members at all). That equivalence is
 // intentional and preserved for ordinary team management.
 //
+// Admins themselves are the owner's to manage: only the owner makes,
+// changes, suspends or removes an admin. Invitations and offboarding keep
+// that rule in the database (wi_can_manage_invitation); mayManageRole()
+// keeps it for the role change and the suspension.
+//
 // But `workspaces.owner_id` designates exactly one canonical owner
 // per workspace (set once, atomically, at creation — see
 // create_workspace_atomic), and nothing in the schema keeps a
@@ -155,6 +160,29 @@ const OWNER_ROLE_ERROR = {
   error: 'owner_role_not_assignable',
   message: 'The owner role cannot be granted through this endpoint. Ownership transfer is not currently supported.',
 };
+
+const OWNER_REMOVAL_ERROR = {
+  error: 'cannot_remove_owner',
+  message: 'The workspace owner cannot be removed through this endpoint.',
+};
+
+const ADMIN_ROLE_ERROR = {
+  error: 'FORBIDDEN_ROLE_ESCALATION',
+  message: 'Only the workspace owner can add, change or remove admins.',
+};
+
+/** Whether the caller, already let in to manage the workspace, may manage a member of this role. */
+function mayManageRole(auth: WorkspaceAuth, role: string): boolean {
+  return auth.isAdmin || auth.role === 'owner' || (role !== 'admin' && role !== 'owner');
+}
+
+/** What offboard_workspace_member refuses, in the words of the routes above it. */
+function sendOffboardError(res, message: string) {
+  if (/FORBIDDEN_ROLE_ESCALATION/.test(message)) return res.status(403).json(ADMIN_ROLE_ERROR);
+  if (/CANNOT_REMOVE_WORKSPACE_OWNER/.test(message)) return res.status(403).json(OWNER_REMOVAL_ERROR);
+  if (/MEMBER_NOT_FOUND/.test(message)) return res.status(404).json({ error: 'member_not_found' });
+  return res.status(500).json({ error: message });
+}
 
 /**
  * True when `userId` is the single canonical owner recorded on the workspace
@@ -292,7 +320,7 @@ workspaceMembersRouter.patch('/:memberId', async (req, res) => {
 
   const { data: member } = await sb
     .from('workspace_members')
-    .select('user_id')
+    .select('user_id, role')
     .eq('id', req.params.memberId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
@@ -304,6 +332,9 @@ workspaceMembersRouter.patch('/:memberId', async (req, res) => {
       error: 'cannot_modify_owner',
       message: 'The workspace owner cannot be demoted through this endpoint.',
     });
+  }
+  if (!mayManageRole(auth, (member as { role: string }).role) || !mayManageRole(auth, parsedBody.data.role)) {
+    return res.status(403).json(ADMIN_ROLE_ERROR);
   }
 
   const { error } = await sb
@@ -355,7 +386,7 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
 
   const { data: member } = await sb
     .from('workspace_members')
-    .select('user_id')
+    .select('user_id, role')
     .eq('id', req.params.memberId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
@@ -369,6 +400,9 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
   }
   if (targetUserId === auth.userId) {
     return res.status(403).json({ error: 'cannot_suspend_self' });
+  }
+  if (!mayManageRole(auth, (member as { role: string }).role)) {
+    return res.status(403).json(ADMIN_ROLE_ERROR);
   }
 
   const { error } = await sb
@@ -495,10 +529,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
   const isOwner = await isCanonicalOwner(sb, res, workspaceId, (member as { user_id: string }).user_id);
   if (isOwner === null) return;
   if (isOwner) {
-    return res.status(403).json({
-      error: 'cannot_remove_owner',
-      message: 'The workspace owner cannot be removed through this endpoint.',
-    });
+    return res.status(403).json(OWNER_REMOVAL_ERROR);
   }
 
   // Removing a member must also clear the invitation that seated them:
@@ -543,7 +574,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
       _actor_id: auth.userId,
       _reason: reason,
     });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return sendOffboardError(res, error.message);
     await purgeAcceptedInvitation().catch(() => undefined);
     afterSeatChange(config, workspaceId);
     rerouteReleased(data);
@@ -563,7 +594,7 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
     if (/IDEMPOTENCY_CONFLICT/.test(outcome.error.message)) {
       return res.status(409).json({ error: 'IDEMPOTENCY_CONFLICT' });
     }
-    return res.status(500).json({ error: outcome.error.message });
+    return sendOffboardError(res, outcome.error.message);
   }
   await purgeAcceptedInvitation().catch(() => undefined);
   if (!outcome.replayed) {

@@ -2196,6 +2196,7 @@ const tr: TranslationKeys = {
     removeMember: 'Üyeyi kaldır',
     roleUpdated: 'Rol güncellendi',
     memberRemoved: 'Üye kaldırıldı',
+    adminsByOwner: 'Yöneticileri yalnızca çalışma alanı sahibi ekleyebilir, değiştirebilir veya kaldırabilir.',
     footerTitle: 'Ziyaretçi sohbetlerini yöneten kişileri mi arıyorsunuz?',
     footerText: 'Ekip üyeleri ve departman yönlendirmesi şurada:',
     roles: {

@@ -4,22 +4,20 @@
  * The LiveKit room is owned by OperatorCallProvider. This component only
  * renders controls/stages from the provider and switches presentation modes;
  * it never starts a second room and never disconnects on navigation.
+ *
+ * It shows calls offered from a chat. Only the call center's own calls can be
+ * transferred (shared/callCenter/entrySources.ts), so it has no transfer.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, ArrowRightLeft, SwitchCamera } from 'lucide-react';
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, SwitchCamera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { CallVideoQuality } from '@/hooks/useLiveKitCall';
 import { useOperatorCall } from './OperatorCallContext';
 import { VideoCallStage, AudioCallStage, LocalVideoPiP } from './CallStage';
 import { useTranslation } from '@/i18n';
-import { useCallCenterAgentPresence, useTransferCall } from '@/hooks/useCallCenter';
-import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
-import { useAuth } from '@/features/auth/AuthContext';
-import { toast } from '@/hooks/use-toast';
 
 const EXPANDED_W = 860;
 const EXPANDED_H = 560;
@@ -30,46 +28,9 @@ const EXPANDED_PORTRAIT_H = 640;
 export function FloatingOperatorCallWindow() {
   const { surface, live, floatingMode, setFloatingMode, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
   const i18n = useTranslation();
-  const { user } = useAuth();
-  const workspaceId = surface.workspaceId || null;
-  const callId = surface.invitation?.call_session_id || null;
-  const presence = useCallCenterAgentPresence(workspaceId);
-  const members = useWorkspaceMembers(workspaceId || undefined);
-  const transferMut = useTransferCall(workspaceId || undefined);
-  const [transferOpen, setTransferOpen] = useState(false);
-  const availableTargets = useMemo(() => {
-    const rows = presence.data?.presence || [];
-    const memberMap = new Map((members.data || []).map((m) => [m.user_id, m]));
-    return rows
-      .filter((p) => p.user_id !== user?.id)
-      .filter((p) => p.status === 'available')
-      .map((p) => ({
-        user_id: p.user_id,
-        name: memberMap.get(p.user_id)?.full_name || memberMap.get(p.user_id)?.email || p.user_id.slice(0, 8),
-        status: p.status,
-      }));
-  }, [presence.data, members.data, user?.id]);
   const safeT = (key: string, fallback: string): string => {
     const value = (i18n.t as unknown as (k: string) => string)(key);
     return value && value !== key ? value : fallback;
-  };
-  const doTransfer = async (agentId: string) => {
-    if (!callId || !workspaceId) return;
-    try {
-      await transferMut.mutateAsync({ callId, payload: { to_agent_id: agentId, reason: 'operator_transfer' } });
-      setTransferOpen(false);
-      toast({
-        title: safeT('inbox.callSurface.transferSuccess', 'Call transferred'),
-        description: safeT('inbox.callSurface.transferSuccessDesc', 'Routing to the selected operator…'),
-      });
-    } catch (e: unknown) {
-      const message = (e as { message?: unknown } | null | undefined)?.message;
-      toast({
-        title: safeT('inbox.callSurface.transferFailed', 'Transfer failed'),
-        description: String(message || e),
-        variant: 'destructive',
-      });
-    }
   };
   const isVideo = surface.channel === 'video';
   const navigate = useNavigate();
@@ -355,36 +316,6 @@ export function FloatingOperatorCallWindow() {
                 <SelectItem value="hd">{safeT('inbox.callSurface.qualityHd', 'HD (1080p)')}</SelectItem>
               </SelectContent>
             </Select>
-          )}
-          {!isRemoteEndedTerminal && surface.phase === 'connected' && callId && (
-            <Popover open={transferOpen} onOpenChange={setTransferOpen}>
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-12 w-12 rounded-full border-call-stage-foreground/20 bg-card/75 p-0 text-foreground shadow-elevated backdrop-blur-xl hover:bg-card" aria-label={safeT('inbox.callSurface.transferCall', 'Transfer call')} title={safeT('inbox.callSurface.transferCall', 'Transfer call')}>
-                  <ArrowRightLeft className="h-5 w-5" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-72 p-2">
-                <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{safeT('inbox.callSurface.transferTo', 'Transfer to')}</div>
-                {availableTargets.length === 0 ? (
-                  <div className="px-2 py-3 text-sm text-muted-foreground">{safeT('inbox.callSurface.noAvailableOperators', 'No operator is available right now')}</div>
-                ) : (
-                  <div className="flex max-h-64 flex-col gap-1 overflow-auto py-1">
-                    {availableTargets.map((t) => (
-                      <button
-                        key={t.user_id}
-                        type="button"
-                        onClick={() => void doTransfer(t.user_id)}
-                        disabled={transferMut.isPending}
-                        className="flex items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
-                      >
-                        <span className="truncate font-medium">{t.name}</span>
-                        <span className="text-[10px] font-bold uppercase text-success">{safeT('inbox.callSurface.operatorAvailable', 'Available')}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </PopoverContent>
-            </Popover>
           )}
           <Button size="sm" variant="default" className="h-12 rounded-full bg-destructive px-6 text-destructive-foreground shadow-elevated hover:bg-destructive/90" onClick={stop(isRemoteEndedTerminal ? closeTerminal : hangup)} aria-label={isRemoteEndedTerminal ? safeT('inbox.callSurface.close', 'Close') : safeT('inbox.callSurface.hangup', 'End call')} title={isRemoteEndedTerminal ? safeT('inbox.callSurface.close', 'Close') : safeT('inbox.callSurface.hangup', 'End call')}>
             <PhoneOff className="h-5 w-5" />

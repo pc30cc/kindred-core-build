@@ -1,6 +1,8 @@
 <?php
 namespace WebYar\WooCommerce\Events;
 
+use WebYar\WooCommerce\Auth\CredentialStore;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -27,6 +29,9 @@ final class EventQueue {
 			// Action Scheduler ships inside WooCommerce; this should never
 			// happen, but never fatal a save/checkout hook if it does.
 			return;
+		}
+		if ( null === CredentialStore::get() ) {
+			return; // not connected, or a copy of the connected shop: nobody to tell
 		}
 
 		$event = array(

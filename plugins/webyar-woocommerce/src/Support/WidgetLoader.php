@@ -39,7 +39,11 @@ final class WidgetLoader {
 		if ( empty( $settings['auto_widget'] ) ) {
 			return;
 		}
-		$credential = CredentialStore::get();
+		// The chat needs the workspace id alone, which every page shows anyway:
+		// a shop that moved to another address keeps its chat until it is
+		// connected again. Who the customer is, only the connected shop may
+		// say (CustomerContext asks CredentialStore::get()).
+		$credential = CredentialStore::stored();
 		if ( null === $credential ) {
 			return;
 		}

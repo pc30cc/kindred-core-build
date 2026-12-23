@@ -115,7 +115,7 @@ final class ConnectionController {
 					'protocol_version'    => $result['protocolVersion'],
 					'installation_secret' => $result['installationSecret'],
 					'capabilities'        => Capabilities::declared(),
-					'approved_origin'     => home_url(),
+					'approved_origin'     => CredentialStore::site_address(),
 					'created_at'          => time(),
 					'rotated_at'          => null,
 				)
@@ -132,6 +132,8 @@ final class ConnectionController {
 		$this->require_connect_capability();
 		check_admin_referer( 'webyar_wc_disconnect' );
 
+		// On a copy of the connected shop this is null: the shop itself stays
+		// connected, only this site forgets it.
 		$credential = CredentialStore::get();
 		if ( $credential ) {
 			$this->notify_disconnect( $credential );

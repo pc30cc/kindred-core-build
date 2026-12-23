@@ -98,15 +98,32 @@ revocation.
 
 ## Staging / clone protection
 
-The plugin records the WordPress `siteurl` it was paired against. On every
-signed request it includes that recorded origin; Web Yar's Commerce
-Gateway compares it to the approved origin on file
-(`commerce_connections.approved_origin`) and to the request's actual
-resolved network origin. A mismatch (cloned database, `siteurl` changed,
-staging copy) flips the connection to `stale_origin` and refuses live
-reads/event ingestion until the owner explicitly reconnects — a
-production credential can never silently start acting on behalf of a
-staging clone.
+A connection belongs to the address the store was connected at. The plugin
+keeps that address with the credential (`approved_origin`) and compares it
+with the site's own (`home`, or `WP_HOME`) every time it is about to use the
+credential (1.2.7+, `CredentialStore::get()`). Host and path have to match;
+http or https, a leading `www.` and a language folder in the recorded address
+do not matter.
+
+On a site at another address (a staging copy made from the live database, or
+a store that moved) the plugin acts as not connected: it queues and sends no
+events, answers no signed request, issues no customer assertion, and asks for
+no sync. Administrators see both addresses, in a notice and on the plugin's
+page:
+
+- **a copy**: "Disconnect" removes the credential from that site only. Web Yar
+  is not told, and the live store stays connected;
+- **a store that moved**: connect it again from the same page.
+
+The chat bubble itself stays in both cases. It carries the public workspace
+id alone, so a store that changed its domain keeps its chat while it waits;
+turn the bubble off, or disconnect, on a copy that should not show it.
+
+A store that answers at several addresses of its own can say so with the
+filter `webyar_commerce_is_connected_site` (`$here, $connected, $current`).
+Web Yar does not compare addresses for WooCommerce itself (the clone guard in
+`pairing.ts` is for direct stores), so a copy running an older build of the
+plugin is not recognised.
 
 ## Updates and who may change the Web Yar URL (1.2.5+)
 

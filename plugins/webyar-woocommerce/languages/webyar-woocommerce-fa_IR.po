@@ -34,6 +34,9 @@ msgstr "اتصال فروشگاه"
 msgid "Connect your store to WebYar to answer customers using your products, prices, stock, and orders."
 msgstr "فروشگاه را متصل کنید تا دستیار بر اساس محصول، قیمت، موجودی و سفارش پاسخ دهد."
 
+msgid "Connected at another address"
+msgstr "اتصال به نشانی دیگری تعلق دارد"
+
 msgid "Connected at"
 msgstr "زمان اتصال"
 
@@ -78,6 +81,9 @@ msgstr "فقط اگر API وب‌یار روی دامنه‌ی جداگانه‌
 
 msgid "Failed events (latest 50)"
 msgstr "رویدادهای ناموفق (۵۰ مورد اخیر)"
+
+msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected."
+msgstr "اگر فروشگاه شما به این نشانی منتقل شده، آن را از بخش پایین دوباره متصل کنید. اگر این سایت یک نسخه‌ی کپی (برای آزمایش) است، «قطع اتصال» را بزنید: فقط همین سایت اتصال را فراموش می‌کند و فروشگاه اصلی متصل می‌ماند."
 
 msgid "Invalid connection callback."
 msgstr "بازگشت نامعتبر از فرآیند اتصال."
@@ -141,6 +147,9 @@ msgstr "زمان درخواست اتصال به پایان رسید: لطفاً 
 
 msgid "The store is not connected to WebYar."
 msgstr "فروشگاه به وب‌یار متصل نیست."
+
+msgid "This connection belongs to %1$s, but this site is %2$s. Nothing is sent from here to WebYar."
+msgstr "این اتصال متعلق به %1$s است، اما نشانی این سایت %2$s است. از اینجا چیزی به وب‌یار فرستاده نمی‌شود."
 
 msgid "Time"
 msgstr "زمان"

@@ -4,7 +4,7 @@ use WebYar\WooCommerce\Events\WooEventSubscriber;
 use WebYar\WooCommerce\Rest\CatalogController;
 use WebYar\WooCommerce\Rest\ProductController;
 
-require_once __DIR__ . '/../support/ProductStubs.php';
+require_once __DIR__ . '/../support/SiteStubs.php';
 
 /**
  * Only what a visitor can find in the shop leaves it: published products that
@@ -17,6 +17,11 @@ final class PublicProductsTest extends TestCase {
 	protected function setUp(): void {
 		$GLOBALS['__webyar_test_products'] = array();
 		$GLOBALS['__webyar_test_queue']    = array();
+		webyar_test_connect();
+	}
+
+	protected function tearDown(): void {
+		$GLOBALS['__webyar_test_options'] = array();
 	}
 
 	/** @return array<string,array{0:array<string,string>}> */

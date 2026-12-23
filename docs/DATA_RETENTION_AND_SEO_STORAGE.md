@@ -135,3 +135,33 @@ storage tab) converts existing crawls incrementally, 25 crawls per pass.
 2. Run the SEO backfill to convergence.
 3. Review policies in Super Admin; dry-run each one before enabling.
 4. Enable the `retention` worker.
+
+## Exporting and erasing one person (privacy jobs)
+
+`server/services/privacy/`: a workspace owner or admin asks for a contact's
+export or deletion (`POST /api/privacy/jobs`), the worker does it.
+
+- What is the person's is decided in one place, `subject.ts`, for both: their
+  contact, visitor ids, e-mails, and the sessions, conversations, calls and
+  callbacks that carry them. A row that names another contact is that
+  contact's, also on a browser both used.
+- Every list is read to its end. A visitor id or address goes into a filter
+  only through `server/lib/filterValues.ts`.
+- An erasure clears their messages, the copies in the timeline, call and
+  callback details, what the AI kept (a run stays for the counts and its cost,
+  without its texts) and their files: uploads from the widget and every
+  channel, the profile photo, call recordings. A callback still open is
+  cancelled. Kept: a recording on legal hold (counted in the job's summary),
+  the calls themselves (times, minutes), operators' messages and notes without
+  addresses and numbers, billing records.
+- A file goes before its row. When storage does not delete one, the job fails
+  with every link in place; ask for the deletion again once storage works.
+- Once an erasure is done, the identity on its job and on earlier jobs about
+  the same person is emptied (`subject_email_hash` stays), and the audit log
+  only has counts (migration 404 for older rows).
+- An export is for the person: team notes are in it only when asked for, lines
+  only the team sees never, operator ids are pseudonyms. Files go in up to
+  500 MB in all; the rest is listed in `attachments_index.json` with
+  `exported_as: null`.
+- A job whose process went away (a deploy) is marked failed within about 15
+  minutes.

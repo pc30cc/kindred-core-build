@@ -95,7 +95,10 @@ vi.mock('../../../server/services/widget/availability.js', async (importOriginal
   const actual = await importOriginal<typeof import('../../../server/services/widget/availability.js')>();
   return { ...actual, resolveAvailability: async () => ({ state: 'offline', reason: 'outside_hours', next_open_at: null }) };
 });
-vi.mock('../../../server/services/conversationEvents.js', () => ({ recordConversationEvent: async () => {} }));
+const events = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock('../../../server/services/conversationEvents.js', () => ({
+  recordConversationEvent: async (_c: unknown, input: Record<string, unknown>) => { events.push(input); },
+}));
 vi.mock('../../../server/services/conversationLifecycle.js', () => ({
   applyInboundConversationLifecycle: async () => {},
   INBOUND_REUSABLE_STATUSES: ['open', 'pending', 'resolved'],
@@ -146,6 +149,7 @@ function postMessage(visitor: string | null, body: Row): Promise<{ status: numbe
 
 beforeEach(() => {
   db.reset();
+  events.length = 0;
   const now = new Date().toISOString();
   db.rows('widget_settings').push({ workspace_id: WS, enabled: true, chat_enabled: true });
   db.rows('contacts').push(
@@ -279,5 +283,50 @@ describe('POST /message into a conversation with no contact (a message left whil
     (db.rows('conversations')[0] as Row).contact_id = CUSTOMER_CONTACT;
     await postMessage(VISITOR, { conversation_id: CONV, message: 'here I am' });
     expect(db.rows('conversations')[0]).toMatchObject({ id: CONV, contact_id: CUSTOMER_CONTACT });
+  });
+});
+
+describe('the timeline of a new conversation says "identified" only of a visitor somebody can name', () => {
+  const NEW_VISITOR = 'visitor-new';
+  const identified = async () => {
+    await new Promise((r) => setTimeout(r, 20));
+    expect(events.filter((e) => e.eventType === 'created')).toHaveLength(1);
+    return events.filter((e) => e.eventType === 'identified').map((e) => e.payload as Row);
+  };
+
+  it('not of a visitor who gave nothing, new or back again', async () => {
+    const res = await postMessage(NEW_VISITOR, { message: 'hello' });
+    expect(res.status).toBe(200);
+    expect(db.rows('contacts')).toHaveLength(3);
+    expect(await identified()).toEqual([]);
+
+    events.length = 0;
+    (db.rows('conversations')[0] as Row).status = 'closed';
+    await postMessage(VISITOR, { conversation_id: CONV, message: 'me again' });
+    expect(await identified()).toEqual([]);
+  });
+
+  it('of a returning visitor whose contact has a name, or an address only noted', async () => {
+    Object.assign(contact(), { name: 'Sam' });
+    (db.rows('conversations')[0] as Row).status = 'closed';
+    await postMessage(VISITOR, { conversation_id: CONV, message: 'me again' });
+    expect(await identified()).toEqual([{ contact_id: CONTACT, method: 'visitor_id', is_new_contact: false }]);
+
+    events.length = 0;
+    Object.assign(contact(), { name: null, metadata: { visitor_id: VISITOR, unverified_email: CUSTOMER_EMAIL } });
+    db.rows('conversations').forEach((c) => { (c as Row).status = 'closed'; });
+    await postMessage(VISITOR, { conversation_id: CONV, message: 'and again' });
+    expect(await identified()).toEqual([{ contact_id: CONTACT, method: 'visitor_id', is_new_contact: false }]);
+  });
+
+  it('of one whose details came with the message, on a new contact or their own', async () => {
+    const res = await postMessage(NEW_VISITOR, { message: 'hello', visitor_email: 'kim@example.com' });
+    const conv = db.rows('conversations').find((c) => c.id === res.body.conversation_id) as Row;
+    expect(await identified()).toEqual([{ contact_id: conv.contact_id, method: 'email', is_new_contact: true }]);
+
+    events.length = 0;
+    (db.rows('conversations')[0] as Row).status = 'closed';
+    await postMessage(VISITOR, { conversation_id: CONV, message: 'me again', visitor_phone: '+15550002222' });
+    expect(await identified()).toEqual([{ contact_id: CONTACT, method: 'phone', is_new_contact: false }]);
   });
 });

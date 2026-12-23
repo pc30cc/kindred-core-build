@@ -129,7 +129,7 @@ import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { ensureVisitorContact } from '../services/widget/anonymousContact.js';
 import { storeMessageIdentity } from '../services/widget/messageIdentity.js';
-import { findVisitorContact } from '../services/widget/visitorContact.js';
+import { contactSaysWho, findVisitorContact } from '../services/widget/visitorContact.js';
 import { isContactIdentityConflict, placeUnverifiedIdentifiers } from '../services/widget/claimedIdentity.js';
 import { toAsciiDigits } from '../services/phoneVerification/phone.js';
 import {
@@ -2414,6 +2414,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // line or an AI nudge (the widget greets under neither); the gates are
       // the intro's own (resolveIntroGreeting).
       const wantsGreeting = !!data.ai_intro && !platformAiOff && !data.smart_rule && !data.nudge_context;
+      let contactMade = false;
       const [contactId, greeting] = await Promise.all([
         ensureVisitorContact(supabase, {
           workspaceId,
@@ -2422,6 +2423,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           name: body.visitor_name || null,
           email: body.visitor_email || null,
           phone: body.visitor_phone || null,
+          onCreated: () => { contactMade = true; },
         }),
         wantsGreeting
           ? resolveIntroGreeting(config, workspaceId, data.ai_intro?.locale).catch((err) => {
@@ -2555,21 +2557,27 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           payload: { source: 'widget' },
         });
         // If the visitor was already identified at conversation creation
-        // (pre-chat or continuity restored), surface that as 'identified'
-        // so the timeline reflects how the contact attached.
+        // (pre-chat, continuity restored, or details with this message),
+        // surface that as 'identified' so the timeline reflects how the
+        // contact attached. A placeholder contact says nobody's name: its
+        // visitor is identified once they give their details.
         if (contactId) {
-          void recordConversationEvent(config, {
-            workspaceId,
-            conversationId: convId!,
-            eventType: 'identified',
-            actorType: 'visitor',
-            actorId: null,
-            payload: {
-              contact_id: contactId,
-              method: body.visitor_email ? 'email' : (body.visitor_phone ? 'phone' : 'visitor_id'),
-              is_new_contact: false,
-            },
-          });
+          const given = !!(body.visitor_name || body.visitor_email || body.visitor_phone);
+          void (async () => {
+            if (!given && !(await contactSaysWho(supabase, workspaceId, contactId))) return;
+            await recordConversationEvent(config, {
+              workspaceId,
+              conversationId: convId!,
+              eventType: 'identified',
+              actorType: 'visitor',
+              actorId: null,
+              payload: {
+                contact_id: contactId,
+                method: body.visitor_email ? 'email' : (body.visitor_phone ? 'phone' : 'visitor_id'),
+                is_new_contact: contactMade,
+              },
+            });
+          })().catch((err) => console.warn('[widget-message] identified event skipped:', err?.message || err));
         }
       }
     }

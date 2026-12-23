@@ -14,6 +14,8 @@
  * throws: "no contact" makes callers create one.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { ANON_CONTACT_NAME } from './anonymousContact.js';
+import { unverifiedKey } from './claimedIdentity.js';
 
 export async function findVisitorContact<T extends { id: string }>(
   sb: SupabaseClient,
@@ -52,4 +54,24 @@ export async function findVisitorContact<T extends { id: string }>(
     .maybeSingle();
   if (error) throw new Error(`visitor_contact_lookup_failed: ${error.message}`);
   return (data as unknown as T | null) || null;
+}
+
+/**
+ * Whether the contact says who the visitor is: a name, an email or a phone,
+ * the ones only noted because another contact holds them included. The
+ * placeholder every conversation gets (anonymousContact.ts) says nothing. A
+ * failed read throws.
+ */
+export async function contactSaysWho(sb: SupabaseClient, workspaceId: string, contactId: string): Promise<boolean> {
+  const { data, error } = await sb
+    .from('contacts')
+    .select('name, email, phone, metadata')
+    .eq('workspace_id', workspaceId)
+    .eq('id', contactId)
+    .maybeSingle();
+  if (error) throw new Error(`contact_read_failed: ${error.message}`);
+  if (!data) return false;
+  const meta = (data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) as Record<string, unknown>;
+  return !!((data.name && data.name !== ANON_CONTACT_NAME) || data.email || data.phone
+    || meta[unverifiedKey('email')] || meta[unverifiedKey('phone')]);
 }

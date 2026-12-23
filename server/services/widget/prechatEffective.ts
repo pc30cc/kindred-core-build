@@ -57,7 +57,7 @@ export async function loadEffectivePrechat(
   return effectivePrechat(row, inputs.policy, { planAllowsForm: inputs.planAllowsForm });
 }
 
-/** Merges `patch` into the contact's metadata. Best-effort. */
+/** Merges `patch` into the contact's metadata, or leaves a contact that could not be read as it is. Best-effort. */
 async function patchContactMetadata(
   supabase: ServiceClient,
   workspaceId: string,
@@ -65,9 +65,10 @@ async function patchContactMetadata(
   patch: Record<string, unknown>,
 ): Promise<void> {
   try {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('contacts').select('metadata').eq('id', contactId).eq('workspace_id', workspaceId).maybeSingle();
-    const raw = (data as { metadata?: unknown } | null)?.metadata;
+    if (error || !data) return;
+    const raw = (data as { metadata?: unknown }).metadata;
     const metadata = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
     await supabase
       .from('contacts')

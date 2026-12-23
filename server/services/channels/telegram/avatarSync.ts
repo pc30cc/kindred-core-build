@@ -91,11 +91,13 @@ export async function syncTelegramContactAvatar(
 export async function markAvatarChecked(config: ServerConfig, contactId: string): Promise<void> {
   try {
     const sb = getServiceClient(config);
-    const { data: contact } = await sb.from('contacts').select('metadata').eq('id', contactId).maybeSingle();
+    const { data: contact, error } = await sb.from('contacts').select('metadata').eq('id', contactId).maybeSingle();
+    // The whole column is written: never from a row that was not read.
+    if (error || !contact) return;
     await sb
       .from('contacts')
       .update({
-        metadata: { ...((contact?.metadata) || {}), avatar_synced_at: new Date().toISOString() },
+        metadata: { ...(contact.metadata || {}), avatar_synced_at: new Date().toISOString() },
       })
       .eq('id', contactId);
   } catch {

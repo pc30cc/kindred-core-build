@@ -149,6 +149,71 @@ class EmailComposeTest {
         assertTrue(model.form.value.sent)
     }
 
+    /** Answers nothing, as a dropped connection does, until told to. */
+    private class LossyApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        val attempts = mutableListOf<EmailDraft>()
+        var lose = true
+        override suspend fun sendEmailDraft(workspaceId: String, draft: EmailDraft, mailbox: String?) {
+            attempts += draft
+            if (lose) throw ApiError.Transport()
+        }
+    }
+
+    private fun lossyMail(api: LossyApi) = EmailComposeViewModel(api) { Language.EN }.apply {
+        start("ws-1", null, null, mailbox)
+        setTo("a@x.com")
+        setSubject("Invoice")
+        setBody("Attached.")
+    }
+
+    /**
+     * A send whose answer was lost may have gone out. The same mail sent
+     * again carries the same id, which is what the server knows it by.
+     */
+    @Test
+    fun `a mail sent again after a lost answer keeps its id`() = runTest(dispatcher) {
+        val api = LossyApi()
+        val model = lossyMail(api)
+        model.send()
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.form.value.sent)
+
+        api.lose = false
+        model.send()
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(model.form.value.sent)
+        val ids = api.attempts.map { it.requestId }
+        assertEquals(2, ids.size)
+        assertEquals(1, ids.toSet().size)
+        // The server's own rule for the field.
+        assertTrue(ids[0], ids[0]!!.matches(Regex("[A-Za-z0-9-]{8,100}")))
+    }
+
+    /** A corrected mail under the old id could be answered with the one already sent. */
+    @Test
+    fun `a mail changed after a failure is a new one`() = runTest(dispatcher) {
+        val api = LossyApi()
+        val model = lossyMail(api)
+        model.send()
+        testScheduler.advanceUntilIdle()
+        model.setBody("Attached, with the right total.")
+        model.send()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, api.attempts.map { it.requestId }.toSet().size)
+    }
+
+    @Test
+    fun `two mails never share an id`() = runTest(dispatcher) {
+        val api = LossyApi()
+        lossyMail(api).send()
+        lossyMail(api).send()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, api.attempts.map { it.requestId }.toSet().size)
+    }
+
     /**
      * A file that could not be uploaded is not quietly left behind: the mail
      * it was attached to does not go until the operator has dealt with it.

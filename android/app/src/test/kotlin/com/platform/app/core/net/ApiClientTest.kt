@@ -3,6 +3,7 @@ package com.platform.app.core.net
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.platform.app.core.AppBrand
+import com.platform.app.core.model.EmailDraft
 import com.platform.app.core.storage.GeneratedConfig
 import com.platform.app.core.storage.PlatformOrigin
 import com.platform.app.core.storage.SecureStore
@@ -25,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,4 +134,16 @@ class ApiClientTest {
         assertEquals(named, origins.current())
     }
 
+    // MARK: - What a request says
+
+    @Test
+    fun `a mail carries its id`() = runBlocking {
+        val wire = Wire { "{}" }
+        client(wire).sendEmailDraft(
+            "ws-1",
+            EmailDraft(threadId = null, to = listOf("a@x.com"), subject = "Hi", body = "Hello", requestId = "mail-0001"),
+        )
+        val body = wire.sent.single().json()
+        assertTrue(body, "\"client_request_id\":\"mail-0001\"" in body)
+    }
 }

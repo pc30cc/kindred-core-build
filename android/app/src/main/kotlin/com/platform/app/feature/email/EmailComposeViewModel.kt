@@ -101,6 +101,8 @@ class EmailComposeViewModel(
     /** The mailbox it is sent from (`gmail`, `yahoo`); null for the workspace's default one. */
     private var provider: String? = null
     private var started = false
+    /** The mail as it was last sent, with the id it went under; see [identified]. */
+    private var lastAttempt: EmailDraft? = null
 
     /**
      * [mailbox] is the workspace's own address (left out of a reply's To and
@@ -206,28 +208,37 @@ class EmailComposeViewModel(
             return
         }
 
+        val draft = identified(
+            EmailDraft(
+                threadId = threadId,
+                to = to,
+                cc = cc,
+                bcc = bcc,
+                subject = current.subject.trim(),
+                // The server needs a body; a mail of attachments
+                // alone still says something.
+                body = current.body.trim().ifEmpty { " " },
+                attachments = current.attachments.mapNotNull { it.staged },
+            ),
+        )
         _form.update { it.copy(sending = true, error = null) }
         viewModelScope.launch {
-            runCatching {
-                api.sendEmailDraft(
-                    workspace,
-                    EmailDraft(
-                        threadId = threadId,
-                        to = to,
-                        cc = cc,
-                        bcc = bcc,
-                        subject = current.subject.trim(),
-                        // The server needs a body; a mail of attachments
-                        // alone still says something.
-                        body = current.body.trim().ifEmpty { " " },
-                        attachments = current.attachments.mapNotNull { it.staged },
-                    ),
-                    provider,
-                )
-            }
+            runCatching { api.sendEmailDraft(workspace, draft, provider) }
                 .onSuccess { _form.update { it.copy(sending = false, sent = true) } }
                 .onFailure { error -> _form.update { it.copy(sending = false, error = error.displayText(l)) } }
         }
+    }
+
+    /**
+     * [draft] with its id: the last attempt's when it is the same mail, a new
+     * one once anything in it changed. A send whose answer was lost may have
+     * gone out, and the server recognises only its id; but it may answer a
+     * repeated id with the mail it already has, so a corrected mail must not
+     * carry the old one.
+     */
+    private fun identified(draft: EmailDraft): EmailDraft {
+        val last = lastAttempt?.takeIf { it.copy(requestId = null) == draft }
+        return (last ?: draft.copy(requestId = UUID.randomUUID().toString())).also { lastAttempt = it }
     }
 
     companion object {

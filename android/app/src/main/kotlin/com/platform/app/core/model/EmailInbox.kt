@@ -221,6 +221,11 @@ data class EmailDraft(
     val subject: String,
     val body: String,
     val attachments: List<StagedEmailAttachment> = emptyList(),
+    /**
+     * This mail's own id. The server sends one id once, so the same mail
+     * tried again after a lost answer does not reach the customer twice.
+     */
+    val requestId: String? = null,
 )
 
 /**

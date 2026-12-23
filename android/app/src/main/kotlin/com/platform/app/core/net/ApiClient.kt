@@ -1260,6 +1260,8 @@ class ApiClient(
         val subject: String,
         val text_body: String,
         val attachments: List<StagedEmailAttachment>? = null,
+        /** The same mail sent again under the same id goes out once. */
+        val client_request_id: String? = null,
     )
 
     override suspend fun sendEmailDraft(workspaceId: String, draft: EmailDraft, mailbox: String?) {
@@ -1275,6 +1277,7 @@ class ApiClient(
                 subject = draft.subject,
                 text_body = draft.body,
                 attachments = draft.attachments.takeIf { it.isNotEmpty() },
+                client_request_id = draft.requestId,
             ),
             // A Gmail reply is sent to Google within this request, carrying
             // its attachments' bytes: a file on a phone connection outlasts

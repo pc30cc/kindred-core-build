@@ -1689,7 +1689,7 @@
     this._stopAudioMeter();
   };
 
-  /** The media is up or on its way: the statuses with no failure to show, behind which nothing rings or plays. */
+  /** The statuses of media that is up, or on its way. Any other is a failure screen: nothing rings or plays behind it. */
   var MEDIA_ON = /^(pending|token_ready|loading_media_client|connecting_media|media_reconnecting|waiting_for_operator|operator_connected|in_call)$/;
 
   /** The media's status shown, with the sentence of `key` when it has one. */

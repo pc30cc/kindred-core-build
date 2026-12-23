@@ -517,8 +517,24 @@ new setting; a widget file cached from before works with the new server, and the
   its query (none when the page alone is longer) and a title's first 500 characters.
 - **The rating**: the comment box takes the server's 1,000 characters, and an answer that comes after the visitor left
   that call changes nothing of the next one's.
+- **No connection**: a status poll that fails (no network, a page that is not JSON) is silent, on the customer's page
+  too, and the next one asks again.
+- **Clocks**: `GET /calls/:id/status` says the server's time (`server_time`). The call's timer, its length and the wait
+  of a resumed call count the server's `started_at` / `created_at` against it, not against the visitor's clock. A
+  server that does not send it is read as before.
+- **Hang-up while the browser asks for the microphone or the camera**: what the prompt then hands over is closed at
+  once, and no device is asked for again. LiveKit's client would hold it for 15 s: every way it opens a device goes
+  through the local participant's `createTracks`, which the engine wraps per room.
+- **The media client** is loaded once and serves the call that waits for it when it arrives (`connectStatus`
+  `loading_media_client`), so a visitor who hangs up and calls again while it loads is connected; a call that is over
+  never is.
+- **Failures are silent**: a `connectStatus` that is not up or on its way (`MEDIA_ON` in the engine) ends the ring of a
+  resumed call and the hold of a transfer, and none starts behind it.
+- **The consent to a recording** is for one call: leaving the call or its form clears the switch.
+- **A callback request** is sent once (`callbackSending`; the button is `aria-disabled` until the answer). An answer
+  that comes after the visitor left the form keeps the booking and the cooldown and changes no screen.
 
-Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs,WaitSound,Digits}.test.ts`,
+Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs,WaitSound,Media,Digits}.test.ts`,
 `src/test/callWidget/{ratingOnceAndTexts,visitorPageUrl,pagePrivacyAndCallbackFailure}.test.ts` and
 `src/test/calls/callStateGuards.test.ts`.
 
@@ -614,10 +630,8 @@ the handoff's (`shared/new-hooks-and-settings.md` §5) and the build's (§6 of t
 
 Defects and wishes found while building, outside the scope the owner set (D29):
 
-- Engine: `submitCallback`, `pollOnce`, `toggleMic` / `toggleCam` have no `.catch` (a network error or a non-JSON 503
-  shows nothing; an unhandled rejection every 5 s while offline); `api()` rejects on any non-JSON body (Coolify's 503
-  page while the backend is down); the honeypot's fake id shows as a reference code; `_remoteCount` can count an
-  operator twice (ParticipantConnected and the post-connect scan).
+- Engine: the honeypot's fake id shows as a reference code; `_remoteCount` can count an operator twice
+  (ParticipantConnected and the post-connect scan).
 - No grace period before `operator_left` when the **same** operator drops and rejoins.
 - The remote audio's autoplay after a restored call (LiveKit `AudioPlaybackStatusChanged` + `room.startAudio()` from a
   gesture, shown as the `tap_to_hear` hint).

@@ -6,6 +6,7 @@ import { useApp, colleaguesVisible } from '@/store/app'
 import { usePoll } from '@/hooks/usePoll'
 import { attachmentPreview, contactName, parseDate, preview } from '@/lib/format'
 import { viewing } from '@/features/chat/status'
+import { useInbox } from '@/features/inbox/inboxStore'
 import { colleagueName, refreshColleagues, useColleagues } from '@/features/colleagues/colleaguesStore'
 import { reloadAvailability } from '@/features/settings/useAvailability'
 import { INBOX_EVENT, useInboxRealtime } from './realtime'
@@ -76,8 +77,13 @@ export function BackgroundSync() {
           const ws = s.workspaces.find((w) => w.id === payload.workspaceId)
           if (ws) s.selectWorkspace(ws)
         }
-        if (payload.kind === 'conversation') s.openConversation(payload.id)
-        else if (payload.kind === 'colleague') s.openColleague(payload.id)
+        if (payload.kind === 'conversation') {
+          // It is about an open chat, and the inbox may be showing another queue.
+          const inbox = useInbox.getState()
+          const listed = inbox.state.kind === 'loaded' && inbox.state.conversations.some((c) => c.id === payload.id)
+          if (!listed && inbox.filter !== 'open') inbox.setFilter('open')
+          s.openConversation(payload.id)
+        } else if (payload.kind === 'colleague') s.openColleague(payload.id)
         else if (payload.kind === 'email') s.openEmail(payload.id)
       }),
     [],

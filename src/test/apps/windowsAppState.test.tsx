@@ -1,7 +1,8 @@
 /**
  * What the older Windows app asks of the server, seen at `window.webyar`:
  * the queue it lists, the read marks of an open colleague thread, the profile
- * it saves, and a start without a connection.
+ * and the photo it saves, the chat a notification opens, and a start without
+ * a connection.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -100,6 +101,64 @@ describe('Windows (Electron): saving the name', () => {
     await pass();
     const [patch] = page.sent('PATCH', '/api/account/me');
     expect(Object.entries(patch.body!)).toEqual([['full_name', 'Sara N.']]);
+  });
+});
+
+describe('Windows (Electron): clicking a chat notification', () => {
+  const OTHER = { id: 'ws-2', name: 'Second shop' };
+  const chat = (id: string, workspace_id = WS.id, status = 'open') => ({ id, workspace_id, status, ai_state: 'human_active', contacts: { name: `Visitor ${id}` } });
+  let click: (payload: object) => Promise<void>;
+
+  async function openInbox(filter: string) {
+    const all = [chat('new'), chat('done', WS.id, 'resolved'), chat('away', OTHER.id)];
+    const page = installWebyar((req) => {
+      if (req.path === '/api/conversations') return answer({ conversations: all.filter((c) => c.workspace_id === req.query!.workspace_id && String(req.query!.status).split(',').includes(c.status)) });
+      if (/\/messages$/.test(req.path)) return answer({ messages: [] });
+      if (/\/notes$/.test(req.path)) return answer({ notes: [] });
+      if (req.path === '/api/workspace-members') return answer({ members: [] });
+      return answer({});
+    });
+    let onClick: (payload: object) => void = () => undefined;
+    Object.assign(page.bridge.app, {
+      desktopConfig: async () => ({ realtime: { enabled: false }, polling: { withRealtimeSeconds: 120 } }),
+      onNotificationClick: (l: typeof onClick) => { onClick = l; return () => undefined; },
+      onFocusChange: () => () => undefined,
+      setBadge: async () => undefined,
+      getSettings: async () => ({}),
+    });
+    click = async (payload) => { await act(async () => onClick(payload)); await pass(); };
+    const { app, inbox, section, sync } = loadWindowsApp({
+      app: 'renderer/src/store/app.ts',
+      inbox: 'renderer/src/features/inbox/inboxStore.ts',
+      section: 'renderer/src/features/inbox/InboxSection.tsx',
+      sync: 'renderer/src/features/notifications/BackgroundSync.tsx',
+    }, SONNER);
+    app.useApp.setState({ session: { kind: 'signedIn', user: ME }, workspace: WS, workspaces: [WS, OTHER], detailsOpen: false, plan: { kind: 'loaded', value: { features: { inbox_needs_human: { value: true } } } } });
+    inbox.useInbox.setState({ filter });
+    render(<><sync.BackgroundSync /><section.InboxSection /></>);
+    await pass();
+    return inbox.useInbox;
+  }
+  const composer = () => document.querySelector('textarea');
+
+  it('opens the chat while the inbox shows another queue', async () => {
+    const store = await openInbox('resolved');
+    await click({ kind: 'conversation', id: 'new', workspaceId: WS.id });
+    expect(composer()).not.toBeNull();
+    expect(store.getState().filter).toBe('open');
+  });
+
+  it('opens a chat of another workspace', async () => {
+    await openInbox('resolved');
+    await click({ kind: 'conversation', id: 'away', workspaceId: OTHER.id });
+    expect(composer()).not.toBeNull();
+  });
+
+  it('stays in a queue that has the chat', async () => {
+    const store = await openInbox('needsHuman');
+    await click({ kind: 'conversation', id: 'new', workspaceId: WS.id });
+    expect(composer()).not.toBeNull();
+    expect(store.getState().filter).toBe('needsHuman');
   });
 });
 

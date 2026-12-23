@@ -69,6 +69,17 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
     if (work) rmSync(work, { recursive: true, force: true });
   });
 
+  it('the WooCommerce manifests name the WordPress the plugin was tested up to, not the WooCommerce', () => {
+    // WordPress shows `tested` as its own version in the update details.
+    const readme = readFileSync(join(root, 'plugins', 'webyar-woocommerce', 'readme.txt'), 'utf8');
+    const wordpress = readme.match(/^Tested up to: (.+)$/m)?.[1];
+    expect(wordpress).toMatch(/^\d+\.\d+$/);
+    expect(wordpress).not.toBe(readme.match(/^WC tested up to: (.+)$/m)?.[1]);
+    for (const file of [join(out.iran, 'webyar-woocommerce.json'), join(out.respok, 'respok-woocommerce.json')]) {
+      expect(JSON.parse(readFileSync(file, 'utf8')).tested, file).toBe(wordpress);
+    }
+  });
+
   describe('the RESPOK packages', () => {
     it('are named for RESPOK', () => {
       expect(walk(out.respok).map((f) => relative(out.respok, f))).toEqual([

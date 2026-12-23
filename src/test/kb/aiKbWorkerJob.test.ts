@@ -148,6 +148,12 @@ describe('how far one scan goes on a site', () => {
     expect(job).toMatchObject({ pages_crawled: 2, pages_failed: 0 });
   });
 
+  it('a page named after a script is a page', async () => {
+    site.pages = { [HOME]: '<a href="/services/node.js">Node.js</a>', 'https://acme.test/services/node.js': 'Node.js development' };
+    await runJob();
+    expect(site.asked).toEqual([HOME, 'https://acme.test/services/node.js']);
+  });
+
   it('one page linked many times, with and without www, is asked for once', async () => {
     site.pages = { [HOME]: '<a href="/about">a</a> <a href="/about#team">b</a> <a href="https://www.acme.test/about">c</a>', [ABOUT]: 'about us' };
     await runJob();

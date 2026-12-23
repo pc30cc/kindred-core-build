@@ -52,7 +52,7 @@ const CRAWL_TRIES_PER_PAGE = 5;
 const CRAWL_MIN_TRIES = 25;
 const CRAWL_BUDGET_MS = intFromEnv(process.env.CRAWLER_JOB_BUDGET_MS, 15 * 60_000, 60_000, 2 * 60 * 60_000);
 /** Links to files: the crawler reads pages, so they are not asked for. */
-const FILE_PATH = /\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|xml|json|zip|rar|7z|gz|tar|exe|msi|dmg|apk|jpe?g|png|gif|webp|avif|svg|ico|bmp|mp4|webm|mov|avi|mp3|wav|ogg|css|js|woff2?|ttf|eot)$/i;
+const FILE_PATH = /\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|xml|json|zip|rar|7z|gz|tar|exe|msi|dmg|apk|jpe?g|png|gif|webp|avif|svg|ico|bmp|mp4|webm|mov|avi|mp3|wav|ogg)$/i;
 
 // SSRF policy: every fetch goes through the shared hardened crawler transport
 // (safeCrawlFetch). It validates EVERY redirect hop (scheme, same-root-domain,

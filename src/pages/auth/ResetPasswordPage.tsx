@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
+import { useAuth } from '@/features/auth/AuthContext';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +20,7 @@ export default function ResetPasswordPage() {
   const { t, locale, dir } = useTranslation();
   const brand = usePlatformBrandingForLocale(locale);
   const isRtl = dir === 'rtl';
+  const { user, refreshSession } = useAuth();
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -46,6 +48,9 @@ export default function ResetPasswordPage() {
         return;
       }
       await resetPasswordWithToken(token, password);
+      // The reset ended the account's sessions, this browser's included: the
+      // sign-in page would otherwise send the old one on to the panel.
+      if (user) await refreshSession();
       toast.success(t('auth.passwordChanged'));
       setLoading(false);
       navigate('/auth/login', { replace: true });

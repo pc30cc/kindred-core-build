@@ -2692,6 +2692,7 @@ const en = {
     provisioning: 'Setting up your workspace…',
     title: 'No workspace found',
     description: "It looks like your account doesn't have a workspace yet. Try refreshing or contact support.",
+    loadFailedTitle: 'Your workspaces could not be loaded',
     errorPrefix: 'Something went wrong: {{message}}',
     emailVerificationRequired: 'Please verify your email before creating a workspace. Check your inbox for the verification link.',
     createFailed: 'Failed to create workspace',

@@ -15,6 +15,8 @@ interface AuthContextValue {
   signOut: () => Promise<void>;
   resetPasswordRequest: AuthProvider['resetPasswordRequest'];
   updatePassword: AuthProvider['updatePassword'];
+  /** Ask the server again whose session this is (a password reset ends them). */
+  refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -47,6 +49,10 @@ export function AuthContextProvider({
   const handleGone = useCallback(() => setSession(null), []);
   useSessionAcrossTabs({ provider, userId: session?.user.id ?? null, isLoading, onSignedOut: handleGone });
 
+  const refreshSession = useCallback(async () => {
+    setSession(await provider.getSession());
+  }, [provider]);
+
   const handleSignOut = useCallback(async () => {
     // Native only: retire THIS device's push token first, while the session
     // is still valid, so a signed-out phone stops receiving notifications.
@@ -78,6 +84,7 @@ export function AuthContextProvider({
         signOut: handleSignOut,
         resetPasswordRequest: provider.resetPasswordRequest.bind(provider),
         updatePassword: provider.updatePassword.bind(provider),
+        refreshSession,
       }}
     >
       {children}
@@ -93,7 +100,7 @@ export function useAuth() {
     return {
       user: null, session: null, isLoading: true,
       signUp: noop, signIn: noop, signOut: async () => {},
-      resetPasswordRequest: noop, updatePassword: noop,
+      resetPasswordRequest: noop, updatePassword: noop, refreshSession: async () => {},
     } as unknown as AuthContextValue;
   }
   return ctx;

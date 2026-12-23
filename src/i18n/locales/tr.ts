@@ -2682,6 +2682,7 @@ const tr: TranslationKeys = {
     provisioning: 'Çalışma alanınız hazırlanıyor…',
     title: 'Çalışma alanı bulunamadı',
     description: 'Hesabınıza henüz bir çalışma alanı tanımlanmamış görünüyor. Tekrar deneyin veya destek ile iletişime geçin.',
+    loadFailedTitle: 'Çalışma alanları yüklenemedi',
     errorPrefix: 'Bir sorun oluştu: {{message}}',
     emailVerificationRequired: 'Çalışma alanı oluşturmadan önce e-postanızı doğrulayın. Doğrulama bağlantısı için gelen kutunuzu kontrol edin.',
     createFailed: 'Çalışma alanı oluşturulamadı',

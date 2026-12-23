@@ -13,8 +13,12 @@ public partial class App : Application
     private readonly bool _startHidden;
     private MainWindow? _window;
     private TaskbarIcon? _tray;
+    private MenuFlyoutItem? _trayOpen;
     private MenuFlyoutItem? _trayCalls;
+    private MenuFlyoutItem? _trayQuit;
     private bool _trayRinging;
+    private int _waitingCalls;
+    private int _unread;
     private bool _quitting;
 
     public App(bool startHidden)
@@ -60,6 +64,7 @@ public partial class App : Application
 
         _window = new MainWindow();
         CreateTray();
+        Host.LanguageChanged += ApplyTrayLanguage;
         AppDomain.CurrentDomain.ProcessExit += (_, _) => _tray?.Dispose();
         ListenForSecondLaunch();
 
@@ -74,12 +79,18 @@ public partial class App : Application
         _window.Activate();
     }
 
-    /// <summary>Velopack is about to quit and restart us: let the window close and the tray icon go.</summary>
-    public void PrepareForUpdate()
+    public void RestartToUpdate() => _ = RestartToUpdateAsync();
+
+    /// <summary>
+    /// "Restart and update". The app leaves only once the updater is running:
+    /// when the operator declines the Windows prompt, or it cannot start, the
+    /// tray icon, close-to-tray and a call under way stay as they were.
+    /// </summary>
+    private async Task RestartToUpdateAsync()
     {
-        _quitting = true;
-        _tray?.Dispose();
-        _tray = null;
+        if (_quitting || !Host.Updates.StartApplying()) return;
+        await LeaveAsync();
+        Environment.Exit(0);
     }
 
     public void Quit() => _ = QuitAsync();
@@ -87,20 +98,38 @@ public partial class App : Application
     private async Task QuitAsync()
     {
         if (_quitting) return;
+        await LeaveAsync();
+        Host.Updates.ApplyOnExit();
+        _window?.Close();
+        Exit();
+    }
+
+    /// <summary>Everything that ends before the process does.</summary>
+    private async Task LeaveAsync()
+    {
         _quitting = true;
-        // A call ends properly rather than just vanishing; the hang-up gets a moment to reach the server.
+        // Gone from the desktop at once: the server may take a moment to hear the rest.
         try
         {
-            await Views.LiveCall.EndForQuitAsync(TimeSpan.FromSeconds(2));
+            _tray?.Dispose();
+            _window?.AppWindow.Hide();
+        }
+        catch (Exception e)
+        {
+            Log.Error("hide on quit", e);
+        }
+        _tray = null;
+        // A call ends properly rather than just vanishing, and this copy stops
+        // counting as running; both get a moment to reach the server.
+        try
+        {
+            var wait = TimeSpan.FromSeconds(2);
+            await Task.WhenAll(Views.LiveCall.EndForQuitAsync(wait), Host.Engagement.GoodbyeAsync(wait));
         }
         catch (Exception e)
         {
             Log.Error("hang up on quit", e);
         }
-        Host.Updates.ApplyOnExit();
-        _tray?.Dispose();
-        _window?.Close();
-        Exit();
     }
 
     private void OpenFromNotification(IReadOnlyDictionary<string, string> args) =>
@@ -124,15 +153,14 @@ public partial class App : Application
 
     private void CreateTray()
     {
-        var s = Host.Strings;
         var menu = new MenuFlyout();
-        var open = new MenuFlyoutItem { Text = s["trayOpen"] };
-        open.Click += (_, _) => ShowWindow();
-        var quit = new MenuFlyoutItem { Text = s["trayQuit"] };
-        quit.Click += (_, _) => Quit();
-        menu.Items.Add(open);
+        _trayOpen = new MenuFlyoutItem();
+        _trayOpen.Click += (_, _) => ShowWindow();
+        _trayQuit = new MenuFlyoutItem();
+        _trayQuit.Click += (_, _) => Quit();
+        menu.Items.Add(_trayOpen);
         // While the plan has the call center: how many calls wait, and the desk one click away (the Mac's menu bar).
-        _trayCalls = new MenuFlyoutItem { Text = s.Get("menuWaitingCalls", "count", 0), Visibility = Visibility.Collapsed };
+        _trayCalls = new MenuFlyoutItem { Visibility = Visibility.Collapsed };
         _trayCalls.Click += (_, _) =>
         {
             ShowWindow();
@@ -140,7 +168,7 @@ public partial class App : Application
         };
         menu.Items.Add(_trayCalls);
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(quit);
+        menu.Items.Add(_trayQuit);
 
         _tray = new TaskbarIcon
         {
@@ -148,7 +176,6 @@ public partial class App : Application
             // reuses it after a crash, a forced close or an update restart, instead
             // of stacking a new icon beside the dead one each launch.
             Id = TrayId(),
-            ToolTipText = s["appName"],
             // The tray needs a real .ico (BMP frames); H.NotifyIcon cannot turn a PNG into one.
             IconSource = new BitmapImage(new Uri(AppPaths.WindowIcon)),
             ContextFlyout = menu,
@@ -156,7 +183,18 @@ public partial class App : Application
             LeftClickCommand = new RelayCommand(ShowWindow),
             NoLeftClickDelay = true,
         };
+        ApplyTrayLanguage();
         _tray.ForceCreate();
+    }
+
+    /// <summary>The tray's texts, in the app's language now; again whenever the operator picks another.</summary>
+    private void ApplyTrayLanguage()
+    {
+        var s = Host.Strings;
+        if (_trayOpen is not null) _trayOpen.Text = s["trayOpen"];
+        if (_trayCalls is not null) _trayCalls.Text = s.Get("menuWaitingCalls", "count", _waitingCalls);
+        if (_trayQuit is not null) _trayQuit.Text = s["trayQuit"];
+        SetUnread(_unread);
     }
 
     /// <summary>
@@ -173,6 +211,7 @@ public partial class App : Application
     /// <summary>The tray menu's waiting-calls line; hidden while the workspace has no call center (or no one is signed in).</summary>
     public void SetWaitingCalls(int count, bool callCenter)
     {
+        _waitingCalls = count;
         if (_trayCalls is null) return;
         _trayCalls.Text = Host.Strings.Get("menuWaitingCalls", "count", count);
         _trayCalls.Visibility = callCenter ? Visibility.Visible : Visibility.Collapsed;
@@ -193,6 +232,7 @@ public partial class App : Application
     /// <summary>The tray tooltip carries the unread count, like the taskbar badge in the old app.</summary>
     public void SetUnread(int count)
     {
+        _unread = count;
         if (_tray is null) return;
         _tray.ToolTipText = count > 0 ? $"{Host.Strings["appName"]} — {Webyar.Core.Localization.Digits.Localize(count.ToString(), Host.Strings.Language)}" : Host.Strings["appName"];
     }

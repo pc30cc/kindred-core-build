@@ -898,8 +898,7 @@ public sealed partial class ShellPage : Page
 
     private void OnRestartToUpdate(object sender, RoutedEventArgs e)
     {
-        App.Current.PrepareForUpdate();
-        Host.Updates.ApplyAndRestart();
+        App.Current.RestartToUpdate();
     }
 
     private void CheckWindowsNotifications()

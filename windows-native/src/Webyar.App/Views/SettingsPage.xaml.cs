@@ -266,8 +266,7 @@ public sealed partial class SettingsPage : Page
 
     private void OnRestart(object sender, RoutedEventArgs e)
     {
-        App.Current.PrepareForUpdate();
-        Host.Updates.ApplyAndRestart();
+        App.Current.RestartToUpdate();
     }
 
     private async void OnSignOut(object sender, RoutedEventArgs e)

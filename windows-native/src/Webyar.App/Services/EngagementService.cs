@@ -63,7 +63,19 @@ public sealed class EngagementService : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
-            await LoadCampaignsAsync(ct);
+            try
+            {
+                await LoadCampaignsAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                // A lapsed session too: the loop is started once, and goes on after the next sign-in.
+                Log.Error("campaigns", e);
+            }
             try { await Task.Delay(CampaignsEvery, ct); }
             catch (OperationCanceledException) { return; }
         }

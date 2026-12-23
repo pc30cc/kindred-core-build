@@ -87,7 +87,7 @@ final class PublicProductsTest extends TestCase {
 		$events->on_variation_stock_changed( $off );
 		$events->on_product_updated( 6 );
 		$this->assertSame( array( array( 'variation.updated', '7' ), array( 'variation.deleted', '8' ), array( 'product.updated', '6' ) ), $this->queued() );
-		$this->assertSame( array( '7' ), array_column( $GLOBALS['__webyar_test_queue'][2]['payload']['variants'], 'externalId' ) );
+		$this->assertSame( array( '7' ), array_column( webyar_test_deliver()[2]['payload']['variants'], 'externalId' ) );
 	}
 
 	/** @dataProvider withheld */
@@ -145,7 +145,7 @@ final class PublicProductsTest extends TestCase {
 		$events->on_status_transition( 'publish', 'future', $this->post( 5 ) );
 		$events->flush_status_changes();
 		$this->assertSame( array( array( 'product.updated', '5' ) ), $this->queued() );
-		$event = $GLOBALS['__webyar_test_queue'][0];
+		$event = webyar_test_deliver()[0];
 		$this->assertGreaterThanOrEqual( $before, $event['entity_version'], 'newer than the removal its scheduling reported' );
 		$this->assertSame( $event['entity_version'], $event['payload']['updatedAt'] );
 	}

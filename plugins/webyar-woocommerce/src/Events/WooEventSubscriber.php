@@ -8,9 +8,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Woo hook → construct minimal event → enqueue job → request ends
- * (spec §15). Every handler here does ZERO network I/O — only
- * EventQueue::enqueue(), which itself is a single Action Scheduler insert.
+ * Woo hook → name what changed → enqueue job → request ends (spec §15).
+ * Every handler here does ZERO network I/O — only EventQueue::enqueue(),
+ * which itself is a single Action Scheduler insert; what the shop shows of
+ * the product is read by EventDelivery, off this request.
  * Checkout/save/stock-update hooks are never slowed down by Web Yar.
  *
  * Only what a visitor can find in the shop is sent
@@ -104,9 +105,7 @@ final class WooEventSubscriber {
 			}
 			return;
 		}
-		$payload                       = ProductReader::variant_to_canonical( $variation );
-		$payload['parentExternalId']   = (string) $variation->get_parent_id();
-		EventQueue::enqueue( 'variation.updated', (string) $variation_id, $payload['updatedAt'], $payload );
+		EventQueue::enqueue( 'variation.updated', (string) $variation_id, ProductReader::updated_at( $variation ) );
 	}
 
 	public function on_variation_stock_changing( \WC_Product $variation ): void {
@@ -119,18 +118,14 @@ final class WooEventSubscriber {
 		if ( $product->is_type( 'variation' ) || ! ProductReader::is_public( $product ) ) {
 			return; // a variation: on_variation_stock_changed; not in the shop: its save reports that
 		}
-		$payload = ProductReader::to_canonical( $product );
-		EventQueue::enqueue( 'stock.changed', (string) $product->get_id(), $payload['updatedAt'], $payload );
+		EventQueue::enqueue( 'stock.changed', (string) $product->get_id(), ProductReader::updated_at( $product ) );
 	}
 
 	public function on_variation_stock_changed( \WC_Product_Variation $variation ): void {
 		if ( ! ProductReader::is_public( $variation ) ) {
 			return;
 		}
-		$payload                     = ProductReader::variant_to_canonical( $variation );
-		$payload['parentExternalId'] = (string) $variation->get_parent_id();
-		$payload['variantExternalId'] = (string) $variation->get_id();
-		EventQueue::enqueue( 'stock.changed', (string) $variation->get_id(), $payload['updatedAt'], $payload );
+		EventQueue::enqueue( 'stock.changed', (string) $variation->get_id(), ProductReader::updated_at( $variation ) );
 	}
 
 	public function on_order_created( int $order_id ): void {
@@ -160,11 +155,7 @@ final class WooEventSubscriber {
 			$this->enqueue_product_deleted( $product_id );
 			return;
 		}
-		$payload = ProductReader::to_canonical( $product );
-		if ( null !== $version ) {
-			$payload['updatedAt'] = $version;
-		}
-		EventQueue::enqueue( $type, (string) $product_id, $payload['updatedAt'], $payload );
+		EventQueue::enqueue( $type, (string) $product_id, $version ?? ProductReader::updated_at( $product ) );
 	}
 
 	private function enqueue_product_deleted( int $product_id ): void {

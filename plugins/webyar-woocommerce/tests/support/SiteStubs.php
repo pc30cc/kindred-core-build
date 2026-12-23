@@ -64,3 +64,14 @@ function webyar_test_connect( string $address = 'https://shop.example.com' ): vo
 	) );
 	update_option( 'webyar_wc_settings', array( 'app_url' => 'https://app.example.com', 'auto_widget' => true ) );
 }
+
+/** Runs the queued deliveries, as Action Scheduler does in a later request, and returns the events that were sent. */
+function webyar_test_deliver(): array {
+	$queue                          = $GLOBALS['__webyar_test_queue'];
+	$GLOBALS['__webyar_test_queue'] = array();
+	$GLOBALS['__webyar_test_posts'] = array();
+	foreach ( $queue as $event ) {
+		( new \WebYar\WooCommerce\Events\EventDelivery() )->handle( $event );
+	}
+	return array_map( static function ( $post ) { return json_decode( $post['body'], true ); }, $GLOBALS['__webyar_test_posts'] );
+}

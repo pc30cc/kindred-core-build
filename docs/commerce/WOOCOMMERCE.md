@@ -32,7 +32,12 @@ answer when Web Yar's Commerce Gateway calls them, which happens off the
 customer's request path. Product/order mutations enqueue a bounded
 Action-Scheduler job (`WebYar\WooCommerce\Events\EventQueue`) and return
 immediately — delivery to Web Yar happens asynchronously, after the
-request completes. Checkout performs no Web Yar call, synchronous or
+request completes. A job names the product and no more (1.2.7+): Action
+Scheduler has room for 8,000 characters a job, which a variable product
+outgrows, so `EventDelivery` reads what the shop shows when it sends, and a
+product that left the shop meanwhile is told by its own removal alone. A job
+Action Scheduler refuses is logged and never stops the save or the checkout.
+Checkout performs no Web Yar call, synchronous or
 asynchronous, at all: cart/checkout/payment/order-creation are wired to
 zero Web Yar hooks.
 

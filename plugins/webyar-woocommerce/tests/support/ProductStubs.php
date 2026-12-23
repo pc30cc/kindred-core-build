@@ -174,7 +174,11 @@ if ( ! function_exists( 'wc_get_price_to_display' ) ) {
 }
 
 if ( ! function_exists( 'as_schedule_single_action' ) ) {
+	/** As Action Scheduler, which refuses arguments past the 8,000 characters of its column. */
 	function as_schedule_single_action( $time, string $hook, array $args = array(), string $group = '' ) {
+		if ( strlen( json_encode( $args ) ) > ( $GLOBALS['__webyar_test_queue_room'] ?? 8000 ) ) {
+			throw new RuntimeException( 'ActionScheduler_Action::$args too long.' );
+		}
 		$GLOBALS['__webyar_test_queue'][] = $args['event'];
 		return count( $GLOBALS['__webyar_test_queue'] );
 	}

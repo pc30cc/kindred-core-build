@@ -298,7 +298,8 @@ final class ProductReader {
 		return array_slice( $result, 0, 20 );
 	}
 
-	private static function updated_at( \WC_Product $product ): string {
+	/** The version of what is told about a product: its last edit, or the later moment every price changed. */
+	public static function updated_at( \WC_Product $product ): string {
 		$date     = $product->get_date_modified();
 		$modified = $date ? $date->getTimestamp() : 0;
 		return gmdate( 'c', $modified ? max( $modified, self::prices_since() ) : time() );

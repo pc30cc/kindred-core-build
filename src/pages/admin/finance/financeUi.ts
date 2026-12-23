@@ -73,40 +73,13 @@ export function csvUnit(currency: string): string {
   return currency.toUpperCase() === 'IRR' ? 'Toman' : currency.toUpperCase();
 }
 
-function csvCell(value: string | number | boolean | null | undefined): string {
-  if (value === null || value === undefined) return '';
-  const text = String(value);
-  return /[",\r\n]/.test(text) || /^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 /**
- * RFC 4180 CSV text (CRLF rows). Text cells that start like a formula
- * (`=`, `+`, `-`, `@`, tab, CR) get a leading apostrophe, also `-1+cmd|…`:
- * a spreadsheet reads a leading `-` followed by an expression as a formula.
- * Amounts are numbers, never text, so a negative amount stays a number.
+ * RFC 4180 CSV text and its download: the product's one CSV writer
+ * (`shared/csv.ts`). Amounts are numbers, never text, so a negative amount
+ * stays a number while a text that starts like a formula stays text.
  */
-export function toCsv(rows: ReadonlyArray<ReadonlyArray<string | number | boolean | null | undefined>>): string {
-  return rows
-    .map((row) =>
-      row
-        .map((cell) => (typeof cell === 'string' && /^[=+\-@\t\r]/.test(cell) ? csvCell(`'${cell}`) : csvCell(cell)))
-        .join(','),
-    )
-    .join('\r\n');
-}
-
-/** Saves CSV text as a file in the browser (UTF-8 with BOM, so Excel reads Persian). */
-export function downloadCsv(filename: string, rows: ReadonlyArray<ReadonlyArray<string | number | boolean | null | undefined>>): void {
-  const blob = new Blob(['﻿', toCsv(rows)], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
+export { csvText as toCsv } from '../../../../shared/csv';
+export { downloadCsv } from '@/lib/csvDownload';
 
 /** A ledger `kind` as a label. */
 export function kindLabel(t: Translate, kind: string): string {

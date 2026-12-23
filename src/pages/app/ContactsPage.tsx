@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { cn } from '@/lib/utils';
+import { downloadCsvText } from '@/lib/csvDownload';
 import { toLatinDigits } from '@/lib/persian-digits';
 import { toast } from '@/hooks/use-toast';
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
@@ -39,7 +40,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
-  exportContactsToCSV, downloadFile,
+  exportContactsToCSV,
 } from '@/features/contacts/utils';
 
 import { useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
@@ -198,8 +199,7 @@ export default function ContactsPage() {
       toast({ title: t('contacts.toastNothingToExport'), variant: 'destructive' });
       return;
     }
-    const csv = exportContactsToCSV(selectable);
-    downloadFile(`contacts-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    downloadCsvText(`contacts-${new Date().toISOString().slice(0, 10)}.csv`, exportContactsToCSV(selectable));
     const exported = t('contacts.toastExportedDesc', { count: String(selectable.length) });
     toast({
       title: t('contacts.toastExported'),

@@ -3,6 +3,7 @@ import { formatRelative } from '@/lib/date';
 import { contactDisplayName, type ContactDisplayT, type DisplayGeoInfo } from '@/lib/contact-display';
 import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
 import { flagEmoji } from '@/hooks/useVisitorNetwork';
+import { csvFile, readCsvText } from '../../../shared/csv';
 
 export function getInitials(name?: string | null, email?: string | null): string {
   if (name && name.trim()) {
@@ -109,34 +110,17 @@ export function getScoreFromMetadata(c: Contact): number {
   return 0;
 }
 
+/** The contacts as a CSV file (`shared/csv.ts`), ready for `downloadCsvText`. */
 export function exportContactsToCSV(contacts: Contact[], columns?: string[]): string {
   const cols = columns ?? ['name', 'email', 'phone', 'tags', 'company', 'created_at', 'updated_at'];
-  const header = cols.join(',');
-  const rows = contacts.map((c) => {
-    return cols
-      .map((col) => {
-        let val: unknown = '';
-        if (col === 'tags') val = (c.tags ?? []).join('|');
-        else if (col === 'company') val = getCompanyFromMetadata(c) ?? '';
-        else val = (c as any)[col] ?? '';
-        const s = String(val ?? '').replace(/"/g, '""');
-        return /[",\n]/.test(s) ? `"${s}"` : s;
-      })
-      .join(',');
-  });
-  return [header, ...rows].join('\n');
-}
-
-export function downloadFile(filename: string, content: string, mime = 'text/csv;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  return csvFile([
+    cols,
+    ...contacts.map((c) => cols.map((col) => {
+      if (col === 'tags') return (c.tags ?? []).join('|');
+      if (col === 'company') return getCompanyFromMetadata(c);
+      return (c as unknown as Record<string, unknown>)[col];
+    })),
+  ]);
 }
 
 export function parseCSV(text: string): { headers: string[]; rows: string[][] } {
@@ -166,7 +150,7 @@ export function parseCSV(text: string): { headers: string[]; rows: string[][] } 
       }
     }
     out.push(cur);
-    return out;
+    return out.map(readCsvText);
   };
   const headers = parseLine(lines[0]).map((h) => h.trim());
   const rows = lines.slice(1).map(parseLine);

@@ -800,6 +800,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       // Not an article of this job: the client reports a refused write, it does not throw.
       generationFailed += 1;
       lastGenerationReason = 'draft_not_saved';
+      lastGenerationCode = 'generation_failed';
       lastGenerationError = 'The draft could not be saved';
       workerLog('draft not saved', { jobId: job.id, pageUrl: page.url, code: insertError.code, error: insertError.message });
       await jobQueue.recordEvent(job.id, job.workspace_id, 'error', lastGenerationError, { url: page.url, code: insertError.code });

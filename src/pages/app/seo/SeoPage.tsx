@@ -443,6 +443,11 @@ function SeoDashboard({
           <RefreshCw className="h-4 w-4" /> {t('seo.runAgain')}
         </Button>
       </div>
+      {crawl.truncated_by && (
+        <p role="note" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" /> {t(`seo.partial.${crawl.truncated_by}`)}
+        </p>
+      )}
 
       {subsectionKey === 'overview' && <OverviewTab crawl={crawl} issues={issues} />}
       {subsectionKey === 'issues' && <IssuesTab workspaceId={workspaceId} crawlId={crawl.id} />}

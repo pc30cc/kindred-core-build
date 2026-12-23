@@ -2,7 +2,8 @@
  * What the Site Audit page says of an audit that did not go the whole way, in
  * the panel's three languages:
  *   · a site no page of which could be read: why, in words;
- *   · any other failure keeps its own message.
+ *   · any other failure keeps its own message;
+ *   · a report on a part of the site says so, and which limit it met.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -77,5 +78,23 @@ describe.each(['en', 'fa', 'tr'] as const)('an audit that failed (%s)', (languag
   it('keeps the message of any other failure', () => {
     show(language, { status: 'failed', error_category: 'timeout', error_message: 'statement timeout' });
     expect(screen.getByText('statement timeout')).toBeInTheDocument();
+  });
+});
+
+describe.each(['en', 'fa', 'tr'] as const)('an audit that a limit cut short (%s)', (language) => {
+  const words = locales[language].seo.partial;
+
+  it('says that the report is on a part of the site', () => {
+    for (const limit of ['max_pages', 'max_depth', 'max_duration', 'max_total_bytes'] as const) {
+      show(language, { status: 'completed', pages_crawled: 100, score: 80, truncated_by: limit });
+      expect(screen.getByRole('note')).toHaveTextContent(words[limit]);
+    }
+  });
+
+  it('and nothing of one on the whole site', () => {
+    show(language, { status: 'completed', pages_crawled: 100, score: 80, truncated_by: null });
+    expect(screen.queryByRole('note')).toBeNull();
+    show(language, { status: 'completed', pages_crawled: 100, score: 80 });
+    expect(screen.queryByRole('note')).toBeNull();
   });
 });

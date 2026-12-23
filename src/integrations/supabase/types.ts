@@ -12911,6 +12911,7 @@ export type Database = {
           sitemap_summary: Json | null
           started_at: string | null
           status: string
+          truncated_by: string | null
           updated_at: string
           user_agent: string
           website_id: string
@@ -12941,6 +12942,7 @@ export type Database = {
           sitemap_summary?: Json | null
           started_at?: string | null
           status?: string
+          truncated_by?: string | null
           updated_at?: string
           user_agent: string
           website_id: string
@@ -12971,6 +12973,7 @@ export type Database = {
           sitemap_summary?: Json | null
           started_at?: string | null
           status?: string
+          truncated_by?: string | null
           updated_at?: string
           user_agent?: string
           website_id?: string

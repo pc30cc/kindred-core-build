@@ -12818,6 +12818,12 @@ const tr: TranslationKeys = {
       cancelledDescription: 'Bu denetimi tamamlanmadan önce iptal ettiniz. Hazır olduğunuzda yeni bir denetim başlatabilirsiniz.',
       cancelledCta: 'Yeni Denetim Başlat',
     },
+    partial: {
+      max_pages: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim sayfa sınırına ulaştı.',
+      max_depth: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim, bağlantıları ana sayfadan daha derine izlemiyor.',
+      max_duration: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim süre sınırına ulaştı.',
+      max_total_bytes: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim indirme sınırına ulaştı.',
+    },
     limits: {
       workspace_concurrency_limit: 'Bu çalışma alanı eşzamanlı denetim sınırına ulaştı. Mevcut denetimin bitmesini bekleyin.',
       site_concurrency_limit: 'Bu sitede zaten devam eden bir denetim var.',

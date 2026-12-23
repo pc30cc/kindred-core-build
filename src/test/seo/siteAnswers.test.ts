@@ -9,7 +9,9 @@
  *   · a site that lives on www is one site: its robots.txt counts there, and
  *     it is read there when the bare domain does not answer;
  *   · a site no page of which can be read has no audit and no score: the crawl
- *     failed, for the reason the site gave.
+ *     failed, for the reason the site gave;
+ *   · a crawl that a limit cut short says so, and a page it did not reach is
+ *     not a page that was removed.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
@@ -259,5 +261,59 @@ describe('a site no page of which can be read', () => {
     const report = await audit();
     expect(report.crawl).toMatchObject({ status: 'completed', pages_crawled: 1, score: expect.any(Number) });
     expect(await report.affected('http_5xx')).toEqual([at('/')]);
+  });
+});
+
+describe('a crawl that a limit cut short', () => {
+  const at = (path: string) => `https://${domain}${path}`;
+  const active = () => Object.fromEntries(tables.seo_urls.map((u) => [u.normalized_url, u.is_active]));
+  const removed = (crawlId: string) => tables.seo_crawl_url_membership.filter((m) => m.crawl_id === crawlId && m.state === 'removed').length;
+  /** `/` → `/a`, `/b`; `/b` → `/c`. */
+  const wholeSite = () => ({ [at('/')]: page('Home', '/a', '/b'), [at('/a')]: page('Page A', '/'), [at('/b')]: page('Page B', '/c'), [at('/c')]: page('Page C') });
+
+  it.each([
+    ['its page limit', { seo_max_pages_per_crawl: 3 }, 'max_pages'],
+    ['its page limit, with nothing left in line', { seo_max_pages_per_crawl: 2 }, 'max_pages'],
+    ['its depth limit', { seo_max_depth: 1 }, 'max_depth'],
+    ['its byte limit', { seo_max_total_bytes: 100, seo_crawl_concurrency: 1 }, 'max_total_bytes'],
+  ])('says so, and calls no page it did not reach removed: %s', async (_what, limit, reason) => {
+    network = wholeSite();
+    limits.seo_max_depth = 5;
+    const whole = await audit();
+    expect(whole.crawl).toMatchObject({ pages_crawled: 4, truncated_by: null });
+
+    Object.assign(limits, limit);
+    const part = await audit();
+    expect(part.crawl).toMatchObject({ status: 'completed', truncated_by: reason });
+    expect(part.crawl.pages_crawled).toBeLessThan(4);
+    expect(removed(part.id)).toBe(0);
+    expect(active()).toEqual({ [at('/')]: true, [at('/a')]: true, [at('/b')]: true, [at('/c')]: true });
+  });
+
+  it('a page a whole crawl did not find any more is removed', async () => {
+    network = wholeSite();
+    limits.seo_max_depth = 5;
+    await audit();
+    network[at('/b')] = page('Page B');
+    delete network[at('/c')];
+    const after = await audit();
+    expect(after.crawl.truncated_by).toBeNull();
+    expect(removed(after.id)).toBe(1);
+    expect(active()[at('/c')]).toBe(false);
+  });
+
+  it('a sitemap longer than the page limit is a part of the site', async () => {
+    network = { [at('/')]: page('Home'), [at('/a')]: page('Page A'), [at('/sitemap.xml')]: sitemap(at('/a'), at('/b')) };
+    limits.seo_max_pages_per_crawl = 2;
+    expect((await audit()).crawl).toMatchObject({ pages_crawled: 2, truncated_by: 'max_pages' });
+  });
+
+  it('an address there was no room for at first, and then was, leaves the crawl whole', async () => {
+    // The two dead links take the room of /a until they turn out to be none.
+    network = { [at('/')]: page('Home', '/dead', '/gone', '/next', '/a'), [at('/next')]: page('Next', '/a'), [at('/a')]: page('Page A', '/dead') };
+    Object.assign(limits, { seo_max_pages_per_crawl: 4, seo_crawl_concurrency: 1 });
+    const { crawl, pages } = await audit();
+    expect(pages[at('/a')].title).toBe('Page A');
+    expect(crawl).toMatchObject({ pages_crawled: 3, truncated_by: null });
   });
 });

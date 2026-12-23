@@ -132,6 +132,7 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
     pages_skipped: result.pagesSkipped,
     robots_summary: result.robotsSummary,
     sitemap_summary: result.sitemapSummary,
+    truncated_by: result.truncatedBy,
   }).eq('id', crawl.id);
 
   if (result.cancelled) {
@@ -152,10 +153,14 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
   if (legacyWritesEnabled()) await finalizeLinkGraph(config, crawl.id);
   // Canonical URL model: flag URLs that were active for this site but absent
   // from this crawl as `removed` (never deletes the canonical seo_urls row).
-  try {
-    await finalizeCrawlUrlModel(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id });
-  } catch (err) {
-    log('url model finalize failed', { crawlId: crawl.id, message: (err as Error)?.message });
+  // Only a crawl of the whole site knows: after one a limit cut short, a page
+  // may just not have been reached.
+  if (result.truncatedBy === null) {
+    try {
+      await finalizeCrawlUrlModel(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id });
+    } catch (err) {
+      log('url model finalize failed', { crawlId: crawl.id, message: (err as Error)?.message });
+    }
   }
 
   await reachStage(95, 'calculating_score');

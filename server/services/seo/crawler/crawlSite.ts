@@ -55,7 +55,8 @@ export interface CrawlSiteArgs {
   workerId: string;
 }
 
-export type TruncationReason = 'max_pages' | 'max_duration' | 'max_total_bytes' | null;
+/** The limit that left a part of the site unseen (`seo_crawls.truncated_by`), null when none did. */
+export type TruncationReason = 'max_pages' | 'max_depth' | 'max_duration' | 'max_total_bytes' | null;
 
 export interface SitemapCoverage {
   sitemapCount: number;
@@ -69,6 +70,8 @@ export interface SitemapCoverage {
 }
 
 const SITEMAP_SAMPLE_CAP = 5000;
+/** Addresses a crawl remembers having had no room for; past this many, some surely stayed out. */
+const LEFT_OUT_CAP = 10_000;
 /** All the sitemaps of a crawl, whatever its plan: the addresses in them stay in memory until it ends. */
 const SITEMAPS_MAX_BYTES = 50 * 1024 * 1024;
 
@@ -144,8 +147,19 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const sitemapUrls = new Set(sitemapResults.flatMap((sm) => sm.urls));
 
   const seen = new Set<string>();
+  // Addresses of the site a limit left no room for. One that is visited after
+  // all, because others turned out to be no pages, is taken out again.
+  const leftOut = new Map<string, 'max_pages' | 'max_depth'>();
+  const leaveOut = (url: string, limit: 'max_pages' | 'max_depth') => {
+    if (!seen.has(url) && leftOut.size < LEFT_OUT_CAP) leftOut.set(url, limit);
+  };
   /** True for the one that comes first: every address is visited once. */
-  const claim = (url: string): boolean => !seen.has(url) && !!seen.add(url);
+  const claim = (url: string): boolean => {
+    if (seen.has(url)) return false;
+    seen.add(url);
+    leftOut.delete(url);
+    return true;
+  };
   const queue: QueueItem[] = [];
   const rootUrl = canonicalize(siteUrl).url ?? siteUrl;
   claim(rootUrl);
@@ -156,7 +170,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const sitemapSeedBudget = Math.max(0, limits.seo_max_pages_per_crawl - queue.length);
   let seeded = 0;
   for (const u of sitemapUrls) {
-    if (seeded >= sitemapSeedBudget) break;
+    if (seeded >= sitemapSeedBudget) { leaveOut(u, 'max_pages'); continue; }
     if (!claim(u)) continue;
     queue.push({ url: u, level: 0, discoveredVia: 'sitemap' });
     seeded++;
@@ -221,20 +235,20 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
         }
       }
       const level = known ?? item.level;
-      if (level < limits.seo_max_depth) {
-        for (const link of outcome.internalLinks) {
-          if (seen.has(link)) continue;
-          if (pagesCrawled + queue.length >= limits.seo_max_pages_per_crawl) break;
-          claim(link);
-          queue.push({ url: link, level: level + 1, discoveredVia: 'link' });
-        }
+      for (const link of outcome.internalLinks) {
+        if (level >= limits.seo_max_depth) leaveOut(link, 'max_depth');
+        else if (pagesCrawled + queue.length >= limits.seo_max_pages_per_crawl) leaveOut(link, 'max_pages');
+        else if (claim(link)) queue.push({ url: link, level: level + 1, discoveredVia: 'link' });
       }
     }
 
     if (limits.seo_crawl_delay_ms > 0 && queue.length) await sleep(limits.seo_crawl_delay_ms);
   }
 
-  if (!cancelled && truncatedBy === null && queue.length > 0) truncatedBy = 'max_pages';
+  if (!cancelled && truncatedBy === null) {
+    if (queue.length > 0 || [...leftOut.values()].includes('max_pages')) truncatedBy = 'max_pages';
+    else if (leftOut.size > 0) truncatedBy = 'max_depth';
+  }
 
   const validSitemaps = sitemapResults.filter((s) => s.status === 'valid');
   const sitemapSummary: SitemapCoverage = {

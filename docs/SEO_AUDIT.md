@@ -102,9 +102,14 @@ the actual crawl happens in a separate worker process/container.
 - **Sitemaps are inside the crawl's limits**: at most 20, together at most half
   of the plan's `seo_max_total_bytes` (never over 50 MB, unpacked) and half of
   its time, so pages always have the rest. A sitemap there was no room for is
-  left out, not reported as an error; the crawl is then cut short by that limit
-  (`truncatedBy`). Everything a crawl downloads counts, a page given up as too
-  large included.
+  left out, not reported as an error; the crawl is then cut short by that limit.
+  Everything a crawl downloads counts, a page given up as too large included.
+- **A crawl that a limit cut short** keeps which one in `seo_crawls.truncated_by`
+  (migration 399b): `max_pages`, `max_depth` (links past the plan's number of
+  clicks were left), `max_duration` or `max_total_bytes`. The report then says
+  that it is on a part of the site (`seo.partial`), and no address is marked
+  removed: a page that was not reached is not a page that is gone. An address
+  with no room at first that was visited after all does not count.
 
 ## Scoring
 

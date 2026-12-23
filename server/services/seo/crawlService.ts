@@ -52,6 +52,8 @@ export interface SeoCrawlRow {
   score_breakdown: unknown;
   robots_summary: unknown;
   sitemap_summary: unknown;
+  /** The limit that left a part of the site unseen, null when none did (`TruncationReason`). */
+  truncated_by: string | null;
   cancel_requested: boolean;
   error_message: string | null;
   error_category: string | null;

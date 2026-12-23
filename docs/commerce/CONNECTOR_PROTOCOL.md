@@ -163,10 +163,13 @@ Ingestion (`server/routes/commerce/events.ts`) is idempotent on
 `commerce_event_receipts` — a duplicate delivery inserts nothing and
 returns the original outcome. Product/stock upserts additionally compare
 `entity_version` against the stored row's `entity_version`: an event whose
-version is not newer than what's stored is accepted (for idempotency) but
+version is older than what's stored is accepted (for idempotency) but
 produces **no state change** — this is what makes out-of-order delivery
 (an older event arriving after a newer one, e.g. after the initial sync
-races a live update) safe.
+races a live update) safe. The version counts whole seconds, and a store
+moves stock without touching it, so a write carrying the **same** version is
+applied when it says something else and leaves the row untouched when it
+does not (migration 378).
 
 ## Sync
 

@@ -316,8 +316,8 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       }
 
       // Stamp the page in one statement. This cannot be folded into the
-      // upsert: commerce_upsert_product skips a row whose version has not
-      // moved, and an unchanged product is still very much present. A page
+      // upsert: commerce_upsert_product leaves a row that has not changed
+      // alone, and an unchanged product is still very much present. A page
       // whose stamp failed is read again (failJob retries the run): going on
       // would leave its products looking absent to the sweep.
       if (sweepEpoch && seen.length) {

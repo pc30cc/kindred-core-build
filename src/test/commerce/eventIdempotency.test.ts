@@ -2,11 +2,13 @@
 /**
  * Event ingestion — idempotency (spec §16/§62) and out-of-order protection
  * (spec §61/§65). A fake DB simulates the two invariants the real Postgres
- * migration (148_commerce_platform.sql) enforces structurally:
+ * migrations (148_commerce_platform.sql, 378) enforce structurally:
  *   - a UNIQUE (installation_id, event_id) index on commerce_event_receipts
- *   - commerce_upsert_product's `WHERE EXCLUDED.entity_version > ...`
+ *   - commerce_upsert_product's `WHERE EXCLUDED.entity_version > ...`, or the
+ *     same version with something else to say
  * so this test proves the SERVICE-LAYER logic drives those primitives
- * correctly, without requiring a live Postgres instance.
+ * correctly, without requiring a live Postgres instance (the functions
+ * themselves: src/test/integration/commerceProductIndex378.pg.test.ts).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { CommerceEvent } from '../../../shared/commerce/types.js';
@@ -61,9 +63,10 @@ function fakeClient() {
       if (fn === 'commerce_upsert_product') {
         upsertCallCount += 1;
         const existing = products.find((p) => p.connection_id === params.p_connection_id && p.external_id === params.p_external_id);
-        if (existing && !(params.p_entity_version > existing.entity_version)) {
-          // Out-of-order / stale write — no-op, exactly like the real
-          // `WHERE EXCLUDED.entity_version > commerce_products.entity_version`.
+        const sameVersionChanged = existing && params.p_entity_version === existing.entity_version && params.p_title !== existing.title;
+        if (existing && !(params.p_entity_version > existing.entity_version || sameVersionChanged)) {
+          // Out-of-order / stale write, or nothing new — no-op, exactly like
+          // the real function's condition.
           return { data: [{ product_id: existing.id, written: false }], error: null };
         }
         const id = existing?.id ?? `p-${products.length + 1}`;
@@ -148,6 +151,14 @@ describe('commerce event ingestion', () => {
       payload: { externalId: '101', title: 'v2', currency: 'IRR', updatedAt: '2026-03-01T00:00:00.000Z' },
     }));
     expect(products[0].title).toBe('v2');
+  });
+
+  it('a second change within the same second of the store\'s clock is applied', async () => {
+    const at = '2026-01-01T00:00:00+00:00';
+    const saved = (event_id: string, title: string) => productEvent({ event_id, entity_version: at, payload: { externalId: '101', title, currency: 'IRR', updatedAt: at } });
+    await ingestCommerceEvent(config, WORKSPACE_ID, CONNECTION_ID, saved('evt-1', 'Shoe'));
+    await ingestCommerceEvent(config, WORKSPACE_ID, CONNECTION_ID, saved('evt-2', 'Shoe SALE'));
+    expect(products[0].title).toBe('Shoe SALE');
   });
 
   it('an event whose change failed to apply is applied by the plugin\'s retry, once', async () => {

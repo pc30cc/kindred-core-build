@@ -291,7 +291,7 @@ cached.
 | evidence to the model | ≤ 6000 bytes |
 | Web Yar → one install | 60-request burst, 1/s sustained; 4 concurrent |
 | Web Yar → one identity | 12-request burst, 1 per 5 s sustained; 2 concurrent |
-| circuit breaker | opens after 3 failures for 30 s, then one probe |
+| circuit breaker | opens after 3 failures in a row for 30 s, then one probe: any answer of the addon (a refusal too) closes it, an outage or an unreadable page (a proxy's error page) waits another 30 s |
 | addon rate gate (APCu, when present) | 240/min per installation, 30/min per grant |
 | request freshness / replay | ±300 s clock skew; nonces kept 600 s |
 | "Check connection" | 6/min per workspace + connection + IP, coalesced, 10 s UI cooldown |

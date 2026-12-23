@@ -101,7 +101,11 @@ export class CircuitBreaker {
     return (this.opts.now ?? Date.now)();
   }
 
-  /** Whether a call may go out now. An open breaker lets exactly one probe through after `openMs`. */
+  /**
+   * Whether a call may go out now. An open breaker lets exactly one probe
+   * through after `openMs`; every end of that probe has to be told here
+   * (onSuccess, onFailure or release), or no later call goes out.
+   */
   allow(key: string): boolean {
     const e = this.entries.get(key);
     if (!e || e.state === 'closed') return true;
@@ -141,6 +145,12 @@ export class CircuitBreaker {
     // Never evict an open breaker to make room — that would re-admit traffic to a failing host.
     capKeys(this.entries, this.opts.maxKeys, (v) => v.state !== 'closed');
     return opened;
+  }
+
+  /** The probe ended without reaching the host: the next call may probe. */
+  release(key: string): void {
+    const e = this.entries.get(key);
+    if (e?.state === 'half_open') e.probeInFlight = false;
   }
 
   state(key: string): BreakerState {

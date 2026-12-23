@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   useCallCenterAdminPlatform, useUpdateCallCenterAdminPlatform, useCallCenterAdminWorkspaces,
 } from '@/hooks/useCallCenter';
@@ -29,6 +29,27 @@ function DiagRow({ label, value, mono, ok }: { label: string; value: string; mon
       </span>
     </div>
   );
+}
+
+type Settings = Partial<CallCenterPlatformSettings>;
+
+/** The fields of `draft` that differ from the settings it started from. */
+function unsaved(draft: Settings, base: Settings): Settings {
+  return Object.fromEntries(
+    Object.entries(draft).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base[k as keyof Settings])),
+  );
+}
+
+/** What an audio upload stores by itself. */
+function uploadedFields(kind: 'music' | 'announcement' | 'queue', saved: Settings, draft: Settings, position?: number): Settings {
+  if (kind === 'music') {
+    const { ringback_music_path, ringback_music_url, ringback_mode, ringback_enabled } = saved;
+    return { ringback_music_path, ringback_music_url, ringback_mode, ringback_enabled };
+  }
+  if (kind === 'announcement') return { ringback_announcement_audio_path: saved.ringback_announcement_audio_path };
+  const key = String(position);
+  const path = saved.ringback_queue_audio_paths?.[key];
+  return { ringback_queue_audio_paths: { ...draft.ringback_queue_audio_paths, ...(path ? { [key]: path } : {}) } };
 }
 
 export default function AdminCallCenterPage() {
@@ -89,6 +110,8 @@ export default function AdminCallCenterPage() {
     ['queue_offer_callback_after_seconds', t('callCenter.adminPage.ringback.offerCallback'), t('callCenter.adminPage.ringback.offerCallbackHint')],
   ];
   const [draft, setDraft] = useState<Partial<CallCenterPlatformSettings>>({});
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [jsonText, setJsonText] = useState('{}');
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -115,9 +138,15 @@ export default function AdminCallCenterPage() {
     }
   }
 
+  // The settings the draft started from. When the page reads them again (the
+  // window regains focus, say), what was changed since and not saved stays.
+  const base = useRef<Partial<CallCenterPlatformSettings>>({});
   useEffect(() => {
     if (data?.settings) {
-      setDraft({ ...data.settings });
+      const before = base.current;
+      base.current = data.settings;
+      setDraft((d) => ({ ...data.settings, ...unsaved(d, before) }));
+      if ('disabled_message' in unsaved(draftRef.current, before)) return;
       const dm = (data.settings.disabled_message || {}) as Record<string, string>;
       setJsonText(JSON.stringify(dm, null, 2));
       setMessages({
@@ -143,6 +172,7 @@ export default function AdminCallCenterPage() {
     if (jsonError) { toast({ title: t('callCenter.adminPage.toasts.invalidJson'), variant: 'destructive' }); return; }
     try {
       await update.mutateAsync(draft);
+      base.current = draft;
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });
     } catch (err) {
       const e = err as Error;
@@ -160,7 +190,11 @@ export default function AdminCallCenterPage() {
     setAudioBusy(key);
     try {
       const r = await callCenterAdminApi.uploadRingbackAudio({ kind, file, queue_position: queuePosition });
-      setDraft({ ...r.settings });
+      // The upload saved its own fields only: every other change on the page
+      // is still waiting for Save.
+      const uploaded = (d: Partial<CallCenterPlatformSettings>) => ({ ...d, ...uploadedFields(kind, r.settings, d, queuePosition) });
+      base.current = uploaded(base.current);
+      setDraft(uploaded);
       toast({ title: t('callCenter.adminPage.ringback.audioUploaded'), description: t('callCenter.adminPage.ringback.audioUploadedHint') });
     } catch (err) {
       const e = err as Error;

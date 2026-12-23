@@ -1,0 +1,95 @@
+/**
+ * Super Admin → Call Center: one draft serves every tab. An audio upload
+ * saves its own fields and nothing else, and what was changed on the page and
+ * not saved yet stays, through the upload and through a later read.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { I18nProvider } from '@/i18n';
+import en from '@/i18n/locales/en';
+
+const api = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>> }));
+vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/lib/call-center-api', async (orig) => {
+  const actual = await orig<typeof import('@/lib/call-center-api')>();
+  return {
+    ...actual,
+    callCenterAdminApi: {
+      ...actual.callCenterAdminApi,
+      getPlatform: async () => ({ settings: structuredClone(api.settings), stats: { enabled_workspaces: 0, active_calls: 0, waiting_calls: 0 } }),
+      listWorkspaces: async () => ({ workspaces: [] }),
+      updatePlatform: async (patch: Record<string, unknown>) => {
+        api.saved.push(patch);
+        api.settings = { ...api.settings, ...patch };
+        return { settings: api.settings };
+      },
+      uploadRingbackAudio: async ({ kind, queue_position }: { kind: string; queue_position?: number }) => {
+        api.settings = kind === 'queue'
+          ? { ...api.settings, ringback_queue_audio_paths: { ...(api.settings.ringback_queue_audio_paths as object), [String(queue_position)]: 'q.mp3' } }
+          : { ...api.settings, ringback_music_path: 'm.mp3', ringback_music_url: 'https://files.example.test/m.mp3', ringback_mode: 'music', ringback_enabled: true };
+        return { settings: structuredClone(api.settings), url: '', file_key: '' };
+      },
+    },
+  };
+});
+
+import AdminCallCenterPage from '@/pages/admin/CallCenterPage';
+
+const words = en.callCenter.adminPage;
+let client: QueryClient;
+beforeEach(() => {
+  api.saved = [];
+  api.settings = {
+    call_center_enabled: true, disabled_message: {}, ringback_enabled: false, ringback_mode: 'tone', ringback_music_path: null,
+    ringback_music_url: null, ringback_queue_audio_paths: { 1: 'one.mp3' }, max_concurrent_calls_per_workspace: 5,
+  };
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+afterEach(cleanup);
+
+const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
+async function openAndType() {
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en" initialTranslations={en}><MemoryRouter><AdminCallCenterPage /></MemoryRouter></I18nProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByPlaceholderText(words.disabledMessage.placeholders.tr), { target: { value: 'Closed today' } });
+}
+const files = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+const upload = (input: HTMLInputElement) => act(async () => {
+  fireEvent.change(input, { target: { files: [new File(['x'], 'x.mp3', { type: 'audio/mpeg' })] } });
+});
+async function saveNow() {
+  fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
+  await waitFor(() => expect(api.saved).toHaveLength(1));
+  return api.saved[0];
+}
+
+describe('uploading an audio file', () => {
+  it('keeps the unsaved edits, and the next save carries both', async () => {
+    await openAndType();
+    tab(words.tabs.ringback);
+    await upload(files()[0]);
+    await upload(files()[3]);
+    expect(await saveNow()).toMatchObject({
+      disabled_message: { tr: 'Closed today' },
+      ringback_mode: 'music', ringback_enabled: true, ringback_music_path: 'm.mp3',
+      ringback_queue_audio_paths: { 1: 'one.mp3', 2: 'q.mp3' },
+    });
+  });
+
+  it('keeps them when the settings are read again, with what changed elsewhere', async () => {
+    await openAndType();
+    api.settings = { ...api.settings, max_concurrent_calls_per_workspace: 9 };
+    await act(async () => { await client.refetchQueries({ queryKey: ['call-center', 'admin', 'platform'] }); });
+    tab(words.tabs.limits);
+    expect(await screen.findByDisplayValue('9')).toBeTruthy();
+    tab(words.tabs.kill);
+    expect((screen.getByPlaceholderText(words.disabledMessage.placeholders.tr) as HTMLTextAreaElement).value).toBe('Closed today');
+    tab(words.tabs.ringback);
+    expect(await saveNow()).toMatchObject({ disabled_message: { tr: 'Closed today' }, max_concurrent_calls_per_workspace: 9 });
+  });
+});

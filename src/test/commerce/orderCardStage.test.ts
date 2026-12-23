@@ -97,9 +97,9 @@ describe('order_status (the latest order) for a verified customer', () => {
 
   it('leaves the evidence, the tools used and the store calls exactly as before', async () => {
     const r = await ask('پیگیری سفارشم');
-    // The pre-card shape, byte for byte: no card field reaches the model.
+    // The order as the model gets it, its total with its unit: no card field reaches the model.
     expect(r.toolResults).toEqual([
-      { name: 'commerce.get_customer_orders', data: { external_id: '48213', status: 'processing', total: '2450000', created_at: '2026-10-15T10:00:00Z' } },
+      { name: 'commerce.get_customer_orders', data: { external_id: '48213', status: 'processing', total: '2450000', currency: 'IRT', currency_name: 'Toman', created_at: '2026-10-15T10:00:00Z' } },
       { name: 'commerce.get_tracking', data: { carrier: 'Post', tracking_number: 'RR123IR', status: 'in transit' } },
     ]);
     expect(r.toolsUsed).toEqual(['commerce.get_customer_orders', 'commerce.get_tracking']);
@@ -134,7 +134,7 @@ describe('order_lookup (an order by number) for a verified customer', () => {
     const r = await ask('وضعیت سفارش ۴۸۲۱۳');
     expect(storeCalls).toEqual(['commerce.get_order_status']);
     expect(r.toolResults).toEqual([
-      { name: 'commerce.get_order_status', data: { external_id: '48213', status: 'completed', total: '2450000' } },
+      { name: 'commerce.get_order_status', data: { external_id: '48213', status: 'completed', total: '2450000', currency: 'IRT', currency_name: 'Toman' } },
     ]);
     expect(r.orderCard).toEqual({
       v: 1, number: '48213', summary: 'کفش رانینگ، سایز ۴۲', more: 1, status: 'completed', statusLabel: null, step: 3, arrives: null, trackingUrl: null,

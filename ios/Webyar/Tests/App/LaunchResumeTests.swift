@@ -12,27 +12,15 @@ final class LaunchResumeTests: XCTestCase {
         var answer: Answer = .offline
         var token = true
         private(set) var currentUserCalls = 0
-        /// Nil: the read fails, as offline.
-        private var list: [Workspace]?
-        private var profile: AccountProfile?
 
         func set(_ answer: Answer) { self.answer = answer }
         func setToken(_ value: Bool) { token = value }
-        func setList(_ ids: [String]?) {
-            list = ids?.map { Workspace(id: $0, name: "Acme \($0)", slug: $0, logoURL: nil) }
-        }
-        func setProfile(_ value: AccountProfile?) { profile = value }
+        private var list: [Workspace]?
+        func setWorkspaces(_ list: [Workspace]) { self.list = list }
 
         func workspaces() async throws -> [Workspace] {
             guard let list else { throw APIError.transport }
             return list
-        }
-
-        func account() async throws -> Account {
-            guard let profile else { throw APIError.transport }
-            return Account(
-                id: "u1", email: nil, phone: nil, emailConfirmedAt: nil, createdAt: nil, profile: profile
-            )
         }
 
         var hasToken: Bool { get async { token } }
@@ -45,6 +33,19 @@ final class LaunchResumeTests: XCTestCase {
             case .offline: throw APIError.transport
             }
         }
+
+        private var profile: AccountProfile?
+        func setProfile(_ value: AccountProfile?) { profile = value }
+
+        func account() async throws -> Account {
+            guard let profile else { throw APIError.transport }
+            return Account(
+                id: "u1", email: nil, phone: nil, emailConfirmedAt: nil, createdAt: nil, profile: profile
+            )
+        }
+
+        /// The next read of the list fails, as offline.
+        func loseWorkspaces() { list = nil }
     }
 
     private let saved = User(id: "u1", email: "sara@example.com", fullName: "Sara", emailVerified: true)
@@ -148,23 +149,23 @@ final class LaunchResumeTests: XCTestCase {
         defer { LocalStore.removeUser(member.id) }
         let api = LaunchAPI()
         let appState = AppState(api: api)
-        await api.setList(["w-left"])
+        await api.setWorkspaces([Workspace(id: "w-left", name: "Acme", slug: "acme", logoURL: nil)])
         await appState.signedIn(member)
         XCTAssertEqual(appState.selectedWorkspace?.id, "w-left")
         try await waitForSnapshot(of: member.id) { $0 == ["w-left"] }
 
         // A read that fails takes nothing away.
-        await api.setList(nil)
+        await api.loseWorkspaces()
         await appState.loadWorkspaces()
         XCTAssertEqual(appState.workspaces.map(\.id), ["w-left"])
 
-        await api.setList([])
+        await api.setWorkspaces([])
         await appState.loadWorkspaces()
         XCTAssertNil(appState.selectedWorkspace)
         try await waitForSnapshot(of: member.id) { $0.isEmpty }
 
         let next = AppState(api: api)
-        await api.setList(nil)
+        await api.loseWorkspaces()
         await next.resumeSavedSession()
         XCTAssertTrue(next.workspaces.isEmpty)
         XCTAssertNil(next.selectedWorkspace)

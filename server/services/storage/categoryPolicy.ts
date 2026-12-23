@@ -144,7 +144,7 @@ export const STORAGE_CATEGORY_POLICY: Record<StorageCategory, StorageCategoryPol
   },
   operator_upload: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'private', ownerKind: 'workspace', wired: true,
-    notes: 'server/routes/storage.ts generic POST /api/storage/upload -> uploadFile(). Gated by requireLimit(storage_mb). fileKey is caller-supplied but strictly validated (workspaceKeyError()) to require the workspace/<authorizedWorkspaceId>/ prefix before any write — a deliberate generic passthrough, not a dedicated key-builder category.',
+    notes: 'server/routes/storage.ts POST /api/storage/upload -> uploadFile(): a channel\'s bot avatar (TelegramConfigPanel). Owner or admin, PNG/JPEG/WebP bytes only. Gated by requireLimit(storage_mb). fileKey is caller-supplied but strictly validated (workspaceKeyError()) to require the workspace/<authorizedWorkspaceId>/ prefix before any write, and its ending comes from the bytes; not a dedicated key-builder category.',
   },
   call_center_avatar: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'public', ownerKind: 'workspace', wired: true,

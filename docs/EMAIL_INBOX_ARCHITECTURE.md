@@ -170,7 +170,9 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
   messages that folder holds: `spam` and `trash` only those, `drafts` the
   thread with its draft (`deliveryStatus: "draft"`, `direction: "outbound"`),
   every other folder the thread without drafts, spam or trash — as before.
-  A thread with nothing in that folder is 404 there.
+  A thread with nothing in that folder is 404 there. With no `folder`, a
+  thread that has nothing in the inbox is shown from Spam or Trash, and
+  `POST send` answers its last message there: `/send` names no folder.
 
 ## Clients
 

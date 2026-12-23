@@ -240,9 +240,16 @@ function shownIn(folder: EmailFolder): (m: ParsedGmailMessage) => boolean {
   }
 }
 
-function visibleMessages(raw: Record<string, unknown>, folder: EmailFolder = 'inbox'): ParsedGmailMessage[] {
-  const rawMessages = (Array.isArray(raw.messages) ? raw.messages : []) as Record<string, unknown>[];
-  return rawMessages.map(parseGmailMessage).filter(shownIn(folder));
+/**
+ * A thread's messages in a folder. With no folder named it is the inbox's
+ * messages, or, when the thread has none there (all of it is in Spam or
+ * Trash), those it has where it is: a reply does not say which folder its
+ * thread was opened from, and older apps open their composer without it.
+ */
+function visibleMessages(raw: Record<string, unknown>, folder?: EmailFolder): ParsedGmailMessage[] {
+  const messages = ((Array.isArray(raw.messages) ? raw.messages : []) as Record<string, unknown>[]).map(parseGmailMessage);
+  const shown = messages.filter(shownIn(folder ?? 'inbox'));
+  return shown.length || folder ? shown : messages.filter((m) => !m.labelIds.includes('DRAFT'));
 }
 
 /**
@@ -250,7 +257,7 @@ function visibleMessages(raw: Record<string, unknown>, folder: EmailFolder = 'in
  * sent from this mailbox, falling back to the first sender for threads we
  * started. Sent and Drafts show whom the mail is to, as mail clients do there.
  */
-function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder): string[] {
+function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder | undefined): string[] {
   if (folder === 'sent' || folder === 'drafts') {
     const own = folder === 'sent' ? 'SENT' : 'DRAFT';
     const mine = [...messages].reverse().find((m) => m.labelIds.includes(own)) ?? messages[messages.length - 1];
@@ -261,7 +268,7 @@ function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder): string[
   return sender ? [sender] : [];
 }
 
-function summarize(raw: Record<string, unknown>, fallbackSnippet: string | null, folder: EmailFolder = 'inbox'): LiveThreadSummary | null {
+function summarize(raw: Record<string, unknown>, fallbackSnippet: string | null, folder?: EmailFolder): LiveThreadSummary | null {
   const messages = visibleMessages(raw, folder);
   if (!messages.length) return null;
   const first = messages[0];
@@ -447,10 +454,10 @@ export async function getGmailThread(
   integration: ChannelIntegration,
   threadId: string,
   /** The folder it was opened from: Spam and Trash show the messages that are there, Drafts its draft. */
-  folder: EmailFolder = 'inbox',
+  folder?: EmailFolder,
 ): Promise<{ thread: LiveThreadSummary; messages: LiveMessageView[] }> {
   if (!GMAIL_ID.test(threadId)) throw new GmailLiveError('email_thread_not_found');
-  return singleFlight(`thread:${integration.id}:${folder}:${threadId}`, () => withGmail(config, integration, async (ga, accessToken) => {
+  return singleFlight(`thread:${integration.id}:${folder ?? ''}:${threadId}`, () => withGmail(config, integration, async (ga, accessToken) => {
     const raw = await ga.getThreadRaw(accessToken, threadId, 'full');
     const thread = summarize(raw, null, folder);
     if (!thread) throw new GmailLiveError('email_thread_not_found');

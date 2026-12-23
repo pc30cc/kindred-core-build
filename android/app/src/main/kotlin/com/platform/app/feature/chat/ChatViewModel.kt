@@ -111,6 +111,16 @@ class ChatViewModel(
     private val _loadingEarlier = MutableStateFlow(false)
     val loadingEarlier: StateFlow<Boolean> = _loadingEarlier.asStateFlow()
 
+    /**
+     * The last earlier page could not be read. The screen asks for no other
+     * while this holds: the top is still in view, and asking on its own
+     * would send request after request at a server that is failing. Cleared
+     * when the operator scrolls away from the top or back to it ([topMoved])
+     * and when the thread is next read.
+     */
+    private val _earlierFailed = MutableStateFlow(false)
+    val earlierFailed: StateFlow<Boolean> = _earlierFailed.asStateFlow()
+
     /** The last thing worth telling the operator, shown once and dismissed. */
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
@@ -159,6 +169,7 @@ class ChatViewModel(
         seenUpTo = null
         _canLoadEarlier.value = false
         _loadingEarlier.value = false
+        _earlierFailed.value = false
         sync.coordinator.ensureFocus(scope)
         if (visible) sync.coordinator.openThread(conversationId)
 
@@ -281,6 +292,7 @@ class ChatViewModel(
             .onSuccess { outcome ->
                 everRead = true
                 failure = null
+                _earlierFailed.value = false
                 gone = outcome == ThreadSync.Gone
             }
             .onFailure { error ->
@@ -300,13 +312,15 @@ class ChatViewModel(
     /**
      * Reads the page before the messages held and puts it in front; the
      * screen calls it when the top of the transcript comes into view. One at
-     * a time; a failure is a notice and the operator can scroll up again.
+     * a time; a failure is a notice and the operator can scroll up again
+     * ([earlierFailed]).
      */
     fun loadEarlier() {
         val scope = scope ?: return
         val id = conversationId ?: return
         if (_loadingEarlier.value || !_canLoadEarlier.value) return
         _loadingEarlier.value = true
+        _earlierFailed.value = false
         viewModelScope.launch {
             val result = runCatchingUnlessCancelled { sync.messages.loadOlder(scope, id) }
             if (this@ChatViewModel.scope != scope || conversationId != id) return@launch
@@ -317,10 +331,23 @@ class ChatViewModel(
                         publish()
                     }
                 }
-                .onFailure { _notice.value = it.displayText(language()) }
+                .onFailure {
+                    // Before loadingEarlier falls: the two are read together.
+                    _earlierFailed.value = true
+                    _notice.value = it.displayText(language())
+                }
             updateCanLoadEarlier(scope, id)
             _loadingEarlier.value = false
         }
+    }
+
+    /**
+     * The top of the transcript came into view or went out of it, which only
+     * the operator's own scrolling does: a page that failed may be asked for
+     * again.
+     */
+    fun topMoved() {
+        _earlierFailed.value = false
     }
 
     private fun publish() {

@@ -417,6 +417,7 @@ fun ChatRoute(
     val sending by chatModel.sending.collectAsStateWithLifecycle()
     val canLoadEarlier by chatModel.canLoadEarlier.collectAsStateWithLifecycle()
     val loadingEarlier by chatModel.loadingEarlier.collectAsStateWithLifecycle()
+    val earlierFailed by chatModel.earlierFailed.collectAsStateWithLifecycle()
     val shortcuts by chatModel.shortcuts.collectAsStateWithLifecycle()
     val notes by chatModel.notes.collectAsStateWithLifecycle()
     val members by chatModel.members.collectAsStateWithLifecycle()
@@ -641,6 +642,8 @@ fun ChatRoute(
         canLoadEarlier = canLoadEarlier,
         loadingEarlier = loadingEarlier,
         onLoadEarlier = chatModel::loadEarlier,
+        earlierFailed = earlierFailed,
+        onTopMoved = chatModel::topMoved,
         visitor = intel[conversationId],
         onOpenVisitor = conversation?.let { c ->
             {

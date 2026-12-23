@@ -170,6 +170,10 @@ fun ChatScreen(
     loadingEarlier: Boolean = false,
     /** Reads the page before; called when the top of the transcript comes into view. */
     onLoadEarlier: () -> Unit = {},
+    /** The last page before could not be read: none is asked for until the operator scrolls to the top again. */
+    earlierFailed: Boolean = false,
+    /** The top of the transcript came into view, or went out of it. */
+    onTopMoved: () -> Unit = {},
     /**
      * What is known about the visitor's device and where they are — the same
      * facts the inbox row draws its face from, so the face in the bar and
@@ -240,6 +244,8 @@ fun ChatScreen(
                         canLoadEarlier = canLoadEarlier,
                         loadingEarlier = loadingEarlier,
                         onLoadEarlier = onLoadEarlier,
+                        earlierFailed = earlierFailed,
+                        onTopMoved = onTopMoved,
                         visitorFace = { size ->
                             VisitorFace(
                                 conversation,
@@ -350,6 +356,8 @@ private fun Transcript(
     canLoadEarlier: Boolean,
     loadingEarlier: Boolean,
     onLoadEarlier: () -> Unit,
+    earlierFailed: Boolean,
+    onTopMoved: () -> Unit,
     visitorFace: @Composable (Dp) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -375,8 +383,11 @@ private fun Transcript(
             laidOut && listState.firstVisibleItemIndex <= 1 && (listState.lastScrolledBackward || fits)
         }
     }
-    LaunchedEffect(atTop, canLoadEarlier, loadingEarlier, rows.size) {
-        if (atTop && canLoadEarlier && !loadingEarlier) onLoadEarlier()
+    // Once per arrival at the top when a page fails: the failure ends the
+    // asking, and scrolling to the top again is what allows it again.
+    LaunchedEffect(atTop) { onTopMoved() }
+    LaunchedEffect(atTop, canLoadEarlier, loadingEarlier, earlierFailed, rows.size) {
+        if (atTop && canLoadEarlier && !loadingEarlier && !earlierFailed) onLoadEarlier()
     }
 
     Box(Modifier.fillMaxSize()) {

@@ -40,7 +40,8 @@ enum MailHtml {
     ]
 
     private static let urlAttributes: Set<String> = ["href", "src", "background", "poster", "srcset", "longdesc", "cite", "xlink:href"]
-    private static let droppedAttributes: Set<String> = ["srcdoc", "action", "formaction", "ping", "http-equiv"]
+    /// `popover` among them: the browser draws one above the whole page, out of the mail's box.
+    private static let droppedAttributes: Set<String> = ["srcdoc", "action", "formaction", "ping", "http-equiv", "popover"]
     private static let scriptURLs = ["javascript:", "vbscript:", "data:text/html"]
 
     private struct Attribute {
@@ -99,8 +100,7 @@ enum MailHtml {
                 // CSS: the mail is cut there.
                 guard let stop = closingTag(text, "style", from: i) else { break }
                 out += "<style>".utf16
-                out += MailCss.scope(String(decoding: text[i..<stop], as: UTF16.self), scope: scope)
-                    .replacingOccurrences(of: "</", with: "<\\/", options: .literal).utf16
+                out += MailCss.scope(String(decoding: text[i..<stop], as: UTF16.self), scope: scope).utf16
                 out += "</style>".utf16
                 i = readTag(text, at: stop + 2)?.end ?? text.count
             } else if withContent.contains(tag.name), !unclosed.contains(tag.name) {

@@ -95,6 +95,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import com.platform.app.ui.components.avatarKey
 import com.platform.app.ui.components.sharedElement
+import com.platform.app.ui.components.pullable
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.verticalScroll
@@ -308,7 +309,7 @@ fun InboxScreen(
                             icon = Icons.Filled.Email,
                             title = Str.inboxEmptyTitle(language),
                             body = Str.inboxEmptyBody(language),
-                            modifier = Modifier.testTag(A11y.INBOX_EMPTY),
+                            modifier = Modifier.pullable().testTag(A11y.INBOX_EMPTY),
                         )
                     } else {
                         LazyColumn(

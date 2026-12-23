@@ -18,13 +18,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -267,6 +270,14 @@ fun ShapeFrame(
         content()
     }
 }
+
+/**
+ * For what stands in an empty list's place inside a pull-to-refresh box. The
+ * box hears a pull only through something that scrolls, so a list with no
+ * rows has to scroll too or it can never be asked for again.
+ */
+@Composable
+fun Modifier.pullable(): Modifier = fillMaxSize().verticalScroll(rememberScrollState())
 
 /**
  * Pull-to-refresh with the Expressive indicator: the contained loading shape

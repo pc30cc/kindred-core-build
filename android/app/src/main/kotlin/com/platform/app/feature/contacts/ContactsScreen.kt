@@ -49,6 +49,7 @@ import com.platform.app.ui.components.SearchField
 import com.platform.app.ui.components.SearchState
 import com.platform.app.ui.components.SkeletonList
 import com.platform.app.ui.components.bidiContent
+import com.platform.app.ui.components.pullable
 import com.platform.app.ui.components.rowTextAlign
 import com.platform.app.ui.design.Radius
 import com.platform.app.ui.design.Size
@@ -132,7 +133,7 @@ fun ContactsScreen(
                             Str.contactsEmptyTitle(language)
                         },
                         body = if (searching) null else Str.contactsEmptyBody(language),
-                        modifier = Modifier.testTag(A11y.CONTACTS_EMPTY),
+                        modifier = Modifier.pullable().testTag(A11y.CONTACTS_EMPTY),
                     )
                 } else {
                     LazyColumn(

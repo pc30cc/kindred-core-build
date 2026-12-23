@@ -80,6 +80,7 @@ suite('what the routes answer to a request they cannot carry out', () => {
     app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
     app.use('/api/admin/management', (await import('../../../server/routes/adminManagement.js')).adminManagementRouter);
     app.use('/api/ai-agent', (await import('../../../server/routes/aiAgent.js')).aiAgentRouter);
+    app.use('/api/availability', (await import('../../../server/routes/availability.js')).availabilityRouter);
     app.use('/api/billing', (await import('../../../server/routes/billingAccount.js')).billingAccountRouter);
     app.use('/api/call-center', (await import('../../../server/routes/callCenter.js')).callCenterRouter);
     app.use('/api/calls', (await import('../../../server/routes/calls.js')).callsRouter);
@@ -162,6 +163,17 @@ suite('what the routes answer to a request they cannot carry out', () => {
       for (const res of results) expectAnswer(res, 200);
       expect(await q(`SELECT play_sound FROM public.user_notification_prefs WHERE user_id = $1 AND platform = 'web'`, [owner]))
         .toEqual([{ play_sound: false }]);
+    });
+
+    it("an operator's first two availability changes at once both land", async () => {
+      const results = await Promise.all([
+        send('patch', '/api/availability', { force_offline: true }),
+        send('patch', '/api/availability', { available_when_using_app: false }),
+        send('patch', '/api/availability', { force_offline: true }),
+      ]);
+      for (const res of results) expectAnswer(res, 200);
+      expect(await q(`SELECT force_offline, available_when_using_app FROM public.user_availability_prefs WHERE user_id = $1`, [owner]))
+        .toEqual([{ force_offline: true, available_when_using_app: false }]);
     });
 
     it('a visitor who asks for a call twice at once waits once', async () => {

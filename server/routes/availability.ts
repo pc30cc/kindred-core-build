@@ -263,6 +263,11 @@ availabilityRouter.patch('/', async (req, res) => {
       const { manual_away: _away, ...rest } = patch;
       ({ data: row, error } = await write(rest));
     }
+    // Two first saves at once: the second changes the row the first one made.
+    if (error?.code === '23505') {
+      ({ data: row, error } = await sb.from('user_availability_prefs').update(patch)
+        .eq('user_id', user.id).is('workspace_id', null).select('*').maybeSingle());
+    }
     if (error) return res.status(500).json({ error: error.message });
 
     // Every workspace whose widget shows this operator.

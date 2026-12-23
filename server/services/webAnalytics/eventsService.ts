@@ -236,6 +236,26 @@ export interface FunnelStepResult {
   conversionFromStart: number;
 }
 
+/**
+ * A page as people read and type it: without its query string, its last slash
+ * and percent-encoding. The browser reports /%D9%85..., the panel shows /م...
+ */
+function readablePath(url: string): string {
+  const path = normalizePath(url);
+  try { return decodeURI(path); } catch { return path; }
+}
+
+/** Whether a page (its readablePath) is the one a step names, written with or without its last slash. */
+function pageStepMatcher(step: Extract<FunnelStep, { type: 'pageview' }>): (path: string) => boolean {
+  const typed = step.value.trim().split(/[?#]/)[0];
+  if (!typed) return () => false;
+  const asked = readablePath(typed);
+  if (step.matcher === 'exact') return (path) => path === asked;
+  // "/blog/" is /blog and the pages under it, not /blogger.
+  if (typed.length > 1 && typed.endsWith('/')) return (path) => `${path}/`.includes(`${asked}/`);
+  return (path) => path.includes(asked);
+}
+
 export async function computeFunnel(
   config: ServerConfig, workspaceId: string, funnelId: string, range: DateRange,
 ): Promise<{ funnel: FunnelRow; results: FunnelStepResult[] } | null> {
@@ -265,7 +285,7 @@ export async function computeFunnel(
   const bySession = new Map<string, TimelineEntry[]>();
   for (const pv of pageViewsRes.rows) {
     const list = bySession.get(pv.visitor_session_id) || [];
-    list.push({ type: 'pageview', value: normalizePath(pv.url), at: pv.viewed_at });
+    list.push({ type: 'pageview', value: readablePath(pv.url), at: pv.viewed_at });
     bySession.set(pv.visitor_session_id, list);
   }
   for (const e of eventsRes.rows) {
@@ -276,19 +296,17 @@ export async function computeFunnel(
   }
   for (const list of bySession.values()) list.sort((a, b) => (a.at < b.at ? -1 : 1));
 
-  function stepMatches(step: FunnelStep, entry: TimelineEntry): boolean {
-    if (step.type === 'event') return entry.type === 'event' && entry.value === step.eventName;
-    if (entry.type !== 'pageview') return false;
-    return step.matcher === 'exact' ? entry.value === step.value : entry.value.includes(step.value);
-  }
+  const stepMatchers = steps.map((step): ((entry: TimelineEntry) => boolean) => {
+    const matches = step.type === 'event' ? (name: string) => name === step.eventName.trim() : pageStepMatcher(step);
+    return (entry) => entry.type === step.type && matches(entry.value);
+  });
 
   const stepSessionCounts: number[] = new Array(steps.length).fill(0);
   for (const timeline of bySession.values()) {
     let cursor = -1;
     let matchedThrough = 0;
     for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      const foundIndex = timeline.findIndex((entry, idx) => idx > cursor && stepMatches(step, entry));
+      const foundIndex = timeline.findIndex((entry, idx) => idx > cursor && stepMatchers[i](entry));
       if (foundIndex === -1) break;
       cursor = foundIndex;
       matchedThrough = i + 1;

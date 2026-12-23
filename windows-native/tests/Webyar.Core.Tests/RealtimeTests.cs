@@ -41,6 +41,7 @@ public class RealtimeTests
         {
             "/api/realtime/operator-connect" => (HttpStatusCode.OK, """{"vendor":"centrifugo","ws_url":"wss://rt.example/connection/websocket","token":"ct","expires_at":4102444800000}"""),
             "/api/realtime/operator-presence-subscribe" => (HttpStatusCode.OK, """{"vendor":"centrifugo","channel":"ws:w1:operators","token":"pt","expires_at":4102444800000}"""),
+            "/api/realtime/operator-user-subscribe" => (HttpStatusCode.OK, """{"vendor":"centrifugo","channel":"ws:w1:user:me","token":"ut","expires_at":4102444800000}"""),
             _ => (HttpStatusCode.OK, """{"vendor":"centrifugo","channel":"ws:w1:inbox","token":"st","expires_at":4102444800000}"""),
         });
         using var client = new ApiClient(new MemorySessionStore("t"), handler: http);
@@ -54,21 +55,24 @@ public class RealtimeTests
         rt.PresenceJoined += () => joined.TrySetResult();
         rt.Start();
 
-        Assert.Contains("\"connect\"", await socket.Sent.Reader.ReadAsync());
+        Assert.Contains("\"connect\"", await NextAsync(socket));
         socket.Incoming.Writer.TryWrite("""{"id":1,"connect":{}}""");
-        var subscribe = await socket.Sent.Reader.ReadAsync();
+        var subscribe = await NextAsync(socket);
         Assert.Contains("ws:w1:inbox", subscribe);
         socket.Incoming.Writer.TryWrite("""{"id":2,"subscribe":{}}""");
         await connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(rt.IsConnected);
 
         // Then it joins the operators channel, which is what marks the operator connected for teammates.
-        Assert.Contains("ws:w1:operators", await socket.Sent.Reader.ReadAsync());
+        Assert.Contains("ws:w1:operators", await NextAsync(socket));
         socket.Incoming.Writer.TryWrite("""{"id":3,"subscribe":{}}""");
         await joined.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // And their own channel, which carries team chat and platform support.
+        Assert.Contains("ws:w1:user:me", await NextAsync(socket));
+        socket.Incoming.Writer.TryWrite("""{"id":4,"subscribe":{}}""");
 
         socket.Incoming.Writer.TryWrite("{}");
-        Assert.Equal("{}", await socket.Sent.Reader.ReadAsync());
+        Assert.Equal("{}", await NextAsync(socket));
 
         const string pub = """{"push":{"channel":"ws:w1:inbox","pub":{"data":{"type":"message","payload":{"id":"m9","conversation_id":"c3","sender_type":"contact"}}}}}""";
         socket.Incoming.Writer.TryWrite(pub);
@@ -78,6 +82,56 @@ public class RealtimeTests
         var second = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("m9", first.MessageId);
         Assert.Equal("conversation_updated", second.Kind);
+        Assert.False(first.IsPersonal || second.IsPersonal);
+
+        socket.Incoming.Writer.TryWrite("""{"push":{"channel":"ws:w1:user:me","pub":{"data":{"type":"event","payload":{"kind":"team_message","message_id":"t1","sender_id":"u2"}}}}}""");
+        socket.Incoming.Writer.TryWrite("""{"push":{"channel":"ws:w1:user:me","pub":{"data":{"type":"event","payload":{"kind":"support_message","thread_id":"s1"}}}}}""");
+        var team = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        var support = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("team_message", team.Kind);
+        Assert.Contains(support.Kind!, Webyar.Core.Support.SupportRules.LiveKinds);
+        Assert.True(team.IsPersonal && support.IsPersonal);
+    }
+
+    [Fact]
+    public async Task A_member_without_an_inbox_still_gets_team_chat_and_is_refused_the_inbox_once()
+    {
+        var http = new FakeHttp((req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/realtime/operator-connect" => (HttpStatusCode.OK, """{"vendor":"centrifugo","ws_url":"wss://rt.example/connection/websocket","token":"ct"}"""),
+            "/api/realtime/operator-presence-subscribe" => (HttpStatusCode.OK, """{"vendor":"centrifugo","channel":"ws:w1:operators","token":"pt"}"""),
+            "/api/realtime/operator-user-subscribe" => (HttpStatusCode.OK, """{"vendor":"centrifugo","channel":"ws:w1:user:me","token":"ut"}"""),
+            _ => (HttpStatusCode.Forbidden, """{"error":"inbox_not_allowed"}"""),
+        });
+        using var client = new ApiClient(new MemorySessionStore("t"), handler: http);
+        var sockets = Channel.CreateUnbounded<FakeSocket>();
+        await using var rt = new InboxRealtime(new WebyarApi(client), "w1", () =>
+        {
+            var s = new FakeSocket();
+            sockets.Writer.TryWrite(s);
+            return s;
+        });
+        var events = Channel.CreateUnbounded<InboxEvent>();
+        rt.EventReceived += e => events.Writer.TryWrite(e);
+        rt.Start();
+
+        for (var connection = 1; connection <= 2; connection++)
+        {
+            var socket = await sockets.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            Task<string> Next() => NextAsync(socket);
+            Assert.Contains("\"connect\"", await Next());
+            socket.Incoming.Writer.TryWrite("""{"id":1,"connect":{}}""");
+            Assert.Contains("ws:w1:operators", await Next());
+            Assert.Contains("ws:w1:user:me", await Next());
+            socket.Incoming.Writer.TryWrite("""{"id":3,"subscribe":{}}""");
+            socket.Incoming.Writer.TryWrite("""{"id":4,"subscribe":{}}""");
+            socket.Incoming.Writer.TryWrite("""{"push":{"channel":"ws:w1:user:me","pub":{"data":{"type":"event","payload":{"kind":"team_message"}}}}}""");
+            Assert.Equal("team_message", (await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5))).Kind);
+            // No inbox channel: the inbox's pollers keep their own pace.
+            Assert.False(rt.IsConnected);
+            socket.Incoming.Writer.TryWrite(null); // the network drops
+        }
+        Assert.Single(http.Requests, r => r.Request.RequestUri!.AbsolutePath == "/api/realtime/operator-inbox-subscribe");
     }
 
     [Fact]
@@ -117,9 +171,9 @@ public class RealtimeTests
 
         async Task Handshake(FakeSocket socket)
         {
-            await socket.Sent.Reader.ReadAsync();
+            await NextAsync(socket);
             socket.Incoming.Writer.TryWrite("""{"id":1,"connect":{}}""");
-            await socket.Sent.Reader.ReadAsync();
+            await NextAsync(socket);
             socket.Incoming.Writer.TryWrite("""{"id":2,"subscribe":{}}""");
         }
 
@@ -135,6 +189,9 @@ public class RealtimeTests
         // Up again: the app's cue to sync every open view from its last cursor (events in between were missed).
         Assert.True(await states.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
     }
+
+    /// <summary>What the app sent next; a command that never comes fails the test instead of holding it.</summary>
+    private static Task<string> NextAsync(FakeSocket socket) => socket.Sent.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
 
     private sealed class FakeSocket : IRealtimeSocket
     {

@@ -101,8 +101,10 @@ public sealed partial class ColleaguesPage : Page
         EmojiButton.Visibility = Visibility.Visible;
     }
 
+    /// <summary>Team chat moved: a colleague wrote, or read what was sent.</summary>
     private void OnRealtime(Core.Realtime.InboxEvent e)
     {
+        if (!e.IsPersonal) return;
         _listPoller?.Kick();
         _threadPoller?.Kick();
     }

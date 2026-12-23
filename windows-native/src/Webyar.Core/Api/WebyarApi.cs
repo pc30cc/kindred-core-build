@@ -195,6 +195,10 @@ public sealed partial class WebyarApi
     public Task<RealtimeSubscribe> RealtimePresenceSubscribeAsync(string workspaceId, CancellationToken ct = default) =>
         _client.PostAsync<RealtimeSubscribe>("/api/realtime/operator-presence-subscribe", new Dictionary<string, object?> { ["workspace_id"] = workspaceId }, ct);
 
+    /// <summary>Token for the operator's own channel, `ws:&lt;workspace&gt;:user:&lt;me&gt;`: team chat and platform support.</summary>
+    public Task<RealtimeSubscribe> RealtimeUserSubscribeAsync(string workspaceId, CancellationToken ct = default) =>
+        _client.PostAsync<RealtimeSubscribe>("/api/realtime/operator-user-subscribe", new Dictionary<string, object?> { ["workspace_id"] = workspaceId }, ct);
+
     public Task<Account> AccountAsync(CancellationToken ct = default) =>
         _client.GetAsync<Account>("/api/account/me", ct: ct);
 

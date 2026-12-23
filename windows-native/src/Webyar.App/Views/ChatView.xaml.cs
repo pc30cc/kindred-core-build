@@ -244,7 +244,7 @@ public sealed partial class ChatView : UserControl
     private void OnInboxChanged(InboxEvent e)
     {
         // A message or a change in this thread: a delta sync, never the whole history again.
-        if (e.ConversationId is null || e.ConversationId == _id) _poller?.Kick();
+        if (!e.IsPersonal && (e.ConversationId is null || e.ConversationId == _id)) _poller?.Kick();
     }
 
     /// <summary>Realtime reconnected (events may have been missed) or dropped: sync now.</summary>

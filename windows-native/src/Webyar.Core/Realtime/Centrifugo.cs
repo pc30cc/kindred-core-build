@@ -7,6 +7,13 @@ public sealed record InboxEvent(string Type, string? ConversationId, string? Mes
 {
     public bool IsMessage => Type == "message";
     public bool IsVisitorMessage => IsMessage && SenderType == Api.SenderTypes.Contact;
+
+    /// <summary>
+    /// From the operator's own channel: team chat (`team_*`) or platform
+    /// support (`support_*`), nothing that changes the inbox. Ids only; the
+    /// page it is for reads the rest.
+    /// </summary>
+    public bool IsPersonal => Kind is { } k && (k.StartsWith("team_", StringComparison.Ordinal) || k.StartsWith("support_", StringComparison.Ordinal));
 }
 
 public abstract record CentrifugoFrame

@@ -208,6 +208,33 @@ public class LocalStoreTests
     }
 
     [Fact]
+    public async Task A_workspace_the_operator_left_goes_with_its_conversations_and_its_place_in_the_list()
+    {
+        using var dir = new TempDir();
+        await using (var store = await LocalStore.OpenAsync(dir.Path, "u1"))
+        {
+            await store.SaveSessionAsync(new User("u1"), [new Workspace("w1", "Shop"), new Workspace("w2", "Blog")]);
+            foreach (var ws in new[] { "w1", "w2" })
+            {
+                await store.SaveListAsync(ws, "Open", [Conv("c-" + ws)], null);
+                await store.SaveThreadAsync(ws, "c-" + ws, true, [Msg("c-" + ws, "m1", 1)], null, 1, null);
+            }
+            await store.DeleteWorkspaceAsync("w1");
+            Assert.Equal(["w2"], (await store.LoadSessionAsync()).Workspaces.Select(w => w.Id));
+            Assert.Null(await store.LoadListAsync("w1", "Open"));
+            Assert.Null(await store.LoadThreadAsync("w1", "c-w1"));
+            Assert.NotNull(await store.LoadListAsync("w2", "Open"));
+            // The last one too: the next launch has no workspace to open from this PC.
+            await store.DeleteWorkspaceAsync("w2");
+        }
+        await using var reopened = await LocalStore.OpenAsync(dir.Path, "u1");
+        var (user, workspaces) = await reopened.LoadSessionAsync();
+        Assert.Equal("u1", user!.Id);
+        Assert.Empty(workspaces);
+        Assert.Null(await reopened.LoadThreadAsync("w2", "c-w2"));
+    }
+
+    [Fact]
     public async Task Retention_drops_old_and_excess_threads()
     {
         using var dir = new TempDir();

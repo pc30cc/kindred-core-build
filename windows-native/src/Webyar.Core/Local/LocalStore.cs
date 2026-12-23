@@ -477,6 +477,10 @@ public sealed class LocalStore : IAsyncDisposable
             }
             using (var plan = Command("DELETE FROM meta WHERE key = $k;", tx, ("$k", "plan:" + workspaceId))) plan.ExecuteNonQuery();
             tx.Commit();
+            // Last: while it is still in the list, the next launch knows there is something to delete.
+            if (GetMeta("workspaces") is not { } saved) return;
+            var left = (JsonSerializer.Deserialize<List<Workspace>>(saved, Json.Options) ?? []).Where(w => w.Id != workspaceId).ToList();
+            SetMeta("workspaces", JsonSerializer.Serialize(left, Json.Options));
         }, ct);
 
     // ── Housekeeping ──

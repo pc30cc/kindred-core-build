@@ -52,6 +52,19 @@ public class ApiTests
     }
 
     [Fact]
+    public async Task No_workspaces_is_what_the_server_said_never_an_answer_without_a_list()
+    {
+        var body = """{"workspaces":[]}""";
+        var http = new FakeHttp((_, _) => (HttpStatusCode.OK, body));
+        using var client = new ApiClient(new MemorySessionStore("t"), handler: http);
+        Assert.Empty(await new WebyarApi(client).WorkspacesAsync());
+
+        body = "{}";
+        var e = await Assert.ThrowsAsync<ApiException>(() => new WebyarApi(client).WorkspacesAsync());
+        Assert.Equal(ApiFailure.Decoding, e.Failure);
+    }
+
+    [Fact]
     public async Task Conversations_decode_the_real_server_shape()
     {
         // Trimmed from a real /api/conversations answer.

@@ -47,7 +47,7 @@ import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/cal
 import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
-import { formatTime } from '@/lib/date';
+import { formatTime, formatTimeOrDay } from '@/lib/date';
 import {
   callEventLabel, callStateLabel, endReasonLabel,
   recordingReasonLabel, recordingStateLabel,
@@ -191,7 +191,8 @@ function VisitorCallHistory({
   logHref: string;
 }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useCallCenterCalls(workspaceId);
+  // The server looks through every call, not the newest page of the log.
+  const { data, isLoading } = useCallCenterCalls(workspaceId, { sameVisitorAs: currentCallId, limit: 50 });
 
   const history = useMemo(() => {
     const all = data?.calls || [];
@@ -225,7 +226,7 @@ function VisitorCallHistory({
             <span className="ms-auto shrink-0 tabular-nums text-muted-foreground">
               {c.duration_seconds ? clock(c.duration_seconds) : t('callCenter.history.noDuration')}
             </span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">{formatTime(c.created_at)}</span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{formatTimeOrDay(c.created_at)}</span>
           </li>
         ))}
       </ul>
@@ -376,8 +377,9 @@ export default function LiveQueuePage() {
   // (shared/callCenter/visitorPageUrl.ts): the request body is theirs to write.
   const selectedPage = detail ? visitorPageUrl(detail.call.page_url, detail.call.origin) : null;
 
-  // Queue analytics
-  const queueStats = useMemo(() => {
+  // Queue analytics, read against the clock on every tick: a caller waiting
+  // alone changes no row, and still waits longer.
+  const queueStats = (() => {
     if (rawQueue.length === 0) return { count: 0, longest: 0, avg: 0, voice: 0, video: 0, breached: 0 };
     const waits = rawQueue.map((q) => elapsedSince(waitingSince(q)));
     const longest = Math.max(...waits);
@@ -386,7 +388,7 @@ export default function LiveQueuePage() {
     const video = rawQueue.length - voice;
     const breached = waits.filter((w) => w > SLA_BREACH_SECONDS).length;
     return { count: rawQueue.length, longest, avg, voice, video, breached };
-  }, [rawQueue]);
+  })();
 
   // Auto-select first queue item — done in effect, not during render
   useEffect(() => {

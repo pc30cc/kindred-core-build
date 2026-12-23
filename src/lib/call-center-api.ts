@@ -622,6 +622,16 @@ export interface TransferCallPayload {
   reason?: string | null;
 }
 
+/** The call log's filters; the server applies them to every call, not to the page. */
+export interface CallLogFilters {
+  status?: string;
+  type?: string;
+  /** Text in the visitor's name, e-mail or phone. */
+  search?: string;
+  /** The other calls of this call's visitor. */
+  sameVisitorAs?: string;
+}
+
 // ── Workspace API ────────────────────────────────────────────────
 export const callCenterApi = {
   getCapabilities: (workspaceId: string) =>
@@ -646,9 +656,12 @@ export const callCenterApi = {
   listQueue: (workspaceId: string) =>
     // `handed_over`: calls in progress a colleague gave to this operator by name.
     jsonFetch<{ queue: QueueEntry[]; handed_over?: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
-  listCalls: (workspaceId: string, filters?: { status?: string; limit?: number; offset?: number }) => {
+  listCalls: (workspaceId: string, filters?: CallLogFilters & { limit?: number; offset?: number }) => {
     const p = new URLSearchParams({ workspaceId });
     if (filters?.status) p.set('status', filters.status);
+    if (filters?.type) p.set('type', filters.type);
+    if (filters?.search) p.set('search', filters.search);
+    if (filters?.sameVisitorAs) p.set('same_visitor_as', filters.sameVisitorAs);
     if (filters?.limit) p.set('limit', String(filters.limit));
     if (filters?.offset) p.set('offset', String(filters.offset));
     return jsonFetch<{ calls: CallSession[] }>(`/api/call-center/calls?${p}`);

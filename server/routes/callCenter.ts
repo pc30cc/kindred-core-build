@@ -32,6 +32,7 @@ import {
   getLiveKitClientWsUrl,
 } from '../services/calls/livekitConfig.js';
 import { normalizeClientWsUrl } from '../services/calls/rtcResolver.js';
+import { listCallLog } from '../services/callCenter/callLog.js';
 import { computeRecordingCapability, disabledRecordingCapability } from '../services/callCenter/recording.js';
 import {
   addsSitePastLimit, callWidgetDomainLimit, domainListAdditions, isAddableDomainEntry, registeredWebsiteDomains,
@@ -714,15 +715,20 @@ callCenterRouter.get('/calls', async (req, res) => {
   if (status && !isLiveCallState(status) && !isTerminalCallState(status)) return res.status(400).json({ error: 'invalid_status' });
   const limit = wholeNumberIn(req.query.limit, 50, 1, 200);
   const offset = wholeNumberIn(req.query.offset, 0, 0, MAX_OFFSET);
-  let q = sb.from('call_sessions').select('*').eq('workspace_id', wid)
-    .in('entry_source', CALL_CENTER_ENTRY_SOURCES)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-  if (status) q = q.eq('state', status);
-  const { data, error } = await q;
-  if (error) return res.status(500).json({ error: error.message });
+  let calls: Awaited<ReturnType<typeof listCallLog>>;
+  try {
+    calls = await listCallLog(sb, wid, {
+      status,
+      callType: req.query.type ? String(req.query.type) : null,
+      search: req.query.search ? String(req.query.search) : null,
+      sameVisitorAs: req.query.same_visitor_as ? String(req.query.same_visitor_as) : null,
+      limit, offset,
+    });
+  } catch (e) {
+    console.error('[call-center/calls] not read:', (e as { message?: string } | null)?.message || e);
+    return res.status(500).json({ error: 'calls_read_failed' });
+  }
   // Attach the latest visitor rating per call (best-effort, single roundtrip)
-  const calls = data || [];
   if (calls.length > 0) {
     const ids = calls.map((c) => c.id);
     const { data: ratings } = await sb.from('call_ratings')
@@ -1513,6 +1519,7 @@ callCenterRouter.get('/recordings', async (req, res) => {
     )
     .eq('call_sessions.workspace_id', wid)
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
   if (error) return res.status(500).json({ error: error.message });
   const recordings = ((data || []) as unknown as WorkspaceRecordingListRow[]).map((r) => ({

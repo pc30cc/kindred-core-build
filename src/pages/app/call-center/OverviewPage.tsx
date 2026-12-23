@@ -21,12 +21,12 @@ import {
   ArrowRight, Radio, Headphones, UserCheck, Timer, Flame, Video,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCallCenterMasterSwitch } from '@/features/calls/useCallCenterMasterSwitch';
 import { callbackStatusLabel } from '@/features/calls/callLabels';
 import { CallDuration } from '@/features/calls/CallDuration';
-import { formatTime } from '@/lib/date';
+import { formatTimeOrDay } from '@/lib/date';
 import { waitingSince } from '@/lib/call-center-api';
 import {
   EmptyState, LiveDot, MetricTile, Panel, SectionHeading, StatusChip, ToneBar,
@@ -109,10 +109,16 @@ export default function CallCenterOverviewPage() {
     return { available, busy, away, offline, total, utilization };
   }, [presence]);
 
+  // The waits grow while the queue itself does not change.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, []);
+
   // SLA metrics
   const slaStats = useMemo(() => {
-    const now = Date.now();
-    const waits = queue.map((q) => Math.floor((now - new Date(waitingSince(q)).getTime()) / 1000));
+    const waits = queue.map((q) => Math.max(0, Math.floor((now - new Date(waitingSince(q)).getTime()) / 1000)));
     const longest = waits.length > 0 ? Math.max(...waits) : 0;
     const avg = waits.length > 0 ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : 0;
     const breached = waits.filter((w) => w > SLA_TARGET_SECONDS).length;
@@ -124,7 +130,7 @@ export default function CallCenterOverviewPage() {
     const totalToday = overview?.today_calls ?? calls.length;
     const answerRate = totalToday > 0 ? Math.round((answered / totalToday) * 100) : 100;
     return { longest, avg, breached, avgHandle, answerRate };
-  }, [queue, calls, overview?.today_calls]);
+  }, [queue, calls, overview?.today_calls, now]);
 
   const presenceRows: Array<{ label: string; value: number; tone: Tone }> = [
     { label: t('callCenter.overview.presence.available'), value: agentStats.available, tone: 'success' },
@@ -398,7 +404,7 @@ export default function CallCenterOverviewPage() {
                           {c.visitor_name || c.visitor_email || t('callCenter.common.anonymous')}
                         </span>
                         <span className="text-xs tabular-nums text-muted-foreground">
-                          {formatTime(c.created_at)}
+                          {formatTimeOrDay(c.created_at)}
                         </span>
                       </li>
                     ))}

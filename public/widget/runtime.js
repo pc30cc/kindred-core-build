@@ -4189,8 +4189,9 @@
 
       if (action === 'decline') {
         postCallInvitationAction(invitationId, 'decline')
-          .then(function () {
-            patchInvitationStatusLocally(invitationId, 'declined');
+          .then(function (r) {
+            // Joined in another tab meanwhile: the card says so.
+            patchInvitationStatusLocally(invitationId, (r && r.status) || 'declined');
           })
           .catch(function (err) {
             btn.disabled = false;

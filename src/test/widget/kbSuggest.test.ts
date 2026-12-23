@@ -70,7 +70,7 @@ function buildApp() {
   // server/index.ts, in order.
   app.use(jsonBodyParser());
   app.use(cookieParser());
-  app.use('/api/widget/kb', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.publicKbGlobalCeiling, sec.publicKbRateLimiter, widgetKbRouter);
+  app.use('/api/widget/kb', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.publicKbRateLimiter, sec.publicKbGlobalCeiling, widgetKbRouter);
   app.use('/api/widget', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.widgetWorkspaceRateLimiter, sec.widgetSessionRateLimiter, widgetRouter);
   return app;
 }

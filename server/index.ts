@@ -461,11 +461,13 @@ app.use('/api/auth-email', emailRateLimiter, authEmailRouter);
 // protected by per-IP + global ceilings ONLY. It must never touch the
 // authenticated per-workspace bucket (a spoofed Origin / known workspace UUID
 // would otherwise let an attacker drain a victim's shared quota).
-app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), widgetBootstrapGlobalCeiling, widgetBootstrapRateLimiter);
+// The per-IP limit comes first, on every route with a process ceiling: the
+// ceiling is shared by everyone, so it counts only admitted requests.
+app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), widgetBootstrapRateLimiter, widgetBootstrapGlobalCeiling);
 
 // Anonymous public KB JSON — no cryptographic credential exists on this path,
 // so there is deliberately NO workspace blocking bucket for it.
-app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbGlobalCeiling, publicKbRateLimiter, widgetKbRouter);
+app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbRateLimiter, publicKbGlobalCeiling, widgetKbRouter);
 
 // Widget — dynamic CORS + per-IP limit + authenticated per-workspace limit +
 // per-session limit. The workspace bucket is only selected when a verified
@@ -482,7 +484,7 @@ app.use(publicKbRouter);
 // Visitor tracking — anonymous (no widget token in the runtime contract), so
 // pre-auth per-IP + global limits. The workspace limiter still runs and will
 // use a verified token when one is present, else the per-IP bucket.
-app.use('/api/visitors', widgetCorsMiddleware(), visitorRateLimiter, visitorPreAuthGlobalCeiling, visitorPreAuthRateLimiter, widgetWorkspaceRateLimiter, visitorRouter);
+app.use('/api/visitors', widgetCorsMiddleware(), visitorRateLimiter, visitorPreAuthRateLimiter, visitorPreAuthGlobalCeiling, widgetWorkspaceRateLimiter, visitorRouter);
 
 // Visitor intelligence (operator-side, authenticated). Standard appCors,
 // auth+membership enforced per-route. Lower rate-limit footprint vs widget.
@@ -716,7 +718,7 @@ app.use('/api/call-center', callCenterRouter);
 // Pre-auth call-widget bootstrap: `publicKey` is a PUBLIC identifier visible in
 // the embed, never a secret — it cannot select a workspace bucket.
 app.use('/api/call-widget', callWidgetCors);
-app.use('/api/call-widget/bootstrap', callWidgetBootstrapGlobalCeiling, callWidgetBootstrapRateLimiter);
+app.use('/api/call-widget/bootstrap', callWidgetBootstrapRateLimiter, callWidgetBootstrapGlobalCeiling);
 // Post-bootstrap call-widget traffic: per-IP + workspace bucket (unreachable
 // today, see resolveRateLimitWorkspaceKey's doc comment) + a per-session
 // ceiling keyed on the verified x-cc-session nonce, so one credential can't

@@ -618,7 +618,9 @@ export const visitorRateLimiter = rateLimit({
 /**
  * Per-process global ceiling — deliberately generous vs. real traffic. It is
  * per PROCESS: with N API processes (replicas, regions) the platform-wide
- * figure is N times `max()`.
+ * figure is N times `max()`. Mount it AFTER the route's per-IP limiter: it is
+ * one counter for everybody, so a request its own address is refused for must
+ * not count here.
  */
 function globalCeiling(name: string, max: () => number, windowMs = 60_000) {
   let count = 0;

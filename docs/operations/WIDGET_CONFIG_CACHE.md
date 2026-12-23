@@ -114,8 +114,8 @@ Layers a widget request passes, outermost first (all per process, in memory):
 
 | Layer | Bucket | Default |
 |---|---|---|
-| `widgetBootstrapGlobalCeiling` / `callWidgetBootstrapGlobalCeiling` | the process | 12000 / 6000 per min |
 | `widgetBootstrapRateLimiter` / `callWidgetBootstrapRateLimiter` | `req.ip` | 600 per min each |
+| `widgetBootstrapGlobalCeiling` / `callWidgetBootstrapGlobalCeiling` | the process, requests the layer above admitted | 12000 / 6000 per min |
 | `widgetRateLimiter`, `widgetWorkspaceRateLimiter` (its `ip:` fallback) | `req.ip` | 1200 per min |
 | `widgetSessionRateLimiter` / `callWidgetSessionRateLimiter` | the token's nonce (one per session lineage) | 300 / 120 per min |
 | `widgetRateLimit(category)` on each chat route | see below | see below |
@@ -179,6 +179,11 @@ page view, which used to drain the bootstrap bucket twice. Identities are only
 ever ones the server signed; never a raw workspace id (a pre-auth limit keyed
 on one would let anyone drain a victim's quota) and never the token nonce (the
 per-session layer is exactly one: `widgetSessionRateLimiter`).
+
+A process ceiling is one counter for everybody, so it always sits behind its
+route's per-IP limiter (the bootstraps, the help center's `/api/widget/kb/*`
+and `/api/visitors` alike): a request refused for its own address is not
+counted, and one busy address never uses up the other visitors' allowance.
 
 **429s say how long.** Every widget and call-widget limiter answers 429 with
 `retry_after` (the real seconds until its window resets) and a `Retry-After`

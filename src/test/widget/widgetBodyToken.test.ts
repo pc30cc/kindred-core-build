@@ -50,7 +50,7 @@ function buildApp() {
   app.use(jsonBodyParser());
   app.use(cookieParser());
   app.post('/api/widget/body-probe', (req, res) => res.json({ body: req.body ?? null }));
-  app.use('/api/widget/bootstrap', widgetCorsMiddleware(), sec.widgetBootstrapGlobalCeiling, sec.widgetBootstrapRateLimiter);
+  app.use('/api/widget/bootstrap', widgetCorsMiddleware(), sec.widgetBootstrapRateLimiter, sec.widgetBootstrapGlobalCeiling);
   app.use('/api/widget', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.widgetWorkspaceRateLimiter, sec.widgetSessionRateLimiter, widgetRouter);
   app.use(['/api/realtime/visitor-presence'], widgetCorsMiddleware());
   app.use('/api/realtime', realtimeRouter);

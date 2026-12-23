@@ -258,13 +258,14 @@ export async function evaluateNoAnswerHooks(args: {
       const cur = args.triggerMetaRef.get();
       args.triggerMetaRef.set({
         matched: [...cur.matched, ...trig.matchedTriggerIds.map((id, i) => ({ id, name: trig.matchedTriggerNames[i] || id }))],
-        executed: [...cur.executed, ...trig.executed.map((a, i) => ({
+        // A person holding the chat stops an action at the last moment (actionExecutor.ts).
+        executed: [...cur.executed, ...trig.executed.filter((a) => a.executed).map((a, i) => ({
           id: a.sourceId, name: a.sourceName,
           action_type: a.type === 'reply_template' ? 'send_message' : a.type,
           messageId: exec.insertedMessageIds[i] || null,
         }))],
         planned: [...cur.planned, ...trig.planned.map((a) => ({ id: a.sourceId, name: a.sourceName, action_type: a.type, reason: a.skippedReason || a.reason || null }))],
-        skipped: [...cur.skipped, ...trig.skipped.map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null }))],
+        skipped: [...cur.skipped, ...[...trig.skipped, ...trig.executed.filter((a) => !a.executed)].map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null }))],
       });
     }
     const wf = evaluateWorkflows(ctx, 'ai_no_answer');

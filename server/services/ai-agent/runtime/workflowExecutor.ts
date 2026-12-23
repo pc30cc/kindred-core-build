@@ -28,7 +28,8 @@ import {
 } from './workflowRuntime.js';
 import { pickStepMessage, type NormalizedWorkflowStep } from './workflowSteps.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
-import { commitNeedsHuman, routeAfterHandoff, readAiConversationMeta } from '../handoffState.js';
+import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
+import { readConversationHold } from '../conversationHold.js';
 import { pickHandoffAckMessage } from './templates.js';
 
 export interface WorkflowExecutorContext {
@@ -126,16 +127,9 @@ async function executeSendMessage(
 async function executeHandoff(
   ctx: WorkflowExecutorContext,
   _workflow: { id: string; name: string },
-): Promise<{ messageId: string | null; alreadyDone: boolean }> {
-  const current = await readAiConversationMeta(ctx.config, ctx.conversationId).catch(() => null);
-  const alreadyHandoff = !!current && (
-    current.state === 'needs_human' ||
-    current.state === 'human_active' ||
-    current.handoff_requested === true ||
-    !!current.human_takeover_at ||
-    (current.metadata as any)?.ai_handoff_sent === true
-  );
-  if (alreadyHandoff) return { messageId: null, alreadyDone: true };
+): Promise<{ messageId: string | null; outcome: 'done' | 'already_done' | 'human_takeover' | 'handoff_commit_failed' }> {
+  const { holder } = await readConversationHold(ctx.config, ctx);
+  if (holder) return { messageId: null, outcome: holder === 'person' ? 'human_takeover' : 'already_done' };
   // vNext blocker 1 — commit the durable needs_human state FIRST, then send
   // the ack, then route. Routing inserts its own "X joined" / "no one's
   // available" system message, so it must run after the ack.
@@ -143,8 +137,10 @@ async function executeHandoff(
     workspaceId: ctx.workspaceId,
     conversationId: ctx.conversationId,
     reason: 'human_request',
-  }).catch(() => ({ ok: false, routingDeferred: false }));
-  if (!commit.ok) return { messageId: null, alreadyDone: false };
+    settings: ctx.settings,
+  }).catch((): HandoffCommit => ({ ok: false, routingDeferred: false }));
+  if (commit.held) return { messageId: null, outcome: commit.held === 'person' ? 'human_takeover' : 'already_done' };
+  if (!commit.ok) return { messageId: null, outcome: 'handoff_commit_failed' };
   const display = deriveAgentDisplay(ctx.settings);
   const ack = pickHandoffAckMessage(ctx.settings, ctx.responseLanguage);
   const inserted = await insertAiMessage(ctx.config, {
@@ -164,7 +160,7 @@ async function executeHandoff(
     commit,
   });
 
-  return { messageId: inserted.id || null, alreadyDone: false };
+  return { messageId: inserted.id || null, outcome: 'done' };
 }
 
 async function executeMarkPriority(
@@ -250,10 +246,10 @@ export async function executeMatchedWorkflows(
   const out = emptyResult();
   if (!matchResult || !matchResult.matches?.length) return out;
 
-  // Hard safety: never execute if a human has taken over.
-  const stateMeta = (evalCtx.conversationState as any)?._metadata || {};
-  const humanTakeover = stateMeta.human_takeover_at || (evalCtx.conversationState as any)?.state === 'human_active';
-  if (humanTakeover) {
+  // Hard safety: never execute while a person holds the chat (read as it is
+  // now, and again before each step below).
+  const personHolds = async () => (await readConversationHold(ctx.config, ctx)).holder === 'person';
+  if (await personHolds()) {
     console.log('[ai-agent.runtime.workflowExecutor] human takeover — workflows skipped');
     for (const m of matchResult.matches) {
       out.skippedActions.push({
@@ -290,6 +286,12 @@ export async function executeMatchedWorkflows(
       }
 
       // capability === 'executed'
+      if (await personHolds()) {
+        base.capability = 'skipped';
+        base.reason = 'human_takeover';
+        out.skippedActions.push(base);
+        continue;
+      }
       try {
         if (step.actionType === 'send_message' || step.actionType === 'ask_question') {
           const r = await executeSendMessage(ctx, wf, step, step.actionType === 'ask_question');
@@ -306,8 +308,14 @@ export async function executeMatchedWorkflows(
           if (r.stopAi) out.stopAi = true;
         } else if (step.actionType === 'handoff') {
           const r = await executeHandoff(ctx, wf);
+          if (r.outcome === 'human_takeover' || r.outcome === 'handoff_commit_failed') {
+            base.capability = 'skipped';
+            base.reason = r.outcome;
+            out.skippedActions.push(base);
+            continue;
+          }
           base.messageId = r.messageId;
-          base.metadata = { already_done: r.alreadyDone };
+          base.metadata = { already_done: r.outcome === 'already_done' };
           out.executedActions.push(base);
           executedAny = true;
           if (r.messageId) out.insertedMessageIds.push(r.messageId);

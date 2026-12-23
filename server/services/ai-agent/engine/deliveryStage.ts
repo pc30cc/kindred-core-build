@@ -58,7 +58,9 @@ export async function runDeliveryStage(
    * vNext bug fix — a handoff executed by the action pipeline must NOT be
    * silently reverted to `ai_managed` after delivery. Previously this stage
    * always called markAiManaged(), which pulled a conversation that the AI
-   * had just escalated back out of the human queue.
+   * had just escalated back out of the human queue. markAiManaged() itself
+   * takes only a chat nobody has, so an operator who stepped in while the
+   * reply was being written keeps theirs.
    */
   const handoffExecuted = !!generation.actionHandoffExecuted;
   const keepAiOwnership = async () => {
@@ -94,6 +96,7 @@ export async function runDeliveryStage(
     // talked over by an answer written for an older state.
     const freshDelivery = await checkGenerationFreshness(config, {
       workspaceId, conversationId, visitorMessageId, checkpoint: 'pre_delivery',
+      settings, assignedTo: ctxStage.state?.assignedTo,
     });
     if (!freshDelivery.fresh) {
       decisionTimeline.push(`stale_${freshDelivery.reason}`);

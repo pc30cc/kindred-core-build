@@ -20,6 +20,7 @@ import { decideRuntime } from '../runtimePolicy.js';
 import { logRun } from '../logs.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
+import { heldReason, holderOfState } from '../conversationHold.js';
 
 import { runLimitHandoff, type LimitReason } from '../limitHandoff.js';
 import { updateRuntimeFlags } from '../runtime/conversationState.js';
@@ -96,6 +97,11 @@ export async function runRuntimeDecisionStage(
   const operatorForcedReply = input.operatorReplyNow === true;
   const decision = decideRuntime({ settings, state, availability, visitorText: question, operatorForcedReply });
   if (operatorForcedReply) decisionTimeline.push('operator_reply_now');
+  // A chat a person holds, or one that already waited for the team when this
+  // message came, is not handed off (again): not by the visitor's words, a
+  // rule, a trigger or a workflow. A trigger or a workflow that handed it off
+  // in this very turn still ends it.
+  const mayHandOff = holderOfState(state, settings) === null;
   // P0-4/P0-7 — the `human-request` TOPIC is a supporting signal, never an
   // authority to transfer. Only the canonical resolver (explicit transfer
   // intent, bot rejection, or an owner-configured intent phrase) may upgrade
@@ -104,6 +110,7 @@ export async function runRuntimeDecisionStage(
   // Skipped for an operator-forced turn: the human is already in the loop.
   if (
     !operatorForcedReply &&
+    mayHandOff &&
     settings.handoff_on_human_request &&
     humanRequest.explicit &&
     decision.action !== 'handoff' &&
@@ -117,18 +124,18 @@ export async function runRuntimeDecisionStage(
   }
 
   // Routing rule with action=handoff overrides the legacy decision.
-  if (routingResult?.hardHandoff && decision.action !== 'skip') {
+  if (mayHandOff && routingResult?.hardHandoff && decision.action !== 'skip') {
     (decision as any).action = 'handoff';
     (decision as any).reason = (decision as any).reason || 'routing_handoff';
     decisionTimeline.push('routing_handoff_executed');
   }
   // Trigger forced handoff also overrides legacy decision.
-  if (triggerForcesHandoff && decision.action !== 'skip') {
+  if (mayHandOff && triggerForcesHandoff && decision.action !== 'skip') {
     (decision as any).action = 'handoff';
     (decision as any).reason = (decision as any).reason || 'trigger_handoff';
   }
   // Pass D — workflow handoff / stopAi can also override legacy decision.
-  if (workflowHandoffExecuted && decision.action !== 'skip') {
+  if (mayHandOff && workflowHandoffExecuted && decision.action !== 'skip') {
     (decision as any).action = 'handoff';
     (decision as any).reason = (decision as any).reason || 'workflow_handoff';
   }
@@ -243,6 +250,9 @@ export async function runRuntimeDecisionStage(
         suppressVisitorMessage: settings.mode === 'suggest_only',
         extraMetadata: { language: languageMeta, mode: settings.mode },
       });
+      if (result.held === 'person') {
+        return { terminal: { ran: false, action: 'skipped', reason: heldReason(result.held), runId: result.runId } };
+      }
       return {
         terminal: {
           ran: true,
@@ -293,7 +303,20 @@ export async function runRuntimeDecisionStage(
         workspaceId,
         conversationId,
         reason: 'human_request',
+        settings,
       }).catch(() => ({ ok: false, routingDeferred: false } as HandoffCommit));
+      if (commit.held) {
+        // Somebody took it, or another turn handed it off, since this turn
+        // read the chat: there is nothing to hand off and nothing to say.
+        const runId = await logRun(config, {
+          workspaceId, conversationId, visitorMessageId,
+          runType: 'skip', mode: settings.mode, status: 'skipped',
+          inputText: question,
+          skipReason: heldReason(commit.held),
+          metadata: { ...baseRuntimeMeta(), language: languageMeta, locale },
+        });
+        return { terminal: { ran: false, action: 'skipped', reason: heldReason(commit.held), runId } };
+      }
       decisionTimeline.push(commit.ok ? 'handoff_state_committed' : 'handoff_state_commit_failed');
     }
     const handoffDurable = handoffAlreadyDone || !!commit?.ok;

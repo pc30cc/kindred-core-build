@@ -8,6 +8,8 @@
  *
  * Design rules:
  *   - never call the LLM (0 credits)
+ *   - a chat a person holds is left alone, and a handoff that already waits
+ *     is not made or announced again (conversationHold.ts)
  *   - de-dupe per conversation per reason via metadata flags
  *   - respect fallback_behavior='silent' (no visitor message, but still
  *     route to needs_human + log)
@@ -20,7 +22,8 @@ import { getServiceClient } from '../../supabase.js';
 import type { AgentSettings } from './settings.js';
 import { logRun } from './logs.js';
 import { insertAiMessage, deriveAgentDisplay } from './responder.js';
-import { commitNeedsHuman, routeAfterHandoff, type HandoffReason } from './handoffState.js';
+import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit, type HandoffReason } from './handoffState.js';
+import { heldReason, readConversationHold, type ChatHolder } from './conversationHold.js';
 import { AiBillingError } from '../ai-billing/errors.js';
 
 export type LimitReason =
@@ -102,6 +105,8 @@ export interface RunLimitHandoffResult {
   committed: boolean;
   sentMessage: boolean;
   duplicate: boolean;
+  /** Set when the team already had the chat: nothing was written or said. */
+  held?: ChatHolder;
   runId: string | null;
   messageId: string | null;
 }
@@ -121,7 +126,8 @@ export async function runLimitHandoff(
 ): Promise<RunLimitHandoffResult> {
   const fallbackBehavior = (input.settings as { fallback_behavior?: string }).fallback_behavior || 'handoff';
   const suppressMessage = fallbackBehavior === 'silent' || input.suppressVisitorMessage === true;
-  const meta = await readMeta(config, input.conversationId);
+  const hold = await readConversationHold(config, input);
+  const meta = hold.metadata;
 
   const reasonMatches = meta.ai_limit_handoff_reason === input.reason;
   // Post-commit marker — written ONLY after a durable commit succeeded.
@@ -160,6 +166,27 @@ export async function runLimitHandoff(
       },
     });
 
+  /** The team has the chat: a person (nothing to hand off), or its queue (already handed off). */
+  const leaveIt = async (held: ChatHolder): Promise<RunLimitHandoffResult> => {
+    if (held === 'waiting') {
+      const runId = await logHandoffRun({ status: 'handoff', duplicate: true });
+      return { committed: true, sentMessage: false, duplicate: true, held, runId, messageId: null };
+    }
+    const runId = await logRun(config, {
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId,
+      visitorMessageId: input.visitorMessageId,
+      runType: 'skip',
+      mode: input.settings.mode,
+      status: 'skipped',
+      inputText: input.question,
+      skipReason: heldReason(held),
+      metadata: { ...(input.extraMetadata || {}), limit_reason: input.reason },
+    });
+    return { committed: false, sentMessage: false, duplicate: false, held, runId, messageId: null };
+  };
+  if (hold.holder) return leaveIt(hold.holder);
+
   // ── Duplicate paths ────────────────────────────────────────────────────
   if (committedMarker || (legacyMarker && durableNeedsHuman)) {
     const runId = await logHandoffRun({ status: 'handoff', duplicate: true });
@@ -173,7 +200,9 @@ export async function runLimitHandoff(
       workspaceId: input.workspaceId,
       conversationId: input.conversationId,
       reason: input.reason as HandoffReason,
-    }).catch(() => ({ ok: false, routingDeferred: false }));
+      settings: input.settings,
+    }).catch((): HandoffCommit => ({ ok: false, routingDeferred: false }));
+    if (recommit.held) return leaveIt(recommit.held);
     if (!recommit.ok) {
       const runId = await logHandoffRun({
         status: 'failed',
@@ -212,7 +241,9 @@ export async function runLimitHandoff(
     workspaceId: input.workspaceId,
     conversationId: input.conversationId,
     reason: input.reason as HandoffReason,
-  }).catch(() => ({ ok: false, routingDeferred: false }));
+    settings: input.settings,
+  }).catch((): HandoffCommit => ({ ok: false, routingDeferred: false }));
+  if (commit.held) return leaveIt(commit.held);
 
   if (!commit.ok) {
     // Nothing persisted: no dedupe marker, no acknowledgement, no routing.

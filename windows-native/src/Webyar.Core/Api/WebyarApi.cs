@@ -327,13 +327,20 @@ public sealed partial class WebyarApi
     /// <summary>
     /// The AI tells the visitor what the operator wrote, in the specialist's
     /// voice or its own ("specialist" | "assistant") — the iOS say-now.
+    /// One dictation keeps one <paramref name="clientMessageId"/> (8 to 64
+    /// characters) however often it is sent: the server answers a repeated one
+    /// with the message it already delivered. A conversation the AI no longer
+    /// holds is a 409, <see cref="ApiException.IsNotAiManaged"/>.
     /// </summary>
-    public Task AiSayNowAsync(string conversationId, string body, string attribution, string? locale = null, CancellationToken ct = default)
+    public Task AiSayNowAsync(string conversationId, string body, string attribution, string clientMessageId, string? locale = null, CancellationToken ct = default)
     {
-        var payload = new Dictionary<string, object?> { ["body"] = body, ["attribution"] = attribution };
+        var payload = new Dictionary<string, object?> { ["body"] = body, ["attribution"] = attribution, ["client_message_id"] = clientMessageId };
         if (!string.IsNullOrEmpty(locale)) payload["locale"] = locale;
-        return _client.SendAsync(HttpMethod.Post, $"/api/ai-agent/conversations/{Uri.EscapeDataString(conversationId)}/ai-say-now", payload, ct: ct);
+        return _client.SendAsync(HttpMethod.Post, $"/api/ai-agent/conversations/{Uri.EscapeDataString(conversationId)}/ai-say-now", payload, ct: ct, timeout: SayNowTimeout);
     }
+
+    /// <summary>The server answers when the AI has written the message, and may try a second model first: 40 s and more.</summary>
+    private static readonly TimeSpan SayNowTimeout = TimeSpan.FromSeconds(90);
 
     // People and notes
 
@@ -420,7 +427,7 @@ public sealed partial class WebyarApi
         }, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(reserve?.AttachmentId)) throw new ApiException(ApiFailure.Decoding);
         await _client.SendAsync(HttpMethod.Post, $"/api/conversation-attachments/{Uri.EscapeDataString(reserve.AttachmentId)}/upload",
-            new Dictionary<string, object?> { ["workspace_id"] = workspaceId, ["data"] = Convert.ToBase64String(data) }, ct: ct).ConfigureAwait(false);
+            new Dictionary<string, object?> { ["workspace_id"] = workspaceId, ["data"] = Convert.ToBase64String(data) }, ct: ct, timeout: ApiClient.TransferTimeout).ConfigureAwait(false);
         return reserve.AttachmentId;
     }
 
@@ -550,14 +557,19 @@ public sealed partial class WebyarApi
     public Task SetEmailStarredAsync(string workspaceId, string threadId, bool starred, CancellationToken ct = default) =>
         _client.SendAsync(HttpMethod.Post, $"/api/email-inbox/{Uri.EscapeDataString(workspaceId)}/threads/{Uri.EscapeDataString(threadId)}/star", new Dictionary<string, object?> { ["starred"] = starred }, ct: ct);
 
-    public Task SendEmailAsync(string workspaceId, string? threadId, IReadOnlyList<string> to, string subject, string body, CancellationToken ct = default) =>
+    /// <summary>One mail keeps one <paramref name="clientRequestId"/> however often it is sent, so a retry after a lost answer does not reach the customer twice.</summary>
+    public Task SendEmailAsync(string workspaceId, string? threadId, IReadOnlyList<string> to, string subject, string body, string clientRequestId, CancellationToken ct = default) =>
         _client.SendAsync(HttpMethod.Post, $"/api/email-inbox/{Uri.EscapeDataString(workspaceId)}/send", new Dictionary<string, object?>
         {
             ["thread_id"] = threadId,
             ["to"] = to,
             ["subject"] = subject,
             ["text_body"] = body,
-        }, ct: ct);
+            ["client_request_id"] = clientRequestId,
+        }, ct: ct, timeout: SendEmailTimeout);
+
+    /// <summary>The mail provider is asked while the request waits, up to 20 s each time and more than once for a reply.</summary>
+    private static readonly TimeSpan SendEmailTimeout = TimeSpan.FromSeconds(60);
 
     public async Task<GmailConnection?> GmailConnectionAsync(string workspaceId, CancellationToken ct = default) =>
         (await _client.GetAsync<GmailConnectionResponse>("/api/plugins/gmail/connection", [Q("workspace_id", workspaceId)], ct).ConfigureAwait(false))?.Connection;

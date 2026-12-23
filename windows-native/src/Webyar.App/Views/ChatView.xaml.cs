@@ -53,6 +53,9 @@ public sealed partial class ChatView : UserControl
     /// <summary>"specialist" or "assistant", kept for the session as on iOS.</summary>
     private static string _voice = "specialist";
 
+    /// <summary>What each dictation goes out under until the server confirmed it, whichever thread is open meanwhile.</summary>
+    private static readonly SendIds _sayNowIds = new();
+
     public ChatView()
     {
         InitializeComponent();
@@ -528,7 +531,9 @@ public sealed partial class ChatView : UserControl
         SendButton.IsEnabled = false;
         try
         {
-            await Host.Api.AiSayNowAsync(conversationId, body, _voice);
+            // The same words tried again are the same dictation: the visitor is told once.
+            await Host.Api.AiSayNowAsync(conversationId, body, _voice, _sayNowIds.For(conversationId, body));
+            _sayNowIds.Sent(conversationId, body);
             if (conversationId != _id) return;
             Composer.Text = string.Empty;
             Error.Severity = InfoBarSeverity.Success;
@@ -542,10 +547,15 @@ public sealed partial class ChatView : UserControl
         {
             Log.Error("say now", ex);
             if (conversationId != _id) return;
+            var released = ex is ApiException { IsNotAiManaged: true };
             Error.Severity = InfoBarSeverity.Error;
-            Error.Message = $"{s["sayNowFailed"]} — {ErrorText.For(ex, s)}";
+            Error.Message = released ? ErrorText.For(ex, s) : $"{s["sayNowFailed"]} — {ErrorText.For(ex, s)}";
             Error.ActionButton = null;
             Error.IsOpen = true;
+            if (!released) return;
+            // The words stay in the box, which is the operator's own again; the list brings the rest.
+            if (_conversation is { } c) Refresh(c.WithAiState(null));
+            StatusChanged?.Invoke();
         }
         finally
         {
@@ -981,7 +991,7 @@ public sealed partial class ChatView : UserControl
     {
         if (_conversation is not { } c || Host.Workspace is not { } ws || Host.User is not { } me) return;
         if (c.IsAiManaged)
-            await RunAsync(() => Host.Api.TakeOverAsync(c.Id, ws.Id), () => c with { AssignedTo = me.Id, AiState = "human_active", Metadata = null });
+            await RunAsync(() => Host.Api.TakeOverAsync(c.Id, ws.Id), () => c.WithAiState("human_active") with { AssignedTo = me.Id });
         else
             await RunAsync(() => Host.Api.ClaimAsync(c.Id, ws.Id), () => c with { AssignedTo = me.Id });
     }

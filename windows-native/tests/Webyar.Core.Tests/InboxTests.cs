@@ -95,6 +95,11 @@ public class InboxTests
         Assert.Equal(Fa["fileTypeNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 415, "File type not allowed"), Fa));
         Assert.Equal(Fa["fileTooLarge"], ErrorText.For(new ApiException(ApiFailure.Server, 413, "too big"), Fa));
         Assert.Equal("nope", ErrorText.For(new ApiException(ApiFailure.Server, 404, "nope"), En));
+        // The AI let the conversation go: said in words, in every language.
+        var released = new ApiException(ApiFailure.Server, 409, "not_ai_managed");
+        Assert.Equal(Fa["sayNowNotAiManaged"], ErrorText.For(released, Fa));
+        Assert.Equal(En["sayNowNotAiManaged"], ErrorText.For(released, En));
+        Assert.True(En.Has("sayNowNotAiManaged") && Fa.Has("sayNowNotAiManaged") && new Strings(Language.Tr).Has("sayNowNotAiManaged"));
         Assert.Equal(Fa["errorNotAllowed"], ErrorText.For(new ApiException(ApiFailure.Server, 403), Fa));
     }
 }

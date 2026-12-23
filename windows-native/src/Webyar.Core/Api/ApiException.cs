@@ -28,4 +28,7 @@ public sealed class ApiException : Exception
     /// <summary>The server's own `error` string, when it sent one.</summary>
     public string? ServerMessage { get; }
     public string? Body { get; }
+
+    /// <summary>The AI does not hold this conversation any more (handed over, taken over, assigned or closed): nothing was sent.</summary>
+    public bool IsNotAiManaged => Status == 409 && ServerMessage == "not_ai_managed";
 }

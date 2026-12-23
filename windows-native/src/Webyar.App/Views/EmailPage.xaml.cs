@@ -53,6 +53,7 @@ public sealed partial class EmailPage : Page
     private bool _loading;
     private ComposeMode _mode = ComposeMode.Reply;
     private string? _forwardPrefill;
+    private readonly SendIds _sendIds = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
 
     public EmailPage()
@@ -863,12 +864,15 @@ public sealed partial class EmailPage : Page
             subject = SubjectBox.Text.Trim();
         }
 
+        // The same mail tried again keeps its id: the customer gets it once.
+        string?[] mail = [ws.Id, threadId, string.Join(',', recipients), subject, body];
         _sending = true;
         UpdateSendEnabled();
         SetStatus(s["sending"]);
         try
         {
-            await Host.Api.SendEmailAsync(ws.Id, threadId, recipients, subject, body);
+            await Host.Api.SendEmailAsync(ws.Id, threadId, recipients, subject, body, _sendIds.For(mail));
+            _sendIds.Sent(mail);
             _forwardPrefill = null;
             BodyBox.Text = string.Empty;
             SubjectBox.Text = string.Empty;

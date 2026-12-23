@@ -25,18 +25,6 @@ const BUILD_GLOBALS: Record<string, Record<string, 'readonly'>> = {
   'public/call-widget/l.js': { __CALL_WIDGET_BUILD__: 'readonly' },
 };
 
-/**
- * Known and reported, not yet fixed. Each entry is `file: name`.
- *
- * runtime.js, createTransport's onConversationDenied: `chatStore.set({
- * conversationId: null })` after a /poll 403. chatStore is not in
- * createTransport's scope, so the line has never run. runtime-chat.js's catch
- * swallows the error, and only the transport's own id is dropped. Making it
- * run changes which conversation the widget shows after a denied poll, so it
- * waits for its own reviewed change. Remove it from this list when fixed.
- */
-const KNOWN: string[] = ['public/widget/runtime.js: chatStore'];
-
 function scripts(): string[] {
   return DIRS.flatMap((dir) => readdirSync(dir)
     .filter((f) => f.endsWith('.js'))
@@ -70,10 +58,9 @@ describe('widget scripts: no name their scope cannot see', () => {
     expect(files.length).toBeGreaterThanOrEqual(20);
   });
 
-  it('finds only the names known and reported', () => {
-    const found = scripts().flatMap(undefinedNames);
-    expect(found.sort()).toEqual([...KNOWN].sort());
-  });
+  it('finds none', () => {
+    expect(scripts().flatMap(undefinedNames)).toEqual([]);
+  }, 30_000);
 
   it('reaches the invitation\'s /end from the hang-up through createChatUI', () => {
     const runtime = readFileSync('public/widget/runtime.js', 'utf8');

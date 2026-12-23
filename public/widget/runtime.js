@@ -1855,13 +1855,13 @@
   //   sendTyping({ conversationId })
   //   on(event, fn) → off()
   //     events: 'message' | 'typing' | 'presence' | 'reconnect' | 'subscribed' |
-  //             'connectionstate'
+  //             'connectionstate' | 'denied' (the server refuses the conversation)
   //
   // The polling driver implements message/connectionstate/reconnect for real,
   // and exposes typing/presence as no-op hooks that future drivers can fulfill.
   // ════════════════════════════════════════════════════════════════════
   function createTransport(ctx, transportStore, fsm, isPanelOpen) {
-    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [] };
+    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [], denied: [] };
     var waysBack = 0; // 'reconnect' events so far
     function on(event, fn) {
       if (!subs[event]) return function () {};
@@ -2363,14 +2363,12 @@
 
 
           onTick: function (ok) { if (ok) markPollSuccess(); else markPollFailure(); },
-          // 403 from /poll on an unknown / foreign / closed conversation id
-          // — drop the local cid so the next tick re-resolves via cookie
-          // identity. Stops infinite 403 loops on a stale id.
+          // The server refuses this conversation: the next tick asks without
+          // it, and the chat lets go of it (its own listener).
           onConversationDenied: function (deniedCid) {
-            if (subscribedConversation === deniedCid) {
-              subscribedConversation = null;
-              chatStore.set({ conversationId: null });
-            }
+            if (subscribedConversation !== deniedCid) return;
+            unsubscribeConversation(deniedCid);
+            emit('denied', { conversationId: deniedCid });
           },
         });
       });
@@ -11730,6 +11728,16 @@
     });
     // A live conversation /poll names while a fresh thread waits for its first message.
     transport.on('live', function (e) { adoptLive(e.conversationId, e.status); });
+    // The server refuses the conversation on screen: a fresh thread takes its
+    // place, with what the visitor wrote and had not gone (their live one, if
+    // any, comes next).
+    transport.on('denied', function (e) {
+      if (pastInStore() || String(chatStore.get().conversationId) !== String(e.conversationId)) return;
+      chatUI.park(null);
+      chatUI.startNewConversation();
+      chatUI.unpark(null, true, repaintChat);
+      repaintChat();
+    });
     transport.on('connectionstate', function (e) {
       Util.log('connection state →', e.state);
     });

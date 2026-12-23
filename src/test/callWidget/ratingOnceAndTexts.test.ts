@@ -2,7 +2,9 @@
  * The call widget's engine (public/call-widget/runtime.js):
  *
  *  - a rating is sent once per call: a second tap while the first is on its
- *    way (or after it) sends nothing; the next call rates again;
+ *    way (or after it) sends nothing; the next call rates again, also when the
+ *    answer about the last one comes after it;
+ *  - the comment box takes what the server takes (1,000 characters);
  *  - a `{name}` placeholder takes its value as it is: a `$&` or `$1` in an
  *    operator's name or a workspace's text is no replacement pattern.
  *
@@ -51,6 +53,35 @@ describe('a call\'s rating', () => {
     c.submitRating();
     await settle();
     expect(rates(api)).toHaveLength(1);
+  });
+});
+
+describe('the next call after a rating still on its way', () => {
+  it('is rated on its own: the late answer is about the call before it', async () => {
+    let release!: (a: ApiAnswer) => void;
+    const answers: Array<Promise<ApiAnswer>> = [new Promise<ApiAnswer>((r) => { release = r; }), Promise.resolve({ body: { ok: true } })];
+    const { api, c } = engine(() => answers.shift()!);
+    c.endedCallId = 'c1';
+    c.ratingValue = 5;
+    c.submitRating();
+    c.reset();
+    Object.assign(c, { state: 'ended', endedCallId: 'c2', ratingValue: 2 });
+    release({ body: { ok: true } });
+    await settle();
+    expect(c.ratingSubmitted).toBe(false);
+    c.submitRating();
+    await settle();
+    expect(rates(api).map((r) => [r.path.split('/')[4], r.body?.rating])).toEqual([['c1', 5], ['c2', 2]]);
+    expect(c.ratingSubmitted).toBe(true);
+  });
+});
+
+describe('the rating\'s comment', () => {
+  it('is no longer than the server takes', () => {
+    const m = mountCallWidget({ locale: 'en' });
+    m.open();
+    m.set({ state: 'ended', endedCallId: 'c1' });
+    expect(m.q<HTMLTextAreaElement>('[data-screen="rating"] textarea')!.maxLength).toBe(1000);
   });
 });
 

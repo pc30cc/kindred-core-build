@@ -1154,6 +1154,8 @@
     self.ratingSending = true;
     // Even on failure, treat as submitted so the visitor isn't stuck.
     var done = function () {
+      // Late, once the visitor has left that call: nothing of the next one's.
+      if (self.endedCallId !== id) return;
       self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();

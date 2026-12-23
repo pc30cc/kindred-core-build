@@ -611,7 +611,7 @@
       }
       sync(ready);
       ready();
-      var ta = el('textarea', { class: 'ta', 'aria-label': t('rate_comment_ph'), placeholder: t('rate_comment_ph') });
+      var ta = el('textarea', { class: 'ta', 'aria-label': t('rate_comment_ph'), placeholder: t('rate_comment_ph'), maxlength: 1000 });
       ta.value = ctrl.ratingComment || '';
       ta.addEventListener('input', function () { C.ratingComment = ta.value; });
       var bd = el('div', { class: 'bd' }, [

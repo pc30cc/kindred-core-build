@@ -106,11 +106,22 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
 - A chat reply (Telegram, Bale, WhatsApp, Instagram, X) is sent once: the job
   records the send on its own row before reporting to Core, so a report Core
   does not take is retried without sending again, and a media reply resumes
-  at the file that failed. A 404 naming a row (`unknown_message`,
+  at the file that failed. A text longer than one message of its provider
+  (`textLimit` in `shared/channels/botProviders.ts`) goes out in parts, and a
+  retry goes on with the first part that has not gone out. A 404 naming a row (`unknown_message`,
   `unknown_operation`) ends the job; only a missing route (`Not found`), 401
   and 503 requeue it without spending a retry. Calls to Core time out after
   30 s (`CHANNELS_CORE_CALL_TIMEOUT_MS`; uploads 90 s,
   `CHANNELS_CORE_UPLOAD_TIMEOUT_MS`).
+- A provider operation (connect, disconnect, repair, profile, file fetch)
+  always ends: one of a kind may be open per integration, so the Worker
+  reports a job that failed for good, and Core closes the operation. If that
+  report is lost too, the next request of the kind closes it
+  (`operation_abandoned`) once its job has been over for a minute. A
+  `409 operation_in_flight` that stays means its job still waits for a Worker.
+- Every number or account of a Meta app posts to the app's one callback URL.
+  What is addressed to another one than the connected is left out, with one
+  log line in Core per integration.
 - A WhatsApp receipt (sent, delivered, read, failed) finds its message by the
   provider's id, through `conversation_messages_channel_message_id_idx`
   (migration 382, applied before the code). One the database did not take is

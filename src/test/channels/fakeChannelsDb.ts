@@ -51,9 +51,12 @@ export type FakeSecret = {
 
 const UNIQUE_VIOLATION = '23505';
 
+/** A row of any table: the client this replaces is untyped too. */
+type Row = Record<string, any>;
+
 /** A column, one key of a JSON column (`payload->>operation_id`), or a column of an embedded row (`conversations.workspace_id`). */
-function valueOf(row: any, column: string): unknown {
-  if (column.includes('.')) return column.split('.').reduce((value: any, key) => value?.[key], row);
+function valueOf(row: Row, column: string): unknown {
+  if (column.includes('.')) return column.split('.').reduce<unknown>((value, key) => (value as Row | undefined)?.[key], row);
   const [name, key] = column.split('->>');
   if (key === undefined) return row[name];
   const value = row[name]?.[key];
@@ -63,10 +66,10 @@ function valueOf(row: any, column: string): unknown {
 export class FakeChannelsDb {
   integrations: FakeIntegration[] = [];
   secrets: FakeSecret[] = [];
-  operations: any[] = [];
-  jobs: any[] = [];
+  operations: Row[] = [];
+  jobs: Row[] = [];
   /** `conversation_messages`, each with its conversation embedded: `{ id, conversation_id, metadata, conversations: { workspace_id } }`. */
-  messages: any[] = [];
+  messages: Row[] = [];
   /** How often each table was read. */
   reads: Record<string, number> = {};
   /** Forces the next update of a table to fail (DB transition failure tests). */
@@ -141,7 +144,7 @@ export class FakeChannelsDb {
   }
 
   /** Column defaults and unique indexes of the runtime tables. */
-  private insertRow(table: string, row: any): { data: any; error: any } {
+  private insertRow(table: string, row: Row): { data: Row | null; error: { code?: string; message: string } | null } {
     if (this.failNextInsert === table) {
       this.failNextInsert = null;
       return { data: null, error: { message: 'simulated insert failure' } };
@@ -149,7 +152,7 @@ export class FakeChannelsDb {
     const rows = this.rowsFor(table);
     const now = new Date().toISOString();
     if (table === 'channel_provider_operations') {
-      const open = (r: any) => r.status === 'pending' || r.status === 'running';
+      const open = (r: Row) => r.status === 'pending' || r.status === 'running';
       if (row.integration_id && rows.some((r) => open(r) && r.integration_id === row.integration_id && r.operation === row.operation)) {
         return { data: null, error: { code: UNIQUE_VIOLATION, message: 'duplicate key' } };
       }
@@ -177,7 +180,7 @@ export class FakeChannelsDb {
     const db = this;
 
     const selectBuilder = (table: string, columns?: string) => {
-      const filters: Array<(row: any) => boolean> = [];
+      const filters: Array<(row: Row) => boolean> = [];
       // PostgREST returns ONLY the selected columns. Projecting here matters:
       // code that re-inserts a selected row (credential copy) must not carry
       // hidden identity columns along with it.
@@ -185,7 +188,7 @@ export class FakeChannelsDb {
         columns && !columns.includes('*') && !columns.includes('(')
           ? columns.split(',').map((c) => c.trim()).filter(Boolean)
           : null;
-      const project = (row: any) =>
+      const project = (row: Row) =>
         row && projected ? Object.fromEntries(projected.map((c) => [c, row[c]])) : row;
       const api: any = {
         eq(col: string, value: unknown) {
@@ -231,7 +234,7 @@ export class FakeChannelsDb {
           const row = api.rows()[0];
           return row ? { data: row, error: null } : { data: null, error: { message: 'not found' } };
         },
-        then(resolve: (v: any) => void) {
+        then(resolve: (v: unknown) => void) {
           resolve(api.failure() ?? { data: api.rows(), error: null });
         },
       };
@@ -243,16 +246,16 @@ export class FakeChannelsDb {
         return {
           select: (columns?: string) => selectBuilder(table, columns),
 
-          insert(row: any) {
+          insert(row: Row) {
             const result = db.insertRow(table, row);
             return {
               select: () => ({ single: async () => structuredClone(result) }),
-              then(resolve: (v: any) => void) {
+              then(resolve: (v: unknown) => void) {
                 resolve({ data: null, error: result.error });
               },
             };
           },
-          upsert(row: any) {
+          upsert(row: Row) {
             const rows = db.rowsFor(table);
             const existing = rows.find(
               (r) => r.installation_id === row.installation_id && r.secret_key === row.secret_key,
@@ -261,8 +264,8 @@ export class FakeChannelsDb {
             else rows.push({ id: `row_${rows.length + 1}`, ...row });
             return Promise.resolve({ data: null, error: null });
           },
-          update(patch: any) {
-            const filters: Array<(row: any) => boolean> = [];
+          update(patch: Row) {
+            const filters: Array<(row: Row) => boolean> = [];
             let returning = false;
             const runner: any = {
               eq(col: string, value: unknown) {
@@ -277,7 +280,7 @@ export class FakeChannelsDb {
                 returning = true;
                 return runner;
               },
-              then(resolve: (v: any) => void) {
+              then(resolve: (v: unknown) => void) {
                 if (db.failNextUpdate === table) {
                   db.failNextUpdate = null;
                   resolve({ data: null, error: { message: 'simulated transition failure' } });
@@ -301,13 +304,13 @@ export class FakeChannelsDb {
             return runner;
           },
           delete() {
-            const filters: Array<(row: any) => boolean> = [];
+            const filters: Array<(row: Row) => boolean> = [];
             const runner: any = {
               eq(col: string, value: unknown) {
                 filters.push((row) => row[col] === value);
                 return runner;
               },
-              then(resolve: (v: any) => void) {
+              then(resolve: (v: unknown) => void) {
                 const rows = db.rowsFor(table);
                 for (let i = rows.length - 1; i >= 0; i -= 1) {
                   if (filters.every((f) => f(rows[i]))) rows.splice(i, 1);

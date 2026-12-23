@@ -590,9 +590,13 @@ html[lang="en"] * {
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
-.admin-main [class*="border"][class*="rounded-lg"],
-.admin-main [class*="border"][class*="rounded-xl"] {
-  border-color: hsl(var(--border) / 0.72);
+/* The tone of a border nobody coloured: in the base layer and without weight
+   of its own (`:where`), so a selected, warning or hovered border keeps its
+   colour utility. */
+@layer base {
+  :where(.admin-main [class*="border"][class*="rounded-lg"], .admin-main [class*="border"][class*="rounded-xl"]) {
+    border-color: hsl(var(--border) / 0.72);
+  }
 }
 .admin-main [class*="rounded-lg"][class*="bg-card"],
 .admin-main [class*="rounded-xl"][class*="bg-card"] {

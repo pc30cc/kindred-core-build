@@ -46,7 +46,7 @@ export async function buildOverview(config: ServerConfig, workspaceId: string) {
     sb.from('ai_knowledge_chunks').select('*', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).eq('status', 'active'),
     sb.from('ai_knowledge_chunks').select('*', { count: 'exact', head: true })
-      .eq('workspace_id', workspaceId).not('embedding', 'is', null),
+      .eq('workspace_id', workspaceId).eq('status', 'active').not('embedding', 'is', null),
     sb.from('ai_agent_runs').select('*', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).gte('created_at', since24),
     sb.from('ai_agent_runs').select('*', { count: 'exact', head: true })

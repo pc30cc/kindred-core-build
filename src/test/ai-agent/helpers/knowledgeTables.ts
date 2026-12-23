@@ -36,6 +36,7 @@ class Query implements PromiseLike<Answer> {
   private readonly filters: Array<(row: Row) => boolean> = [];
   private readonly orders: Array<{ column: string; ascending: boolean }> = [];
   private values: Row[] = [];
+  private from = 0;
   private max = Infinity;
   private conflict: string[] = [];
   private counted = false;
@@ -75,6 +76,7 @@ class Query implements PromiseLike<Answer> {
     return this;
   }
   limit(n: number) { this.max = n; return this; }
+  range(from: number, to: number) { this.from = from; this.max = to - from + 1; return this; }
 
   private run(): Answer {
     if (this.db.failOn.has(`${this.name}:${this.op}`)) {
@@ -99,7 +101,7 @@ class Query implements PromiseLike<Answer> {
       hits.sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : 1) * (ascending ? 1 : -1));
     }
     return {
-      data: this.head ? null : hits.slice(0, Math.min(this.max, this.db.maxRows)).map((row) => ({ ...row })),
+      data: this.head ? null : hits.slice(this.from, this.from + Math.min(this.max, this.db.maxRows)).map((row) => ({ ...row })),
       error: null,
       count: this.counted ? hits.length : null,
     };

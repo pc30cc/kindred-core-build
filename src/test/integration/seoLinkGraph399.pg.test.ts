@@ -16,13 +16,14 @@
  *     content of an older crawl;
  *   · a page is stored whatever its text holds, also what the database takes
  *     in no text: a NUL, or half of an emoji cut at a length limit;
+ *   · a page's links are stored however long an address is, each once;
  *   · on a site of more addresses than one read returns, every one the crawl
  *     did not find is removed, once, and the summary counts all of them.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 
 const DSN = process.env.TEST_DATABASE_URL;
@@ -170,6 +171,23 @@ suite('the link graph of a crawl (399)', () => {
     const [{ page }] = await repo.getCrawlPages(config, crawlId);
     expect(page).toMatchObject({ http_status: 200, title: 'Sale  \u{1F389} ', meta_description: 'ab', structured_data_errors: ['x'] });
     expect((await repo.getCrawlLinks(config, { crawlId, workspaceId: ws, siteId: site })).map((l) => [l.anchorText, l.rel])).toEqual([['Go ', 'ab']]);
+  }, 60_000);
+
+  it('stores the links of a page, however long their addresses are, each once', async () => {
+    const crawlId = await crawl();
+    const address = 'https://links.test/share';
+    // A signed address: random text, which the database cannot make shorter.
+    const long = `${address}?token=${randomBytes(4_500).toString('base64url')}`;
+    const targets = [`${address}/x`, long, `${long}2`];
+    for (let visit = 0; visit < 2; visit++) {
+      await repo.persistPage({
+        config, crawlId, workspaceId: ws, siteId: site, normalizedUrl: address, finalUrl: null,
+        page: { url: address, http_status: 200, discovered_via: 'link' },
+        links: targets.map((to) => ({ targetUrl: to, targetNormalizedUrl: to, isExternal: false, anchorText: null, rel: null })),
+      });
+    }
+    const links = await repo.getCrawlLinks(config, { crawlId, workspaceId: ws, siteId: site });
+    expect(links.map((l) => l.targetNormalizedUrl).sort()).toEqual([...targets].sort());
   }, 60_000);
 
   it('removes and counts every address of a site larger than one read', async () => {

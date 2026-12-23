@@ -24,6 +24,7 @@
  * lever; when enabled they duplicate storage, which is exactly what this model
  * removes. Nothing else in the codebase may write those two tables.
  */
+import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
@@ -70,8 +71,14 @@ export interface PersistPageResult extends RecordObservationResult {
   linkEdgesWritten: number;
 }
 
+/** The unique index on the key takes no row over 2704 bytes. */
+const EDGE_KEY_MAX = 2000;
+
+/** What tells two links of a page apart: the target's address, or its hash when the address is longer than a key may be. */
 function edgeKey(link: LinkEdgeInput): string {
-  return `${link.isExternal ? 'e' : 'i'}|${link.targetNormalizedUrl || link.targetUrl}`;
+  const target = link.targetNormalizedUrl || link.targetUrl;
+  const key = Buffer.byteLength(target) <= EDGE_KEY_MAX ? target : `sha256:${createHash('sha256').update(target).digest('hex')}`;
+  return `${link.isExternal ? 'e' : 'i'}|${key}`;
 }
 
 /**

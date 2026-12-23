@@ -205,6 +205,8 @@
   // the lists equal). The server strips them again before storing.
   var SENSITIVE_QS = ['token','access_token','refresh_token','id_token','code','otp','password','session','auth','key','secret','api_key','apikey','sig','signature','jwt','email','phone','mobile'];
   var SENSITIVE_QS_TAIL = /(^|[_-])(token|secret|password|passwd|pwd|apikey|jwt)$/;
+  /** The page the widget is on: its title and whether it is shown; its markup is the presentation's alone. */
+  var page = window.document;
   function cleanPageUrl() {
     try {
       var u = new URL(String(location.href));
@@ -822,7 +824,7 @@
     var left = 30;
     this._presenceTimer = setInterval(function () {
       // Another screen (the callback form) or a hidden page waits, and counts for none of the 30.
-      if (self.state !== STATES.OFFLINE || document.visibilityState === 'hidden') return;
+      if (self.state !== STATES.OFFLINE || page.visibilityState === 'hidden') return;
       if (--left < 0) { clearInterval(self._presenceTimer); self._presenceTimer = null; return; }
       self._refresh().then(function (j) {
         if (!j || !j.presence || j.presence.any_available !== true || self.state !== STATES.OFFLINE) return;
@@ -1024,7 +1026,7 @@
         visitor_phone: this.formData.phone || null,
         subject: this.formData.subject || null,
         page_url: cleanPageUrl(),
-        page_title: String(document.title),
+        page_title: String(page.title),
         consent_recording: !!this.formData.consent,
         recording_consent: !!this.formData.consent,
         recording_consent_at: consentAt,

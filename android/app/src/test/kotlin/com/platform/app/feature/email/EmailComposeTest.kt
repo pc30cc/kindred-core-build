@@ -105,6 +105,41 @@ class EmailComposeTest {
         assertFalse(EmailComposeViewModel.isAddress("not an address"))
     }
 
+    @Test
+    fun `an answer is written to the last mail, not to the draft under it`() {
+        val draft = EmailMessageView(
+            id = "m-2",
+            direction = "outbound",
+            fromAddress = mailbox,
+            toAddresses = listOf(EmailAddress("other@example.com")),
+            textBody = "Half a sentence",
+            deliveryStatus = "draft",
+        )
+        val all = EmailComposeViewModel.prefill(EmailReplyMode.REPLY_ALL, thread, messages + draft, mailbox, Language.EN)
+        assertEquals(listOf("cfo@example.com"), all.cc)
+        val forward = EmailComposeViewModel.prefill(EmailReplyMode.FORWARD, thread, messages + draft, mailbox, Language.EN)
+        assertTrue(forward.body.contains("Please find the invoice attached."))
+        assertFalse(forward.body.contains("Half a sentence"))
+    }
+
+    /** Spam and Trash show messages the inbox does not: the mail answered is read where it was opened. */
+    @Test
+    fun `an answer from Spam reads the thread in Spam`() = runTest(dispatcher) {
+        val asked = mutableListOf<Pair<String?, String?>>()
+        val real = SampleApi()
+        val api = object : ServerApi by real {
+            override suspend fun emailThread(workspaceId: String, threadId: String, mailbox: String?, mailFolder: String?) =
+                real.emailThread(workspaceId, threadId).also { asked += mailbox to mailFolder }
+        }
+        val model = EmailComposeViewModel(api) { Language.EN }
+        model.start("ws-1", "t-1", EmailReplyMode.REPLY, mailbox, "gmail", "spam")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf<Pair<String?, String?>>("gmail" to "spam"), asked)
+        assertTrue(model.form.value.ready)
+        assertTrue(model.form.value.to.isNotEmpty())
+    }
+
     // MARK: - Sending
 
     private class RecordingApi(private val real: SampleApi = SampleApi()) : ServerApi by real {

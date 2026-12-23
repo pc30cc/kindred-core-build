@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi
+import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrEmail
@@ -194,6 +195,21 @@ class EmailTest {
 
         assertTrue(model.state.value is EmailThreadState.Loaded)
         assertEquals(listOf("t-1" to true), read)
+    }
+
+    /** The quoted date is read by somebody else, on another day. */
+    @Test
+    fun `a forwarded mail says its date in full, never as today or yesterday`() {
+        val thread = com.platform.app.core.model.EmailThreadSummary(id = "t-9", subject = "Invoice")
+        val now = java.time.Instant.now()
+        for (language in listOf(Language.EN, Language.FA, Language.TR)) {
+            for (sentAt in listOf(now, now.minusSeconds(86_400))) {
+                val mail = com.platform.app.core.model.EmailMessageView(id = "m", fromAddress = "a@b.c", textBody = "Text", sentAt = sentAt)
+                val body = EmailComposeViewModel.prefill(EmailReplyMode.FORWARD, thread, listOf(mail), null, language).body
+                assertTrue(body, body.contains("${StrEmail.date(language)}: ${Format.fullDate(sentAt, language)}"))
+                assertFalse(body, body.contains(Format.dayHeader(sentAt, language)))
+            }
+        }
     }
 
     /** The star flips under the thumb; the request follows. */

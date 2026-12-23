@@ -1567,6 +1567,8 @@ fun EmailComposeRoute(
     sourceThreadId: String?,
     /** The mailbox it is written from; null for the one the list shows. */
     mailbox: String? = null,
+    /** The folder the thread was opened from (`spam`, `trash`, …); null is the inbox. */
+    folder: String? = null,
     mode: EmailReplyMode?,
     appState: AppState,
     api: ServerApi,
@@ -1598,7 +1600,7 @@ fun EmailComposeRoute(
         } else {
             null
         }
-        model.start(ws.id, sourceThreadId, mode, own ?: email.mailbox.value, provider)
+        model.start(ws.id, sourceThreadId, mode, own ?: email.mailbox.value, provider, folder)
     }
     LaunchedEffect(form.sent) {
         if (form.sent) {

@@ -104,7 +104,8 @@ class EmailComposeViewModel(
 
     /**
      * [mailbox] is the workspace's own address (left out of a reply's To and
-     * Cc); [provider] the mailbox the mail goes from.
+     * Cc); [provider] the mailbox the mail goes from; [folder] the folder the
+     * thread was opened from, which is where the mail answered is read again.
      */
     fun start(
         workspaceId: String,
@@ -112,6 +113,7 @@ class EmailComposeViewModel(
         mode: EmailReplyMode?,
         mailbox: String?,
         provider: String? = null,
+        folder: String? = null,
     ) {
         if (started) return
         started = true
@@ -126,7 +128,7 @@ class EmailComposeViewModel(
         // and it must not go out as a new conversation because of that.
         if (mode != EmailReplyMode.FORWARD) threadId = sourceThreadId
         viewModelScope.launch {
-            runCatching { api.emailThread(workspaceId, sourceThreadId, provider) }
+            runCatching { api.emailThread(workspaceId, sourceThreadId, provider, folder) }
                 .onSuccess { response ->
                     val prefill = prefill(mode, response.thread, response.messages, mailbox, language())
                     threadId = prefill.threadId
@@ -310,14 +312,17 @@ class EmailComposeViewModel(
             mailbox: String?,
             language: Language,
         ): EmailPrefill {
+            // Opened from Drafts, a thread ends with the unsent draft: what is
+            // answered or forwarded is the last mail that was sent or received.
+            val written = messages.filterNot { it.deliveryStatus == "draft" }.ifEmpty { messages }
             // Every address here is reduced to its bare form first: the
             // server stores senders as Gmail wrote them (`Name <a@b>`) and
             // takes back only plain addresses, and the mailbox and the people
             // are only recognised as themselves once the names are off.
             fun isMailbox(address: String) = mailbox != null && sameAddress(address, mailbox)
             val subject = thread.subject.orEmpty().trim()
-            val last = messages.lastOrNull()
-            val lastInbound = messages.lastOrNull { !it.isOutbound }
+            val last = written.lastOrNull()
+            val lastInbound = written.lastOrNull { !it.isOutbound }
 
             val sender = lastInbound?.fromAddress?.let(::address)?.takeIf { it.isNotBlank() }
             val fallback = thread.participants.orEmpty().map { address(it.email) }
@@ -355,8 +360,9 @@ class EmailComposeViewModel(
                         append(StrEmail.forwardedHeader(language)).append('\n')
                         append(StrEmail.from(language)).append(": ").append(original.fromAddress.orEmpty()).append('\n')
                         original.sentAt?.let {
+                            // In full: whoever reads it does so on another day.
                             append(StrEmail.date(language)).append(": ")
-                                .append(Format.dayHeader(it, language)).append(' ')
+                                .append(Format.fullDate(it, language)).append(' ')
                                 .append(Format.bubbleTime(it, language)).append('\n')
                         }
                         append(StrEmail.subject(language)).append(": ").append(subject).append('\n')

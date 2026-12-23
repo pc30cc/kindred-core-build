@@ -59,6 +59,12 @@ export function useVoiceRecorder(maxSeconds = 300): VoiceRecorderState {
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
+  /**
+   * The start that is current: the browser may ask for the microphone and
+   * answer much later, when this note was given up or another one begun.
+   */
+  const attemptRef = useRef(0);
+  const startingRef = useRef(false);
   /** Settles with the note once the recorder has stopped (by hand or at maxSeconds). */
   const finishedRef = useRef<Promise<File | null> | null>(null);
 
@@ -94,9 +100,11 @@ export function useVoiceRecorder(maxSeconds = 300): VoiceRecorderState {
     releaseMic();
   }, [stopTimer, releaseMic]);
 
-  /** Drops whatever is in hand (cancel, unmount). */
+  /** Drops whatever is in hand or about to start (cancel, unmount). */
   const abandon = useCallback(() => {
     cancelledRef.current = true;
+    attemptRef.current += 1;
+    startingRef.current = false;
     halt(recorderRef.current);
     chunksRef.current = [];
     cleanup();
@@ -105,10 +113,16 @@ export function useVoiceRecorder(maxSeconds = 300): VoiceRecorderState {
   useEffect(() => abandon, [abandon]);
 
   const start = useCallback(async () => {
-    if (!supported || recording) return;
+    if (!supported || startingRef.current || recorderRef.current) return;
+    const attempt = ++attemptRef.current;
+    startingRef.current = true;
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (attempt !== attemptRef.current) {
+        stream.getTracks().forEach((tr) => tr.stop());
+        return;
+      }
       streamRef.current = stream;
       const mime = pickMime();
       const Recorder = recorderCtor()!;
@@ -137,10 +151,13 @@ export function useVoiceRecorder(maxSeconds = 300): VoiceRecorderState {
         if (elapsed >= maxSeconds) halt(rec);
       }, 1000);
     } catch (e: unknown) {
+      if (attempt !== attemptRef.current) return;
       cleanup();
       setError((e instanceof Error && e.message) || 'microphone_unavailable');
+    } finally {
+      if (attempt === attemptRef.current) startingRef.current = false;
     }
-  }, [supported, recording, maxSeconds, cleanup, halt, releaseMic]);
+  }, [supported, maxSeconds, cleanup, halt, releaseMic]);
 
   const stop = useCallback(async (): Promise<File | null> => {
     const rec = recorderRef.current;

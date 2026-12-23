@@ -29,7 +29,8 @@
  *
  * While the branding cannot be read the answer is 503, never a manifest with
  * a generic name and icon: a browser keeps the manifest it already has. What
- * is answered without knowing the edition is not stored either.
+ * is answered without knowing the edition, or with the kit's icons because the
+ * uploaded symbol could not be read, is not stored either.
  */
 import { Router } from 'express';
 import type { ServerConfig } from '../config.js';
@@ -162,6 +163,7 @@ manifestRouter.get('/', async (req, res) => {
   // Branding edits should propagate quickly without hammering the DB on
   // every page load — 5 minutes mirrors PlatformBrandingGate's own
   // client-side staleTime for the same underlying data.
-  res.set('Cache-Control', edition ? 'public, max-age=300' : 'no-store');
+  const symbolUnread = Boolean(b.symbol_storage_key) && !custom?.symbol;
+  res.set('Cache-Control', edition && !symbolUnread ? 'public, max-age=300' : 'no-store');
   return res.json(manifest);
 });

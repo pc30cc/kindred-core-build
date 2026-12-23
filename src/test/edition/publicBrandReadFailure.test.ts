@@ -40,8 +40,8 @@ vi.mock('../../../server/supabase.js', () => {
 
 const { manifestRouter } = await import('../../../server/routes/manifest.js');
 const { platformPublicRouter } = await import('../../../server/routes/platformPublic.js');
-const { __resetPlatformRegionCache } = await import('../../../server/services/platformRegion.js');
-const { __resetPlatformPublicConfigForTests } = await import('../../../server/services/platformPublicConfig.js');
+const { __resetPlatformRegionCache, invalidatePlatformRegionCache } = await import('../../../server/services/platformRegion.js');
+const { __resetPlatformPublicConfigForTests, invalidatePlatformPublicConfig } = await import('../../../server/services/platformPublicConfig.js');
 
 const app = express();
 app.use((req, _res, next) => { Object.assign(req, { serverConfig: { supabaseUrl: 'https://x.supabase.co', supabaseServiceRoleKey: 'k' } }); next(); });
@@ -78,6 +78,24 @@ describe('the manifest while the branding cannot be read', () => {
     expect(res.status).toBe(200);
     expect(JSON.parse(res.text).name).toBe('وب‌یار');
     expect(res.headers['cache-control']).toBe('no-store');
+  });
+});
+
+describe('the manifest while the uploaded symbol cannot be read', () => {
+  it('shows the kit\'s icons, and they are not stored', async () => {
+    ROWS.platform_branding = { symbol_storage_key: 'platform/brand/symbol.svg' };
+    try {
+      expect((await request(app).get('/api/manifest.webmanifest?locale=fa')).status).toBe(200); // the edition is known from here on
+      invalidatePlatformRegionCache();
+      invalidatePlatformPublicConfig();
+      h.failing.add('platform_settings');
+      const res = await request(app).get('/api/manifest.webmanifest?locale=fa');
+      expect(res.status).toBe(200);
+      expect(JSON.parse(res.text).icons[0].src).toBe(WEBYAR_BRAND.pwa192);
+      expect(res.headers['cache-control']).toBe('no-store');
+    } finally {
+      ROWS.platform_branding = {};
+    }
   });
 });
 

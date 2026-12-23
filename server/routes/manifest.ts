@@ -95,7 +95,7 @@ manifestRouter.get('/', async (req, res) => {
   if (rawOrigin) {
     try {
       const u = new URL(rawOrigin);
-      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === rawOrigin.replace(/\/+$/, '')) {
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === rawOrigin.replace(/(?<!\/)\/+$/, '')) {
         base = `${u.origin}/`;
       }
     } catch { /* ignore malformed origin */ }

@@ -8,7 +8,9 @@
  * output (placeholders never re-match).
  */
 
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// A part before the @ is far shorter than this; without a limit a long text
+// with no @ in it is read again from each of its characters.
+const EMAIL_RE = /[A-Za-z0-9._%+-]{1,256}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 // International-friendly phone matcher: optional +, 7–15 digits with
 // optional spaces / dashes / dots / parens. Avoids matching dates by

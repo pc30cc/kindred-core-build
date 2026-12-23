@@ -90,10 +90,10 @@ function underPrefix(path: string, prefixes: readonly string[]): boolean {
   return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
-/** Lower-cased, without trailing slashes: how Express matches a mount. */
+/** Lower-cased, without trailing slashes (each run of them read once): how Express matches a mount. */
 function normalize(path: string): string {
   const lower = path.toLowerCase();
-  const trimmed = lower.replace(/\/+$/, '');
+  const trimmed = lower.replace(/(?<!\/)\/+$/, '');
   return trimmed || '/';
 }
 

@@ -118,7 +118,7 @@ function getTokenContext(req: Request): { workspaceId: string; tokenOrigin: stri
   if (!token) return null;
   const result = isSessionRefreshPath(req) ? verifyTokenForRefresh(token) : verifySessionToken(token);
   if (!result.valid || !result.workspaceId) return null;
-  return { workspaceId: canonicalWorkspaceId(result.workspaceId) ?? result.workspaceId, tokenOrigin: (result.origin || '').toLowerCase().replace(/\/+$/, '') };
+  return { workspaceId: canonicalWorkspaceId(result.workspaceId) ?? result.workspaceId, tokenOrigin: (result.origin || '').toLowerCase().replace(/(?<!\/)\/+$/, '') };
 }
 
 /** The help center's reads that resolve the request's own host (routes/kb.ts). */
@@ -249,7 +249,7 @@ export function widgetCorsMiddleware() {
         tokenCtx &&
         tokenCtx.workspaceId === workspaceId &&
         tokenCtx.tokenOrigin &&
-        tokenCtx.tokenOrigin === origin.toLowerCase().replace(/\/+$/, '')
+        tokenCtx.tokenOrigin === origin.toLowerCase().replace(/(?<!\/)\/+$/, '')
       ) {
         // Workspace has NOT configured an allow-list yet AND the caller
         // presents a server-signed token whose bound origin is exactly this

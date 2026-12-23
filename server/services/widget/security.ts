@@ -447,8 +447,8 @@ export function enforceOrigin(req: Request, res: Response, next: NextFunction) {
   const sessionOrigin = (req as WidgetSessionRequest)._widgetSessionOrigin;
 
   if (sessionOrigin && requestOrigin) {
-    const tokenOrigin = sessionOrigin.toLowerCase().replace(/\/+$/, '');
-    const reqOrigin = requestOrigin.toLowerCase().replace(/\/+$/, '');
+    const tokenOrigin = sessionOrigin.toLowerCase().replace(/(?<!\/)\/+$/, '');
+    const reqOrigin = requestOrigin.toLowerCase().replace(/(?<!\/)\/+$/, '');
     if (tokenOrigin && tokenOrigin !== reqOrigin) {
       console.warn(`[widget-security] Origin mismatch: token=${tokenOrigin}, request=${reqOrigin}`);
       return res.status(403).json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' });

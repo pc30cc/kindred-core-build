@@ -1,18 +1,23 @@
 // @vitest-environment node
 /**
  * Patterns with a repeat in them, over text from outside: a crawl rule with
- * stars, the slashes that end an address, a token in a log line, the wording
- * of an unsure answer. Each reads the text once, and says what it always said.
+ * stars, the slashes that end an address, a token in a log line, an e-mail
+ * address in a message, the wording of an unsure answer, a shop's event. Each
+ * reads the text once, and says what it always said.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({}) }));
 
+import { jsonBodyClassOf } from '../../../server/middleware/bodyParsers.js';
 import { canonicalize, isPathAllowed } from '../../../server/services/ai-agent/crawler/urlRules.js';
 import { postValidateAnswer } from '../../../server/services/ai-agent/policy.js';
 import { redactToken as redactInClient } from '../../../channels/providers/telegram/client.js';
 import { normalizeTelegramUpdate } from '../../../server/services/channels/telegram/normalize.js';
+import { normalizeWooCommerceProduct } from '../../../server/services/commerce/connectors/woocommerce.js';
+import { scrubPii } from '../../../server/services/privacy/scrub.js';
 import { redactToken } from '../../../shared/channels/redact.js';
+import { normalizeHostname } from '../../../shared/net/hostGuard.js';
 import { expectQuick, full } from './fixtures.js';
 
 const matches = (path: string, rule: string) =>
@@ -73,11 +78,15 @@ describe('slashes at the end of an address', () => {
     expect(canonicalize('/a//b///', 'https://shop.example.ir').url).toBe('https://shop.example.ir/a//b');
     expect(canonicalize('https://shop.example.ir').url).toBe('https://shop.example.ir/');
     expect(canonicalize('https://shop.example.ir///').url).toBe('https://shop.example.ir/');
+    expect(jsonBodyClassOf('/API/Widget//')).toBe('public');
+    expect(normalizeHostname('Shop.example.ir..')).toBe('shop.example.ir');
   });
 
   it('a long run of them inside it', async () => {
     const path = (size: number) => full('/', size, '', 'x/');
     await expectQuickUpTo(2_000_000, path, (text) => canonicalize(`https://shop.example.ir${text}`), 'a link of a page');
+    await expectQuickUpTo(2_000_000, path, jsonBodyClassOf, 'the path of a request');
+    await expectQuickUpTo(2_000_000, (size) => full('.', size, '', 'x'), normalizeHostname, 'the dots of a host');
   }, 60_000);
 });
 
@@ -90,6 +99,13 @@ describe('tokens in a text', () => {
     for (const piece of ['1', '123456', '123456:', '123456:A', '1:']) {
       await expectQuickUpTo(1_000_000, (size) => full(piece, size), redact, piece);
     }
+  }, 60_000);
+});
+
+describe('an address written in a message', () => {
+  it('is taken out, and a long word is read once', async () => {
+    expect(scrubPii('Write to sara.k+1@mail.example.com or 0912 123 4567.').text).toBe('Write to [email-redacted] or [phone-redacted].');
+    for (const piece of ['a', '1', 'a.', 'a@']) await expectQuickUpTo(150_000, (size) => full(piece, size), scrubPii, piece);
   }, 60_000);
 });
 
@@ -127,6 +143,16 @@ describe('an unsure answer', () => {
   it('a long run of blanks', async () => {
     for (const start of ['پاسخ', 'اطلاعات', 'مطمئن', 'yeterli bilgi', 'i', 'لا']) {
       await expectQuickUpTo(300_000, (size) => full(' \n', size, start, '.'), postValidateAnswer, start);
+    }
+  }, 60_000);
+});
+
+describe('an event of a shop', () => {
+  it('of the largest size, whatever its texts hold', async () => {
+    for (const piece of ['<', '<b', ' ', '<a href="', '1']) {
+      await expectQuickUpTo(240_000, (size) => full(piece, size), (text) => normalizeWooCommerceProduct({
+        externalId: '1', title: `کفش ${text}`, shortDescription: text, sku: text, regularPrice: { amountMinor: `${text}.` },
+      }), piece);
     }
   }, 60_000);
 });

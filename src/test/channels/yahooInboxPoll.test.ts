@@ -29,6 +29,8 @@ interface FakeMail {
   inReplyTo?: string;
   /** Reading its source breaks the connection. */
   breaks?: boolean;
+  /** The connection closes once it has been read. */
+  closesAfter?: boolean;
 }
 
 const imap = vi.hoisted(() => ({
@@ -57,8 +59,11 @@ vi.mock('imapflow', () => ({
   ImapFlow: class {
     path = 'INBOX';
     broken = false;
+    /** Closed between two commands: reads answer nothing rather than fail (yahooInboxConnection.test.ts). */
+    closed = false;
+    on() {}
     get mails() { return imap.folders[this.path] ?? []; }
-    get mailbox() { return { exists: this.mails.length, uidValidity: BigInt(imap.validity[this.path] ?? 100) }; }
+    get mailbox() { return !this.closed && { exists: this.mails.length, uidValidity: BigInt(imap.validity[this.path] ?? 100) }; }
     async connect() {}
     async getMailboxLock(path: string) { this.check(); this.path = path; return { release() {} }; }
     async list() { this.check(); return Object.keys(imap.folders).map((path) => ({ path, name: path })); }
@@ -72,6 +77,7 @@ vi.mock('imapflow', () => ({
       return (found.length ? found : uids.slice(-1)).reverse();
     }
     async fetchAll(range: string) {
+      if (this.closed) return [];
       this.check();
       const wanted = new Set(range.split(',').map(Number));
       return this.mails.filter((m) => wanted.has(m.uid)).map((m) => ({
@@ -79,15 +85,17 @@ vi.mock('imapflow', () => ({
       }));
     }
     async fetchOne(uid: string, query: { source?: boolean }) {
+      if (this.closed) return undefined;
       this.check();
       const mail = this.mails.find((m) => m.uid === Number(uid));
       if (!mail) return false;
       if (!query.source) return { uid: mail.uid, size: mail.size ?? 1000, internalDate: mail.internalDate, envelope: { inReplyTo: mail.inReplyTo } };
       if (mail.breaks) { this.broken = true; this.check(); }
       imap.downloads.push(`${this.path}:${mail.uid}`);
+      this.closed = !!mail.closesAfter;
       return { uid: mail.uid, source: sourceOf(mail) };
     }
-    check() { if (this.broken) throw new Error('Connection not available'); }
+    check() { if (this.broken || this.closed) throw new Error('Connection not available'); }
     async logout() { this.check(); if (imap.logoutFails) throw new Error('Connection not available'); }
     async close() {}
   },
@@ -175,6 +183,18 @@ describe('one poll of the inbox', () => {
     expect(result).toMatchObject({ lastUid: 3, more: true, spam: null });
     // With nothing read, it is a failed poll.
     await expect(poll({ sinceUid: 3, maxMessages: 25 })).rejects.toMatchObject({ code: 'yahoo_imap_error' });
+  });
+
+  it('passes over no mail when the connection closed between two of them', async () => {
+    imap.folders.INBOX = [...mails(1, 2), { uid: 3, closesAfter: true }, ...mails(4, 10)];
+    const inbox = await poll({ sinceUid: null, maxMessages: 25, spam: { sinceUid: null } });
+    expect(inbox.messages.map((m) => m.uid)).toEqual([1, 2, 3]);
+    expect(inbox).toMatchObject({ lastUid: 3, more: true, spam: null });
+
+    const reply = { inReplyTo: '<ours@acme.test>' };
+    imap.folders = { INBOX: mails(1, 2), Bulk: [{ uid: 1, ...reply, closesAfter: true }, ...mails(2, 5, reply)] };
+    const spam = await poll({ sinceUid: null, maxMessages: 25, spam: { sinceUid: null } });
+    expect(spam).toMatchObject({ lastUid: 2, spam: null });
   });
 
   it('keeps what was read when only the goodbye fails', async () => {

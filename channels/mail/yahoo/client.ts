@@ -319,6 +319,14 @@ export const YAHOO_POLL_MAX_BYTES = 40 * 1024 * 1024;
 const SPAM_HEADS_PER_POLL = 250;
 
 /**
+ * ImapFlow answers a read on a connection that has closed with nothing, just
+ * as it does for a mail that is gone. Only the second may be passed over.
+ */
+function assertConnected(client: ImapFlow): void {
+  if (!client.mailbox) throw new Error('Connection not available');
+}
+
+/**
  * Reads the folder's new mail into `result`, oldest first, at most
  * `maxMessages` and `YAHOO_POLL_MAX_BYTES` a poll. `lastUid` moves with every
  * mail read, so whatever a poll leaves waiting is the next poll's, and a
@@ -349,6 +357,7 @@ async function readNewMail(
   const heads = new Map<number, FetchMessageObject>();
   const query = { uid: true, size: true, internalDate: true, envelope: repliesOnly };
   for (const head of await client.fetchAll(batch.join(','), query, { uid: true })) heads.set(head.uid, head);
+  assertConnected(client);
 
   result.more = true;
   let bytes = 0;
@@ -364,12 +373,17 @@ async function readNewMail(
       if (source) {
         result.messages.push(toYahooParsedMessage(uid, await simpleParser(source), head.internalDate));
         bytes += size || source.byteLength;
+      } else {
+        assertConnected(client);
       }
     }
     result.lastUid = uid;
   }
   result.more = uids.length > batch.length;
 }
+
+/** Also read by tests. */
+export const YAHOO_IMAP_TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 60_000 } as const;
 
 /**
  * Fetches messages newer than `sinceUid` (or, with no checkpoint yet, the
@@ -382,18 +396,16 @@ async function readNewMail(
  * `uidValidity` it was read under are the whole checkpoint: the caller keeps
  * the two together and passes both back.
  *
- * With `spam`, the spam folder is read too, past its own checkpoint: Yahoo files some customer replies there, and they would
- * never reach the Email Inbox. Only replies (an In-Reply-To header) are
- * returned from it, at most `maxMessages` a poll; Core keeps only those that
- * answer one of the mailbox's threads. A spam folder that cannot be read
- * costs the inbox nothing: `spam` comes back null and the next poll tries
- * again from the same checkpoint.
+ * With `spam`, the spam folder is read too, past its own checkpoint: Yahoo
+ * files some customer replies there, and they would never reach the Email
+ * Inbox. Only replies (an In-Reply-To header) are returned from it, at most
+ * `maxMessages` a poll; Core keeps only those that answer one of the
+ * mailbox's threads. A spam folder that cannot be read costs the inbox
+ * nothing: `spam` comes back null and the next poll tries again from the same
+ * checkpoint.
  *
  * A connection lost half-way returns what was read before it, to be stored.
  */
-/** Also read by tests. */
-export const YAHOO_IMAP_TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 60_000 } as const;
-
 export async function pollYahooInbox(
   emailAddress: string,
   accessToken: string,
@@ -410,6 +422,12 @@ export async function pollYahooInbox(
     // time, past the job's 120 s lease and every workspace's queue with it.
     ...YAHOO_IMAP_TIMEOUTS,
   });
+
+  // A connection that breaks rejects the read under way, and the client emits
+  // `error` as well: with no listener that ends the process, and with it
+  // every workspace's channels. The event says why, the rejection does not.
+  let lost: Error | null = null;
+  client.on('error', (err: Error) => { lost ??= err; });
 
   const maxMessages = opts.maxMessages ?? 25;
   const inbox: YahooFolderPoll = { messages: [], lastUid: opts.sinceUid ?? null, more: false, uidValidity: null };
@@ -433,8 +451,9 @@ export async function pollYahooInbox(
     await client.logout();
   } catch (err) {
     try { await client.close(); } catch { /* best-effort */ }
-    if (!inbox.messages.length && !spam?.messages.length) throw classifyImapError(err);
-    console.error('[yahoo] inbox poll ended early:', (err as Error)?.message || err);
+    const reason = classifyImapError(lost ?? err);
+    if (!inbox.messages.length && !spam?.messages.length) throw reason;
+    console.error('[yahoo] inbox poll ended early:', reason.detail);
   }
 
   return { ...inbox, spam };

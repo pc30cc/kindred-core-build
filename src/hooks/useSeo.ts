@@ -17,7 +17,7 @@ import {
   getRankTrackingOverview, getRankTrackingLandscape, getRankTrackingCompetitors,
   getPerformanceLimits, getLatestPerformanceAudit, startPerformanceAudit, listPerformanceResults,
   type SeoPerformanceAudit,
-  getGscLimits, getGscConnection, startGscOAuth, disconnectGsc, listGscProperties,
+  getGscLimits, getGscConnection, startGscOAuth, completeGscOAuth, disconnectGsc, listGscProperties,
   listGscAvailableSites, linkGscProperty, unlinkGscProperty, setPrimaryGscProperty,
   queryGscSearchAnalytics, type SeoGscDimension,
   getExplorerLimits, getExplorerHistory,
@@ -422,6 +422,18 @@ export function useGscConnection(workspaceId?: string) {
 export function useStartGscOAuth(workspaceId: string) {
   return useMutation({
     mutationFn: () => startGscOAuth(workspaceId),
+  });
+}
+
+export function useCompleteGscOAuth(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ state, code }: { state: string; code: string }) => completeGscOAuth(workspaceId, state, code),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['seo-gsc-available-sites', workspaceId] });
+      qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] });
+      return qc.invalidateQueries({ queryKey: ['seo-gsc-connection', workspaceId] });
+    },
   });
 }
 

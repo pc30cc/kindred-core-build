@@ -6,7 +6,8 @@
  * per-workspace OAuth connection instead of a platform-singleton API key.
  *
  * Storage:
- *   - `seo_gsc_oauth_states`   short-lived CSRF token for the consent flow.
+ *   - `seo_gsc_oauth_states`   short-lived, single-use token of a consent, bound
+ *                              to the member and workspace it was started for.
  *   - `seo_gsc_connections`    one Google account link per workspace. The
  *                              refresh token is stored as an AES-256-GCM
  *                              envelope (server/lib/pluginCrypto.ts) — the
@@ -89,37 +90,68 @@ export async function startGscOAuth(
   return { url: buildGoogleAuthUrl(cfg, token) };
 }
 
-export interface OAuthCallbackResult {
-  workspaceId: string;
+interface OAuthStateRow {
+  workspace_id: string;
+  initiated_by: string | null;
+  consumed_at: string | null;
+  expires_at: string;
 }
 
-/** Handles Google's redirect back. Fails closed on any state mismatch/expiry/reuse. */
-export async function handleGscOAuthCallback(
-  config: ServerConfig,
-  code: string,
-  state: string,
-): Promise<OAuthCallbackResult> {
-  const sb = getServiceClient(config);
-  const { data: stateRow, error: stateError } = await sb
+async function loadOAuthState(config: ServerConfig, state: string): Promise<OAuthStateRow | null> {
+  if (!state) return null;
+  const { data, error } = await getServiceClient(config)
     .from('seo_gsc_oauth_states')
-    .select('token, workspace_id, initiated_by, consumed_at, expires_at')
+    .select('workspace_id, initiated_by, consumed_at, expires_at')
     .eq('token', state)
     .maybeSingle();
-  if (stateError || !stateRow) throw new GscError('gsc_invalid_state');
-  if (stateRow.consumed_at) throw new GscError('gsc_invalid_state');
-  if (new Date(stateRow.expires_at as string).getTime() < Date.now()) throw new GscError('gsc_invalid_state');
+  return error ? null : (data as OAuthStateRow | null);
+}
 
-  // Consume atomically-enough: mark used before doing anything else, so a
-  // retried/duplicated callback can never replay the same code twice.
+function isUsable(row: OAuthStateRow): boolean {
+  return !row.consumed_at && new Date(row.expires_at).getTime() >= Date.now();
+}
+
+/**
+ * The workspace a consent was started for, and whether its state can still be
+ * finished; null for an unknown state. It connects nothing: it tells the
+ * callback which workspace's page the browser goes back to.
+ */
+export async function readGscOAuthState(
+  config: ServerConfig,
+  state: string,
+): Promise<{ workspaceId: string; usable: boolean } | null> {
+  const row = await loadOAuthState(config, state);
+  return row && { workspaceId: row.workspace_id, usable: isUsable(row) };
+}
+
+/**
+ * Finishes a Search Console connect with the code Google handed back. A
+ * consent belongs to the member who started it and to the workspace it was
+ * started for: the state is used up only by that member, signed in, in that
+ * workspace. Fails closed on any other state (unknown, used, expired).
+ */
+export async function completeGscOAuth(
+  config: ServerConfig,
+  workspaceId: string,
+  userId: string,
+  code: string,
+  state: string,
+): Promise<void> {
+  const row = await loadOAuthState(config, state);
+  if (!row || !isUsable(row) || !userId || row.initiated_by !== userId || row.workspace_id !== workspaceId) {
+    throw new GscError('gsc_invalid_state');
+  }
+
+  const sb = getServiceClient(config);
+  // Mark used before doing anything else, so a retried or duplicated
+  // completion can never replay the same code twice.
   const { error: consumeError, count } = await sb
     .from('seo_gsc_oauth_states')
     .update({ consumed_at: new Date().toISOString() }, { count: 'exact' })
     .eq('token', state)
+    .eq('initiated_by', userId)
     .is('consumed_at', null);
   if (consumeError || !count) throw new GscError('gsc_invalid_state');
-
-  const workspaceId = stateRow.workspace_id as string;
-  const initiatedBy = stateRow.initiated_by as string;
 
   const ga = adapter();
   const tokens = await ga.exchangeCodeForTokens(code);
@@ -151,7 +183,7 @@ export async function handleGscOAuthCallback(
       refresh_token_envelope: envelope,
       status: 'active',
       last_error: null,
-      connected_by: initiatedBy,
+      connected_by: userId,
       updated_at: new Date().toISOString(),
     },
     { onConflict: 'workspace_id' },
@@ -159,7 +191,6 @@ export async function handleGscOAuthCallback(
   if (upsertError) throw new GscError('gsc_provider_error');
 
   accessTokenCache.delete(workspaceId);
-  return { workspaceId };
 }
 
 // ─── Connection status / disconnect ────────────────────────────────────

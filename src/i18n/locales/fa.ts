@@ -12826,6 +12826,7 @@ const fa: TranslationKeys = {
         gsc_no_property_linked: 'هنوز هیچ ملکی از Search Console متصل نشده است.',
         gsc_property_not_found: 'این ملک Search Console یافت نشد.',
         gsc_invalid_state: 'لینک ورود گوگل منقضی شده یا قبلاً استفاده شده — لطفاً دوباره متصل شوید.',
+        gsc_access_denied: 'در صفحهٔ گوگل اجازهٔ دسترسی داده نشد و Search Console متصل نشد.',
         gsc_auth_failed: 'احراز هویت با Google Search Console ناموفق بود.',
         gsc_token_revoked: 'دسترسی به این حساب گوگل لغو شده است. لطفاً دوباره متصل شوید.',
         gsc_insufficient_scope:
@@ -12842,6 +12843,7 @@ const fa: TranslationKeys = {
         description: 'حساب گوگل خود را متصل کنید تا کلیک، نمایش، نرخ کلیک و میانگین رتبه واقعی مستقیماً از Search Console نمایش داده شود.',
         cta: 'اتصال با گوگل',
         connecting: 'در حال انتقال به گوگل…',
+        connected: 'Google Search Console متصل شد.',
         revoked: 'دسترسی از حساب گوگل شما لغو شده — لطفاً دوباره متصل شوید.',
         notConfigured: 'این پلتفرم هنوز اتصال Google Search Console را فعال نکرده است. با مدیر خود تماس بگیرید.',
       },

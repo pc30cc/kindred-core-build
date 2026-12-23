@@ -12847,6 +12847,7 @@ const en = {
         gsc_no_property_linked: 'No Search Console property is linked yet.',
         gsc_property_not_found: 'This Search Console property could not be found.',
         gsc_invalid_state: 'The Google sign-in link expired or was already used — please try connecting again.',
+        gsc_access_denied: 'You did not allow access on the Google page, so Search Console was not connected.',
         gsc_auth_failed: 'Authentication with Google Search Console failed.',
         gsc_token_revoked: 'Access to this Google account was revoked. Please reconnect.',
         gsc_insufficient_scope:
@@ -12863,6 +12864,7 @@ const en = {
         description: 'Link your Google account to see real clicks, impressions, CTR and average position data straight from Search Console.',
         cta: 'Connect with Google',
         connecting: 'Redirecting to Google…',
+        connected: 'Google Search Console is connected.',
         revoked: 'Access was revoked from your Google Account — please reconnect.',
         notConfigured: 'This platform has not enabled Google Search Console integration yet. Contact your administrator.',
       },

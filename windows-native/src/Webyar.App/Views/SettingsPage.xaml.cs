@@ -168,11 +168,12 @@ public sealed partial class SettingsPage : Page
     {
         _supportRead?.Cancel();
         var cts = _supportRead = new CancellationTokenSource();
+        var user = Host.User?.Id;
         try
         {
             var status = await Host.Api.SupportStatusAsync(cts.Token);
-            if (cts.IsCancellationRequested) return;
-            SupportPage.KnownStatus = status;
+            if (cts.IsCancellationRequested || Host.User?.Id != user) return;
+            SupportPage.RememberStatus(user, status);
             ShowSupport(status);
         }
         catch (Exception e) when (e is ApiException or OperationCanceledException)

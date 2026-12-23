@@ -249,6 +249,9 @@ public sealed partial class MainWindow : Window
     /// <summary>After a sign-in or a restored session: pick the workspace and open the shell.</summary>
     public async Task EnterAsync()
     {
+        // Another account's saved workspace is not opened for this one unless their own list has it.
+        var savedFor = Host.Settings.SessionUserId ?? Host.Settings.LastUserId;
+        var savedIsTheirs = Host.User is null || savedFor is null || savedFor == Host.User.Id;
         if (Host.User is { } user) await Host.AttachAccountAsync(user);
         var answered = false;
         try
@@ -266,7 +269,7 @@ public sealed partial class MainWindow : Window
         }
         // The saved workspace stands in for a list that could not be read; an account without any opens none.
         Host.Workspace = Host.Workspaces.FirstOrDefault(w => w.Id == Host.Settings.WorkspaceId) ?? Host.Workspaces.FirstOrDefault()
-            ?? (!answered && Host.Settings.WorkspaceId is { } id ? new Workspace(id, string.Empty) : null);
+            ?? (!answered && savedIsTheirs && Host.Settings.WorkspaceId is { } id ? new Workspace(id, string.Empty) : null);
         if (Host.Workspace?.Id != Host.Settings.WorkspaceId)
         {
             Host.Settings.WorkspaceId = Host.Workspace?.Id;
@@ -378,9 +381,13 @@ public sealed partial class MainWindow : Window
                 // A lapsed session: its token is dead, and the next launch must not show this copy before a sign-in.
                 Host.Client.DiscardSession();
             }
+            Host.Settings.LastUserId = Host.Settings.SessionUserId ?? Host.Settings.LastUserId;
             Host.Settings.SessionUserId = null;
             Host.Settings.Save();
             await Host.DetachAccountAsync(deleteData: false);
+            Host.Workspaces = [];
+            // Visitors' names and messages in the notification centre go with the operator.
+            Host.Notifier.Clear();
             ForgetAccountData();
             _ = Task.Run(OpenedFiles.Clear);
             ShowLogin();

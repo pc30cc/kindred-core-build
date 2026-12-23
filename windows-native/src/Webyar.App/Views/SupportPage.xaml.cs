@@ -45,8 +45,13 @@ public sealed partial class SupportPage : Page
     private static SupportChat? _shared;
     private static string? _sharedUser;
 
-    /// <summary>The last status any view read; Settings shows its row from it at once.</summary>
-    internal static SupportStatus? KnownStatus { get; set; }
+    private static (string? User, SupportStatus Status)? _known;
+
+    /// <summary>The last status any view read for the signed-in operator; Settings shows its row from it at once.</summary>
+    internal static SupportStatus? KnownStatus => _known is { } known && known.User == Host.User?.Id ? known.Status : null;
+
+    /// <summary>Keeps a status for the operator it was read for: the unread count in it is theirs alone.</summary>
+    internal static void RememberStatus(string? user, SupportStatus status) => _known = (user, status);
 
     /// <summary>The offline banner's week, open or folded, for the rest of the session.</summary>
     private static bool _hoursExpanded = true;
@@ -187,7 +192,7 @@ public sealed partial class SupportPage : Page
     private void Render()
     {
         var s = Host.Strings;
-        if (_chat.Status is { } known) KnownStatus = known;
+        if (_chat == _shared && _chat.Status is { } known) RememberStatus(_sharedUser, known);
         RenderHeader(s);
         RenderBanner(s);
         ReadOnlyBar.Visibility = Visibility.Collapsed;

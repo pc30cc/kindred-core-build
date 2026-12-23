@@ -84,6 +84,20 @@ public sealed class Notifier : IDisposable
         }
     }
 
+    /// <summary>Signed out: takes every toast of this app out of the notification centre.</summary>
+    public async void Clear()
+    {
+        if (!_registered) return;
+        try
+        {
+            await AppNotificationManager.Default.RemoveAllAsync();
+        }
+        catch (Exception e)
+        {
+            Log.Error("clear notifications", e);
+        }
+    }
+
     private static string E(string s) => ToastText.Escape(s);
 
     private static string Icon => E(new Uri(AppPaths.Icon).AbsoluteUri);

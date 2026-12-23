@@ -29,6 +29,12 @@ public sealed class AppSettings
     /// Set at sign-in, cleared when the session ends.
     /// </summary>
     public string? SessionUserId { get; set; }
+
+    /// <summary>
+    /// Whose session was the last to end on this PC: <see cref="WorkspaceId"/>
+    /// is theirs, and never opened by itself for anyone else.
+    /// </summary>
+    public string? LastUserId { get; set; }
     public WindowBounds? Window { get; set; }
 
     /// <summary>Ads and announcements the operator closed with ✕.</summary>

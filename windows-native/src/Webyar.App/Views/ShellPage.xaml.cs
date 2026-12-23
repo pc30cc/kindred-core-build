@@ -8,6 +8,7 @@ using Microsoft.Windows.AppNotifications;
 using Webyar.App.Helpers;
 using Webyar.App.Services;
 using Webyar.Core.Api;
+using Webyar.Core.Calls;
 using Webyar.Core.Inbox;
 using Webyar.Core.Localization;
 
@@ -22,8 +23,7 @@ public sealed partial class ShellPage : Page
     private DateTimeOffset _ringSince;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _ringTimer;
 
-    /// <summary>How long the banner keeps chiming; the server treats a 45 s ring as missed.</summary>
-    private static readonly TimeSpan RingFor = TimeSpan.FromSeconds(45);
+    private readonly RingTurns _turns = new();
 
     public ShellPage()
     {
@@ -606,12 +606,10 @@ public sealed partial class ShellPage : Page
         Ring(entry);
     }
 
-    /// <summary>After one call leaves the line, rings the next one that is still new enough to ring.</summary>
+    /// <summary>After one call leaves the line or is seen to, rings the next one that is still new enough to ring.</summary>
     private void RingNext()
     {
-        var now = DateTimeOffset.Now;
-        var next = Host.CallQueue?.Queue.FirstOrDefault(e => e.CreatedAt is { } at && now - at < RingFor);
-        if (next is not null) Ring(next);
+        if (_turns.Next(Host.CallQueue?.Queue, DateTimeOffset.Now) is { } next) Ring(next);
     }
 
     private void Ring(QueueEntry entry)
@@ -648,7 +646,7 @@ public sealed partial class ShellPage : Page
         t.Tick += (_, _) =>
         {
             // Keep ringing like a phone until someone acts, then fall silent but leave the banner up.
-            if (_ringing is null || DateTimeOffset.Now - _ringSince > RingFor) { t.Stop(); return; }
+            if (_ringing is null || DateTimeOffset.Now - _ringSince > RingTurns.RingFor) { t.Stop(); return; }
             if (Host.Settings.NotificationSound && !LiveCall.IsBusy) Chime.Play();
         };
         return t;
@@ -671,9 +669,7 @@ public sealed partial class ShellPage : Page
 
     private void OnCallBarOpen(object sender, RoutedEventArgs e)
     {
-        if (_ringing is not { } entry) return;
-        StopRinging();
-        OpenCallCenter(page => page.Select(entry.CallSessionId));
+        if (_ringing is { } entry) OpenCall(entry.CallSessionId);
     }
 
     private async void OnCallBarReject(object sender, RoutedEventArgs e)
@@ -681,6 +677,7 @@ public sealed partial class ShellPage : Page
         if (_ringing is not { } entry || Host.Workspace is not { } ws) return;
         CallBarAnswer.IsEnabled = CallBarReject.IsEnabled = false;
         _ringTimer?.Stop();
+        _turns.SeenTo(entry.CallSessionId);
         try
         {
             await Host.Api.RejectCallAsync(ws.Id, entry.CallSessionId);
@@ -689,7 +686,12 @@ public sealed partial class ShellPage : Page
         {
             Log.Error("reject call", ex);
         }
-        StopRinging();
+        // A poll during the reject may already have moved the banner on to the next caller.
+        if (_ringing?.CallSessionId == entry.CallSessionId)
+        {
+            StopRinging();
+            RingNext();
+        }
         Host.CallQueue?.Kick();
     }
 
@@ -705,10 +707,15 @@ public sealed partial class ShellPage : Page
         DispatcherQueue.TryEnqueue(() => { if (ContentFrame.Content is CallCenterPage page) then(page); });
     }
 
-    /// <summary>A toast for a call was clicked: open the desk on that call.</summary>
+    /// <summary>Opened from the banner or its toast: the desk on that call, and the banner to the next caller.</summary>
     public void OpenCall(string callId)
     {
-        if (_ringing?.CallSessionId == callId) StopRinging();
+        _turns.SeenTo(callId);
+        if (_ringing?.CallSessionId == callId)
+        {
+            StopRinging();
+            RingNext();
+        }
         OpenCallCenter(page => page.Select(callId));
     }
 

@@ -862,14 +862,17 @@
   // The five placements (right, left, top_right, top_left, bottom_center)
   // and the spellings stored before them: a stored `bottom-left` is left.
   var POSITION_ALIASES = {
-    right: 'right', bottom_right: 'right', left: 'left', bottom_left: 'left',
-    top_right: 'top_right', top_left: 'top_left', bottom_center: 'bottom_center', center: 'bottom_center',
+    right: 'right', 'bottom-right': 'right', bottom_right: 'right',
+    left: 'left', 'bottom-left': 'left', bottom_left: 'left',
+    top_right: 'top_right', 'top-right': 'top_right',
+    top_left: 'top_left', 'top-left': 'top_left',
+    bottom_center: 'bottom_center', 'bottom-center': 'bottom_center', center: 'bottom_center',
   };
   /** The map's own value for `key` (never what an object inherits), else undefined. */
   function own(map, key) { return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined; }
 
   CallCenterWidgetCtor.prototype.position = function () {
-    return own(POSITION_ALIASES, String(this._of('config').widget_position).replace('-', '_')) || 'right';
+    return own(POSITION_ALIASES, this._of('config').widget_position) || 'right';
   };
 
   CallCenterWidgetCtor.prototype.persistActiveSession = function () {

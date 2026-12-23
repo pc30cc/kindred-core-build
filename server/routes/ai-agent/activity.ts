@@ -393,7 +393,8 @@ activityRouter.post('/suggestions/:id/dismiss', async (req: Request, res: Respon
 // ─── POST /api/ai-agent/conversations/:conversationId/take-over ─────
 // Manual operator takeover, kept for older clients (the web and the apps
 // call POST /api/conversations/:id/take-over first): the same door (the
-// Inbox's roles only, else 403 inbox_not_allowed) and the same atomic take
+// Inbox's roles only, else 403 inbox_not_allowed; a conversation the plan
+// locked is 403 conversation_locked) and the same atomic take
 // (takeOverConversation: 409 already_assigned { assigned_to } when a
 // colleague has it, the AI left alone then; otherwise theirs, on the
 // timeline, and the AI stops).
@@ -414,7 +415,7 @@ activityRouter.post(
     const sb = getServiceClient(config);
     const { data: conv } = await sb
       .from('conversations')
-      .select('id, workspace_id, assigned_to, ai_state:metadata->>ai_state')
+      .select('id, workspace_id, assigned_to, created_at, updated_at, ai_state:metadata->>ai_state')
       .eq('id', conversationId)
       .maybeSingle();
     if (!conv || conv.workspace_id !== workspaceId) {
@@ -422,6 +423,10 @@ activityRouter.post(
     }
     const auth = await authorizeInboxAccess(req, res, workspaceId);
     if (!auth) return;
+    // Not in a conversation the plan locked: taking it would also make it
+    // recent, and so open again (updated_at is what the lock is read from).
+    const lock = await conversationLockedNow(config, workspaceId, conv);
+    if (lock.locked) return res.status(403).json(conversationLockedBody(lock.state));
 
     const taken = await takeOverConversation(config, {
       workspaceId,

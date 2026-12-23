@@ -37,6 +37,7 @@ import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
 import { resolveClarificationPolicy } from '../../services/ai-agent/clarification.js';
 import { logRun } from '../../services/ai-agent/logs.js';
+import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
 
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 
@@ -213,12 +214,16 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   const sb = getServiceClient(config);
   const { data: conv } = await sb
     .from('conversations')
-    .select('id, workspace_id')
+    .select('id, workspace_id, created_at, updated_at')
     .eq('id', conversationId)
     .maybeSingle();
   if (!conv || conv.workspace_id !== workspaceId) {
     return res.status(404).json({ error: 'conversation_not_found' });
   }
+  // The draft and its previews carry the conversation's messages, which a
+  // conversation the plan locked does not show.
+  const lock = await conversationLockedNow(config, workspaceId, conv);
+  if (lock.locked) return res.status(403).json(conversationLockedBody(lock.state));
 
   // Feature gate: fail-closed in production. Only allow in non-production
   // when AI_OPERATOR_ASSIST_ALLOW_WITHOUT_PLAN=true is explicitly set.

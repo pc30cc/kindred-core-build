@@ -151,6 +151,15 @@ vi.mock('../../../server/services/ai-agent/sayNow.js', () => ({
   },
 }));
 
+const takeOverCalls: string[] = [];
+vi.mock('../../../server/services/conversationAssignment.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/conversationAssignment.js')>()),
+  takeOverConversation: async (_config: unknown, args: { conversationId: string }) => {
+    takeOverCalls.push(args.conversationId);
+    return { ok: true };
+  },
+}));
+
 vi.mock('../../../server/services/observability/collector/index.js', () => ({
   getMonitoringCollector: () => ({ queryRealtimeCount: () => 0 }),
 }));
@@ -175,6 +184,7 @@ afterAll(() => {
 
 beforeEach(() => {
   sayNowCalls.length = 0;
+  takeOverCalls.length = 0;
   lockedConversations = new Set();
 });
 
@@ -282,6 +292,22 @@ describe('ai-2: steering the AI and reading its drafts is the Inbox’s', () => 
     expect(drafts.status).toBe(403);
     expect(drafts.body.error).toBe('conversation_locked');
     expect(sayNowCalls).toEqual([]);
+  });
+
+  it('nor is it taken over, or read for a suggested reply', async () => {
+    lockedConversations = new Set([CONV_LOCKED]);
+    const take = await call('lead-paid', 'POST', `/api/ai-agent/conversations/${CONV_LOCKED}/take-over`, { workspaceId: WS_PAID });
+    expect(take).toMatchObject({ status: 403, body: { error: 'conversation_locked' } });
+    expect(takeOverCalls).toEqual([]);
+    const assist = await call('lead-paid', 'POST', '/api/ai-agent/operator/suggest-reply', {
+      workspaceId: WS_PAID, conversationId: CONV_LOCKED, callLLM: false,
+    });
+    expect(assist).toMatchObject({ status: 403, body: { error: 'conversation_locked' } });
+
+    // An open one is taken over as before.
+    const open = await call('lead-paid', 'POST', `/api/ai-agent/conversations/${CONV_PAID}/take-over`, { workspaceId: WS_PAID });
+    expect(open.status).toBe(200);
+    expect(takeOverCalls).toEqual([CONV_PAID]);
   });
 });
 

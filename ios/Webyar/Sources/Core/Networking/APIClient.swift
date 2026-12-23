@@ -1508,7 +1508,9 @@ actor APIClient {
             "/api/account/change-password",
             body: PasswordBody(currentPassword: current, newPassword: new)
         )
-        try await performIgnoringBody(request)
+        // With the server's reason, which the screen tells apart: a wrong
+        // current password is not a failure to save.
+        _ = try await exchange(request)
     }
 
     // MARK: - Notifications

@@ -168,24 +168,30 @@ const KB_COUNT_PAGE = 1_000;
 const KB_LIST_COLUMNS = 'id, title, slug, excerpt, category_id, sort_order, locale';
 
 /**
- * The category of every published article a visitor may read (pages of
- * KB_COUNT_PAGE, at most KB_COUNT_CAP). Null when a read fails.
+ * `columns` of every published article a visitor may read, at most `cap` of
+ * them, read in pages of KB_COUNT_PAGE. Null when a read fails.
  */
-async function publishedCategoryIds(config: ServerConfig, workspaceId: string, kbLock: KbLock): Promise<Array<string | null> | null> {
-  const out: Array<string | null> = [];
+async function allPublished(config: ServerConfig, workspaceId: string, columns: string, kbLock: KbLock, cap: number): Promise<KbArticleRow[] | null> {
+  const out: KbArticleRow[] = [];
   try {
-    for (let from = 0; from < KB_COUNT_CAP; from += KB_COUNT_PAGE) {
-      const { data, error } = await publicArticles(config, workspaceId, 'id, category_id', kbLock)
+    for (let from = 0; from < cap; from += KB_COUNT_PAGE) {
+      const { data, error } = await publicArticles(config, workspaceId, columns, kbLock)
         .order('id', { ascending: true })
-        .range(from, from + KB_COUNT_PAGE - 1);
+        .range(from, Math.min(from + KB_COUNT_PAGE, cap) - 1);
       if (error || !data) return null;
-      for (const row of data as KbArticleRow[]) out.push(row.category_id ?? null);
+      out.push(...(data as KbArticleRow[]));
       if (data.length < KB_COUNT_PAGE) break;
     }
   } catch {
     return null;
   }
   return out;
+}
+
+/** The category of every published article (at most KB_COUNT_CAP). Null when a read fails. */
+async function publishedCategoryIds(config: ServerConfig, workspaceId: string, kbLock: KbLock): Promise<Array<string | null> | null> {
+  const rows = await allPublished(config, workspaceId, 'id, category_id', kbLock, KB_COUNT_CAP);
+  return rows && rows.map((row) => row.category_id ?? null);
 }
 
 /**
@@ -632,14 +638,16 @@ publicKbRouter.get('/help/robots.txt', (_req: Request, res: Response) => {
   );
 });
 
+/** What the sitemap protocol lets one file hold. */
+const SITEMAP_MAX_URLS = 50_000;
+const EMPTY_SITEMAP = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+
 publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   const config = configOf(req);
   const workspaceId = await resolveWorkspaceForHost(config, req);
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   if (!workspaceId) {
-    return res.status(404).send(
-      '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
-    );
+    return res.status(404).send(EMPTY_SITEMAP);
   }
 
   const supabase = getServiceClient(config);
@@ -648,7 +656,6 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
     .select('locale, slug')
     .eq('workspace_id', workspaceId);
   const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: arts } = await publicArticles(config, workspaceId, 'locale, slug, updated_at', kbLock);
 
   const base = getRequestHostUrl(req);
   const urls: string[] = [];
@@ -659,7 +666,10 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
     const loc = `${base}/help/${c.locale}/c/${c.slug}`;
     urls.push(`<url><loc>${escapeHtml(loc)}</loc></url>`);
   }
-  for (const a of (arts || []) as KbArticleRow[]) {
+  const arts = await allPublished(config, workspaceId, 'locale, slug, updated_at', kbLock, SITEMAP_MAX_URLS - urls.length);
+  // Part of the list would tell search engines the rest is gone.
+  if (!arts) return res.status(503).setHeader('Retry-After', '60').send(EMPTY_SITEMAP);
+  for (const a of arts) {
     const loc = `${base}/help/${a.locale}/a/${a.slug}`;
     const lastmod = a.updated_at ? `<lastmod>${escapeHtml(String(a.updated_at))}</lastmod>` : '';
     urls.push(`<url><loc>${escapeHtml(loc)}</loc>${lastmod}</url>`);

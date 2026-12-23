@@ -122,6 +122,33 @@ describe('V-03 / V-02: what a send carries', () => {
     expect(again.clientMessageId).toBe(first.clientMessageId);
   });
 
+  it('the AI message being answered goes with the first send that arrives: a failed one gives it back', async () => {
+    new Function(CHAT_SRC).call(window);
+    const mod = win.__gs_mod_chat as { sendMessage: (o: Dict) => void };
+    const bodies: Dict[] = [];
+    const send = (id: string, answer: () => Promise<unknown>) => new Promise<void>((done) => mod.sendMessage({
+      apiBase: 'https://api.test', workspaceId: 'ws', text: 'بله، بیشتر بگویید', clientMessageId: id,
+      fetchWith: (_url: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return answer(); },
+      onAccepted: () => done(), onError: () => done(),
+    }));
+    const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+    const busy = () => Promise.resolve({ ok: false, status: 429, json: () => Promise.resolve({}), headers: { get: () => null } });
+    const taken = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ conversation_id: 'c1', message_id: 'm1' }) });
+    const first = { source: 'ai_proactive_nudge', nudge_id: 'nudge-1' };
+    win.__gs_pending_nudge_context = first;
+    await send('local_1', lost);
+    await send('local_1', busy);
+    await send('local_1', taken);
+    await send('local_2', taken);
+    expect(bodies.map((b) => b.nudge_context)).toEqual([first, first, first, undefined]);
+    // One clicked while the failed send was on its way is the newer: it stays.
+    const newer = { source: 'ai_proactive_nudge', nudge_id: 'nudge-2' };
+    win.__gs_pending_nudge_context = first;
+    await send('local_3', () => { win.__gs_pending_nudge_context = newer; return lost(); });
+    await send('local_3', taken);
+    expect(bodies.slice(4).map((b) => b.nudge_context)).toEqual([first, newer]);
+  });
+
   it('a long quote is shortened so the message stays within 5,000 characters', async () => {
     const long = 'ب'.repeat(4990);
     const h = await thread({ history: { c1: [{ id: 'op-1', role: 'agent', sender_type: 'agent', text: long, time: iso() }] } });

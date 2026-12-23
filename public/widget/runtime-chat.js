@@ -214,10 +214,11 @@
       } : null);
       dbg('[Widget Runtime] payload includes page_context', !!pageCtxOut);
 
-      // AI Proactive Nudge continuity — consumed exactly once, on the very
-      // next message send after a nudge's CTA opened the widget. The
-      // backend re-reads topic/message from widget_ai_nudges by this id;
-      // nothing here is trusted for content, only used as a lookup key.
+      // AI Proactive Nudge continuity — consumed exactly once, by the first
+      // message the server accepts after a nudge's CTA opened the widget (a
+      // failed send gives it back, below, for its retry). The backend
+      // re-reads topic/message from widget_ai_nudges by this id; nothing
+      // here is trusted for content, only used as a lookup key.
       var nudgeCtxOut;
       try {
         if (window.__gs_pending_nudge_context) {
@@ -282,6 +283,7 @@
           return r.json();
         })
         .then(function (data) {
+          nudgeCtxOut = null;
           if (data.conversation_id && onConversation) {
             onConversation(data.conversation_id);
           }
@@ -313,6 +315,8 @@
             code: (err && err.code) || null,
             conversation_present: !!conversationId,
           });
+          // Unless another nudge was clicked meanwhile: that one is newer.
+          if (nudgeCtxOut && !window.__gs_pending_nudge_context) window.__gs_pending_nudge_context = nudgeCtxOut;
           if (onError) onError(err);
         });
     },

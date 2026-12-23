@@ -349,7 +349,8 @@ async function removeStoredFile(config: ServerConfig, row: { id: string; workspa
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// DELETE /:id  — the uploader takes a file back: its row, then the file
+// DELETE /:id  — the uploader takes back a file no message carries yet:
+// its row, then the file
 // Query: ?workspace_id=...
 // ═══════════════════════════════════════════════════════════════════
 conversationAttachmentsRouter.delete('/:id', async (req, res) => {
@@ -375,8 +376,12 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    const { error: deleteError } = await sb.from('conversation_attachments').delete().eq('id', row.id);
+    // A file a message carries stays with it: a composer whose send went
+    // through without the answer arriving may still offer to take it out.
+    const { data: gone, error: deleteError } = await sb.from('conversation_attachments')
+      .delete().eq('id', row.id).neq('status', 'attached').select('id');
     if (deleteError) return res.status(500).json({ error: deleteError.message });
+    if (!gone?.length) return res.status(409).json({ error: 'attachment_in_use' });
     await removeStoredFile(config, row);
     return res.json({ ok: true });
   } catch (err: unknown) {

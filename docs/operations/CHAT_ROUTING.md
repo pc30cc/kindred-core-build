@@ -90,7 +90,8 @@ only while unassigned).
   The stored files of each batch go once its rows are gone, which also frees
   them from the workspace's storage; one that storage will not delete is
   counted in the backend's log. A file taken out of the composer
-  (`DELETE /api/conversation-attachments/:id`) goes with its row too.
+  (`DELETE /api/conversation-attachments/:id`) goes with its row too; one a
+  message already carries stays (409 `attachment_in_use`).
 - A suspended, seat-paused or removed member is never routed a chat. When a
   member is removed, suspended or moved to a role without the Inbox, their
   open chats are released (278b); those active in the last 24 hours are

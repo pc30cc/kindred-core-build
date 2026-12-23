@@ -26,7 +26,7 @@
  * docs/EMAIL_INBOX_ARCHITECTURE.md). Every exported function below routes a
  * Gmail workspace there first; the table-backed path serves Yahoo only.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getInstallation } from '../plugins/state.js';
@@ -45,6 +45,7 @@ import {
   setGmailThreadRead,
   setGmailThreadStarred,
   listGmailChanges,
+  mailFingerprint,
   sendGmail,
   countGmailUnreadThreads,
   listGmailFolders,
@@ -683,7 +684,8 @@ export function isOwnLegacyEmailAttachmentKey(workspaceId: string, key: string):
 
 /**
  * The files a reply names must be ones this workspace staged, or files of the
- * same conversation being sent on again. The key comes from the client, and
+ * same conversation or of the same request (a new mail changed since its first
+ * try) being sent on again. The key comes from the client, and
  * it decides what the Worker reads from storage and mails out, and what the
  * download route serves: any other key would let a member mail or download
  * a file they were never given.
@@ -693,6 +695,7 @@ async function assertComposeAttachments(
   workspaceId: string,
   threadId: string | null,
   attachments: StagedAttachment[],
+  requestKey: string | null,
 ): Promise<void> {
   if (!attachments.length) return;
   if (attachments.some((a) => !isComposeAttachmentKey(workspaceId, a.storageKey))) {
@@ -707,13 +710,15 @@ async function assertComposeAttachments(
   if (error) throw new EmailInboxError('email_provider_error', error.message);
   const messageIds = Array.from(new Set(((known ?? []) as Array<{ message_id: string }>).map((r) => r.message_id)));
   if (!messageIds.length) return;
-  if (!threadId) throw new EmailInboxError('invalid_attachment');
+  if (!threadId && !requestKey) throw new EmailInboxError('invalid_attachment');
   const { data: messages, error: messagesError } = await sb
     .from('email_messages')
-    .select('thread_id')
+    .select(requestKey ? 'thread_id, client_request_id' : 'thread_id')
     .in('id', messageIds);
   if (messagesError) throw new EmailInboxError('email_provider_error', messagesError.message);
-  if (((messages ?? []) as Array<{ thread_id: string }>).some((m) => m.thread_id !== threadId)) {
+  const sameRequest = requestKey ? requestKey.slice(0, requestKey.indexOf(':') + 1) : null;
+  const carriers = (messages ?? []) as unknown as Array<{ thread_id: string; client_request_id?: string | null }>;
+  if (carriers.some((m) => m.thread_id !== threadId && !(sameRequest && m.client_request_id?.startsWith(sameRequest)))) {
     throw new EmailInboxError('invalid_attachment');
   }
 }
@@ -732,7 +737,8 @@ export interface ComposeReplyInput {
   /**
    * Client-chosen key for this reply (the web keeps one per reply across
    * retries): a retry after a timeout or an error returns the reply already
-   * queued instead of queueing it again.
+   * queued instead of queueing it again. A reply changed in between is a new
+   * one, whatever its key.
    */
   clientRequestId?: string | null;
 }
@@ -767,17 +773,29 @@ function isMissingRequestIdColumn(error: { code?: string; message?: string } | n
   return !!error && error.code !== '23505' && /client_request_id/.test(error.message ?? '');
 }
 
-/** The reply this client request already queued; `undefined` when the database cannot tell (no 289f yet). */
+/**
+ * How a reply is kept in `client_request_id`: the app's request id with what
+ * the mail says (`<request id>:<fingerprint>`; a request id has no colon). A
+ * retry finds its reply by it, and a reply changed since the first try is a
+ * mail of its own. Replies queued before this carry the bare request id.
+ */
+function replyKey(clientRequestId: string, integration: ChannelIntegration, input: ComposeReplyInput): string {
+  const said = mailFingerprint(input, input.attachments ?? []);
+  return `${clientRequestId}:${createHash('sha256').update(`${integration.id}:${said}`).digest('hex').slice(0, 40)}`;
+}
+
+/** The reply already queued under this key; `undefined` when the database cannot tell (no 289f yet). */
 async function messageForRequest(
   sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
-  clientRequestId: string,
+  key: string,
 ): Promise<{ id: string } | null | undefined> {
   const { data, error } = await sb
     .from('email_messages')
     .select('id')
     .eq('workspace_id', workspaceId)
-    .eq('client_request_id', clientRequestId)
+    .in('client_request_id', [key, key.split(':')[0]])
+    .limit(1)
     .maybeSingle();
   if (isMissingRequestIdColumn(error)) return undefined;
   if (error) throw new EmailInboxError('email_provider_error', error.message);
@@ -797,11 +815,11 @@ export async function composeReply(
   if (!fromEmail) throw new EmailInboxError('email_not_connected');
 
   const sb = getServiceClient(config);
-  let clientRequestId = input.clientRequestId || null;
-  if (clientRequestId) {
-    const earlier = await messageForRequest(sb, workspaceId, clientRequestId);
+  let requestKey = input.clientRequestId ? replyKey(input.clientRequestId, integration, input) : null;
+  if (requestKey) {
+    const earlier = await messageForRequest(sb, workspaceId, requestKey);
     if (earlier) return { messageId: earlier.id };
-    if (earlier === undefined) clientRequestId = null;
+    if (earlier === undefined) requestKey = null;
   }
 
   let threadId = input.threadId;
@@ -835,7 +853,7 @@ export async function composeReply(
     }
   }
 
-  await assertComposeAttachments(sb, workspaceId, threadId, input.attachments ?? []);
+  await assertComposeAttachments(sb, workspaceId, threadId, input.attachments ?? [], requestKey);
 
   const messageId = generateEmailMessageId(fromEmail);
   const sentAt = new Date().toISOString();
@@ -905,13 +923,13 @@ export async function composeReply(
         sent_by: userId,
         sent_at: sentAt,
         delivery_status: 'queued',
-        ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
+        ...(requestKey ? { client_request_id: requestKey } : {}),
       })
       .select('id')
       .single();
-    if (messageError?.code === '23505' && clientRequestId) {
+    if (messageError?.code === '23505' && requestKey) {
       // The same request, in flight twice at once: the other one queued it.
-      const earlier = await messageForRequest(sb, workspaceId, clientRequestId);
+      const earlier = await messageForRequest(sb, workspaceId, requestKey);
       if (earlier) {
         await undo();
         return { messageId: earlier.id };

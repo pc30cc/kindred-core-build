@@ -126,6 +126,11 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   under its own row, is not shown while another address is connected, and is
   back when that address is connected again. Lists, reads, changes, files and
   replies name the connected row, with or without `?provider=`.
+- **A reply is queued once per request and content.** `client_request_id`
+  holds the app's request id with a fingerprint of the mail (recipients,
+  subject, body, files). A retry returns the reply already queued; one the
+  operator changed before trying again is sent as a mail of its own, as on
+  the live Gmail path.
 
 ## More than one mailbox (Gmail and Yahoo connected together)
 

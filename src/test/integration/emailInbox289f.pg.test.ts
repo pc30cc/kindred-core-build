@@ -135,7 +135,7 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     const again = await inbox.composeReply(config, ws, owner, input, 'yahoo');
     expect(again.messageId).toBe(first.messageId);
 
-    const messages = await q(`SELECT id, external_message_id, delivery_status, thread_id FROM public.email_messages WHERE client_request_id = 'req-once-0001'`);
+    const messages = await q(`SELECT id, external_message_id, delivery_status, thread_id FROM public.email_messages WHERE client_request_id LIKE 'req-once-0001%'`);
     expect(messages).toHaveLength(1);
     expect(messages[0].delivery_status).toBe('queued');
     const jobs = await q(`SELECT payload FROM public.channel_jobs WHERE job_type = 'yahoo_outbound_message' AND payload->>'email_message_id' = $1`, [first.messageId]);
@@ -149,6 +149,39 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     expect(payload.from_name).toBe('Acme Shop');
     const [att] = await q(`SELECT id FROM public.email_attachments WHERE message_id = $1`, [first.messageId]);
     expect(payload.attachments).toEqual([expect.objectContaining({ attachment_id: att.id, filename: 'invoice.pdf' })]);
+  });
+
+  it('sends a reply changed since the first try as a mail of its own, once', async () => {
+    const files = [{ storageKey: stagedKey(ws), filename: 'offer.pdf', contentType: 'application/pdf', sizeBytes: 12 }];
+    const input = reply({ subject: 'Offer', clientRequestId: 'req-edited-0001', attachments: files });
+    const first = await inbox.composeReply(config, ws, owner, input, 'yahoo');
+
+    const edited = { ...input, textBody: 'The corrected price' };
+    const [second, twin] = await Promise.all([
+      inbox.composeReply(config, ws, owner, edited, 'yahoo'),
+      inbox.composeReply(config, ws, owner, edited, 'yahoo'),
+    ]);
+    expect(second.messageId).not.toBe(first.messageId);
+    expect(twin.messageId).toBe(second.messageId);
+    expect((await inbox.composeReply(config, ws, owner, edited, 'yahoo')).messageId).toBe(second.messageId);
+    // Every part of the mail counts: who gets it, its subject, its files.
+    const others = [];
+    for (const change of [{ to: ['other@example.test'] }, { bcc: ['boss@example.test'] }, { subject: 'Offer 2' }, { attachments: [] }]) {
+      others.push((await inbox.composeReply(config, ws, owner, { ...input, ...change }, 'yahoo')).messageId);
+    }
+    expect(new Set([first.messageId, second.messageId, ...others]).size).toBe(6);
+    // And the first try again is still the first mail.
+    expect((await inbox.composeReply(config, ws, owner, input, 'yahoo')).messageId).toBe(first.messageId);
+
+    const jobs = await q(`SELECT payload->>'text_body' AS text FROM public.channel_jobs WHERE job_type = 'yahoo_outbound_message' AND payload->>'email_message_id' = ANY($1::text[])`, [[first.messageId, second.messageId]]);
+    expect(jobs.map((j) => j.text).sort()).toEqual([input.textBody, 'The corrected price'].sort());
+  });
+
+  it('a retry finds the reply queued under the bare request id', async () => {
+    const input = reply({ subject: 'Queued before', clientRequestId: 'req-before-0001' });
+    const { messageId } = await inbox.composeReply(config, ws, owner, input, 'yahoo');
+    await q(`UPDATE public.email_messages SET client_request_id = 'req-before-0001' WHERE id = $1`, [messageId]);
+    expect((await inbox.composeReply(config, ws, owner, input, 'yahoo')).messageId).toBe(messageId);
   });
 
   it('refuses a file this workspace did not stage, and one from another thread', async () => {
@@ -175,7 +208,7 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
     } finally {
       await q(`ALTER TABLE public.channel_jobs DROP CONSTRAINT test_no_yahoo_send`);
     }
-    expect(await q(`SELECT 1 FROM public.email_messages WHERE client_request_id = 'req-unqueued-01'`)).toHaveLength(0);
+    expect(await q(`SELECT 1 FROM public.email_messages WHERE client_request_id LIKE 'req-unqueued-01%'`)).toHaveLength(0);
     expect(await q(`SELECT 1 FROM public.email_threads WHERE workspace_id = $1 AND subject = 'Unqueued'`, [ws])).toHaveLength(0);
     const retried = await inbox.composeReply(config, ws, owner, reply({ subject: 'Unqueued', clientRequestId: 'req-unqueued-01' }), 'yahoo');
     expect(await q(`SELECT 1 FROM public.channel_jobs WHERE payload->>'email_message_id' = $1`, [retried.messageId])).toHaveLength(1);

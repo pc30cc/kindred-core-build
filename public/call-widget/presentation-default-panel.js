@@ -35,7 +35,8 @@
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var SHORT = { en: 'EN', fa: 'فا', tr: 'TR' };
   var NAMES = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
-  var BUILT_IN = { name: 1, email: 1, phone: 1, subject: 1 };
+  /** The form's own fields, each with the most the server takes of it. */
+  var BUILT_IN = { name: 120, email: 200, phone: 40, subject: 500 };
   var FAIL = {
     operator_left: 1, media_disconnected: 1, token_expired: 1, room_connect_failed: 1, rtc_v1_unsupported: 1,
     media_client_missing: 1, media_client_invalid: 1, provider_client_not_configured: 1,
@@ -100,7 +101,9 @@
       return ch.toUpperCase();
     }
     function isVideo(ctrl) { return (ctrl.call && ctrl.call.call_type === 'video') || (ctrl.formData && ctrl.formData.call_type === 'video'); }
-    function identified() { return !!(C.identifiedContact && C.identifiedContact.id); }
+    /** The visitor's saved contact ({} for a visitor not known yet). */
+    function contact() { return C.identifiedContact || {}; }
+    function identified() { return !!contact().id; }
     function opName() { return C.operatorName || ui.lastOperatorName || null; }
     function focusInside(node) {
       var root = node.getRootNode && node.getRootNode();
@@ -407,7 +410,7 @@
       var fid = id('f');
       var input;
       if (f.type === 'textarea') {
-        input = el('textarea', { class: 'ta', id: fid, placeholder: f.placeholder || null });
+        input = el('textarea', { class: 'ta', id: fid, placeholder: f.placeholder || null, maxlength: f.max || null });
       } else if (f.type === 'select') {
         input = el('select', { class: 'v', id: fid }, [el('option', { value: '' }, [f.placeholder || '—'])].concat((f.options || []).map(function (o) {
           return el('option', { value: o.value }, [o.label]);
@@ -416,7 +419,7 @@
         var ltr = f.type === 'email' || f.type === 'tel';
         input = el('input', {
           class: 'v' + (ltr ? ' ltrv' : ''), id: fid, type: f.type || 'text', dir: ltr ? 'ltr' : null,
-          autocomplete: f.auto || null, placeholder: f.placeholder || null,
+          autocomplete: f.auto || null, placeholder: f.placeholder || null, maxlength: f.max || null,
           // Names, addresses and numbers are no words: no spelling marks under them.
           spellcheck: ltr || f.auto === 'name' ? 'false' : null,
         });
@@ -469,14 +472,18 @@
         { id: 'phone', label: t('phone_field'), type: 'tel', auto: 'tel', required: required },
       ];
       return el('div', { class: 'grp' }, defs.map(function (d) {
+        d.max = BUILT_IN[d.id];
         var x = field(d, function () { return fd()[d.id]; }, function (v) { fd()[d.id] = v; }, true);
+        x.match = d.id === 'name' ? null : function (e) { return e === t('err_contact_required') || (d.id === 'email' && notEmail(e)); };
         fields.push(x);
         return x.el;
       }));
     }
 
+    function notEmail(e) { return e === t('err_email'); }
+
     function knownCard() {
-      var who = C.identifiedContact || {};
+      var who = contact();
       var name = who.name || fd().name || t('known_contact');
       return el('div', { class: 'known' }, [
         el('span', { class: 'av s44 c3', 'aria-hidden': 'true' }, [initial(name)]),
@@ -506,7 +513,8 @@
       // the department choice, so no contact or schema field is drawn.
       var formOn = !!c.pre_call_form_enabled;
       var schema = formOn && Array.isArray(c.pre_call_form_schema) ? c.pre_call_form_schema : [];
-      if (schema.length && known) schema = schema.filter(function (x) { return !BUILT_IN[x.id] || x.id === 'subject'; });
+      // Of the contact's own fields only a required one their saved contact lacks.
+      if (schema.length && known) schema = schema.filter(function (x) { return !BUILT_IN[x.id] || x.id === 'subject' || (x.required && !contact()[x.id]); });
       var fm = el('div', { class: 'fm' });
       if (list.length) fm.appendChild(deptChips(list));
       if (known) fm.appendChild(knownCard());
@@ -524,7 +532,8 @@
             return;
           }
           var row = s.type !== 'textarea' && s.type !== 'select';
-          var x = field({ label: s.label, type: s.type, required: s.required, placeholder: s.placeholder, options: s.options, auto: s.id === 'name' ? 'name' : s.type === 'email' ? 'email' : s.type === 'tel' ? 'tel' : null }, get, set, row);
+          var x = field({ max: BUILT_IN[s.id], label: s.label, type: s.type, required: s.required, placeholder: s.placeholder, options: s.options, auto: s.id === 'name' ? 'name' : s.type === 'email' ? 'email' : s.type === 'tel' ? 'tel' : null }, get, set, row);
+          if (s.id === 'email') x.match = notEmail;
           fields.push(x);
           // Consecutive one-line fields share a group, in the schema's order.
           if (row) {
@@ -537,7 +546,7 @@
         });
       } else if (formOn) {
         if (!known) fm.appendChild(contactGroup(false, fields));
-        var subj = field({ label: t('subject'), type: 'text' }, function () { return fd().subject; }, function (v) { fd().subject = v; }, false);
+        var subj = field({ label: t('subject'), type: 'text', max: BUILT_IN.subject }, function () { return fd().subject; }, function (v) { fd().subject = v; }, false);
         fields.push(subj);
         fm.appendChild(subj.el);
       }
@@ -804,14 +813,14 @@
       ]));
       var list = (boot().departments || {}).callback || [];
       if (list.length) fm.appendChild(deptChips(list));
-      if (identified() && !ui.editingContact) fm.appendChild(knownCard());
+      // A saved contact with no way to reach them is asked for one.
+      if (identified() && !ui.editingContact && (contact().email || contact().phone)) fm.appendChild(knownCard());
       else {
         fm.appendChild(contactGroup(!!p.require_contact, fields));
-        fields.slice(1).forEach(function (x) { x.match = function (e) { return e === t('err_contact_required'); }; });
         if (p.require_contact) fm.appendChild(el('p', { class: 'note' }, [svg('info', 14, 2), t('contact_required_note')]));
       }
       var min = p.min_message_length > 0 ? p.min_message_length : 0;
-      var msg = field({ label: min ? t('message_min', { n: dig(min) }) : t('message_optional'), type: 'textarea', placeholder: t('message_placeholder') },
+      var msg = field({ label: min ? t('message_min', { n: dig(min) }) : t('message_optional'), type: 'textarea', placeholder: t('message_placeholder'), max: 2000 },
         function () { return fd().message; }, function (v) { fd().message = v; }, false);
       msg.match = function (e) { return !!min && (e === t('err_message_short', { n: min }) || e === t('err_message_short', { n: dig(min) })); };
       fields.push(msg);
@@ -1475,7 +1484,7 @@
       home: [home, function () { return ''; }],
       precall: [precall, function (c) {
         var x = cfg();
-        return [c.formData && c.formData.call_type, identified(), ui.editingContact, JSON.stringify(x.pre_call_form_schema || []),
+        return [c.formData && c.formData.call_type, JSON.stringify(contact()), ui.editingContact, JSON.stringify(x.pre_call_form_schema || []),
           JSON.stringify(boot().departments || {}), JSON.stringify(rec())].join('|');
       }],
       rating: [rating, function (c) { return [c.endedCallId, c.endedDuration, opName()].join('|'); }],
@@ -1483,7 +1492,7 @@
       error: [error, function () { return ''; }],
       offline: [offline, function () { return cfg().offline_behavior || ''; }],
       callback: [callback, function () {
-        return [ui.callbackStep, ui.editingContact, identified(), JSON.stringify(pol()), JSON.stringify(boot().departments || {})].join('|');
+        return [ui.callbackStep, ui.editingContact, JSON.stringify(contact()), JSON.stringify(pol()), JSON.stringify(boot().departments || {})].join('|');
       }],
       scheduled: [scheduled, function (c) { var b = booking(c); return [b.id, b.at, b.channel, b.urgency].join('|'); }],
       connecting: [connecting, function (c) { var f = c.formData || {}; return [f.call_type, f.department_id, JSON.stringify(boot().departments || {})].join('|'); }],

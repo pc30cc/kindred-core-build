@@ -58,7 +58,7 @@
       in_call: 'In call', connected_waiting: 'Connected, waiting', connecting: 'Connecting', recording_progress: 'Recording in progress', recording_may_start: 'Recording may start after the operator begins the call.', mute: 'Mute', unmute: 'Unmute', camera_off: 'Camera off', camera_on: 'Camera on', end: 'End',
       callback_scheduled: 'Callback scheduled', reach_out: 'Our team will reach out {when}.', asap: 'as soon as possible', video_callback: 'Video callback', phone_callback: 'Phone callback', reference: 'Reference', type: 'Type', done: 'Done', call_ended: 'Call ended.', unknown: 'unknown', back: 'Back',
       request_callback_title: 'Request a callback', callback_intro: 'Tell us how to reach you and our team calls back fast.', callback_type: 'Callback type', phone: 'Phone', video: 'Video', department: 'Department', known_contact: 'Known contact', contact_saved: 'Contact details already saved', subject: 'Subject', full_name: 'Full name', email: 'Email', phone_field: 'Phone', contact_required_note: 'Email or phone is required so we can reach you.', message_min: 'Message (min {n} chars)', message_optional: 'Message (optional)', message_placeholder: 'Briefly describe what you need help with…', when_call: 'When should we call?', schedule: 'Schedule', priority: 'Priority', normal: 'Normal', urgent: 'Urgent', consent_required: 'I consent to this call being recorded for quality and security.', call_may_record: 'This call may be recorded for quality and security.', start_call: 'Start call', send_request: 'Send request',
-      err_recording_required: 'Recording consent is required to continue.', err_recording_accept: 'Please accept the recording consent to start the call.', err_department: 'This department is not available for this call type. Please choose another department.', err_failed_start: 'Failed to start call.', err_wait_seconds: 'Please wait {n}s before sending another request.', err_contact_required: 'Please provide your email or phone so we can reach you.', err_message_short: 'Please describe your request in at least {n} characters.', err_future_time: 'Please pick a valid future time.', err_too_fast: 'That was too fast. Please take a moment to fill in the form.', err_cooldown: 'You already requested a callback. Please wait {n}s before sending another.', err_rate_limited: 'Too many callback requests from your network. Please try again later.', err_callback_unavailable: 'Callback requests are currently unavailable.', err_failed: 'Failed.', err_try_again: 'Please try again.', err_media_unreachable: 'Could not reach the call media server. Please try again or contact support.', err_media_rtc_v1: 'The call media server does not support this client. Please ask the site owner to update it.',
+      err_recording_required: 'Recording consent is required to continue.', err_recording_accept: 'Please accept the recording consent to start the call.', err_department: 'This department is not available for this call type. Please choose another department.', err_failed_start: 'Failed to start call.', err_wait_seconds: 'Please wait {n}s before sending another request.', err_contact_required: 'Please provide your email or phone so we can reach you.', err_email: 'Please enter a valid email address.', err_message_short: 'Please describe your request in at least {n} characters.', err_future_time: 'Please pick a valid future time.', err_too_fast: 'That was too fast. Please take a moment to fill in the form.', err_cooldown: 'You already requested a callback. Please wait {n}s before sending another.', err_rate_limited: 'Too many callback requests from your network. Please try again later.', err_callback_unavailable: 'Callback requests are currently unavailable.', err_failed: 'Failed.', err_try_again: 'Please try again.', err_media_unreachable: 'Could not reach the call media server. Please try again or contact support.', err_media_rtc_v1: 'The call media server does not support this client. Please ask the site owner to update it.',
       queue_wait_announce: 'You are in the waiting queue. Please wait, we will connect you shortly.',
       tap_to_hear: 'Tap to enable sound',
       operator_label: 'Operator',
@@ -95,7 +95,7 @@
       in_call: 'در تماس', connected_waiting: 'متصل، در انتظار اپراتور', connecting: 'در حال اتصال', recording_progress: 'ضبط در حال انجام است', recording_may_start: 'ممکن است ضبط پس از شروع تماس توسط اپراتور آغاز شود.', mute: 'بی‌صدا', unmute: 'صدا', camera_off: 'خاموش کردن دوربین', camera_on: 'روشن کردن دوربین', end: 'پایان',
       callback_scheduled: 'درخواست تماس ثبت شد', reach_out: 'تیم ما {when} با شما تماس می‌گیرد.', asap: 'در اولین فرصت', video_callback: 'تماس تصویری', phone_callback: 'تماس تلفنی', reference: 'کد پیگیری', type: 'نوع', done: 'تمام', call_ended: 'تماس پایان یافت.', unknown: 'نامشخص', back: 'بازگشت',
       request_callback_title: 'درخواست تماس', callback_intro: 'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.', callback_type: 'نوع تماس', phone: 'تلفنی', video: 'تصویری', department: 'دپارتمان', known_contact: 'مخاطب شناخته‌شده', contact_saved: 'اطلاعات تماس قبلاً ذخیره شده است', subject: 'موضوع', full_name: 'نام کامل', email: 'ایمیل', phone_field: 'تلفن', contact_required_note: 'ایمیل یا تلفن برای تماس با شما الزامی است.', message_min: 'پیام (حداقل {n} کاراکتر)', message_optional: 'پیام (اختیاری)', message_placeholder: 'کوتاه توضیح دهید چه کمکی نیاز دارید…', when_call: 'چه زمانی تماس بگیریم؟', schedule: 'زمان‌بندی', priority: 'اولویت', normal: 'عادی', urgent: 'فوری', consent_required: 'رضایت می‌دهم این تماس برای کیفیت و امنیت ضبط شود.', call_may_record: 'ممکن است این تماس برای کیفیت و امنیت ضبط شود.', start_call: 'شروع تماس', send_request: 'ارسال درخواست',
-      err_recording_required: 'برای ادامه، رضایت ضبط تماس الزامی است.', err_recording_accept: 'برای شروع تماس لطفاً رضایت ضبط را تأیید کنید.', err_department: 'این دپارتمان برای این نوع تماس در دسترس نیست. لطفاً دپارتمان دیگری انتخاب کنید.', err_failed_start: 'شروع تماس ناموفق بود.', err_wait_seconds: 'لطفاً {n} ثانیه قبل از ارسال درخواست بعدی صبر کنید.', err_contact_required: 'لطفاً ایمیل یا تلفن خود را وارد کنید تا بتوانیم با شما تماس بگیریم.', err_message_short: 'لطفاً درخواست خود را حداقل در {n} کاراکتر توضیح دهید.', err_future_time: 'لطفاً یک زمان معتبر در آینده انتخاب کنید.', err_too_fast: 'خیلی سریع بود. لطفاً کمی برای تکمیل فرم زمان بگذارید.', err_cooldown: 'قبلاً درخواست تماس ثبت کرده‌اید. لطفاً {n} ثانیه صبر کنید.', err_rate_limited: 'درخواست‌های زیادی از شبکه شما ارسال شده است. بعداً دوباره تلاش کنید.', err_callback_unavailable: 'درخواست تماس در حال حاضر در دسترس نیست.', err_failed: 'ناموفق بود.', err_try_again: 'لطفاً دوباره تلاش کنید.', err_media_unreachable: 'دسترسی به سرور رسانه تماس ممکن نشد. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.', err_media_rtc_v1: 'سرور رسانه تماس از این کلاینت پشتیبانی نمی‌کند. لطفاً از مدیر سایت بخواهید آن را به‌روز کند.',
+      err_recording_required: 'برای ادامه، رضایت ضبط تماس الزامی است.', err_recording_accept: 'برای شروع تماس لطفاً رضایت ضبط را تأیید کنید.', err_department: 'این دپارتمان برای این نوع تماس در دسترس نیست. لطفاً دپارتمان دیگری انتخاب کنید.', err_failed_start: 'شروع تماس ناموفق بود.', err_wait_seconds: 'لطفاً {n} ثانیه قبل از ارسال درخواست بعدی صبر کنید.', err_contact_required: 'لطفاً ایمیل یا تلفن خود را وارد کنید تا بتوانیم با شما تماس بگیریم.', err_email: 'لطفاً یک ایمیل معتبر وارد کنید.', err_message_short: 'لطفاً درخواست خود را حداقل در {n} کاراکتر توضیح دهید.', err_future_time: 'لطفاً یک زمان معتبر در آینده انتخاب کنید.', err_too_fast: 'خیلی سریع بود. لطفاً کمی برای تکمیل فرم زمان بگذارید.', err_cooldown: 'قبلاً درخواست تماس ثبت کرده‌اید. لطفاً {n} ثانیه صبر کنید.', err_rate_limited: 'درخواست‌های زیادی از شبکه شما ارسال شده است. بعداً دوباره تلاش کنید.', err_callback_unavailable: 'درخواست تماس در حال حاضر در دسترس نیست.', err_failed: 'ناموفق بود.', err_try_again: 'لطفاً دوباره تلاش کنید.', err_media_unreachable: 'دسترسی به سرور رسانه تماس ممکن نشد. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.', err_media_rtc_v1: 'سرور رسانه تماس از این کلاینت پشتیبانی نمی‌کند. لطفاً از مدیر سایت بخواهید آن را به‌روز کند.',
       queue_wait_announce: 'شما در صف انتظار هستید. لطفاً صبر کنید، به‌زودی شما را به اپراتور متصل می‌کنیم.',
       tap_to_hear: 'برای شنیدن صدا کلیک کنید',
       operator_label: 'اپراتور',
@@ -132,7 +132,7 @@
       in_call: 'Aramada', connected_waiting: 'Bağlandı, bekleniyor', connecting: 'Bağlanıyor', recording_progress: 'Kayıt devam ediyor', recording_may_start: 'Kayıt, operatör aramayı başlattıktan sonra başlayabilir.', mute: 'Sessize al', unmute: 'Sesi aç', camera_off: 'Kamerayı kapat', camera_on: 'Kamerayı aç', end: 'Bitir',
       callback_scheduled: 'Geri arama planlandı', reach_out: 'Ekibimiz {when} size ulaşacak.', asap: 'en kısa sürede', video_callback: 'Görüntülü geri arama', phone_callback: 'Telefonla geri arama', reference: 'Referans', type: 'Tür', done: 'Tamam', call_ended: 'Arama sona erdi.', unknown: 'bilinmiyor', back: 'Geri',
       request_callback_title: 'Geri arama iste', callback_intro: 'Size nasıl ulaşacağımızı yazın; ekibimiz hızlıca geri arar.', callback_type: 'Geri arama türü', phone: 'Telefon', video: 'Video', department: 'Departman', known_contact: 'Bilinen kişi', contact_saved: 'İletişim bilgileri kayıtlı', subject: 'Konu', full_name: 'Ad soyad', email: 'E-posta', phone_field: 'Telefon', contact_required_note: 'Size ulaşabilmemiz için e-posta veya telefon gerekir.', message_min: 'Mesaj (en az {n} karakter)', message_optional: 'Mesaj (isteğe bağlı)', message_placeholder: 'Neye ihtiyacınız olduğunu kısaca yazın…', when_call: 'Ne zaman arayalım?', schedule: 'Planla', priority: 'Öncelik', normal: 'Normal', urgent: 'Acil', consent_required: 'Bu aramanın kalite ve güvenlik için kaydedilmesine izin veriyorum.', call_may_record: 'Bu arama kalite ve güvenlik için kaydedilebilir.', start_call: 'Aramayı başlat', send_request: 'İstek gönder',
-      err_recording_required: 'Devam etmek için kayıt onayı gereklidir.', err_recording_accept: 'Aramayı başlatmak için lütfen kayıt onayını kabul edin.', err_department: 'Bu departman bu arama türü için uygun değil. Lütfen başka bir departman seçin.', err_failed_start: 'Arama başlatılamadı.', err_wait_seconds: 'Yeni istek göndermeden önce lütfen {n} sn bekleyin.', err_contact_required: 'Size ulaşabilmemiz için lütfen e-posta veya telefon girin.', err_message_short: 'Lütfen isteğinizi en az {n} karakterle açıklayın.', err_future_time: 'Lütfen gelecekte geçerli bir zaman seçin.', err_too_fast: 'Çok hızlı oldu. Lütfen formu doldurmak için biraz zaman ayırın.', err_cooldown: 'Zaten bir geri arama istediniz. Lütfen {n} sn bekleyin.', err_rate_limited: 'Ağınızdan çok fazla geri arama isteği geldi. Lütfen daha sonra deneyin.', err_callback_unavailable: 'Geri arama istekleri şu anda kullanılamıyor.', err_failed: 'Başarısız.', err_try_again: 'Lütfen tekrar deneyin.', err_media_unreachable: 'Arama medya sunucusuna ulaşılamadı. Lütfen tekrar deneyin veya destekle iletişime geçin.', err_media_rtc_v1: 'Arama medya sunucusu bu istemciyi desteklemiyor. Lütfen site sahibinden güncellemesini isteyin.',
+      err_recording_required: 'Devam etmek için kayıt onayı gereklidir.', err_recording_accept: 'Aramayı başlatmak için lütfen kayıt onayını kabul edin.', err_department: 'Bu departman bu arama türü için uygun değil. Lütfen başka bir departman seçin.', err_failed_start: 'Arama başlatılamadı.', err_wait_seconds: 'Yeni istek göndermeden önce lütfen {n} sn bekleyin.', err_contact_required: 'Size ulaşabilmemiz için lütfen e-posta veya telefon girin.', err_email: 'Lütfen geçerli bir e-posta adresi girin.', err_message_short: 'Lütfen isteğinizi en az {n} karakterle açıklayın.', err_future_time: 'Lütfen gelecekte geçerli bir zaman seçin.', err_too_fast: 'Çok hızlı oldu. Lütfen formu doldurmak için biraz zaman ayırın.', err_cooldown: 'Zaten bir geri arama istediniz. Lütfen {n} sn bekleyin.', err_rate_limited: 'Ağınızdan çok fazla geri arama isteği geldi. Lütfen daha sonra deneyin.', err_callback_unavailable: 'Geri arama istekleri şu anda kullanılamıyor.', err_failed: 'Başarısız.', err_try_again: 'Lütfen tekrar deneyin.', err_media_unreachable: 'Arama medya sunucusuna ulaşılamadı. Lütfen tekrar deneyin veya destekle iletişime geçin.', err_media_rtc_v1: 'Arama medya sunucusu bu istemciyi desteklemiyor. Lütfen site sahibinden güncellemesini isteyin.',
       queue_wait_announce: 'Bekleme kuyruğundasınız. Lütfen bekleyin, kısa süre içinde sizi bir operatöre bağlayacağız.',
       tap_to_hear: 'Sesi açmak için dokunun',
       operator_label: 'Operatör',
@@ -225,6 +225,11 @@
   }
 
   function noop() {}
+
+  // The server's own rule for an e-mail (zod's `.email()`): it refuses the
+  // whole request for one that fails it, so such an address stops at the form.
+  var EMAIL = /^(?!\.)(?!.*\.\.)[A-Z0-9_'+\-.]*[A-Z0-9_+-]@([A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;
+  function badEmail(v) { return !!v && !EMAIL.test(v); }
 
   /**
    * CC-2H Phase 5 — Map common LiveKit transport failures to
@@ -615,6 +620,14 @@
     return (this.bootstrap && this.bootstrap[part]) || {};
   };
 
+  /** The visitor's saved contact, and the forms filled in with it; an e-mail that is not one counts as none. */
+  CallCenterWidgetCtor.prototype._know = function (contact) {
+    var f = this.formData;
+    if (badEmail(contact.email)) contact = Object.assign({}, contact, { email: null });
+    this.identifiedContact = contact;
+    ['name', 'email', 'phone'].forEach(function (k) { f[k] = contact[k] || f[k]; });
+  };
+
   /** The sound of a wait: `hold` (the music, the announcement) or `ring`; `how`: startFromGesture inside a click. */
   CallCenterWidgetCtor.prototype._ring = function (phase, how) {
     try {
@@ -782,12 +795,7 @@
 
     // Pre-fill from previously identified contact (returning visitor).
     var prefill = opts.bootstrap && opts.bootstrap.visitor && opts.bootstrap.visitor.contact;
-    if (prefill) {
-      this.formData.name = prefill.name || '';
-      this.formData.email = prefill.email || '';
-      this.formData.phone = prefill.phone || '';
-      this.identifiedContact = prefill;
-    }
+    if (prefill) this._know(prefill);
 
     var registry = window.CallWidgetPresentations;
     var requestedPresentation = this.bootstrap && this.bootstrap.config && this.bootstrap.config.widget_template_id;
@@ -977,9 +985,10 @@
     var passiveNotice = !!(rec.effective_enabled && !rec.consent_required);
     var needsDepartmentChoice = list.length > 1;
     // Returning visitors with a known contact identity skip the pre-call
-    // form unless we still need consent / department choice / a notice.
+    // form unless we still need consent / department choice / a notice, or
+    // a required field their contact does not answer.
     var alreadyIdentified = !!(this.identifiedContact && this.identifiedContact.id);
-    var needFormFields = cfg.pre_call_form_enabled && !alreadyIdentified;
+    var needFormFields = cfg.pre_call_form_enabled && (!alreadyIdentified || this.validatePreCallForm());
     if (needFormFields || consentNeeded || passiveNotice || needsDepartmentChoice) {
       this.state = STATES.PRE_CALL; this.render(); return;
     }
@@ -996,20 +1005,14 @@
     // rules on many devices, even if the AudioContext was primed earlier.
     this._ring('hold', 'startFromGesture');
     var rec = this._of('recording');
-    var invalidField = this.validatePreCallForm();
-    if (invalidField) {
-      Ringback.stop();
-      this.error = invalidField.label + ': ' + this.t('required');
-      this.render(); return;
-    }
     var consentNeeded = !!(rec.effective_enabled && rec.consent_required);
-    if (consentNeeded && !this.formData.consent) {
-      Ringback.stop();
-      this.error = this.t('err_recording_required');
-      this.render(); return;
-    }
+    var invalidField = this.validatePreCallForm();
+    this.formData.email = String(this.formData.email || '').trim();
+    this.error = invalidField ? invalidField.label + ': ' + this.t('required')
+      : badEmail(this.formData.email) ? this.t('err_email')
+      : consentNeeded && !this.formData.consent ? this.t('err_recording_required') : null;
+    if (this.error) { Ringback.stop(); this.render(); return; }
     var consentAt = this.formData.consent ? new Date().toISOString() : null;
-    this.error = null;
     this.state = STATES.LOADING; this.render();
     // E21: a cancel (any reset) while this request is on its way makes it stale.
     var gen = this._reqGen = (this._reqGen || 0) + 1;
@@ -1040,25 +1043,16 @@
       if (!r.ok) {
         Ringback.stop();
         var code = r.body && r.body.error;
-        if (code === 'recording_consent_required') {
-          self.error = self.t('err_recording_accept');
-          self.state = STATES.PRE_CALL; self.render(); return;
-        }
-        if (code === 'department_channel_disabled' || code === 'department_not_found') {
-          self.error = self.t('err_department');
-          self.state = STATES.PRE_CALL; self.render(); return;
-        }
-        // Any other refusal: the widget's own sentence, never the server's
-        // `message` (English) or its code.
-        self.error = self.t('err_failed_start');
-        self.state = STATES.ERROR; self.render(); return;
+        // Something of the form (also a value the server cannot take): back
+        // to it. Any other refusal: the error screen. Always the widget's
+        // own sentence, never the server's `message` (English) or its code.
+        var key = code === 'recording_consent_required' ? 'err_recording_accept' : own(CALLBACK_ERRORS, code);
+        var formError = key === 'err_recording_accept' || key === 'err_department';
+        self.error = self.t(formError ? key : 'err_failed_start');
+        self.state = formError || (code === 'invalid_body' && self._of('config').pre_call_form_enabled) ? STATES.PRE_CALL : STATES.ERROR;
+        self.render(); return;
       }
-      if (r.body.contact && r.body.contact.id) {
-        self.identifiedContact = r.body.contact;
-        self.formData.name = r.body.contact.name || self.formData.name || '';
-        self.formData.email = r.body.contact.email || self.formData.email || '';
-        self.formData.phone = r.body.contact.phone || self.formData.phone || '';
-      }
+      if (r.body.contact && r.body.contact.id) self._know(r.body.contact);
       self._enter(r.body, r.body.call_state);
     }).catch(function () {
       if (gen !== self._reqGen) return;
@@ -1842,6 +1836,8 @@
     // launcher until its time, E11).
     this.callbackId = null;
     this.checkBooking();
+    // An e-mail left half typed never waits behind a form that does not show it.
+    if (badEmail(this.formData.email)) this.formData.email = '';
     this.ratingSubmitted = false;
     this.ratingSending = false;
     this.ratingValue = 0;
@@ -1879,13 +1875,10 @@
     if (this.callbackCooldownUntil && Date.now() < this.callbackCooldownUntil) {
       return fail('err_wait_seconds', { n: Math.ceil((this.callbackCooldownUntil - Date.now()) / 1000) });
     }
-    // Require contact if the platform demands it.
-    if (policy.require_contact) {
-      var email = (this.formData.email || '').trim();
-      var phone = (this.formData.phone || '').trim();
-      var alreadyId = !!(this.identifiedContact && this.identifiedContact.id);
-      if (!alreadyId && !email && !phone) return fail('err_contact_required');
-    }
+    var email = this.formData.email = String(this.formData.email || '').trim();
+    if (badEmail(email)) return fail('err_email');
+    // Require contact if the platform demands it (a saved contact without one too: the server's rule).
+    if (policy.require_contact && !email && !(this.formData.phone || '').trim()) return fail('err_contact_required');
     // Minimum message length.
     var minMsg = Number(policy.min_message_length || 0);
     if (minMsg > 0 && (this.formData.message || '').trim().length < minMsg) return fail('err_message_short', { n: minMsg });
@@ -1897,7 +1890,7 @@
     }
     var body = {
       name: this.formData.name || null,
-      email: this.formData.email || null,
+      email: email || null,
       phone: this.formData.phone || null,
       subject: this.formData.subject || null,
       message: this.formData.message || null,

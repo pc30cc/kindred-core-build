@@ -219,10 +219,10 @@ var __gs_smart_engine_module = (() => {
     if (weekdays.length || from !== null || to !== null) {
       const parts = zonedParts(now, s.timezone);
       if (weekdays.length && weekdays.indexOf(parts.weekday) === -1) return { state: "outside_window" };
-      if (from !== null && to !== null) {
-        const inWindow = from <= to ? parts.minutes >= from && parts.minutes <= to : parts.minutes >= from || parts.minutes <= to;
-        if (!inWindow) return { state: "outside_window" };
-      }
+      const first = from != null ? from : 0;
+      const last = to != null ? to : 24 * 60 - 1;
+      const inWindow = first <= last ? parts.minutes >= first && parts.minutes <= last : parts.minutes >= first || parts.minutes <= last;
+      if (!inWindow) return { state: "outside_window" };
     }
     return { state: "active" };
   }

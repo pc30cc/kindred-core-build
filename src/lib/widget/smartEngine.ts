@@ -430,12 +430,14 @@ export function evaluateSchedule(
   if (weekdays.length || from !== null || to !== null) {
     const parts = zonedParts(now, s.timezone);
     if (weekdays.length && weekdays.indexOf(parts.weekday) === -1) return { state: 'outside_window' };
-    if (from !== null && to !== null) {
-      const inWindow = from <= to
-        ? parts.minutes >= from && parts.minutes <= to
-        : parts.minutes >= from || parts.minutes <= to; // overnight window
-      if (!inWindow) return { state: 'outside_window' };
-    }
+    // Each side holds on its own: "from" alone runs to the end of the day,
+    // "to" alone from its start.
+    const first = from ?? 0;
+    const last = to ?? 24 * 60 - 1;
+    const inWindow = first <= last
+      ? parts.minutes >= first && parts.minutes <= last
+      : parts.minutes >= first || parts.minutes <= last; // overnight window
+    if (!inWindow) return { state: 'outside_window' };
   }
   return { state: 'active' };
 }

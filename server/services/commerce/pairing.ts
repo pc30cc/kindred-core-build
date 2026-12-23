@@ -368,21 +368,35 @@ export async function exchangePairingCode(
   const instanceKey = descriptor.providerType === 'opencart'
     ? `store:${createHash('sha256').update(String(data.requested_base_url ?? data.requested_origin)).digest('hex').slice(0, 24)}`
     : 'default';
-  const installation = await installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, instanceKey);
+  const install = () => installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, instanceKey);
+  let installation = await install();
 
-  // A connection is one store. When this installation pairs another one, the
-  // former store's connection ends here with everything that belongs to it
-  // (foreign keys, ON DELETE CASCADE): the product index, the sync position
-  // and jobs, the recorded deletions, the signed-in customers. Store ids are
-  // small numbers that mean something else in the next shop, and a sync or a
-  // handshake still busy with the former store has nothing left to write to.
-  // The tool audit stays. The same store paired again keeps its connection.
-  const { error: formerStoreError } = await sb
+  // An installation is of one store. When the workspace pairs another one, the
+  // former store's installation ends here with everything that belongs to it
+  // (foreign keys, ON DELETE CASCADE): the connection, its product index, sync
+  // position and jobs, recorded deletions, signed-in customers. Product and
+  // customer numbers are small and mean something else in the next shop. The
+  // contacts name a customer by installation id and number, so the next store
+  // needs an id of its own; and a sync or a handshake still busy with the
+  // former store has nothing left to write to. The record of the assistant's
+  // calls stays. The same store paired again keeps its installation and its
+  // connection.
+  const { data: formerStore, error: formerStoreError } = await sb
     .from('commerce_connections')
-    .delete()
+    .select('id')
     .eq('installation_id', installation.id)
-    .neq('store_id', claimedStoreId);
-  if (formerStoreError) throw new Error(`former store removal failed: ${formerStoreError.message}`);
+    .neq('store_id', claimedStoreId)
+    .maybeSingle();
+  if (formerStoreError) throw new Error(`former store lookup failed: ${formerStoreError.message}`);
+  if (formerStore) {
+    const { error: endError } = await sb
+      .from('workspace_plugin_installations')
+      .delete()
+      .eq('id', installation.id)
+      .eq('workspace_id', data.workspace_id);
+    if (endError) throw new Error(`former store removal failed: ${endError.message}`);
+    installation = await install();
+  }
 
   const installationSecret = base64url(randomBytes(32));
   await storeInstallationSecret(config, installation.id, installationSecret, 'live');

@@ -6,13 +6,15 @@
  * HTTP side is a stand-in. Product and customer numbers are small in every
  * shop, so nothing the first shop left may be read as the second one's:
  *
- *   P1 the same shop paired again keeps its connection and its index;
+ *   P1 the same shop paired again keeps its installation, connection and index;
  *   P2 another shop starts from nothing: no product, sync position, recorded
  *      deletion, job or signed-in customer of the first; its own catalogue is
- *      indexed whole, products the first shop had newer or deleted included;
+ *      indexed whole, products the first shop had newer or deleted included.
+ *      Its installation has an id of its own, since a contact names its
+ *      customer by installation id and number;
  *   P3 a sync still walking the first shop when the second is connected
  *      writes nothing to the second;
- *   P4 what the assistant did stays in the audit.
+ *   P4 the record of what the assistant did stays.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -60,7 +62,7 @@ vi.mock('../../../server/services/commerce/httpClient.js', () => ({
 const VERIFIER = 'v'.repeat(64);
 const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url');
 
-suite('another shop on the same installation', () => {
+suite('another shop with the same plugin', () => {
   let chain: FullChainDatabase;
   let config: never;
   let sync: typeof import('../../../server/services/commerce/sync.js');
@@ -88,7 +90,10 @@ suite('another shop on the same installation', () => {
     }
   }
 
+  const installations = async () => (await q(`SELECT id FROM public.workspace_plugin_installations WHERE workspace_id = $1`, [ws])).map((r) => r.id);
+
   let first: string;
+  let firstInstallation: unknown[];
 
   beforeAll(async () => {
     chain = await createFullChainDatabase(DSN!, `commerce_shop_change_${Date.now()}`);
@@ -109,6 +114,7 @@ suite('another shop on the same installation', () => {
     pairing = await import('../../../server/services/commerce/pairing.js');
 
     first = await connect(FIRST);
+    firstInstallation = await installations();
     await syncNow(first);
     expect(await titles(first)).toEqual(['Red shoe', 'Blue shoe']);
   }, 600_000);
@@ -121,10 +127,11 @@ suite('another shop on the same installation', () => {
 
   it('P1 the same shop paired again keeps its connection and its index', async () => {
     expect(await connect(FIRST)).toBe(first);
+    expect(await installations()).toEqual(firstInstallation);
     expect(await titles(first)).toEqual(['Red shoe', 'Blue shoe']);
   });
 
-  it('P2 another shop starts from nothing and is indexed whole; P4 the audit stays', async () => {
+  it('P2 another shop starts from nothing and is indexed whole; P4 the record of calls stays', async () => {
     // What the first shop left: a walk cut off at page 3, a product it
     // deleted, a customer of its signed in, an answer in the audit.
     await q(`UPDATE public.commerce_sync_cursors SET page = 3, modified_after = NULL WHERE connection_id = $1`, [first]);
@@ -136,6 +143,8 @@ suite('another shop on the same installation', () => {
     for (const table of ['commerce_products', 'commerce_sync_cursors', 'commerce_deleted_entities', 'commerce_sync_jobs', 'commerce_customer_links']) {
       expect(await q(`SELECT 1 FROM public.${table}`), table).toEqual([]);
     }
+    expect(await installations()).toEqual([expect.any(String)]);
+    expect(await installations()).not.toEqual(firstInstallation);
     expect(await q(`SELECT id, store_id, last_success_at FROM public.commerce_connections WHERE workspace_id = $1`, [ws]))
       .toEqual([{ id: second, store_id: SECOND, last_success_at: null }]);
 

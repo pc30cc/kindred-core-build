@@ -23,13 +23,27 @@ const OWNER_WS = '22222222-2222-4222-8222-222222222222';
 let db: FakeDb;
 const revokedSecrets: string[] = [];
 const statuses: Array<[string, string]> = [];
+/** The workspace of every installation made so far. */
+const made: string[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => {} }));
 vi.mock('../../../server/lib/cacheBus.js', () => ({ publishCacheInvalidation: () => {} }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
-  installPlugin: async (_c: unknown, workspaceId: string) => ({ id: `inst-${workspaceId}` }),
+  // One installation per workspace, and its connection goes with it (ON DELETE CASCADE).
+  installPlugin: async (_c: unknown, workspaceId: string) => {
+    const rows = (db.tables.workspace_plugin_installations ??= []);
+    let row = rows.find((i) => i.workspace_id === workspaceId);
+    if (!row) {
+      made.push(workspaceId);
+      const nth = made.filter((ws) => ws === workspaceId).length;
+      row = { id: nth === 1 ? `inst-${workspaceId}` : `inst-${workspaceId}-${nth}`, workspace_id: workspaceId };
+      rows.push(row);
+      db.tables.commerce_connections = (db.tables.commerce_connections ?? []).filter((c) => rows.some((i) => i.id === c.installation_id));
+    }
+    return row;
+  },
   setInstallationStatus: async (_c: unknown, id: string, status: string) => { statuses.push([id, status]); },
 }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({
@@ -62,6 +76,7 @@ beforeEach(() => {
   db = createFakeDb({});
   revokedSecrets.length = 0;
   statuses.length = 0;
+  made.length = 0;
 });
 
 describe('who holds a store', () => {
@@ -98,7 +113,7 @@ describe('who holds a store', () => {
     const { id } = db.tables.commerce_connections[0];
     db.tables.commerce_connections[0].last_success_at = new Date().toISOString();
     await (await pair(OWNER_WS)).exchange();
-    expect(active()).toEqual([expect.objectContaining({ id })]);
+    expect(active()).toEqual([expect.objectContaining({ id, installation_id: `inst-${OWNER_WS}` })]);
     expect(revokedSecrets).toEqual([]);
   });
 
@@ -128,14 +143,12 @@ describe('who holds a store', () => {
     expect(active()).toEqual([expect.objectContaining({ workspace_id: OWNER_WS, store_id: SHOP })]);
   });
 
-  it('another shop is another connection: the former one ends', async () => {
+  it('another shop is another installation: the former one ends with its connection', async () => {
     await (await pair(OWNER_WS)).exchange();
-    const former = 'the-former-connection';
-    active()[0].id = former;
     const out = await (await pair(OWNER_WS, 'https://new-shop.example.org')).exchange();
-    expect(out.connectionId).not.toBe(former);
+    expect(out.installationId).toBe(`inst-${OWNER_WS}-2`);
     expect(db.tables.commerce_connections).toEqual([
-      expect.objectContaining({ id: out.connectionId, store_id: 'https://new-shop.example.org', installation_id: `inst-${OWNER_WS}` }),
+      expect.objectContaining({ id: out.connectionId, store_id: 'https://new-shop.example.org', installation_id: out.installationId }),
     ]);
   });
 });

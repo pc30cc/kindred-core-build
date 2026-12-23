@@ -63,12 +63,14 @@ no change.
 
 The proof is of one pairing: the exchange clears `last_success_at`, so a store
 paired again is proven again by the handshake that follows, and an answer in
-no protocol of ours proves nothing. A connection is one store: when the same
-installation pairs another one, the former store's connection is deleted at
-the exchange with its product index, sync position and jobs, recorded
-deletions and signed-in customers (foreign keys), so nothing of one shop is
-read as the other's, whose product and customer numbers start at 1 as well.
-The tool audit stays.
+no protocol of ours proves nothing. An installation is of one store: when the
+workspace pairs another one, the former store's installation is deleted at the
+exchange with its connection, product index, sync position and jobs, recorded
+deletions and signed-in customers (foreign keys), and the new store gets an
+installation of its own. So nothing of one shop is read as the other's, whose
+product and customer numbers start at 1 as well: a contact names its customer
+by installation id and number (`whmcs_installation_id`, `whmcs_user_id`).
+The record of the assistant's calls stays.
 
 **Rate limits on the store-signed routes** (`/api/commerce/events`,
 `/api/commerce/connection/*`): by client address before the signature is

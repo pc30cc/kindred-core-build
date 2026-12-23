@@ -62,10 +62,11 @@ function filterKeyOf(opts: ThreadFilter): string {
 /**
  * A thread body's cache version. Bodies never change once sent; only new or
  * deleted messages change what a thread shows, so read/star label changes do
- * not force a re-download.
+ * not force a re-download. The leading `r1` is the shape of what is kept: a
+ * body stored before messages carried Reply-To is read again.
  */
 export function threadBodyVersion(thread: Pick<EmailThreadSummary, 'messageCount' | 'lastMessageAt'>): string | null {
-  return thread.messageCount != null ? `${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
+  return thread.messageCount != null ? `r1|${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
 }
 
 /** The server says this mailbox is gone (disconnected / revoked): drop what this device kept. */

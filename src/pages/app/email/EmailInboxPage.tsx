@@ -39,6 +39,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { emailCacheScope, clearWorkspaceEmailCache } from '@/lib/emailCache';
 import { API_BASE } from '@/lib/apiBase';
 import { htmlToPlainText } from '@/lib/emailText';
+import { parseAddress, replyRecipients } from '@/lib/emailReply';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   completeMailOAuth,
@@ -50,18 +51,6 @@ import {
   type EmailThreadSummary,
   type EmailMailbox,
 } from '@/lib/emailInbox-api';
-
-// Stored addresses can be a raw header value ("Facebook <x@facebookmail.com>",
-// quoted names included), so split out a display name before rendering.
-function parseAddress(raw: string): { name: string; email: string } {
-  const value = (raw || '').trim();
-  const match = value.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
-  if (match) {
-    const email = match[2].trim();
-    return { name: match[1].trim() || email.split('@')[0], email };
-  }
-  return { name: value.split('@')[0] || value, email: value };
-}
 
 function initialsOf(raw: string): string {
   const { name } = parseAddress(raw);
@@ -812,11 +801,13 @@ function ThreadReader({ messages }: { messages: EmailMessageView[] }) {
 // ─── Thread view ────────────────────────────────────────────────────────
 
 function ThreadView({
-  workspaceId, scope, mailbox, threadId, row,
+  workspaceId, scope, mailbox, account, threadId, row,
 }: {
   workspaceId: string;
   scope: string | null;
   mailbox: EmailMailbox;
+  /** The connected mailbox's own address. */
+  account: string;
   threadId: string;
   row: { isRead: boolean; isStarred: boolean; version: string | null } | null;
 }) {
@@ -848,8 +839,7 @@ function ThreadView({
   }
 
   const { thread, messages } = data;
-  const lastInbound = [...messages].reverse().find((m) => m.direction === 'inbound');
-  const replyTo = lastInbound ? [parseAddress(lastInbound.fromAddress).email] : (thread.participants[0] ? [parseAddress(thread.participants[0].email).email] : []);
+  const replyTo = replyRecipients(messages, thread.participants, account);
 
   return (
     <div data-email="reader" className="flex min-w-0 flex-1 flex-col">
@@ -1122,6 +1112,7 @@ export default function EmailInboxPage() {
             workspaceId={workspaceId}
             scope={scope}
             mailbox={mailbox}
+            account={connectedAccount}
             threadId={threadId}
             row={openRowView}
           />

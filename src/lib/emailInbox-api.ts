@@ -40,6 +40,8 @@ export interface EmailMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty or absent when it names nowhere else. */
+  replyToAddresses?: Array<{ email: string }>;
   toAddresses: Array<{ email: string }>;
   ccAddresses: Array<{ email: string }>;
   bccAddresses: Array<{ email: string }>;

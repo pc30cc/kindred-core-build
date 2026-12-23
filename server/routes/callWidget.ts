@@ -1290,7 +1290,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // distinguish the two knobs.
   const planConc = await checkPlanConcurrencyCeiling(config, ws.workspace_id);
   if (!planConc.allowed) {
-    return res.status(planConc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(planConc));
+    return res.status(planConc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(planConc, { visitor: true }));
   }
 
   // Phase: max_call_minutes_per_month — Final Activation.
@@ -1302,7 +1302,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   // tell which ceiling fired.
   const planMins = await checkPlanMonthlyMinutesCeiling(config, ws.workspace_id);
   if (!planMins.allowed) {
-    return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins));
+    return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins, { visitor: true }));
   }
 
   // Create call session + queue entry. Retry once on transient undici
@@ -1356,7 +1356,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
       // written under the workspace's lock.
       const r = await insertCallSessionWithinCeiling(sb, insertPayload, planConc.limit);
       if (r.verdict === 'limit_reached') {
-        return res.status(429).json(planConcurrencyDenialBody(planConcurrencyLimitReached(planConc, r)));
+        return res.status(429).json(planConcurrencyDenialBody(planConcurrencyLimitReached(planConc, r), { visitor: true }));
       }
       call = r.verdict === 'created' ? r.call : null;
       callErr = r.verdict === 'error' ? { message: r.message } : null;

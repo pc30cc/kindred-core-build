@@ -117,6 +117,17 @@ export class PrivacyStorageNotConfigured extends Error {
   }
 }
 
+/**
+ * The workspace has a storage of its own that may not be used (now): never a
+ * reason to put its export anywhere else, as "nothing configured" can be.
+ */
+export class PrivacyStorageRefused extends PrivacyStorageNotConfigured {}
+
+/** A setting that could not be read is unknown, never "not set". */
+function mustRead(error: { message?: string } | null | undefined): void {
+  if (error) throw new Error(`privacy-export storage not read: ${error.message || 'unknown error'}`);
+}
+
 function asString(v: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
@@ -146,7 +157,8 @@ function mapDBConfigToStorage(provider: string, c: Record<string, unknown>): Sto
 /**
  * Resolve the privacy-export storage policy for a given workspace.
  * Throws PrivacyStorageNotConfigured if no policy can be determined and
- * fallback is not allowed.
+ * fallback is not allowed, PrivacyStorageRefused if the workspace's own
+ * override may not be used, and a plain error if a setting cannot be read.
  */
 export async function resolvePrivacyStoragePolicy(
   serverConfig: ServerConfig,
@@ -156,7 +168,7 @@ export async function resolvePrivacyStoragePolicy(
 
   // 1. Workspace-level privacy-export override
   if (workspaceId) {
-    const { data: wsConfig } = await sb
+    const { data: wsConfig, error } = await sb
       .from('provider_configs')
       .select('*')
       .eq('workspace_id', workspaceId)
@@ -165,6 +177,7 @@ export async function resolvePrivacyStoragePolicy(
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    mustRead(error);
     if (wsConfig?.config) {
       const overrideConfig = mapDBConfigToStorage(wsConfig.provider_name, wsConfig.config as Record<string, unknown>);
       // Fail closed: an override the workspace may not use is never quietly
@@ -173,7 +186,7 @@ export async function resolvePrivacyStoragePolicy(
       const refusal = await workspacePrivacyStorageRefusal(wsConfig.provider_name, overrideConfig);
       if (refusal) {
         console.warn('[privacy-storage] workspace override refused', { workspaceId, provider: wsConfig.provider_name, refusal });
-        throw new PrivacyStorageNotConfigured(`Workspace privacy-export storage override refused (${refusal})`);
+        throw new PrivacyStorageRefused(`Workspace privacy-export storage override refused (${refusal})`);
       }
       return {
         provider: wsConfig.provider_name,
@@ -186,11 +199,12 @@ export async function resolvePrivacyStoragePolicy(
   }
 
   // 2. Platform-level privacy-export default
-  const { data: globalRow } = await sb
+  const { data: globalRow, error: globalError } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', 'privacy_export_storage')
     .maybeSingle();
+  mustRead(globalError);
 
   const platform = (globalRow?.value ?? null) as { provider?: string; config?: Record<string, unknown>; allow_attachment_fallback?: boolean } | null;
   const allowAttachmentFallback = Boolean(platform?.allow_attachment_fallback);
@@ -206,7 +220,7 @@ export async function resolvePrivacyStoragePolicy(
 
   // 3. Attachment storage fallback (only if explicitly allowed)
   if (allowAttachmentFallback && workspaceId) {
-    const { data: attConfig } = await sb
+    const { data: attConfig, error } = await sb
       .from('provider_configs')
       .select('*')
       .eq('workspace_id', workspaceId)
@@ -215,6 +229,7 @@ export async function resolvePrivacyStoragePolicy(
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    mustRead(error);
     if (attConfig?.config) {
       return {
         provider: attConfig.provider_name,

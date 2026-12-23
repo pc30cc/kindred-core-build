@@ -652,8 +652,12 @@ at the next read, without writing anything to the locked rows.
   50,000 rows per kind, the manifest says when more were left out), one at a time
   per workspace (`billing_lock_exports`). It is stored in the privacy-export
   storage when one is set up, else the workspace's own (not counted against
-  its quota), and kept 7 days; each download link works once and for 15
-  minutes, and a new one can be asked for until then. Routes:
+  its quota nor held to its upload size limit), and kept 7 days; each
+  download link works once and for 15 minutes, and a new one can be asked for
+  until then. While the workspace's own export storage is refused (its address
+  is not public or does not resolve) an export fails and is tried again: it
+  never goes to another storage, and a download answers 503. The hourly sweep
+  looks at every expired file, whatever it could not delete before. Routes:
   `POST|GET /api/billing/account/:ws/locked-export`,
   `POST .../locked-export/:id/download-token`,
   `GET /api/billing/account/locked-export/download?token=`; a worker on

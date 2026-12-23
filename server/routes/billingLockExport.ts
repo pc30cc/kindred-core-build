@@ -26,6 +26,7 @@ import {
   readLockExportArtifact,
   type LockExportRow,
 } from '../services/billing/locks/exportWorker.js';
+import { PrivacyStorageRefused } from '../services/privacy/storageResolver.js';
 
 export const billingLockExportRouter = Router();
 
@@ -72,6 +73,8 @@ async function latestJob(req: Request, workspaceId: string): Promise<LockExportR
 }
 
 function failed(res: Response, e: unknown) {
+  // The storage that holds the file may not be used now: the file is not gone.
+  if (e instanceof PrivacyStorageRefused) return res.status(503).json({ error: 'EXPORT_UNAVAILABLE' });
   if (missingTable(e as { code?: string; message?: string })) return res.status(503).json({ error: 'EXPORT_UNAVAILABLE' });
   console.error('[billing-lock-export]', e instanceof Error ? e.message : e);
   return res.status(500).json({ error: 'INTERNAL_ERROR' });

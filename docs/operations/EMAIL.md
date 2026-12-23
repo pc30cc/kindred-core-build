@@ -382,9 +382,9 @@ codes that share them).
 
   | Report | Suppression |
   | --- | --- |
-  | Hard bounce with status 5.1.x (no such address; Resend's `NoEmail`, SendGrid's dropped `Invalid`) | for good |
+  | Hard bounce with status 5.1.x (no such address; not 5.1.7 and 5.1.8; Resend's `NoEmail`, SendGrid's dropped `Invalid`) | for good |
   | Hard bounce about the mailbox or its domain (5.2.x: disabled, full; 5.4.4: no mail route), or one without a status (Resend's `Permanent`, SendGrid's `bounce`, SendGrid's dropped `Bounced Address`) | 30 days |
-  | Hard bounce about our sending, not the address (5.7.x: IP reputation, SPF, DKIM, DMARC, a policy; 5.0.0, 5.3.x to 5.6.x) | nothing; the console names the statuses, and the relay's watcher alerts Telegram |
+  | Hard bounce about our sending, not the address (5.7.x: IP reputation, SPF, DKIM, DMARC, a policy; 5.1.7 and 5.1.8: our sender address or its domain; 5.2.3: the message's size; 5.0.0, 5.3.x to 5.6.x) | nothing; the console names the statuses, and the relay's watcher alerts Telegram |
   | Complaint (Resend `email.complained`, SendGrid `spamreport` or dropped `Spam Reporting Address`) | for good |
   | Soft bounce (4.x.x, Resend `Transient`, SendGrid `blocked`), deferral, delivery | nothing |
 

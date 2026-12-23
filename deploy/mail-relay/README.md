@@ -97,7 +97,8 @@ file and continues with the new one.
 - reports only a bounce about the address: 5.1.x (no such mailbox), 5.2.x
   (a mailbox disabled or full) and 5.4.4 (a domain with no mail route). A
   bounce about our sending (5.7.x: the relay's IP reputation, SPF, DKIM,
-  DMARC, a receiver's policy; and 5.0.0, 5.3.x to 5.6.x) says nothing about
+  DMARC, a receiver's policy; 5.1.7 and 5.1.8: our sender address or its
+  domain; 5.2.3: the message's size; and 5.0.0, 5.3.x to 5.6.x) says nothing about
   the address and is not reported: suppressing it would keep that address
   from every mail, resets included, for 30 days after the cause is fixed.
   It is logged and alerted instead, by recipient domain and status. The

@@ -14,7 +14,7 @@ import type { AnswerGuidance } from './assistant.js';
 export interface PlaygroundResult {
   action: 'answer' | 'handoff' | 'no_answer' | 'blocked';
   answer: string | null;
-  retrievedArticles: Array<{ id: string; kind: 'qna' | 'kb_article'; title: string; slug: string | null; locale: string | null; score: number }>;
+  retrievedArticles: Array<{ id: string; kind: 'qna' | 'kb_article'; /** What it really is (a page, a file…); absent from an older server. */ sourceType?: string; title: string; slug: string | null; locale: string | null; score: number }>;
   confidence: number;
   /** Absent when the workspace's plan does not let it choose its AI model (no model is named then). */
   provider?: string | null;
@@ -142,7 +142,7 @@ export interface TestRunResult {
   };
   guidanceRulesApplied?: Array<{ id: string; title: string; type: string }>;
   retrieval: { query: string; sourceCount: number };
-  selectedSources: Array<{ id: string; kind: string; title: string; slug: string | null; locale: string | null; score: number }>;
+  selectedSources: Array<{ id: string; kind: string; /** What it really is (a page, a file…); absent from an older server. */ sourceType?: string; title: string; slug: string | null; locale: string | null; score: number }>;
   routingRulesMatched: Array<{ id: string; name: string; trigger_type?: string; action_type?: string }>;
   routing?: {
     matchedRuleIds: string[];

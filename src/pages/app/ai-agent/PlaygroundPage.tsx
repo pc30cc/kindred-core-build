@@ -32,10 +32,24 @@ const REASON: Record<string, TranslationKey> = {
   no_sources: 'aiAgent.playground.reason.no_sources',
   low_confidence: 'aiAgent.playground.reason.low_confidence',
   routing_handoff: 'aiAgent.playground.reason.routing_handoff',
+  // The answer strategy's own reasons (server/services/ai-agent/answerStrategy.ts).
+  conflicting_sources: 'aiAgent.adv.testRun.reason.conflicting_sources',
+  exact_qna_match: 'aiAgent.adv.testRun.reason.exact_qna_match',
+  strong_kb_match: 'aiAgent.adv.testRun.reason.strong_kb_match',
+  medium_kb_match: 'aiAgent.adv.testRun.reason.medium_kb_match',
+  weak_evidence_only: 'aiAgent.adv.testRun.reason.weak_evidence_only',
+  no_verified_info_silent: 'aiAgent.adv.testRun.reason.no_verified_info_silent',
+  insufficient_verified_info_requires_human: 'aiAgent.adv.testRun.reason.insufficient_verified_info_requires_human',
+  owner_policy_low_confidence: 'aiAgent.adv.testRun.reason.owner_policy_low_confidence',
+  no_verified_evidence: 'aiAgent.adv.testRun.reason.no_verified_evidence',
 };
 const KIND: Record<string, TranslationKey> = {
   qna: 'aiAgent.playground.kind.qna',
   kb_article: 'aiAgent.playground.kind.kb_article',
+  learned_qna: 'aiAgent.codes.sourceType.learned_qna',
+  web_page: 'aiAgent.codes.sourceType.web_page',
+  file: 'aiAgent.codes.sourceType.file',
+  business_profile: 'aiAgent.adv.testRun.sourceTypeBusinessProfile',
 };
 const LANGUAGE: Record<string, TranslationKey> = {
   en: 'aiAgent.playground.lang.en',
@@ -258,7 +272,7 @@ export default function PlaygroundPage() {
                           {result.retrievedArticles.map((a) => (
                             <div key={a.id} className="flex items-center justify-between gap-2 text-xs rounded-md border px-2.5 py-1.5">
                               <span className="truncate">{a.title}</span>
-                              <Badge variant="secondary" className="shrink-0 text-[10px]">{t('aiAgent.playground.format.scoreBullet', { label: codeLabel(t, KIND, a.kind), value: percent(a.score) })}</Badge>
+                              <Badge variant="secondary" className="shrink-0 text-[10px]">{t('aiAgent.playground.format.scoreBullet', { label: codeLabel(t, KIND, a.sourceType ?? a.kind), value: percent(a.score) })}</Badge>
                             </div>
                           ))}
                         </div>
@@ -314,7 +328,7 @@ export default function PlaygroundPage() {
                           {dryResult.selectedSources.map((s) => (
                             <div key={s.id} className="flex items-center justify-between text-xs rounded-md border px-2 py-1">
                               <span className="truncate">{s.title}</span>
-                              <Badge variant="outline" className="text-[10px]">{t('aiAgent.playground.format.scoreDot', { label: codeLabel(t, KIND, s.kind), value: percent(s.score) })}</Badge>
+                              <Badge variant="outline" className="text-[10px]">{t('aiAgent.playground.format.scoreDot', { label: codeLabel(t, KIND, s.sourceType ?? s.kind), value: percent(s.score) })}</Badge>
                             </div>
                           ))}
                         </div>

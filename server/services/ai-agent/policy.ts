@@ -1,65 +1,7 @@
 /**
- * AI Agent — decision policy. Pure functions, no IO.
+ * AI Agent — the check of a finished reply. Pure functions, no IO. (Whether
+ * a turn is answered at all: answerStrategy.ts and runtimePolicy.ts.)
  */
-import type { AgentSettings } from './settings.js';
-import type { RetrievedSource } from './retrieval.js';
-import { resolveHumanRequestSignal } from './humanRequest.js';
-import { decideHandoff, resolveHandoffPolicy, resolveMaxAssistAttempts } from './handoffPolicy.js';
-
-export type DecisionAction = 'answer' | 'handoff' | 'no_answer' | 'blocked';
-
-export interface DecisionInput {
-  settings: AgentSettings;
-  question: string;
-  sources: RetrievedSource[];
-}
-
-export interface Decision {
-  action: DecisionAction;
-  reason?: string;
-  confidence: number;
-  topScore: number;
-}
-
-/**
- * Explicit human request. Delegates to the canonical intent resolver — raw
- * substring matching over generic keyword lists caused false handoffs on
- * ordinary questions that merely mention "پشتیبان" / "agent".
- */
-export function isHumanRequest(text: string, keywords: string[]): boolean {
-  return resolveHumanRequestSignal({ text, configuredKeywords: keywords || [] }).explicit;
-}
-
-export function decide({ settings, question, sources }: DecisionInput): Decision {
-  const topScore = sources[0]?.score || 0;
-  // crude confidence proxy in [0,1]
-  const confidence = Math.min(1, topScore);
-
-  // A request for a person, as the runtime decides a conversation's first
-  // one (handoffPolicy.ts): 'immediate' hands over; 'assist_first' and
-  // 'adaptive' make one attempt instead, unless the visitor rejects the AI
-  // or no attempt is allowed. A preview has no conversation memory.
-  if (settings.handoff_on_human_request && isHumanRequest(question, settings.handoff_keywords)) {
-    const first = decideHandoff({
-      policy: resolveHandoffPolicy(settings),
-      explicitHumanRequest: true,
-      visitorText: question,
-      memory: { handoffRequestCount: 0, assistAttemptCount: 0, resolutionAttempts: [], failedResources: [] },
-      maxAssistAttempts: resolveMaxAssistAttempts(settings),
-    });
-    if (first.kind === 'handoff') return { action: 'handoff', reason: 'human_request', confidence, topScore };
-  }
-  if (sources.length === 0) {
-    if (settings.answer_only_from_kb || settings.handoff_when_no_kb_match) {
-      return { action: 'handoff', reason: 'no_kb_match', confidence, topScore };
-    }
-    return { action: 'no_answer', reason: 'no_sources', confidence, topScore };
-  }
-  if (settings.handoff_on_low_confidence && confidence < settings.confidence_threshold) {
-    return { action: 'handoff', reason: 'low_confidence', confidence, topScore };
-  }
-  return { action: 'answer', confidence, topScore };
-}
 
 /**
  * Multilingual "the model gave up" detector. The English-only version let

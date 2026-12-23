@@ -28,7 +28,7 @@ import {
   decideStrategy, thresholdsForStyle, countClarificationAttempts,
 } from '../../../server/services/ai-agent/answerStrategy.js';
 import { resolveHandoffPolicy, resolveMaxAssistAttempts } from '../../../server/services/ai-agent/handoffPolicy.js';
-import { decide } from '../../../server/services/ai-agent/policy.js';
+import { decidePreview } from '../../../server/services/ai-agent/previewTurn.js';
 import { mergeInstructions } from '../../../server/services/ai-agent/settings.js';
 import type { AgentSettings } from '../../../server/services/ai-agent/settings.js';
 import type { RetrievedSource } from '../../../server/services/ai-agent/retrieval.js';
@@ -278,9 +278,9 @@ describe('handoff policy — NULL is the legacy "at once"; the switch says on or
   });
 });
 
-describe('the dry run and the playground (policy.decide) give the runtime\'s first-turn verdict', () => {
+describe('the dry run and the playground (previewTurn.decidePreview) give the runtime\'s first-turn verdict', () => {
   const ask = (overrides: Record<string, unknown>, question = 'I want to talk to a human') =>
-    decide({ settings: settings({ handoff_when_no_kb_match: false, answer_only_from_kb: false, ...overrides }), question, sources: [] }).action;
+    decidePreview({ settings: settings({ handoff_when_no_kb_match: false, answer_only_from_kb: false, ...overrides }), question, sources: [], hybridUsed: false }).action;
 
   it("legacy and 'immediate' hand over; 'assist_first' and 'adaptive' make their attempt first", () => {
     expect(ask({ handoff_policy: null })).toBe('handoff');

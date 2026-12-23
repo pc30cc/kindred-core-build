@@ -2937,6 +2937,8 @@ const fa: TranslationKeys = {
     pointerTitle: 'می‌خواهید دسترسی صورتحساب، سئو یا تحلیل بدهید؟',
     pointerTextBefore: 'دسترسی‌های داخلی را در ',
     toastDeptDeleted: 'دپارتمان حذف شد',
+    toastDeptInvited: 'یک دعوت‌نامهٔ باز هنوز این دپارتمان را دارد. اول آن دعوت‌نامه را ویرایش یا لغو کنید، بعد دپارتمان را حذف کنید.',
+    toastDeptDeleteFailed: 'دپارتمان حذف نشد. دوباره تلاش کنید.',
     toastDeptCreated: 'دپارتمان ساخته شد',
     toastDeptUpdated: 'دپارتمان به‌روزرسانی شد',
     toastMemberRemoved: 'عضو حذف شد',

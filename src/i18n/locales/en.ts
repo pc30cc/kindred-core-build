@@ -2951,6 +2951,8 @@ const en = {
     pointerTitle: 'Need to grant billing, SEO, or analytics access?',
     pointerTextBefore: 'Manage internal access on ',
     toastDeptDeleted: 'Department deleted',
+    toastDeptInvited: 'An open invitation still names this department. Edit or revoke that invitation first, then delete the department.',
+    toastDeptDeleteFailed: 'The department could not be deleted. Please try again.',
     toastDeptCreated: 'Department created',
     toastDeptUpdated: 'Department updated',
     toastMemberRemoved: 'Member removed',

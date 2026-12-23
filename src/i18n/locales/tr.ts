@@ -2941,6 +2941,8 @@ const tr: TranslationKeys = {
     pointerTitle: 'Faturalama, SEO veya analiz erişimi mi vereceksiniz?',
     pointerTextBefore: 'Dahili erişimi şuradan yönetin: ',
     toastDeptDeleted: 'Departman silindi',
+    toastDeptInvited: 'Açık bir davette bu departman hâlâ seçili. Önce o daveti düzenleyin veya iptal edin, sonra departmanı silin.',
+    toastDeptDeleteFailed: 'Departman silinemedi. Lütfen tekrar deneyin.',
     toastDeptCreated: 'Departman oluşturuldu',
     toastDeptUpdated: 'Departman güncellendi',
     toastMemberRemoved: 'Üye kaldırıldı',

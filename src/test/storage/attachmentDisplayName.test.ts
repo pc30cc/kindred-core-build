@@ -17,6 +17,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.clien
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
   serverConfigOf: () => ({}),
+  requireUser: async () => 'u-operator',
   authorizeWorkspaceAccess: async () => ({ userId: 'u-operator', isAdmin: false, role: 'agent' }),
 }));
 vi.mock('../../../server/middleware/featureGating.js', () => ({
@@ -51,6 +52,7 @@ vi.mock('../../../server/services/widget/visitorIdentity.js', async (importOrigi
 const { attachmentDisplayName, attachmentKeyName } = await import('../../../server/services/attachmentFileName.js');
 const { conversationAttachmentsRouter } = await import('../../../server/routes/conversationAttachments.js');
 const { widgetAttachmentsRouter } = await import('../../../server/routes/widgetAttachments.js');
+const { platformSupportRouter } = await import('../../../server/routes/platformSupport.js');
 const { persistInboundAttachment } = await import('../../../server/services/channels/telegram/mediaIngest.js');
 
 const app = express();
@@ -58,6 +60,7 @@ app.use((req, _res, next) => { (req as unknown as { serverConfig: unknown }).ser
 app.use(express.json());
 app.use('/inbox', conversationAttachmentsRouter);
 app.use('/widget', widgetAttachmentsRouter);
+app.use('/support', platformSupportRouter);
 
 const stored = () => db.rows('conversation_attachments').at(-1) as Row;
 
@@ -130,6 +133,16 @@ describe('every place that stores a file keeps its name', () => {
     expectStored();
     stored().status = 'attached';
     const file = await request(app).get(`/inbox/${stored().id}/file?workspace_id=${WS}&disposition=attachment`);
+    expect(file.status).toBe(200);
+    expect(file.headers['content-disposition']).toContain(`filename*=UTF-8''${encodeURIComponent(NAME)}`);
+  });
+
+  it('a file the platform\'s support team sent, opened by the customer', async () => {
+    await request(app).post('/inbox/init').send({ workspace_id: WS, file_name: NAME, mime_type: 'application/pdf', size_bytes: 5 });
+    const conversationId = '1a2b3c4d-1f2a-4b3c-9d4e-5f6a7b8c9d0e';
+    Object.assign(stored(), { status: 'attached', conversation_id: conversationId });
+    db.rows('platform_support_threads').push({ id: 't-1', conversation_id: conversationId, user_id: 'u-operator', support_workspace_id: WS, thread_number: 1001 });
+    const file = await request(app).get(`/support/attachments/${stored().id}`);
     expect(file.status).toBe(200);
     expect(file.headers['content-disposition']).toContain(`filename*=UTF-8''${encodeURIComponent(NAME)}`);
   });

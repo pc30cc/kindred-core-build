@@ -1396,8 +1396,9 @@ final class CallKitBridge: NSObject, @preconcurrency CXProviderDelegate {
     }
 }
 
-/// Waiting on sign-out's requests no longer than it may, without cancelling
-/// them: each runs in a task of its own, and only the waiting stops.
+/// Waiting on requests no longer than it may, without cancelling them: each
+/// runs in a task of its own, and only the waiting stops. Sign-out's, and a
+/// visitor call's invitation being taken back (`CallSession.takeBack`).
 enum SignOutRace {
     /// Runs `work` and returns when it finishes or at `deadline`, whichever
     /// is first.

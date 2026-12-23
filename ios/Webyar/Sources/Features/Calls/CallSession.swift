@@ -128,6 +128,11 @@ final class CallSession {
     /// call's 30 s (`CallManager`), because the visitor's browser may still be
     /// loading the call and connecting through the relay.
     private static let joinTimeout: Duration = .seconds(45)
+    /// End was pressed on an invitation still out, and the server is being
+    /// asked what became of it (`takeBack`).
+    @ObservationIgnored private var takingBack = false
+    /// How long that answer is waited for.
+    private static let takeBackWait: TimeInterval = 3
     private var roomDelegate: RoomObserver?
     /// Whether a colleague call holds this phone's audio. A visitor who
     /// answered while the app was suspended is never joined beside one: the
@@ -183,6 +188,9 @@ final class CallSession {
             }
             do {
                 let invitation = try await api.invitation(id: invitationID)
+                // End was pressed while this read was out: what the
+                // invitation became is `takeBack`'s to act on.
+                guard !Task.isCancelled else { return }
                 if let sessionID = invitation.callSessionId, invitation.isJoined {
                     callSessionID = sessionID
                     // A colleague call started meanwhile (the app was asleep
@@ -403,9 +411,49 @@ final class CallSession {
         AudioManager.shared.isSpeakerOutputPreferred = isSpeakerOn
     }
 
-    /// Ends the call for both sides.
+    /// Ends the call for both sides. An invitation the visitor has not
+    /// answered, as far as this phone knows, is taken back first; pressed
+    /// again meanwhile, the call ends here at once.
     func hangUp() async {
-        await finish(.hungUp)
+        if phase == .waiting, !takingBack {
+            takeBack()
+        } else {
+            await finish(.hungUp)
+        }
+    }
+
+    /// Cancels the invitation, and goes by what the server says it is: the
+    /// visitor's answer can be a poll old before this phone hears it, and a
+    /// visitor who has joined is in a call. That call is joined, not shown as
+    /// ended. The server gets a moment to say so; past it, or on a failure,
+    /// the call ends here, and one that turns out joined is hung up.
+    private func takeBack() {
+        takingBack = true
+        pollTask?.cancel()
+        // A task of its own: the call ending here must not lose the answer.
+        let asking = Task { () -> String? in
+            guard let sessionID = try? await api.cancelInvitation(id: invitationID).joinedSessionID else { return nil }
+            if phase.isLive {
+                // From here on, ending the call hangs up on this session.
+                callSessionID = sessionID
+            } else {
+                try? await api.hangUp(callSessionID: sessionID)
+            }
+            return sessionID
+        }
+        pollTask = Task { [weak self] in
+            let answer = await SignOutRace.value(by: Date().addingTimeInterval(Self.takeBackWait)) { await asking.value }
+            guard let self, self.phase == .waiting else { return }
+            guard let sessionID = answer ?? nil else {
+                await self.finish(.hungUp)
+                return
+            }
+            guard !self.colleagueCallOn() else {
+                await self.finish(.failed(Self.colleagueCallReason))
+                return
+            }
+            await self.join(callSessionID: sessionID)
+        }
     }
 
     /// Called when the room itself dropped.
@@ -448,16 +496,19 @@ final class CallSession {
         // or dead link the request can take a minute, and the microphone and
         // camera must not stay on the visitor's screen that long after the
         // operator hung up (CallManager does the same for colleague calls).
-        let tell = Task { [api, callSessionID, invitationID] in
+        let tell = Task { [api, callSessionID, invitationID, takingBack] in
             if let callSessionID {
                 // Idempotent server-side, which is what makes it safe to send
                 // even when the visitor hung up first and the call is already
                 // over as far as the server is concerned.
                 try? await api.hangUp(callSessionID: callSessionID)
-            } else {
+            } else if !takingBack {
                 // Never answered: there is no session to end, only an offer to
-                // withdraw.
-                try? await api.cancelInvitation(id: invitationID)
+                // withdraw. A visitor who accepted it first is in a call
+                // nobody will come to, so it is hung up.
+                if let joined = try? await api.cancelInvitation(id: invitationID).joinedSessionID {
+                    try? await api.hangUp(callSessionID: joined)
+                }
             }
         }
         await teardown()

@@ -106,7 +106,9 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     func addNote(conversationID: String, workspaceID: String, body: String) async throws
     func deleteNote(conversationID: String, workspaceID: String, noteID: String) async throws
     func inviteToCall(conversationID: String, workspaceID: String, channel: CallChannel) async throws -> CallInvitation
-    func cancelInvitation(id: String) async throws
+    /// Answers with the invitation as it really is: `joined` when the visitor
+    /// accepted before the cancel landed.
+    func cancelInvitation(id: String) async throws -> CallInvitation
     func invitation(id: String) async throws -> CallInvitation
     func callToken(callSessionID: String, displayName: String?) async throws -> CallToken
     func hangUp(callSessionID: String) async throws

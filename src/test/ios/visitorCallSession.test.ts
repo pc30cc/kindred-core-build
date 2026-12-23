@@ -9,6 +9,8 @@
  * - the loudspeaker is what the button says from the first second, whatever
  *   the call before it chose (LiveKit keeps that choice for the whole app);
  * - a join that cannot go on ends through `finish`, which tells the server;
+ * - End on an invitation goes by the server's word on it: a visitor who has
+ *   joined is in a call, which is joined, or hung up once this side is over;
  * - an ended call's screen only ever closes itself, never a newer call's.
  *
  * There is no Xcode here: the sources are read as text; CI's ios.yml builds
@@ -94,6 +96,30 @@ describe('a visitor call on the iPhone that cannot be joined', () => {
   it('ends through finish, never by setting the phase alone', () => {
     expect(JOIN).toContain('await finish(.failed("no_server_url"))');
     expect(JOIN).not.toContain('phase = .ended');
+  });
+});
+
+describe('End on an invitation the visitor may just have accepted', () => {
+  it('reads what the server says the invitation is', () => {
+    const cancel = body(swift('Core/Networking/APIClient.swift'), 'func cancelInvitation(id: String) async throws -> CallInvitation {');
+    expect(cancel).toContain('perform(request, as: CallInvitationResponse.self).invitation');
+  });
+
+  it('joins a call the visitor is already in, and hangs it up when this side is over', () => {
+    const takeBack = body(SESSION, 'private func takeBack() {');
+    expect(takeBack).toMatch(/if phase\.isLive \{ callSessionID = sessionID \} else \{ try\? await api\.hangUp\(callSessionID: sessionID\) \}/);
+    expect(takeBack).toContain('await self.join(callSessionID: sessionID)');
+  });
+
+  it('leaves no visitor alone when the call ends another way while the offer is out', () => {
+    expect(FINISH).toMatch(
+      /else if !takingBack \{ if let joined = try\? await api\.cancelInvitation\(id: invitationID\)\.joinedSessionID \{ try\? await api\.hangUp\(callSessionID: joined\)/,
+    );
+  });
+
+  it('drops a read that was out when End was pressed', () => {
+    const wait = body(SESSION, 'private func waitForVisitor() async {');
+    expect(wait).toMatch(/try await api\.invitation\(id: invitationID\) guard !Task\.isCancelled else \{ return \}/);
   });
 });
 

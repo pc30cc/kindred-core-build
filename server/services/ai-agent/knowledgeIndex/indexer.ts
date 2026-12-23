@@ -4,6 +4,7 @@
  * Idempotent. Skips re-embedding when content_hash hasn't changed. Marks any
  * orphaned chunks (chunk_index >= newCount) as deleted.
  */
+import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import type { Chunk } from './chunker.js';
@@ -58,7 +59,9 @@ export interface IndexSourceResult {
 /**
  * AI billing — background KB indexing is billable provider work. When the
  * caller did not open a Run (most background paths), a standalone Run is
- * opened for this source so the embedding usage is never lost.
+ * opened for this source so the embedding usage is never lost. One indexing
+ * job is one operation with a key of its own: what is embedded again after an
+ * edit is paid like the first time.
  *
  * Uses `beginAiRunGuarded`, not raw `beginAiRun`: under METER_ONLY a billing
  * outage degrades to null (indexing keeps working, the miss is audited);
@@ -75,10 +78,11 @@ async function ensureIndexingRun(
   embedder?: EmbeddingProvider,
 ): Promise<import('../../ai-billing/runContext.js').AiRunContext | null> {
   const { beginAiRunGuarded } = await import('../../ai-billing/runContext.js');
+  const jobId = randomUUID();
   return await beginAiRunGuarded(config, {
     workspaceId,
-    operationKey: `kb_index:${sourceType}:${sourceId}:${new Date().toISOString().slice(0, 13)}`,
-    payload: { workspaceId, sourceType, sourceId },
+    operationKey: `kb_index:${sourceType}:${sourceId}:${jobId}`,
+    payload: { workspaceId, sourceType, sourceId, jobId },
     entryPoint: 'kb_index',
     estimate: embedder
       ? { promptChars: 0, provider: embedder.name, model: embedder.model }

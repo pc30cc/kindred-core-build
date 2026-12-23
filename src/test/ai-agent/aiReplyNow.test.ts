@@ -268,6 +268,8 @@ describe('C — idempotency', () => {
     await replyNowWithGuidance(config, { workspaceId: WS, conversationId: CONV, operatorId: OPERATOR, idempotencyKey: 'k1' });
     await replyNowWithGuidance(config, { workspaceId: WS, conversationId: CONV, operatorId: OPERATOR, idempotencyKey: 'k2' });
     expect(engineCalls).toHaveLength(2);
+    // Each press is billed on its own: the engine gets the press's own id.
+    expect(engineCalls.map((c) => c.operatorRequestId)).toEqual(['k1', 'k2']);
   });
 });
 

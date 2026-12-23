@@ -330,6 +330,7 @@ async function runReplyNow(
     visitorMessageId: eligibility.visitorMessage.id,
     question: eligibility.visitorMessage.body,
     operatorReplyNow: true,
+    operatorRequestId: input.idempotencyKey ?? null,
     operatorId: input.operatorId,
   });
 

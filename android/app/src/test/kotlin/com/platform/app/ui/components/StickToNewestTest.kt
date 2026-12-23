@@ -12,12 +12,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +88,24 @@ class StickToNewestTest {
         assertTrue("the list stopped short of its own end", !canScrollForward)
     }
 
+    /** A photo that decodes while the operator reads above it must not pull them down. */
+    @Test
+    fun `a list scrolled back without a finger stays there while the newest row grows`() {
+        var tall by mutableStateOf(false)
+        compose.setContent { Feed(lastRowHeight = if (tall) 420.dp else 60.dp) }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("feed").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -900f) }
+        compose.waitForIdle()
+        val first = compose.runOnIdle { listState.firstVisibleItemIndex }
+
+        tall = true
+        compose.waitForIdle()
+
+        assertTrue("the list went back to its end", canScrollForward)
+        assertEquals(first, compose.runOnIdle { listState.firstVisibleItemIndex })
+    }
+
     private lateinit var listState: LazyListState
 
     /** Read on the composition's thread, which is where the state lives. */
@@ -93,8 +115,8 @@ class StickToNewestTest {
     @Composable
     private fun Feed(lastRowHeight: Dp) {
         listState = rememberLazyListState()
-        StickToNewest(listState, rows)
-        LazyColumn(state = listState, modifier = Modifier.size(320.dp, 600.dp)) {
+        val readingBack = rememberStickToNewest(listState, rows, newestKey = rows - 1)
+        LazyColumn(state = listState, modifier = Modifier.size(320.dp, 600.dp).nestedScroll(readingBack).testTag("feed")) {
             items(rows) { index ->
                 Box(
                     Modifier

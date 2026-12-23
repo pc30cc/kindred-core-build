@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useCallCenterCapabilities } from '@/hooks/useCallCenter';
+import { useCallCenterCapabilities, useCallCenterRecordings } from '@/hooks/useCallCenter';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { callCenterApi } from '@/lib/call-center-api';
@@ -10,6 +10,7 @@ import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation } from '@/i18n';
 import { recordingTypeLabel } from '@/features/calls/callLabels';
+import { LoadMoreRow } from '@/features/calls/callCenterUi';
 
 type WorkspaceRec = Awaited<
   ReturnType<typeof callCenterApi.listWorkspaceRecordings>
@@ -160,34 +161,19 @@ export default function RecordingsPage() {
   const { workspace } = useActiveWorkspace();
   const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const [filter, setFilter] = useState<'all' | 'audio' | 'video'>('all');
-  const [state, setState] = useState<{
-    loading: boolean;
-    error: string | null;
-    recordings: WorkspaceRec[] | null;
-  }>({ loading: true, error: null, recordings: null });
 
   const recordingOn =
     !!caps?.recording?.enabled_by_platform && !!caps?.recording?.enabled_by_plan;
 
-  useEffect(() => {
-    if (!workspace?.id || !recordingOn) return;
-    let cancelled = false;
-    setState({ loading: true, error: null, recordings: null });
-    callCenterApi
-      .listWorkspaceRecordings(workspace.id, { limit: 100 })
-      .then((r) => { if (!cancelled) setState({ loading: false, error: null, recordings: r.recordings }); })
-      .catch((e) => { if (!cancelled) setState({ loading: false, error: String(e?.message || e), recordings: null }); });
-    return () => { cancelled = true; };
-  }, [workspace?.id, recordingOn]);
+  const list = useCallCenterRecordings(workspace?.id, recordingOn);
 
   const filtered = useMemo(() => {
-    if (!state.recordings) return [];
-    return state.recordings.filter((r) => {
+    return list.recordings.filter((r) => {
       if (filter === 'all') return true;
       const v = isVideoRecording(r.recording_type);
       return filter === 'video' ? v : !v;
     });
-  }, [state.recordings, filter]);
+  }, [list.recordings, filter]);
 
   if (!recordingOn) {
     return (
@@ -224,15 +210,15 @@ export default function RecordingsPage() {
         ))}
       </div>
 
-      {state.loading && (
+      {list.isPending && (
         <p className="text-sm text-muted-foreground">{t('callCenter.calls.loadingRecordings')}</p>
       )}
-      {state.error && (
+      {list.error && (
         <Card className="p-3 text-sm text-destructive border-destructive/40 bg-destructive/5">
-          {t('callCenter.recordingsPage.loadFailed')}: {state.error}
+          {t('callCenter.recordingsPage.loadFailed')}: {list.error.message}
         </Card>
       )}
-      {!state.loading && !state.error && filtered.length === 0 && (
+      {list.data && !list.error && !list.hasNextPage && filtered.length === 0 && (
         <Card className="p-6 text-sm text-muted-foreground text-center">
           {t('callCenter.recordingsPage.empty')}
         </Card>
@@ -243,6 +229,14 @@ export default function RecordingsPage() {
           <RecordingRow key={rec.id} workspaceId={workspace.id} rec={rec} />
         ))}
       </div>
+
+      <LoadMoreRow
+        hasMore={list.hasNextPage}
+        loading={list.isFetchingNextPage}
+        onLoadMore={() => void list.fetchNextPage()}
+        note={t('callCenter.common.loadedSoFar', { count: list.recordings.length })}
+        label={t('callCenter.common.loadMore')}
+      />
     </div>
   );
 }

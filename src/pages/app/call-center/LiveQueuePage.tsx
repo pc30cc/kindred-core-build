@@ -191,7 +191,8 @@ function VisitorCallHistory({
   logHref: string;
 }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useCallCenterCalls(workspaceId);
+  // The server looks through every call, not the newest page of the log.
+  const { data, isLoading } = useCallCenterCalls(workspaceId, { sameVisitorAs: currentCallId, limit: 50 });
 
   const history = useMemo(() => {
     const all = data?.calls || [];

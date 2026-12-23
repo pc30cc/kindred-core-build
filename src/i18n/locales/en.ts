@@ -3842,6 +3842,8 @@ const en = {
       businessHoursPlaceholder: 'Set weekly business hours and holiday overrides in the workspace schedule settings.',
     },
     common: {
+      loadMore: 'Load more',
+      loadedSoFar: '{{count}} loaded so far. Older ones are further down the list.',
       loading: 'Loading…',
       save: 'Save',
       saveChanges: 'Save changes',
@@ -4050,6 +4052,8 @@ const en = {
         created: 'Created',
       },
       noMatches: 'No calls match your filters.',
+      loadFailed: 'Could not load the calls. Try again in a moment.',
+      totalsCoverLoaded: 'These totals cover the {{count}} newest calls loaded so far.',
       callDetail: 'Call detail',
       endCall: 'End call',
       copyId: 'Copy ID',

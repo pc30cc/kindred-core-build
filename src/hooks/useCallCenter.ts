@@ -1,6 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { callCenterApi, callCenterAdminApi } from '@/lib/call-center-api';
 import type {
+  CallLogFilters,
   CallCenterWorkspaceSettings,
   CallCenterPlatformSettings,
   CreateDepartmentPayload,
@@ -49,12 +51,53 @@ export function useCallCenterQueue(workspaceId?: string | null) {
     refetchInterval: 5000,
   });
 }
-export function useCallCenterCalls(workspaceId?: string | null, filters?: { status?: string }) {
+export function useCallCenterCalls(workspaceId?: string | null, filters?: CallLogFilters & { limit?: number }) {
   return useQuery({
     queryKey: ['call-center', 'calls', workspaceId, filters],
     enabled: !!workspaceId,
     queryFn: () => callCenterApi.listCalls(workspaceId!, filters),
   });
+}
+/** Rows a page of the call log and of the recordings asks for. */
+export const CALL_LOG_PAGE = 50;
+export const RECORDINGS_PAGE = 100;
+
+/**
+ * Pages of one newest-first list as one list. A call that starts between two
+ * pages moves every later row down by one, so a row can come twice.
+ */
+function joinPages<T extends { id: string }>(pages: T[][] | undefined): T[] {
+  const byId = new Map<string, T>();
+  for (const row of (pages ?? []).flat()) if (!byId.has(row.id)) byId.set(row.id, row);
+  return [...byId.values()];
+}
+
+/** The call log, page by page: `calls` is everything loaded so far. */
+export function useCallCenterCallLog(workspaceId: string | null | undefined, filters: CallLogFilters) {
+  const query = useInfiniteQuery({
+    queryKey: ['call-center', 'calls', workspaceId, 'log', filters],
+    enabled: !!workspaceId,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) =>
+      (await callCenterApi.listCalls(workspaceId!, { ...filters, limit: CALL_LOG_PAGE, offset: pageParam })).calls,
+    getNextPageParam: (last, pages) => (last.length < CALL_LOG_PAGE ? undefined : pages.length * CALL_LOG_PAGE),
+    // The last list stays while a new filter loads; another workspace's never.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === workspaceId ? previous : undefined),
+  });
+  const calls = useMemo(() => joinPages(query.data?.pages), [query.data]);
+  return { ...query, calls };
+}
+export function useCallCenterRecordings(workspaceId: string | null | undefined, enabled: boolean) {
+  const query = useInfiniteQuery({
+    queryKey: ['call-center', 'recordings', workspaceId],
+    enabled: !!workspaceId && enabled,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) =>
+      (await callCenterApi.listWorkspaceRecordings(workspaceId!, { limit: RECORDINGS_PAGE, offset: pageParam })).recordings,
+    getNextPageParam: (last, pages) => (last.length < RECORDINGS_PAGE ? undefined : pages.length * RECORDINGS_PAGE),
+  });
+  const recordings = useMemo(() => joinPages(query.data?.pages), [query.data]);
+  return { ...query, recordings };
 }
 export function useCallCenterCall(workspaceId?: string | null, callId?: string | null) {
   return useQuery({

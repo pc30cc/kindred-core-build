@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useCallCenterCalls, useCallCenterCall } from '@/hooks/useCallCenter';
+import { useCallCenterCallLog, useCallCenterCall } from '@/hooks/useCallCenter';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { callCenterApi } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
-import { Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
+import { AlertTriangle, Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
@@ -17,7 +17,7 @@ import {
   callEventLabel, callStateLabel, endReasonLabel, recordingStateLabel, recordingTypeLabel,
 } from '@/features/calls/callLabels';
 import {
-  EmptyState, MetricTile, Panel, SectionHeading, StatusChip, type Tone,
+  EmptyState, LoadMoreRow, MetricTile, Panel, PanelSkeleton, SectionHeading, StatusChip, type Tone,
 } from '@/features/calls/callCenterUi';
 import { VisitorNetworkCard, VisitorNetworkInline } from '@/features/visitors/VisitorNetworkCard';
 import { useVisitorNetworkBatchBySession } from '@/hooks/useVisitorNetwork';
@@ -396,7 +396,18 @@ export default function CallsPage() {
   const [pickedCalls, setPickedCalls] = useState<Set<string>>(new Set());
   const [wsZipBusy, setWsZipBusy] = useState(false);
   const qc = useQueryClient();
-  const { data } = useCallCenterCalls(workspace?.id, { status: status === 'all' ? undefined : status });
+  const [searchText, setSearchText] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setSearchText(search.trim()), 300);
+    return () => clearTimeout(id);
+  }, [search]);
+  // The server filters: a call further back than the rows on screen is found.
+  const log = useCallCenterCallLog(workspace?.id, {
+    status: status === 'all' ? undefined : status,
+    type: type === 'all' ? undefined : type,
+    search: searchText || undefined,
+  });
+  const filtered = log.calls;
   const { data: detail } = useCallCenterCall(workspace?.id, selected);
 
   async function endCall(id: string) {
@@ -404,18 +415,6 @@ export default function CallsPage() {
     await callCenterApi.endCall(workspace.id, id);
     qc.invalidateQueries({ queryKey: ['call-center'] });
   }
-
-  const allCalls = data?.calls || [];
-  const filtered = useMemo(() => allCalls.filter((c) => {
-    if (type !== 'all' && c.call_type !== type) return false;
-    if (search) {
-      const s = search.toLowerCase();
-      if (!(c.visitor_name || '').toLowerCase().includes(s) &&
-          !(c.visitor_email || '').toLowerCase().includes(s) &&
-          !(c.visitor_phone || '').toLowerCase().includes(s)) return false;
-    }
-    return true;
-  }), [allCalls, type, search]);
 
   // ONE batched network read for the whole page (list rows + detail sheet).
   const sessionIds = useMemo(
@@ -593,6 +592,12 @@ export default function CallsPage() {
         />
       </div>
 
+      {log.hasNextPage && (
+        <p className="px-1 text-xs text-muted-foreground">
+          {t('callCenter.calls.totalsCoverLoaded', { count: filtered.length })}
+        </p>
+      )}
+
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="text-xs text-muted-foreground">
           {pickedCalls.size > 0
@@ -712,13 +717,27 @@ export default function CallsPage() {
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={8}>
-                  <EmptyState icon={Search} title={t('callCenter.calls.noMatches')} />
+                  {log.isError ? (
+                    <EmptyState icon={AlertTriangle} title={t('callCenter.calls.loadFailed')} />
+                  ) : log.data ? (
+                    <EmptyState icon={Search} title={t('callCenter.calls.noMatches')} />
+                  ) : (
+                    <PanelSkeleton rows={3} className="p-3" />
+                  )}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </Panel>
+
+      <LoadMoreRow
+        hasMore={log.hasNextPage}
+        loading={log.isFetchingNextPage}
+        onLoadMore={() => void log.fetchNextPage()}
+        note={t('callCenter.common.loadedSoFar', { count: filtered.length })}
+        label={t('callCenter.common.loadMore')}
+      />
 
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent className="w-[480px] sm:max-w-[480px] overflow-y-auto">

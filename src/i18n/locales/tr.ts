@@ -3829,6 +3829,8 @@ const tr: TranslationKeys = {
       businessHoursPlaceholder: 'Haftalık çalışma saatlerini ve tatil istisnalarını çalışma alanı zamanlama ayarlarından belirleyin.',
     },
     common: {
+      loadMore: 'Daha fazla yükle',
+      loadedSoFar: 'Şimdiye kadar {{count}} kayıt yüklendi. Daha eskileri listenin devamında.',
       loading: 'Yükleniyor…',
       save: 'Kaydet',
       saveChanges: 'Değişiklikleri kaydet',
@@ -4037,6 +4039,8 @@ const tr: TranslationKeys = {
         created: 'Oluşturuldu',
       },
       noMatches: 'Filtrenizle eşleşen çağrı yok.',
+      loadFailed: 'Çağrılar yüklenemedi. Birazdan tekrar deneyin.',
+      totalsCoverLoaded: 'Bu toplamlar şimdiye kadar yüklenen en yeni {{count}} çağrıyı kapsar.',
       callDetail: 'Çağrı ayrıntısı',
       endCall: 'Çağrıyı bitir',
       copyId: 'ID kopyala',

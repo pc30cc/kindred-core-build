@@ -43,6 +43,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCalls: () => ({ data: { calls: state.call ? [state.call] : [] } }),
+  useCallCenterCallLog: () => ({ data: {}, calls: state.call ? [state.call] : [], hasNextPage: false }),
   useCallCenterCall: (_ws: string, id: string | null) => ({
     data: id && state.call ? { call: state.call, events: [], rating: null } : undefined,
   }),

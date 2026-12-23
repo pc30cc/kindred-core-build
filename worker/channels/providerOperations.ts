@@ -106,11 +106,21 @@ function fail(err: unknown): { code: string; message: string } {
   };
 }
 
-/** Whether the provider, or the way to it, may answer when asked again. */
+/** Whether what failed (the provider, Core, the way to either) may work when asked again. */
 function mayPass(err: unknown): boolean {
   if (err instanceof TelegramApiError) return err.retryable;
-  return (err as { permanent?: unknown } | null | undefined)?.permanent !== true;
+  const { permanent, status } = (err ?? {}) as { permanent?: unknown; status?: unknown };
+  if (permanent === true) return false;
+  return typeof status !== 'number' || status >= 500 || status === 429 || status === 408;
 }
+
+/** The run of the job behind an operation. */
+export type OperationRun = {
+  /** No attempt is left after this one. */
+  lastAttempt?: boolean;
+  /** What earlier attempts of the job got done, kept on its row. */
+  progress?: { read: () => unknown; save: (done: unknown) => Promise<void> };
+};
 
 /**
  * Runs one operation end to end and reports the outcome to Core.
@@ -122,7 +132,7 @@ function mayPass(err: unknown): boolean {
 export async function executeProviderOperation(
   ctx: OperationContext,
   operationId: string,
-  { lastAttempt = false }: { lastAttempt?: boolean } = {},
+  { lastAttempt = false, progress }: OperationRun = {},
 ): Promise<void> {
   const { operation } = (await ctx.coreGet(`/internal/channels/operations/${operationId}`)) as {
     operation: ProviderOperationRecord;
@@ -144,7 +154,7 @@ export async function executeProviderOperation(
     case 'profile_sync':
       return runProfileSync(ctx, operation);
     case 'media_fetch':
-      return runMediaFetch(ctx, operation);
+      return runMediaFetch(ctx, operation, lastAttempt, progress);
     case 'avatar_fetch':
       return runAvatarFetch(ctx, operation);
     default:
@@ -444,7 +454,12 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
 
 // ── media ─────────────────────────────────────────────────────────────
 
-async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
+async function runMediaFetch(
+  ctx: OperationContext,
+  operation: ProviderOperationRecord,
+  lastAttempt: boolean,
+  progress: OperationRun['progress'],
+): Promise<void> {
   const integrationId = requireIntegration(operation);
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
@@ -452,15 +467,19 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
   const request = (operation.request ?? {}) as any;
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
   const attachments: any[] = Array.isArray(request.attachments) ? request.attachments : [];
-  const outcomes: any[] = [];
+  // A file that is stored, or cannot be had, is settled: a later attempt of
+  // the job goes on with the others only.
+  const saved = progress?.read();
+  const outcomes: any[] = Array.isArray(saved) ? [...saved] : [];
+  let unsettled: unknown = null;
 
   for (const attachment of attachments) {
     const fileId = String(attachment?.file_id ?? '');
     const kind = String(attachment?.kind ?? 'document');
-    if (!fileId) continue;
+    if (!fileId || outcomes.some((outcome) => outcome?.fileId === fileId)) continue;
     try {
       const meta = await api.getFile(token, fileId);
-      if (meta.file_size && meta.file_size > maxBytes) throw new Error('file_too_large');
+      if (meta.file_size && meta.file_size > maxBytes) throw new PermanentOperationError('file_too_large', 'file_too_large');
       const bytes = await api.downloadFile(token, meta.file_path, maxBytes);
 
       // Core validates and persists; only bot-agnostic metadata crosses.
@@ -480,9 +499,18 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
       );
       outcomes.push(response?.outcome ?? { fileId, kind, status: 'stored' });
     } catch (err) {
+      // A Core that is being replaced costs no attempt, so the last one waits
+      // for it as well.
+      if ((err as { infrastructure?: unknown } | null | undefined)?.infrastructure === true) throw err;
+      if (!lastAttempt && mayPass(err)) {
+        unsettled ??= err;
+        continue;
+      }
       outcomes.push({ fileId, kind, status: 'failed', error: fail(err).message.slice(0, 200) });
     }
+    await progress?.save(outcomes);
   }
+  if (unsettled) throw unsettled;
 
   await report(ctx, operation, { status: 'succeeded', result: { outcomes } });
 }

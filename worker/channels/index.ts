@@ -460,6 +460,7 @@ async function coreGet<T = unknown>(path: string): Promise<T> {
  * Streams raw provider bytes to Core. This is the ONLY path by which provider
  * media crosses the network boundary; Core validates and persists it.
  */
+/** Raw bytes to Core. A failure is classified like any other call's (coreFailure). */
 async function coreUpload<T = unknown>(path: string, bytes: Uint8Array, contentType: string): Promise<T> {
   const response = await fetch(`${coreBaseUrl}${path}`, {
     method: 'POST',
@@ -469,7 +470,7 @@ async function coreUpload<T = unknown>(path: string, bytes: Uint8Array, contentT
   });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 300);
-    throw new Error(`core media-ingest failed [${response.status}]: ${detail}`);
+    throw await coreFailure(path.split('?')[0], response, detail, 'post');
   }
   return (await response.json()) as T;
 }
@@ -574,8 +575,10 @@ export const OUTBOUND_MEDIA_NEXT = 'outbound_media_next';
 export const OUTBOUND_TEXT_NEXT = 'outbound_text_next';
 /** A bot screen (`provider_outbound_action`): how many of its messages went out. */
 export const OUTBOUND_ACTIONS_NEXT = 'outbound_actions_next';
+/** What earlier attempts of a provider operation's job got done (OperationRun). */
+const OPERATION_PROGRESS = 'operation_progress';
 
-/** Records chat-reply progress on the job; the claim must still be ours. */
+/** Records progress on the job; the claim must still be ours. */
 async function markOutboundProgress(job: ChannelJob, patch: Record<string, unknown>): Promise<void> {
   let held: boolean;
   try {
@@ -1315,7 +1318,13 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!operationId) {
         throw Object.assign(new Error('provider operation job without operation_id'), { permanent: true });
       }
-      await executeProviderOperation(operationContext(), operationId, { lastAttempt: job.attempt_count >= job.max_attempts });
+      await executeProviderOperation(operationContext(), operationId, {
+        lastAttempt: job.attempt_count >= job.max_attempts,
+        progress: {
+          read: () => payload[OPERATION_PROGRESS],
+          save: (done) => markOutboundProgress(job, { [OPERATION_PROGRESS]: done }),
+        },
+      });
       return;
     }
 

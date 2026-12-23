@@ -127,6 +127,10 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   connect asked for meanwhile finishes the open disconnect first, whichever job
   the Worker takes first. A reconnect that fails leaves the channel
   disconnected.
+- A customer's file whose fetch meets a rate limit, a timeout or a Core that is
+  being replaced is fetched again by the next attempts of the same job; files
+  already stored are not. Only a file that cannot be had, or one that still
+  fails on the last attempt, is shown as failed.
 - Uninstalling a plugin disconnects what it connected: a bot as above, a Gmail
   or Yahoo mailbox, every store of a commerce plugin.
 - A Gmail or Yahoo mailbox whose grant was taken back shows as disconnected

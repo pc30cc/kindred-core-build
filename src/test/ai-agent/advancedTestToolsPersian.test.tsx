@@ -116,6 +116,7 @@ const api = vi.hoisted(() => ({
   getTestRun: vi.fn(),
   runTestCase: vi.fn(),
   runBulkTests: vi.fn(),
+  runRegressionNow: vi.fn(),
   seedRecommendedTests: vi.fn(),
   updateTestCase: vi.fn(),
   createTestCase: vi.fn(),
@@ -129,11 +130,14 @@ const { default: TestCasesPage } = await import('@/pages/app/ai-agent/TestCasesP
 const { default: TestRunDetailPage } = await import('@/pages/app/ai-agent/TestRunDetailPage');
 const { default: RunInspectorPage } = await import('@/pages/app/ai-agent/RunInspectorPage');
 
+/** What a test may change of the answers below. */
+let enabledCases = 1;
+
 function resetApi() {
   api.listTestCases.mockResolvedValue({ items: [CASE, DISABLED_CASE] });
   api.listTestRuns.mockResolvedValue({ items: [RUN] });
   api.getTestSummary.mockResolvedValue({
-    total_cases: 2, enabled_cases: 1, last_24h_runs: 3, last_24h_passed: 1, last_24h_failed: 2,
+    total_cases: 12, enabled_cases: enabledCases, last_24h_runs: 3, last_24h_passed: 1, last_24h_failed: 2,
     last_24h_errored: 0, pass_rate: 0.33, failures_by_reason: {}, coverage_by_source_type: {},
   });
   api.getTestRun.mockResolvedValue({ item: RUN, test_case: CASE });
@@ -144,7 +148,7 @@ function resetApi() {
   api.suggestTestCaseFromTestRun.mockRejectedValue(Object.assign(new Error('duplicate'), { code: 'duplicate' }));
 }
 
-afterEach(() => { cleanup(); toastSpy.mockReset(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); toastSpy.mockReset(); vi.clearAllMocks(); enabledCases = 1; });
 
 function mount(ui: React.ReactElement, path: string, route: string, locale: 'fa' | 'en' | 'tr' = 'fa') {
   resetApi();
@@ -242,6 +246,39 @@ describe('Test cases in Persian', () => {
     await waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(3));
     expect(toastSpy.mock.calls[1][0].title).toBe('20 از 30 آزمون موفق بود');
     expect(toastSpy.mock.calls[2][0].description).toContain(fa.aiAgent.adv.testCases.seedSkip.no_active_parent_website);
+    expect(toastWords()).toEqual([]);
+  });
+});
+
+describe('"Run all" with more tests than one request holds', () => {
+  const press = async () => {
+    enabledCases = 11;
+    mount(
+      <Routes>
+        <Route path="test-cases" element={<TestCasesPage />} />
+        <Route path="regression-runs" element={<p>batches</p>} />
+      </Routes>,
+      '/acme/ai-agent/test-cases', '/acme/ai-agent/*',
+    );
+    await screen.findByText('۱۱');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: new RegExp(fa.aiAgent.adv.testCases.runAll) })); });
+    await waitFor(() => expect(toastSpy).toHaveBeenCalled());
+  };
+  const T = fa.aiAgent.adv.regression.toast;
+
+  it('queues a batch and goes to the page that follows it', async () => {
+    api.runRegressionNow.mockResolvedValue({ batch: { id: 'b-1' } });
+    await press();
+    expect(api.runRegressionNow).toHaveBeenCalledWith('ws-1');
+    expect(api.runBulkTests).not.toHaveBeenCalled();
+    expect(toastSpy.mock.calls[0][0]).toMatchObject({ title: T.batchQueued, description: T.batchQueuedDesc });
+    expect(await screen.findByText('batches')).toBeTruthy();
+  });
+
+  it('says so when the batch could not be queued', async () => {
+    api.runRegressionNow.mockRejectedValue(new Error('enqueue_failed'));
+    await press();
+    expect(toastSpy.mock.calls[0][0]).toMatchObject({ title: T.enqueueFailed, variant: 'destructive' });
     expect(toastWords()).toEqual([]);
   });
 });

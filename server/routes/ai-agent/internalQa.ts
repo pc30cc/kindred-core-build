@@ -584,7 +584,12 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
     capped, max: E6_BULK_MAX_CASES, total_enabled: totalEnabled,
     runs: [] as Array<{ test_case_id: string; name: string; status: string | undefined; failure_reasons: string[] | null | undefined }>,
   };
+  // Every case is billed: none starts once nobody waits for the answer (a
+  // closed tab, a proxy that gave up).
+  let gone = false;
+  res.on('close', () => { gone = !res.writableFinished; });
   for (const tc of cases || []) {
+    if (gone) break;
     summary.total += 1;
     try {
       const result = await e6_runDryRunTest(config, {
@@ -647,6 +652,12 @@ internalQaRouter.get('/test-runs/:id', async (req: Request, res: Response) => {
   return res.json({ item: run, test_case: testCase });
 });
 
+// The recommended "no answer" case asks about the business itself, something no
+// knowledge base holds: a general question (the one seeded before) the
+// assistant may answer from general knowledge.
+const UNKNOWN_QUESTION = 'What was the full name of your very first customer?';
+const GENERAL_UNKNOWN_QUESTION = 'What is the airspeed velocity of an unladen swallow on a Tuesday in 1842?';
+
 // SEED recommended cases (idempotent on input_message + expected_behavior).
 internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -688,6 +699,10 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
 
   const created: Array<{ name: string; expected_source_type: string | null; expected_source_id: string | null }> = [];
   const skippedReasons: string[] = [];
+
+  // A case seeded with the general question asks today's one.
+  await sb.from('ai_agent_test_cases').update({ input_message: UNKNOWN_QUESTION })
+    .eq('workspace_id', workspaceId).eq('input_message', GENERAL_UNKNOWN_QUESTION).contains('metadata', { seeded: true });
 
   // Existing dedup key: normalized message + behavior + source_type + source_id
   const { data: existing } = await sb.from('ai_agent_test_cases')
@@ -788,7 +803,7 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
   } else { skippedReasons.push('web_page:no_active_chunks'); }
 
   // Unknown question (always seed)
-  addCase({ name: 'Unknown question (no answer expected)', input_message: 'What is the airspeed velocity of an unladen swallow on a Tuesday in 1842?', expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
+  addCase({ name: 'Unknown question (no answer expected)', input_message: UNKNOWN_QUESTION, expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
 
   if (!toInsert.length) {
     return res.json({ inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons });
@@ -1281,12 +1296,11 @@ function confidenceBucketLabel(c: number): 'low' | 'medium' | 'high' {
   if (c >= 0.4) return 'medium';
   return 'low';
 }
-function friendlyTestAiReason(action: string, status: string): string {
+function friendlyTestAiReason(action: string): string {
   if (action === 'answer') return 'A confident answer was generated from your knowledge.';
   if (action === 'clarification') return 'The AI needs more details before it can answer.';
   if (action === 'handoff') return 'The AI would transfer this conversation to a human operator.';
   if (action === 'no_answer') return 'No matching knowledge was found.';
-  if (status === 'failed') return 'The test could not be completed. Please try again.';
   return 'The AI evaluated this message.';
 }
 internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
@@ -1310,6 +1324,8 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
       pageContext: pageContext || null,
       callLLM: true,
     });
+    // The harness returns a failed search or AI call instead of throwing it.
+    if (result.status === 'failed') return res.status(500).json({ error: 'test_ai_failed' });
     const action = result.answer_strategy?.action || 'no_answer';
     const showSources = !!settings.show_sources_to_operator;
     const sources = showSources
@@ -1322,7 +1338,7 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
       action,
       answer: result.output_text || null,
       confidence_bucket: confidenceBucketLabel(result.confidence || 0),
-      reason: friendlyTestAiReason(action, result.status),
+      reason: friendlyTestAiReason(action),
       sources,
       sources_hidden: !showSources,
       // explicit absence of internal fields

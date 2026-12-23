@@ -303,7 +303,7 @@ window.__gs_smart_start = function (host, config) {
       mode: aiCfg.mode,
       maxPerSession: 5,
       cooldownSeconds: 30,
-      stopAfterDismiss: true,
+      stopAfterDismiss: false, // the workspace may allow another one: the server decides
       stopAfterWidgetOpen: true,
       stopAfterConversation: true,
       mobileEnabled: true,

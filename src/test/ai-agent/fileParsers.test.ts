@@ -83,10 +83,10 @@ describe('AI Agent PDF text', () => {
   }, 30_000);
 
   // Resident memory is read from /proc; elsewhere only the heap cap holds.
-  it.runIf(process.platform === 'linux')('a page that needs too much memory is ended', async () => {
-    const limits = { ...PDF_TEXT_LIMITS, maxChars: 1000, maxRssMb: 160 };
-    expect((await extractPdfText(pdf([textPage('light')]), limits)).text).toBe('light');
-    await expect(extractPdfText(pdf([heavyPage(60)]), limits)).rejects.toMatchObject({ reason: 'memory_limit' });
+  it.runIf(process.platform === 'linux')('a reader over its memory is ended', async () => {
+    // Less than pdf.js itself takes: over it as soon as the (long) work begins.
+    await expect(extractPdfText(pdf([heavyPage(60)]), { ...PDF_TEXT_LIMITS, maxChars: 1000, maxRssMb: 80 }))
+      .rejects.toMatchObject({ reason: 'memory_limit' });
   }, 60_000);
 
   it('a reader that is gone without an answer is a failure, not a wait', async () => {

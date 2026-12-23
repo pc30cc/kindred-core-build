@@ -5,11 +5,13 @@ import Observation
 // (docs/PLATFORM_SUPPORT.md). The same rules as the Android app's
 // `SupportViewModels.kt`, so the two phones behave alike.
 
-/// The server's limits, refused here before anything is sent.
+/// The server's limits, refused here before anything is sent. It counts a
+/// text in UTF-16 units, where a half-space or an emoji is more than the one
+/// character it is on screen, so the texts are counted that way here too.
 enum SupportLimits {
-    /// A message body, in characters.
+    /// A message body, in UTF-16 units.
     static let maxBody = 4000
-    /// A rating comment, in characters.
+    /// A rating comment, in UTF-16 units.
     static let maxComment = 1000
     /// A file, decoded.
     static let maxFileBytes = 2 * 1024 * 1024
@@ -25,6 +27,17 @@ enum SupportLimits {
         type = type.trimmingCharacters(in: .whitespaces).lowercased()
         if type == "image/jpg" || type == "image/pjpeg" { type = "image/jpeg" }
         return fileTypes.contains(type) ? type : nil
+    }
+
+    /// The rating comment as it may be sent: cut, between characters, to what
+    /// the server takes.
+    static func fittingComment(_ text: String) -> String {
+        guard text.utf16.count > maxComment else { return text }
+        var units = 0
+        return String(text.prefix { character in
+            units += character.utf16.count
+            return units <= maxComment
+        })
     }
 }
 
@@ -216,7 +229,7 @@ final class SupportRater {
         let id = conversation.id
         busy.insert(id)
         defer { busy.remove(id) }
-        let trimmed = comment.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SupportLimits.maxComment)) }
+        let trimmed = comment.map { SupportLimits.fittingComment($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         do {
             let rated = try await api.rateSupportConversation(
                 id: id, score: score, comment: (trimmed?.isEmpty ?? true) ? nil : trimmed
@@ -401,7 +414,7 @@ final class SupportChatModel {
     func send() {
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
-        guard body.count <= SupportLimits.maxBody else {
+        guard body.utf16.count <= SupportLimits.maxBody else {
             notice = SupportStr.messageTooLong(language, limit: SupportLimits.maxBody)
             return
         }

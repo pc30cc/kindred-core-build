@@ -236,6 +236,41 @@ final class SupportChatModelTests: XCTestCase {
         XCTAssertEqual(chat.content?.pending, [])
     }
 
+    /// The server counts UTF-16 units, so a half-space or an emoji is more
+    /// there than the one letter it is on screen.
+    func testTheLengthIsCountedAsTheServerCountsIt() async {
+        await server.set(conversations: [open], active: "c1")
+        let chat = model()
+        chat.language = .en
+        await chat.open(workspaceID: "w1")
+        let word = "می\u{200C}شود" // five letters on screen, six to the server
+        let long = String(repeating: word, count: SupportLimits.maxBody / 6 + 1)
+        XCTAssertLessThan(long.count, SupportLimits.maxBody)
+        chat.draft = long
+        chat.send()
+        XCTAssertEqual(chat.notice, SupportStr.messageTooLong(.en, limit: SupportLimits.maxBody))
+        XCTAssertEqual(chat.draft, long)
+        XCTAssertEqual(chat.content?.pending, [])
+
+        chat.notice = nil
+        chat.draft = String(repeating: "😀", count: SupportLimits.maxBody / 2)
+        chat.send()
+        await chat.settle()
+        XCTAssertNil(chat.notice)
+        let posts = await server.posts
+        XCTAssertEqual(posts.map(\.body.utf16.count), [SupportLimits.maxBody], "exactly the limit still goes")
+    }
+
+    func testARatingCommentIsCutToWhatTheServerTakes() async {
+        await server.set(conversations: [resolved], active: nil)
+        let chat = model()
+        await chat.open(workspaceID: "w1")
+        await chat.rate("c0", score: 5, comment: "a" + String(repeating: "😀", count: SupportLimits.maxComment))
+        let sent = await server.ratings.first?.comment
+        XCTAssertEqual(sent?.utf16.count, SupportLimits.maxComment - 1, "whole characters only")
+        XCTAssertEqual(sent?.last, "😀")
+    }
+
     func testAFileTheServerWouldRefuseIsRefusedHere() async {
         await server.set(conversations: [open], active: "c1")
         let chat = model()

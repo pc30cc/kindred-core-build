@@ -421,6 +421,20 @@ describe('POST /api/widget/message — reply-to end-to-end (behavioral)', () => 
     expect(envelope.payload.reply_to).toEqual({ id: parentId, text: 'parent', sender_type: 'contact' });
   });
 
+  it('the visitor\'s copy of their own message carries the key of its send, on every path: the widget tells its bubble by it', async () => {
+    const { visitorMessagePayload } = await import('../../../server/services/realtime/publish.js');
+    const convId = seedConversation();
+    publishSpy.mockClear();
+    const sent = await post('/api/widget/message', { workspace_id: WS_ID, conversation_id: convId, message: 'ok', client_message_id: 'local_1_firstone' });
+    const keyOf = (m: { id: string; metadata: { client_message_id?: string } }) => [m.id, m.metadata.client_message_id];
+    const expected = [sent.body.message_id, 'local_1_firstone'];
+    expect(keyOf(visitorMessagePayload(publishSpy.mock.calls[0][3].payload))).toEqual(expected);
+    for (const path of ['poll', 'history']) {
+      const read = await get(`/api/widget/${path}?workspace_id=${WS_ID}&conversation_id=${convId}`);
+      expect(read.body.messages.map(keyOf)).toEqual([expected]);
+    }
+  });
+
   it('GET /poll returns the resolved reply_to preview for a message sent earlier in the same conversation', async () => {
     const convId = seedConversation();
     const first = await post('/api/widget/message', { workspace_id: WS_ID, conversation_id: convId, message: 'parent' });

@@ -3767,6 +3767,11 @@
       }
     }
 
+    /** The key (`client_message_id`, its bubble's localId) the send behind this server row carried, or null. */
+    function sendKeyOf(row) {
+      return (row.metadata && row.metadata.client_message_id) || null;
+    }
+
     function mergeIncoming(incoming) {
       lastMergedNewAiMessage = null;
       if (!incoming || !incoming.length) return false;
@@ -3863,19 +3868,23 @@
         seenIds[id] = true;
 
         if (sender === 'visitor') {
-          // Reconcile with optimistic bubble. Two cases:
-          //   (a) onAccepted already bound the canonical id → match by __id.
-          //   (b) realtime/poll arrived before onAccepted → match by text on
-          //       the most recent visitor bubble that is still in 'sending'
-          //       and has no __id yet.
-          // Without (a), the optimistic bubble would never be found again
-          // (its __id is set) and the message would be pushed a second time.
+          // The server's copy of a message this tab sent takes that message's
+          // own bubble: by the canonical id once onAccepted bound it, else by
+          // the key its send carried (two may say the same words, and the
+          // copies and the answers come in any order). A row without a key is
+          // told by its words: the oldest bubble without an id, one that
+          // failed only when there is no other.
           var dupIdx = -1;
-          for (var d = messages.length - 1; d >= 0; d--) {
-            if (messages[d].sender !== 'visitor') continue;
-            if (messages[d].__id === id) { dupIdx = d; break; }
-            if (!messages[d].__id && messages[d].body === text) { dupIdx = d; break; }
+          var byWords = -1;
+          var sentKey = sendKeyOf(m);
+          for (var d = 0; d < messages.length; d++) {
+            var own = messages[d];
+            if (own.sender !== 'visitor') continue;
+            if (own.__id === id || (sentKey && own.localId === sentKey)) { dupIdx = d; break; }
+            if (!sentKey && !own.__id && own.body === text
+                && (byWords < 0 || (messages[byWords].status === 'failed' && own.status !== 'failed'))) byWords = d;
           }
+          if (dupIdx < 0) dupIdx = byWords;
           if (dupIdx >= 0) {
             messages[dupIdx].__id = id;
             // Lifecycle: optimistic 'sending'/'sent' is at least 'sent' once
@@ -4972,7 +4981,10 @@
       var got = all.filter(function (m) { return !m.localId; });
       var rest = (own || []).concat(all.filter(function (m) { return m.localId; })).filter(function (m) {
         return !got.some(function (g) {
-          return m.__id ? g.__id === m.__id : m.status !== 'failed' && g.sender === 'visitor' && g.body === m.body;
+          if (m.__id) return g.__id === m.__id;
+          // Told by the key of its send; by its words only a row without one.
+          var k = sendKeyOf(g);
+          return k ? k === m.localId : m.status !== 'failed' && g.sender === 'visitor' && g.body === m.body;
         });
       }).map(function (m) { return m.threadStart ? Object.assign({}, m, { threadStart: false }) : m; });
       chatStore.set({ messages: got.concat(rest) });

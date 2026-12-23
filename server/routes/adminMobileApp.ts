@@ -39,6 +39,7 @@ import { firebaseClientFields, firebaseProjectsMatch } from '../services/mobileA
 import { androidLanguageMaintenanceFields } from '../services/mobileApp/androidMaintenance.js';
 import { readShippedAndroidRelease, withShippedVersion } from '../services/mobileApp/androidRelease.js';
 import { adminAppReviewRouter } from './adminAppReview.js';
+import { invalidInput } from './adminDesktopApp.js';
 
 export const adminMobileAppRouter = Router();
 
@@ -307,7 +308,7 @@ adminMobileAppRouter.put('/settings', async (req, res) => {
   if (!actorId) return;
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid input', issues: parsed.error.issues.map((i) => i.path.join('.')) });
+    return res.status(400).json(invalidInput(parsed.error));
   }
   const config = serverConfigOf(req);
   try {

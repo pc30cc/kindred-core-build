@@ -422,6 +422,18 @@ describe('mobile app settings', () => {
     expect(rowOf('mobile_app_settings', 'iran')?.checklist).toBeUndefined();
   });
 
+  it('a refused save names every field it refused, and writes nothing', async () => {
+    state.tables.mobile_app_settings = [webyarRow()];
+    const res = await request(app()).put('/api/admin/mobile-app/settings')
+      .send({ ads_max_per_day: 30, ios_app_support_url: 't.me/x', app_name: 'Webyar' });
+    expect(res.status).toBe(400);
+    // The page shows `error`: the eleven tabs save as one, so it has to say which field.
+    expect(res.body.error).toContain('ads_max_per_day: ');
+    expect(res.body.error).toContain('ios_app_support_url: https, mailto: or tel: required');
+    expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(['ads_max_per_day', 'ios_app_support_url']);
+    expect(writes()).toEqual([]);
+  });
+
   it('the Iranian edition is exactly as before', async () => {
     const res = await request(app()).get('/api/admin/mobile-app/settings');
     expect(res.body.settings).toEqual({ ...mobile.MOBILE_APP_DEFAULTS, android_version_name: '1.4.0', android_version_code: 14 });

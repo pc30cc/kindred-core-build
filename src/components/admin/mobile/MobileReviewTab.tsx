@@ -19,6 +19,7 @@ import {
   useAppReviewAccount, useSeedAppReviewAccount, useSetAppReviewEnabled,
   type MobileAppSettings,
 } from '@/hooks/useMobileApp';
+import { httpsInvalid } from './fieldRules';
 import { appReviewAccountFallback } from './nativeBuild';
 
 /**
@@ -225,6 +226,7 @@ export function MobileReviewTab({
           value={draft.account_deletion_url ?? ''}
           dir="ltr"
           onChange={(value) => set({ account_deletion_url: value || null })}
+          invalid={httpsInvalid(draft.account_deletion_url)}
         />
       </SettingsSection>
     </div>

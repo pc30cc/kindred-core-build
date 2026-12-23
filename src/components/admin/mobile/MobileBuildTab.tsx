@@ -162,6 +162,7 @@ export function MobileBuildTab({
           value={draft.url_scheme ?? ''}
           dir="ltr"
           onChange={(value) => set({ url_scheme: value.trim().toLowerCase() || null })}
+          invalid={Boolean(draft.url_scheme) && !/^[a-z][a-z0-9+.-]*$/i.test(draft.url_scheme ?? '')}
         />
         <ListField
           label={t('admin.mobileApp.build.associatedDomains')}

@@ -8,6 +8,12 @@ import AVFoundation
 /// together: `PATCH /api/conversations/:id` records a single diff across
 /// status, priority, assignee and tags, and splitting that up on the client
 /// would only invent orderings the server never sees.
+///
+/// Also where the screen reads how the conversation stands. The row it was
+/// opened with is a moment in time: while the chat is on screen the AI can
+/// hand it to the team, or a colleague can take it over, and the composer,
+/// the header and the menu have to follow. `listen` reads the row again
+/// whenever something says it may have changed.
 @MainActor
 @Observable
 final class ConversationActionsModel {
@@ -16,6 +22,9 @@ final class ConversationActionsModel {
     private(set) var priority: ConversationPriority
     private(set) var assignedTo: String?
     private(set) var tags: [String]
+    /// Who is answering, as last read — or as just changed by a take-over
+    /// made here.
+    private(set) var aiState: AIState?
 
     private(set) var members: [WorkspaceMember] = []
     private(set) var notes: LoadState<[ConversationNote]> = .loading
@@ -33,14 +42,6 @@ final class ConversationActionsModel {
     /// A colleague call is on (minimised over the app): a visitor call would
     /// share its audio, so none is offered until it ends.
     var callBlockedByColleagueCall = false
-    /// Set once the server has actually handed the thread over, so the menu
-    /// stops offering a row with nothing left to do.
-    ///
-    /// Separate from the confirmation below on purpose: an alert's
-    /// `isPresented` binding is written back to `false` when it is dismissed,
-    /// so using one flag for both would put the row back the moment the
-    /// operator tapped OK.
-    private(set) var didTakeOver = false
     var takeOverConfirmed = false
     var takeOverFailed = false
 
@@ -59,16 +60,30 @@ final class ConversationActionsModel {
     private let conversationID: String
     private let workspaceID: String
     private let api: any WebyarAPI
+    @ObservationIgnored private let sync: SyncCoordinator
+    /// The account and workspace this screen was opened in.
+    @ObservationIgnored private let generation: Int
+    @ObservationIgnored private var isReading = false
+    @ObservationIgnored private var readAgain = false
+    @ObservationIgnored private var readSoon: Task<Void, Never>?
+    /// Changes on their way to the server, and a count that moves as each one
+    /// starts and ends: a row read across either may be from before it.
+    @ObservationIgnored private var saving = 0
+    @ObservationIgnored private var edits = 0
+    @ObservationIgnored private var readAfterSaving = false
 
-    init(conversation: Conversation, api: any WebyarAPI = Backend.current) {
+    init(conversation: Conversation, api: any WebyarAPI = Backend.current, sync: SyncCoordinator = .shared) {
         self.conversationID = conversation.id
         self.workspaceID = conversation.workspaceId
         self.status = conversation.status
         self.priority = conversation.priority ?? .normal
         self.assignedTo = conversation.assignedTo
         self.tags = conversation.tags ?? []
+        self.aiState = AIState.resolve(conversation)
         self.isSpam = conversation.isSpam ?? false
         self.api = api
+        self.sync = sync
+        self.generation = sync.scopeGeneration
     }
 
     var assigneeName: String? {
@@ -93,6 +108,109 @@ final class ConversationActionsModel {
         // A note list that failed to load is an empty list with a retry, not
         // an error that hides the rest of the menu.
         notes = .loaded(await notesResult ?? [])
+    }
+
+    // MARK: - Staying current
+
+    /// For as long as the screen exists: the row once on the way in (the one
+    /// it was opened with can be a saved copy), then again whenever the
+    /// conversation changed or a change may have been missed. Without
+    /// realtime it is read at the pace the thread is.
+    func listen() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.consumeEvents() }
+            group.addTask { await self.poll() }
+        }
+    }
+
+    private func consumeEvents() async {
+        let events = sync.events()
+        await refresh()
+        for await event in events {
+            switch event {
+            case .conversationChanged(let id) where id == nil || id == conversationID:
+                refreshShortly()
+            case .push(let id, _) where id == conversationID:
+                refreshShortly()
+            case .resync:
+                refreshShortly()
+            default:
+                continue
+            }
+        }
+    }
+
+    private func poll() async {
+        while !Task.isCancelled {
+            let interval = sync.realtimeConnected ? CachePolicy.threadSafetyInterval : CachePolicy.threadPollInterval
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard sync.isForeground else { continue }
+            await refresh()
+        }
+    }
+
+    /// One read for a burst of events. A wait already running covers this
+    /// event too, and a read already running is never cut short.
+    private func refreshShortly() {
+        guard readSoon == nil else { return }
+        readSoon = Task {
+            try? await Task.sleep(nanoseconds: UInt64(CachePolicy.realtimeDeltaDelay * 1_000_000_000))
+            readSoon = nil
+            await refresh()
+        }
+    }
+
+    /// Reads the conversation's row and takes on what it says. A read that
+    /// fails leaves things as they are; the thread's own read is what tells
+    /// the operator about a lost connection or session.
+    func refresh() async {
+        if isReading {
+            readAgain = true
+            return
+        }
+        isReading = true
+        defer { isReading = false }
+        repeat {
+            readAgain = false
+            guard generation == sync.scopeGeneration else { return }
+            let asked = edits
+            let answer = try? await api.conversation(id: conversationID, workspaceID: workspaceID)
+            guard let row = answer, generation == sync.scopeGeneration else { continue }
+            if saving > 0 {
+                // It may be from before the change being saved, and would
+                // undo it on screen: read once that has its answer.
+                readAfterSaving = true
+            } else if edits != asked {
+                readAgain = true
+            } else {
+                take(row)
+            }
+        } while readAgain
+    }
+
+    private func take(_ row: Conversation) {
+        status = row.status
+        priority = row.priority ?? .normal
+        assignedTo = row.assignedTo
+        tags = row.tags ?? []
+        aiState = AIState.resolve(row)
+        isSpam = row.isSpam ?? false
+    }
+
+    private func beganSaving() {
+        saving += 1
+        edits += 1
+        isSaving = true
+    }
+
+    private func endedSaving() {
+        saving -= 1
+        edits += 1
+        isSaving = saving > 0
+        guard saving == 0, readAfterSaving else { return }
+        readAfterSaving = false
+        Task { await refresh() }
     }
 
     // MARK: - Edits
@@ -172,8 +290,8 @@ final class ConversationActionsModel {
     func addNote(_ body: String, appState: AppState) async {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await api.addNote(
                 conversationID: conversationID,
@@ -272,14 +390,14 @@ final class ConversationActionsModel {
     /// still holding.
     func takeOver(appState: AppState) async {
         guard !isSaving else { return }
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await api.takeOverConversation(
                 conversationID: conversationID,
                 workspaceID: workspaceID
             )
-            didTakeOver = true
+            aiState = .humanActive
             takeOverConfirmed = true
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
@@ -297,8 +415,8 @@ final class ConversationActionsModel {
     /// stops answering them, and nothing is deleted.
     func setSpam(_ spam: Bool, appState: AppState) async {
         guard !isSaving, spam != isSpam else { return }
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await api.setSpam(spam, conversationID: conversationID, workspaceID: workspaceID)
             isSpam = spam
@@ -317,8 +435,8 @@ final class ConversationActionsModel {
         revert: @escaping @MainActor () -> Void,
         _ work: @escaping () async throws -> Void
     ) async {
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await work()
         } catch APIError.unauthorized {

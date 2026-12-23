@@ -28,6 +28,10 @@ final class SayNowModel {
     private(set) var isSending = false
     /// The last outcome worth putting in front of the operator.
     var notice: String?
+    /// The server answered that the AI does not hold this conversation any
+    /// more (handed to the team, taken over, closed): the screen reads it
+    /// again, and the composer becomes the ordinary one with the text kept.
+    @ObservationIgnored var onNotManaged: (@MainActor () async -> Void)?
 
     private let conversationID: String
     private let api: any WebyarAPI
@@ -49,6 +53,10 @@ final class SayNowModel {
             try await api.aiSayNow(conversationID: conversationID, body: text, voice: voice)
             notice = Str.sayNowSent(language)
             return true
+        } catch APIError.server(status: 409, message: _) {
+            await onNotManaged?()
+            notice = Str.sayNowNotManaged(language)
+            return false
         } catch {
             notice = Str.sayNowFailed(language)
             return false

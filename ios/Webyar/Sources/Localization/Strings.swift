@@ -3491,6 +3491,16 @@ extension Str {
         }
     }
 
+    /// The AI let go of the conversation before the operator's words went.
+    static func sayNowNotManaged(_ l: Language) -> String {
+        switch l {
+        case .en: "The AI is no longer answering this conversation, so your message was not sent."
+        case .fa: "هوش مصنوعی دیگر به این گفتگو پاسخ نمی‌دهد و پیام شما ارسال نشد."
+        case .tr: "Bu görüşmeyi artık yapay zekâ yanıtlamıyor, bu yüzden mesajınız gönderilmedi."
+        case .ar: "لم يعد الذكاء الاصطناعي يردّ على هذه المحادثة، لذلك لم تُرسَل رسالتك."
+        }
+    }
+
     /// What the voice button picks, for VoiceOver. Its value is read out
     /// separately, so this names the choice and not the current answer.
     static func sayNowVoice(_ l: Language) -> String {

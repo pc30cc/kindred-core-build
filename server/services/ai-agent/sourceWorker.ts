@@ -183,6 +183,16 @@ async function syncStopReason(config: ServerConfig, job: SourceSyncJob): Promise
 }
 
 /**
+ * How a sync ends whose write found no source to answer for: as its owner put
+ * the source. When that cannot be told (it was resumed since, or the read
+ * failed) nothing is retired and the job is tried again.
+ */
+async function sourceNotWritten(config: ServerConfig, job: SourceSyncJob): Promise<Error> {
+  const reason = await syncStopReason(config, job);
+  return reason ? new SyncStopped(reason) : new Error('source_status_changed');
+}
+
+/**
  * Leaves a source as its owner put it: what the sync wrote after a pause or a
  * delete goes the way of the source's other chunks, and the job is cancelled.
  * A job this worker no longer holds is left to the one that does, or to the
@@ -243,7 +253,7 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
     .eq('id', source.id).in('status', [...ANSWERING_SOURCE_STATUSES])
     .select('id').maybeSingle();
   if (beginError) throw new Error(beginError.message);
-  if (!begun) throw new SyncStopped((await syncStopReason(config, job)) ?? 'source_deleted');
+  if (!begun) throw await sourceNotWritten(config, job);
   await recordSourceSyncLog(config, {
     workspaceId: job.workspace_id,
     sourceId: source.id,
@@ -287,7 +297,7 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
       last_error: null,
     }).eq('id', source.id).in('status', [...ANSWERING_SOURCE_STATUSES]).select('id').maybeSingle();
     if (settleError) throw new Error(settleError.message);
-    if (!settled) throw new SyncStopped((await syncStopReason(config, job)) ?? 'source_deleted');
+    if (!settled) throw await sourceNotWritten(config, job);
   }
 
   await recordSourceSyncLog(config, {

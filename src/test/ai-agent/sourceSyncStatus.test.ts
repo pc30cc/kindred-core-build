@@ -15,6 +15,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Row = Record<string, unknown>;
 let TABLES: Record<string, Row[]> = {};
+/** Around each update, to change a row just before or after it. */
+let duringWrite: (patch: Row, write: () => Row[]) => Row[] = (_patch, write) => write();
 
 /** The parts of the service client these paths use, over TABLES. */
 function fakeClient() {
@@ -24,11 +26,12 @@ function fakeClient() {
       let patch: Row | null = null;
       let first = 0;
       let cap = Infinity;
-      const run = () => {
+      const rows = () => {
         const hit = (TABLES[table] || []).filter((r) => filters.every((f) => f(r))).slice(first, first + cap);
         if (patch) for (const r of hit) Object.assign(r, patch, { updated_at: new Date().toISOString() });
         return hit.map((r) => ({ ...r }));
       };
+      const run = () => (patch ? duringWrite(patch, rows) : rows());
       const where = (f: (r: Row) => boolean) => { filters.push(f); return q; };
       const q = {
         select: () => q,
@@ -51,8 +54,8 @@ function fakeClient() {
         insert: async (r: Row) => { (TABLES[table] ||= []).push(r); return { data: null, error: null }; },
         maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
         then: (resolve: (v: { data: Row[]; error: null; count: number }) => unknown) => {
-          const rows = run();
-          return resolve({ data: rows, error: null, count: rows.length });
+          const found = run();
+          return resolve({ data: found, error: null, count: found.length });
         },
       };
       return q;
@@ -149,6 +152,7 @@ const owner = {
 };
 
 beforeEach(() => {
+  duringWrite = (_patch, write) => write();
   onFetch = () => {};
   siteDown = false;
   creditFor = Infinity;
@@ -224,6 +228,27 @@ describe('a source put away while it is crawled', () => {
     await processOne(CONFIG);
     expect(source().status).toBe('paused');
     expect(chunks('active')).toBe(0);
+  });
+
+  it.each([['begins', 'status', 'syncing'], ['ends', 'last_error', null]])('paused and resumed as it %s: nothing is retired and the job is tried again', async (_when, column, value) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let once = true;
+    duringWrite = (patch, write) => {
+      if (!once || patch[column] !== value) return write();
+      once = false;
+      source().status = 'paused';
+      const written = write();
+      source().status = 'active';
+      return written;
+    };
+    await processOne(CONFIG);
+    expect(once).toBe(false);
+    expect(source().status).toBe('active');
+    expect(chunks('deleted')).toBe(0);
+    expect(job()).toMatchObject({ status: 'queued', last_error: 'source_status_changed' });
+    await processOne(CONFIG);
+    expect(job().status).toBe('completed');
+    expect(source()).toMatchObject({ status: 'active', last_error: null });
   });
 
   it.each(['paused', 'deleted'])('before its queued job starts (%s): nothing is fetched and the job is cancelled', async (status) => {

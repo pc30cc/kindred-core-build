@@ -109,7 +109,8 @@ the actual crawl happens in a separate worker process/container.
   clicks were left), `max_duration` or `max_total_bytes`. The report then says
   that it is on a part of the site (`seo.partial`), and no address is marked
   removed: a page that was not reached is not a page that is gone. An address
-  with no room at first that was visited after all does not count.
+  with no room at first that was visited after all does not count, nor does one
+  that robots.txt closes.
 
 ## Scoring
 
@@ -190,7 +191,8 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   1000 at most), and a read or write that the database refuses ends the attempt
   (`mustSucceed`): "it failed" is never taken for "there is none". Text the
   database takes in no field (a NUL, half of an emoji cut at a length limit) is
-  left out before a page is stored (`storable`), so a page's text never ends a
+  left out before a page is stored (`storable`), and a link is known by a hash
+  when its address is too long for the index, so what a page holds never ends a
   crawl.
 - A crawl that is run again (its worker died, or a call to the database failed)
   replaces the issues and sitemaps of the attempt before it.

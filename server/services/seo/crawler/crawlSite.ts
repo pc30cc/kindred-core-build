@@ -150,11 +150,12 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const sitemapUrls = new Set(sitemapResults.flatMap((sm) => sm.urls));
 
   const seen = new Set<string>();
-  // Addresses of the site a limit left no room for. One that is visited after
+  // Addresses of the site a limit left no room for, but for the ones robots.txt
+  // closes: those would not have been read either. One that is visited after
   // all, because others turned out to be no pages, is taken out again.
   const leftOut = new Map<string, 'max_pages' | 'max_depth'>();
   const leaveOut = (url: string, limit: 'max_pages' | 'max_depth') => {
-    if (!seen.has(url) && leftOut.size < LEFT_OUT_CAP) leftOut.set(url, limit);
+    if (!seen.has(url) && leftOut.size < LEFT_OUT_CAP && isOpenToCrawlers(url, robotsRules)) leftOut.set(url, limit);
   };
   /** True for the one that comes first: every address is visited once. */
   const claim = (url: string): boolean => {
@@ -300,6 +301,13 @@ function robotsSay(value: string, directive: 'noindex' | 'nofollow'): boolean {
   return value.includes(directive) || /(?<!preview\s*:\s*)\bnone\b/.test(value);
 }
 
+/** A robots.txt rule is a prefix of the path and its query (`Disallow: /?s=`). */
+function isOpenToCrawlers(address: string, rules: { allow: string[]; disallow: string[] }): boolean {
+  let path = '/';
+  try { const u = new URL(address); path = u.pathname + u.search; } catch { /* keep default */ }
+  return isPathAllowedByRobots(path, rules);
+}
+
 async function processPage(
   args: CrawlSiteArgs,
   item: QueueItem,
@@ -323,10 +331,7 @@ async function processPage(
 
   /** Records an address robots.txt closes to crawlers; false when it is open. */
   const closed = async (address: string): Promise<boolean> => {
-    // A robots.txt rule is a prefix of the path and its query (`Disallow: /?s=`).
-    let path = '/';
-    try { const u = new URL(address); path = u.pathname + u.search; } catch { /* keep default */ }
-    if (isPathAllowedByRobots(path, robotsRules)) return false;
+    if (isOpenToCrawlers(address, robotsRules)) return false;
     await persist(args, address, address, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
     return true;
   };

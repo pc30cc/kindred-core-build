@@ -143,6 +143,7 @@ describe('an address that redirects', () => {
     // One address, one row: the page has the content, the redirect its status.
     expect(report.pages[at('/old')]).toMatchObject({ http_status: 301, final_url: at('/a'), redirect_chain: [{ url: at('/old'), status: 301 }] });
     expect(report.pages[at('/old')].title).toBeUndefined();
+    expect([report.pages[at('/old')].is_indexable, report.pages[at('/a')].is_indexable]).toEqual([false, true]);
     expect(report.pages[at('/older')]).toMatchObject({ http_status: 302, final_url: at('/only-here/'), depth: 1 });
     expect(report.pages[at('/only-here')]).toMatchObject({ http_status: 200, title: 'Only here', redirect_chain: [], depth: 1 });
     expect(report.pages[at('/deeper')]).toMatchObject({ title: 'Deeper', depth: 2 });
@@ -411,6 +412,14 @@ describe('a crawl that a limit cut short', () => {
     network = { [at('/')]: page('Home'), [at('/a')]: page('Page A'), [at('/sitemap.xml')]: sitemap(at('/a'), at('/b')) };
     limits.seo_max_pages_per_crawl = 2;
     expect((await audit()).crawl).toMatchObject({ pages_crawled: 2, truncated_by: 'max_pages' });
+  });
+
+  it('an address robots.txt closes is not a part that was left out', async () => {
+    network = { ...wholeSite(), [at('/robots.txt')]: text('User-agent: *\nDisallow: /cart\n'), [at('/c')]: page('Page C', '/cart?add=1') };
+    limits.seo_max_depth = 2;
+    expect((await audit()).crawl).toMatchObject({ pages_crawled: 4, truncated_by: null });
+    network[at('/c')] = page('Page C', '/cart?add=1', '/d');
+    expect((await audit()).crawl).toMatchObject({ pages_crawled: 4, truncated_by: 'max_depth' });
   });
 
   it('an address there was no room for at first, and then was, leaves the crawl whole', async () => {

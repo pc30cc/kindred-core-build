@@ -141,6 +141,8 @@ fun InboxScreen(
     language: Language,
     onOpen: (Conversation) -> Unit,
     modifier: Modifier = Modifier,
+    /** Who is signed in, so that a row says "you" of what this operator sent and of nothing else. */
+    myId: String? = null,
     contentPadding: PaddingValues = PaddingValues(),
     filter: InboxFilter = InboxFilter.OPEN,
     allFilters: List<InboxFilter> = listOf(InboxFilter.OPEN),
@@ -324,6 +326,7 @@ fun InboxScreen(
                                 ConversationRow(
                                     conversation = conversation,
                                     language = language,
+                                    myId = myId,
                                     profile = intel[conversation.id],
                                     modifier = Modifier.animateItem(),
                                 ) { onOpen(conversation) }
@@ -1040,6 +1043,7 @@ private fun SyncNotice(text: String) {
 private fun ConversationRow(
     conversation: Conversation,
     language: Language,
+    myId: String?,
     profile: VisitorProfile?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -1124,7 +1128,7 @@ private fun ConversationRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    conversation.preview(language),
+                    conversation.preview(language, myId),
                     // The preview can arrive in any of the three languages;
                     // without this a Turkish sentence in a Persian list has
                     // its full stop moved to the front.
@@ -1189,8 +1193,11 @@ private fun PriorityTag(priority: ConversationPriority, language: Language, modi
  * alone would claim "no messages yet" about a conversation somebody just sent
  * a photo to. And a system notice is stored in English, so it is rebuilt in
  * the reader's language the same way the transcript rebuilds it.
+ *
+ * "You" is [myId] alone: a colleague's file, and the AI's, are named as
+ * theirs, as the web panel's list names them.
  */
-internal fun Conversation.preview(language: Language): String {
+internal fun Conversation.preview(language: Language, myId: String? = null): String {
     val last = lastMessage ?: return ""
 
     last.systemKind?.takeIf { it.isNotEmpty() }?.let {
@@ -1200,8 +1207,13 @@ internal fun Conversation.preview(language: Language): String {
     last.attachmentKind?.takeIf { it.isNotEmpty() }?.let { kind ->
         return SystemMessage.attachmentPreview(
             kind = kind,
-            isMe = last.senderType != "contact",
-            name = last.senderName,
+            isMe = last.senderType == "agent" && last.senderId != null && last.senderId == myId,
+            name = when (last.senderType) {
+                "agent" -> last.senderName?.takeIf { it.isNotBlank() } ?: Str.teamCallColleague(language)
+                "ai", "bot" -> Str.aiReply(language)
+                // The server names its own team only: a visitor's name is the contact's.
+                else -> contact?.name
+            },
             language = language,
         )
     }

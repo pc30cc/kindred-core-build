@@ -111,6 +111,9 @@ data class MessagePreview(
     val body: String? = null,
     @SerialName("created_at") @Serializable(InstantSerializer::class) val createdAt: Instant? = null,
     @SerialName("sender_type") val senderType: String? = null,
+    /** Which operator wrote it, for a message from the team. */
+    @SerialName("sender_id") val senderId: String? = null,
+    /** That operator's name. The server fills it for the team's messages only. */
     @SerialName("sender_name") val senderName: String? = null,
     /** `image` / `audio` / `video` / `file` when the message is only an attachment. */
     @SerialName("attachment_kind") val attachmentKind: String? = null,

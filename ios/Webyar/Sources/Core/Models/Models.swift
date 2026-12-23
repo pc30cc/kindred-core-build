@@ -144,6 +144,9 @@ struct MessagePreview: Codable, Hashable, Sendable {
     let body: String?
     let createdAt: Date?
     let senderType: String?
+    /// Which operator wrote it, for a message from the team.
+    let senderID: String?
+    /// That operator's name. The server fills it for the team's messages only.
     let senderName: String?
     /// `image` / `audio` / `video` / `file` when the message is only an
     /// attachment.
@@ -157,6 +160,7 @@ struct MessagePreview: Codable, Hashable, Sendable {
         case body
         case createdAt = "created_at"
         case senderType = "sender_type"
+        case senderID = "sender_id"
         case senderName = "sender_name"
         case attachmentKind = "attachment_kind"
         case systemKind = "system_kind"
@@ -170,6 +174,7 @@ struct MessagePreview: Codable, Hashable, Sendable {
         body: String?,
         createdAt: Date?,
         senderType: String?,
+        senderID: String? = nil,
         senderName: String? = nil,
         attachmentKind: String? = nil,
         systemKind: String? = nil,
@@ -178,6 +183,7 @@ struct MessagePreview: Codable, Hashable, Sendable {
         self.body = body
         self.createdAt = createdAt
         self.senderType = senderType
+        self.senderID = senderID
         self.senderName = senderName
         self.attachmentKind = attachmentKind
         self.systemKind = systemKind

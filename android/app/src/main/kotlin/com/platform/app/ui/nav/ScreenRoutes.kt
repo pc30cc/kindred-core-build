@@ -227,6 +227,7 @@ fun InboxRoute(
     val syncProblem by conversations.syncProblem.collectAsStateWithLifecycle()
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val colleaguesShown by conversations.colleaguesShown.collectAsStateWithLifecycle()
+    val session by appState.session.collectAsStateWithLifecycle()
 
     // Closing the field on a queue change is the same rule the view model
     // applies to the terms: a search box left open over a list it no longer
@@ -311,6 +312,7 @@ fun InboxRoute(
         language = language,
         onOpen = { onOpenConversation(it.id) },
         modifier = Modifier.statusBarsPadding(),
+        myId = (session as? Session.SignedIn)?.user?.id,
         contentPadding = PaddingValues(bottom = bottomInset),
         filter = filter,
         allFilters = allFilters,

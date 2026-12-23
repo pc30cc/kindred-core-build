@@ -32,10 +32,12 @@ function fmt(dt?: string | null): string {
 export interface PrivacyJobsTableProps {
   jobs: PrivacyJob[];
   isLoading?: boolean;
+  /** The list could not be read: said instead of "no requests". */
+  isError?: boolean;
   showActor?: boolean;
 }
 
-export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: PrivacyJobsTableProps) {
+export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }: PrivacyJobsTableProps) {
   const { t } = useTranslation();
   const cancel = useCancelPrivacyJob();
 
@@ -43,6 +45,13 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
     return (
       <div className="flex items-center justify-center py-10">
         <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  if (isError && !jobs.length) {
+    return (
+      <div role="alert" className="text-center py-10 text-sm text-destructive">
+        {t('privacy.requests.loadFailed')}
       </div>
     );
   }

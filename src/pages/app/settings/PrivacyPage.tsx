@@ -26,7 +26,7 @@ export default function PrivacyPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const create = useCreatePrivacyJob();
-  const { data, isLoading } = usePrivacyJobs(undefined, !!user);
+  const { data, isLoading, isError } = usePrivacyJobs(undefined, !!user);
 
   const [pending, setPending] = useState<Pending>(null);
   const [reauthOpen, setReauthOpen] = useState(false);
@@ -150,7 +150,7 @@ export default function PrivacyPage() {
           <CardDescription>{t('privacy.self.historyDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} />
+          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} isError={isError} />
         </CardContent>
       </Card>
 

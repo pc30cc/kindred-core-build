@@ -12,7 +12,8 @@
  *   - A change that was refused says so: canned responses, a privacy request.
  *   - Notifications: settings that could not be read are not a skeleton.
  *   - Providers: the call permissions table is there once, and nothing is
- *     offered that the platform does not do.
+ *     offered that the platform does not do. The page is in the panel's
+ *     language.
  */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +29,8 @@ import { PLUGIN_REGISTRY } from '../../../server/plugins/registry';
 const edition = vi.hoisted(() => ({ value: 'international' as 'iran' | 'international' }));
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast }) }));
+const sonner = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock('@/lib/toast', () => ({ toast: sonner }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 vi.mock('@/hooks/useWorkspace', () => {
   const workspace = { id: 'ws-1', name: 'Acme', slug: 'acme' };
@@ -74,11 +77,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function mount(page: React.ReactElement) {
+function mount(page: React.ReactElement, locale: 'en' | 'fa' | 'tr' = 'en') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="en" initialTranslations={en}>
+      <I18nProvider initialLocale={locale} initialTranslations={{ en, fa, tr }[locale]}>
         <MemoryRouter>{page}</MemoryRouter>
       </I18nProvider>
     </QueryClientProvider>,
@@ -328,6 +331,43 @@ describe('Integrations', () => {
 });
 
 describe('Providers', () => {
+  const path = '/api/workspace-calls/ws-1';
+
+  it.each(['fa', 'tr'] as const)('every word of the page is in the panel\'s language: %s', async (locale) => {
+    const permissions = ['can_start_audio_call', 'can_manage_call_queue'];
+    const cells = { can_start_audio_call: null, can_manage_call_queue: true };
+    answers[`${path}/settings`] = { body: { overrides: { default_video_quality: 'auto' }, global_gates: { enabled: false }, effective: {} } };
+    answers[`${path}/role-permissions`] = { body: { roles: ['owner', 'agent'], permissions, workspace: { owner: cells, agent: cells }, platform: { owner: cells, agent: cells } } };
+    answers['/api/workspace-integrations/ws-1/privacy-storage'] = { body: { storage: { provider_name: 's3', config: {} } } };
+    const view = mount(<ProvidersPage />, locale);
+    const P = { fa, tr }[locale].settings.providersPage;
+    await screen.findByText(P.permissions.title);
+    await screen.findByText(P.calls.title);
+    await screen.findByText(P.storage.remove);
+    // What may stay as it is: names and words both languages write in Latin.
+    const kept = /Amazon S[3۳]|Region|Endpoint|Bucket|Storage zone|API|HD|https?|widget/g;
+    if (locale === 'fa') {
+      expect(view.container.textContent!.replace(kept, '').match(/[A-Za-z]{2,}/g)).toBeNull();
+    } else {
+      expect(view.container.textContent!.replace(kept, '').match(/\b(the|this|and|not|allow|deny|save|remove|call|calls|video|voice|settings|on|off|platform default)\b/gi)).toBeNull();
+    }
+    fireEvent.click(screen.getByRole('button', { name: P.storage.remove }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(P.storage.removeDescription)).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: P.storage.removeConfirm })).toBeTruthy();
+  });
+
+  it('a storage address that is refused says why', async () => {
+    const storage = '/api/workspace-integrations/ws-1/privacy-storage';
+    answers[storage] = { body: { storage: null } };
+    answers[`PUT ${storage}`] = { status: 400, body: { error: 'invalid_storage_config', message: 'server words' } };
+    mount(<ProvidersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: en.settings.providersPage.storage.save }));
+    await waitFor(() => expect(sonner.error).toHaveBeenCalledWith(
+      en.settings.providersPage.saveFailed, { description: en.settings.providersPage.storage.refused },
+    ));
+  });
+
   it('offers no webhook: nothing sends a workspace\'s events to an address of its own', async () => {
     mount(<ProvidersPage />);
     await wait(20);
@@ -335,14 +375,14 @@ describe('Providers', () => {
   });
 
   it('shows the call permissions of the roles once', async () => {
-    const path = '/api/workspace-calls/ws-1';
     answers[`${path}/settings`] = { body: { overrides: {}, global_gates: { enabled: true }, effective: {} } };
     answers[`${path}/role-permissions`] = { body: { roles: [], permissions: [], workspace: {}, platform: {} } };
     mount(<ProvidersPage />);
-    expect(await screen.findByText('Voice & Video')).toBeTruthy();
-    await screen.findAllByText(/Role permissions/);
+    const P = en.settings.providersPage;
+    expect(await screen.findByText(P.calls.title)).toBeTruthy();
+    await screen.findAllByText(P.permissions.title);
     await wait(50);
-    expect(screen.getAllByText(/Role permissions/)).toHaveLength(1);
+    expect(screen.getAllByText(P.permissions.title)).toHaveLength(1);
     expect(requests.filter((r) => r.url.pathname === `${path}/role-permissions`)).toHaveLength(1);
   });
 });

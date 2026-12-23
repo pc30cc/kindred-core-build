@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { Separator } from '@/components/ui/separator';
 import { WorkspacePrivacyStorageCard } from '@/features/providers/WorkspacePrivacyStorageCard';
@@ -36,6 +37,7 @@ import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 // ─── Main Page ───────────────────────────────────────────────────
 
 export default function SettingsProvidersPage() {
+  const { t } = useTranslation();
   const workspace = useCurrentWorkspace();
   const { data: role } = useWorkspaceRole(workspace?.id);
   const isWorkspaceAdmin = role === 'owner' || role === 'admin';
@@ -45,9 +47,9 @@ export default function SettingsProvidersPage() {
   return (
     <div className="space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-bold text-foreground">Provider Settings</h1>
+        <h1 className="text-2xl font-bold text-foreground">{t('settings.providersPage.title')}</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Connect your own storage for privacy exports. If you leave it empty, the default platform configuration will be used automatically.
+          {t('settings.providersPage.subtitle')}
         </p>
       </div>
 
@@ -57,9 +59,9 @@ export default function SettingsProvidersPage() {
           <>
             <Separator className="my-2" />
             <div>
-              <h2 className="text-lg font-semibold text-foreground">Voice & Video Channels</h2>
+              <h2 className="text-lg font-semibold text-foreground">{t('settings.providersPage.callsTitle')}</h2>
               <p className="text-xs text-muted-foreground mt-1">
-                Workspace-level call channel toggles and per-role call permissions. Subject to platform-wide gates.
+                {t('settings.providersPage.callsSubtitle')}
               </p>
             </div>
             <WorkspaceCallSettingsCard workspaceId={workspace.id} />

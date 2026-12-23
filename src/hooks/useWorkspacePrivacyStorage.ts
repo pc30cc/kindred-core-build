@@ -32,7 +32,7 @@ async function integrationsFetch<T>(path: string, options?: RequestInit): Promis
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.message || body.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(body.message || body.error || `Request failed: ${res.status}`), { code: body.error });
   return body as T;
 }
 

@@ -15,8 +15,6 @@ type Dict = Record<string, { fa: string; tr: string }>;
 const EXACT: Dict = {
   'Workspace created successfully': { fa: 'فضای کاری با موفقیت ساخته شد', tr: 'Çalışma alanı başarıyla oluşturuldu' },
   'Workspace deleted successfully': { fa: 'فضای کاری با موفقیت حذف شد', tr: 'Çalışma alanı başarıyla silindi' },
-  'Workspace privacy export storage saved': { fa: 'فضای ذخیره‌سازی خروجی حریم خصوصی ذخیره شد', tr: 'Gizlilik dışa aktarma depolaması kaydedildi' },
-  'Workspace override removed — using platform default': { fa: 'بازنویسی فضای کاری حذف شد — استفاده از پیش‌فرض پلتفرم', tr: 'Çalışma alanı geçersiz kılması kaldırıldı — platform varsayılanı kullanılıyor' },
   'Email provider settings saved': { fa: 'تنظیمات ارائه‌دهنده ایمیل ذخیره شد', tr: 'E-posta sağlayıcı ayarları kaydedildi' },
   'AI provider settings saved': { fa: 'تنظیمات ارائه‌دهنده هوش مصنوعی ذخیره شد', tr: 'Yapay zekâ sağlayıcı ayarları kaydedildi' },
   'Email config removed': { fa: 'پیکربندی ایمیل حذف شد', tr: 'E-posta yapılandırması kaldırıldı' },

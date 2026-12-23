@@ -13,9 +13,16 @@
  * and operator concurrency is low. A second concurrent worker would either
  * lose the conditional update race (and skip) or pick a different row.
  *
- * Stuck-job recovery: on startup, any 'running' job older than 10 minutes
- * is marked 'failed' so it can be manually retried by re-creating a job.
- * Idempotent operations make a retry of the same scope safe.
+ * Stuck-job recovery: a running job says it is alive every
+ * HEARTBEAT_EVERY_MS (`started_at`). On startup and every RECOVER_EVERY_MS
+ * after it, a 'running' job silent for 10 minutes (its process is gone, a
+ * deploy for example) is marked 'failed' so it can be manually retried by
+ * re-creating a job. Idempotent operations make a retry of the same scope
+ * safe.
+ *
+ * What a job knew about the person (their addresses, visitor ids) is kept
+ * while it works. Once an erasure is done it leaves every finished job about
+ * the same person; subject_email_hash stays to find a request again.
  */
 
 import type { ServerConfig } from '../../config.js';
@@ -28,7 +35,7 @@ import {
   resolvePrivacyStoragePolicy,
   PrivacyStorageNotConfigured,
 } from './storageResolver.js';
-import { uploadWithConfigForOwner, logWorkspaceStorageUsage, type StorageOwner } from '../storage/index.js';
+import { deleteWithConfig, uploadWithConfigForOwner, logWorkspaceStorageUsage, type StorageOwner } from '../storage/index.js';
 import { privacyExportKey } from '../storage/keys.js';
 import type { PrivacyJobRow } from './types.js';
 import { IdleBackoff } from '../jobs/idleBackoff.js';
@@ -48,18 +55,50 @@ const POLL_INTERVAL_MS = 5_000;
 /** Ceiling for the idle backoff — see startPrivacyWorker. */
 const MAX_IDLE_POLL_MS = 60_000;
 const STUCK_AFTER_MS = 10 * 60_000;
+const HEARTBEAT_EVERY_MS = 2 * 60_000;
+const RECOVER_EVERY_MS = 5 * 60_000;
 const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60_000; // 7 days
 
 let started = false;
 
-async function recoverStuckJobs(config: ServerConfig) {
+/** Fails the running jobs nobody works on any more. */
+export async function recoverStuckJobs(config: ServerConfig): Promise<void> {
   const sb = getServiceClient(config);
   const cutoff = new Date(Date.now() - STUCK_AFTER_MS).toISOString();
-  await sb
+  const { error } = await sb
     .from('privacy_jobs')
     .update({ status: 'failed', error_message: 'Worker restarted while running', completed_at: new Date().toISOString() })
     .eq('status', 'running')
     .lt('started_at', cutoff);
+  if (error) throw new Error(error.message);
+}
+
+/** Says every HEARTBEAT_EVERY_MS that `jobId` is being worked on; returns how to stop. */
+function keepAlive(config: ServerConfig, jobId: string): () => void {
+  const timer = setInterval(() => {
+    void getServiceClient(config)
+      .from('privacy_jobs')
+      .update({ started_at: new Date().toISOString() })
+      .eq('id', jobId)
+      .eq('status', 'running')
+      .then(({ error }) => { if (error) console.warn('[privacy worker] heartbeat failed:', error.message); });
+  }, HEARTBEAT_EVERY_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+const NO_IDENTITY = { contact_ids: [], visitor_ids: [], emails: [] };
+
+/** Clears the identity on the finished jobs (exports, earlier tries) about the person an erasure is done with. */
+async function forgetIdentity(config: ServerConfig, job: PrivacyJobRow): Promise<void> {
+  const query = getServiceClient(config)
+    .from('privacy_jobs')
+    .update({ resolved_identity: NO_IDENTITY })
+    .eq('subject_type', job.subject_type)
+    .eq('subject_id', job.subject_id)
+    .in('status', ['completed', 'failed', 'cancelled']);
+  const { error } = await (job.workspace_id ? query.eq('workspace_id', job.workspace_id) : query.is('workspace_id', null));
+  if (error) throw new Error(`clearing the identity on the person's jobs failed: ${error.message}`);
 }
 
 async function claimNext(config: ServerConfig): Promise<PrivacyJobRow | null> {
@@ -142,7 +181,7 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
     }
 
     const expiresAt = new Date(Date.now() + ARTIFACT_TTL_MS).toISOString();
-    await sb
+    const { error: completeError } = await sb
       .from('privacy_jobs')
       .update({
         status: 'completed',
@@ -155,6 +194,22 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
         expires_at: expiresAt,
       })
       .eq('id', job.id);
+    if (completeError) {
+      // The row does not know the file, so nothing would ever delete it.
+      const removed = await deleteWithConfig(policy.config, objectKey).catch(() => ({ success: false }));
+      if (removed.success && job.workspace_id) {
+        await logWorkspaceStorageUsage(config, {
+          workspaceId: job.workspace_id,
+          providerName: policy.provider,
+          operation: 'delete',
+          fileKey: objectKey,
+          fileSize: buffer.length,
+          success: true,
+        });
+      }
+      if (!removed.success) console.error('[privacy worker] an export without a job could not be deleted:', objectKey);
+      throw new Error(`saving the finished export failed: ${completeError.message}`);
+    }
     await writePrivacyAudit(config, {
       workspaceId: job.workspace_id,
       userId: job.actor_user_id,
@@ -173,10 +228,12 @@ export async function processJob(config: ServerConfig, job: PrivacyJobRow): Prom
 
   if (job.action === 'delete') {
     const summary = await runAnonymize(config, job);
-    await sb
+    await forgetIdentity(config, job);
+    const { error: completeError } = await sb
       .from('privacy_jobs')
-      .update({ status: 'completed', completed_at: new Date().toISOString(), scope: { ...(job.scope || {}), summary } as unknown as Record<string, unknown> })
+      .update({ status: 'completed', completed_at: new Date().toISOString(), resolved_identity: NO_IDENTITY, scope: { ...(job.scope || {}), summary } as unknown as Record<string, unknown> })
       .eq('id', job.id);
+    if (completeError) throw new Error(`saving the finished deletion failed: ${completeError.message}`);
     await writePrivacyAudit(config, {
       workspaceId: job.workspace_id,
       userId: job.actor_user_id,
@@ -194,6 +251,7 @@ async function tick(config: ServerConfig): Promise<boolean> {
   try {
     const job = await claimNext(config);
     if (!job) return false;
+    const stopKeepAlive = keepAlive(config, job.id);
     try {
       await processJob(config, job);
     } catch (err: unknown) {
@@ -210,6 +268,8 @@ async function tick(config: ServerConfig): Promise<boolean> {
         jobId: job.id,
         metadata: { error: message },
       });
+    } finally {
+      stopKeepAlive();
     }
     return true;
   } catch (err) {
@@ -227,7 +287,9 @@ export { PrivacyStorageNotConfigured };
 export function startPrivacyWorker(config: ServerConfig) {
   if (started) return;
   started = true;
-  recoverStuckJobs(config).catch((e) => console.error('[privacy worker] recovery error:', e));
+  const recover = () => { recoverStuckJobs(config).catch((e) => console.error('[privacy worker] recovery error:', e)); };
+  recover();
+  setInterval(recover, RECOVER_EVERY_MS).unref?.();
 
   // A fixed 5s poll cost ~17,280 privacy_jobs reads a day against a queue
   // that is empty almost always. Busy behaviour is unchanged: the first empty

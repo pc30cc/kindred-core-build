@@ -1,10 +1,12 @@
 /**
  * Sitemap discovery + validation for the SEO audit.
  *
- * Sources checked: robots.txt `Sitemap:` declarations, and the conventional
- * `/sitemap.xml` default path. Sitemap-index files are followed one level
- * (a sitemap index pointing at further sitemap indexes is not chased, to
- * bound worst-case fetch count). Every sitemap fetch goes through the same
+ * Sources checked: robots.txt `Sitemap:` declarations, and, when none of them
+ * can be read, the conventional `/sitemap.xml`. That address is a guess: the
+ * site never announced it, so it is only reported when a sitemap is there. A
+ * site with neither has no sitemap (an empty list). Sitemap-index files are
+ * followed one level (a sitemap index pointing at further sitemap indexes is
+ * not chased, to bound worst-case fetch count). Every sitemap fetch goes through the same
  * hardened `seoFetch` transport and is restricted to the crawl's own host —
  * a sitemap declaring URLs on a different domain does not authorize fetching
  * that domain's sitemap.
@@ -73,7 +75,6 @@ export async function discoverAndFetchSitemaps(args: DiscoverSitemapsArgs): Prom
   };
 
   for (const s of args.robotsDeclaredSitemaps) pushCandidate(s, 'robots');
-  pushCandidate(`${root.origin}/sitemap.xml`, 'default_path');
 
   const results: SitemapResult[] = [];
   let fetchCount = 0;
@@ -82,6 +83,13 @@ export async function discoverAndFetchSitemaps(args: DiscoverSitemapsArgs): Prom
     if (fetchCount >= MAX_SITEMAPS) break;
     const result = await fetchOneSitemap(candidate.url, candidate.via, args, fetchCount, results);
     fetchCount += result.fetched;
+  }
+
+  const guess = `${root.origin}/sitemap.xml`;
+  if (!results.some((s) => s.status === 'valid') && !seen.has(guess) && fetchCount < MAX_SITEMAPS) {
+    const found: SitemapResult[] = [];
+    await fetchOneSitemap(guess, 'default_path', args, fetchCount, found);
+    if (found[0]?.status === 'valid') results.push(...found);
   }
 
   return results;

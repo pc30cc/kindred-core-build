@@ -84,6 +84,9 @@ the actual crawl happens in a separate worker process/container.
   they are kept on that crawl's row of the page (`seo_crawl_url_membership`,
   migration 399) and not with the stored content, which an unchanged page
   shares with earlier crawls.
+- **Sitemaps**: the ones robots.txt declares; `/sitemap.xml` is tried only when
+  none of them can be read, and is recorded only when a sitemap is there. A site
+  with neither has `sitemapCount` 0 and no sitemap error.
 
 ## Scoring
 

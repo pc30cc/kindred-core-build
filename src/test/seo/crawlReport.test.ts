@@ -10,7 +10,8 @@
  *   · a page no link leads to is an orphan, once the whole site was visited;
  *   · a page's depth is its clicks from the home page, unknown (null) when no
  *     link leads to it, and it is this crawl's, not an older one's;
- *   · PageSpeed measures the home page, then the most linked pages.
+ *   · PageSpeed measures the home page, then the most linked pages;
+ *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
@@ -221,5 +222,39 @@ describe('depth', () => {
     expect((await crawlTheSite()).depths).toEqual([['/', 0], ['/a', 1], ['/b', 2]]);
     limits.seo_max_depth = 3;
     expect((await crawlTheSite()).depths).toEqual([['/', 0], ['/a', 1], ['/b', 2], ['/c', 3]]);
+  });
+});
+
+describe('sitemaps', () => {
+  it('a declared sitemap that works leaves /sitemap.xml alone', async () => {
+    robots.sitemaps = [`${ORIGIN}/sitemap_index.xml`];
+    site = { '/': page('/a'), '/a': page('/'), '/sitemap_index.xml': sitemap('/', '/a') };
+    const report = await crawlTheSite();
+    expect(report.sitemaps).toEqual([['/sitemap_index.xml', 'valid']]);
+    expect(report.sitemapSummary).toMatchObject({ sitemapCount: 1, validSitemapCount: 1, invalidSitemapCount: 0 });
+    expect(await report.affected('sitemap_errors')).toBeNull();
+    expect(fetched).not.toContain(`${ORIGIN}/sitemap.xml`);
+  });
+
+  it('a site without a sitemap has none, and no sitemap error', async () => {
+    site = { '/': page(), '/sitemap.xml': { ok: false, status: 404, error: 'http_404' } };
+    const missing = await crawlTheSite();
+    expect(missing.sitemaps).toEqual([]);
+    expect(missing.sitemapSummary).toMatchObject({ sitemapCount: 0, validSitemapCount: 0, invalidSitemapCount: 0 });
+    expect(await missing.affected('sitemap_errors')).toBeNull();
+
+    // A site that answers every address with its app page.
+    site['/sitemap.xml'] = page();
+    const app = await crawlTheSite();
+    expect(app.sitemaps).toEqual([]);
+    expect(await app.affected('sitemap_errors')).toBeNull();
+  });
+
+  it('a declared sitemap that fails is reported, and /sitemap.xml is tried', async () => {
+    robots.sitemaps = [`${ORIGIN}/gone.xml`];
+    site = { '/': page('/a'), '/a': page('/'), '/sitemap.xml': sitemap('/', '/a') };
+    const report = await crawlTheSite();
+    expect(report.sitemaps).toEqual([['/gone.xml', 'unreachable'], ['/sitemap.xml', 'valid']]);
+    expect(await report.affected('sitemap_errors')).toEqual(['/gone.xml']);
   });
 });

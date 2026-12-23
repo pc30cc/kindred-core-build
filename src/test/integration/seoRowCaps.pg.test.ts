@@ -107,6 +107,26 @@ suite('SEO figures past DATABASE_MAX_ROWS', () => {
     expect(overview.topMovers.map((m) => m.delta)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 
+  it('a keyword checked once is neither better nor worse, and one found again is better', async () => {
+    const { getRankTrackingOverview } = await ranks();
+    const other = (await one(`INSERT INTO public.workspace_domains (workspace_id, domain) VALUES ($1, 'new.test') RETURNING id`, [workspaces[1]])).id as string;
+    const track = async (keyword: string, positions: Array<number | null>) => {
+      const id = (await one(`INSERT INTO public.seo_tracked_keywords (workspace_id, website_id, keyword, last_position) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [workspaces[1], other, keyword, positions[0] ?? null])).id;
+      for (const [days, position] of positions.entries()) {
+        await q(`INSERT INTO public.seo_rank_checks (tracked_keyword_id, workspace_id, website_id, position, provider, checked_at) VALUES ($1, $2, $3, $4, 'dataforseo', now() - make_interval(days => $5))`,
+          [id, workspaces[1], other, position, days]);
+      }
+    };
+    await track('first check', [4]);
+    await track('first check, not found', [null]);
+    await track('not checked yet', []);
+    expect(await getRankTrackingOverview(config, workspaces[1], other)).toMatchObject({ totalKeywords: 3, improved: 0, declined: 0, unchanged: 0 });
+    await track('found again', [9, null]);
+    expect(await getRankTrackingOverview(config, workspaces[1], other)).toMatchObject({ totalKeywords: 4, improved: 1, declined: 0, unchanged: 0 });
+    await q(`DELETE FROM public.workspace_domains WHERE id = $1`, [other]);
+  });
+
   it('the competitors come from the latest check of every active keyword', async () => {
     const { getRankTrackingCompetitors } = await ranks();
     const { rows } = await getRankTrackingCompetitors(config, ws, site);

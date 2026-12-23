@@ -269,7 +269,10 @@ export async function getRankTrackingOverview(config: ServerConfig, workspaceId:
       else distribution.top100 += 1;
     }
 
-    const previous = kw.checks.length > 1 ? kw.checks[1].position : null;
+    // A keyword checked once has no earlier position to compare with, which is
+    // not the same as an earlier check that did not find it.
+    if (kw.checks.length < 2) continue;
+    const previous = kw.checks[1].position;
 
     if (previous === null && current === null) unchanged += 1;
     else if (previous === null && current !== null) improved += 1;

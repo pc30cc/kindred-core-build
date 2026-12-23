@@ -589,20 +589,23 @@ async function markOutboundProgress(job: ChannelJob, patch: Record<string, unkno
 /**
  * Sends a chat reply's text, in as many messages as its provider needs and
  * each once. `patch` adds to what is recorded on the job after each of them.
+ * Answers with the last one this run sent, or null.
  */
 async function sendReplyText(
   job: ChannelJob,
   send: (text: string) => Promise<{ message_id: number | string }>,
   text: string,
   patch: (sent: { message_id: number | string }, isLast: boolean) => Record<string, unknown> = () => ({}),
-): Promise<void> {
+): Promise<{ message_id: number | string } | null> {
   const parts = splitOutboundText(text, botProvider(job.provider).textLimit);
   const firstUnsent = Number((job.payload as ChannelJobPayload | null)?.outbound_text_next) || 0;
+  let last: { message_id: number | string } | null = null;
   for (const [index, part] of parts.entries()) {
     if (index < firstUnsent) continue;
-    const sent = await send(part);
-    await markOutboundProgress(job, { [OUTBOUND_TEXT_NEXT]: index + 1, ...patch(sent, index === parts.length - 1) });
+    last = await send(part);
+    await markOutboundProgress(job, { [OUTBOUND_TEXT_NEXT]: index + 1, ...patch(last, index === parts.length - 1) });
   }
+  return last;
 }
 
 /**
@@ -904,12 +907,13 @@ async function handleJob(job: ChannelJob): Promise<void> {
       // error here, this case propagates it unmodified, and the loop ends —
       // no `scheduleNext` call is reached.
       const token = await credential(job.integration_id);
-      // The token names its own account. The id in the job comes second: a loop
-      // seeded by an earlier build carries it rounded, and would take the
-      // account's own messages for a customer's.
-      const selfUserId = xAccountId(token) ?? String(payload.self_user_id ?? '');
+      let selfUserId = String(payload.self_user_id ?? '');
 
       try {
+        // The token names its own account. The id in the job comes second: a
+        // loop seeded by an earlier build carries it rounded, and would take
+        // the account's own messages for a customer's.
+        selfUserId = xAccountId(token) ?? selfUserId;
         const events = await pollDmEvents(token);
         const updates = xDmEventsToBotUpdates(events, selfUserId);
         for (const update of updates) {
@@ -1152,8 +1156,9 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (bot?.supportsChatAction) {
         await api.sendChatAction(token, chatId, 'typing').catch(() => undefined);
       }
+      let last: { message_id: number | string } | null;
       try {
-        await sendReplyText(job, (part) => api.sendMessage(token, { chatId, text: part }), text, (sent, isLast) => ({
+        last = await sendReplyText(job, (part) => api.sendMessage(token, { chatId, text: part }), text, (sent, isLast) => ({
           ...(isLast ? { [OUTBOUND_SENT]: new Date().toISOString() } : {}),
           [OUTBOUND_EXTERNAL_ID]: sent.message_id ?? null,
         }));
@@ -1163,7 +1168,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         }
         throw err;
       }
-      await reportOutbound(job, messageId, 'sent', externalIdOf(job.payload?.[OUTBOUND_EXTERNAL_ID]), null);
+      await reportOutbound(job, messageId, 'sent', last?.message_id ?? externalIdOf(payload.outbound_external_message_id), null);
       return;
     }
 

@@ -49,6 +49,8 @@ vi.mock('../../../channels/providers/x/client.js', async (importOriginal) => ({
 }));
 
 const setup = await import('../../../server/services/channels/telegram/setup.js');
+const { storePluginSecret } = await import('../../../server/services/plugins/secrets.js');
+const { botProvider } = await import('../../../shared/channels/botProviders.js');
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
 const { __channelsWorkerTesting } = await import('../../../worker/channels/index.js');
 
@@ -131,6 +133,15 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     expect(db.jobs.filter((job) => job.job_type === 'x_poll_dm_events' && job.status === 'pending').map((job) => job.payload))
       .toEqual([{ self_user_id: X_ID }]);
     expect(db.integration(integration.id)!.external_account_id).toBe(X_ID);
+  });
+
+  it('a credential the poll cannot read does not end the loop', async () => {
+    const integration = integrationOf('x');
+    await connect(integration, xCredential(`${X_ID}-abcdefghijklmnop`));
+    await storePluginSecret(config, 'inst-1', botProvider('x').secretKeys.live, 'not a credential envelope');
+    await __channelsWorkerTesting.processBatch();
+    expect(db.jobs.filter((job) => job.job_type === 'x_poll_dm_events' && job.status === 'pending').map((job) => job.payload))
+      .toEqual([{ self_user_id: X_ID }]);
   });
 
   it('a connect that reports no account id is refused', async () => {

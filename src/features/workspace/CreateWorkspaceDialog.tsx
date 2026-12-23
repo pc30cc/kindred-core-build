@@ -26,7 +26,8 @@ interface CreateWorkspaceDialogProps {
 export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: CreateWorkspaceDialogProps) {
   const [name, setName] = useState('');
   const navigate = useNavigate();
-  const { data: account } = useAccount();
+  // The shell keeps this dialog mounted while it is closed.
+  const { data: account, isLoading: accountLoading } = useAccount(open);
   const createWorkspace = useCreateWorkspace();
   const { t, dir } = useTranslation();
 
@@ -167,7 +168,7 @@ export function CreateWorkspaceDialog({ open, onOpenChange, upgradeHref }: Creat
                 <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                   {t('workspaceCreate.cancel')}
                 </Button>
-                <Button type="submit" disabled={!name.trim() || createWorkspace.isPending}>
+                <Button type="submit" disabled={!name.trim() || accountLoading || createWorkspace.isPending}>
                   {createWorkspace.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
                   {t('workspaceCreate.submit')}
                 </Button>

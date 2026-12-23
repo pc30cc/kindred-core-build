@@ -8,7 +8,10 @@ import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 const API_BASE = RESOLVED_API_BASE;
 
 async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  return readJson<T>(await fetch(`${API_BASE}${path}`, { credentials: 'include' }));
+}
+
+async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(body.error || `API error: ${res.status}`);
@@ -99,15 +102,20 @@ export function useCreateWorkspace() {
   });
 }
 
-/** Fetch the user's account (GET /api/workspaces/account) — see useWorkspaces() for why this doesn't query Supabase directly. */
-export function useAccount() {
+/**
+ * Fetch the user's account (GET /api/workspaces/account) — see useWorkspaces()
+ * for why this doesn't query Supabase directly. A member who owns none is
+ * answered with a 404: that is an answer (null), not a failure to try again.
+ */
+export function useAccount(enabled = true) {
   const { user } = useAuth();
   return useQuery({
     queryKey: ['account', user?.id],
     queryFn: async () => {
-      const { account } = await apiGet<{ account: Account }>('/api/workspaces/account');
-      return account;
+      const res = await fetch(`${API_BASE}/api/workspaces/account`, { credentials: 'include' });
+      if (res.status === 404) return null;
+      return (await readJson<{ account: Account }>(res)).account;
     },
-    enabled: !!user,
+    enabled: enabled && !!user,
   });
 }

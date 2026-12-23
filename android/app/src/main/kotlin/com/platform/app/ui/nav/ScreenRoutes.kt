@@ -206,6 +206,8 @@ fun InboxRoute(
     /** Opens the mailbox — the given one (`gmail`, `yahoo`), or null for the one last shown. */
     onOpenEmail: (String?) -> Unit,
     promotions: PromotionCenter,
+    /** Nothing opened from it is in front, or beside it: see [Navigator.inboxInFront]. */
+    inFront: Boolean,
     bottomInset: Dp,
     /**
      * The colleagues' unread threads and messages, read by the shell for the
@@ -294,7 +296,8 @@ fun InboxRoute(
     }
 
     // Loaded here and offered here, and nowhere else in the app: the inbox is
-    // the one screen an operator is not in the middle of something on.
+    // the one screen an operator is not in the middle of something on. Not
+    // while it is only the list beside an open conversation, as on a tablet.
     val promoted by promotions.promotions.collectAsStateWithLifecycle()
     val dismissed by promotions.bannerDismissed.collectAsStateWithLifecycle()
     // Both flows are collected even though only one is read below: the answer
@@ -304,8 +307,8 @@ fun InboxRoute(
     LaunchedEffect(workspace?.id, language) {
         promotions.load(workspace?.id, language)
     }
-    LaunchedEffect(promoted, plan) {
-        promotions.offerFullScreen(plan.value)
+    LaunchedEffect(promoted, plan, inFront) {
+        if (inFront) promotions.offerFullScreen(plan.value)
     }
 
     InboxScreen(

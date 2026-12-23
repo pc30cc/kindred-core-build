@@ -418,6 +418,7 @@ fun AppShell(
                         navigator.open(EmailKey)
                     },
                     promotions = promotions,
+                    inFront = navigator.inboxInFront,
                     bottomInset = 0.dp,
                     teamUnread = teamUnread.value,
                     mailboxes = emailMailboxes,
@@ -812,9 +813,12 @@ fun AppShell(
 
         // Over everything, including the navigation. A full-screen promotion
         // with a bar on top of it is a card the operator can navigate out
-        // from under without ever closing.
+        // from under without ever closing. Only while the inbox is in front: a
+        // conversation or a call opened under it — a notification tapped, a
+        // ring answered — is what the operator is here for, and the card waits
+        // until they are back.
         val fullscreen by promotions.fullscreen.collectAsStateWithLifecycle()
-        fullscreen?.let {
+        fullscreen?.takeIf { navigator.inboxInFront }?.let {
             PromoFullScreen(
                 creative = it,
                 language = language,

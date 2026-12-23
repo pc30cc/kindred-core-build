@@ -65,6 +65,14 @@ class Navigator internal constructor(
     /** The screen on top of the stack in front. */
     val top: Screen? get() = current.lastOrNull { !isMinimised(it) } as? Screen
 
+    /**
+     * Whether the inbox itself is what the operator is looking at, with
+     * nothing opened from it and no call on: the only moment a full-screen
+     * promotion may stand over the app. Beside an open conversation, on a
+     * tablet, the inbox is drawn too, but the conversation is in front.
+     */
+    val inboxInFront: Boolean get() = top == InboxKey && !holdsCall
+
     /** [tab]'s stack as it is drawn: everything but a minimised call. */
     fun displayed(tab: AppTab): List<NavKey> = stack(tab).filterNot(::isMinimised)
 

@@ -5,7 +5,9 @@ import androidx.navigation3.runtime.NavKey
 import com.platform.app.feature.call.ActiveCallStage
 import com.platform.app.ui.AppTab
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -41,6 +43,26 @@ class NavigatorLiveCallTest {
 
         navigator.close(ring("b"))
         assertEquals(a, navigator.top)
+    }
+
+    /** What a full-screen promotion waits for (docs of PromotionCenter: never from a chat or a call). */
+    @Test
+    fun `the inbox is in front only with nothing opened from it and no call on`() {
+        assertTrue(navigator.inboxInFront)
+
+        navigator.open(ChatKey("c-1"))
+        assertFalse("beside a conversation, on a tablet, it is only the list", navigator.inboxInFront)
+        navigator.back()
+        assertTrue(navigator.inboxInFront)
+
+        navigator.open(a)
+        stages[a] = ActiveCallStage.LIVE
+        assertFalse(navigator.inboxInFront)
+        navigator.minimise(a)
+        assertEquals(InboxKey, navigator.top)
+        assertFalse("the call in the bubble is still on", navigator.inboxInFront)
+        navigator.close(a)
+        assertTrue(navigator.inboxInFront)
     }
 
     @Test

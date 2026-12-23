@@ -5284,6 +5284,7 @@
         failReason: failure.reason,
         failText: key ? t(key) : null,
       }, onChange);
+      if (callBridge.sendChanged) callBridge.sendChanged();
       if (tries >= (failure.reason === 'server' ? 2 : MAX_AUTO_RESENDS)) return;
       var wait = failure.wait;
       if (failure.reason === 'offline') {
@@ -5317,6 +5318,7 @@
       if (msg && parkedAt(localId) >= 0) { parked.due[localId] = 1; msg = null; }
       if (!msg || msg.status !== 'failed' || !canSendNow()) { if (done) done(); return; }
       updateMessageByLocalId(localId, { status: 'sending', autoTries: (msg.autoTries || 0) + 1 }, onChange);
+      if (callBridge.sendChanged) callBridge.sendChanged(true);
       attemptSend(localId, msg.body, msg.attachmentId, msg.departmentId, msg.replyToMessageId, onChange, done);
     }
     /**
@@ -5423,6 +5425,7 @@
       clearAutoResend(localId);
       // The visitor's own retry starts the automatic ones over.
       updateMessageByLocalId(localId, { status: 'sending', autoTries: 0 }, onChange);
+      if (callBridge.sendChanged) callBridge.sendChanged(true);
       attemptSend(localId, msg.body, msg.attachmentId, msg.departmentId, msg.replyToMessageId, onChange);
     }
 
@@ -7898,6 +7901,11 @@
         // is defined later in this closure, alongside showOperatorTyping.
         showAiThinking: function () {
           try { if (typeof showAiThinking === 'function') showAiThinking(); } catch (_) {}
+        },
+        // A message of the visitor's failed, or is on its way `again`: the
+        // AI's row goes with it, and is back while the AI owns the thread.
+        sendChanged: function (again) {
+          try { if (again ? deriveChatTabState().aiOwnsThread : lastSendFailed()) showAiThinking(); } catch (_) {}
         },
         // A message of the visitor's opened this conversation: the read
         // marker covers the lines already on screen (markSeenSoon below).
@@ -11379,6 +11387,10 @@
         // Active conversation visible to the user → no unread bump.
         var isActiveVisible = panelOpen && activeTab === 'chat' && cid === activeCid && !pageHidden;
         if (cid !== '__default__') readOwed[cid] = 1;
+        // Every new line of the thread on screen counts on its "jump to
+        // latest" pill, which moves only while the visitor is scrolled away
+        // from it; another conversation's never does.
+        if (cid === (activeCid || '__default__')) { try { noteUnseenForJump(); } catch (_) {} }
         if (isActiveVisible) { lastVisible = m; continue; }
         // Read on the visitor's return to the page (the visibilitychange below).
         if (pageHidden && panelOpen && activeTab === 'chat' && cid === activeCid) unreadWhileHiddenCid = cid;
@@ -11466,9 +11478,6 @@
           lastSenderName || (ctx.config.brandName || ''),
           lastText,
         );
-        // Same gate as the announcement: a real, new incoming message. The
-        // counter only moves when the visitor is scrolled away from it.
-        try { noteUnseenForJump(); } catch (_) {}
         // Toast only when the user can't see the message (panel closed or KB tab).
         var canToast = !panelOpen || (activeTab !== 'chat');
         // Silent only for a system row Core cannot write: an attachment
@@ -11600,15 +11609,22 @@
     // operator message actually arrives (see the newCount>0 branch in
     // transport.on('message') below), with a generous timeout as a safety
     // net so a provider failure or slow handoff never leaves it stuck.
-    function showAiThinking() {
-      chatStore.set({ aiThinking: true });
+    // It has its own timer: an operator's typing bar comes and goes beside it.
+    var aiThinkingTimer = null;
+    function setAiThinking(on) {
+      if (aiThinkingTimer) { clearTimeout(aiThinkingTimer); aiThinkingTimer = null; }
+      if (on) aiThinkingTimer = setTimeout(function () { setAiThinking(false); }, 25000);
+      if (!!chatStore.get().aiThinking === on) return;
+      chatStore.set({ aiThinking: on });
       if (shellStore.get().activeTab === 'chat') renderBody();
-      if (typingHideTimer) clearTimeout(typingHideTimer);
-      typingHideTimer = setTimeout(function () {
-        chatStore.set({ aiThinking: false });
-        if (shellStore.get().activeTab === 'chat') renderBody();
-      }, 25000);
     }
+    function lastSendFailed() {
+      var msgs = chatStore.get().messages || [];
+      return !!msgs.length && msgs[msgs.length - 1].status === 'failed';
+    }
+    // Nothing answers a message that has not gone (it waits for the
+    // connection, or was refused): the row comes when it is sent again.
+    function showAiThinking() { setAiThinking(!lastSendFailed()); }
     function hideThinkingIndicator() {
       if (typingHideTimer) { clearTimeout(typingHideTimer); typingHideTimer = null; }
       // Also clears a stray operator-typing bar, if one happened to be
@@ -11617,10 +11633,7 @@
       if (launcherTypingTimer) { clearTimeout(launcherTypingTimer); launcherTypingTimer = null; }
       launcherTyping(false);
       ext('typing');
-      if (chatStore.get().aiThinking) {
-        chatStore.set({ aiThinking: false });
-        if (shellStore.get().activeTab === 'chat') renderBody();
-      }
+      setAiThinking(false);
     }
 
     // ─── Boot sequence ───

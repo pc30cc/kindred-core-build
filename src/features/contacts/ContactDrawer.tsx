@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { usePlanAccess } from '@/hooks/useEntitlements';
@@ -76,6 +76,13 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', phone: '', notes: '', tags: '' });
+
+  // The form belongs to the contact it was opened for. The Inbox keeps one
+  // drawer mounted for every contact, so closing it or showing another
+  // contact ends the edit.
+  useEffect(() => {
+    setEditing(false);
+  }, [contactId, open]);
 
   const startEdit = () => {
     if (!contact) return;
@@ -306,7 +313,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                         className="p-3 rounded-lg border border-border hover:bg-accent/40 cursor-pointer transition-colors"
                         onClick={() => {
                           onOpenChange(false);
-                          navigate(`/${wsSlug}/inbox`);
+                          navigate(`/${wsSlug}/inbox?c=${conv.id}`);
                         }}
                       >
                         <div className="flex items-start justify-between gap-2">

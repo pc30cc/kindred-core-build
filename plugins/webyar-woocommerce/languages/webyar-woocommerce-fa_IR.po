@@ -16,6 +16,9 @@ msgstr "آدرس API"
 msgid "Advanced settings"
 msgstr "تنظیمات پیشرفته"
 
+msgid "An update was refused because it is older than the installed version"
+msgstr "به‌روزرسانی رد شد چون از نسخه‌ی نصب‌شده قدیمی‌تر بود"
+
 msgid "Chat widget"
 msgstr "ویجت گفتگو"
 

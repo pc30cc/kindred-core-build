@@ -158,7 +158,8 @@ plugin is not recognised.
   over the exact manifest bytes that verifies against
   `Updater::UPDATE_PUBLIC_KEY` (the same release key as OpenCart and WHMCS).
   On download (`upgrader_pre_download`) the manifest is fetched and verified
-  again and the zip must match its signed `sha256` and `size`; otherwise
+  again, its version may not be older than the installed one (1.2.7+) and the
+  zip must match its signed `sha256` and `size`; otherwise
   WordPress gets a `WP_Error`, the installed version is kept, and the refusal
   is logged, shown under Technical details and, to users who can update
   plugins, as an admin notice. A staging site may define

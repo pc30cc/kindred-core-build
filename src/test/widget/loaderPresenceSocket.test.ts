@@ -256,6 +256,23 @@ describe('what the presence socket lives on', () => {
     expect(sockets()).toHaveLength(1);
   });
 
+  it('stopped while its session is being renewed: nothing more is asked', async () => {
+    FakeSocket.ping = undefined;
+    await boot();
+    const usual = fetchMock.getMockImplementation()!;
+    let renewed = () => {};
+    fetchMock.mockImplementation((url: string, init?: unknown) => {
+      if (!String(url).includes('/api/widget/session/refresh')) return usual(url, init);
+      return new Promise<void>((r) => { renewed = r; }).then(() => usual(url, init));
+    });
+    await tick(15 * 60_000);
+    expect(calls('/api/widget/session/refresh')).toHaveLength(1);
+    (win().__gs_visitor_presence as { stop: () => void }).stop();
+    renewed();
+    await tick(5 * 60_000);
+    expect(asked()).toBe(1);
+  });
+
   it('a server that says no is not asked again: another way of counting visitors, or a refused request', async () => {
     for (const no of [{ status: 200, body: { vendor: 'database', presence: false } }, { status: 404 }, { status: 400 }]) {
       await boot({ presence: [no, no, no, no] });

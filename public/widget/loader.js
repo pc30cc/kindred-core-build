@@ -2972,7 +2972,7 @@
       if (!ws || ws.readyState !== 1) return;
       refreshing = true;
       var sock = ws;
-      freshSession().then(function () { return fetchConfig(); }).then(function (cfg) {
+      freshSession().then(function () { return closed ? null : fetchConfig(); }).then(function (cfg) {
         refreshing = false;
         if (closed || !ws || ws.readyState !== 1) return;
         if (!usable(cfg)) {

@@ -14,8 +14,29 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import { publishOperatorEvent } from '../../realtime/publish.js';
-import { routeConversationToOperator } from '../../chatRouting.js';
+import { disconnectMember } from '../../realtime/memberConnections.js';
+import { announceRelease, routeConversationToOperator } from '../../chatRouting.js';
+import { memberLockedUserIds } from './predicates.js';
+
+const PAGE = 1000;
+
+/** Who holds each open or pending chat of these members now: the release only returns the chats. */
+async function holdersOf(config: ServerConfig, workspaceId: string, userIds: string[]): Promise<Map<string, string>> {
+  const holders = new Map<string, string>();
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await getServiceClient(config)
+      .from('conversations')
+      .select('id, assigned_to')
+      .eq('workspace_id', workspaceId)
+      .in('assigned_to', userIds)
+      .in('status', ['open', 'pending'])
+      .order('id')
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    for (const row of (data ?? []) as Array<{ id: string; assigned_to: string }>) holders.set(row.id, row.assigned_to);
+    if ((data ?? []).length < PAGE) return holders;
+  }
+}
 
 /**
  * Releases the locked agents' open chats of `workspaceId` and routes each
@@ -24,6 +45,15 @@ import { routeConversationToOperator } from '../../chatRouting.js';
 export async function releaseLockedAgentChats(config: ServerConfig, workspaceId: string): Promise<string[]> {
   if (config.selfHostBillingUnlimited === true || !workspaceId) return [];
   let ids: string[] = [];
+  let holders = new Map<string, string>();
+  try {
+    const locked = [...await memberLockedUserIds(config, workspaceId)];
+    // A paused seat reads nothing any more, live connections included.
+    for (const userId of locked) void disconnectMember(config, userId);
+    if (locked.length) holders = await holdersOf(config, workspaceId, locked);
+  } catch (e) {
+    console.warn('[billing-locks] reading who holds the chats failed:', e instanceof Error ? e.message : e);
+  }
   try {
     const { data, error } = await getServiceClient(config).rpc('billing_release_locked_agent_chats', { p_workspace_id: workspaceId });
     if (error) throw new Error(error.message || 'release failed');
@@ -36,14 +66,8 @@ export async function releaseLockedAgentChats(config: ServerConfig, workspaceId:
   }
   for (const conversationId of ids) {
     try {
-      await publishOperatorEvent(config, {
-        kind: 'conversation_updated',
-        conversation_id: conversationId,
-        workspace_id: workspaceId,
-        actor_id: null,
-        changes: { assigned_to: null },
-        reason: 'seat_locked',
-        updated_at: new Date().toISOString(),
+      announceRelease(config, {
+        workspaceId, conversationIds: [conversationId], from: holders.get(conversationId) ?? null, method: 'seat_locked',
       });
       await routeConversationToOperator(config, { workspaceId, conversationId });
     } catch (e) {

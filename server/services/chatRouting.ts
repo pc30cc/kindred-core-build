@@ -693,17 +693,7 @@ async function releaseIfSeatLocked(
       .eq('assigned_to', assignedTo)
       .select('id, metadata');
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    try {
-      await publishOperatorEvent(config, {
-        kind: 'conversation_updated',
-        conversation_id: conversationId,
-        workspace_id: workspaceId,
-        actor_id: null,
-        changes: { assigned_to: null },
-        reason: 'seat_locked',
-        updated_at: new Date().toISOString(),
-      });
-    } catch { /* best-effort */ }
+    announceRelease(config, { workspaceId, conversationIds: [conversationId], from: assignedTo, method: 'seat_locked' });
     const released = (data[0] as { metadata?: unknown }).metadata;
     return released && typeof released === 'object' && !Array.isArray(released) ? released as Record<string, unknown> : {};
   } catch (err) {
@@ -1636,7 +1626,8 @@ export type ReleaseMethod =
   | 'assignee_unavailable'
   | 'member_removed'
   | 'member_suspended'
-  | 'member_role_changed';
+  | 'member_role_changed'
+  | 'seat_locked';
 
 /**
  * Takes the conversation from `from` — only while they still hold it — and
@@ -1663,10 +1654,10 @@ async function releaseAssignee(
   }
 }
 
-/** The inboxes and the timeline hear that these conversations no longer have `from`. */
-function announceRelease(
+/** The inboxes and the timeline hear that these conversations no longer have `from` (null: not known who). */
+export function announceRelease(
   config: ServerConfig,
-  a: { workspaceId: string; conversationIds: string[]; from: string; method: ReleaseMethod },
+  a: { workspaceId: string; conversationIds: string[]; from: string | null; method: ReleaseMethod },
 ): void {
   for (const conversationId of a.conversationIds) {
     void publishOperatorEvent(config, {

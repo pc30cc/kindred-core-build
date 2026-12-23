@@ -1,12 +1,11 @@
 /**
- * geo_ip_cache — second-tier cache keyed by ip_hash.
+ * geo_ip_cache — the place of an address, keyed by ip_hash.
  *
- * Sits between the legacy `visitor_geo_cache` (which stores resolution
- * outcomes alongside visitor sessions) and the live MaxMind reader.
+ * Sits in front of the live MaxMind reader and the configured provider.
  * The point of this table is to keep IP→geo lookups cheap when the same
  * IP is observed across many visitor sessions / workspaces.
  *
- * Keys: ip_hash (sha256 of IP, never the raw IP).
+ * Keys: ip_hash (utils/clientIp.ts hashIp, never the raw IP).
  * TTL controlled by map_geo_settings.geo.cache_ttl_seconds.
  */
 import type { ServerConfig } from '../../config.js';

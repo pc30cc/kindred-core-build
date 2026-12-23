@@ -17,7 +17,7 @@
  * ── Read-path precedence (NO provider lookup ever happens here) ───────────
  *   1. persisted `visitor_sessions.geo_*`      → authoritative
  *   2. `geo_ip_cache`      (ip_hash keyed, TTL) → canonical cache
- *   3. `visitor_geo_cache` (ip_hash keyed, TTL) → legacy cache
+ *   3. `visitor_geo_cache` (ip_hash keyed, TTL) → earlier versions' cache, no longer written
  *   4. legacy `visitor_sessions.country/city`   → compatibility only
  *   5. unavailable
  *

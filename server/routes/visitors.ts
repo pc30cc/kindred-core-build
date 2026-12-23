@@ -200,7 +200,7 @@ visitorRouter.post('/track', async (req: Request, res: Response) => {
     }
 
     // Best-effort geo enrichment at ingest time. Calls the configured
-    // geo_enrichment provider (if any) and warms visitor_geo_cache so
+    // geo_enrichment provider (if any) and warms geo_ip_cache so
     // operator-side reads return precise coords without re-calling the
     // provider on every poll. Failures are silent — the resolver falls
     // back to centroid on the read path.
@@ -921,7 +921,7 @@ visitorsAdminRouter.get('/:id/page-history', async (req: Request, res: Response)
  *   - per-workspace cooldown (60s) to prevent abuse
  *
  * Behavior:
- *   - Skips rows that already have a fresh visitor_geo_cache hit unless `force=1`.
+ *   - Skips rows that already have a fresh geo_ip_cache hit unless `force=1`.
  *   - Reuses the existing geo pipeline so cache + TTL + adapter rules apply.
  *   - Failures per row are isolated; result reports per-source counts.
  *   - When provider is 'none' or unconfigured, returns a clear status without
@@ -983,7 +983,7 @@ visitorsAdminRouter.post('/warm-geo', async (req: Request, res: Response) => {
     const cachedHashes = new Set<string>();
     if (hashes.length && !force) {
       const { data: cacheRows } = await sb
-        .from('visitor_geo_cache')
+        .from('geo_ip_cache')
         .select('ip_hash, expires_at')
         .in('ip_hash', hashes);
       for (const row of cacheRows ?? []) {

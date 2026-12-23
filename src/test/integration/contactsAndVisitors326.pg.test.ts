@@ -356,6 +356,38 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
       expect(await clear()).toEqual({ status: 'done', days: 7, cleared: 0 });
     });
 
+    it('places a returning address with its timezone, and a changed one without the old place', async () => {
+      const ws = await workspace();
+      const { enrichVisitorSessionGeo } = await import('../../../server/services/geo/index.js');
+      const cached = async (hash: string, geo: Row) => q(
+        `INSERT INTO public.geo_ip_cache (ip_hash, country_code, country_name, city, latitude, longitude, timezone) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [hash, geo.code, geo.name, geo.city ?? null, geo.lat ?? null, geo.lng ?? null, geo.timezone ?? null]);
+      await cached('nl-hash', { code: 'NL', name: 'Netherlands', city: 'Amsterdam', lat: 52.37, lng: 4.9, timezone: 'Europe/Amsterdam' });
+      // Only the country is known of this one.
+      await cached('de-hash', { code: 'DE', name: 'Germany' });
+      // The cache of earlier versions knows the first one too, without a timezone.
+      await q(`INSERT INTO public.visitor_geo_cache (ip_hash, country, country_code, city, latitude, longitude, source) VALUES ('nl-hash', 'Netherlands', 'NL', 'Amsterdam', 52.37, 4.9, 'maxmind_local')`);
+      const place = (id: string) => one(`SELECT geo_country_code, geo_city, geo_timezone, country, city FROM public.visitor_sessions WHERE id = $1`, [id]);
+      const enrich = (sessionId: string, ipHash: string, previousIpHash: string | null) =>
+        enrichVisitorSessionGeo(config, { sessionId, workspaceId: ws, ipHash, rawIp: null, country: null, previousIpHash });
+
+      const amsterdam = { geo_country_code: 'NL', geo_city: 'Amsterdam', geo_timezone: 'Europe/Amsterdam', country: 'NL', city: 'Amsterdam' };
+      const fresh = await session(ws, { ip_hash: 'nl-hash' });
+      await enrich(fresh, 'nl-hash', null);
+      expect(await place(fresh)).toEqual(amsterdam);
+
+      const moved = await session(ws, { ip_hash: 'nl-hash' });
+      await q(`UPDATE public.visitor_sessions SET geo_country_code = 'IR', geo_city = 'Tehran', geo_timezone = 'Asia/Tehran', country = 'IR', city = 'Tehran', geo_resolved_at = now() WHERE id = $1`, [moved]);
+      await enrich(moved, 'nl-hash', 'ir-hash');
+      expect(await place(moved)).toEqual(amsterdam);
+      await enrich(moved, 'de-hash', 'nl-hash');
+      expect(await place(moved)).toEqual({ geo_country_code: 'DE', geo_city: null, geo_timezone: null, country: 'DE', city: null });
+
+      // "Re-resolve" on the Visitors page skips what this cache answers.
+      const warm = await request(app).post('/api/visitor-intel/warm-geo').send({ workspace_id: ws });
+      expect(warm.body).toMatchObject({ status: 'ok', processed: 2, skipped: 2 });
+    });
+
     it('goes on batch after batch, and removes nothing on a period it cannot read', async () => {
       const ws = await workspace();
       await q(`INSERT INTO public.visitor_sessions (workspace_id, visitor_id, ip_raw, last_seen_at) SELECT $1, 'v' || i, '203.0.113.9', now() - interval '40 days' FROM generate_series(1, 2300) i`, [ws]);

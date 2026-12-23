@@ -14,7 +14,7 @@
  * `provider_configs` is intentionally IGNORED so two UIs can never disagree.
  *
  * Resolution order (per request):
- *   1. geo_ip_cache / visitor_geo_cache (by ip_hash), if not expired → 'cache'
+ *   1. geo_ip_cache (by ip_hash), if not expired                     → 'cache'
  *   2. MaxMind Local MMDB (self-hosted, no network)                  → 'provider'
  *   3. configured external / workspace geo provider                  → 'provider'
  *   4. CF-IPCountry (optional signal, country-level only)            → 'centroid'/'session'
@@ -48,7 +48,7 @@ export interface GeoResult {
   timezone: string | null;
   /**
    * Resolution source:
-   *   - cache    : from visitor_geo_cache (provider-warmed, valid TTL)
+   *   - cache    : from geo_ip_cache (provider-warmed, valid TTL)
    *   - provider : freshly resolved by the configured geo provider
    *   - centroid : country/city centroid fallback (approximate)
    *   - session  : country-only metadata captured at session time, no coords
@@ -158,55 +158,6 @@ function warnManagedProviderRow(scope: string, name: string): void {
   warnedManaged.add(key);
   console.warn(
     `[geo] ignoring ${scope} provider_configs row "${name}" — MaxMind Local is configured in Super Admin → Map & Geo only.`,
-  );
-}
-
-/** Read cached geo (by ip_hash) if still valid. */
-async function readCache(config: ServerConfig, ipHash: string): Promise<GeoResult | null> {
-  if (!ipHash) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('visitor_geo_cache')
-    .select('country, country_code, region, city, latitude, longitude, source, expires_at')
-    .eq('ip_hash', ipHash)
-    .maybeSingle();
-  if (!data) return null;
-  if (data.expires_at && new Date(data.expires_at).getTime() < Date.now()) return null;
-  return {
-    country: data.country,
-    country_code: data.country_code,
-    region: data.region,
-    city: data.city,
-    latitude: data.latitude,
-    longitude: data.longitude,
-    timezone: null,
-    source: 'cache',
-    provider: (data as { source?: string | null }).source ?? 'cache',
-  };
-}
-
-async function writeCache(
-  config: ServerConfig,
-  ipHash: string,
-  result: Omit<GeoResult, 'source'>,
-  source: string,
-): Promise<void> {
-  if (!ipHash) return;
-  const sb = getServiceClient(config);
-  await sb.from('visitor_geo_cache').upsert(
-    {
-      ip_hash: ipHash,
-      country: result.country,
-      country_code: result.country_code,
-      region: result.region,
-      city: result.city,
-      latitude: result.latitude,
-      longitude: result.longitude,
-      source,
-      resolved_at: new Date().toISOString(),
-      expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    },
-    { onConflict: 'ip_hash' },
   );
 }
 
@@ -354,7 +305,7 @@ const GEO_OFF: GeoResult = {
  * `rawIp` — the in-process raw IP. ONLY pass this on the ingestion path
  * (visitors.ts /track), where the IP is freshly extracted from the request.
  * For operator-side reads we never have the raw IP, so we rely on the
- * `visitor_geo_cache` lookup keyed by `ip_hash`.
+ * `geo_ip_cache` lookup keyed by `ip_hash`.
  */
 export async function resolveVisitorGeo(
   config: ServerConfig,
@@ -376,15 +327,12 @@ export async function resolveVisitorGeo(
   const allowCentroid = mapGeo?.geo.allow_centroid_fallback ?? true;
   const cacheTtl = mapGeo?.geo.cache_ttl_seconds ?? 30 * 24 * 60 * 60;
 
-  // 1a. Legacy visitor_geo_cache (kept for backwards compatibility).
-  if (ipHash) {
-    const cached = await readCache(config, ipHash);
-    if (cached) return cached;
-  }
-  // 1b. New geo_ip_cache (cross-workspace, ip_hash keyed).
+  // 1. geo_ip_cache (cross-workspace, ip_hash keyed). A place known to its
+  // country only counts too. The older visitor_geo_cache is neither read nor
+  // written here: it has no timezone and no admin-set lifetime.
   if (ipHash) {
     const ipCached = await readIpCache(config, ipHash);
-    if (ipCached && ipCached.latitude !== null && ipCached.longitude !== null) {
+    if (ipCached && (ipCached.country_code || (ipCached.latitude !== null && ipCached.longitude !== null))) {
       return {
         country: ipCached.country_name,
         country_code: ipCached.country_code,
@@ -399,11 +347,11 @@ export async function resolveVisitorGeo(
     }
   }
 
-  // The provider rows only matter once both caches missed: a cache hit used
+  // The provider rows only matter once the cache missed: a cache hit used
   // to pay two provider_configs reads first.
   const provider = await resolveProviderConfig(config, workspaceId);
   const defaultProvider = mapGeo?.geo.default_provider ?? provider?.provider_name ?? 'maxmind_local';
-  // Settings that cannot be read may say "off": then the caches above and the
+  // Settings that cannot be read may say "off": then the cache above and the
   // country below still answer, but no address is sent to a provider.
   const externalDisabled = !mapGeo || defaultProvider === 'none' || provider?.provider_name === 'none';
 
@@ -428,7 +376,6 @@ export async function resolveVisitorGeo(
             accuracy_level: accuracyLevelOf(norm),
             is_fallback: false,
           }, cacheTtl);
-          await writeCache(config, ipHash, norm, 'maxmind_local');
         }
         return { ...norm, source: 'provider', provider: 'maxmind_local' };
       }
@@ -443,7 +390,6 @@ export async function resolveVisitorGeo(
       const raw = await ADAPTERS[provider.provider_name](session.raw_ip, provider.config);
       const result = raw ? normalizeGeoPayload(raw) : null;
       if (result && ipHash) {
-        await writeCache(config, ipHash, result, provider.provider_name);
         await writeIpCache(config, ipHash, {
           source: provider.provider_name,
           country_code: result.country_code,
@@ -577,6 +523,9 @@ export async function enrichVisitorSessionGeo(
       return;
     }
     const sb = getServiceClient(config);
+    // A field this lookup did not give keeps its stored value for the same
+    // address, and is emptied when the address changed: it was the old one's.
+    const unknown = ipChanged ? null : undefined;
     await sb
       .from('visitor_sessions')
       .update({
@@ -592,11 +541,11 @@ export async function enrichVisitorSessionGeo(
         geo_accuracy_level: accuracyLevelOf(result),
         // MMDB carries an IANA timezone; keep it end-to-end so operator UIs can
         // show the visitor's local time without a second lookup.
-        geo_timezone: result.timezone ?? undefined,
+        geo_timezone: result.timezone ?? unknown,
         geo_resolved_at: new Date().toISOString(),
         // Mirror simple country/city onto legacy columns for older readers.
-        country: result.country_code ?? result.country ?? undefined,
-        city: result.city ?? undefined,
+        country: result.country_code ?? result.country ?? unknown,
+        city: result.city ?? unknown,
       })
       .eq('id', params.sessionId)
       .eq('workspace_id', params.workspaceId);

@@ -11,6 +11,7 @@ import { boundedArray } from '../../lib/boundedZod.js';
 import { getServiceClient } from '../../supabase.js';
 import { detectTopics } from '../../services/ai-agent/topics/detector.js';
 import { DEFAULT_TOPICS } from '../../services/ai-agent/topics/defaults.js';
+import { lowerCaseText } from '../../lib/lowerCase.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import type { TopicRecord } from '../../services/ai-agent/topics/types.js';
 import {
@@ -240,8 +241,51 @@ const topicCreateSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+/** A topic's slug from its name, in the name's own letters (a Persian name has no Latin ones). */
 function slugify(s: string): string {
-  return s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 120) || 'topic';
+  return lowerCaseText(s)
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .slice(0, 100)
+    .replace(/^-+|-+$/g, '') || 'topic';
+}
+
+/** uq_ai_topics_workspace_slug: a workspace has one topic per slug. */
+const SLUG_TAKEN = '23505';
+const MAX_SLUG_TRIES = 20;
+
+/**
+ * Adds a topic. A slug the caller chose is used or refused (`taken`); one made
+ * from the name gets the next free number when another topic has it.
+ */
+async function insertTopic(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  row: Record<string, unknown> & { name: string; slug?: string },
+) {
+  const insert = (slug: string) => sb
+    .from('ai_agent_topics')
+    .insert({ workspace_id: workspaceId, ...row, slug })
+    .select('*').single();
+  if (row.slug) {
+    const { data, error } = await insert(row.slug);
+    return { data, error, taken: error?.code === SLUG_TAKEN };
+  }
+  const { data: others, error: readError } = await sb.from('ai_agent_topics').select('slug').eq('workspace_id', workspaceId);
+  if (readError) return { data: null, error: readError, taken: false };
+  const used = new Set((others || []).map((r: { slug: string }) => r.slug));
+  const base = slugify(row.name);
+  for (let tries = 1; ; tries += 1) {
+    let slug = base;
+    for (let n = 2; used.has(slug); n += 1) slug = `${base}-${n}`;
+    const { data, error } = await insert(slug);
+    // Another request took it since the read: the next one.
+    if (error?.code === SLUG_TAKEN && tries < MAX_SLUG_TRIES) {
+      used.add(slug);
+      continue;
+    }
+    return { data, error, taken: error?.code === SLUG_TAKEN };
+  }
 }
 
 automationRouter.post('/topics', async (req: Request, res: Response) => {
@@ -252,12 +296,9 @@ automationRouter.post('/topics', async (req: Request, res: Response) => {
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
-  const slug = parsed.data.slug || slugify(parsed.data.name);
   const { workspaceId, ...rest } = parsed.data;
-  const { data, error } = await sb
-    .from('ai_agent_topics')
-    .insert({ workspace_id: workspaceId, ...rest, slug })
-    .select('*').single();
+  const { data, error, taken } = await insertTopic(sb, workspaceId, rest);
+  if (taken) return res.status(409).json({ error: 'topic_slug_taken' });
   if (error) return res.status(500).json({ error: error.message });
   return res.status(201).json({ item: data });
 });
@@ -274,6 +315,7 @@ automationRouter.patch('/topics/:id', async (req: Request, res: Response) => {
   const parsed = topicPatchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const { data, error } = await sb.from('ai_agent_topics').update(parsed.data).eq('id', req.params.id).select('*').single();
+  if (error?.code === SLUG_TAKEN) return res.status(409).json({ error: 'topic_slug_taken' });
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });

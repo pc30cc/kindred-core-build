@@ -150,6 +150,20 @@ describe('2.3 — referential follow-up detection is evidence-based', () => {
     expect(isReferentialFollowUp('Pricing plans?')).toBe(false);
   });
 
+  it.each([
+    'آیدی اینستاگرام شما چیست؟', 'پرداخت اینترنتی دارید؟', 'سفارش آنلاین دارید؟', 'سفارش آن‌لاین دارید؟', 'رزرو برای مهمان چقدر است؟',
+    'قیمت‌ها چقدر است؟', 'والدین هم می‌توانند ثبت‌نام کنند؟', 'Yağ filtresi var mı?', 'Yaşlılar için indirim var mı?', 'Verileri nasıl silerim?',
+  ])('a word that only begins with or holds a pronoun is not one: %s', (question) => {
+    expect(isReferentialFollowUp(question)).toBe(false);
+  });
+
+  it.each([
+    'آن چیست؟', 'آن‌ها چند تومان‌اند؟', 'این چطور؟', 'اینا چی؟', 'اینو چطور فعال کنم؟', 'قیمت اون‌ها؟', 'اونجا هم هست؟', 'همون پلن رو می‌خوام',
+    'Şunu nasıl açarım?', 'Ya kurumsal?', 've iade?',
+  ])('a pronoun or a continuation is one: %s', (question) => {
+    expect(isReferentialFollowUp(question)).toBe(true);
+  });
+
   it('detects genuine contextual follow-ups', () => {
     expect(isReferentialFollowUp('Does that include API access?')).toBe(true);
     expect(isReferentialFollowUp('What about 10 agents?')).toBe(true);

@@ -59,19 +59,23 @@ const RECENT_LOOKBACK = 6;
  * A message is referential ONLY when it carries explicit evidence that it
  * depends on the previous turn. Shortness alone is NOT evidence: a short but
  * self-contained topic switch ("What is API access?") must keep its own topic.
+ *
+ * A Persian or Turkish word ends where a letter of any script ends: `\b` knows
+ * ASCII letters only, so those patterns say it themselves. The endings a
+ * Persian pronoun takes are written out, or «این» is found in «اینترنت».
  */
 
 /** Anaphora — pronouns / demonstratives pointing at an earlier topic. */
 const PRONOUN_PATTERNS: RegExp[] = [
   /\b(that|this|those|these|them|they|it|its|there)\b/i,
-  /\b(onu|bunu|şunu|onlar|bunlar|orada)\b/i,
-  /(اون|آن\b|این|همون|همان|آنها|اونها)/,
+  /(?<![\p{L}\p{N}])(onu|bunu|şunu|onlar|bunlar|orada)(?![\p{L}\p{N}])/iu,
+  /(?<![\p{L}\p{N}])(?:(?:این|اون|همون)(?:ها|جا|رو|ا|و|م|ی)?|(?:آن(?!\u200cلاین)|همان)(?:ها|جا|را)?)(?![\p{L}\p{N}])/u,
 ];
 
 /** Continuation prefixes — the message extends the previous question. */
 const CONTINUATION_PREFIXES: RegExp[] = [
   /^\s*(and|also|but|plus|then|what about|how about|and what about|what if|ok(?:ay)?,? and)\b/i,
-  /^\s*(peki|ya|ayrıca|ve|peki ya)\b/i,
+  /^\s*(peki|ya|ayrıca|ve|peki ya)(?![\p{L}\p{N}])/iu,
   /^\s*(و |پس |خب |چطور در مورد|و بعد|پس از اون)/,
 ];
 
@@ -79,7 +83,7 @@ const CONTINUATION_PREFIXES: RegExp[] = [
 const ELLIPSIS_PATTERNS: RegExp[] = [
   // starts with a preposition: "after 30 days?", "for 10 agents?"
   /^\s*(after|before|for|with|without|under|over|during|per|in case of)\b/i,
-  /^\s*(sonra|önce|için|ile)\b/i,
+  /^\s*(sonra|önce|için|ile)(?![\p{L}\p{N}])/iu,
   /^\s*(بعد از|قبل از|برای|با )/,
 ];
 

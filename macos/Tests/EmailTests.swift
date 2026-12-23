@@ -93,4 +93,56 @@ final class EmailTests: XCTestCase {
         XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.png","contentType":"text/html"}"#)))
         XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.pdf"}"#)))
     }
+
+    // MARK: Half-written replies
+
+    private func reply(_ text: String, files: [OutgoingAttachment] = []) -> ReplyDraft {
+        ReplyDraft(mode: .replyAll, text: text, attachments: files, addresses: ReplyAddresses(to: "a@x.example", cc: "b@x.example"))
+    }
+
+    func testAHalfWrittenReplyWaitsForItsOwnThread() {
+        var drafts = ReplyDrafts()
+        let file = OutgoingAttachment(name: "a.txt", mime: "text/plain", size: 1)
+        drafts.keep(reply("hello", files: [file]), for: "t1")
+        XCTAssertNil(drafts.take("t2"))
+        let back = drafts.take("t1")
+        XCTAssertEqual(back?.text, "hello")
+        XCTAssertEqual(back?.mode, .replyAll)
+        XCTAssertEqual(back?.addresses, ReplyAddresses(to: "a@x.example", cc: "b@x.example"))
+        XCTAssertEqual(back?.attachments, [file])
+        XCTAssertNil(drafts.take("t1"))
+        // Addresses alone follow the thread, and an emptied box is not brought back.
+        drafts.keep(reply("hello"), for: "t1")
+        drafts.keep(reply(" "), for: "t1")
+        XCTAssertNil(drafts.take("t1"))
+    }
+
+    func testAFileThatFinishedUploadingElsewhereIsReadyInItsReply() {
+        var drafts = ReplyDrafts()
+        var file = OutgoingAttachment(name: "a.txt", mime: "text/plain", size: 1)
+        drafts.keep(reply("", files: [file]), for: "t1")
+        file.staged = StagedEmailAttachment(storageKey: "k", filename: "a.txt", contentType: "text/plain")
+        drafts.update(file)
+        XCTAssertEqual(drafts.take("t1")?.attachments.first?.staged?.storageKey, "k")
+    }
+
+    func testAReplyThatWentAfterItsThreadWasLeftDoesNotComeBack() {
+        var drafts = ReplyDrafts()
+        drafts.keep(reply("hello "), for: "t1")
+        drafts.sent(reply("hello"), in: "t1")
+        XCTAssertNil(drafts.take("t1"))
+        // Changed since it was sent: that is a new one.
+        drafts.keep(reply("hello again"), for: "t1")
+        drafts.sent(reply("hello"), in: "t1")
+        XCTAssertEqual(drafts.take("t1")?.text, "hello again")
+    }
+
+    func testAReplyThatFailedComesBackUnlessANewerOneIsThere() {
+        var drafts = ReplyDrafts()
+        drafts.failed(reply("hello"), in: "t1")
+        XCTAssertEqual(drafts.take("t1")?.text, "hello")
+        drafts.keep(reply("newer"), for: "t1")
+        drafts.failed(reply("hello"), in: "t1")
+        XCTAssertEqual(drafts.take("t1")?.text, "newer")
+    }
 }

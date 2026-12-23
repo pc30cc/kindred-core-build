@@ -20,8 +20,9 @@ final class InboxModel {
 
     /// The open conversation's thread; replaced when another one is picked.
     private(set) var chat: ChatModel?
-    /// Each conversation's replies still on their way or failed, kept while the operator moves between
-    /// threads: a reply that fails after they have moved on is there, with Retry, when they come back.
+    /// Each conversation's half-written reply, and its replies still on their way or failed, kept while the
+    /// operator moves between threads: a reply that fails after they have moved on is there, with Retry,
+    /// when they come back.
     @ObservationIgnored private var outboxes: [String: ChatOutbox] = [:]
     var selectedId: String? { chat?.id }
 
@@ -183,7 +184,7 @@ final class InboxModel {
 
     private func openChat(id: String, conversation: Conversation?, focusComposer: Bool = true) {
         chat?.close()
-        // Only threads with something still out or failed keep an outbox.
+        // Only threads with something half-written, still out or failed keep an outbox.
         outboxes = outboxes.filter { !$0.value.isEmpty }
         let outbox = outboxes[id] ?? ChatOutbox()
         outboxes[id] = outbox

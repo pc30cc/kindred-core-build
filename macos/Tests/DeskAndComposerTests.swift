@@ -38,4 +38,31 @@ final class DeskAndComposerTests: XCTestCase {
         call.visitorPhone = ""
         XCTAssertEqual(CallCenterModel.earlierCalls(than: call, in: log).map(\.id), ["same-session", "same-email"])
     }
+
+    // MARK: The message box's cursor
+
+    func testTextGoesInWhereTheCursorIs() {
+        let box = NSTextView()
+        box.string = "Hello world"
+        box.setSelectedRange(NSRange(location: 5, length: 0))
+        XCTAssertTrue(DraftCaret.insert("\n", into: "Hello world", of: [box]))
+        XCTAssertEqual(box.string, "Hello\n world")
+        XCTAssertEqual(box.selectedRange(), NSRange(location: 6, length: 0))
+        // Over the text selected.
+        box.setSelectedRange(NSRange(location: 0, length: 6))
+        XCTAssertTrue(DraftCaret.insert("👋", into: "Hello\n world", of: [box]))
+        XCTAssertEqual(box.string, "👋 world")
+    }
+
+    func testAnotherFieldIsLeftAlone() {
+        let search = NSTextView()
+        search.string = "sara"
+        XCTAssertFalse(DraftCaret.insert("👋", into: "Hello", of: [search]))
+        XCTAssertEqual(search.string, "sara")
+        // An empty box looks like any other empty field: the caller adds to the draft itself.
+        search.string = ""
+        XCTAssertFalse(DraftCaret.insert("👋", into: "", of: [search]))
+        XCTAssertFalse(DraftCaret.insert("👋", into: "Hello", of: []))
+        XCTAssertEqual(search.string, "")
+    }
 }

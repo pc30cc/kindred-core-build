@@ -345,7 +345,7 @@ struct TeamComposer: View {
             .onKeyPress(.return, phases: .down) { press in
                 // Enter sends; Shift+Enter starts a new line.
                 if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
-                    model.draft += "\n"
+                    if !DraftCaret.insert("\n", into: model.draft) { model.draft += "\n" }
                     return .handled
                 }
                 model.send()
@@ -379,9 +379,12 @@ struct TeamComposer: View {
                 .disabled(recording)
                 .popover(isPresented: $showEmoji, arrowEdge: .top) {
                     EmojiGrid { e in
-                        model.draft += e
+                        // Typed where the cursor is, the box still has the keyboard: focusing it again would select its text.
+                        if !DraftCaret.insert(e, into: model.draft) {
+                            model.draft += e
+                            focused = true
+                        }
                         showEmoji = false
-                        focused = true
                     }
                 }
             Spacer(minLength: 8)

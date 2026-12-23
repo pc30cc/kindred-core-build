@@ -48,7 +48,7 @@ struct ComposerView: View {
                     .onKeyPress(.return, phases: .down) { press in
                         // Enter sends; Shift+Enter starts a new line, as in the web console.
                         if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
-                            chat.draft += "\n"
+                            if !DraftCaret.insert("\n", into: chat.draft) { chat.draft += "\n" }
                             return .handled
                         }
                         chat.send()
@@ -92,9 +92,12 @@ struct ComposerView: View {
                         .disabled(chat.recorder.isRecording)
                         .popover(isPresented: $showEmoji, arrowEdge: .top) {
                             EmojiGrid { e in
-                                chat.draft += e
+                                // Typed where the cursor is, the box still has the keyboard: focusing it again would select its text.
+                                if !DraftCaret.insert(e, into: chat.draft) {
+                                    chat.draft += e
+                                    focused = true
+                                }
                                 showEmoji = false
-                                focused = true
                             }
                         }
                     tool("text.bubble", s["shortcuts"]) {
@@ -381,11 +384,13 @@ struct SavedRepliesPicker: View {
         .padding(12)
         .frame(width: 360)
         .task(id: query) {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            // Another letter cancels this search, which is no answer: the list stays until the next one has its own.
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
             do {
                 items = try await chat.cannedResponses(query)
                 failed = false
             } catch {
+                if error is CancellationError || Task.isCancelled { return }
                 Log.error("saved replies", error)
                 items = []
                 failed = true

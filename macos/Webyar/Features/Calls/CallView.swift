@@ -399,7 +399,7 @@ struct CallNotesPanel: View {
                     .onKeyPress(.return, phases: .down) { press in
                         // Enter adds the note; Shift+Enter starts a new line, as in the chat composer.
                         if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
-                            call.noteDraft += "\n"
+                            if !DraftCaret.insert("\n", into: call.noteDraft) { call.noteDraft += "\n" }
                             return .handled
                         }
                         call.addNote()

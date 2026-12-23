@@ -26,15 +26,24 @@ export interface SitemapResult {
 }
 
 const MAX_SITEMAPS = 20;
+/** Addresses read from one sitemap, or from one sitemap index. */
 const MAX_URLS_PER_SITEMAP = 20_000;
 const SITEMAP_TIMEOUT_MS = 15_000;
 const SITEMAP_MAX_BYTES = 20 * 1024 * 1024;
 
-function extractLocs(xml: string): string[] {
+/**
+ * The addresses of a sitemap, the first MAX_URLS_PER_SITEMAP of them. The
+ * pattern takes everything up to the next "<" and the white space is trimmed
+ * here: a `<loc>` that is never closed is read once.
+ */
+export function extractLocs(xml: string): string[] {
   const out: string[] = [];
-  const re = /<loc>\s*([^<\s][^<]*?)\s*<\/loc>/gi;
+  const re = /<loc>([^<]*)<\/loc>/gi;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(xml)) !== null) out.push(m[1].trim());
+  while (out.length < MAX_URLS_PER_SITEMAP && (m = re.exec(xml)) !== null) {
+    const loc = m[1].trim();
+    if (loc) out.push(loc);
+  }
   return out;
 }
 
@@ -129,7 +138,7 @@ async function fetchOneSitemap(
     return { fetched };
   }
 
-  const urls = extractLocs(res.html).slice(0, MAX_URLS_PER_SITEMAP);
+  const urls = extractLocs(res.html);
   out.push({
     url, discoveredVia: via, status: 'valid',
     httpStatus: res.status ?? 200, urlCount: urls.length, errorMessage: null, urls,

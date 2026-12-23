@@ -4,9 +4,19 @@
  * text so we keep mostly meaningful body content.
  */
 
-const STRIP_BLOCK_RE = /<(script|style|noscript|template|nav|footer|header|aside|form|svg)\b[\s\S]*?<\/\1>/gi;
-
 import { createHash } from 'node:crypto';
+import { elements, lastMatch, removeElements, replaceTags, startTags } from '../../../../shared/markupScan.js';
+
+const NOT_CONTENT = ['script', 'style', 'noscript', 'template', 'nav', 'footer', 'header', 'aside', 'form', 'svg'];
+
+const LANG = /\blang\s*=\s*("([^"]+)"|'([^']+)')/gi;
+const HREF = /\bhref\s*=\s*("([^"]+)"|'([^']+)')/gi;
+
+/** The value of a quoted attribute; '' when it is missing or empty. */
+function attrOf(attrs: string, attr: RegExp): string {
+  const m = lastMatch(attrs, attr);
+  return m?.[2] || m?.[3] || '';
+}
 
 export interface ExtractResult {
   title: string;
@@ -18,28 +28,27 @@ export interface ExtractResult {
 
 export function extractFromHtml(html: string, baseUrl: string): ExtractResult {
   // Title.
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = (titleMatch?.[1] || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+  const [titleElement] = elements(html, 'title');
+  const title = (titleElement?.inner || '').replace(/\s+/g, ' ').trim().slice(0, 240);
 
   // Lang.
-  const langMatch = /<html\b[^>]*\blang\s*=\s*("([^"]+)"|'([^']+)')/i.exec(html);
-  const locale = (langMatch?.[2] || langMatch?.[3] || '').toLowerCase().slice(0, 8) || null;
+  let locale: string | null = null;
+  for (const attrs of startTags(html, 'html')) {
+    locale = attrOf(attrs, LANG).toLowerCase().slice(0, 8) || null;
+    if (locale) break;
+  }
 
   // Links — collect before stripping nav so we still discover navigation.
   const links = new Set<string>();
-  const linkRe = /<a\b[^>]*\bhref\s*=\s*("([^"]+)"|'([^']+)')/gi;
-  let m: RegExpExecArray | null;
-  while ((m = linkRe.exec(html)) !== null) {
-    const href = (m[2] || m[3] || '').trim();
+  for (const attrs of startTags(html, 'a')) {
+    const href = attrOf(attrs, HREF).trim();
     if (!href) continue;
     if (href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:') || href.startsWith('javascript:')) continue;
     try { links.add(new URL(href, baseUrl).toString()); } catch { /* ignore */ }
   }
 
   // Strip non-content blocks then tags.
-  const stripped = html.replace(STRIP_BLOCK_RE, ' ');
-  const text = stripped
-    .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+  const text = replaceTags(removeElements(html, NOT_CONTENT, ' '), () => ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')

@@ -33,6 +33,7 @@ import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.
 import { workerLog } from './index.js';
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/services/ai-agent/crawler/safeCrawlFetch.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
+import { elements, lastMatch, removeElements, startTags, stripTags } from '../../shared/markupScan.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
@@ -56,17 +57,15 @@ function hash(s: string): string {
   return createHash('sha256').update(s).digest('hex').slice(0, 32);
 }
 
-function stripHtml(html: string): { text: string; title: string; links: string[] } {
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = (titleMatch?.[1] || '').trim().slice(0, 200);
+export function stripHtml(html: string): { text: string; title: string; links: string[] } {
+  const [titleElement] = elements(html, 'title');
+  const title = (titleElement?.inner || '').trim().slice(0, 200);
   const links: string[] = [];
-  const linkRe = /<a\s+[^>]*href\s*=\s*["']([^"']+)["']/gi;
-  let m: RegExpExecArray | null;
-  while ((m = linkRe.exec(html)) !== null) links.push(m[1]);
-  const text = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+  for (const attrs of startTags(html, 'a')) {
+    const href = lastMatch(attrs, /href\s*=\s*["']([^"']+)["']/gi);
+    if (href) links.push(href[1]);
+  }
+  const text = stripTags(removeElements(html, ['script', 'style'], ' '), ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return { text, title, links };

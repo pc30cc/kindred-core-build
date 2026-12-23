@@ -730,10 +730,14 @@ conversationsRouter.post('/send-message', async (req, res) => {
     //
     // A reply with a file takes the MEDIA path, its text as the caption: the DB
     // trigger queues text replies only (migration 324).
+    // A replay of one asks for the file again, in case the original request
+    // ended before it queued it: the message still has one delivery.
+    const replayedFile = duplicate && !!parsed.data.attachment_id
+      && (inserted?.metadata as Record<string, unknown> | null)?.attachment_id === parsed.data.attachment_id;
     let dispatch: { accepted: boolean; result: string };
-    if (duplicate) {
+    if (duplicate && !replayedFile) {
       dispatch = { accepted: true, result: 'already_enqueued' };
-    } else if (attachmentBound && parsed.data.attachment_id) {
+    } else if ((attachmentBound || replayedFile) && parsed.data.attachment_id) {
       let mediaResult: string;
       try {
         mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {

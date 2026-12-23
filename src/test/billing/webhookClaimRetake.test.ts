@@ -6,7 +6,8 @@
  * effect. A row left in `received` by a crashed attempt must not block the
  * event forever: the provider's later retry takes it over — exactly one retry,
  * and only once the claim is stale. A delivery that arrives while another is
- * still working is not acknowledged, so the provider comes back.
+ * still working is not acknowledged, so the provider comes back. "Duplicate"
+ * is only ever answered for an event that was processed.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import http from 'node:http';
@@ -23,6 +24,10 @@ type EventRow = {
 
 /** In-memory `billing_events` with its unique (provider_name, provider_event_id) index. */
 let rows: EventRow[] = [];
+/** The next statement of this kind fails (a lock or statement timeout, a dropped connection). */
+let failing: 'update' | 'select' | null = null;
+/** Runs once, after the next update: what another delivery did in between. */
+let afterUpdate: (() => void) | null = null;
 let now = Date.parse('2026-10-08T12:00:00.000Z');
 
 function fakeEventsTable() {
@@ -58,9 +63,15 @@ function fakeEventsTable() {
       return { data: { id: row.id }, error: null };
     },
     async maybeSingle() {
+      if (failing === op) {
+        failing = null;
+        return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } };
+      }
       const hits = matching();
       if (op === 'update') {
         for (const r of hits) Object.assign(r, payload);
+        afterUpdate?.();
+        afterUpdate = null;
         return { data: hits[0] ? { id: hits[0].id } : null, error: null };
       }
       return { data: hits[0] ? { ...hits[0] } : null, error: null };
@@ -87,6 +98,8 @@ describe('claimBillingWebhookEvent', () => {
   };
   beforeEach(() => {
     rows = [];
+    failing = null;
+    afterUpdate = null;
     now = Date.parse('2026-10-08T12:00:00.000Z');
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(now);
@@ -131,6 +144,29 @@ describe('claimBillingWebhookEvent', () => {
     expect(await claim()).toEqual({ claimed: true, eventRowId: 'row-1' });
     expect(rows[0].created_at).toBe(new Date(now).toISOString());
     expect(await claim()).toEqual({ claimed: false, inFlight: true });
+  });
+
+  it.each(['update', 'select'] as const)('a database error on the retry (%s) is thrown, never answered as a duplicate; the next retry processes it', async (op) => {
+    await claim();
+    rows[0].status = op === 'update' ? 'failed' : 'received';
+    failing = op;
+    await expect(claim()).rejects.toThrow('billing event claim failed');
+    rows[0].status = 'failed';
+    expect(await claim()).toEqual({ claimed: true, eventRowId: 'row-1' });
+  });
+
+  it('a delivery that fails while a retry looks at it leaves the event to a later retry', async () => {
+    await claim();
+    afterUpdate = () => { rows[0].status = 'failed'; };
+    expect(await claim()).toEqual({ claimed: false, inFlight: true });
+    expect(await claim()).toEqual({ claimed: true, eventRowId: 'row-1' });
+  });
+
+  it('a row that is gone by the time it is read was not processed: the retry comes back', async () => {
+    await claim();
+    afterUpdate = () => { rows = []; };
+    expect(await claim()).toEqual({ claimed: false, inFlight: true });
+    expect(await claim()).toEqual({ claimed: true, eventRowId: 'row-1' });
   });
 });
 

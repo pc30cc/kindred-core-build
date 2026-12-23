@@ -1240,7 +1240,7 @@
           Ringback.stop();
           self.render();
         }, 120000);
-        self._ring('hold');
+        if (MEDIA_ON.test(self.connectStatus)) self._ring('hold');
         self.render();
       }
       self._joinedSincePoll = false;
@@ -1689,9 +1689,13 @@
     this._stopAudioMeter();
   };
 
+  /** The media is up or on its way: the statuses with no failure to show, behind which nothing rings or plays. */
+  var MEDIA_ON = /^(pending|token_ready|loading_media_client|connecting_media|media_reconnecting|waiting_for_operator|operator_connected|in_call)$/;
+
   /** The media's status shown, with the sentence of `key` when it has one. */
   CallCenterWidgetCtor.prototype._media = function (status, key) {
     this.connectStatus = status;
+    if (!MEDIA_ON.test(status)) Ringback.stop();
     if (key) this.error = this.t(key);
     this.render();
   };

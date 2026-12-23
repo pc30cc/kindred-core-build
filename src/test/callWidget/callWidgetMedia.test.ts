@@ -234,3 +234,80 @@ describe('the media client arrives late', () => {
     expect(over.c.state).toBe('ended');
   });
 });
+
+describe('a call picked up again that cannot connect', () => {
+  it.each<[string, Partial<FakeLiveKitControls>, string, string]>([
+    ['the microphone refused', { micDenials: 1, present: ['op-a'] }, 'microphone_permission_denied', 'mic'],
+    ['the room out of reach', { connectError: 'boom', present: ['op-a'] }, 'room_connect_failed', 'fail'],
+  ])('%s: said without a ring behind it', async (_name, lk, status, screen) => {
+    const { m, c } = resumed({ state: 'active' }, { lk });
+    expect(ringing(m)).toBe(true);
+    await settle();
+    expect(c.connectStatus).toBe(status);
+    expect(m.screenId()).toBe(screen);
+    expect(ringing(m)).toBe(false);
+    await next(20_000);
+    expect(ringing(m)).toBe(false);
+  });
+
+  it('no media configured: the same', async () => {
+    const { m, c } = resumed({ state: 'active' }, { more: (req) => (/\/join-token$/.test(req.path) ? { body: { token: null, connect: { supported: false, reason: 'livekit_url_missing' } } } : undefined) });
+    await settle();
+    expect(c.connectStatus).toBe('provider_client_not_configured');
+    expect(ringing(m)).toBe(false);
+  });
+
+  it('the media client that does not come at all: the same', async () => {
+    const { m, c, arrive } = slow();
+    await settle();
+    expect(ringing(m)).toBe(true);
+    await arrive(false);
+    expect(c.connectStatus).toBe('media_client_missing');
+    expect(m.screenId()).toBe('fail');
+    expect(ringing(m)).toBe(false);
+  });
+
+  it('still on its way, it rings until the operator is there', async () => {
+    const { m } = resumed({ state: 'active' });
+    await settle();
+    expect(ringing(m)).toBe(true);
+    m.lk!.room().emit('reconnecting');
+    expect(ringing(m)).toBe(true);
+    m.lk!.room().join('op-a');
+    expect(ringing(m)).toBe(false);
+  });
+});
+
+describe('the media drops around a transfer', () => {
+  async function talking() {
+    const s: CallServerState = { state: 'active', agent: 'A', name: 'Sara' };
+    const p = resumed(s, { lk: { present: ['op-a'] } });
+    await settle();
+    expect(ringing(p.m)).toBe(false);
+    return { ...p, s };
+  }
+
+  it('during it: the failure, and the hold stops', async () => {
+    const { m, c, s } = await talking();
+    Object.assign(s, { agent: 'B', name: 'Reza' });
+    await next();
+    expect(m.screenId()).toBe('transfer');
+    expect(ringing(m)).toBe(true);
+    m.lk!.room().emit('disconnected', 3);
+    await settle();
+    expect(c.connectStatus).toBe('media_disconnected');
+    expect(m.screenId()).toBe('fail');
+    expect(ringing(m)).toBe(false);
+  });
+
+  it('before it: no hold starts behind the failure', async () => {
+    const { m, s } = await talking();
+    m.lk!.room().emit('disconnected', 3);
+    await settle();
+    expect(m.screenId()).toBe('fail');
+    Object.assign(s, { agent: 'B', name: 'Reza' });
+    await next();
+    expect(m.screenId()).toBe('fail');
+    expect(ringing(m)).toBe(false);
+  });
+});

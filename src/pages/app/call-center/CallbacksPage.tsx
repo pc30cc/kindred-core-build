@@ -301,6 +301,19 @@ export default function CallbacksPage() {
   const [submitting, setSubmitting] = useState(false);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  /** Says why, and reads the list again: a colleague may have handled the callback since it was read. */
+  function actionFailed(e: unknown) {
+    const handled = (e as { code?: unknown } | null)?.code === 'callback_already_handled';
+    toast({
+      title: t('callCenter.callbacks.actionFailed'),
+      description: handled
+        ? t('callCenter.callbacks.alreadyHandled')
+        : (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'),
+      variant: 'destructive',
+    });
+    qc.invalidateQueries({ queryKey: ['call-center', 'callbacks'] });
+  }
+
   async function act(id: string, fn: 'assignCallback' | 'cancelCallback') {
     if (!workspace) return;
     try {
@@ -308,7 +321,7 @@ export default function CallbacksPage() {
       qc.invalidateQueries({ queryKey: ['call-center', 'callbacks'] });
       toast({ title: fn === 'assignCallback' ? t('callCenter.callbacks.callbackAssigned') : t('callCenter.callbacks.callbackCancelled') });
     } catch (e: unknown) {
-      toast({ title: t('callCenter.callbacks.actionFailed'), description: (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'), variant: 'destructive' });
+      actionFailed(e);
     }
   }
 
@@ -322,7 +335,7 @@ export default function CallbacksPage() {
       setCompleteTarget(null);
       setCompleteNote('');
     } catch (e: unknown) {
-      toast({ title: t('callCenter.callbacks.actionFailed'), description: (e instanceof Error && e.message) || t('callCenter.callbacks.tryAgain'), variant: 'destructive' });
+      actionFailed(e);
     } finally {
       setSubmitting(false);
     }

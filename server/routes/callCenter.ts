@@ -1863,65 +1863,124 @@ callCenterRouter.get('/callbacks', async (req, res) => {
   const sb = getServiceClient(ctx.config);
   let q = sb.from('callback_requests').select('*').eq('workspace_id', wid).order('created_at', { ascending: false });
   if (status) q = q.eq('status', status);
-  const { data } = await q;
+  const { data, error } = await q;
+  if (error) return res.status(500).json({ error: 'list_failed' });
   res.json({ callbacks: data || [] });
 });
+
+interface CallbackStateRow {
+  status: string;
+  handled_by: string | null;
+  notes: string | null;
+  metadata: Record<string, unknown> | null;
+}
+
+/** A callback nobody finished yet. */
+const OPEN_CALLBACK_STATES = ['requested', 'scheduled', 'in_progress'];
+
+/**
+ * Moves a callback, only from one of `from`, and writes the answer: `ok` once
+ * it is saved, or when `alreadyDone` says this operator's same action was
+ * saved before; 409 when a colleague got there first, 404 when the workspace
+ * has no such callback, 500 when it was not saved.
+ */
+async function moveCallback(
+  config: ServerConfig,
+  res: Response,
+  args: {
+    workspaceId: string;
+    callbackId: string;
+    from: string[];
+    patch: Record<string, unknown>;
+    alreadyDone: (row: CallbackStateRow) => boolean;
+  },
+): Promise<void> {
+  const sb = getServiceClient(config);
+  const { data: moved, error } = await sb.from('callback_requests')
+    .update({ ...args.patch, updated_at: new Date().toISOString() })
+    .eq('id', args.callbackId).eq('workspace_id', args.workspaceId)
+    .in('status', args.from)
+    .select('id').maybeSingle();
+  if (error) {
+    res.status(500).json({ error: 'callback_update_failed' });
+    return;
+  }
+  if (moved) {
+    res.json({ ok: true });
+    return;
+  }
+  const { data: current, error: readError } = await readCallback(config, args.workspaceId, args.callbackId);
+  if (readError) res.status(500).json({ error: 'callback_update_failed' });
+  else if (!current) res.status(404).json({ error: 'not_found' });
+  else if (args.alreadyDone(current)) res.json({ ok: true });
+  else res.status(409).json({ error: 'callback_already_handled', status: current.status });
+}
+
+async function readCallback(
+  config: ServerConfig, workspaceId: string, callbackId: string,
+): Promise<{ data: CallbackStateRow | null; error: unknown }> {
+  const { data, error } = await getServiceClient(config).from('callback_requests')
+    .select('status, handled_by, notes, metadata')
+    .eq('id', callbackId).eq('workspace_id', workspaceId)
+    .maybeSingle();
+  return { data: data as CallbackStateRow | null, error };
+}
 
 callCenterRouter.post('/callbacks/:id/assign', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
-  const sb = getServiceClient(ctx.config);
-  await sb.from('callback_requests').update({
-    status: 'in_progress', handled_by: ctx.userId, updated_at: new Date().toISOString(),
-  }).eq('id', req.params.id).eq('workspace_id', wid);
-  res.json({ ok: true });
+  await moveCallback(ctx.config, res, {
+    workspaceId: wid,
+    callbackId: req.params.id,
+    from: ['requested', 'scheduled'],
+    patch: { status: 'in_progress', handled_by: ctx.userId },
+    alreadyDone: (row) => row.status === 'in_progress' && row.handled_by === ctx.userId,
+  });
 });
 
 callCenterRouter.post('/callbacks/:id/complete', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
-  const sb = getServiceClient(ctx.config);
   const now = new Date().toISOString();
   const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
-  const patch: Record<string, unknown> = {
-    status: 'completed', completed_at: now, handled_by: ctx.userId, updated_at: now,
-  };
+  const patch: Record<string, unknown> = { status: 'completed', completed_at: now, handled_by: ctx.userId };
   if (note) {
-    // Read current row to merge notes + metadata.resolution_note
-    const { data: existing } = await sb
-      .from('callback_requests')
-      .select('notes, metadata')
-      .eq('id', req.params.id)
-      .eq('workspace_id', wid)
-      .maybeSingle();
+    // The note goes beside what the callback already says.
+    const { data: existing, error } = await readCallback(ctx.config, wid, req.params.id);
+    if (error) return res.status(500).json({ error: 'callback_update_failed' });
     const prevNotes = (existing?.notes || '').trim();
-    const stamp = new Date().toISOString();
-    const line = `[${stamp}] (resolution) ${note}`;
+    const line = `[${now}] (resolution) ${note}`;
     patch.notes = prevNotes ? `${prevNotes}\n${line}` : line;
-    const meta = (existing?.metadata as Record<string, unknown> | null) || {};
     patch.metadata = {
-      ...meta,
+      ...(existing?.metadata || {}),
       resolution_note: note,
-      resolved_at: stamp,
+      resolved_at: now,
       resolved_by: ctx.userId,
     };
   }
-  await sb.from('callback_requests').update(patch).eq('id', req.params.id).eq('workspace_id', wid);
-  res.json({ ok: true });
+  await moveCallback(ctx.config, res, {
+    workspaceId: wid,
+    callbackId: req.params.id,
+    from: OPEN_CALLBACK_STATES,
+    patch,
+    alreadyDone: (row) => row.status === 'completed' && row.handled_by === ctx.userId
+      && (!note || row.metadata?.resolution_note === note),
+  });
 });
 
 callCenterRouter.post('/callbacks/:id/cancel', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
-  const sb = getServiceClient(ctx.config);
-  const now = new Date().toISOString();
-  await sb.from('callback_requests').update({
-    status: 'cancelled', cancelled_at: now, updated_at: now,
-  }).eq('id', req.params.id).eq('workspace_id', wid);
-  res.json({ ok: true });
+  await moveCallback(ctx.config, res, {
+    workspaceId: wid,
+    callbackId: req.params.id,
+    from: OPEN_CALLBACK_STATES,
+    patch: { status: 'cancelled', cancelled_at: new Date().toISOString() },
+    alreadyDone: (row) => row.status === 'cancelled',
+  });
 });
 
 // ── Super Admin: Platform Call Center settings ────────────────────────────

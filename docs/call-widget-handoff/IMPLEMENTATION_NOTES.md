@@ -447,6 +447,10 @@ below are ones the shipped clients already handle):
   ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
+- The callback actions (`/callbacks/:id/assign`, `complete`, `cancel`) are compare-and-sets too: assign from `requested`
+  or `scheduled`, complete and cancel from any open state. A colleague who got there first is `409
+  callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action
+  again by the same operator is `ok`.
 - The overview's "today" and "missed today" count from midnight in the workspace's zone: the one of its call hours
   (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`).
 - `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers

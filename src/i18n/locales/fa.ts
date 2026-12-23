@@ -3990,6 +3990,7 @@ const fa: TranslationKeys = {
       callbackCompleted: 'درخواست تماس تکمیل شد',
       actionFailed: 'عملیات ناموفق',
       tryAgain: 'دوباره تلاش کنید.',
+      alreadyHandled: 'همکار دیگری پیش‌تر به این درخواست تماس رسیدگی کرده است. فهرست به‌روز شد.',
       completeTitle: 'تکمیل درخواست تماس',
       completeDescPrefix: 'علامت‌گذاری درخواست تماس برای',
       completeDescSuffix: 'به‌عنوان تکمیل‌شده. می‌توانید اختیاراً یک یادداشت رفع مشکل اضافه کنید.',

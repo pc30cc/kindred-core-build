@@ -4007,6 +4007,7 @@ const en = {
       callbackCompleted: 'Callback completed',
       actionFailed: 'Action failed',
       tryAgain: 'Try again.',
+      alreadyHandled: 'A colleague already took, completed or cancelled this callback. The list has been refreshed.',
       completeTitle: 'Complete callback',
       completeDescPrefix: 'Mark the callback for',
       completeDescSuffix: 'as completed. You can optionally add a resolution note.',

@@ -3994,6 +3994,7 @@ const tr: TranslationKeys = {
       callbackCompleted: 'Geri arama tamamlandı',
       actionFailed: 'İşlem başarısız',
       tryAgain: 'Tekrar deneyin.',
+      alreadyHandled: 'Bu geri arama isteğini bir ekip arkadaşınız zaten ele aldı. Liste yenilendi.',
       completeTitle: 'Geri aramayı tamamla',
       completeDescPrefix: 'Geri aramayı şu kişi için tamamlanmış olarak işaretle:',
       completeDescSuffix: 'İsteğe bağlı bir çözüm notu ekleyebilirsiniz.',

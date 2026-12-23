@@ -102,7 +102,7 @@ enum MailCss {
             i = block.block(stop)
             // A sheet that ends inside its last rule: the rule ends with it.
             let close = block.closed ? i - 1 : to
-            guard head.whole else { continue }
+            guard head.whole, !endsInEscape(prelude) else { continue }
             if prelude.utf16.first == at {
                 let name = String(prelude.unicodeScalars.dropFirst().prefix { ($0.isASCII && $0.properties.isAlphabetic) || ("0"..."9").contains($0) || $0 == "-" })
                     .lowercased()
@@ -120,6 +120,12 @@ enum MailCss {
                 if !scoped.isEmpty { out += scoped + "{" + fluid(string(css, stop + 1, close)) + "}" }
             }
         }
+    }
+
+    /// Whether the last character of `prelude` would escape the `{` written
+    /// after it: what it escaped was a blank (`x\ {`), trimmed off.
+    private static func endsInEscape(_ prelude: String) -> Bool {
+        !prelude.utf16.reversed().prefix { $0 == backslash }.count.isMultiple(of: 2)
     }
 
     /// Whether an `@font-face` takes a name the reader's own lines are drawn

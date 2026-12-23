@@ -169,6 +169,11 @@ final class EmailReaderTests: XCTestCase {
             "p{content:\"a\r\n} " + hide,
             "p{width:calc((1px} " + hide,
             #"p{background:u\72l(x");} "# + hide + #" p{content:"y"}"#,
+            // An escaped blank is part of the name, also where a comment stood.
+            #"@keyframes x\ {from{color:red} "# + hide + "}",
+            #"@keyframes x\/* */{from{color:red} "# + hide + "}",
+            "@keyframes x\\\u{00A0}{from{color:red} " + hide + "}",
+            #"p\ {color:red} "# + hide,
             "@media all{ a } " + hide + " } " + hide,
             "body.x ~ .w-hd{display:none}",
             "\u{0600}" + hide + " p{}\u{0600}" + hide,
@@ -185,6 +190,7 @@ final class EmailReaderTests: XCTestCase {
         // An address with quotes in it does not cost the mail the rules around it.
         XCTAssertEqual(MailCss.scope("p{background:url(a'b)} td{color:red}", scope: "m0"), ".m0 p{background:url(a'b)}.m0 td{color:red}")
         XCTAssertEqual(MailCss.scope("p{color:red", scope: "m0"), ".m0 p{color:red}")
+        XCTAssertEqual(MailCss.scope(#".a\\{color:red} .b\:c {color:red}"#, scope: "m0"), #".m0 .a\\{color:red}.m0 .b\:c{color:red}"#)
         XCTAssertEqual(MailCss.scope("body:not(.a > .b) td{color:red}", scope: "m0"), ".m0 td{color:red}")
     }
 

@@ -12,6 +12,7 @@ import {
   buildIpView,
   buildNetworkProfile,
   geoFromPersistedSession,
+  hashPlaceholder,
   accuracyOf,
   legacyGeoSource,
   type SessionNetworkRow,
@@ -47,10 +48,23 @@ describe('IP visibility policy', () => {
     expect(v.display).toBe('185.23.44.55');
   });
 
-  it('falls back to a hash placeholder when store_raw_ip was off', () => {
+  it('falls back to a placeholder when store_raw_ip was off', () => {
     const v = buildIpView({ ip_hash: session.ip_hash, ip_raw: null }, { entitled: true, canViewRaw: true });
     expect(v.raw).toBeNull();
-    expect(v.display).toContain('a1b2');
+    expect(v.display).toMatch(/^[0-9a-f]{4}·[0-9a-f]{4}$/);
+    // The same address reads the same everywhere, two addresses differ.
+    expect(hashPlaceholder(session.ip_hash)).toBe(v.display);
+    expect(hashPlaceholder('b1b2c3d4e5f6a7b8')).not.toBe(v.display);
+  });
+
+  it('never sends the stored hash, or a part of it, to anyone', () => {
+    for (const canViewRaw of [true, false]) {
+      for (const ip_raw of [session.ip_raw, null]) {
+        const v = buildIpView({ ip_hash: session.ip_hash, ip_raw }, { entitled: true, canViewRaw });
+        expect(v.hash).toBeNull();
+        expect(JSON.stringify(v)).not.toMatch(/a1b2|c3d4|e5f6|a7b8/);
+      }
+    }
   });
 });
 

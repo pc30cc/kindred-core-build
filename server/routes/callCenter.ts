@@ -51,6 +51,7 @@ import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
 import { resolveRecordingStorageConfig, RecordingStorageNotConfigured } from '../services/calls/recordingStorageResolver.js';
 import { buildStoreZip, safeArchiveName } from '../services/calls/zipStore.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
+import { callbackForPanel } from '../services/calls/callbacks.js';
 import {
   listDepartments, getDepartment, createDepartment, updateDepartment, deleteDepartment,
   listDepartmentAgents, addDepartmentAgent, updateDepartmentAgent, removeDepartmentAgent,
@@ -1962,7 +1963,7 @@ callCenterRouter.get('/callbacks', async (req, res) => {
   let q = sb.from('callback_requests').select('*').eq('workspace_id', wid).order('created_at', { ascending: false });
   if (status) q = q.eq('status', status);
   const { data } = await q;
-  res.json({ callbacks: data || [] });
+  res.json({ callbacks: (data || []).map(callbackForPanel) });
 });
 
 callCenterRouter.post('/callbacks/:id/assign', async (req, res) => {

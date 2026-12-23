@@ -29,7 +29,9 @@
  * Caches are keyed on `ip_hash`, so two different visitors only ever share a
  * cache entry when they genuinely share an IP.
  */
+import { createHmac } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
+import { platformSigningSecret } from '../../lib/platformSecret.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { maskIp } from '../../utils/clientIp.js';
@@ -115,10 +117,10 @@ export interface IpCacheRow {
 export interface VisitorNetworkIp {
   /** Real address. Non-null ONLY for owner/admin with the plan capability. */
   raw: string | null;
-  /** What the UI may render: raw, masked, hash-anchored placeholder, or ''. */
+  /** What the UI may render: raw, masked, a stable placeholder, or ''. */
   display: string;
-  /** sha256-derived hash. Never exposed when the plan lacks the capability. */
-  hash: string | null;
+  /** Always null: the stored hash stays on the server. The field stays for clients that name it. */
+  hash: null;
   /** true when the plan does not include `contact_ip_visibility`. */
   locked: boolean;
   can_view_raw: boolean;
@@ -148,12 +150,14 @@ export interface VisitorNetworkProfile {
 //   plan lacks `contact_ip_visibility` → nothing at all leaves the server
 //                                        (no raw, no mask, no hash)
 //   entitled + owner/admin             → raw IP when it was persisted,
-//                                        else a stable hash placeholder
+//                                        else a stable placeholder
 //   entitled + any other member        → masked IP ("185.23.xxx.xxx") when raw
-//                                        was persisted, else hash placeholder
+//                                        was persisted, else the placeholder
+//
+// The stored `ip_hash` itself leaves the server for nobody.
 //
 // `store_raw_ip = false` means no raw IP was ever written, so even an owner
-// only ever sees the masked/hash form. Privacy and entitlement are therefore
+// only ever sees the placeholder. Privacy and entitlement are therefore
 // independent gates and both are enforced here, server-side.
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -186,10 +190,15 @@ export async function resolveIpVisibilityPolicy(
   return { entitled, canViewRaw: entitled && isAdminWorkspaceRole(viewerRole) };
 }
 
-/** Stable, non-reversible placeholder derived from the hash (e.g. "a1b2·c3d4"). */
+/**
+ * Stable placeholder of an address nobody may read (e.g. "a1b2·c3d4"): the
+ * same for the same stored hash, derived from it with the platform's secret so
+ * it is not a part of the hash, whenever that was written.
+ */
 export function hashPlaceholder(ipHash: string | null | undefined): string {
   if (!ipHash) return '—';
-  return `${ipHash.slice(0, 4)}·${ipHash.slice(4, 8)}`;
+  const code = createHmac('sha256', platformSigningSecret()).update(`visitor-ip-placeholder:v1|${ipHash}`).digest('hex');
+  return `${code.slice(0, 4)}·${code.slice(4, 8)}`;
 }
 
 export function buildIpView(
@@ -205,7 +214,7 @@ export function buildIpView(
     return {
       raw,
       display: raw ?? hashPlaceholder(hash),
-      hash,
+      hash: null,
       locked: false,
       can_view_raw: true,
     };
@@ -213,7 +222,7 @@ export function buildIpView(
   return {
     raw: null,
     display: raw ? maskIp(raw) : hashPlaceholder(hash),
-    hash,
+    hash: null,
     locked: false,
     can_view_raw: false,
   };

@@ -50,6 +50,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import {
   AlertCircle,
   Camera,
@@ -142,7 +143,7 @@ export default function SettingsProfilePage() {
       toast({ title: t('account.avatarUpdated') });
     },
     onError: (err: Error) => {
-      toast({ title: t('account.uploadFailed'), description: err?.message, variant: 'destructive' });
+      toast({ title: t('account.uploadFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 

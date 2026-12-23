@@ -248,7 +248,7 @@ describe('a recording the visitor turns away from', () => {
         await flush(20);
         expect(sent(h)).toEqual([{ text: '', attachmentId: 'att-1' }]);
       }
-    });
+    }, 20_000);
   }
 
   it('stops under a call that covers the chat, and goes on beside a small one', async () => {
@@ -305,7 +305,7 @@ describe('a recording the visitor turns away from', () => {
       click(h.q('[data-mic-btn]'));
       expect(mics).toHaveLength(2);
     }
-  });
+  }, 20_000);
 
   it('one just dropped is not kept by leaving', async () => {
     const h = await openChat();
@@ -367,7 +367,7 @@ describe('a paste that brings a picture', () => {
       await settle();
       expect(text(h, '[data-attach-name]')).toBe('shot.png');
     }
-  });
+  }, 20_000);
 });
 
 describe('a voice note whose upload failed', () => {

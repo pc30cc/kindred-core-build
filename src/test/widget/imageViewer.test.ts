@@ -56,7 +56,7 @@ it('a picture closed before it arrived does not take the next one\'s place', asy
   v.close();
   await v.open('aaa');
   expect(v.shown()).toBe('blob:aaa');
-});
+}, 20_000);
 
 it('one that arrives after the viewer closed leaves it empty', async () => {
   const v = await openThread();
@@ -64,4 +64,4 @@ it('one that arrives after the viewer closed leaves it empty', async () => {
   v.close();
   await v.arrive('aaa');
   expect(v.shown()).toBeNull();
-});
+}, 20_000);

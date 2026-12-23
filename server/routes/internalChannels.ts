@@ -943,18 +943,39 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
 
     const mailTime = storedMailTime(data.message.sent_at);
 
-    const { data: threadByRoot } = await sb
+    const threadByRoot = async () => (await sb
       .from('email_threads')
       .select('id, last_message_at')
       .eq('integration_id', data.integration_id)
       .eq('external_thread_id', externalThreadId)
-      .maybeSingle();
-    const existingThread = threadByRoot ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
+      .maybeSingle()).data;
+    let existingThread = await threadByRoot() ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
     if (data.reply_only && !existingThread) {
       return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'not_a_reply' });
     }
 
     let threadId: string;
+    if (!existingThread) {
+      const { data: newThread, error: threadError } = await sb
+        .from('email_threads')
+        .insert({
+          workspace_id: data.workspace_id,
+          integration_id: data.integration_id,
+          provider: 'yahoo',
+          external_thread_id: externalThreadId,
+          subject: data.subject ?? null,
+          participants: data.participants ?? [],
+          last_message_at: mailTime,
+          is_read: false,
+        })
+        .select('id')
+        .single();
+      // Another message of this thread was stored at the same moment: this one
+      // goes on with that thread.
+      if (threadError?.code === '23505') existingThread = await threadByRoot();
+      if (!existingThread && !newThread) throw new Error(threadError?.message || 'thread insert failed');
+      if (newThread) threadId = newThread.id;
+    }
     if (existingThread) {
       threadId = existingThread.id;
       // A message this thread already holds is a re-delivery: answer exactly
@@ -982,23 +1003,6 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
           is_read: false,
         })
         .eq('id', threadId);
-    } else {
-      const { data: newThread, error: threadError } = await sb
-        .from('email_threads')
-        .insert({
-          workspace_id: data.workspace_id,
-          integration_id: data.integration_id,
-          provider: 'yahoo',
-          external_thread_id: externalThreadId,
-          subject: data.subject ?? null,
-          participants: data.participants ?? [],
-          last_message_at: mailTime,
-          is_read: false,
-        })
-        .select('id')
-        .single();
-      if (threadError || !newThread) throw new Error(threadError?.message || 'thread insert failed');
-      threadId = newThread.id;
     }
 
     const { data: inserted, error: insertError } = await sb

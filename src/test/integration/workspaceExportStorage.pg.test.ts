@@ -7,7 +7,8 @@
  *
  *   E1 the same provider saved again is the storage in use, with what changed;
  *   E2 a provider used before is taken up again;
- *   E3 whatever is saved, the exports never go to the platform's storage.
+ *   E3 whatever is saved, the exports never go to the platform's storage;
+ *   E4 a key left blank is the stored one.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -77,7 +78,7 @@ suite('a workspace\'s own export storage', () => {
     await chain?.drop();
   });
 
-  it('E1 to E3: every save is the storage the exports use', async () => {
+  it('E1 to E4: every save is the storage the exports use', async () => {
     expect(await used()).toMatchObject({ source: 'platform_default', bucket: 'platform' });
 
     expect(await save('s3', { bucket: 'one', secret_access_key: 'dummy-1' })).toBe(200);
@@ -89,5 +90,8 @@ suite('a workspace\'s own export storage', () => {
     expect(await used()).toEqual({ source: 'workspace_override', provider: 'minio', bucket: 'three', secret: 'dummy-3' });
     expect(await save('s3', { bucket: 'four', secret_access_key: 'dummy-4' })).toBe(200);
     expect(await used()).toEqual({ source: 'workspace_override', provider: 's3', bucket: 'four', secret: 'dummy-4' });
+
+    expect(await save('s3', { bucket: 'five', secret_access_key: '' })).toBe(200);
+    expect(await used()).toEqual({ source: 'workspace_override', provider: 's3', bucket: 'five', secret: 'dummy-4' });
   });
 });

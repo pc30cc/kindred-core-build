@@ -11352,6 +11352,12 @@ const tr: TranslationKeys = {
       secretsNote: 'Gizli anahtarlar yalnızca sunucuda saklanır ve tarayıcıya asla geri gönderilmez.',
       missingRequired: '{{count}} zorunlu alan hâlâ boş',
     },
+    // The storage of privacy exports: Super Admin's card and the workspace's own.
+    privacyExport: {
+      savedKey: 'Kayıtlı — korumak için boş bırakın',
+      loadFailed: 'Kayıtlı depolama ayarı yüklenemedi. Değiştirmeden önce tekrar deneyin.',
+      nothingSaved: 'Henüz bir depolama kaydedilmedi. Siz kaydedene kadar, kendi depolaması olmayan çalışma alanlarının dışa aktarımları başarısız olur.',
+    },
     storage: {
       title: 'Depolama havuzu',
       subtitle: 'Depolama, aynı anda birden çok sağlayıcı çalıştıran tek sağlayıcı türüdür: birincil olan tüm okuma ve yazmaları karşılar, etkin her ayna ise her yazmanın bir kopyasını alır. Kimlik bilgilerini yeniden girmeden herhangi birini birincil yapabilir, kapatabilir veya eşitleyebilirsiniz.',

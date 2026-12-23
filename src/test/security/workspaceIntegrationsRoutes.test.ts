@@ -541,6 +541,39 @@ describe('workspace privacy-export storage override — manage:true', () => {
     expect(active().map((r) => r.provider_name)).toEqual(['minio']);
   });
 
+  it('the stored keys stay on the server: the answers say which are saved', async () => {
+    const put = await save('s3', { bucket: 'one', access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' });
+    const get = await call('GET', PATH, 'owner-a-token');
+    for (const { json } of [put, get]) {
+      expect(JSON.stringify(json)).not.toContain('AKIA-DUMMY');
+      expect(JSON.stringify(json)).not.toContain('dummy-secret');
+      expect(json.storage).toMatchObject({
+        provider_name: 's3', config: { bucket: 'one' }, secretSet: { access_key_id: true, secret_access_key: true },
+      });
+    }
+    // An alias an older row may carry, and Bunny's own key.
+    db.provider_configs = [
+      { id: 'old', workspace_id: WS_A, provider_type: 'privacy_export_storage', provider_name: 'minio', is_active: true, config: { bucket: 'b', secret_key: 'dummy-alias' } },
+    ];
+    expect(JSON.stringify((await call('GET', PATH, 'owner-a-token')).json)).not.toContain('dummy-alias');
+    expect(JSON.stringify((await save('bunny_storage', { storage_zone: 'z', api_key: 'dummy-api-key' })).json)).not.toContain('dummy-api-key');
+  });
+
+  it('a key sent blank or left out keeps the stored one, for the same provider only', async () => {
+    await save('s3', { bucket: 'one', access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' });
+    await save('s3', { bucket: 'two' });
+    await save('s3', { bucket: 'two', region: 'eu-west-1', secret_access_key: '' });
+    expect(active()[0].config).toEqual({ bucket: 'two', region: 'eu-west-1', access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' });
+    await save('s3', { bucket: 'two', secret_access_key: 'dummy-secret-2' });
+    expect((active()[0].config as Row).secret_access_key).toBe('dummy-secret-2');
+
+    await save('minio', { bucket: 'three', endpoint: 'https://93.184.216.34' });
+    expect(active()[0].config).toEqual({ bucket: 'three', endpoint: 'https://93.184.216.34' });
+    // The form was told of no saved key when the provider changed.
+    await save('s3', { bucket: 'four' });
+    expect(active()[0].config).toEqual({ bucket: 'four' });
+  });
+
   it('a plain member cannot set the storage override', async () => {
     const res = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'agent-a-token', {
       provider_name: 's3', config: {},

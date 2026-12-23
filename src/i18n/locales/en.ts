@@ -11369,6 +11369,12 @@ const en = {
       secretsNote: 'Secrets are stored server-side and are never sent back to the browser.',
       missingRequired: '{{count}} required field(s) still empty',
     },
+    // The storage of privacy exports: Super Admin's card and the workspace's own.
+    privacyExport: {
+      savedKey: 'Saved — leave blank to keep it',
+      loadFailed: 'The saved storage could not be loaded. Try again before you change it.',
+      nothingSaved: 'No storage is saved yet. Until you save one, the exports of a workspace without a storage of its own fail.',
+    },
     storage: {
       title: 'Storage pool',
       subtitle: 'Storage is the one provider type that runs several vendors at once: the primary serves every read and write, and each enabled mirror receives a copy of every write. Promote, switch off or back-fill any of them without re-entering credentials.',

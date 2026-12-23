@@ -13,6 +13,7 @@
  * intentionally distinct from generic provider settings.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from '@/i18n';
 import { ShieldAlert, Save, Loader2, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -75,21 +76,24 @@ const PROVIDER_FIELDS: Record<PrivacyStorageProvider, FieldDef[]> = {
 };
 
 export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: string }) {
-  const { data: existing, isLoading } = useWorkspacePrivacyStorage(workspaceId);
+  const { t } = useTranslation();
+  const { data: existing, isLoading, isError, isFetching, refetch } = useWorkspacePrivacyStorage(workspaceId);
   const upsert = useUpsertWorkspacePrivacyStorage(workspaceId);
   const clear = useClearWorkspacePrivacyStorage(workspaceId);
 
   const [provider, setProvider] = useState<PrivacyStorageProvider>('s3');
   const [config, setConfig] = useState<Record<string, string>>({});
 
+  // The form is the stored row of this workspace, or empty: never what was
+  // typed for another one.
   useEffect(() => {
-    if (existing) {
-      setProvider(existing.provider_name);
-      setConfig((existing.config || {}) as Record<string, string>);
-    }
-  }, [existing]);
+    setProvider(existing?.provider_name ?? 's3');
+    setConfig((existing?.config || {}) as Record<string, string>);
+  }, [existing, workspaceId]);
 
   const fields = PROVIDER_FIELDS[provider] || [];
+  const isSaved = (key: string) =>
+    existing?.provider_name === provider && !!existing.secretSet?.[key] && !config[key];
 
   const onSave = () => {
     upsert.mutate(
@@ -141,6 +145,13 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
           <div className="text-sm text-muted-foreground flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin" /> Loading…
           </div>
+        ) : isError && existing === undefined ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+            {t('adminProviders.privacyExport.loadFailed')}
+            <Button variant="outline" size="sm" disabled={isFetching} onClick={() => { void refetch(); }}>
+              {t('common.retry')}
+            </Button>
+          </div>
         ) : (
           <>
             <div className="space-y-2">
@@ -166,7 +177,7 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
                   <Label className="text-xs">{f.label}</Label>
                   <Input
                     type={f.secret ? 'password' : 'text'}
-                    placeholder={f.placeholder}
+                    placeholder={isSaved(f.key) ? t('adminProviders.privacyExport.savedKey') : f.placeholder}
                     value={config[f.key] ?? ''}
                     onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })}
                   />

@@ -361,6 +361,10 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   code block and table, wider than the panel, scroll in their own box: the
   panel's scroller hides what is past its edge
   (`templateSheets.test.ts`, `e2e/widgetHostPage.spec.ts`).
+- A height in `dvh` has the same height in `vh` before it: a browser that
+  does not know the unit (Chrome < 108, Safari < 15.4, Firefox < 101) drops
+  the declaration, and a panel without a limit stands above a short window
+  with its close button.
 - A help article's numbered step stacks its paragraphs and lists (the `li` is
   never a flex or grid row). A template that draws the numbers itself starts
   its counter at `var(--wy-ol, 0)`: Core's sanitizer writes that on a list

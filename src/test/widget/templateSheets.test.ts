@@ -9,6 +9,8 @@
  *     colour stays readable;
  *   - lengths are px: `rem` is the customer's <html> font size, also inside
  *     a shadow root;
+ *   - a height in `dvh` has the same height in `vh` before it, for a browser
+ *     that does not know the unit;
  *   - a numbered step's paragraphs and lists stand under each other, and the
  *     numbers start where the article says;
  *   - an e-mail or phone field, always left to right, lines up with its form.
@@ -21,6 +23,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import postcss from 'postcss';
 import { CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
+import { transformWidgetAsset } from '../../../scripts/build/widgetBrand.mjs';
 
 const DIR = 'public/widget';
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -89,6 +92,28 @@ describe('forms', () => {
     const sheet = ['presentation-default.css', 'presentation-intl.css'];
     expect(declared(sheet, ".prechat-input[dir='ltr']")['text-align']).toBeUndefined();
     expect(declared(sheet, "[dir='rtl'] .prechat-input[dir='ltr']")['text-align']).toBe('right');
+  });
+});
+
+describe('heights', () => {
+  it.each(sheets)('%s: a value in dvh follows the same one in vh, also as shipped', (f) => {
+    const of = (css: string) => {
+      const found: string[] = [];
+      let dynamic = 0;
+      postcss.parse(css).walkDecls((d) => {
+        if (!/\d[dsl]vh\b/.test(d.value)) return;
+        dynamic += 1;
+        const before = d.prev();
+        const plain = d.value.replace(/(\d)[dsl]vh\b/g, '$1vh');
+        if (before?.type !== 'decl' || before.prop !== d.prop || before.value !== plain) found.push(`${d.prop}: ${d.value}`);
+      });
+      return { found, dynamic };
+    };
+    const source = of(read(`${DIR}/${f}`));
+    const shipped = of(String(transformWidgetAsset(f, read(`${DIR}/${f}`), 'both')));
+    expect(source.found).toEqual([]);
+    expect(shipped.found).toEqual([]);
+    expect(shipped.dynamic).toBe(source.dynamic);
   });
 });
 

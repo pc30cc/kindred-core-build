@@ -88,6 +88,9 @@
   z-index: 2147483000;
   width: 400px;
   height: 720px;
+  /* In vh first: a browser that does not know dvh drops the line, and the
+     panel's header would stand above a short window. */
+  max-height: calc(100vh - 118px);
   max-height: calc(100dvh - 118px);
   max-width: calc(100vw - 24px);
   display: flex;
@@ -1284,7 +1287,7 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
     font-size: 15px;
   }
   .shell.gs-mobile-open .panel.visible { transform: none; }
-  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100dvh - 120px); }
+  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100vh - 120px); height: calc(100dvh - 120px); }
   /* Home runs under the status bar; a menu keeps the home-indicator gap itself. */
   .shell.gs-mobile-open .panel[data-view='home'] { padding-top: 0; }
   .shell.gs-mobile-open .panel:has(.wy-tabs) { padding-bottom: 0; }

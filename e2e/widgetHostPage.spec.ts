@@ -12,6 +12,12 @@
  *     end in a help article, in every template;
  *   - a step of a numbered list stacks its paragraphs and its own list, and
  *     a list goes on from the number the article gives it;
+ *   - an e-mail or phone field lines up with the rest of its form, in either
+ *     direction;
+ *   - a browser that does not know `dvh` keeps the whole panel on a short
+ *     window;
+ *   - a pill launcher with the agent's face keeps its text while the team is
+ *     away;
  *   - on a light brand colour, a Smart Engagement button reads, beside the
  *     launcher before the panel's files are there, and in the panel.
  */
@@ -39,6 +45,10 @@ interface Site {
   config?: Record<string, unknown>;
   article?: string;
   messages?: Array<Record<string, unknown>>;
+  /** The form before a chat, as the server decides it. */
+  prechat?: Record<string, unknown>;
+  /** The widget's stylesheets as another browser reads them. */
+  sheet?: (css: string) => string;
 }
 
 function config(o: Site) {
@@ -76,7 +86,8 @@ async function visit(page: Page, o: Site) {
     if (p.startsWith('/widget/') || p.startsWith('/brand/')) {
       const file = path.join(root, 'public', p);
       if (!existsSync(file)) return r.fulfill({ status: 404, body: '' });
-      return r.fulfill({ status: 200, contentType: TYPES[path.extname(p)] || 'application/octet-stream', body: readFileSync(file) });
+      const body = o.sheet && p.endsWith('.css') ? o.sheet(readFileSync(file, 'utf8')) : readFileSync(file);
+      return r.fulfill({ status: 200, contentType: TYPES[path.extname(p)] || 'application/octet-stream', body });
     }
     if (p === '/api/widget/boot' || p === '/api/widget/bootstrap') {
       return json({ session_token: 't', workspace_id: WS, protocol: 3, availability: { state: 'online' }, config: config(o) });
@@ -88,7 +99,7 @@ async function visit(page: Page, o: Site) {
     if (p.endsWith('/api/widget/conversations')) return json({ conversations });
     if (p.includes('/api/widget/history')) return json({ messages: o.messages || [], assigned_operator: null });
     if (p.includes('/api/realtime/connect')) return json({ vendor: 'polling_builtin' });
-    if (p.includes('/identity/me')) return json({ identity_state: 'anonymous', contact: null });
+    if (p.includes('/identity/me')) return json({ identity_state: 'anonymous', contact: null, ...(o.prechat ? { prechat: o.prechat } : {}) });
     if (p.includes('/api/')) return json({});
     return r.fulfill({ status: 200, contentType: 'text/html', body: host });
   });
@@ -216,6 +227,62 @@ test.describe('a numbered list in a help article', () => {
       if (!['default', 'intl'].includes(id)) expect(seen.counters).toEqual(['0', '2', '0']);
     });
   }
+});
+
+test.describe('the e-mail and phone fields of a form', () => {
+  for (const [template, locale, side] of [['default', 'en', 'left'], ['intl', 'tr', 'left'], ['default', 'fa', 'right']] as const) {
+    test(`${template} / ${locale}: on the ${side}, as the name`, async ({ page }) => {
+      await visit(page, {
+        template, locale,
+        config: { prechatEnabled: true },
+        prechat: { ask_name: true, require_name: true, ask_email: true, require_email: true, ask_phone: true, require_phone: true, timing: 'always' },
+      });
+      await openPanel(page);
+      const field = inWidget(page, '#prechat-email');
+      await inWidget(page, '#prechat-email, [data-home-action="chat"], [data-view="chat"]').waitFor();
+      if (!(await field.isVisible())) await inWidget(page, '[data-home-action="chat"], [data-view="chat"]').click();
+      await field.waitFor();
+      const sides = await page.evaluate(() => [...document.querySelector('gs-widget')!.shadowRoot!.querySelectorAll('input.prechat-input')].map((el) => {
+        const { textAlign, direction } = getComputedStyle(el);
+        return textAlign === 'start' ? (direction === 'rtl' ? 'right' : 'left') : textAlign;
+      }));
+      expect(sides).toEqual([side, side, side]);
+    });
+  }
+});
+
+test.describe('a browser without dvh, on a short window', () => {
+  test.use({ viewport: { width: 1366, height: 650 } });
+  // Such a browser drops every declaration it cannot read.
+  const sheet = (css: string) => css.replace(/[\w-]+\s*:[^;{}]*\ddvh[^;{}]*;/g, '');
+  for (const template of ['default', 't1', 't2']) {
+    test(`${template}: the panel's header and close button stay on screen`, async ({ page }) => {
+      await visit(page, { template, sheet });
+      await openPanel(page);
+      const tops = await page.evaluate(() => ['.panel', '[data-panel-close]'].map((sel) => document.querySelector('gs-widget')!.shadowRoot!.querySelector(sel)!.getBoundingClientRect().top));
+      for (const top of tops) expect(top).toBeGreaterThanOrEqual(0);
+    });
+  }
+});
+
+test.describe('a pill launcher with the agent\'s face', () => {
+  test('as wide, with its text, while the team is away', async ({ page, context }) => {
+    const pill = async (p: Page, state: string) => {
+      await visit(p, { template: 'default', config: {
+        fabStyleUrl: `${ORIGIN}/widget/runtime-fab.css`, fab: { icon: 'avatar', shape: 'pill', label: 'Questions? Ask us', size: 56 },
+        availability: { state, liveChatEnabled: true, offlineMode: 'capture_message', next_open_at: null },
+      } });
+      await p.locator('gs-widget .launcher.fx-pill:visible').waitFor();
+      return p.evaluate(() => {
+        const el = document.querySelector('gs-widget')!.shadowRoot!.querySelector('.launcher') as HTMLElement;
+        const text = getComputedStyle(el, '::after');
+        return { off: el.classList.contains('fx-off'), shown: text.display !== 'none' && text.content, width: Math.round(el.getBoundingClientRect().width) };
+      });
+    };
+    const online = await pill(page, 'online');
+    expect(online).toMatchObject({ off: false, shown: '"Questions? Ask us"' });
+    expect(await pill(await context.newPage(), 'offline')).toEqual({ ...online, off: true });
+  });
 });
 
 test.describe('a Smart Engagement button on a light brand colour', () => {

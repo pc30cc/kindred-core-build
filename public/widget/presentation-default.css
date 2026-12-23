@@ -82,6 +82,9 @@
      typography remain unscaled while the product canvas is 420×680. */
   width: 420px;
   height: 680px;
+  /* In vh first: a browser that does not know dvh drops the line, and the
+     panel's header would stand above a short window. */
+  max-height: calc(100vh - 118px);
   max-height: calc(100dvh - 118px);
   max-width: calc(100vw - 24px);
   display: flex;
@@ -142,6 +145,7 @@
   .shell:not(.gs-mobile-open) .panel {
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
+    height: calc(100vh - 120px);
     height: calc(100dvh - 120px);
   }
   .panel.bottom-right { right: 0; left: auto; }

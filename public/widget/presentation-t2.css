@@ -142,6 +142,9 @@
   z-index: 2147483000;
   width: 400px;
   height: 720px;
+  /* In vh first: a browser that does not know dvh drops the line, and the
+     panel's header would stand above a short window. */
+  max-height: calc(100vh - 118px);
   max-height: calc(100dvh - 118px);
   max-width: calc(100vw - 24px);
   display: flex;
@@ -1690,7 +1693,7 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--a22); color: inheri
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   .shell.gs-mobile-open .panel.visible { transform: none; }
-  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100dvh - 120px); }
+  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100vh - 120px); height: calc(100dvh - 120px); }
   /* The hero reaches the top edge; the bars sit below the status bar. */
   .shell.gs-mobile-open .panel[data-view='home'] { padding-top: 0; }
   .shell.gs-mobile-open .hero { padding-top: calc(18px + env(safe-area-inset-top, 0px)); }

@@ -33,9 +33,10 @@ public class RequesterCardTests
             "conversations": { "used": 950, "limit": 1000 },
             "visitors": { "used": 30, "limit": null },
             "messages": 4200,
-            "ai_credits": { "used": 0, "limit": 500 },
+            "ai_monthly_credit_irr": 5000000,
             "call_minutes": 75,
             "storage_bytes": 1610612736,
+            "storage_limit_mb": 10240,
             "storage_limit_gb": 10
           }
         },
@@ -76,13 +77,15 @@ public class RequesterCardTests
         Assert.Equal(4200, ws.Messages);
         Assert.Equal(75, ws.CallMinutes);
         Assert.Equal(1610612736, ws.StorageBytes);
-        Assert.Equal(10, ws.StorageLimitGb);
+        Assert.Equal(5000000, ws.AiMonthlyCreditIrr);
+        Assert.Equal(10240, ws.StorageLimitMb);
 
         var other = card.Workspaces[1];
         Assert.False(other.HasPlan);
         Assert.Equal(new Metered(0, null), other.Conversations);
         Assert.Equal(0, other.Messages);
-        Assert.Null(other.StorageLimitGb);
+        Assert.Null(other.AiMonthlyCreditIrr);
+        Assert.Null(other.StorageLimitMb);
     }
 
     [Fact]
@@ -132,7 +135,38 @@ public class RequesterCardTests
     {
         var ws = RequesterCard.Parse(Json(Notice))!.Workspaces[0];
         Assert.Equal("1.5 GB / 10 GB", RequesterText.Storage(ws, Language.En));
+        Assert.Equal(0.15, ws.StorageShare);
         Assert.Equal("0 B", RequesterText.Bytes(0, Language.En));
+
+        // Under a gigabyte, and a plan with no limit.
+        var small = ws with { StorageBytes = 100 * 1024 * 1024, StorageLimitMb = 512 };
+        Assert.Equal("100 MB / 512 MB", RequesterText.Storage(small, Language.En));
+        Assert.Equal(100 / 512d, small.StorageShare);
+        Assert.Equal("1.5 GB / ∞", RequesterText.Storage(ws with { StorageLimitMb = -1 }, Language.En));
+        Assert.Null((ws with { StorageLimitMb = -1 }).StorageShare);
+        Assert.Equal("1.5 GB", RequesterText.Storage(ws with { StorageLimitMb = null }, Language.En));
+    }
+
+    [Theory]
+    [InlineData("""{ "storage_limit_mb": 512, "storage_limit_gb": 0.5 }""", 512L)]
+    [InlineData("""{ "storage_limit_gb": 0.5 }""", 512L)]
+    [InlineData("""{ "storage_limit_gb": 10 }""", 10240L)]
+    [InlineData("""{ "storage_limit_gb": -1 }""", -1L)]
+    [InlineData("""{ "storage_limit_mb": null, "storage_limit_gb": null }""", null)]
+    public void The_storage_limit_is_read_in_megabytes(string usage, long? limit) =>
+        Assert.Equal(limit, RequesterCard.Parse(Json($$"""{ "kind": "platform_support_requester", "workspaces": [{ "id": "w1", "usage": {{usage}} }] }"""))!.Workspaces[0].StorageLimitMb);
+
+    [Fact]
+    public void The_monthly_ai_credit_reads_as_money()
+    {
+#if BRAND_RESPOK
+        Assert.Equal("5,000,000 IRR", RequesterText.Rial(5000000, Language.En));
+        Assert.Equal("۵٬۰۰۰٬۰۰۰ IRR", RequesterText.Rial(5000000, Language.Fa));
+#else
+        Assert.Equal("\u2068500,000 Toman\u2069", RequesterText.Rial(5000000, Language.En));
+        Assert.Equal("\u2068۵۰۰٬۰۰۰ تومان\u2069", RequesterText.Rial(5000000, Language.Fa));
+        Assert.Equal("\u2068500.000 Tümen\u2069", RequesterText.Rial(5000000, Language.Tr));
+#endif
     }
 
     [Fact]

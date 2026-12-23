@@ -63,11 +63,11 @@ public sealed record RequesterCard(
                     Contacts: Metered(Child(ws, "contacts")),
                     Conversations: Metered(usage is { } u1 ? Child(u1, "conversations") : null),
                     Visitors: Metered(usage is { } u2 ? Child(u2, "visitors") : null),
-                    AiCredits: Metered(usage is { } u3 ? Child(u3, "ai_credits") : null),
+                    AiMonthlyCreditIrr: usage is { } u3 ? Number(u3, "ai_monthly_credit_irr") : null,
                     Messages: usage is { } u4 ? Number(u4, "messages") ?? 0 : 0,
                     CallMinutes: usage is { } u5 ? Number(u5, "call_minutes") ?? 0 : 0,
                     StorageBytes: usage is { } u6 ? Number(u6, "storage_bytes") ?? 0 : 0,
-                    StorageLimitGb: usage is { } u7 ? Number(u7, "storage_limit_gb") : null));
+                    StorageLimitMb: usage is { } u7 ? StorageLimit(u7) : null));
             }
         }
         return new RequesterCard(
@@ -90,16 +90,23 @@ public sealed record RequesterCard(
     private static string? Text(JsonElement e, string key) =>
         e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String && v.GetString()?.Trim() is { Length: > 0 } t ? t : null;
 
-    private static long? Number(JsonElement e, string key)
+    private static long? Number(JsonElement e, string key) => Real(e, key) is { } d ? (long)Math.Round(d) : null;
+
+    private static double? Real(JsonElement e, string key)
     {
         if (!e.TryGetProperty(key, out var v)) return null;
         return v.ValueKind switch
         {
-            JsonValueKind.Number when v.TryGetDouble(out var d) => (long)Math.Round(d),
-            JsonValueKind.String when double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => (long)Math.Round(d),
+            JsonValueKind.Number when v.TryGetDouble(out var d) => d,
+            JsonValueKind.String when double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
             _ => null,
         };
     }
+
+    /// <summary>The plan's storage in MB; a card from before the server counted in MB holds only gigabytes.</summary>
+    private static long? StorageLimit(JsonElement usage) =>
+        Number(usage, "storage_limit_mb")
+        ?? (Real(usage, "storage_limit_gb") is { } gb ? gb < 0 ? -1 : (long)Math.Round(gb * 1024) : null);
 
     private static DateTimeOffset? Date(JsonElement e, string key) =>
         Text(e, key) is { } t && DateTimeOffset.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : null;
@@ -127,6 +134,8 @@ public sealed record Metered(long Used, long? Limit)
     public double? Share => Limit is > 0 and { } l ? Math.Clamp(Used / (double)l, 0, 1) : null;
 }
 
+/// <param name="AiMonthlyCreditIrr">The plan's monthly AI credit in Rial, null when the card has none.</param>
+/// <param name="StorageLimitMb">The plan's storage in MB: negative when unlimited, null when the plan sets none.</param>
 public sealed record RequesterWorkspace(
     string Name,
     string? Role,
@@ -140,12 +149,15 @@ public sealed record RequesterWorkspace(
     Metered Contacts,
     Metered Conversations,
     Metered Visitors,
-    Metered AiCredits,
+    long? AiMonthlyCreditIrr,
     long Messages,
     long CallMinutes,
     long StorageBytes,
-    long? StorageLimitGb)
+    long? StorageLimitMb)
 {
+    /// <summary>How much of the plan's storage is used, 0..1; null when there is no finite limit.</summary>
+    public double? StorageShare => StorageLimitMb is > 0 and { } mb ? Math.Clamp(StorageBytes / (mb * 1024d * 1024), 0, 1) : null;
+
     public bool HasPlan => PlanName is not null;
 
     /// <summary>The plan's name in the reader's language when Super Admin wrote one, else its name.</summary>
@@ -225,15 +237,30 @@ public static class RequesterText
         return $"{Digits.Localize(text, language)} {units[unit]}";
     }
 
-    /// <summary>Storage used, against the plan's gigabytes when it sets them.</summary>
+    /// <summary>
+    /// An amount in Rial as the web shows it: WebYar's readers count in Toman
+    /// (a tenth), RESPOK's see plain IRR. Set apart, so the number and its
+    /// unit keep their own order wherever the line is drawn.
+    /// </summary>
+    public static string Rial(long irr, Language language)
+    {
+#if BRAND_RESPOK
+        return $"{Number(irr, language)} IRR";
+#else
+        var unit = language switch { Language.Fa => "تومان", Language.Tr => "Tümen", _ => "Toman" };
+        return $"\u2068{Number((long)Math.Round(irr / 10d), language)} {unit}\u2069";
+#endif
+    }
+
+    /// <summary>Storage used, against the plan's own when it sets one.</summary>
     public static string Storage(RequesterWorkspace ws, Language language)
     {
         var used = Bytes(ws.StorageBytes, language);
-        return ws.StorageLimitGb switch
+        return ws.StorageLimitMb switch
         {
             null => used,
             < 0 => $"{used} / ∞",
-            { } gb => $"{used} / {Number(gb, language)} GB",
+            { } mb => $"{used} / {Bytes(mb * 1024 * 1024, language)}",
         };
     }
 

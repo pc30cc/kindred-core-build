@@ -286,11 +286,11 @@ public sealed partial class RequesterCardView : ContentControl
         grid.Children.Add(Metric("", s["requesterContacts"], ws.Contacts.Text(s.Language), ws.Contacts.Share));
         grid.Children.Add(Metric("", s["requesterConversations"], ws.Conversations.Text(s.Language), ws.Conversations.Share));
         grid.Children.Add(Metric("", s["requesterVisitors"], ws.Visitors.Text(s.Language), ws.Visitors.Share));
-        grid.Children.Add(Metric("", s["requesterAiCredits"], ws.AiCredits.Text(s.Language), ws.AiCredits.Share));
+        if (ws.AiMonthlyCreditIrr is { } credit)
+            grid.Children.Add(Metric("", s["requesterAiCredits"], RequesterText.Rial(credit, s.Language), null));
         grid.Children.Add(Metric("", s["requesterMessages"], RequesterText.Number(ws.Messages, s.Language), null));
         grid.Children.Add(Metric("", s["requesterCallMinutes"], RequesterText.Number(ws.CallMinutes, s.Language), null));
-        double? storageShare = ws.StorageLimitGb is > 0 and { } gb ? Math.Clamp(ws.StorageBytes / (gb * 1024d * 1024 * 1024), 0, 1) : null;
-        grid.Children.Add(Metric("", s["requesterStorage"], RequesterText.Storage(ws, s.Language), storageShare));
+        grid.Children.Add(Metric("", s["requesterStorage"], RequesterText.Storage(ws, s.Language), ws.StorageShare));
         var month = new StackPanel { Spacing = 6 };
         month.Children.Add(Text(s["requesterThisMonth"], 11, "Text3Brush", semibold: true));
         month.Children.Add(grid);

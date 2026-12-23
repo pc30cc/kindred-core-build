@@ -75,6 +75,7 @@ import {
   PermanentOperationError,
   executeOutboundActions,
   executeProviderOperation,
+  type CredentialUse,
   type OperationContext,
 } from './providerOperations.js';
 
@@ -483,7 +484,7 @@ function operationContext(): OperationContext {
 }
 
 /** Resolves a provider credential for an integration. Read-only, server-side. */
-async function resolveIntegrationToken(integrationId: string, secretKey: string): Promise<string> {
+async function resolveIntegrationToken(integrationId: string, secretKey: string, use: CredentialUse = 'traffic'): Promise<string> {
   const { data: integration, error } = await sb
     .from('channel_integrations')
     .select('installation_id,status')
@@ -491,8 +492,11 @@ async function resolveIntegrationToken(integrationId: string, secretKey: string)
     .maybeSingle<{ installation_id: string; status: string | null }>();
   if (error) throw new Error(`integration lookup failed: ${error.message}`);
   if (!integration) throw Object.assign(new Error('integration not found'), { permanent: true });
-  if (integration.status === 'disconnected') {
+  if (use === 'traffic' && integration.status === 'disconnected') {
     throw Object.assign(new Error('integration disconnected'), { permanent: true });
+  }
+  if (use === 'disconnect' && integration.status === 'connected') {
+    throw Object.assign(new Error('integration connected again'), { permanent: true });
   }
 
   const { data: secret, error: secretError } = await sb
@@ -1296,7 +1300,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!operationId) {
         throw Object.assign(new Error('provider operation job without operation_id'), { permanent: true });
       }
-      await executeProviderOperation(operationContext(), operationId);
+      await executeProviderOperation(operationContext(), operationId, { lastAttempt: job.attempt_count >= job.max_attempts });
       return;
     }
 

@@ -171,20 +171,11 @@ async function closeAbandonedOperation(
   input: { integrationId: string | null; operation: ProviderOperationKind },
 ): Promise<boolean> {
   if (!input.integrationId) return false;
-  const sb = getServiceClient(config);
-  const { data: open, error } = await sb
-    .from('channel_provider_operations')
-    .select('id, created_at')
-    .eq('integration_id', input.integrationId)
-    .eq('operation', input.operation)
-    .in('status', ['pending', 'running'])
-    .maybeSingle();
-  if (error) throw new Error(`provider operation read failed: ${error.message}`);
+  const operation = await getOpenOperation(config, input.integrationId, input.operation);
   // It ended between the refused insert and this read.
-  if (!open) return true;
+  if (!operation) return true;
 
-  const operation = open as { id: string; created_at: string };
-  const { data: jobs, error: jobsError } = await sb
+  const { data: jobs, error: jobsError } = await getServiceClient(config)
     .from('channel_jobs')
     .select('status, updated_at')
     .eq('integration_id', input.integrationId)
@@ -225,6 +216,23 @@ export async function getOperation(
     .from('channel_provider_operations')
     .select('*')
     .eq('id', operationId)
+    .maybeSingle();
+  if (error) throw new Error(`provider operation read failed: ${error.message}`);
+  return (data as ProviderOperation | null) ?? null;
+}
+
+/** The operation of this kind that is still to be finished for the integration, if any. */
+export async function getOpenOperation(
+  config: ServerConfig,
+  integrationId: string,
+  operation: ProviderOperationKind,
+): Promise<ProviderOperation | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_provider_operations')
+    .select('*')
+    .eq('integration_id', integrationId)
+    .eq('operation', operation)
+    .in('status', ['pending', 'running'])
     .maybeSingle();
   if (error) throw new Error(`provider operation read failed: ${error.message}`);
   return (data as ProviderOperation | null) ?? null;

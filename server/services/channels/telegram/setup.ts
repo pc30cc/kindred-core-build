@@ -15,7 +15,8 @@
  *   Core   2. create a `connect` operation + job
  *   Worker 3. getMe (identity)
  *   Core   4. ownership reservation (DB RPC + unique index) — BEFORE any
- *             provider mutation, via /connect-preflight
+ *             provider mutation, via /connect-preflight. A disconnect that is
+ *             still open is named there, and the Worker finishes it first.
  *   Worker 5. setWebhook(secret_token)
  *   Worker 6. getWebhookInfo — the provider CONFIRMS the exact URL
  *   Core   7. atomic promotion (ciphertext copy) + `connected`
@@ -25,7 +26,8 @@
  *   - the ownership reservation is rolled back to its previous value
  *   - a webhook registered with the NEW token is undone and the OLD bot's
  *     webhook is re-registered — by the WORKER, which owns the socket
- *   - the integration never reports `connected` for a failed attempt
+ *   - the integration never reports `connected` for a failed attempt, and a
+ *     disconnected one stays disconnected
  */
 
 import type { ServerConfig } from '../../../config.js';
@@ -52,7 +54,9 @@ import {
   type ChannelIntegration,
 } from '../integrations.js';
 import {
+  InFlightOperationError,
   completeOperation,
+  getOpenOperation,
   getOperation,
   requestProviderOperation,
   type ProviderOperation,
@@ -165,6 +169,12 @@ export type ConnectPreflight = {
   webhookUrl: string;
   secretToken: string;
   hasPreviousToken: boolean;
+  /**
+   * A disconnect the Worker has not carried out yet. It comes first: it still
+   * needs the old credential, and until it is done the old bot's webhook
+   * posts to this integration.
+   */
+  openDisconnectId: string | null;
 };
 
 /**
@@ -219,6 +229,13 @@ export async function connectPreflight(
     );
   }
 
+  // From here on the provider may deliver, and a disconnected channel's
+  // messages are refused for good. A disconnect that came after this connect
+  // was asked for is left standing.
+  if (snapshot.previous_status === 'disconnected' && integration.status === 'disconnected') {
+    await updateIntegration(config, integration.id, { status: 'pending' });
+  }
+
   return {
     webhookUrl: buildWebhookUrl(config, integration.provider, integration.public_integration_id),
     secretToken: deriveChannelWebhookSecret(
@@ -226,7 +243,8 @@ export async function connectPreflight(
       integration.provider,
       integration.public_integration_id,
     ),
-    hasPreviousToken: snapshotOf(operation).had_working_integration,
+    hasPreviousToken: snapshot.had_working_integration,
+    openDisconnectId: (await getOpenOperation(config, integration.id, 'disconnect'))?.id ?? null,
   };
 }
 
@@ -394,10 +412,11 @@ export async function applyConnectFailure(
     // Disconnected while this connect waited: the later decision stands, and
     // there is nothing to go back to.
     const disconnectedSince = integration.status === 'disconnected' && snapshot.previous_status !== 'disconnected';
+    const wasDisconnected = snapshot.previous_status === 'disconnected';
 
     // Ownership restore: back to the previous account, or released entirely.
     try {
-      if (snapshot.previous_account_id && !disconnectedSince) {
+      if (snapshot.previous_account_id && !disconnectedSince && !wasDisconnected) {
         await updateIntegration(config, integration.id, {
           external_account_id: snapshot.previous_account_id,
         });
@@ -410,10 +429,11 @@ export async function applyConnectFailure(
 
     if (disconnectedSince) {
       // Its row already says what the owner asked for.
-    } else if (snapshot.had_working_integration) {
-      // A failed replacement must not degrade a working integration.
+    } else if (snapshot.had_working_integration || wasDisconnected) {
+      // A failed replacement must not degrade a working integration, and a
+      // channel that was disconnected takes in nothing again.
       await updateIntegration(config, integration.id, {
-        status: 'connected',
+        status: wasDisconnected ? 'disconnected' : 'connected',
         last_error_code: failure.errorCode.slice(0, 120),
         last_error_at: new Date().toISOString(),
       }).catch(() => {});
@@ -492,39 +512,50 @@ export async function requestTelegramDisconnect(
     last_error_at: null,
   });
 
-  const hasToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
-  if (!hasToken) return { integration: true, operation: null };
+  // A credential that cannot be looked for may well be there: the request
+  // fails, and asking again finishes it.
+  if (!(await hasPluginSecret(config, installationId, slots.live))) return { integration: true, operation: null };
 
-  const operation = await requestProviderOperation(config, {
-    provider: integration.provider,
-    operation: 'disconnect',
-    workspaceId: integration.workspace_id,
-    integrationId: integration.id,
-    installationId,
-    requestedBy: requestedBy ?? null,
-    maxAttempts: 3,
-  }).catch(() => null);
-
-  if (!operation) {
+  try {
+    const operation = await requestProviderOperation(config, {
+      provider: integration.provider,
+      operation: 'disconnect',
+      workspaceId: integration.workspace_id,
+      integrationId: integration.id,
+      installationId,
+      requestedBy: requestedBy ?? null,
+      maxAttempts: 3,
+    });
+    return { integration: true, operation };
+  } catch (err) {
+    // An earlier disconnect is on its way and needs the credential.
+    if (err instanceof InFlightOperationError) {
+      return { integration: true, operation: await getOpenOperation(config, integration.id, 'disconnect') };
+    }
     // Could not even queue the cleanup: destroy the credential now rather
     // than leaving a usable one behind.
     await deletePluginSecret(config, installationId, slots.live).catch(() => {});
+    return { integration: true, operation: null };
   }
-  return { integration: true, operation };
 }
 
-/** Credential destruction happens once the provider webhook is gone (or provably un-removable). */
+/**
+ * Credential destruction happens once the provider webhook is gone (or
+ * provably un-removable). Only the live slot is this operation's: the staged
+ * one went when the disconnect was asked for, and what is there by now is a
+ * later connect's. So is the live one once the channel is connected again.
+ */
 export async function applyDisconnectResult(
   config: ServerConfig,
   operation: ProviderOperation,
   report: { webhookRemoved: boolean; errorCode?: string | null; errorMessage?: string | null },
 ): Promise<void> {
-  if (operation.installation_id) {
-    const slots = keys(operation.provider);
-    await deletePluginSecret(config, operation.installation_id, slots.live).catch(() => {});
-    await deletePluginSecret(config, operation.installation_id, slots.pending).catch(() => {});
+  const integration = operation.integration_id ? await getIntegrationById(config, operation.integration_id) : null;
+  const connectedAgain = integration?.status === 'connected';
+  if (operation.installation_id && !connectedAgain) {
+    await deletePluginSecret(config, operation.installation_id, keys(operation.provider).live);
   }
-  if (operation.integration_id && report.errorCode) {
+  if (operation.integration_id && report.errorCode && !connectedAgain) {
     await updateIntegration(config, operation.integration_id, {
       last_error_code: 'webhook_delete_failed',
       last_error_at: new Date().toISOString(),

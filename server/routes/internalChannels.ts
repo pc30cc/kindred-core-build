@@ -1341,7 +1341,12 @@ internalChannelsRouter.post('/connect-preflight', async (req: Request, res) => {
       operationId: parsed.data.operation_id,
       botId: String(parsed.data.bot_id),
     });
-    res.json({ webhook_url: result.webhookUrl, secret_token: result.secretToken, has_previous_token: result.hasPreviousToken });
+    res.json({
+      webhook_url: result.webhookUrl,
+      secret_token: result.secretToken,
+      has_previous_token: result.hasPreviousToken,
+      open_disconnect_id: result.openDisconnectId,
+    });
   } catch (err) {
     if (err instanceof TelegramConnectError) {
       const conflict = err.code === 'duplicate_bot' || err.code === 'different_bot_requires_disconnect';

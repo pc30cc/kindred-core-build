@@ -119,6 +119,14 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   report is lost too, the next request of the kind closes it
   (`operation_abandoned`) once its job has been over for a minute. A
   `409 operation_in_flight` that stays means its job still waits for a Worker.
+- A disconnect marks the channel disconnected at once, then the Worker removes
+  the webhook with the credential and Core destroys the credential. A provider
+  that cannot be reached is asked up to three times; after that the credential
+  goes anyway and the channel shows `webhook_delete_failed` (the provider keeps
+  posting to a channel that refuses it, until that bot is connected again). A
+  connect asked for meanwhile finishes the open disconnect first, whichever job
+  the Worker takes first. A reconnect that fails leaves the channel
+  disconnected.
 - Every number or account of a Meta app posts to the app's one callback URL.
   What is addressed to another one than the connected is left out, with one
   log line in Core per integration.

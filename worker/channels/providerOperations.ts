@@ -25,6 +25,14 @@ import { botApiFor } from './botApi.js';
 import { botHtmlToPlainText, botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
 import { splitScreenText } from './outboundText.js';
 
+/**
+ * What a credential is read for. A disconnected channel's is read by its own
+ * lifecycle only: a connect reads the one it staged, whatever the channel's
+ * state, and a disconnect the live one, unless the channel has been connected
+ * again since (it is the new connection's then).
+ */
+export type CredentialUse = 'traffic' | 'connect' | 'disconnect';
+
 /** Legacy Telegram slot names, kept for callers that predate multi-provider. */
 export const TOKEN_KEY = 'telegram_bot_token';
 export const TOKEN_PENDING_KEY = 'telegram_bot_token_pending';
@@ -40,10 +48,10 @@ async function credential(
   ctx: OperationContext,
   provider: BotProviderDescriptor,
   integrationId: string,
-  slot: 'live' | 'pending',
+  use: CredentialUse = 'traffic',
 ): Promise<BotCredential> {
-  const secretKey = slot === 'pending' ? provider.secretKeys.pending : provider.secretKeys.live;
-  const token = await ctx.resolveToken(integrationId, secretKey);
+  const secretKey = use === 'connect' ? provider.secretKeys.pending : provider.secretKeys.live;
+  const token = await ctx.resolveToken(integrationId, secretKey, use);
   return { token, apiRoot: provider.apiRoot };
 }
 
@@ -74,7 +82,7 @@ export type OperationContext = {
   /** Streams raw provider bytes to Core over the internal boundary. */
   coreUpload: (path: string, bytes: Uint8Array, contentType: string) => Promise<any>;
   /** Decrypts a credential for an integration. Never leaves the worker. */
-  resolveToken: (integrationId: string, secretKey: string) => Promise<string>;
+  resolveToken: (integrationId: string, secretKey: string, use?: CredentialUse) => Promise<string>;
 };
 
 export class PermanentOperationError extends Error {
@@ -98,15 +106,23 @@ function fail(err: unknown): { code: string; message: string } {
   };
 }
 
+/** Whether the provider, or the way to it, may answer when asked again. */
+function mayPass(err: unknown): boolean {
+  if (err instanceof TelegramApiError) return err.retryable;
+  return (err as { permanent?: unknown } | null | undefined)?.permanent !== true;
+}
+
 /**
  * Runs one operation end to end and reports the outcome to Core.
  *
  * Returns nothing: any error that should cost the job a retry is rethrown, and
- * anything conclusive is already reported to Core.
+ * anything conclusive is already reported to Core. With no attempt left after
+ * this one (`lastAttempt`), every error is conclusive.
  */
 export async function executeProviderOperation(
   ctx: OperationContext,
   operationId: string,
+  { lastAttempt = false }: { lastAttempt?: boolean } = {},
 ): Promise<void> {
   const { operation } = (await ctx.coreGet(`/internal/channels/operations/${operationId}`)) as {
     operation: ProviderOperationRecord;
@@ -120,7 +136,7 @@ export async function executeProviderOperation(
     case 'connect':
       return runConnect(ctx, operation);
     case 'disconnect':
-      return runDisconnect(ctx, operation);
+      return runDisconnect(ctx, operation, lastAttempt);
     case 'webhook_repair':
       return runWebhookRepair(ctx, operation);
     case 'diagnostics':
@@ -164,7 +180,7 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   // The staged credential — the live one is untouched until Core promotes it.
-  const token = await credential(ctx, provider, integrationId, 'pending');
+  const token = await credential(ctx, provider, integrationId, 'connect');
 
   let identity;
   try {
@@ -176,7 +192,7 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
   }
 
   // Ownership is decided by the DATABASE before ANY provider mutation.
-  let preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean };
+  let preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean; open_disconnect_id?: string | null };
   try {
     preflight = await ctx.corePost('/internal/channels/connect-preflight', {
       operation_id: operation.id,
@@ -187,6 +203,12 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
     // changed on the provider, so there is nothing to roll back.
     throw err;
   }
+
+  // The disconnect asked for before this connect, when it has not run yet: it
+  // needs the credential this one replaces, and run later it would undo the
+  // webhook set below. While it cannot be done the connect fails: the old bot
+  // would post to the channel of the new one.
+  if (preflight.open_disconnect_id) await executeProviderOperation(ctx, preflight.open_disconnect_id);
 
   // WhatsApp Cloud webhooks live in the Meta app dashboard: there is nothing
   // for the platform to register or verify, so the whole webhook handshake is
@@ -269,7 +291,7 @@ async function restorePreviousWebhook(
   if (!provider.supportsWebhookRegistration) return;
   const api = botApiFor(provider);
   try {
-    const liveToken = await credential(ctx, provider, operation.integration_id, 'live');
+    const liveToken = await credential(ctx, provider, operation.integration_id);
     await api.setWebhook(
       liveToken,
       preflight.webhook_url,
@@ -283,17 +305,20 @@ async function restorePreviousWebhook(
 
 // ── disconnect / repair / diagnostics ─────────────────────────────────
 
-async function runDisconnect(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
+async function runDisconnect(ctx: OperationContext, operation: ProviderOperationRecord, lastAttempt: boolean): Promise<void> {
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
   let removed = false;
   let error: { code: string; message: string } | null = null;
   try {
-    const token = await credential(ctx, provider, integrationId, 'live');
+    const token = await credential(ctx, provider, integrationId, 'disconnect');
     if (provider.supportsWebhookRegistration) await api.deleteWebhook(token);
     removed = true;
   } catch (err) {
+    // The credential is the only way to remove the webhook, and the report
+    // below destroys it: a fault that may pass is tried again first.
+    if (!lastAttempt && mayPass(err)) throw err;
     error = fail(err);
   }
   // Always report: Core must destroy the credential either way.
@@ -311,7 +336,7 @@ async function runWebhookRepair(ctx: OperationContext, operation: ProviderOperat
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
-  const token = await credential(ctx, provider, integrationId, 'live');
+  const token = await credential(ctx, provider, integrationId);
   if (!provider.supportsWebhookRegistration) {
     // Nothing to repair: the callback URL is owned by the provider dashboard.
     await report(ctx, operation, { status: 'succeeded', result: { repaired: false, managed_externally: true } });
@@ -358,7 +383,7 @@ async function runDiagnostics(ctx: OperationContext, operation: ProviderOperatio
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
   try {
-    const token = await credential(ctx, descriptor, integrationId, 'live');
+    const token = await credential(ctx, descriptor, integrationId);
     const info = descriptor.supportsWebhookRegistration
       ? await api.getWebhookInfo(token)
       : { url: '', pending_update_count: 0, last_error_message: undefined, last_error_date: undefined };
@@ -381,7 +406,7 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
-  const token = await credential(ctx, provider, integrationId, 'live');
+  const token = await credential(ctx, provider, integrationId);
   const profile = ((operation.request as any)?.profile ?? {}) as any;
   const applied: string[] = [];
   // Providers without a bot-profile API (Bale) silently skip those fields
@@ -423,7 +448,7 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
   const integrationId = requireIntegration(operation);
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
-  const token = await credential(ctx, descriptor, integrationId, 'live');
+  const token = await credential(ctx, descriptor, integrationId);
   const request = (operation.request ?? {}) as any;
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
   const attachments: any[] = Array.isArray(request.attachments) ? request.attachments : [];
@@ -466,7 +491,7 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
   const api = botApiFor(provider);
-  const token = await credential(ctx, provider, integrationId, 'live');
+  const token = await credential(ctx, provider, integrationId);
   const request = (operation.request ?? {}) as any;
   const userId = String(request.telegram_user_id ?? request.bot_user_id ?? '');
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
@@ -536,7 +561,7 @@ export async function executeOutboundActions(
 ): Promise<void> {
   const provider = descriptorFor({ provider: providerId });
   const api = botApiFor(provider);
-  const token = await credential(ctx, provider, integrationId, 'live');
+  const token = await credential(ctx, provider, integrationId);
   let position = 0;
   /** Runs one message, unless an earlier run of the job already did. */
   const once = async (deliver: () => Promise<unknown>): Promise<void> => {

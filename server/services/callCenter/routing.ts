@@ -79,6 +79,7 @@ interface CallSessionRow {
 interface QueueEntryRow {
   id: string;
   routing_attempts?: number | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 function channelEnabled(dept: DepartmentRow | null, channel: Channel): boolean {
@@ -203,13 +204,63 @@ function isAvailable(p: PresenceRow | undefined, agent: AgentRow): boolean {
   return true;
 }
 
+/**
+ * Whose turn it is: the first available operator after the last one picked,
+ * in the rotation of every eligible operator (highest priority first), so
+ * someone who went away since keeps their place and the turn goes on from
+ * there. The start of the rotation when nobody was picked yet.
+ */
+function nextInRotation(agents: AgentRow[], canTake: (a: AgentRow) => boolean, lastUserId: string | null): string | null {
+  const rotation = [...agents].sort((a, b) =>
+    (a.priority !== b.priority ? b.priority - a.priority : a.user_id.localeCompare(b.user_id)));
+  // An operator who left the workspace since: the turn goes to the next id.
+  const at = rotation.findIndex((a) => a.user_id === lastUserId);
+  const start = !lastUserId ? 0
+    : at >= 0 ? at + 1
+      : Math.max(0, rotation.findIndex((a) => a.user_id.localeCompare(lastUserId) > 0));
+  for (let i = 0; i < rotation.length; i++) {
+    const agent = rotation[(start + i) % rotation.length];
+    if (canTake(agent)) return agent.user_id;
+  }
+  return null;
+}
+
+/**
+ * The key of a queue entry's metadata that names the operator the workspace's
+ * own rotation (a call without a department) picked for it. The newest entry
+ * that has one is the rotation's memory, as `cc_routing_state` is a
+ * department's; who answered in the end does not move the rotation.
+ */
+const ROUND_ROBIN_PICK = 'round_robin_pick';
+
+async function lastWorkspacePick(config: ServerConfig, workspaceId: string): Promise<string | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('call_queue_entries')
+    .select('metadata')
+    .eq('workspace_id', workspaceId)
+    .eq('routing_mode', 'round_robin')
+    .not(`metadata->>${ROUND_ROBIN_PICK}`, 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) console.warn('[call-routing] last pick unreadable:', error.message);
+  const pick = (data as { metadata?: Record<string, unknown> | null } | null)?.metadata?.[ROUND_ROBIN_PICK];
+  return typeof pick === 'string' ? pick : null;
+}
+
+/**
+ * The operator a call goes to by the mode, or null for everyone (broadcast,
+ * or nobody available). [exceptUserId] is never picked: the operator handing
+ * the call over.
+ */
 export async function pickAgentForDepartment(
   config: ServerConfig,
-  args: { workspaceId: string; departmentId: string | null; mode: RoutingMode },
+  args: { workspaceId: string; departmentId: string | null; mode: RoutingMode; exceptUserId?: string | null },
 ): Promise<string | null> {
   const { workspaceId, departmentId, mode } = args;
   const { agents, presence } = await fetchEligibleAgents(config, workspaceId, departmentId);
-  const available = agents.filter((a) => isAvailable(presence.get(a.user_id), a));
+  const canTake = (a: AgentRow) => a.user_id !== args.exceptUserId && isAvailable(presence.get(a.user_id), a);
+  const available = agents.filter(canTake);
   if (!available.length) return null;
   if (mode === 'broadcast') return null;
 
@@ -229,43 +280,24 @@ export async function pickAgentForDepartment(
   }
 
   if (mode === 'round_robin') {
+    if (!departmentId) return nextInRotation(agents, canTake, await lastWorkspacePick(config, workspaceId));
     const sb = getServiceClient(config);
-    let lastUid: string | null = null;
-    if (departmentId) {
-      const { data: dept } = await sb
-        .from('workspace_departments')
-        .select('cc_routing_state')
-        .eq('workspace_id', workspaceId)
-        .eq('id', departmentId)
-        .maybeSingle();
-      lastUid = (dept?.cc_routing_state as RoutingState | null)?.last_round_robin_user_id || null;
-    }
-    available.sort((a, b) => {
-      if (a.priority !== b.priority) return b.priority - a.priority;
-      return a.user_id.localeCompare(b.user_id);
-    });
-    let next = available[0];
-    if (lastUid) {
-      const idx = available.findIndex((a) => a.user_id === lastUid);
-      if (idx >= 0) next = available[(idx + 1) % available.length];
-    }
-    if (departmentId) {
-      const { data: dept } = await sb
-        .from('workspace_departments')
-        .select('cc_routing_state')
-        .eq('workspace_id', workspaceId)
-        .eq('id', departmentId)
-        .maybeSingle();
-      const state: RoutingState = (dept?.cc_routing_state as RoutingState | null) || {};
-      state.last_round_robin_user_id = next.user_id;
-      state.last_round_robin_at = new Date().toISOString();
-      await sb
-        .from('workspace_departments')
-        .update({ cc_routing_state: state })
-        .eq('workspace_id', workspaceId)
-        .eq('id', departmentId);
-    }
-    return next.user_id;
+    const { data: dept } = await sb
+      .from('workspace_departments')
+      .select('cc_routing_state')
+      .eq('workspace_id', workspaceId)
+      .eq('id', departmentId)
+      .maybeSingle();
+    const state: RoutingState = { ...((dept?.cc_routing_state as RoutingState | null) || {}) };
+    const next = nextInRotation(agents, canTake, state.last_round_robin_user_id || null);
+    state.last_round_robin_user_id = next;
+    state.last_round_robin_at = new Date().toISOString();
+    await sb
+      .from('workspace_departments')
+      .update({ cc_routing_state: state })
+      .eq('workspace_id', workspaceId)
+      .eq('id', departmentId);
+    return next;
   }
   return null;
 }
@@ -414,7 +446,7 @@ export async function routeIncomingCall(
 
   const { data: queueRow } = await sb
     .from('call_queue_entries')
-    .select('id, routing_attempts')
+    .select('id, routing_attempts, metadata')
     .eq('call_session_id', args.callSessionId)
     .eq('workspace_id', args.workspaceId)
     .maybeSingle();
@@ -428,6 +460,10 @@ export async function routeIncomingCall(
         routing_mode: mode,
         routing_attempts: nextAttempts,
         last_routing_at: new Date().toISOString(),
+        // The workspace's rotation goes on from here (lastWorkspacePick).
+        ...(mode === 'round_robin' && !departmentId && agentId
+          ? { metadata: { ...((queueRow as QueueEntryRow).metadata || {}), [ROUND_ROBIN_PICK]: agentId } }
+          : {}),
       })
       .eq('id', (queueRow as QueueEntryRow).id);
   }

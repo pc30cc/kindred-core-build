@@ -22,6 +22,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import http from 'node:http';
+import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
@@ -101,11 +102,27 @@ vi.mock('../../../server/routes/widgetAttachments.js', async (importOriginal) =>
   };
 });
 
+const SHOP_SECRET = 'installation-secret-for-tests';
+vi.mock('../../../server/services/commerce/credentials.js', () => ({ readInstallationSecret: async () => SHOP_SECRET }));
+
 const { widgetIdentityRouter } = await import('../../../server/routes/widgetIdentity.js');
 const { requestContactVerification } = await import('../../../server/services/widget/contactVerification.js');
 const { ensureVisitorContact } = await import('../../../server/services/widget/anonymousContact.js');
 const { syncStoreContact } = await import('../../../server/services/commerce/storeContact.js');
 const { syncWhmcsContact } = await import('../../../server/services/commerce/whmcs/contact.js');
+const { verifyAndBindCustomerContext } = await import('../../../server/services/commerce/identityBridge.js');
+
+const { mergeVisitorIdentity } = await import('../../../server/services/widget/identityMerge.js');
+
+/**
+ * A verified store sign-in of customer `customerId`. The shop signs who is
+ * signed in; the profile's address is proven only with `emailVerified`.
+ */
+function storeSignIn(visitorId: string, customerId: string, profile: Row, client: unknown = db.client): Promise<void> {
+  return syncStoreContact({} as never, client as never, WS, visitorId, profile, {
+    connectionId: 'conn', installationId: 'inst', customerId, linkedCustomerId: null, freshVisitorOnSwitch: false,
+  });
+}
 
 const app = express();
 app.use((req, _res, next) => {
@@ -291,9 +308,10 @@ describe('C6 — ensureVisitorContact (POST /message contact path) with a typed 
     expect(victimRow().email).toBe(VICTIM_EMAIL);
   });
 
-  it('a signed store identity still resolves the existing customer, and their messages are filed there', async () => {
+  it('a signed store customer is recognised by the store\'s id, and their messages are filed there', async () => {
+    (victimRow().metadata as Row)['store_customer:inst'] = '10';
     db.rows('visitor_sessions').push({ id: 'shop-session', workspace_id: WS, visitor_id: 'shop-visitor', contact_id: null, last_seen_at: new Date().toISOString() });
-    await syncStoreContact({} as never, db.client as never, WS, 'shop-visitor', { email: VICTIM_EMAIL });
+    await storeSignIn('shop-visitor', '10', { email: 'another@example.com' });
     const id = await ensureVisitorContact(db.client as never, { workspaceId: WS, visitorId: 'shop-visitor' });
     expect(id).toBe(VICTIM_CONTACT);
   });
@@ -334,7 +352,7 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
     expect(metaOf(row.id)).toMatchObject({ unverified_email: 'second@example.com', other_email: address });
 
     ownerSession();
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address });
     await expectSeparate('claimer', row.id);
   });
 
@@ -346,7 +364,7 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
     expect(metaOf(row.id)).toMatchObject({ unverified_email: address, other_email: VICTIM_EMAIL });
 
     ownerSession();
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address, emailVerified: true });
     expect(contactRow(row.id).email).toBeNull();
     await expectSeparate('claimer', row.id);
   });
@@ -363,8 +381,14 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
     expect(metaOf(row.id)).toMatchObject({ unverified_phone: number, other_phone: VICTIM_PHONE });
 
     ownerSession();
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', phone: number });
+    // The number of a shop profile is typed too: it releases nobody's, and is noted.
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', phone: number });
+    expect(contactRow(row.id).phone).toBe(number);
+    expect(contactRow(sessionsOf('real-owner')[0].contact_id)).toMatchObject({ phone: null, metadata: { unverified_phone: number } });
+    // A code delivered to it is a proof.
+    await mergeVisitorIdentity({} as never, db.client as never, { workspaceId: WS, visitorId: 'real-owner', identity: { phone: number }, verifiedIdentifiers: true, method: 'phone' });
     expect(contactRow(row.id).phone).toBeNull();
+    expect(contactRow(sessionsOf('real-owner')[0].contact_id)).toMatchObject({ phone: number, metadata: { unverified_phone: null } });
     await expectSeparate('claimer', row.id);
   });
 
@@ -374,7 +398,7 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
     db.rows('visitor_sessions').push({ id: 'claimer-session', workspace_id: WS, visitor_id: 'claimer', contact_id: 'old-claim', last_seen_at: now });
 
     ownerSession();
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address, emailVerified: true });
     expect(contactRow('old-claim').email).toBeNull();
     // Both addresses are still on it for the operator.
     expect(metaOf('old-claim')).toMatchObject({ unverified_email: address, other_email: 'second@example.com' });
@@ -399,42 +423,56 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
     expect(metaOf(first.body.contact_id).unverified_email ?? null).toBeNull();
 
     const second = await prechat('shop-owner', { name: 'S', email: 'shop-owner@example.com' });
-    await syncStoreContact({} as never, db.client as never, WS, 'shop-owner', { name: 'S', email: 'shop-owner@example.com' });
+    await storeSignIn('shop-owner', '2', { name: 'S', email: 'shop-owner@example.com' });
+    expect(metaOf(second.body.contact_id).unverified_email).toBe('shop-owner@example.com');
+    await storeSignIn('shop-owner', '2', { name: 'S', email: 'shop-owner@example.com', emailVerified: true });
+    expect(sessionsOf('shop-owner')[0].contact_id).toBe(second.body.contact_id);
     expect(metaOf(second.body.contact_id).unverified_email ?? null).toBeNull();
   });
 
-  it('a signed address takes the place of another one the guest had only typed', async () => {
+  it('the profile\'s address takes the place of another one the guest had typed, as a claim until the store confirms it', async () => {
     const first = await prechat('real-owner', { name: 'Real Owner', email: 'typo@example.com' });
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address });
     expect(contactRow(first.body.contact_id)).toMatchObject({ email: address });
+    expect(metaOf(first.body.contact_id)).toMatchObject({ unverified_email: address, other_email: 'typo@example.com' });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address, emailVerified: true });
     expect(metaOf(first.body.contact_id)).toMatchObject({ unverified_email: null, other_email: 'typo@example.com' });
   });
 
-  it('a proven address is not replaced by a typed one', async () => {
+  it('a proven address is not replaced by a typed one, in the chat or in the shop', async () => {
     ownerSession();
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address, emailVerified: true });
     const id = sessionsOf('real-owner')[0].contact_id;
     await prechat('real-owner', { name: 'Real Owner', email: 'work@example.com' });
     expect(contactRow(id).email).toBe(address);
     expect(metaOf(id).unverified_email ?? null).toBeNull();
     expect(metaOf(id).other_email).toBe('work@example.com');
+
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address });
+    expect(metaOf(id).unverified_email ?? null).toBeNull();
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: 'shop@example.com' });
+    expect(sessionsOf('real-owner')[0].contact_id).toBe(id);
+    expect(contactRow(id).email).toBe(address);
+    expect(metaOf(id).unverified_email ?? null).toBeNull();
+    expect(metaOf(id).other_email).toBe('shop@example.com');
   });
 
   it('a claimed number does not stop the owner\'s sign-in, and a number somebody else owns is kept beside', async () => {
-    await prechat('claimer', { name: 'M', phone: number });
+    const first = await prechat('claimer', { name: 'M', email: 'claimer@example.com', phone: number });
+    expect(contactRow(first.body.contact_id).phone).toBe(number);
     ownerSession();
-    await syncStoreContact({} as never, db.client as never, WS, 'real-owner', { name: 'Real Owner', email: address, phone: number });
+    await storeSignIn('real-owner', '1', { name: 'Real Owner', email: address, phone: number });
     const own = contactRow(sessionsOf('real-owner')[0].contact_id);
-    expect(own).toMatchObject({ email: address, phone: number });
+    expect(own).toMatchObject({ name: 'Real Owner', email: address, phone: null, metadata: { unverified_phone: number } });
 
     // Another contact owns this number; the store says this customer has it too.
     ownerSession('other-owner');
     db.rows('contacts').push({ id: 'imported', workspace_id: WS, name: 'Imported', email: 'imported@example.com', phone: null, visitor_code: 'IMPO', metadata: {}, updated_at: new Date().toISOString() });
-    const signIn = () => syncStoreContact({} as never, db.client as never, WS, 'other-owner', { name: 'Imported', email: 'imported@example.com', phone: VICTIM_PHONE });
+    const signIn = () => storeSignIn('other-owner', '3', { name: 'Imported', email: 'imported@example.com', emailVerified: true, phone: VICTIM_PHONE });
     await signIn();
     expect(sessionsOf('other-owner')[0].contact_id).toBe('imported');
     expect(contactRow('imported').phone).toBeNull();
-    expect(metaOf('imported').other_phone).toBe(VICTIM_PHONE);
+    expect(metaOf('imported').unverified_phone).toBe(VICTIM_PHONE);
     expect(victimRow().phone).toBe(VICTIM_PHONE);
     const merges = db.rows('identity_merges').length;
     await signIn(); // settled: the next page writes nothing
@@ -443,9 +481,12 @@ describe('a claimed address stays a claim, whatever is typed after it', () => {
 });
 
 describe('a proven identity and a concurrent request of the same person', () => {
-  it('resolves the contact the other request made first', async () => {
+  it.each([
+    ['by the confirmed address', { emailVerified: true }, {}],
+    ['by the store\'s customer id', {}, { 'store_customer:inst': '4' }],
+  ])('resolves the contact the other request made first, %s', async (_how, profile, metadata) => {
     // The other page's insert lands between this one's check and its insert.
-    const winner: Row = { id: 'race-winner', workspace_id: WS, name: null, email: 'racer@example.com', phone: null, visitor_code: 'RACE', metadata: {}, updated_at: new Date().toISOString() };
+    const winner: Row = { id: 'race-winner', workspace_id: WS, name: null, email: 'racer@example.com', phone: null, visitor_code: 'RACE', metadata, updated_at: new Date().toISOString() };
     db.rows('visitor_sessions').push({ id: 'race-session', workspace_id: WS, visitor_id: 'racer', contact_id: null, last_seen_at: new Date().toISOString() });
     const client = db.client as unknown as { from: (t: string) => Record<string, (...a: unknown[]) => unknown>; rpc: unknown };
     let raced = false;
@@ -462,7 +503,7 @@ describe('a proven identity and a concurrent request of the same person', () => 
         return q;
       },
     };
-    await syncStoreContact({} as never, racing as never, WS, 'racer', { name: 'Racer', email: 'racer@example.com' });
+    await storeSignIn('racer', '4', { name: 'Racer', email: 'racer@example.com', ...profile }, racing);
     expect(raced).toBe(true);
     expect(sessionsOf('racer')[0].contact_id).toBe('race-winner');
     expect(winner.name).toBe('Racer');
@@ -480,13 +521,15 @@ describe('a contact saved in another spelling is the same address', () => {
     db.rows('visitor_sessions').push({ id: 'shop-session', workspace_id: WS, visitor_id: 'shopper', contact_id: null, last_seen_at: new Date().toISOString() });
   });
 
-  it('store sign-in finds it by e-mail and by phone', async () => {
+  it('store sign-in finds it by an e-mail the store confirmed, never by the profile\'s phone', async () => {
     imported({ email: ' Sara@Example.com', phone: '0912 345-6789' });
-    await syncStoreContact({} as never, db.client as never, WS, 'shopper', { name: 'Sara', email: 'sara@example.com' });
+    await storeSignIn('shopper', '5', { name: 'Sara', email: 'sara@example.com', emailVerified: true });
     expect(sessionsOf('shopper')[0].contact_id).toBe('imported');
     db.rows('visitor_sessions').push({ id: 'phone-session', workspace_id: WS, visitor_id: 'phone-shopper', contact_id: null, last_seen_at: new Date().toISOString() });
-    await syncStoreContact({} as never, db.client as never, WS, 'phone-shopper', { name: 'Sara', phone: '۰۹۱۲۳۴۵۶۷۸۹' });
-    expect(sessionsOf('phone-shopper')[0].contact_id).toBe('imported');
+    await storeSignIn('phone-shopper', '6', { name: 'Sara', phone: '۰۹۱۲۳۴۵۶۷۸۹' });
+    const own = db.rows('contacts').find((c) => c.id === sessionsOf('phone-shopper')[0].contact_id) as Row;
+    expect(own).toMatchObject({ name: 'Sara', phone: null, metadata: { unverified_phone: '09123456789' } });
+    expect(own.id).not.toBe('imported');
   });
 
   it('WHMCS sign-in finds it', async () => {
@@ -503,6 +546,66 @@ describe('a contact saved in another spelling is the same address', () => {
     expect(own.id).not.toBe('imported');
     expect(own.email).toBeNull();
     expect((own.metadata as Row).unverified_email).toBe('sara@example.com');
+  });
+});
+
+/**
+ * A shop signs WHO is signed in (installation + customer id). The e-mail and
+ * phone of the profile are what the customer typed in the shop, so they say
+ * nothing about whose contact this is.
+ */
+describe.each(['woocommerce', 'opencart'])('a %s sign-in shows the customer their own contact only', (provider) => {
+  const SHOP = 'https://shop.example';
+  function signIn(visitor: string, customer: Row): Promise<unknown> {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = Buffer.from(JSON.stringify({
+      installation_id: 'inst', store_id: '0', session_ref: 'ref', issued_at: now, expires_at: now + 120,
+      nonce: Math.random().toString(16).slice(2), audience: 'webyar-widget', ...customer,
+    })).toString('base64url');
+    const signature = createHmac('sha256', SHOP_SECRET).update(payload).digest('hex');
+    return verifyAndBindCustomerContext({} as never, WS, null, visitor, `${payload}.${signature}`, { requestOrigin: SHOP });
+  }
+  function openShop(visitor: string): void {
+    db.rows('visitor_sessions').push({ id: `${visitor}-session`, workspace_id: WS, visitor_id: visitor, contact_id: null, last_seen_at: new Date().toISOString() });
+  }
+  const contactOf = (visitor: string) => db.rows('contacts').find((c) => c.id === sessionsOf(visitor)[0].contact_id) as Row;
+
+  beforeEach(() => {
+    db.rows('commerce_connections').push({ id: 'conn', workspace_id: WS, installation_id: 'inst', provider_type: provider, external_store_id: '0', approved_origin: SHOP, revoked_at: null });
+  });
+
+  it.each([
+    ['phone', { email: 'customer66@example.com', phone: '+1 (555) 000-1111' }],
+    ['e-mail', { email: ` ${VICTIM_EMAIL.toUpperCase()}` }],
+  ])('a profile %s that another contact holds leads to neither their details nor their conversation', async (_what, profile) => {
+    openShop('shopper');
+    await signIn('shopper', { external_customer_id: '66', name: 'Customer Sixty-six', ...profile });
+
+    const who = await me('shopper');
+    expectNoVictimExposure(who);
+    expect(who.body.contact).toMatchObject({ name: 'Customer Sixty-six' });
+    expectNoVictimExposure(await history('shopper'));
+    expect(victimRow()).toMatchObject({ name: VICTIM_NAME, email: VICTIM_EMAIL, phone: VICTIM_PHONE, metadata: { visitor_id: 'victim-visitor' } });
+    // What the shop knows stays on the customer's own contact, as a claim.
+    const own = contactOf('shopper');
+    if ('phone' in profile) expect(own).toMatchObject({ email: 'customer66@example.com', phone: null, metadata: { unverified_email: 'customer66@example.com', unverified_phone: VICTIM_PHONE } });
+    else expect(own).toMatchObject({ email: null, metadata: { unverified_email: VICTIM_EMAIL } });
+  });
+
+  it('the same customer on another device goes on in their own conversation', async () => {
+    openShop('phone');
+    openShop('laptop');
+    const customer = { external_customer_id: '10', name: 'Ten', email: 'ten@example.com', phone: '+15553334444' };
+    await signIn('phone', customer);
+    const now = new Date().toISOString();
+    db.rows('conversations').push({ id: '88888888-8888-4888-8888-888888888888', workspace_id: WS, contact_id: contactOf('phone').id, visitor_session_id: 'phone-session', status: 'open', metadata: {}, updated_at: now });
+    db.rows('conversation_messages').push({ id: 'ten-msg', conversation_id: '88888888-8888-4888-8888-888888888888', sender_type: 'contact', body: 'where is my parcel', metadata: {}, created_at: now });
+
+    // The profile changed in between: the customer id is what counts.
+    await signIn('laptop', { ...customer, email: 'ten-new@example.com' });
+    expect(contactOf('laptop').id).toBe(contactOf('phone').id);
+    expect(contactOf('laptop')).toMatchObject({ email: 'ten-new@example.com', phone: '+15553334444' });
+    expect((await history('laptop')).body.conversation_id).toBe('88888888-8888-4888-8888-888888888888');
   });
 });
 

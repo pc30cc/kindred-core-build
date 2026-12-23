@@ -21,7 +21,7 @@ import {
   ExternalLink, Trash2, Save, Loader2, User as UserIcon, Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation } from './utils';
+import { getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -121,6 +121,8 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
 
   const location = contact ? getLocalizedLocation(contact, locale, networkProfile?.geo ?? null) : { label: null, flag: null };
   const company = contact ? getCompanyFromMetadata(contact) : null;
+  const otherEmail = contact ? getUnconfirmedIdentifier(contact, 'email') : null;
+  const otherPhone = contact ? getUnconfirmedIdentifier(contact, 'phone') : null;
   const displayName = contact ? getDisplayName(contact, t, networkProfile?.geo, locale) : '';
 
   return (
@@ -241,7 +243,9 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                   ) : (
                     <div className="space-y-3">
                       <InfoRow icon={Mail} label={t('contacts.email')} value={contact.email} latin />
+                      {otherEmail && <InfoRow icon={Mail} label={t('contacts.emailUnconfirmed')} value={otherEmail} latin />}
                       <InfoRow icon={Phone} label={t('contacts.phone')} value={contact.phone} latin />
+                      {otherPhone && <InfoRow icon={Phone} label={t('contacts.phoneUnconfirmed')} value={otherPhone} latin />}
                       <InfoRow icon={Building2} label={t('contacts.company')} value={company} latin />
                       <InfoRow icon={MapPin} label={t('contacts.location')} value={location.label} />
                       <InfoRow icon={Calendar} label={t('contacts.createdAt')} value={contact.created_at ? formatDateTime(contact.created_at, undefined, locale) : null} />

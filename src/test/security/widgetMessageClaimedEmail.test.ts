@@ -243,10 +243,15 @@ describe('a customer the store signed in on a second device', () => {
   const owns = async (visitor: string, conversationId: string) => (await realOwnership(
     {} as never, conversationId, WS, null, null, { headers: { 'x-test-visitor': visitor } } as unknown as Request,
   )).valid;
-  const VICTIM = { name: 'Victoria', email: VICTIM_EMAIL };
+  // The shop knows them as customer 10, and their contact carries that id.
+  const CUSTOMER = { connectionId: 'conn', installationId: 'inst', customerId: '10', linkedCustomerId: null, freshVisitorOnSwitch: false };
+  beforeEach(() => {
+    const contact = db.rows('contacts').find((c) => c.id === VICTIM_CONTACT) as Row;
+    contact.metadata = { ...(contact.metadata as Row), 'store_customer:inst': '10' };
+  });
   async function signInOnSecondDevice(): Promise<void> {
     db.rows('visitor_sessions').push({ id: '88888888-8888-4888-8888-888888888888', workspace_id: WS, visitor_id: 'second-device', contact_id: null, last_seen_at: new Date().toISOString() });
-    await syncStoreContact({} as never, db.client as never, WS, 'second-device', VICTIM);
+    await syncStoreContact({} as never, db.client as never, WS, 'second-device', { name: 'Victoria', email: VICTIM_EMAIL }, CUSTOMER);
   }
 
   it('writes as that customer: no new anonymous contact, and the live thread goes on', async () => {

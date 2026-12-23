@@ -21,6 +21,7 @@ import {
   placeUnverifiedIdentifiers,
   provenChanges,
   resolveProvenIdentifiers,
+  type IdentifierChanges,
   type UnverifiedIdentifierPlacement,
 } from './claimedIdentity.js';
 
@@ -30,17 +31,34 @@ export interface PreChatIdentityInput {
   phone?: string | null;
 }
 
+export interface StoreCustomerContact {
+  /** The customer's contact (the visitor's own one included); null: a new one is made. */
+  contactId: string | null;
+  /** What the customer is found by next time, written on the contact. */
+  metadata: Record<string, string>;
+  /** The store confirmed `identity.email`: that address is proven. */
+  emailVerified: boolean;
+  /** The visitor's contact so far is another customer's: its conversations stay with it. */
+  keepConversations: boolean;
+  /** The customer's contact asked for again: another page may have made it meanwhile. */
+  find: () => Promise<{ id: string } | null>;
+}
+
 export interface MergeOptions {
   workspaceId: string;
   visitorId: string;
   identity: PreChatIdentityInput;
-  /** Only for server-verified store assertions; reuse an existing customer across devices. */
-  verifiedStoreIdentity?: boolean;
+  /**
+   * Only for a verified store assertion (commerce/storeContact.ts). It proves
+   * which customer of the store is here, so the contact was found by that,
+   * never by `identity.email` / `identity.phone`, which stay claims.
+   */
+  storeCustomer?: StoreCustomerContact;
   /**
    * Only after the visitor PROVED control of `identity.email` / `identity.phone`
-   * (POST /identity/verify/confirm with the delivered code). Without this (or
-   * `verifiedStoreIdentity`) the identifiers are treated as unverified claims:
-   * they never select or link an existing contact — see claimedIdentity.ts.
+   * (POST /identity/verify/confirm with the delivered code). Without this the
+   * identifiers are treated as unverified claims: they never select or link an
+   * existing contact — see claimedIdentity.ts.
    */
   verifiedIdentifiers?: boolean;
   method: 'cookie' | 'email' | 'phone' | 'token' | 'prechat' | 'manual';
@@ -168,30 +186,36 @@ export async function mergeVisitorIdentity(
   );
 
   // SECURITY: an email/phone is only allowed to resolve an EXISTING contact
-  // when it is proven (verify/confirm code, or a signed store assertion).
+  // when it is proven (verify/confirm code, or an e-mail the store confirmed).
   // Visitor-typed values (pre-chat, call-widget pre-call form) are claims:
   // matching them to an existing contact linked the attacker's visitor to the
   // victim's contact, which then exposed the victim's PII (/identity/me),
   // conversation history (/identity/history) and continuity cookie.
-  const proven = opts.verifiedStoreIdentity === true || opts.verifiedIdentifiers === true;
+  const store = opts.storeCustomer;
+  const verified = {
+    email: opts.verifiedIdentifiers || store?.emailVerified ? email : null,
+    phone: opts.verifiedIdentifiers ? phone : null,
+  };
 
-  // 1. The visitor's own contact (visitor history — most accurate continuation).
+  // 1. The visitor's own contact (visitor history — most accurate continuation),
+  //    or the one the store's customer id found.
   const ownContact = await findVisitorContact<{ id: string }>(supabase, opts.workspaceId, opts.visitorId);
+  const known: { id: string } | null = !store ? ownContact : store.contactId ? { id: store.contactId } : null;
 
   // 2. Proven identity: the contact that owns the identifier wins (the same
   //    person on another device). A contact that only CLAIMED it is released.
   const resolveProven = () => resolveProvenIdentifiers(
-    supabase, opts.workspaceId, email, phone, ownContact?.id ?? null,
+    supabase, opts.workspaceId, verified.email, verified.phone, known?.id ?? null,
   );
-  let resolution = proven ? await resolveProven() : null;
-  let contact: { id: string } | null = resolution?.contact ?? ownContact;
+  let resolution = verified.email || verified.phone ? await resolveProven() : null;
+  let contact: { id: string } | null = resolution?.contact ?? known;
   let isNewContact = false;
 
   // Where unproven identifiers may be written (own/new contact only; a value
   // another contact holds is kept as a metadata claim, never linked).
-  const placement: UnverifiedIdentifierPlacement = resolution
-    ? { email: resolution.email, phone: resolution.phone, metadata: {} }
-    : await placeUnverifiedIdentifiers(supabase, opts.workspaceId, email, phone, contact?.id ?? null);
+  const placement: UnverifiedIdentifierPlacement = await placeUnverifiedIdentifiers(
+    supabase, opts.workspaceId, verified.email ? null : email, verified.phone ? null : phone, contact?.id ?? null,
+  );
 
   // 3. Create new contact if none exists
   if (!contact) {
@@ -208,19 +232,24 @@ export async function mergeVisitorIdentity(
           first_method: opts.method,
           first_ip: persistableIp,
           ...placement.metadata,
+          ...store?.metadata,
           ...geoPatch,
         },
       });
     let { data: created, error } = await insertContactWithVisitorCode(
-      supabase, buildPayloadWith({ email: placement.email, phone: placement.phone }), 'id',
+      supabase,
+      buildPayloadWith({ email: resolution?.email ?? placement.email, phone: resolution?.phone ?? placement.phone }),
+      'id',
     );
     if (error && isContactIdentityConflict(error)) {
-      if (proven) {
-        // A concurrent request of the same person made their contact first:
-        // the proof resolves it now.
+      // A concurrent request of the same person made their contact first: the
+      // proof, or the store's customer id, resolves it now.
+      if (resolution) {
         resolution = await resolveProven();
         contact = resolution.contact;
-      } else {
+      }
+      if (!contact && store) contact = await store.find();
+      if (!contact && !resolution) {
         // Another request took the address after our check — keep the claim in
         // metadata only; never fall back to that contact.
         ({ data: created, error } = await insertContactWithVisitorCode(
@@ -262,11 +291,14 @@ export async function mergeVisitorIdentity(
     // The email/phone columns and the claim markers that speak for them
     // change together (claimedIdentity.ts): what an unverified visitor typed,
     // or a proven value, which clears the marker.
-    const identifiersFor = (free: UnverifiedIdentifierPlacement) => (resolution
-      ? provenChanges(existing, { email, phone }, free)
-      : claimChanges(existing, free));
-    let identifiers = identifiersFor(placement);
-    const claimChanged = () => Object.entries(identifiers.metadata).some(([k, v]) => (meta[k] ?? null) !== v);
+    const identifiersFor = (taken: boolean): IdentifierChanges => {
+      const proofs = provenChanges(existing, verified, { email: null, phone: null, ...(taken ? null : resolution) });
+      const claims = claimChanges(existing, taken ? claimsOnly(placement) : placement);
+      return { columns: { ...proofs.columns, ...claims.columns }, metadata: { ...proofs.metadata, ...claims.metadata } };
+    };
+    let identifiers = identifiersFor(false);
+    const metadataChanged = () => Object.entries({ ...identifiers.metadata, ...store?.metadata })
+      .some(([k, v]) => (meta[k] ?? null) !== v);
     // Never overwrite a location the contact already has (could be
     // manually edited, or simply more precise than this pass's guess) —
     // only fill in whatever's still blank.
@@ -291,12 +323,13 @@ export async function mergeVisitorIdentity(
     const identified = !!(name || email || phone);
     const withIdentifiers = () => {
       const row: Record<string, unknown> = { ...updates, ...identifiers.columns };
-      if (!meta.visitor_id || Object.keys(metaGeoFill).length || (identified && meta.anonymous) || claimChanged()) {
+      if (!meta.visitor_id || Object.keys(metaGeoFill).length || (identified && meta.anonymous) || metadataChanged()) {
         row.metadata = {
           ...meta,
           visitor_id: opts.visitorId,
           ...metaGeoFill,
           ...identifiers.metadata,
+          ...store?.metadata,
           ...(identified ? { anonymous: false } : {}),
         };
       }
@@ -312,7 +345,7 @@ export async function mergeVisitorIdentity(
       if (updateError && isContactIdentityConflict(updateError)) {
         // Another contact took the address after our check: it is kept in
         // metadata, and the columns stay as they are.
-        identifiers = identifiersFor(claimsOnly(placement));
+        identifiers = identifiersFor(true);
         row = withIdentifiers();
         ({ error: updateError } = await write());
       }
@@ -335,8 +368,10 @@ export async function mergeVisitorIdentity(
   // (merge_visitor_into_contact only claims sessions/conversations whose
   // contact_id is null or already the target, so without this the visitor
   // would stay pinned to the placeholder.) Unproven input never reaches here.
-  if (proven && ownContact && ownContact.id !== contact.id) {
-    await repointVisitorToContact(supabase, opts.workspaceId, opts.visitorId, ownContact.id, contact.id);
+  if ((resolution || store) && ownContact && ownContact.id !== contact.id) {
+    await repointVisitorToContact(
+      supabase, opts.workspaceId, opts.visitorId, ownContact.id, contact.id, { conversations: !store?.keepConversations },
+    );
   }
 
   // 4. Atomic merge via SQL function (links sessions + re-links conversations + audit)
@@ -387,8 +422,8 @@ export async function attachVisitorToContact(
  * Move a visitor from `fromContactId` (their placeholder) to `toContactId`
  * (the contact a PROVEN identity resolved to): their own sessions, and the
  * conversations started from those sessions that still point at the
- * placeholder. Scoped to this visitor's sessions so no other visitor's data
- * moves.
+ * placeholder (`move`: not when that contact is another customer's). Scoped
+ * to this visitor's sessions so no other visitor's data moves.
  */
 async function repointVisitorToContact(
   supabase: SupabaseClient,
@@ -396,6 +431,7 @@ async function repointVisitorToContact(
   visitorId: string,
   fromContactId: string,
   toContactId: string,
+  move: { conversations: boolean } = { conversations: true },
 ): Promise<void> {
   const { data: sessions, error: readErr } = await supabase
     .from('visitor_sessions')
@@ -412,7 +448,7 @@ async function repointVisitorToContact(
     .eq('visitor_id', visitorId)
     .eq('contact_id', fromContactId);
   if (sessErr) throw new Error(`session_repoint_failed: ${sessErr.message}`);
-  if (sessionIds.length === 0) return;
+  if (sessionIds.length === 0 || !move.conversations) return;
   const { error: convErr } = await supabase
     .from('conversations')
     .update({ contact_id: toContactId, updated_at: new Date().toISOString() })

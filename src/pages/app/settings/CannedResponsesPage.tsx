@@ -79,7 +79,7 @@ export default function SettingsCannedResponsesPage() {
     workspaceId: workspace?.id,
     locale: activeLocale,
     q: debouncedSearch,
-    limit: 50,
+    limit: 500,
     includeInactive: true,
   });
 

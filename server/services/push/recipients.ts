@@ -325,6 +325,7 @@ export async function resolveRecipients(
     if (ctx.eventType === 'support_reply' && !isMentioned) continue;
     if (ctx.eventType === 'internal_note') {
       if (!p.push_internal_notes && !isMentioned) continue;
+      if (p.push_scope === 'mentions' && !isMentioned) continue;
       // A note is about the conversation, so it reaches whoever the
       // conversation's customer messages would: the assignee of an assigned
       // one, everyone who follows all conversations on an unassigned one.

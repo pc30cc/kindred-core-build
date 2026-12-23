@@ -125,4 +125,11 @@ suite('saved replies: search and the on/off switch', () => {
     expect((await toggle(true)).status).toBe(200);
     expect(await list()).toEqual(['bye', 'greeting']);
   });
+
+  it('the settings list has every reply; the pickers keep to a short one', async () => {
+    await q(`INSERT INTO public.canned_responses (workspace_id, created_by, locale, shortcut, title, body)
+             SELECT $1, $2, 'en', 'r' || n, 'Reply ' || n, 'Text ' || n FROM generate_series(1, 120) n`, [ws, owner]);
+    expect(await list({ include_inactive: 'true', limit: '500' })).toHaveLength(120);
+    expect(await list({ limit: '500' })).toHaveLength(50);
+  });
 });

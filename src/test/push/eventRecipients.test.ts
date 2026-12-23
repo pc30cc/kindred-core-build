@@ -179,6 +179,15 @@ describe('"Conversations assigned to me" (push_scope assigned, as the apps that 
   });
 });
 
+describe('"Only when I am mentioned" (push_scope mentions)', () => {
+  it('hears neither a customer nor a note in its own conversation, only a note that names it', async () => {
+    db.user_notification_prefs = [prefs(OWNER), prefs(AGENT, { push_scope: 'mentions' }), prefs(OTHER)];
+    expect(await who({ eventType: 'new_message', assignedTo: AGENT })).toEqual([]);
+    expect(await who({ eventType: 'internal_note', assignedTo: AGENT })).toEqual([]);
+    expect(await who({ eventType: 'internal_note', assignedTo: AGENT, mentionedUserIds: [AGENT] })).toEqual([AGENT]);
+  });
+});
+
 describe('the connected mailbox (an owner/admin section in every app)', () => {
   beforeEach(withAdmin);
 

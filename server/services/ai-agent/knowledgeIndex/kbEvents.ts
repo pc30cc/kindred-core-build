@@ -14,7 +14,8 @@
  *     defer or fail an event.
  *   - Plan-off / platform-off / provider-off are TEMPORARY conditions: the
  *     event is DEFERRED (processed_at stays NULL, attempts not incremented,
- *     never dead-lettered), not discarded.
+ *     never dead-lettered), not discarded. A rebuild that came to the end of
+ *     its embedding budget is one too: the next pass goes on where it stopped.
  *   - Only real, repeated errors consume attempts and may dead-letter.
  */
 import type { ServerConfig } from '../../../config.js';
@@ -28,6 +29,7 @@ export type KbEventErrorCode =
   | 'ai_assistant_plan_required'
   | 'ai_platform_disabled'
   | 'ai_provider_unavailable'
+  | 'ai_embedding_budget_used'
   | 'entitlement_lookup_failed'
   | 'index_rebuild_failed'
   | 'workspace_deleted'
@@ -38,8 +40,22 @@ const DEFER_SECONDS: Record<string, number> = {
   ai_assistant_plan_required: 4 * 60 * 60,
   ai_platform_disabled: 60 * 60,
   ai_provider_unavailable: 15 * 60,
+  ai_embedding_budget_used: 60 * 60,
   entitlement_lookup_failed: 5 * 60,
 };
+
+/**
+ * Passes in a row, per workspace, whose embeddings failed (in this process).
+ * Every one of them is a whole rebuild, and a provider that makes no
+ * embeddings at all never gets better, so the wait doubles from pass to pass.
+ * A new change of the knowledge is not held up by it: its event is due at once.
+ */
+const failedPasses = new Map<string, number>();
+const MAX_PROVIDER_WAIT_SECONDS = 6 * 60 * 60;
+
+export function providerWaitSeconds(failedBefore: number): number {
+  return Math.min(MAX_PROVIDER_WAIT_SECONDS, DEFER_SECONDS.ai_provider_unavailable * 2 ** Math.min(failedBefore, 10));
+}
 
 export interface KbEventClaim {
   id: string;
@@ -126,7 +142,7 @@ async function completeOwned(
 
 async function deferOwned(
   config: ServerConfig, token: string, workerId: string, ids: string[],
-  code: KbEventErrorCode,
+  code: KbEventErrorCode, retrySeconds: number,
 ): Promise<number> {
   if (ids.length === 0) return 0;
   const { data, error } = await getServiceClient(config).rpc('defer_kb_change_events', {
@@ -134,7 +150,7 @@ async function deferOwned(
     _worker_id: workerId,
     _ids: ids,
     _error_code: code,
-    _retry_seconds: DEFER_SECONDS[code] ?? 300,
+    _retry_seconds: retrySeconds,
   });
   if (error) { log('defer_failed', { workerId, code }); return 0; }
   return typeof data === 'number' ? data : 0;
@@ -218,8 +234,9 @@ export async function drainKnowledgeBaseChangeEvents(
 
   const defer = async (
     workspaceId: string, token: string, ids: string[], code: KbEventErrorCode,
+    retrySeconds: number = DEFER_SECONDS[code] ?? 300,
   ) => {
-    const n = await deferOwned(config, token, workerId, ids, code);
+    const n = await deferOwned(config, token, workerId, ids, code, retrySeconds);
     const acct = accountOwnedTransition(ids.length, n);
     summary.leaseLost += acct.leaseLost;
     if (acct.succeeded === 0) return;
@@ -278,7 +295,14 @@ export async function drainKnowledgeBaseChangeEvents(
           }
           continue;
         }
-        await defer(workspaceId, token, ids, 'ai_provider_unavailable');
+        const failedBefore = failedPasses.get(workspaceId) ?? 0;
+        failedPasses.set(workspaceId, failedBefore + 1);
+        await defer(workspaceId, token, ids, 'ai_provider_unavailable', providerWaitSeconds(failedBefore));
+        continue;
+      }
+      failedPasses.delete(workspaceId);
+      if (result.embeddingsPending > 0) {
+        await defer(workspaceId, token, ids, 'ai_embedding_budget_used');
         continue;
       }
       const n = await completeOwned(config, token, workerId, ids);

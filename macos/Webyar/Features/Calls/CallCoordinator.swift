@@ -73,7 +73,7 @@ final class CallCoordinator {
     /// The desk call with this id, when it was handed to a colleague and this operator is still in it:
     /// they can leave it, no longer end it.
     func handedOn(deskCallId: String) -> LiveCall? {
-        guard let call, call.transferredTo != nil, call.desk?.callId == deskCallId else { return nil }
+        guard let call, call.isHandedOn, call.desk?.callId == deskCallId else { return nil }
         return call
     }
 
@@ -297,7 +297,7 @@ final class CallCoordinator {
     /// The app is quitting: the call ends properly rather than just vanishing.
     func hangUpForQuit() {
         guard let c = call, !c.isEnded else { return }
-        if c.transferredTo != nil { c.leave() } else { c.hangUp() }
+        if c.isHandedOn { c.leave() } else { c.hangUp() }
     }
 }
 

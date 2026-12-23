@@ -173,11 +173,12 @@ export function parseCSV(text: string): { headers: string[]; rows: string[][] } 
   return { headers, rows };
 }
 
+/** What a CSV column can be imported as; `label` is a translation key. */
 export const CONTACT_FIELDS = [
-  { key: 'name', label: 'Full Name' },
-  { key: 'email', label: 'Email' },
-  { key: 'phone', label: 'Phone' },
-  { key: 'tags', label: 'Tags (pipe-separated)' },
-  { key: 'company', label: 'Company' },
-  { key: 'notes', label: 'Notes' },
+  { key: 'name', label: 'contacts.colName' },
+  { key: 'email', label: 'contacts.email' },
+  { key: 'phone', label: 'contacts.phone' },
+  { key: 'tags', label: 'contacts.importWizard.fieldTags' },
+  { key: 'company', label: 'contacts.company' },
+  { key: 'notes', label: 'contacts.notes' },
 ] as const;

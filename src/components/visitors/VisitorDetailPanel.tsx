@@ -62,8 +62,8 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
       navigate(`${wsPath('/inbox')}?c=${result.conversation_id}`);
     } catch (err: unknown) {
       toast({
-        title: t('common.error' as 'common.copy') || 'Error',
-        description: (err instanceof Error && err.message) || 'Failed to start chat',
+        title: t('visitors.startChatFailed'),
+        description: (err instanceof Error && err.message) || undefined,
         variant: 'destructive',
       });
     } finally {
@@ -108,9 +108,9 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium truncate">
-                    {data.contact ? contactDisplayName(data.contact, data.contact.id, t, data.geo, locale) : `Visitor ${data.visitor_id.slice(0, 8)}`}
+                    {contactDisplayName(data.contact ?? null, data.contact?.id ?? data.id, t, data.geo, locale)}
                   </span>
-                  <Badge variant="outline" className="text-[10px]">{data.status}</Badge>
+                  <Badge variant="outline" className="text-[10px]">{t(`visitors.${data.status}` as 'visitors.online')}</Badge>
                 </div>
                 {data.contact?.email && (
                   <p className="text-xs text-muted-foreground truncate">{data.contact.email}</p>
@@ -148,11 +148,11 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
                   {t('visitors.openContact')}
                 </Button>
               )}
-              <Button size="sm" variant="outline" onClick={() => copy('Session ID', data.id)}>
+              <Button size="sm" variant="outline" onClick={() => copy(t('visitors.sessionId'), data.id)}>
                 <Copy className="w-3.5 h-3.5 me-1.5" />
                 {t('visitors.copySession')}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => copy('Visitor ID', data.visitor_id)}>
+              <Button size="sm" variant="outline" onClick={() => copy(t('visitors.visitorId'), data.visitor_id)}>
                 <Copy className="w-3.5 h-3.5 me-1.5" />
                 {t('visitors.copyVisitor')}
               </Button>

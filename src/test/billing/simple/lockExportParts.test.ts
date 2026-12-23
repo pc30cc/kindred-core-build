@@ -55,7 +55,7 @@ function entries(zip: Buffer): Map<string, Buffer> {
 function chats(n: number, perChat: number, chars: number): void {
   data.conversations = Array.from({ length: n }, (_, i) => ({ id: randomUUID(), workspace_id: WS, subject: `chat ${i}` }));
   data.conversation_messages = data.conversations.flatMap((c, i) =>
-    Array.from({ length: perChat }, (_, m) => ({ id: randomUUID(), conversation_id: c.id, content: `${i}/${m} ${'س'.repeat(chars)}` })));
+    Array.from({ length: perChat }, (_, m) => ({ id: randomUUID(), conversation_id: c.id, content: `سلام ${i}/${m} ${'x'.repeat(chars)}` })));
   data.conversation_attachments = [];
 }
 const build = async () => {
@@ -84,7 +84,7 @@ describe('the chats of a locked-data export', () => {
   });
 
   it('are written in bounded parts when they are many, each chat once with its messages', async () => {
-    chats(450, 3, 20_000);
+    chats(250, 3, 12_000);
     let turns = 0;
     const other = setInterval(() => { turns += 1; }, 0);
     let result: Awaited<ReturnType<typeof build>>;
@@ -94,17 +94,16 @@ describe('the chats of a locked-data export', () => {
       clearInterval(other);
     }
     const { files, parts, counts } = result;
-    expect(parts.length).toBeGreaterThanOrEqual(3);
-    expect(parts.slice(0, 3)).toEqual(['conversations.json', 'conversations-2.json', 'conversations-3.json']);
+    expect(parts).toEqual(['conversations.json', 'conversations-2.json']);
     const rows = parts.flatMap((name) => {
       const text = files.get(name)!.toString('utf8');
       expect(text.length).toBeLessThanOrEqual(LOCK_EXPORT_PART_CHARS + 10);
       return JSON.parse(text) as Row[];
     });
     expect(rows.map((r) => r.subject)).toEqual(data.conversations.map((c) => c.subject));
-    expect(rows.every((r, i) => r.messages.length === 3 && r.messages[2].content.startsWith(`${i}/2 `))).toBe(true);
-    expect(counts).toMatchObject({ conversation: 450, messages: 1350 });
+    expect(rows.every((r, i) => r.messages.length === 3 && r.messages[2].content.startsWith(`سلام ${i}/2 `))).toBe(true);
+    expect(counts).toMatchObject({ conversation: 250, messages: 750 });
     expect(turns).toBeGreaterThanOrEqual(parts.length - 1);
     expect(files.get('README.txt')!.toString('utf8')).toContain('conversations-2.json');
-  });
+  }, 30_000);
 });

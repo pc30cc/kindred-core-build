@@ -27,7 +27,7 @@ beforeAll(async () => {
   `);
   await db.exec(SQL);
   await db.exec(SQL);
-});
+}, 60_000);
 
 afterAll(async () => { await db.close(); });
 

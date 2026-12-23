@@ -6,6 +6,7 @@
  *    conversation's card, else in the window, whatever is opened meanwhile;
  *  - a hang-up is over in seconds even when the server does not answer;
  *  - a call this side cannot join is ended for the visitor too;
+ *  - a call is on once the visitor is in it, and over when they do not come;
  *  - a waiting invitation is followed wherever the operator is, over a
  *    reload too, and a cancel ends as the server says the invitation is.
  *
@@ -28,6 +29,8 @@ const h = vi.hoisted(() => ({
   toast: vi.fn(),
   user: { id: 'me' },
   attached: [] as HTMLElement[],
+  /** The visitor is in the room. */
+  visitorIn: true,
 }));
 
 vi.mock('@/hooks/useLiveKitCall', () => {
@@ -39,7 +42,8 @@ vi.mock('@/hooks/useLiveKitCall', () => {
     toggleMic: async () => undefined, toggleCamera: async () => undefined, switchCamera: async () => null,
     connect: h.connect, disconnect: h.disconnect, stopSending: h.stopSending,
   };
-  return { useLiveKitCall: () => live };
+  const { remote } = live;
+  return { useLiveKitCall: () => Object.assign(live, { remote: h.visitorIn ? remote : [] }) };
 });
 const INVITATION = {
   id: 'inv-1', workspace_id: 'ws-1', conversation_id: 'conv-1', channel: 'audio', status: 'pending', created_by_user_id: 'me',
@@ -131,6 +135,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => undefined);
   h.attached = [];
+  h.visitorIn = true;
   h.connect.mockReset().mockResolvedValue(undefined);
   h.disconnect.mockReset().mockResolvedValue(undefined);
   h.stopSending.mockReset();
@@ -227,6 +232,51 @@ describe('a call this side cannot join', () => {
     await joined();
     expect(api.surface.terminalStatus).toBe('failed');
     expect(h.end).not.toHaveBeenCalled();
+  });
+});
+
+describe('a visitor who accepted and is not in the call', () => {
+  const card = () => screen.getByRole('region').getAttribute('aria-label');
+
+  it('is waited for, not shown as on the line, in the card and in the window', async () => {
+    h.visitorIn = false;
+    const view = await joined();
+    expect(api.waitingForVisitor).toBe(true);
+    expect(card()).toBe('Waiting for visitor — audio');
+    view.rerender(<Panel open={null} />);
+    expect(floating()!.textContent).toContain('Waiting for visitor to join');
+    expect(floating()!.textContent).not.toContain('Live');
+
+    await settle(44_000);
+    h.visitorIn = true;
+    view.rerender(<Panel open="conv-1" />);
+    await settle();
+    expect(api.waitingForVisitor).toBe(false);
+    expect(card()).not.toContain('Waiting');
+    await settle(60_000);
+    expect(api.surface.phase).toBe('connected');
+    expect(h.end).not.toHaveBeenCalled();
+  });
+
+  it('does not come: the call ends for the server too, with no time on it', async () => {
+    h.visitorIn = false;
+    await joined();
+    await settle(45_000);
+    expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: 'connect_failed_remote' });
+    expect(api.lastEnded).toMatchObject({ reason: 'visitor_connect_failed', duration_seconds: 0 });
+    expect(h.end).toHaveBeenCalledTimes(1);
+    expect(h.end).toHaveBeenCalledWith('call-1', 'system_ended');
+    expect(h.disconnect).toHaveBeenCalledWith('visitor_left', expect.objectContaining({ activeCallSessionId: 'call-1' }));
+    await settle(4_000);
+    expect(api.surface.phase).toBe('idle');
+  });
+
+  it('a hang-up meanwhile is the operator\'s', async () => {
+    h.visitorIn = false;
+    await joined();
+    await act(async () => { await api.hangup(); });
+    await settle(60_000);
+    expect(h.end.mock.calls).toEqual([['call-1', 'operator_ended']]);
   });
 });
 

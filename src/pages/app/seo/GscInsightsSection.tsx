@@ -229,7 +229,7 @@ function GscConnectCard({
           <Badge variant="destructive" className="relative">{t('seo.gsc.connect.revoked')}</Badge>
         )}
         {status === 'error' && lastError && (
-          <p className="relative max-w-md text-xs text-destructive">{lastError}</p>
+          <p className="relative max-w-md text-xs text-destructive">{gscReasonText(lastError, t) ?? t('seo.gsc.errors.generic')}</p>
         )}
         {!platformConfigured ? (
           <p className="relative max-w-md text-xs text-muted-foreground">{t('seo.gsc.connect.notConfigured')}</p>

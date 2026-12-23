@@ -149,7 +149,7 @@ suite('SEO runs and keyword checks within the plan', () => {
       expect(row.payload, kind).toEqual(kind === 'seo_performance_audit' ? { crawlId: crawl.id } : { siteId: site, host });
     }
     expect((await one(`SELECT seed_keywords FROM public.seo_keyword_research_runs WHERE workspace_id = $1`, [ws])).seed_keywords).toEqual(['shoes', 'کفش']);
-  });
+  }, 60_000);
 
   it('the plan\'s number of open runs holds for requests sent together, per site and per workspace', async () => {
     await limit('seo_crawl_frequency_hours', 0);

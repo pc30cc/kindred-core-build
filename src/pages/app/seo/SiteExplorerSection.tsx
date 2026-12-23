@@ -51,6 +51,15 @@ function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): s
   return t('seo.explorer.errors.generic');
 }
 
+/** Why a lookup failed: the vendor's own reason, or the general text for a failure on our side. */
+function failedLookupMessage(
+  scan: { error_message: string | null; error_category: string | null },
+  t: (k: TranslationKey) => string,
+): string {
+  const reason = scan.error_category === 'internal_error' ? null : scan.error_message;
+  return reason || t('seo.explorer.errors.generic');
+}
+
 function formatCompact(v: number): string {
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
 }
@@ -250,7 +259,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.new')} value={formatCompact(backlinkScan.new_backlinks ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{backlinkScan.error_message || t('seo.explorer.errors.generic')}</p>
+              <p className="text-sm text-destructive">{failedLookupMessage(backlinkScan, t)}</p>
             )}
           </CardContent>
         </Card>
@@ -281,7 +290,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.trafficEstimate')} value={formatCompact(keywordScan.total_traffic_estimate ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{keywordScan.error_message || t('seo.explorer.errors.generic')}</p>
+              <p className="text-sm text-destructive">{failedLookupMessage(keywordScan, t)}</p>
             )}
           </CardContent>
         </Card>
@@ -402,7 +411,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -511,7 +520,7 @@ function ExplorerBacklinkRollupShell({
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <BacklinksCoverageNote scan={scan} />
@@ -650,7 +659,7 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -734,7 +743,7 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{scan.error_message || t('seo.explorer.errors.generic')}</p>
+        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

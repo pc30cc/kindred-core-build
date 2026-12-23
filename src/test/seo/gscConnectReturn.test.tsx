@@ -14,7 +14,7 @@ const text = (key: string): string =>
   key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) as string ?? key;
 const { toast, api } = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn() },
-  api: { complete: vi.fn(), connected: false },
+  api: { complete: vi.fn(), connected: false, status: null as string | null, lastError: null as string | null },
 }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: text, dir: 'ltr', locale: 'en' }) }));
@@ -25,7 +25,7 @@ vi.mock('@/pages/app/seo/SeoPage', () => ({ GradientStatCard: () => null }));
 vi.mock('@/lib/seo-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/seo-api')>()),
   completeGscOAuth: api.complete,
-  getGscConnection: async () => ({ connection: { connected: api.connected, status: null, lastError: null, googleAccountEmail: null }, platformConfigured: true }),
+  getGscConnection: async () => ({ connection: { connected: api.connected, status: api.status, lastError: api.lastError, googleAccountEmail: null }, platformConfigured: true }),
   listGscProperties: async () => ({ properties: [] }),
   listGscAvailableSites: async () => ({ sites: [] }),
 }));
@@ -56,7 +56,7 @@ beforeEach(() => {
   toast.success.mockReset();
   toast.error.mockReset();
   api.complete.mockReset();
-  api.connected = false;
+  Object.assign(api, { connected: false, status: null, lastError: null });
 });
 
 describe('Search Console, back from Google', () => {
@@ -89,5 +89,15 @@ describe('Search Console, back from Google', () => {
     open('?gsc=error&reason=Call%20this%20number');
     await connectCard();
     expect(toast.error.mock.calls).toEqual([[en.seo.gsc.errors.generic]]);
+  });
+
+  it.each([
+    ['gsc_auth_failed', en.seo.gsc.errors.gsc_auth_failed],
+    ['unknown_error', en.seo.gsc.errors.generic],
+  ])('a connection that stopped working (%s) says so in words', async (lastError, words) => {
+    Object.assign(api, { status: 'error', lastError });
+    open('');
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(lastError)).toBeNull();
   });
 });

@@ -1,7 +1,8 @@
 /**
  * The SEO pages say what a lookup's figures cover: which market they are for,
  * and that the counts beside the total are over the links the plan reads.
- * Links lost since are not asked for, so no figure is shown for them.
+ * Links lost since are not asked for, so no figure is shown for them. A lookup
+ * that failed says why in words.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -71,6 +72,17 @@ describe('what the figures cover', () => {
   it.each(['overview', 'organicKeywords', 'competingDomains'])('%s: names the market', (page) => {
     open(page);
     expect(screen.getByText(en.seo.dataNote.market)).toBeInTheDocument();
+  });
+
+  it.each(['overview', 'backlinks', 'referringDomains', 'topPages'])('%s: a failed lookup gives the vendor\'s reason, or the general text', (page) => {
+    Object.assign(scans.backlinks, { status: 'failed', error_category: 'backlinks_rate_limited', error_message: 'Too many requests' });
+    const { unmount } = open(page);
+    expect(screen.getByText('Too many requests')).toBeInTheDocument();
+    unmount();
+    Object.assign(scans.backlinks, { error_category: 'internal_error', error_message: 'results_not_saved' });
+    open(page);
+    expect(screen.getByText(en.seo.explorer.errors.generic)).toBeInTheDocument();
+    expect(screen.queryByText('results_not_saved')).toBeNull();
   });
 
   it('every language has both sentences', () => {

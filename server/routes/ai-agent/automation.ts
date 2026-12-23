@@ -261,7 +261,8 @@ const MAX_SLUG_TRIES = 20;
 async function insertTopic(
   sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
-  row: Record<string, unknown> & { name: string; slug?: string },
+  // The parsed body: the schema requires the name, its inferred type does not say so.
+  row: Partial<z.infer<typeof topicCreateSchema>>,
 ) {
   const insert = (slug: string) => sb
     .from('ai_agent_topics')
@@ -274,7 +275,7 @@ async function insertTopic(
   const { data: others, error: readError } = await sb.from('ai_agent_topics').select('slug').eq('workspace_id', workspaceId);
   if (readError) return { data: null, error: readError, taken: false };
   const used = new Set((others || []).map((r: { slug: string }) => r.slug));
-  const base = slugify(row.name);
+  const base = slugify(row.name ?? '');
   for (let tries = 1; ; tries += 1) {
     let slug = base;
     for (let n = 2; used.has(slug); n += 1) slug = `${base}-${n}`;

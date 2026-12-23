@@ -422,13 +422,14 @@ export default function CallsPage() {
     () => filtered.map((c) => c.visitor_session_id ?? null),
     [filtered],
   );
-  const { data: networkBySession, isPending: networkPending } = useVisitorNetworkBatchBySession(
-    workspace?.id,
-    sessionIds,
-  );
+  const {
+    data: networkBySession, isPending: networkPending, isPlaceholderData: networkStale,
+  } = useVisitorNetworkBatchBySession(workspace?.id, sessionIds);
   // Identity (avatar + name) depends on that profile — hold it in a skeleton
-  // until it settles so rows never swap identity after paint.
-  const identityLoading = networkPending && sessionIds.some(Boolean);
+  // until it settles so rows never swap identity after paint. While another
+  // batch is on its way, only the rows not known yet wait.
+  const identityLoading = (sessionId: string | null | undefined) =>
+    networkPending ? sessionIds.some(Boolean) : networkStale && !!sessionId && !networkBySession?.[sessionId];
   // Refresh IP/geo once async enrichment lands (reuses the visitors channel).
   useGeoEnrichmentRealtime(workspace?.id);
   const detailProfile = detail?.call?.visitor_session_id
@@ -659,7 +660,7 @@ export default function CallsPage() {
                   />
                 </td>
                 <td className="py-2 px-3">
-                  {identityLoading ? (
+                  {identityLoading(c.visitor_session_id) ? (
                     <IdentityRowSkeleton lines={2} avatarClassName="h-7 w-7" />
                   ) : (
                   <div className="flex items-center gap-2">

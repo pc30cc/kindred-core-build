@@ -109,7 +109,7 @@ async function fetchProductPage(
   // plugin's answer, and reading it as "no products" would end a full walk
   // there and sweep whatever it had not met.
   if (!Array.isArray(body.products)) throw new CommerceError('commerce_invalid_response', 'catalog export without a product list');
-  return { products: body.products.slice(0, PAGE_SIZE), hasMore: body.has_more === true };
+  return { products: body.products.slice(0, perPage), hasMore: body.has_more === true };
 }
 
 /**

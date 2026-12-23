@@ -183,6 +183,8 @@ export interface ParsedGmailMessage {
   internalDate: string | null;
   subject: string | null;
   fromAddress: string | null;
+  /** Where the mail asks to be answered; empty without a Reply-To. */
+  replyToAddresses: string[];
   toAddresses: string[];
   ccAddresses: string[];
   bccAddresses: string[];
@@ -364,6 +366,7 @@ export function parseGmailMessage(raw: Record<string, unknown>): ParsedGmailMess
     internalDate: typeof raw.internalDate === 'string' ? raw.internalDate : null,
     subject: subjectRaw ? decodeMimeWords(subjectRaw) : null,
     fromAddress: parseAddressHeader(headers, 'From')[0] ?? null,
+    replyToAddresses: parseAddressHeader(headers, 'Reply-To'),
     toAddresses: parseAddressHeader(headers, 'To'),
     ccAddresses: parseAddressHeader(headers, 'Cc'),
     bccAddresses: parseAddressHeader(headers, 'Bcc'),

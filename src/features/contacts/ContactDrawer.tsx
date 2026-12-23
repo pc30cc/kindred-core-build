@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { usePlanAccess } from '@/hooks/useEntitlements';
@@ -21,6 +21,7 @@ import {
   ExternalLink, Trash2, Save, Loader2, User as UserIcon, Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isPlanLockedError } from '@/lib/contacts-api';
 import { getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
@@ -55,7 +56,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
   const { t, dir, locale } = useTranslation();
   const params = useParams();
   const wsSlug = params.wsSlug ?? params.slug;
-  const { data: contact, isLoading } = useContact(contactId ?? undefined);
+  const { data: contact, isLoading, error, refetch } = useContact(contactId ?? undefined);
   const { data: conversations } = useContactConversations(contactId ?? undefined);
   // Live session-based city (same canonical source Inbox reads) — see the
   // identical note in ContactDetailPage.tsx. Scoped by the contact's own
@@ -76,6 +77,13 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', phone: '', notes: '', tags: '' });
+
+  // The form belongs to the contact it was opened for. The Inbox keeps one
+  // drawer mounted for every contact, so closing it or showing another
+  // contact ends the edit.
+  useEffect(() => {
+    setEditing(false);
+  }, [contactId, open]);
 
   const startEdit = () => {
     if (!contact) return;
@@ -133,8 +141,11 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
           </div>
         ) : !contact ? (
-          <div className="flex-1 flex items-center justify-center text-muted-foreground">
-            {t('contacts.notFound')}
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground">
+            {t(isPlanLockedError(error) ? 'contacts.locked.error' : error ? 'contacts.loadFailed' : 'contacts.notFound')}
+            {error && !isPlanLockedError(error) && (
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+            )}
           </div>
         ) : (
           <>
@@ -310,7 +321,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                         className="p-3 rounded-lg border border-border hover:bg-accent/40 cursor-pointer transition-colors"
                         onClick={() => {
                           onOpenChange(false);
-                          navigate(`/${wsSlug}/inbox`);
+                          navigate(`/${wsSlug}/inbox?c=${conv.id}`);
                         }}
                       >
                         <div className="flex items-start justify-between gap-2">

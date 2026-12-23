@@ -207,6 +207,8 @@ export interface YahooParsedMessage {
   references: string[];
   subject: string | null;
   fromAddress: string | null;
+  /** Where the mail asks to be answered; empty without a Reply-To. */
+  replyToAddresses: string[];
   toAddresses: string[];
   ccAddresses: string[];
   bccAddresses: string[];
@@ -253,6 +255,7 @@ export function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt
     references,
     subject: withoutNul(parsed.subject) || null,
     fromAddress: flattenAddresses(parsed.from)[0] || null,
+    replyToAddresses: flattenAddresses(parsed.replyTo),
     toAddresses: flattenAddresses(parsed.to),
     ccAddresses: flattenAddresses(parsed.cc),
     bccAddresses: flattenAddresses(parsed.bcc),

@@ -178,6 +178,21 @@ public class CallCenterTests
     }
 
     [Fact]
+    public void A_call_handed_over_again_is_offered_again()
+    {
+        var h = new HandedCalls();
+        Assert.Equal("a", h.Notice([Handed("a")], "me", null)?.Id);
+        h.Dismiss();
+        // On it, and just left it: the same handover, offered already.
+        Assert.Null(h.Notice([Handed("a")], "me", "a"));
+        Assert.Null(h.Notice([Handed("a")], "me", null));
+        // Handed back to the colleague, then to me once more.
+        Assert.Null(h.Notice([Handed("a", to: "u2", from: "me")], "me", null));
+        Assert.Equal("a", h.Notice([Handed("a")], "me", null)?.Id);
+        Assert.Equal("a", h.Current?.Id);
+    }
+
+    [Fact]
     public void Handover_waits_for_the_colleague_or_any_other_operator_for_a_department()
     {
         string?[] room = ["visitor:abc", "operator:me"];

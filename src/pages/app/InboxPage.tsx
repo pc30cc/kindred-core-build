@@ -43,7 +43,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import {
   Inbox, Send, CheckCircle2, Filter, MessageSquare,
-  ChevronDown, ChevronUp, Search, MoreHorizontal, Archive,
+  ChevronDown, ChevronUp, Search, Archive,
   UserCheck, AlertCircle, Clock, X,
   Mail, Globe, User, Eye, ChevronLeft, ChevronRight,
   Loader2, Bot, Copy, CornerUpLeft, Paperclip, RefreshCw,
@@ -2236,9 +2236,6 @@ export default function InboxPage() {
                   )}
                 >
                   <Eye className="w-4 h-4" />
-                </button>
-                <button data-inbox="chat-action" className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors">
-                  <MoreHorizontal className="w-4 h-4" />
                 </button>
               </div>
             </div>

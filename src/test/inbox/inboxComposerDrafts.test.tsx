@@ -335,3 +335,9 @@ it('a suggestion that could not be sent says so', async () => {
   await settle();
   expect(net.sends[1].args.client_message_id).toBe(net.sends[0].args.client_message_id);
 });
+
+it('every button of the chat header has a name', () => {
+  const header = container.querySelector('[data-inbox="chat-header"]') as HTMLElement;
+  const nameless = [...header.querySelectorAll('button')].filter((b) => !b.getAttribute('aria-label') && !b.textContent?.trim());
+  expect(nameless).toEqual([]);
+});

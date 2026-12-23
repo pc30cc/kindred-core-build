@@ -249,6 +249,7 @@ vi.mock('../../../server/routes/admin.js', () => ({
 
 const { authSecurityRouter } = await import('../../../server/routes/auth.js');
 const { authEmailRouter } = await import('../../../server/routes/auth-email.js');
+const { backgroundTasksSettled } = await import('../../../server/services/jobs/background.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -482,5 +483,18 @@ describe('E — concurrent signups for the same not-yet-existing email', () => {
     expect(statuses).toEqual([200, 409]);
     expect(db.profiles.filter((p) => p.email === email)).toHaveLength(1);
     expect(db.user_credentials.filter((c) => db.profiles.find((p) => p.id === c.user_id)?.email === email)).toHaveLength(1);
+  });
+});
+
+describe("G — the sign-up's own mail is the first of the account's links", () => {
+  it('a resend within the minute mails nothing more', async () => {
+    const email = 'fresh@example.com';
+    const signup = await call('POST', '/api/auth/signup', { body: { email, password: 'FreshPassword1', website: 'fresh.example' } });
+    expect(signup.status).toBe(200);
+    expect(issueVerificationEmailMock).toHaveBeenCalledTimes(1);
+
+    expect((await call('POST', '/api/auth-email/resend-verification', { body: { email } })).status).toBe(200);
+    await backgroundTasksSettled();
+    expect(issueVerificationEmailMock).toHaveBeenCalledTimes(1);
   });
 });

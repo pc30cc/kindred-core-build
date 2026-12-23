@@ -107,6 +107,11 @@ function EmailVerificationBar() {
     setCooldownMs(ms);
   };
 
+  const waitLabel = (seconds: number) =>
+    seconds >= 60
+      ? t('auth.resendCooldown').replace('{minutes}', String(Math.ceil(seconds / 60)))
+      : t('auth.resendCooldownSeconds').replace('{seconds}', String(seconds));
+
   const handleResend = async () => {
     if (sending || isCoolingDown) return;
     setSending(true);
@@ -123,10 +128,9 @@ function EmailVerificationBar() {
       });
     } catch (err) {
       if (err instanceof ResendVerificationError && err.code === 'too_many_requests') {
-        startCooldown((err.retryAfterSeconds || 60) * 1000);
-        toast.warning(
-          t('auth.resendCooldownSeconds').replace('{seconds}', String(err.retryAfterSeconds || 60)),
-        );
+        const wait = err.retryAfterSeconds || 60;
+        startCooldown(wait * 1000);
+        toast.warning(waitLabel(wait));
       } else {
         toast.error(t('auth.resendFailed'));
       }
@@ -143,13 +147,10 @@ function EmailVerificationBar() {
 
   if (hiddenMs > 0) return null;
 
-  const cooldownSeconds = Math.ceil(cooldownMs / 1000);
   const buttonLabel = sending
     ? t('auth.resendSending')
     : isCoolingDown
-      ? cooldownSeconds >= 60
-        ? t('auth.resendCooldown').replace('{minutes}', String(Math.ceil(cooldownSeconds / 60)))
-        : t('auth.resendCooldownSeconds').replace('{seconds}', String(cooldownSeconds))
+      ? waitLabel(Math.ceil(cooldownMs / 1000))
       : t('auth.resendEmail');
 
   return (

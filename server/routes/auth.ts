@@ -23,6 +23,7 @@ import {
 } from '../middleware/security.js';
 import { z } from 'zod';
 import { issueVerificationEmail } from '../services/auth-email.js';
+import { takeAuthLinkQuota } from '../services/auth/linkQuota.js';
 import { findIdentityByEmail, findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, verifyPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
 import { redeemImpersonationToken } from '../services/auth/impersonation.js';
@@ -454,6 +455,8 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
     //                   Generic Verification Core). No link is ever sent
     //                   in this mode.
     if (policy.method === 'link') {
+      // The first of this account's links; the "resend" buttons count on from it.
+      await takeAuthLinkQuota(config, 'verify', newUserId);
       const verificationResult = await issueVerificationEmail(config, {
         userId: newUserId,
         email: normalizedEmail,

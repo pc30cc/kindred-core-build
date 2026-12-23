@@ -33,6 +33,7 @@ import { userAvatarKey, workspaceBrandingKey } from '../services/storage/keys.js
 import { resolveVisitorGeo } from '../services/geo/index.js';
 import { hashIp, getClientIp } from '../utils/clientIp.js';
 import { issueVerificationEmail } from '../services/auth-email.js';
+import { takeAuthLinkQuota } from '../services/auth/linkQuota.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { findIdentityById } from '../services/auth/identity.js';
@@ -513,14 +514,14 @@ accountRouter.post('/change-password', async (req, res) => {
 //   - 200 { sent: true }            → the email provider accepted it (with
 //                                      `queued: true`: it is being retried)
 //   - 200 { already_verified: true }→ nothing to do
-//   - 429 { retry_after_seconds }   → server-side cooldown, still pending
+//   - 429 { retry_after_seconds }   → one a minute, five an hour, counted
+//                                      with the public form's and the
+//                                      sign-up's (services/auth/linkQuota.ts)
 //   - 502 { error: 'email_send_failed' } → provider rejected / not configured
 //
 // Delivery goes through the same self-hosted registry as signup
 // (services/auth-email.ts → services/email → the active email provider),
 // so no Supabase built-in mail is involved.
-const RESEND_MIN_INTERVAL_MS = 60_000;
-
 accountRouter.post('/resend-verification', async (req, res) => {
   try {
     const config = (req as AuthedRequest).serverConfig;
@@ -537,24 +538,9 @@ accountRouter.post('/resend-verification', async (req, res) => {
       return res.json({ success: true, already_verified: true });
     }
 
-    const sb = getServiceClient(config);
-
-    // Server-side cooldown so the button cannot be spammed from any client.
-    const { data: lastToken } = await sb
-      .from('auth_verify_tokens')
-      .select('created_at')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (lastToken?.created_at) {
-      const elapsed = Date.now() - new Date(lastToken.created_at).getTime();
-      if (elapsed >= 0 && elapsed < RESEND_MIN_INTERVAL_MS) {
-        return res.status(429).json({
-          error: 'too_many_requests',
-          retry_after_seconds: Math.ceil((RESEND_MIN_INTERVAL_MS - elapsed) / 1000),
-        });
-      }
+    const quota = await takeAuthLinkQuota(config, 'verify', user.id);
+    if (quota.allowed === false) {
+      return res.status(429).json({ error: 'too_many_requests', retry_after_seconds: quota.retryAfterSeconds });
     }
 
     const rawLocale = typeof req.body?.locale === 'string' ? req.body.locale : 'en';

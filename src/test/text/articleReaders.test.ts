@@ -16,7 +16,7 @@ import { sanitizeCommerceText } from '../../../server/services/commerce/sanitize
 import { kbReadingMinutes, kbSnippet } from '../../../server/services/knowledge-base/widgetSuggest.js';
 import { sanitizeSmartText } from '../../../server/services/widget/smartEngagement.js';
 import { botHtmlToPlainText, botHtmlToWhatsAppText } from '../../../shared/channels/botProviders.js';
-import { ARTICLE, MARKDOWN_ARTICLE, expectQuick, full } from './fixtures.js';
+import { ARTICLE, MARKDOWN_ARTICLE, expectQuickUpTo, full } from './fixtures.js';
 
 const telegram = (content: string) => articleToTelegramText({ id: '1', title: 'عنوان', excerpt: '', content, slug: 's' });
 
@@ -58,7 +58,6 @@ describe('ordinary articles and shop texts', () => {
     expect(kbReadingMinutes(`<p>${'word '.repeat(450)}</p>`)).toBe(2);
     expect(sanitizeSmartText('سلام <b>دوست</b> <script>x</script>< style >y</ style > من')).toBe('سلام دوست  من');
   });
-
 });
 
 describe('the largest text, whatever it holds', () => {
@@ -79,9 +78,6 @@ describe('the largest text, whatever it holds', () => {
     ['a shop text', 512 * 1024, (text) => sanitizeCommerceText(text, 200), SHOP_PIECES],
     ['a smart action', 500_000, (text) => sanitizeSmartText(text), SMART_PIECES],
   ])('%s, %i characters', async (_name, size, read, pieces) => {
-    for (const piece of pieces) {
-      const text = full(piece, size);
-      await expectQuick(() => read(text), piece);
-    }
+    for (const piece of pieces) await expectQuickUpTo(size, (part) => full(piece, part), read, piece);
   }, 60_000);
 });

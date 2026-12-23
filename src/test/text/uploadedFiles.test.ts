@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseAiFile } from '../../../server/services/ai-agent/files/parsers.js';
 import { parseLogContent } from '../../../server/services/botAnalytics/logParser.js';
-import { cpuTime, expectQuick, full } from './fixtures.js';
+import { cpuTime, expectQuickUpTo, full } from './fixtures.js';
 
 describe('uploaded files', () => {
   it('an ordinary text and an ordinary log', async () => {
@@ -18,15 +18,16 @@ describe('uploaded files', () => {
   });
 
   it('a file of blanks', async () => {
-    const started = cpuTime();
-    await parseAiFile('text/plain', Buffer.from(full(' ', 5_000_000, 'a', 'b')));
-    expect(cpuTime() - started).toBeLessThan(2_000);
+    for (const size of [150_000, 5_000_000]) {
+      const started = cpuTime();
+      await parseAiFile('text/plain', Buffer.from(full(' ', size, 'a', 'b')));
+      expect(cpuTime() - started, `${size}`).toBeLessThan(2_000);
+    }
   }, 60_000);
 
   it('a log of one long line', async () => {
     for (const piece of [' ', '\t', ' x', '" ', 'x']) {
-      const log = full(piece, 5_000_000, '1.1.1.1 - - [x] "GET /a');
-      await expectQuick(() => parseLogContent(log, 10), piece);
+      await expectQuickUpTo(5_000_000, (part) => full(piece, part, '1.1.1.1 - - [x] "GET /a'), (log) => parseLogContent(log, 10), piece);
     }
   }, 60_000);
 });

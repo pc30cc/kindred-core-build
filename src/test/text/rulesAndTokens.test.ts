@@ -18,18 +18,10 @@ import { normalizeWooCommerceProduct } from '../../../server/services/commerce/c
 import { scrubPii } from '../../../server/services/privacy/scrub.js';
 import { redactToken } from '../../../shared/channels/redact.js';
 import { normalizeHostname } from '../../../shared/net/hostGuard.js';
-import { expectQuick, full } from './fixtures.js';
+import { expectQuick, expectQuickUpTo, full } from './fixtures.js';
 
 const matches = (path: string, rule: string) =>
   isPathAllowed(`https://shop.example.ir${path}`, { include: [rule], exclude: [] }).allowed;
-
-/** A part of the largest size first: what grows too fast is known before the whole of it is read. */
-async function expectQuickUpTo(size: number, make: (size: number) => string, read: (text: string) => unknown, what: string) {
-  for (const part of new Set([5_000, 150_000, size])) {
-    const text = make(part);
-    await expectQuick(() => read(text), `${what}, ${part}`);
-  }
-}
 
 /** Every text of up to `length` of the characters given. */
 function texts(chars: string, length: number): string[] {

@@ -143,3 +143,16 @@ export async function expectQuick(read: () => unknown, what: string): Promise<vo
   await new Promise((resolve) => { setImmediate(resolve); }); // the test runner's turn
   expect(took(read), what).toBeLessThan(LIMIT_MS);
 }
+
+/** A part of the largest size first: what grows too fast is known before the whole of it is read. */
+export async function expectQuickUpTo(
+  size: number,
+  make: (size: number) => string,
+  read: (text: string) => unknown,
+  what: string,
+): Promise<void> {
+  for (const part of [...[5_000, 150_000].filter((part) => part < size), size]) {
+    const text = make(part);
+    await expectQuick(() => read(text), `${what}, ${part}`);
+  }
+}

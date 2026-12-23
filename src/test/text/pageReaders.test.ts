@@ -15,7 +15,7 @@ import { extractFromHtml } from '../../../server/services/ai-agent/crawler/extra
 import { parseHtml } from '../../../server/services/seo/crawler/htmlParse.js';
 import { extractLocs } from '../../../server/services/seo/crawler/sitemap.js';
 import { stripHtml as pageText } from '../../../worker/intelligence/processor.js';
-import { ENGLISH_PAGE, PERSIAN_PAGE, expectQuick, full, took } from './fixtures.js';
+import { ENGLISH_PAGE, PERSIAN_PAGE, expectQuickUpTo, full, took } from './fixtures.js';
 
 const URL_OF_PAGE = 'https://shop.example.ir/p/1';
 
@@ -135,13 +135,13 @@ describe('a page of the largest size, whatever it holds', () => {
 
   it.each(READERS)('%s, %i characters', async (_name, size, read) => {
     for (const piece of PIECES) {
-      const page = full(piece, size, '<html><body>');
-      await expectQuick(() => read(page), piece);
+      await expectQuickUpTo(size, (part) => full(piece, part, '<html><body>'), read, piece);
     }
   }, 120_000);
 
-  it.each(READERS)('%s: twice the page takes less than three times as long', (_name, size, read) => {
+  it.each(READERS)('%s: twice the page takes less than three times as long', async (_name, size, read) => {
     for (const piece of PIECES.slice(0, 3)) {
+      await expectQuickUpTo(size / 2, (part) => full(piece, part, '<html><body>'), read, piece);
       const half = full(piece, size / 2, '<html><body>');
       const whole = full(piece, size, '<html><body>');
       // The constant is what is too short to compare: a time that grew with the square would pass it many times over.
@@ -151,15 +151,14 @@ describe('a page of the largest size, whatever it holds', () => {
 
   it('one tag as long as the page', async () => {
     for (const piece of ['href="', 'href=', 'href  ', ' ', 'charset=', 'http-equiv="content-type"']) {
-      const page = full(piece, 4 * MB, '<html><body><meta ', `><a ${piece.repeat(1000)}>x</a>`);
-      await expectQuick(() => parseHtml(page, URL_OF_PAGE), piece);
+      const page = (part: number) => full(piece, part, '<html><body><meta ', `><a ${piece.repeat(1000)}>x</a>`);
+      await expectQuickUpTo(4 * MB, page, (html) => parseHtml(html, URL_OF_PAGE), piece);
     }
   }, 60_000);
 
   it('a sitemap of 20 MB', async () => {
     for (const piece of [' ', '<loc>', '<loc>a', '<loc> ', '<loc>x</loc>']) {
-      const sitemap = full(piece, 20 * MB, '<urlset><loc>a');
-      await expectQuick(() => extractLocs(sitemap), piece);
+      await expectQuickUpTo(20 * MB, (part) => full(piece, part, '<urlset><loc>a'), extractLocs, piece);
     }
   }, 60_000);
 });

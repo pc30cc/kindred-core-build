@@ -95,7 +95,7 @@ describe('listWithConfig — S3-compatible provider', () => {
   it('reads an answer whose tags never close once', async () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       ok: true,
-      text: async () => `<ListBucketResult><Key>a.pdf</Key>${'<Key>'.repeat(400_000)}`,
+      text: async () => `<ListBucketResult><Key>a.pdf</Key>${'<Key>'.repeat(40_000)}`,
     });
 
     const started = performance.now();

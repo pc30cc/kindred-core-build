@@ -11,7 +11,8 @@
  *   - a new page is a new address, not every history call;
  *   - a page is scrolled by the visitor, or short once it has settled, not
  *     short while it still loads;
- *   - a card in the open panel holds the others back while the panel is open;
+ *   - a card in the open panel holds the others back while the panel is open,
+ *     a message the panel refused does not;
  *   - a tablet is a tablet, whatever its browser calls itself;
  *   - a browser that keeps nothing of the site's still runs the messages.
  *
@@ -347,6 +348,47 @@ describe('a card shown inside the open panel', () => {
     const page = visit({ rules: [rule('home_card', { frequency_config: { mode: 'always' } }), rule('home_card', { id: 'r2' })], runtime: { widgetOpen: true } });
     await page.advance(120_000);
     expect(page.surfaces).toHaveLength(1);
+  });
+});
+
+describe('a message the panel refused', () => {
+  const during = { stop_after_conversation: false };
+  const notice = rule('announcement', { priority: 9, behavior_config: during });
+
+  it('leaves the turn to the next one', async () => {
+    const page = visit({ rules: [notice, rule('launcher_nudge', { id: 'r2', behavior_config: during })], runtime: { conversationActive: true } });
+    await page.advance(3_000);
+    expect(page.surfaces).toHaveLength(0);
+    expect(page.bubbles()).toHaveLength(1);
+    expect(page.shownEvents().map((e) => e.body.rule_id)).toEqual(['r2']);
+  });
+
+  it('is offered again when what the panel shows has changed, or on another page', async () => {
+    const page = visit({ rules: [notice], runtime: { conversationActive: true } });
+    await page.advance(20_000);
+    expect(page.asked()).toBe(1);
+    page.history('pushState', '/cart');
+    await page.advance(5_000);
+    expect(page.asked()).toBe(2);
+    page.reports({ conversationActive: false });
+    await page.advance(1_000);
+    expect(page.surfaces).toHaveLength(1);
+    expect(page.shownEvents()).toHaveLength(1);
+  });
+
+  it('is offered as soon as the runtime is there, when that took too long', async () => {
+    const page = visit({ rules: [notice] });
+    await page.advance(12_000);
+    page.runtimeArrives();
+    await page.advance(1_000);
+    expect(page.surfaces).toHaveLength(1);
+  });
+
+  it('nor does one whose panel never loads hold the others back', async () => {
+    const page = visit({ rules: [notice, rule('launcher_nudge', { id: 'r2' })] });
+    await page.advance(12_000);
+    expect(page.bubbles()).toHaveLength(1);
+    expect(page.shownEvents().map((e) => e.body.rule_id)).toEqual(['r2']);
   });
 });
 

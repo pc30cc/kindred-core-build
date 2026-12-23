@@ -238,6 +238,7 @@ window.__gs_smart_start = function (host, config) {
   var lastSurfaceAt = null;
   var activeSurface = null;   // { ruleId, el }
   var pendingSurface = null;  // a surface waiting for the runtime (showPanelSurface)
+  var refusedAt = {};         // rule id -> when the panel did not take it (tick)
   var suppressedThisPage = {}; // dedupe: "ruleId::reason" -> true
 
   function resetPageSignals() {
@@ -247,6 +248,7 @@ window.__gs_smart_start = function (host, config) {
     fitsSince = null;
     exitIntent = false;
     suppressedThisPage = {};
+    refusedAt = {};
     session.pages = (Number(session.pages) || 0) + 1;
     navGeneration++;
     recordJourneyPage();
@@ -500,8 +502,9 @@ window.__gs_smart_start = function (host, config) {
     if (!inst || typeof inst.getSmartInteractionState !== "function") return;
     try {
       runtimeInteraction = inst.getSmartInteractionState();
+      refusedAt = {};
       if (typeof inst.onSmartInteractionChange === "function") {
-        inst.onSmartInteractionChange(function (next) { runtimeInteraction = next; });
+        inst.onSmartInteractionChange(function (next) { runtimeInteraction = next; refusedAt = {}; });
       }
     } catch (_) {}
   }
@@ -883,6 +886,7 @@ window.__gs_smart_start = function (host, config) {
     }
     showPanelSurface(rule, rendered, function (delivered) {
       if (delivered) onShown();
+      else refusedAt[rule.id] = Date.now();
     });
   }
 
@@ -907,6 +911,10 @@ window.__gs_smart_start = function (host, config) {
         reportSuppressed(rule, result.reasons[result.reasons.length - 1].code);
       }
       if (result.outcome !== "matched") continue;
+      // The panel did not take it (a conversation is on, the runtime never
+      // came): the next one has its turn, for half a minute or until the
+      // panel's state or the page changes.
+      if (Date.now() - refusedAt[rule.id] < 30000) continue;
       if (!best) { best = rule; continue; }
       var dp = (Number(rule.priority) || 0) - (Number(best.priority) || 0);
       if (dp > 0 || (dp === 0 && String(rule.id) < String(best.id))) best = rule;

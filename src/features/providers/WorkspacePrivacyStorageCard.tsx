@@ -6,8 +6,7 @@
  * Backend resolution order (in server/services/privacy/storageResolver.ts):
  *   1) workspace override (this card)
  *   2) platform default (Admin → Providers → Privacy Export Storage)
- *   3) attachment-storage fallback (only if explicitly allowed at platform level)
- *   4) otherwise the export job fails with a clear error
+ *   3) otherwise the export job fails with a clear error
  *
  * Sensitive: privacy export ZIPs contain raw subject PII. We make this UI
  * intentionally distinct from generic provider settings.
@@ -136,8 +135,7 @@ export function WorkspacePrivacyStorageCard({ workspaceId }: { workspaceId: stri
           <AlertDescription className="text-xs space-y-0.5 mt-1">
             <p>1. This workspace override (if set below)</p>
             <p>2. Platform default</p>
-            <p>3. Attachment storage fallback (only if the platform allows it)</p>
-            <p>4. Otherwise the export job fails — never silently writes to /tmp.</p>
+            <p>3. Otherwise the export job fails — never silently writes to /tmp.</p>
           </AlertDescription>
         </Alert>
 

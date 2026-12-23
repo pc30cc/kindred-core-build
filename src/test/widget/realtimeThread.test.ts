@@ -81,7 +81,8 @@ function start(opts: { subscribe?: () => ApiAnswer | Promise<ApiAnswer>; thread?
     /** The messages the widget handed to the network. */
     sent: () => h.posts.filter((p) => p.url === 'chat:sendMessage').map((p) => p.body.text),
     state: () => h.panel.getAttribute('data-conn-state'),
-    shows: (text: string) => (h.panel.textContent || '').split(text).length - 1,
+    /** How many times the thread shows it (the screen reader's live region is outside). */
+    shows: (text: string) => (h.body.textContent || '').split(text).length - 1,
     reads: () => h.historyReads.filter((c) => c === CID).length,
   };
 }

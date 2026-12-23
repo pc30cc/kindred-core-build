@@ -369,6 +369,11 @@ What the model receives (and the prompt rules, `prompt.ts`):
   is the store's stock status. Quantities are shown only when the store shows
   them (`config_stock_display`).
 - **Reviews**: approved only, with the name the reviewer typed, rating, text and date.
+  They follow the store's own **Allow Reviews** setting (`config_review_status`):
+  while it is off, `products/reviews` answers `disabled_by_store` and products
+  carry no rating and no number of reviews (`null`, never 0). The `reviews.read`
+  capability stays: it is stored at the handshake only, so reviews are readable
+  again as soon as the store shows them.
 - **Orders**:
   - the store's own (possibly custom, translated) status name, plus a
     category from the store's own "processing" and "complete" settings, never
@@ -536,6 +541,7 @@ sanitized; a `tracking_url` must be http(s).
 | Web Yar connector + gateway + identity bridge + AI stage against the store (17 steps incl. timeout, circuit and a one-store workspace) | `src/test/commerce/opencartLive.e2e.test.ts` (opt-in: `OPENCART_E2E_BASE`) | **Real** store; Web Yar DB is an in-memory **counting** stand-in; SSRF guard allows loopback |
 | Connector, cache/breaker, direct stage, identity binding, pairing, intents, panel, loader | `src/test/commerce/opencart*.test.ts`, `liveGuard.test.ts`, `openCartConfigPanel.test.tsx`, `src/test/widget/commerceLazyContext.test.ts` | Unit tests with stand-ins |
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
+| Signed calls against the store's own settings (reviews turned off in OpenCart) | `plugins/webyar-opencart/tests/unit/api.php`, run by `run.php` | The real endpoint on a stand-in store database |
 | The 3.0 and 4.1 controllers themselves (uninstall, store addresses, widget switch, page snippet) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
 Reproduce everything above on one machine (loopback only, fictitious data):

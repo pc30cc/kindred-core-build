@@ -551,7 +551,7 @@ function productData(p: DirectProductSummary, n: number, perms: Record<string, b
       : {}),
     ...(perms.stock === true ? { stock: p.stock.state, ...(p.stock.text ? { stock_text: p.stock.text } : {}), ...(typeof p.stock.quantity === 'number' ? { stock_quantity: p.stock.quantity } : {}) } : {}),
     ...(p.rating !== null ? { rating: p.rating } : {}),
-    review_count: p.reviewCount,
+    ...(p.reviewCount !== null ? { review_count: p.reviewCount } : {}),
     has_options: p.hasOptions,
     url: p.url,
   };

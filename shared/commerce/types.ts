@@ -435,7 +435,8 @@ export interface DirectProductSummary {
   priceHidden: 'login_required' | null;
   stock: DirectStock;
   rating: number | null;
-  reviewCount: number;
+  /** null when the store does not show reviews. */
+  reviewCount: number | null;
   hasOptions: boolean;
 }
 

@@ -309,7 +309,7 @@ export class OpenCartConnector implements DirectCommerceConnector {
         ...(stockText ? { text: stockText } : {}),
       },
       rating: typeof p.rating === 'number' ? p.rating : null,
-      reviewCount: Number.isFinite(Number(p.review_count)) ? Number(p.review_count) : 0,
+      reviewCount: typeof p.review_count === 'number' ? p.review_count : null,
       hasOptions: p.has_options === true,
     };
   }

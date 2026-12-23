@@ -294,6 +294,14 @@ describe('what the model is handed', () => {
     expect(row).not.toHaveProperty('stock');
   });
 
+  it('says nothing about reviews when the store does not show them', async () => {
+    searchResult = () => ({ products: [product('1', 'MacBook', { reviewCount: null }), product('2', 'MacBook Air', { rating: 4.5, reviewCount: 2 })], page: 1, pageSize: 5, hasMore: false, total: null, appliedFilters: {}, unsupportedFilters: [], context: guestCtx });
+    const [hidden, shown] = named(await ask('do you have a macbook'), 'commerce.search_products');
+    expect(hidden).not.toHaveProperty('review_count');
+    expect(hidden).not.toHaveProperty('rating');
+    expect(shown).toMatchObject({ rating: 4.5, review_count: 2 });
+  });
+
   it('says there are more results instead of pretending the list is complete', async () => {
     const r = await ask('do you have a macbook?');
     expect(named(r, 'commerce.search_meta')[0]).toMatchObject({ has_more: true, semantic_search: false });

@@ -399,6 +399,9 @@ check('template cache: only Web Yar pages are dropped (4.1 and 3.0 names)', Upda
 check('template cache: nothing to do is fine', Updater::clearTemplateCache('') === 0 && Updater::clearTemplateCache($cache . '/missing/') === 0);
 array_map('unlink', glob($cache . '/template/*/*.php'));
 
+// ── signed calls on a stand-in store database ───────────────────────
+require __DIR__ . '/api.php';
+
 // ── the 3.0 and 4.1 controllers on a stand-in shop (wrappers.php) ───
 foreach (['admin', 'catalog'] as $side) {
 	foreach (['3', '4'] as $major) {

@@ -565,3 +565,11 @@ the update directory outside the web root, owned by the cron user with mode 0700
 once; an unsuccessful refresh does not invalidate the installed version. When
 upgrading from 1.2.0, use Check connection once because the old updater does not
 perform that refresh.
+
+### Confirmed address, page language, listed text (1.2.4)
+
+The assertion says when WHMCS has confirmed the user's address (see "Contact
+identity lifecycle"). The addon page follows the WHMCS administrator's language:
+Persian (`farsi`, `persian`), Turkish, else English. Line breaks, list items and
+table cells in a package, article or announcement text stay separate words, and a
+`<` that starts no tag ("<10ms") stays text.

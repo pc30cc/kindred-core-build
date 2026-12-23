@@ -1,9 +1,9 @@
 {
   "slug": "respok-whmcs",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "package": "/downloads/respok-whmcs.zip",
-  "sha256": "fbdeccf3540d00cb2507f3750e2627eeeb218792235b652ce01d5ba69c3661a5",
-  "size": 67209,
+  "sha256": "862be98a4a6eaa5c8acc94f6c34828ba7df06be3be028701274cfea9aebd4e3b",
+  "size": 66873,
   "requires_whmcs": "8.0",
   "requires_php": "7.2"
 }

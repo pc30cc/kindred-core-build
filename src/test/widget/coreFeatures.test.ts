@@ -691,6 +691,8 @@ describe('prechatOperator and prechatSummary', () => {
     typeInto(h.q<HTMLInputElement>('[data-prechat="email"]')!, 'ali@example.com');
     click(h.q('[data-prechat-submit]'));
     await flush(20);
+    // Core puts the visitor in the composer 100 ms after the details are in.
+    await new Promise((r) => setTimeout(r, 120));
     click(h.q('[data-prechat-edit]'));
     await flush();
     const field = h.q<HTMLInputElement>('[data-prechat="email"]')!;

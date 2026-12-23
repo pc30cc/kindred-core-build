@@ -250,6 +250,8 @@ describe('the saved details, edited', () => {
     await answer(h, 'ali@example.com');
     click(h.q('[data-prechat-step-skip]'));
     await flush(20);
+    // Core puts the visitor in the composer 100 ms after the details are in.
+    await new Promise((r) => setTimeout(r, 120));
     click(h.q('[data-prechat-edit]'));
     await flush(20);
     expect(box(h)!.getAttribute('data-prechat-step')).toBe('name');
@@ -476,8 +478,6 @@ describe('the phone prefix comes from the edition', () => {
     expect(await phoneOf(null, '٠٩١٢٣٤٥٦٧٨٩')).toMatchObject({ phone: '+989123456789' });
     expect(await phoneOf('iran', '+44 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
     expect(await phoneOf('iran', '0044 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
-    // A short foreign number after 00 is not taken for ten local digits.
-    expect(await phoneOf('iran', '00298 123456')).toMatchObject({ phone: '+298123456' });
   });
   it('Iran: a number that already begins with 98 gets no second prefix', async () => {
     expect(await phoneOf('iran', '989123456789')).toMatchObject({ phone: '+989123456789', step: undefined });
@@ -488,6 +488,9 @@ describe('the phone prefix comes from the edition', () => {
   it('Iran: the leading 0 after the country code is no part of the number', async () => {
     expect(await phoneOf('iran', '+98 0912 345 6789')).toMatchObject({ phone: '+989123456789' });
     expect(await phoneOf('iran', '0098 0912 345 6789')).toMatchObject({ phone: '+989123456789' });
+  });
+  it('Iran: a short foreign number after 00 is not taken for ten local digits', async () => {
+    expect(await phoneOf('iran', '00298 123456')).toMatchObject({ phone: '+298123456' });
   });
   it('International: no prefix; too short is refused in place', async () => {
     expect(await phoneOf('international', '+1 (415) 555-0132')).toEqual({ pre: null, phone: '+14155550132', step: undefined });

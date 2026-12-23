@@ -45,7 +45,7 @@ final class PresenceService {
 
     func kick() { team?.kick() }
 
-    /// A key, a click or the window coming forward: the operator is at the desk.
+    /// A key, a click, the pointer or the app coming forward: the operator is at the desk.
     func noteInteraction() { interacted = true }
 
     func setInvisible(_ invisible: Bool) async throws {

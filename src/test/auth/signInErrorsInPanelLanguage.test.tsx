@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
-import type { TranslationKeys } from '@/i18n';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
@@ -27,7 +26,8 @@ const { default: LoginPage } = await import('@/pages/auth/LoginPage');
 const { default: ResetPasswordPage } = await import('@/pages/auth/ResetPasswordPage');
 const { WorkspaceNotFound } = await import('@/features/workspace/WorkspaceNotFound');
 
-const LOCALES = { en, fa, tr } as unknown as Record<'en' | 'fa' | 'tr', TranslationKeys>;
+type Words = typeof en;
+const LOCALES = { en, fa, tr } as unknown as Record<'en' | 'fa' | 'tr', Words>;
 type L = keyof typeof LOCALES;
 
 afterEach(() => { cleanup(); toastError.mockClear(); vi.unstubAllGlobals(); });
@@ -50,7 +50,7 @@ function answers(path: string, status: number, body: unknown) {
 }
 
 describe('a refused sign-in', () => {
-  const cases: Array<[string, number, unknown, (l: TranslationKeys) => string]> = [
+  const cases: Array<[string, number, unknown, (l: Words) => string]> = [
     ['a wrong password', 401, { error: 'Invalid email or password' }, (l) => l.auth.errWrongCredentials],
     ['a locked account', 429, { error: 'Account temporarily locked due to too many failed attempts.', retryAfter: 900 }, (l) => l.auth.errTooManyAttempts],
     ['a disabled account', 403, { error: 'This account has been disabled.' }, (l) => l.auth.errAccountDisabled],

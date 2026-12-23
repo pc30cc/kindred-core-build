@@ -73,7 +73,8 @@ below).
 ## Upgrade (immediate, no day counting)
 
 - Monthly plan: pay `new price - old price`.
-- Yearly plan: pay `(new yearly - old yearly) × remaining whole months / 12`.
+- Yearly plan: pay `(new yearly - old yearly) × remaining whole months / 12`,
+  for at least one month: the period's last, started month counts as one.
 - The AI credit difference is added at once; the due date does not move.
 - With fewer than 7 days left the page also offers "upgrade from next period".
 - Multi Region with a saved card: the difference (VAT on top) is charged to
@@ -219,6 +220,17 @@ templates.
   account currency, and able to confirm a payment (a `verifyPayment` or a
   signed webhook that carries our payment id).
 
+### Who reads the account
+
+The account's money and papers are for the workspace's owner and admins (and
+platform admins), as the billing page is: the balance, a prepayment, the
+billing profile, the history, receipts and payments, the saved card, the
+gateways. Any other member gets 403 on `ledger`, `receipts/:id` and
+`payments/:id`; `GET /account/:ws` (`can_manage: false`) and `quote` answer
+them the plan and its prices, with a balance of 0, no prepaid amount and an
+empty billing profile. The AI credit (`GET /account/:ws/ai`) stays readable by
+every member: the knowledge base shows it.
+
 ### Plans: buy, renew, upgrade, change (phase 3a, migration 261)
 
 Each rule is one SQL function (service_role only), one transaction, keyed so
@@ -273,7 +285,7 @@ price, balance or period moved meanwhile the server answers 409
   first.
 - **Upgrade** (`billing_account_upgrade`): at once, same interval, same due
   date. Monthly: the price difference. Yearly: the difference x whole months
-  left / 12 (`billing_account_upgrade_cost`). The month's AI credit
+  left / 12, at least one (`billing_account_upgrade_cost`). The month's AI credit
   difference is granted under its own source (after the month of the old
   plan, so it is never added on top of the new plan's full allowance). Since
   310 this also holds when the old plan has no AI credit: the upgrade gives
@@ -506,13 +518,13 @@ permissions, events and the sandbox checks to run before switching it on:
 - **Customer actions.** Auto-renew off: Paddle cancels at its period end
   first, then the flag goes off (on again before then undoes it); refused
   (`CARD_RENEWAL_IN_PROGRESS`) once Paddle's charge time has passed and its
-  renewal is not recorded yet (its money would stay unspent). Remove
-  card: cancelled at Paddle first, then here; the plan runs to its end. A
-  cancel made in Paddle's own portal is followed (auto-renew off, mail),
-  never undone. "Renew from balance" with a card moves Paddle's charge one
-  period on first, so the card does not pay the period the balance paid.
-  Paying a renewal online is refused while a card is live
-  (`CARD_PAYS_RENEWAL`).
+  renewal is not recorded yet (its money would stay unspent). Remove card:
+  refused at that same moment (never for a past_due card), else cancelled at
+  Paddle first, then here; the plan runs to its end. A cancel made in
+  Paddle's own portal is followed (auto-renew off, mail), never undone.
+  "Renew from balance" with a card moves Paddle's charge one period on
+  first, so the card does not pay the period the balance paid. Paying a
+  renewal online is refused while a card is live (`CARD_PAYS_RENEWAL`).
 - **Routing Paddle's events.** A transaction Paddle made from a subscription
   (any origin but a checkout's) and the subscription's own events are card
   events: they act only through our own card row or our own card checkout,

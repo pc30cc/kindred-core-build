@@ -1176,6 +1176,48 @@ describe('removeCard / setCardAutoRenew (Paddle first, P7)', () => {
     await expect(card.removeCard(CFG, W)).rejects.toMatchObject({ code: 'CARD_NOT_FOUND', status: 404 });
   });
 
+  it("removing once Paddle's charge time has passed and its renewal is not recorded: refused, nothing is cancelled", async () => {
+    // Paddle's date passed an hour ago and it has not moved on yet.
+    cardRow().paddle_next_billed_at = iso(Date.now() - H);
+    await expect(card.removeCard(CFG, W)).rejects.toMatchObject({ code: 'CARD_RENEWAL_IN_PROGRESS', status: 409 });
+    // Paddle moved its date on, but the renewal of our period (end − 24 h, an hour ago) is not recorded either.
+    table('workspace_subscriptions')[0].current_period_end = iso(Date.now() + D - H);
+    cardRow().paddle_next_billed_at = iso(Date.now() + 29 * D);
+    await expect(card.removeCard(CFG, W)).rejects.toMatchObject({
+      code: 'CARD_RENEWAL_IN_PROGRESS', details: { frozen_until: iso(Date.parse(table('workspace_subscriptions')[0].current_period_end as string) - D + 6 * H) },
+    });
+    expect(calls(`POST /subscriptions/${SUB}/cancel`)).toHaveLength(0);
+    expect(cardRow()).toMatchObject({ status: 'active', cancel_intent: null });
+    expect(accountRow().auto_renew).toBe(true);
+    expect(h.emails).toHaveLength(0);
+  });
+
+  it('removing after Paddle charged the renewal: that renewal is settled first (it pays the next period), then the card goes', async () => {
+    const end = Date.now() + D - H;
+    table('workspace_subscriptions')[0].current_period_end = iso(end);
+    cardRow().paddle_next_billed_at = iso(Date.now() + 29 * D);
+    paddle.txns = [txnJson({ id: 'txn_renewal', origin: 'subscription_recurring', created_at: iso(Date.now() - H) })];
+    h.onSettle = () => Object.assign(accountRow(), { next_period_prepaid_minor: 2900, next_period_start: iso(end) });
+    expect(await card.removeCard(CFG, W)).toEqual({ removed: true });
+    expect(payments().find((p) => p.provider_ref === 'txn_renewal')).toMatchObject({ status: 'succeeded', source: 'card_renewal' });
+    expect(at('rpc:billing_card_settle')).toBeGreaterThanOrEqual(0);
+    expect(at('rpc:billing_card_settle')).toBeLessThan(at(`paddle:POST /subscriptions/${SUB}/cancel`));
+    expect(cardRow()).toMatchObject({ status: 'canceled', cancel_reason: 'removed' });
+  });
+
+  it("removing before Paddle's charge, or a past_due card, is never held up", async () => {
+    // An hour before the charge: the cancel at Paddle ends it.
+    cardRow().paddle_next_billed_at = iso(Date.now() + H);
+    table('workspace_subscriptions')[0].current_period_end = iso(Date.now() + D + H);
+    expect(await card.removeCard(CFG, W)).toEqual({ removed: true });
+
+    seed({ cardStatus: 'past_due' });
+    cardRow().paddle_next_billed_at = iso(Date.now() - H);
+    table('workspace_subscriptions')[0].current_period_end = iso(Date.now() + D - H);
+    expect(await card.removeCard(CFG, W)).toEqual({ removed: true });
+    expect(cardRow()).toMatchObject({ status: 'canceled', cancel_reason: 'removed' });
+  });
+
   it('auto-renew off: Paddle schedules the cancel first, then the flag', async () => {
     expect(await card.setCardAutoRenew(CFG, W, false)).toBe(false);
     expect(at(`paddle:POST /subscriptions/${SUB}/cancel`)).toBeLessThan(at('update:billing_accounts:auto_renew'));

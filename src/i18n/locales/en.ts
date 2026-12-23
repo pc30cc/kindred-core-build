@@ -154,6 +154,7 @@ const en = {
         short: 'Your balance is {{amount}} short.',
         upgradeNow: 'Upgrade to {{plan}} now for {{amount}}, the price difference. Your renewal date stays the same.',
         upgradeYearly: 'Upgrade to {{plan}} now for {{amount}}: the yearly price difference for the {{months}} whole months left. Your renewal date stays the same.',
+        upgradeYearlyMonth: 'Upgrade to {{plan}} now for {{amount}}: the yearly price difference for one month. Your renewal date stays the same.',
         upgradeFromBalance: 'Upgrade now ({{amount}})',
         nextPeriodOption: 'Or switch when your current period ends on {{date}}, with nothing to pay now.',
         fromNextPeriod: 'Switch from the next period',

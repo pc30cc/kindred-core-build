@@ -250,6 +250,16 @@ describe('workspace billing: quote, lock report, change', () => {
     expect(res.json.lock_report).toMatchObject({ member: { locked: 1, items: [] } });
   });
 
+  it("a member's quote names the price, not what the balance holds or a prepayment", async () => {
+    h.quote.mockImplementation(async () => ({
+      kind: 'purchase', plan_id: PLAN, amount_minor: 2900, returned_minor: 0, balance_minor: 2000, shortfall_minor: 900, prepaid_minor: 1900,
+    }));
+    const path = `/api/billing/account/${WS}/quote?planId=${PLAN}`;
+    expect((await call('GET', path)).json).toMatchObject({ balance_minor: 2000, shortfall_minor: 900, prepaid_minor: 1900 });
+    h.role = 'agent';
+    expect((await call('GET', path)).json).toMatchObject({ amount_minor: 2900, balance_minor: 0, shortfall_minor: 2900, prepaid_minor: null });
+  });
+
   it('lock-report: managers only; the plan in force unless one is named', async () => {
     let res = await call('GET', `/api/billing/account/${WS}/lock-report`);
     expect(res.status).toBe(200);

@@ -156,6 +156,7 @@ const tr: TranslationKeys = {
         short: 'Bakiyenizde {{amount}} eksik.',
         upgradeNow: 'Şimdi {{amount}} (fiyat farkı) karşılığında {{plan}} planına yükseltin. Yenileme tarihiniz değişmez.',
         upgradeYearly: 'Şimdi {{amount}} karşılığında {{plan}} planına yükseltin: kalan {{months}} tam ay için yıllık fiyat farkı. Yenileme tarihiniz değişmez.',
+        upgradeYearlyMonth: 'Şimdi {{amount}} karşılığında {{plan}} planına yükseltin: bir ay için yıllık fiyat farkı. Yenileme tarihiniz değişmez.',
         upgradeFromBalance: 'Şimdi yükselt ({{amount}})',
         nextPeriodOption: 'Ya da mevcut döneminiz {{date}} tarihinde bittiğinde, şimdi ödeme yapmadan geçin.',
         fromNextPeriod: 'Sonraki dönemden geç',

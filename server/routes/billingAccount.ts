@@ -28,9 +28,13 @@
 //   DELETE /api/billing/account/:ws/card                  remove the saved card
 //
 // Every GET is read-only. Every money-moving POST needs MANAGE permission on
-// the workspace. Amounts come from the server, never from the browser alone:
-// the top-up amount the customer typed is validated, its VAT computed here,
-// and the gateway's own confirmation is compared with the stored payment.
+// the workspace, and so do the account's money and papers: the history, a
+// receipt, a payment. Another member reads the plan (GET :ws, plans, quote)
+// without the balance, a prepayment or the billing profile.
+//
+// Amounts come from the server, never from the browser alone: the top-up
+// amount the customer typed is validated, its VAT computed here, and the
+// gateway's own confirmation is compared with the stored payment.
 //
 // The saved card (Multi Region only, services/billing/account/card.ts): a
 // Paddle subscription that renews the plan. While it is live it pays every
@@ -81,6 +85,7 @@ import {
   scheduleChange,
   setAutoRenew,
   upgradePlan,
+  type PlanQuote,
 } from '../services/billing/account/plans.js';
 import {
   assertCardAllowsPlanChange,
@@ -153,6 +158,17 @@ async function customerEmailOf(cfg: ReturnType<typeof serverConfigOf>, userId: s
 
 /** The card part of the account view: what a member who cannot manage billing (and Iran) sees. */
 const NO_CARD = { card: null as CardView | null, card_available: false, card_providers: [] as string[] };
+
+/**
+ * The money and the billing profile (company, national id, address) of the
+ * account view, for a member who cannot manage billing: none of it.
+ */
+const NO_ACCOUNT_MONEY = { balance_minor: 0, next_period_prepaid_minor: null, billing_profile: {} };
+
+/** A quote for a member who cannot manage billing: the prices, not what the balance or a prepayment holds. */
+function quoteWithoutBalance(quote: PlanQuote): PlanQuote {
+  return { ...quote, balance_minor: 0, shortfall_minor: Math.max(quote.amount_minor - quote.returned_minor, 0), prepaid_minor: null };
+}
 
 /**
  * The saved card and whether one can be saved, for the billing page (the
@@ -246,6 +262,7 @@ billingAccountRouter.get('/account/:workspaceId', async (req, res) => {
     res.json({
       ...view,
       ...planState,
+      ...(canManage(auth) ? {} : NO_ACCOUNT_MONEY),
       can_manage: canManage(auth),
       gateways: gateways.map((g) => ({
         provider_name: g.provider_name,
@@ -376,7 +393,7 @@ billingAccountRouter.get('/account/:workspaceId/card-transfers/:id/receipt', asy
 });
 
 billingAccountRouter.get('/account/:workspaceId/ledger', async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   try {
     const result = await listLedger(serverConfigOf(req), req.params.workspaceId, {
@@ -390,7 +407,7 @@ billingAccountRouter.get('/account/:workspaceId/ledger', async (req, res) => {
 });
 
 billingAccountRouter.get('/account/:workspaceId/receipts/:ledgerId', async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   try {
     const receipt = await getReceipt(serverConfigOf(req), req.params.workspaceId, req.params.ledgerId);
@@ -402,7 +419,7 @@ billingAccountRouter.get('/account/:workspaceId/receipts/:ledgerId', async (req,
 });
 
 billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   try {
     const payment = await readAccountPayment(serverConfigOf(req), req.params.paymentId);
@@ -721,7 +738,7 @@ billingAccountRouter.get('/account/:workspaceId/quote', async (req, res) => {
     });
     // Other members' names and e-mails are for the workspace's managers.
     if (quote.lock_report) quote.lock_report = reportForViewer(quote.lock_report, canManage(auth));
-    res.json(quote);
+    res.json(canManage(auth) ? quote : quoteWithoutBalance(quote));
   } catch (e) {
     fail(res, e);
   }
@@ -1105,7 +1122,8 @@ billingAccountRouter.post('/account/:workspaceId/card/update', async (req, res) 
 /**
  * Remove the saved card: cancelled at Paddle first, then here (auto-renew
  * goes off). The plan runs to the end of its period; a next period already
- * paid stays paid.
+ * paid stays paid. 409 CARD_RENEWAL_IN_PROGRESS while a renewal Paddle
+ * charged is not recorded yet.
  */
 billingAccountRouter.delete('/account/:workspaceId/card', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });

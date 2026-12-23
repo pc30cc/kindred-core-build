@@ -1798,13 +1798,30 @@ export async function resolveCardCharge(config: ServerConfig, payment: AccountPa
 
 // ─── Remove, auto-renew, change card ───────────────────────────────────────
 
-/** Removes the saved card: cancelled at Paddle first (P7), then here. The plan runs to its end. */
+/**
+ * Before a live card stops: Paddle has charged (or is charging) the renewal
+ * and it is not recorded yet, so stopping now would leave that payment
+ * unspent. One that Paddle charged is settled first (renewalFreeze).
+ */
+async function assertRenewalRecorded(config: ServerConfig, card: CardRow): Promise<void> {
+  const freeze = await renewalFreeze(config, card);
+  if (freeze.frozen && Date.now() >= Date.parse(freeze.at ?? '')) {
+    throw new AccountBillingError('CARD_RENEWAL_IN_PROGRESS', 409, { frozen_until: freeze.until });
+  }
+}
+
+/**
+ * Removes the saved card: cancelled at Paddle first (P7), then here. The plan
+ * runs to its end. A past_due card goes at once: its declined renewal is
+ * what the cancel ends.
+ */
 export async function removeCard(config: ServerConfig, workspaceId: string): Promise<{ removed: boolean }> {
   const card = await readLiveCard(config, workspaceId);
   if (!card) throw new AccountBillingError('CARD_NOT_FOUND', 404);
   const cfg = await paddleConfigOf(config, card).catch(() => {
     throw new AccountBillingError('CARD_PROVIDER_ERROR', UPSTREAM_FAILURE_STATUS, { code: 'not_configured' });
   });
+  if (card.status !== 'past_due') await assertRenewalRecorded(config, card);
   const res = await cancelAtPaddle(config, cfg, card, 'immediately');
   if (!res.ok) throw providerError(res.result);
   const after = res.subscription;
@@ -1867,12 +1884,7 @@ export async function setCardAutoRenew(config: ServerConfig, workspaceId: string
       await mailCardRemoved(config, card, 'period_end');
       return writeAutoRenew(config, workspaceId, false);
     }
-    // Paddle has charged (or is charging) the renewal and it is not recorded
-    // yet: off now would leave that payment unspent.
-    const freeze = await renewalFreeze(config, card);
-    if (freeze.frozen && Date.now() >= Date.parse(freeze.at ?? '')) {
-      throw new AccountBillingError('CARD_RENEWAL_IN_PROGRESS', 409, { frozen_until: freeze.until });
-    }
+    await assertRenewalRecorded(config, card);
     if (!scheduled) {
       const res = await cancelAtPaddle(config, cfg, card, 'next_billing_period');
       if (!res.ok) throw providerError(res.result);

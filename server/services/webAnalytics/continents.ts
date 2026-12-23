@@ -24,7 +24,7 @@ const CONTINENT_BY_COUNTRY: Record<string, string> = {
   MO: 'AS', MY: 'AS', MV: 'AS', MN: 'AS', MM: 'AS', NP: 'AS', KP: 'AS', OM: 'AS',
   PK: 'AS', PS: 'AS', PH: 'AS', QA: 'AS', SA: 'AS', SG: 'AS', KR: 'AS', LK: 'AS',
   SY: 'AS', TW: 'AS', TJ: 'AS', TH: 'AS', TL: 'AS', TR: 'AS', TM: 'AS', AE: 'AS',
-  UZ: 'AS', VN: 'AS', YE: 'AS',
+  UZ: 'AS', VN: 'AS', YE: 'AS', CC: 'AS', CX: 'AS', IO: 'AS',
   // Europe
   AL: 'EU', AD: 'EU', AT: 'EU', BY: 'EU', BE: 'EU', BA: 'EU', BG: 'EU', HR: 'EU',
   CZ: 'EU', DK: 'EU', EE: 'EU', FO: 'EU', FI: 'EU', FR: 'EU', DE: 'EU', GI: 'EU',
@@ -32,13 +32,14 @@ const CONTINENT_BY_COUNTRY: Record<string, string> = {
   LI: 'EU', LT: 'EU', LU: 'EU', MT: 'EU', MD: 'EU', MC: 'EU', ME: 'EU', NL: 'EU',
   MK: 'EU', NO: 'EU', PL: 'EU', PT: 'EU', RO: 'EU', RU: 'EU', SM: 'EU', RS: 'EU',
   SK: 'EU', SI: 'EU', ES: 'EU', SE: 'EU', CH: 'EU', UA: 'EU', GB: 'EU', VA: 'EU',
-  AX: 'EU', JE: 'EU', GG: 'EU',
+  AX: 'EU', JE: 'EU', GG: 'EU', SJ: 'EU',
   // North America
   AI: 'NA', AG: 'NA', AW: 'NA', BS: 'NA', BB: 'NA', BZ: 'NA', BM: 'NA', VG: 'NA',
   CA: 'NA', KY: 'NA', CR: 'NA', CU: 'NA', CW: 'NA', DM: 'NA', DO: 'NA', SV: 'NA',
   GL: 'NA', GD: 'NA', GP: 'NA', GT: 'NA', HT: 'NA', HN: 'NA', JM: 'NA', MQ: 'NA',
   MX: 'NA', MS: 'NA', NI: 'NA', PA: 'NA', PR: 'NA', BL: 'NA', KN: 'NA', LC: 'NA',
   MF: 'NA', PM: 'NA', VC: 'NA', TT: 'NA', TC: 'NA', US: 'NA', VI: 'NA',
+  BQ: 'NA', SX: 'NA',
   // South America
   AR: 'SA', BO: 'SA', BR: 'SA', CL: 'SA', CO: 'SA', EC: 'SA', FK: 'SA', GF: 'SA',
   GY: 'SA', PY: 'SA', PE: 'SA', SR: 'SA', UY: 'SA', VE: 'SA',
@@ -46,6 +47,7 @@ const CONTINENT_BY_COUNTRY: Record<string, string> = {
   AS: 'OC', AU: 'OC', CK: 'OC', FJ: 'OC', PF: 'OC', GU: 'OC', KI: 'OC', MH: 'OC',
   FM: 'OC', NR: 'OC', NC: 'OC', NZ: 'OC', NU: 'OC', NF: 'OC', MP: 'OC', PW: 'OC',
   PG: 'OC', WS: 'OC', SB: 'OC', TO: 'OC', TV: 'OC', VU: 'OC', WF: 'OC',
+  PN: 'OC', TK: 'OC', UM: 'OC',
   // Antarctica
   AQ: 'AN', TF: 'AN', GS: 'AN', BV: 'AN', HM: 'AN',
 };

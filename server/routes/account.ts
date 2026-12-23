@@ -37,6 +37,7 @@ import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, verifyPassword, InvalidPasswordError } from '../services/auth/password.js';
+import { forgetLoginFailures } from '../middleware/security.js';
 import { SESSION_COOKIE_NAME, validateSessionToken, revokeSession, revokeAllSessions, listActiveSessions } from '../services/auth/sessions.js';
 import { endTeamCallsOfMember } from '../services/calls/teamCallLifecycle.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
@@ -497,6 +498,9 @@ accountRouter.post('/change-password', async (req, res) => {
     if (rpcErr) {
       return res.status(500).json({ error: rpcErr.message });
     }
+    // Their other devices sign in again with the new password: none waits
+    // for a lock the old one started.
+    forgetLoginFailures(user.email);
 
     return res.json({ success: true, revoked_sessions: revokedCount ?? 0 });
   } catch (err: unknown) {

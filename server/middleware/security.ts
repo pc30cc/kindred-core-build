@@ -889,6 +889,21 @@ function recordAccountFailure(email: string): void {
   else accountFailureTracker.set(key, { count: 1, windowStart: now });
 }
 
+/**
+ * The account has a new password, set by its owner (the mailed link, or
+ * signed in with the old one) or by the Super Admin: the wrong passwords
+ * typed before it count no more. Every address is cleared, because the mail
+ * is often opened on another device than the one that is waiting.
+ */
+export function forgetLoginFailures(email: string | null | undefined): void {
+  const account = accountKey(email ?? '');
+  if (!account) return;
+  accountFailureTracker.delete(account);
+  for (const key of loginAttemptTracker.keys()) {
+    if (key.endsWith(`:${account}`)) loginAttemptTracker.delete(key);
+  }
+}
+
 /** Test seam: forget every per-account failure. */
 export function __resetAccountLoginFailuresForTests(): void {
   accountFailureTracker.clear();

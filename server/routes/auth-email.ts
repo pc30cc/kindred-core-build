@@ -16,7 +16,7 @@ import { findIdentityByEmail, findIdentityById } from '../services/auth/identity
 import { takeEmailQuota } from '../services/email/sendQuota.js';
 import { runInBackground } from '../services/jobs/background.js';
 import { hashPassword, InvalidPasswordError } from '../services/auth/password.js';
-import { logSecurityEvent } from '../middleware/security.js';
+import { forgetLoginFailures, logSecurityEvent } from '../middleware/security.js';
 import { requireUser } from '../lib/workspaceAuth.js';
 import {
   startEmailVerificationOtp,
@@ -231,6 +231,9 @@ authEmailRouter.post('/reset-password', async (req, res) => {
     if (!redeemed?.redeemed_user_id) {
       return res.status(400).json({ error: 'Invalid or expired token' });
     }
+
+    // The new password works at once, also where the old one was mistyped.
+    forgetLoginFailures(redeemed.redeemed_email);
 
     await logSecurityEvent(req, 'password_changed', 'info', {
       userId: redeemed.redeemed_user_id,

@@ -488,20 +488,22 @@ says the owner turns it on at the top of the call center.
 Rules the engine (`public/call-widget/runtime.js`), the panel and `server/routes/callWidget.ts` keep. No migration, no
 new setting; a widget file cached from before works with the new server, and the other way round.
 
-- **Session**: the page's session lives 30 minutes, a call's own session as long as its room token
+- **Session**: the page's session lives 30 minutes, a call's own session as long as the cookie that resumes the call
   (`ACTIVE_CALL_TTL_SECONDS`, 6 h). Outside a call, a request answered 401 fetches the bootstrap again and is sent once
   more with the new session; the presence check does the same. A call never changes its session.
-- **Forms**: a known contact (the site's `identify`, or an earlier visit) skips only what their contact answers: a
+- **Forms**: a known contact (the bootstrap's, from the chat widget or an earlier call) skips only what their contact answers: a
   required field it does not have is asked for beside their card (a saved e-mail that is not one counts as none). The
   fields and the message have the server's own maximum lengths. An e-mail is checked before it is sent (`err_email`, in
   the three languages), and a `400 invalid_body` brings the visitor back to the form.
-- **Outcomes**: a call nobody answered (`missed`, or over before the visitor was ever in it) shows "No operator
-  available right now" with the callback offer; the rating is only for a call that connected, and
-  `POST /calls/:id/rate` answers `409 call_not_connected` for any other. A call the visitor ended goes home.
+- **Outcomes**: a call nobody answered (`missed`, or over while this page waited, with a `duration_seconds` of 0: the
+  visitor was never in it) shows "No operator available right now" with the callback offer; the rating is only for a
+  call that connected, and `POST /calls/:id/rate` answers `409 call_not_connected` for any other. A call the visitor
+  ended goes home.
 - **Join token**: one that did not come (a dropped connection, a server restart) is asked for again with each status
   poll while the call lives.
 - **A room that closes**, or an operator who leaves it: the server is asked first (2 s at most), so a call the
-  operator ended goes straight to its rating, without a connection error in between.
+  operator ended goes straight to its rating, without a connection error in between. A room that could not be entered
+  at all closes too, and keeps the sentence that says why.
 - **One call, several tabs**: LiveKit knows the visitor by one identity per call, so one page holds the call, the last
   that entered it. A refresh or a click to the site's next page in the same tab goes on with it at once (its session is
   in the tab's `sessionStorage`). A page of another tab asks the others over a `BroadcastChannel` (`ccw_call:<call id>`,

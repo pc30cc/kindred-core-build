@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   callRoutes, closeCallWidgets, fakeApi, mountCallWidget, settle,
-  type ApiAnswer, type ApiRequest, type CallServerState, type Engine,
+  type ApiAnswer, type ApiRequest, type CallServerState, type Engine, type FakeLiveKitControls,
 } from './mountCallWidget';
 
 const NOW = Date.parse('2026-10-22T07:30:00Z');
@@ -26,7 +26,7 @@ afterEach(() => { closeCallWidgets(); vi.useRealTimers(); });
 
 type Server = CallServerState & { endReason?: string };
 /** A page that comes back to call `c1`, answered by `s`. */
-function call(s: Server, more?: (req: ApiRequest) => ApiAnswer | Promise<ApiAnswer> | undefined) {
+function call(s: Server, more?: (req: ApiRequest) => ApiAnswer | Promise<ApiAnswer> | undefined, liveKit: true | Partial<FakeLiveKitControls> = true) {
   const routes = callRoutes(s, more);
   const api = fakeApi(async (req) => {
     const a = await routes(req);
@@ -34,7 +34,7 @@ function call(s: Server, more?: (req: ApiRequest) => ApiAnswer | Promise<ApiAnsw
     return a as ApiAnswer;
   });
   const m = mountCallWidget({
-    locale: 'en', now: NOW, liveKit: true, fetch: api.fetch,
+    locale: 'en', now: NOW, liveKit, fetch: api.fetch,
     bootstrap: {
       queue_experience: { ringback_enabled: true },
       active_call: { call_id: 'c1', state: s.state, session: 'S1', call_type: 'audio', created_at: new Date(NOW - 60_000).toISOString(), queue_position: s.position ?? null },
@@ -46,8 +46,8 @@ function call(s: Server, more?: (req: ApiRequest) => ApiAnswer | Promise<ApiAnsw
 const next = async (ms = 5_000) => { await vi.advanceTimersByTimeAsync(ms); await settle(); };
 
 describe('a call nobody answered', () => {
-  it.each([['missed', 'system_ended'], ['cancelled', 'operator_ended'], ['failed', 'system_ended']])('%s in the line: no operator is free, with a callback to ask for; nothing to rate', async (state, endReason) => {
-    const s: Server = { state: 'queued', position: 1 };
+  it.each([['missed', 'system_ended', null], ['cancelled', 'operator_ended', null], ['failed', 'system_ended', 0], ['ended', 'operator_ended', 0]])('%s in the line: no operator is free, with a callback to ask for; nothing to rate', async (state, endReason, seconds) => {
+    const s: Server = { state: 'queued', position: 1, seconds };
     const { m, c } = call(s);
     await settle();
     expect(c.state).toBe('queue_waiting');
@@ -84,6 +84,16 @@ describe('a call nobody answered', () => {
     expect(c.state).toBe('online_available');
     expect(c.error).toBeNull();
     expect(c.endedCallId).toBeNull();
+  });
+
+  it('over between two polls, but the visitor was in it on another page: its rating', async () => {
+    const s: Server = { state: 'queued', position: 1 };
+    const { m, c } = call(s);
+    await settle();
+    Object.assign(s, { state: 'ended', endReason: 'operator_ended', seconds: 40 });
+    await next();
+    expect(c.state).toBe('ended');
+    expect(m.screenId()).toBe('rating');
   });
 
   it('a call the visitor was in still asks for its rating', async () => {
@@ -167,6 +177,18 @@ describe('the room closes', () => {
     m.lk!.room().emit('disconnected', 3);
     await next(2_000);
     expect(c.connectStatus).toBe('media_disconnected');
+    expect(m.screenId()).toBe('fail');
+  });
+
+  it.each([
+    ['boom', 'room_connect_failed', 'err_try_again'], ['connection refused', 'room_connect_failed', 'err_media_unreachable'],
+    ['v1 RTC path not found', 'rtc_v1_unsupported', 'err_media_rtc_v1'], ['token is expired', 'token_expired', null],
+  ])('it could not be entered at all (%s): why, and not that it closed', async (connectError, status, sentence) => {
+    const { m, c } = call({ state: 'active' }, undefined, { connectError });
+    await settle();
+    await next(2_000);
+    expect(c.connectStatus).toBe(status);
+    expect(c.error).toBe(sentence && c.t(sentence));
     expect(m.screenId()).toBe('fail');
   });
 

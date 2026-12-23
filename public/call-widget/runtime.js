@@ -1262,10 +1262,11 @@
         if (self.callStartedAt && self.state === STATES.IN_CALL) self.startCallTimer();
       }
       if (['cancelled', 'ended', 'missed', 'failed'].indexOf(c.state) >= 0) {
-        // Nobody answered (missed, or turned away in the line): there is no
-        // call to rate, so the error screen, with its callback. Called off by
-        // the visitor in another tab: home.
-        if (c.state === 'missed' || (c.state !== 'ended' && self.state !== STATES.IN_CALL)) {
+        // Nobody answered (missed, turned away in the line, or over before
+        // the visitor was in it, which lasted nothing): there is no call to
+        // rate, so the error screen, with its callback. Called off by the
+        // visitor in another tab: home.
+        if (c.state === 'missed' || (self.state !== STATES.IN_CALL && (c.state !== 'ended' || c.duration_seconds === 0))) {
           self.reset(c.end_reason === 'visitor_ended' ? null : self.t('no_operator_now'));
           return;
         }
@@ -1457,12 +1458,15 @@
       // Somebody left, or the room closed. The server is asked first: the
       // call's end or a transfer shows as such, never as a failure before
       // it. `status` shows once it has answered (or did not, within 2 s)
-      // with the call still on in this room.
+      // with the call still on in this room, unless a failure with words of
+      // its own came meanwhile (a room that could not be entered says that it
+      // closed, then why).
       var ask = function (status, still) {
-        var late, show = function () {
+        var late, was = self.connectStatus, show = function () {
           if (!late) return;
           clearTimeout(late); late = 0;
-          if (self.lkRoom !== room || self.state !== STATES.IN_CALL || (still && !still())) return;
+          var is = self.connectStatus;
+          if (self.lkRoom !== room || self.state !== STATES.IN_CALL || (is !== was && !MEDIA_ON.test(is)) || (still && !still())) return;
           self._media(status);
         };
         late = setTimeout(show, 2000);

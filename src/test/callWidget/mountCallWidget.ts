@@ -570,7 +570,11 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
     emit(event: string, ...args: unknown[]) { for (const fn of this.handlers[event] || []) fn(...args); }
     connect(url: string) {
       this.url = url;
-      if (lk.connectError) return Promise.reject(new Error(lk.connectError));
+      if (lk.connectError) {
+        // As livekit-client: the room says that it is disconnected, then connect() rejects.
+        this.emit(ROOM_EVENTS.Disconnected, 0);
+        return Promise.reject(new Error(lk.connectError));
+      }
       for (const id of lk.present) this.remoteParticipants.set(id, participant(id, ['audio']));
       this.connected = true;
       return Promise.resolve();
@@ -773,6 +777,8 @@ export interface CallServerState {
   agent?: string | null;
   name?: string | null;
   startedAt?: string | null;
+  /** How long the visitor was in it (`call.duration_seconds`), once it is over. */
+  seconds?: number | null;
   position?: number | null;
 }
 
@@ -788,7 +794,7 @@ export function callRoutes(s: CallServerState, more?: (req: ApiRequest) => ApiAn
     if (/\/calls\/[^/]+\/status$/.test(req.path)) {
       return {
         body: {
-          call: { state: s.state, call_type: s.type ?? 'audio', assigned_agent_id: s.agent ?? null, started_at: s.startedAt ?? null },
+          call: { state: s.state, call_type: s.type ?? 'audio', assigned_agent_id: s.agent ?? null, started_at: s.startedAt ?? null, duration_seconds: s.seconds ?? null },
           operator_name: s.name ?? null,
           ...(s.position != null ? { position: s.position } : {}),
         },

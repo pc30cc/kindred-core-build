@@ -6,6 +6,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import web from '@/i18n/locales/fa';
 
 type Table = Record<string, Record<string, string>>;
 
@@ -70,8 +71,7 @@ describe('the Persian headings of a call', () => {
     expect(fa.ccPageContext).toBe('اطلاعات صفحه');
   });
 
-  it('are the same in the web panel', async () => {
-    const { default: web } = await import('@/i18n/locales/fa');
+  it('are the same in the web panel', () => {
     const fa = json(SHARED).fa;
     const queue = web.callCenter.queue;
     expect([queue.contact, queue.timeline, queue.pageContext]).toEqual([fa.ccContact, fa.ccTimeline, fa.ccPageContext]);

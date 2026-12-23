@@ -115,7 +115,8 @@ client-area page to the widget. Payload: `v, typ, iss` (installation),
 `wid` (workspace), `aud`, `iat`, `exp` (addon mints 300 s), `jti`, `gid`
 (grant), `uid`, `cid`, `sub` (opaque subject hash), optional `name`,
 `email`, and `email_verified: true` when WHMCS says the user has confirmed
-that address (addon 1.2.4+). Web Yar checks, in order: prefix, size, HMAC with that
+that address (addon 1.2.4+). A name or address Web Yar cannot use is cut or
+left out; it never fails the assertion. Web Yar checks, in order: prefix, size, HMAC with that
 installation's secret, schema, workspace, audience, `iat` not in the future
 (60 s skew), `exp` not passed, lifetime ≤ 600 s, age ≤ 600 s, installation
 belongs to a live WHMCS connection of that workspace, and the `jti` nonce is

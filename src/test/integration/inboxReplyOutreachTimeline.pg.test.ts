@@ -7,7 +7,8 @@
  *     (409 `attachment_unavailable`), with nothing written, shown or moved;
  *     with a text the text leaves, and the answer says the file did not;
  *   · reaching out to one visitor twice at the same moment, or while the
- *     visitor writes, makes one conversation.
+ *     visitor writes, makes one conversation;
+ *   · the timeline is the newest events, oldest first.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -221,5 +222,18 @@ suite('operator replies, outreach, timeline and notes', () => {
       await client.end();
     }
     expect(await q(`SELECT id, assigned_to FROM public.conversations WHERE visitor_session_id = $1`, [session])).toEqual([{ id: widgets, assigned_to: ali }]);
+  });
+
+  // ─── Timeline ──────────────────────────────────────────────────────────
+
+  it('a long timeline is its newest events, oldest first', async () => {
+    const cid = await conversation({ assigned: ali });
+    await q(`INSERT INTO public.conversation_events (conversation_id, workspace_id, event_type, actor_type, payload, created_at)
+             SELECT $1, $2, 'tag_added', 'system', jsonb_build_object('tag', 't' || n), now() - interval '1 day' + make_interval(secs => n) FROM generate_series(1, 250) n`, [cid, ws]);
+    const tags = async (query: Row = {}) => ((await request(app).get(`/api/conversations/${cid}/timeline`).query({ workspace_id: ws, ...query }).set(as(ali))).body.events as Row[])
+      .map((e) => (e.payload as Row).tag);
+    expect(await tags()).toEqual(Array.from({ length: 200 }, (_, i) => `t${i + 51}`));
+    expect(await tags({ limit: 3 })).toEqual(['t248', 't249', 't250']);
+    expect(await tags({ limit: 500 })).toHaveLength(250);
   });
 });

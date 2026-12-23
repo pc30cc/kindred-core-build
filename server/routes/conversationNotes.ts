@@ -379,6 +379,7 @@ conversationNotesRouter.delete('/:id/notes/:noteId', async (req, res) => {
 
 // ═══════════════════════════════════════════════════════════════════
 // GET /api/conversations/:id/timeline?workspace_id=<uuid>&limit=<n>
+// The newest `limit` events (200 unless asked, 500 at most), oldest first.
 // Reads from conversation_events directly. Hydrates actor profiles for
 // 'agent' rows so the UI can render avatars/names without an extra fetch.
 // Visitors and system actors render with localized labels client-side.
@@ -401,9 +402,12 @@ conversationNotesRouter.get('/:id/timeline', async (req, res) => {
       .from('conversation_events')
       .select('id, conversation_id, workspace_id, event_type, actor_type, actor_id, payload, created_at')
       .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(limit);
     if (error) return res.status(500).json({ error: error.message });
+    // The newest `limit` events, in the order they happened.
+    events?.reverse();
 
     // Collect every actor_id we may want to render — both event actors
     // AND any uuid that appears in payload.from / payload.to for

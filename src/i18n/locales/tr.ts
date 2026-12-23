@@ -11484,6 +11484,11 @@ const tr: TranslationKeys = {
       errorForbidden: 'Bu ayarı değiştirme izniniz yok.',
       errorGeneric: 'Değişiklik kaydedilemedi. Yeniden deneyin.',
     },
+    loadFailed: {
+      title: 'Widget ayarları yüklenemedi',
+      body: 'Hiçbir şey değişmedi. Bağlantınızı kontrol edip yeniden deneyin.',
+      retry: 'Yeniden dene',
+    },
     locked: {
       title: '{{feature}} planınıza dahil değil',
       body: 'Bu bölümün ayarlarını görebilirsiniz ancak değiştiremezsiniz. Düzenlemek için planınızı yükseltin.',
@@ -11925,6 +11930,7 @@ const tr: TranslationKeys = {
       loaderUrl: 'Yükleyici URL',
       scriptTitle: 'Script etiketi sürümü',
       scriptDescription: 'Açık API ve varlık adresleriyle tek bir script etiketi tercih ediyorsanız bu sürümü kullanın.',
+      loadFailed: 'Yerleştirme kodu yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.',
       missingUrls: 'Bazı widget dağıtım adresleri henüz yapılandırılmadı. Platform yöneticisinden Süper Yönetici → Widget ayarları → URL’ler bölümünü doldurmasını isteyin.',
     },
     preview: {

@@ -27,6 +27,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWidgetPlatformPublicSettings } from '@/hooks/useWidgetPlatformSettings';
+import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { resolveWidgetUrls, buildWidgetEmbedSnippet } from '@/lib/widgetEmbed';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -77,7 +78,8 @@ export default function SettingsIntegrationsPage() {
   const { t } = useTranslation();
   const workspace = useCurrentWorkspace();
   const wsPath = useWorkspacePath();
-  const { data: platformWidget } = useWidgetPlatformPublicSettings();
+  const platformQuery = useWidgetPlatformPublicSettings();
+  const platformWidget = platformQuery.data;
   const [copied, setCopied] = useState<string | null>(null);
   const [openChannel, setOpenChannel] = useState<Channel | null>(null);
 
@@ -366,6 +368,7 @@ export default function SettingsIntegrationsPage() {
               )}
 
               {/* The embed snippet — copy block */}
+              <EmbedCodeReady urls={urls} query={platformQuery}>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-foreground">
@@ -391,6 +394,7 @@ export default function SettingsIntegrationsPage() {
                   <code>{embedSnippet}</code>
                 </pre>
               </div>
+              </EmbedCodeReady>
 
               {openChannel.cms?.docsUrl && (
                 <a

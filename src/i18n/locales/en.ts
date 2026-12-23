@@ -11501,6 +11501,11 @@ const en = {
       errorForbidden: 'You do not have permission to change this setting.',
       errorGeneric: 'The change could not be saved. Try again.',
     },
+    loadFailed: {
+      title: 'Could not load the widget settings',
+      body: 'Nothing has changed. Check your connection and try again.',
+      retry: 'Try again',
+    },
     locked: {
       title: '{{feature}} is not included in your plan',
       body: 'You can see the settings of this section, but you cannot change them. Upgrade your plan to edit them.',
@@ -11944,6 +11949,7 @@ const en = {
       loaderUrl: 'Loader URL',
       scriptTitle: 'Script tag version',
       scriptDescription: 'Use this version if you prefer a single script tag with explicit API and asset bases.',
+      loadFailed: 'Could not load the install code. Check your connection and try again.',
       missingUrls: 'Some widget deployment URLs are not configured yet. Ask the platform admin to fill them in under Super Admin → Widget settings → URLs.',
     },
     preview: {

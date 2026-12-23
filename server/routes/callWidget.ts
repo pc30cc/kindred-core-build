@@ -43,6 +43,7 @@ import {
   checkPlanMonthlyMinutesCeiling,
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
+import { resolveUsage } from '../services/billing/usageResolvers.js';
 import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
@@ -1363,6 +1364,13 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   if (!planMins.allowed) {
     return res.status(planMins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(planMins));
   }
+  // The platform's own ceiling (Super Admin → Call Center), whatever the
+  // plan allows: the same minutes, the same month.
+  const platformMinutes = effective.max_monthly_call_minutes;
+  if (typeof platformMinutes === 'number') {
+    const used = planMins.used ?? (await resolveUsage(config, ws.workspace_id, 'max_call_minutes_per_month')).value;
+    if (used >= platformMinutes) return res.status(429).json({ error: 'limit_reached', kind: 'minutes' });
+  }
 
   // Create call session + queue entry. Retry once on transient undici
   // "fetch failed" — Supabase REST connection can be reset between idle
@@ -1913,6 +1921,19 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
       .contains('metadata', { ip_hash: ipHash });
     if ((count ?? 0) >= platform.callback_max_per_ip_per_hour) {
       return res.status(429).json({ error: 'rate_limited_ip' });
+    }
+  }
+  // The platform's ceiling of callback requests in one workspace and UTC
+  // month (Super Admin → Call Center).
+  if (typeof platform.max_callback_requests_per_month === 'number') {
+    const month = new Date(nowMs);
+    const { count } = await sb
+      .from('callback_requests')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', ws.workspace_id)
+      .gte('created_at', new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1)).toISOString());
+    if ((count ?? 0) >= platform.max_callback_requests_per_month) {
+      return res.status(429).json({ error: 'limit_reached', kind: 'callbacks' });
     }
   }
   // 6) Per-visitor cooldown.

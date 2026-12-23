@@ -13,7 +13,9 @@
  *   - callback requests are limited per address and hour, an IPv6 one by its
  *     network;
  *   - the bootstrap offers the channels a request would be accepted for: the
- *     plan's as well as the switches'.
+ *     plan's as well as the switches';
+ *   - the platform's monthly ceilings (Super Admin → Call Center) hold,
+ *     whatever the plan allows.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -270,6 +272,48 @@ suite('the call widget\'s visitor routes on a real database', () => {
 
     it('an IPv6 connection counts by its network, whichever of its addresses it uses', async () => {
       expect(await ask(['2a01:1:2:3::1', '2a01:1:2:3::2', '2a01:1:2:3:aaaa::3', '2a01:1:9:3::1'])).toEqual([200, 200, 429, 200]);
+    });
+  });
+
+  describe('the platform\'s monthly ceilings', () => {
+    it('call minutes: a workspace that used them up this month makes no new call, under any plan', async () => {
+      await q(`INSERT INTO public.workspace_usage_counters (workspace_id, period, call_minutes_used) VALUES ($1, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), 60)
+               ON CONFLICT (workspace_id, period) DO UPDATE SET call_minutes_used = 60`, [ws]);
+      const { session } = await page();
+      try {
+        await platform({ max_monthly_call_minutes_per_workspace: 60 });
+        const refused = await request(String(session));
+        expect(refused.status, refused.text).toBe(429);
+        expect(refused.body).toEqual({ error: 'limit_reached', kind: 'minutes' });
+        expect(await calls()).toEqual([]);
+        // A refusal is no call: the visitor's own limit does not count it.
+        await platform({ max_monthly_call_minutes_per_workspace: 61 });
+        expect((await request(String(session))).status).toBe(200);
+      } finally {
+        await platform({ max_monthly_call_minutes_per_workspace: 100000 });
+        await q('UPDATE public.workspace_usage_counters SET call_minutes_used = 0 WHERE workspace_id = $1', [ws]);
+      }
+    });
+
+    it('callback requests: counted in the workspace and the month', async () => {
+      await q('DELETE FROM public.callback_requests');
+      await platform(OPEN_CALLBACKS);
+      const other = randomUUID();
+      await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Other', $2, $3)`, [other, `ws-${other.slice(0, 8)}`, owner]);
+      // Last month's, and another workspace's: neither counts.
+      await q(`INSERT INTO public.callback_requests (workspace_id, channel, created_at) VALUES ($1, 'audio', date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '1 minute'), ($2, 'audio', now())`, [ws, other]);
+      const { session } = await page();
+      const ask = () => site.post<Dict>('/api/call-widget/callbacks/request', { name: 'Sara', phone: '+989120000000' }, { 'x-cc-session': String(session) });
+      try {
+        await platform({ max_callback_requests_per_month: 1 });
+        const first = await ask();
+        expect(first.status, first.text).toBe(200);
+        const second = await ask();
+        expect(second.status, second.text).toBe(429);
+        expect(second.body).toEqual({ error: 'limit_reached', kind: 'callbacks' });
+      } finally {
+        await platform({ max_callback_requests_per_month: 10000 });
+      }
     });
   });
 

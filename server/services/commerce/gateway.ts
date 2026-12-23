@@ -273,8 +273,9 @@ export async function observeDirectHealth(config: ServerConfig, connection: Comm
     if (errorCode === null) {
       if (connection.health === 'connected') return;
       if (!['degraded', 'offline', 'reconnecting'].includes(connection.health)) return;
-      await sb.from('commerce_connections').update({ health: 'connected', last_success_at: now.toISOString(), last_seen_at: now.toISOString() }).eq('id', connection.id).eq('health', connection.health);
+      await sb.from('commerce_connections').update({ health: 'connected', last_success_at: now.toISOString(), last_seen_at: now.toISOString(), last_error_code: null, last_error_at: null }).eq('id', connection.id).eq('health', connection.health);
       connection.health = 'connected';
+      connection.last_error_at = null;
       return;
     }
     if (errorCode !== 'commerce_live_unavailable' && errorCode !== 'commerce_timeout') return;

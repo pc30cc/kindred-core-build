@@ -462,12 +462,14 @@ export async function exchangePairingCode(
  * Called once right after exchange, and periodically by the sync worker's
  * heartbeat reconciliation. Never throws — a failed handshake just leaves
  * the connection in a non-connected health state for the next attempt.
+ * Answers the health it recorded; null when there was no live connection to
+ * check (unknown, another workspace's, or disconnected).
  */
 export async function runCapabilityHandshake(
   config: ServerConfig,
   connectionId: string,
   opts: { workspaceId?: string } = {},
-): Promise<void> {
+): Promise<string | null> {
   const sb = getServiceClient(config);
   let query = sb
     .from('commerce_connections')
@@ -477,7 +479,7 @@ export async function runCapabilityHandshake(
   // must then only ever touch that workspace's own connection.
   if (opts.workspaceId) query = query.eq('workspace_id', opts.workspaceId);
   const { data: connection, error } = await query.maybeSingle();
-  if (error || !connection || connection.revoked_at) return;
+  if (error || !connection || connection.revoked_at) return null;
   // A store whose health this handshake changed may gain or lose the
   // widget's track-order row (configSnapshot.ts getStoreOrders): drop that
   // answer now. An unchanged health (every periodic heartbeat) publishes
@@ -486,20 +488,21 @@ export async function runCapabilityHandshake(
     if (family === 'store' && health !== connection.health) publishCacheInvalidation([`widget:${connection.workspace_id}`]);
   };
   if (connection.provider_type === 'opencart') {
-    healthWritten(await runOpenCartHandshake(config, connection as Parameters<typeof runOpenCartHandshake>[1]), 'store');
-    return;
+    const health = await runOpenCartHandshake(config, connection as Parameters<typeof runOpenCartHandshake>[1]);
+    healthWritten(health, 'store');
+    return health;
   }
 
   const descriptor = getProviderDescriptor(String(connection.provider_type ?? 'woocommerce'));
-  if (!descriptor) return;
+  if (!descriptor) return null;
 
   try {
     const { readInstallationSecret } = await import('./credentials.js');
     const secret = await readInstallationSecret(config, connection.installation_id);
     if (!secret) {
-      await sb.from('commerce_connections').update({ health: 'authentication_error' }).eq('id', connectionId);
+      await writeHandshake(sb, connectionId, { health: 'authentication_error' });
       healthWritten('authentication_error', descriptor.family);
-      return;
+      return 'authentication_error';
     }
 
     const handshake = await descriptor.handshake(
@@ -530,7 +533,9 @@ export async function runCapabilityHandshake(
       protocol_version: handshake.protocolVersion,
       health,
       last_seen_at: now,
-      last_success_at: now,
+      // An answer in no protocol of ours does not show that the store holds
+      // this installation's secret (clearUnprovenStoreClaims).
+      ...(health === 'protocol_mismatch' ? {} : { last_success_at: now }),
       ...(handshake.storeName !== undefined ? { store_name: handshake.storeName } : {}),
       ...(health === 'connected'
         ? { last_error_code: null, last_error_at: null }
@@ -557,27 +562,24 @@ export async function runCapabilityHandshake(
           ...(handshake.catalogReady === false ? { catalog_ready: false } : {}),
         }
       : { platform_version: handshake.platformVersion };
-    await sb
-      .from('commerce_connections')
-      .update({ ...common, ...providerFields })
-      .eq('id', connectionId);
+    await writeHandshake(sb, connectionId, { ...common, ...providerFields });
     healthWritten(health, descriptor.family);
+    return health;
   } catch (err) {
     const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
     // A billing connection that is refused outright has a credential
     // problem, not an outage; the store family keeps its original
     // `offline` so nothing about WooCommerce health reporting changes.
     const health = descriptor.family === 'billing' && code === 'commerce_permission_denied' ? 'authentication_error' : 'offline';
-    await sb
-      .from('commerce_connections')
-      .update({
-        health,
-        last_error_code: code,
-        last_error_at: new Date().toISOString(),
-      })
-      .eq('id', connectionId);
+    await writeHandshake(sb, connectionId, { health, last_error_code: code, last_error_at: new Date().toISOString() });
     healthWritten(health, descriptor.family);
+    return health;
   }
+}
+
+/** What a handshake saw. A connection that was ended while it ran stays as it was ended. */
+function writeHandshake(sb: ReturnType<typeof getServiceClient>, connectionId: string, patch: Record<string, unknown>) {
+  return sb.from('commerce_connections').update(patch).eq('id', connectionId).is('revoked_at', null);
 }
 
 /**
@@ -597,7 +599,7 @@ async function runOpenCartHandshake(
     const { readInstallationSecret } = await import('./credentials.js');
     const secret = await readInstallationSecret(config, connection.installation_id);
     if (!secret) {
-      await sb.from('commerce_connections').update({ health: 'authentication_error', last_health_check_at: now }).eq('id', connection.id);
+      await writeHandshake(sb, connection.id, { health: 'authentication_error', last_health_check_at: now });
       return 'authentication_error';
     }
     const tryVersion = async (platformVersion: string | null) => new OpenCartConnector({
@@ -628,16 +630,17 @@ async function runOpenCartHandshake(
     const sameStore = handshake.storeId === String(connection.external_store_id ?? '')
       && !!handshake.storeUrl && normalizeBase(handshake.storeUrl) === normalizeBase(connection.store_id);
     const health = !isKnownProtocolVersion(handshake.protocolVersion) ? 'protocol_mismatch' : sameStore ? 'connected' : 'stale_origin';
-    await sb.from('commerce_connections').update({
+    await writeHandshake(sb, connection.id, {
       connector_version: handshake.connectorVersion,
       platform_version: handshake.platformVersion,
       capabilities: handshake.capabilities,
       protocol_version: handshake.protocolVersion,
       health,
       last_seen_at: now,
-      last_success_at: now,
+      ...(health === 'protocol_mismatch' ? {} : { last_success_at: now }),
+      ...(health === 'connected' ? { last_error_code: null, last_error_at: null } : {}),
       last_health_check_at: now,
-    }).eq('id', connection.id);
+    });
 
     // An older extension that can update itself is asked to (in the
     // background; the store checks the signed release on its own).
@@ -646,12 +649,12 @@ async function runOpenCartHandshake(
     }
     return health;
   } catch (err) {
-    await sb.from('commerce_connections').update({
+    await writeHandshake(sb, connection.id, {
       health: 'offline',
       last_error_code: err instanceof CommerceError ? err.code : 'commerce_live_unavailable',
       last_error_at: now,
       last_health_check_at: now,
-    }).eq('id', connection.id);
+    });
     return 'offline';
   }
 }

@@ -141,15 +141,23 @@ function signedBy(canonicalPath: string) {
 
 const whoOf = (res: Response): Resolved => res.locals.who as Resolved;
 
-/** Re-runs the capability handshake — Web Yar calls the store's /health. */
+/**
+ * Re-runs the capability handshake — Web Yar calls the store's /health — and
+ * answers what it found, as the dashboard's own check does: 200 only for a
+ * healthy connection. Every released plugin reads any other status as a check
+ * that failed (401, 403 and 404 mean something else to them) and shows
+ * `error`. 424, not 502: Cloudflare replaces the body of a 502.
+ */
 commercePluginActionsRouter.post('/test', rawJson, actionIpLimiter, signedBy('/api/commerce/connection/test'), actionLimiter, async (req, res) => {
   const who = whoOf(res);
   try {
-    await runCapabilityHandshake(serverConfigOf(req), who.connectionId);
-    res.json({ ok: true });
+    const health = await runCapabilityHandshake(serverConfigOf(req), who.connectionId);
+    if (!health) return res.status(500).json({ error: 'handshake_failed' });
+    if (health !== 'connected') return res.status(424).json({ error: health, health });
+    res.json({ ok: true, health });
   } catch (err) {
     console.error('[commerce.pluginActions] handshake failed:', err);
-    res.status(502).json({ error: 'handshake_failed' });
+    res.status(500).json({ error: 'handshake_failed' });
   }
 });
 

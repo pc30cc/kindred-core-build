@@ -68,7 +68,7 @@ describe('who holds a store', () => {
   it('a workspace that paired a shop it does not own is pushed aside by the shop\'s owner', async () => {
     await (await pair(OTHER_WS)).exchange();
     expect(active()).toHaveLength(1);
-    // The attacker's connection never completes a handshake: the shop holds
+    // Its connection never completes a handshake: the shop holds
     // no secret for it.
 
     const out = await (await pair(OWNER_WS)).exchange();

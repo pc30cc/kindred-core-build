@@ -31,7 +31,7 @@ vi.mock('../../../server/services/commerce/events.js', () => ({
   ingestCommerceEvent: async () => ({ status: 'processed' }),
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
-  runCapabilityHandshake: async () => {},
+  runCapabilityHandshake: async () => 'connected',
 }));
 vi.mock('../../../server/services/commerce/signing.js', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

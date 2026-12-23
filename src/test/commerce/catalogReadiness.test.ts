@@ -37,6 +37,7 @@ function fakeClient() {
           if (builder._update && table === 'commerce_connections') updates.push(builder._update);
           return builder;
         },
+        is: () => builder,
         update(patch: Row) { builder._update = patch; return builder; },
         maybeSingle: async () => {
           const m = connections.filter((r) => builder._filters.every((f: any) => f(r)));

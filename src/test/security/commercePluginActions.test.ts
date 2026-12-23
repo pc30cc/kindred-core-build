@@ -64,6 +64,8 @@ function fakeClient() {
 
 const SECRET_A = 'secret-for-store-a';
 const handshakes: string[] = [];
+/** What the check of the store finds: the health it recorded, or null for no live connection. */
+let handshakeFinds: string | null | Error = 'connected';
 const syncs: Array<{ workspaceId: string; connectionId: string }> = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
@@ -72,7 +74,11 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
     installationId === 'inst-a' ? SECRET_A : null,
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
-  runCapabilityHandshake: async (_c: unknown, connectionId: string) => { handshakes.push(connectionId); },
+  runCapabilityHandshake: async (_c: unknown, connectionId: string) => {
+    handshakes.push(connectionId);
+    if (handshakeFinds instanceof Error) throw handshakeFinds;
+    return handshakeFinds;
+  },
 }));
 vi.mock('../../../server/services/commerce/sync.js', () => ({
   enqueueSyncJob: async (_c: unknown, workspaceId: string, connectionId: string) => {
@@ -138,6 +144,7 @@ async function post(path: string, headers: Record<string, string>) {
 beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
   handshakes.length = 0;
+  handshakeFinds = 'connected';
   syncs.length = 0;
   db.commerce_connections = [
     { id: 'conn-a', workspace_id: 'ws-a', installation_id: 'inst-a', revoked_at: null },
@@ -149,7 +156,26 @@ describe('plugin-triggered connection actions', () => {
   it('runs the handshake for a correctly signed request', async () => {
     const r = await post('/api/commerce/connection/test', sign(SECRET_A, '/api/commerce/connection/test'));
     expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, health: 'connected' });
     expect(handshakes).toEqual(['conn-a']);
+  });
+
+  it.each(['offline', 'stale_origin'])(
+    'a check that finds the store %s is not a success, and says so',
+    async (health) => {
+      handshakeFinds = health;
+      const r = await post('/api/commerce/connection/test', sign(SECRET_A, '/api/commerce/connection/test'));
+      // Not 401, 403 or 404: the plugins read those as a refused credential
+      // or an old server. Not 502: Cloudflare replaces its body.
+      expect(r).toEqual({ status: 424, body: { error: health, health } });
+    },
+  );
+
+  it.each([null, new Error('database away')])('a check that could not be made is no success either (%s)', async (found) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    handshakeFinds = found;
+    const r = await post('/api/commerce/connection/test', sign(SECRET_A, '/api/commerce/connection/test'));
+    expect(r).toEqual({ status: 500, body: { error: 'handshake_failed' } });
   });
 
   it('queues a sync scoped to the caller’s own connection', async () => {

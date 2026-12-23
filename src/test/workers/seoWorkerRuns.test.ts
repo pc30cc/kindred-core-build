@@ -26,7 +26,7 @@ vi.mock('../../../server/services/seo/crawler/crawlSite.js', () => ({
   crawlSite: async () => {
     await work();
     return {
-      pagesDiscovered: 0, pagesCrawled: 0, pagesFailed: 0, pagesSkipped: 0, cancelled: false, truncatedBy: null, robotsSummary: {},
+      pagesDiscovered: 0, pagesCrawled: 0, pagesFailed: 0, pagesSkipped: 0, cancelled: false, truncatedBy: null, robotsSummary: {}, startUrl: 'https://example.com/',
       sitemapSummary: { sampleUrls: [], crawledButMissingFromSitemap: 0, sitemapUrlsNotCrawled: 0 },
     };
   },

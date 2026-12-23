@@ -5,7 +5,9 @@
  *
  *   · an address that only redirects is kept as a redirect: the page it leads
  *     to is audited once, under its own address, and never as a second page
- *     with the same title.
+ *     with the same title;
+ *   · a site that lives on www is one site: its robots.txt counts there, and
+ *     it is read there when the bare domain does not answer.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
@@ -45,6 +47,10 @@ const fetchImpl = (async (input: string) => {
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 vi.mock('../../../server/middleware/featureGating.js', () => ({ getWorkspacePlanInfo: vi.fn(async () => null) }));
+vi.mock('../../../server/services/seo/performanceLimits.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/seo/performanceLimits.js')>()),
+  resolvePerformanceLimits: async () => ({ limits: { seo_performance_max_pages_per_audit: 1, seo_performance_audit_frequency_hours: 0 } }),
+}));
 vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', async (orig) => {
   const real = await orig<typeof import('../../../server/services/ai-agent/crawler/safeCrawlFetch.js')>();
   return { ...real, safeCrawlFetch: (url: string, opts: Parameters<typeof real.safeCrawlFetch>[1]) => real.safeCrawlFetch(url, { ...opts, lookupImpl, fetchImpl }) };
@@ -55,6 +61,7 @@ vi.mock('../../../server/services/seo/crawler/seoFetch.js', async (orig) => {
 });
 
 const { createCrawl, listCrawlPages, listCrawlIssues, listCrawlLinks, getIssueAffectedUrls } = await import('../../../server/services/seo/crawlService.js');
+const { createPerformanceAudit } = await import('../../../server/services/seo/performanceAuditService.js');
 const { tick } = await import('../../../worker/seo-crawler/index.js');
 
 const config = {} as unknown as Parameters<typeof createCrawl>[0];
@@ -64,6 +71,7 @@ const page = (title: string, ...links: string[]): Answer => ({
     + `<body><h1>${title}</h1>${links.map((to) => `<a href="${to}">x</a>`).join(' ')}</body></html>`,
 });
 const text = (body: string): Answer => ({ body, type: 'text/plain' });
+const sitemap = (...urls: string[]): Answer => ({ type: 'application/xml', body: `<urlset>${urls.map((u) => `<url><loc>${u}</loc></url>`).join('')}</urlset>` });
 
 /** Each case has a domain of its own: robots.txt rules are kept for a while. */
 let domainCount = 0;
@@ -162,5 +170,52 @@ describe('an address that redirects', () => {
     expect(await report.affected('robots_blocked')).toEqual([at('/private')]);
     expect(report.pages[at('/private')].title).toBeUndefined();
     expect(report.pages[at('/secret')]).toBeUndefined();
+  });
+});
+
+describe('a site that lives on www', () => {
+  it('has one home page, and its robots.txt and sitemap are read there', async () => {
+    const www = (path: string) => `https://www.${domain}${path}`;
+    network = {
+      [`https://${domain}/*`]: { location: www('/') },
+      [`https://${domain}/robots.txt`]: { location: www('/robots.txt') },
+      [www('/robots.txt')]: text(`User-agent: *\nDisallow: /cart\nSitemap: ${www('/map.xml')}\n`),
+      [www('/map.xml')]: sitemap(www('/'), www('/a')),
+      [www('/')]: page('Home', '/a', '/cart'),
+      [www('/a')]: page('Page A', '/'),
+      [www('/cart')]: page('Cart'),
+    };
+    const report = await audit();
+    expect(report.crawl.robots_summary).toMatchObject({ exists: true, disallowDirectiveCount: 1 });
+    expect(report.crawl.sitemap_summary).toMatchObject({ sitemapCount: 1, validSitemapCount: 1 });
+    expect(await report.affected('robots_blocked')).toEqual([www('/cart')]);
+    expect(asked).not.toContain(www('/cart'));
+    expect(await report.affected('duplicate_title')).toBeNull();
+    expect(await report.affected('orphan_pages')).toBeNull();
+    expect(report.pages[`https://${domain}/`]).toMatchObject({ http_status: 301, depth: 0 });
+    expect(report.pages[www('/')]).toMatchObject({ title: 'Home', depth: 0 });
+    expect(report.pages[www('/a')]).toMatchObject({ depth: 1 });
+    expect(report.crawl.pages_crawled).toBe(2);
+
+    // PageSpeed measures the home page itself first.
+    const run = await createPerformanceAudit(config, { workspaceId: WS, crawlId: report.id, userId: USER });
+    expect(tables.seo_performance_results.filter((r) => r.audit_id === run.id).map((r) => r.url)).toEqual([www('/')]);
+  });
+
+  it.each([
+    ['has no DNS record', undefined],
+    ['has no valid certificate', { error: 'Hostname/IP does not match certificate\'s altnames' }],
+  ])('is read there when the bare domain %s', async (_why, bare) => {
+    const www = (path: string) => `https://www.${domain}${path}`;
+    network = {
+      ...(bare ? { [`https://${domain}/*`]: bare } : {}),
+      [www('/robots.txt')]: text('User-agent: *\nDisallow: /cart\n'),
+      [www('/')]: page('Home', '/a', '/cart'),
+      [www('/a')]: page('Page A', '/'),
+    };
+    const report = await audit();
+    expect(report.crawl).toMatchObject({ status: 'completed', pages_crawled: 2, robots_summary: { exists: true } });
+    expect(await report.affected('robots_blocked')).toEqual([www('/cart')]);
+    expect([report.pages[www('/')].depth, report.pages[www('/a')].depth]).toEqual([0, 1]);
   });
 });

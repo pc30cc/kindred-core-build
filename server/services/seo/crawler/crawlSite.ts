@@ -31,7 +31,7 @@ import type { SeoCrawlLimits } from '../limits.js';
 import { isSafeOutboundUrl } from '../../../../shared/net/hostGuard.js';
 import { seoFetch, type SeoFetchResult } from './seoFetch.js';
 import { parseHtml } from './htmlParse.js';
-import { fetchRobotsInfo, type RobotsInfo } from './robotsInfo.js';
+import { locateSite, type RobotsInfo } from './robotsInfo.js';
 import { discoverAndFetchSitemaps } from './sitemap.js';
 import { getRobotsRules, isPathAllowedByRobots } from '../../ai-agent/crawler/robots.js';
 import { canonicalize, isSameDomain, normalizeHost } from '../../ai-agent/crawler/urlRules.js';
@@ -80,6 +80,8 @@ export interface CrawlSiteResult {
   pagesSkipped: number;
   robotsSummary: RobotsInfo;
   sitemapSummary: SitemapCoverage;
+  /** The address the visit began at: what clicks are counted from. */
+  startUrl: string;
   cancelled: boolean;
   truncatedBy: TruncationReason;
 }
@@ -103,16 +105,16 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const startedAt = Date.now();
   const deadline = startedAt + limits.seo_max_duration_seconds * 1000;
 
-  const robotsSummary = await fetchRobotsInfo(args.canonicalUrl, args.userAgent);
+  const { url: siteUrl, robots: robotsSummary } = await locateSite(args.canonicalUrl, args.userAgent);
   const robotsRules = args.respectRobots
-    ? await getRobotsRules(args.canonicalUrl, args.userAgent)
+    ? await getRobotsRules(siteUrl, args.userAgent)
     : { allow: [], disallow: [] };
 
   // Sitemaps get at most half of the crawl's time and bytes: whatever they are
   // like, there is room left to read pages.
   const found = await discoverAndFetchSitemaps({
     canonicalHost,
-    canonicalUrl: args.canonicalUrl,
+    canonicalUrl: siteUrl,
     userAgent: args.userAgent,
     robotsDeclaredSitemaps: robotsSummary.sitemaps,
     maxBytes: Math.min(SITEMAPS_MAX_BYTES, limits.seo_max_total_bytes / 2),
@@ -143,8 +145,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   /** True for the one that comes first: every address is visited once. */
   const claim = (url: string): boolean => !seen.has(url) && !!seen.add(url);
   const queue: QueueItem[] = [];
-  const rootCanon = canonicalize(args.canonicalUrl);
-  const rootUrl = rootCanon.ok && rootCanon.url ? rootCanon.url : args.canonicalUrl;
+  const rootUrl = canonicalize(siteUrl).url ?? siteUrl;
   claim(rootUrl);
   queue.push({ url: rootUrl, level: 0, discoveredVia: 'start' });
 
@@ -249,6 +250,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     pagesSkipped,
     robotsSummary,
     sitemapSummary,
+    startUrl: rootUrl,
     cancelled,
     truncatedBy,
   };

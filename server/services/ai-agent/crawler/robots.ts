@@ -9,6 +9,7 @@
  * streaming. robots.txt is plain text, so only the content-type gate differs.
  */
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from './safeCrawlFetch.js';
+import { normalizeHost } from './urlRules.js';
 
 const cache = new Map<string, { rules: { allow: string[]; disallow: string[] }; expires: number }>();
 
@@ -45,11 +46,11 @@ export async function getRobotsRules(
       userAgent,
       timeoutMs: ROBOTS_TIMEOUT_MS,
       maxBytes: ROBOTS_MAX_BYTES,
-      // robots.txt is only ever valid on the SAME origin as the crawl root.
-      // The single tolerated exception is the ubiquitous HTTP→HTTPS upgrade on
-      // the exact same host with default ports; every cross-host, cross-domain
-      // or HTTPS→HTTP downgrade redirect stays refused (private/internal
-      // targets are additionally blocked by the transport itself).
+      // robots.txt is only ever valid on the crawl root's own site: its origin,
+      // or, on default ports, HTTPS instead of HTTP and the host with or
+      // without www (pages are read on both). Every other host, and
+      // HTTPS→HTTP, stays refused (private/internal targets are additionally
+      // blocked by the transport itself).
       isUrlAllowed: (candidate) => isRobotsRedirectAllowed(candidate, rootUrlObj, origin),
       accept: 'text/plain, text/*;q=0.9, */*;q=0.1',
       // Plain text expected; never HTML-gate robots.txt.
@@ -70,19 +71,17 @@ function parseRobots(body: string, userAgent: string): { allow: string[]; disall
 }
 
 /**
- * Same-origin, plus the safe HTTP→HTTPS upgrade only.
- * Exported for regression tests.
+ * Same origin, or the same site on default ports: with or without www, never
+ * from HTTPS down to HTTP.
  */
 export function isRobotsRedirectAllowed(candidate: string, root: URL, origin: string): boolean {
   let c: URL;
   try { c = new URL(candidate); } catch { return false; }
   if (c.origin === origin) return true;
-  // Protocol upgrade only: http → https, identical hostname, default ports.
-  if (root.protocol !== 'http:' || c.protocol !== 'https:') return false;
-  if (c.hostname.toLowerCase() !== root.hostname.toLowerCase()) return false;
-  const rootPortDefault = root.port === '' || root.port === '80';
-  const candPortDefault = c.port === '' || c.port === '443';
-  return rootPortDefault && candPortDefault;
+  if (c.protocol !== 'https:' && c.protocol !== root.protocol) return false;
+  if (normalizeHost(c.hostname) !== normalizeHost(root.hostname)) return false;
+  // A URL's own default port reads as ''.
+  return root.port === '' && c.port === '';
 }
 
 function parseRobotsInternal(body: string, userAgent: string): { allow: string[]; disallow: string[] } {

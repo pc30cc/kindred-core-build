@@ -142,7 +142,7 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
   await reachStage(92, 'analyzing');
   // Canonical link graph is authoritative; the legacy finalizer only runs when
   // legacy duplicate writes were deliberately re-enabled as a rollback lever.
-  await finalizeCanonicalLinkGraph(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id, startUrl: crawl.canonical_url });
+  await finalizeCanonicalLinkGraph(config, { crawlId: crawl.id, workspaceId: crawl.workspace_id, siteId: crawl.website_id, startUrl: result.startUrl });
   if (legacyWritesEnabled()) await finalizeLinkGraph(config, crawl.id);
   // Canonical URL model: flag URLs that were active for this site but absent
   // from this crawl as `removed` (never deletes the canonical seo_urls row).

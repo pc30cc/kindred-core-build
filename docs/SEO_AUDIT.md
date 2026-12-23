@@ -77,6 +77,10 @@ the actual crawl happens in a separate worker process/container.
   and www, are never two pages with one title. `pages_crawled` and the plan's
   page limit count pages, not redirects. An address that differs only by a
   slash at the end or a tracking code is the same address.
+- **www**: the site is registered without www and is one site with it. A
+  robots.txt that redirects between the two is followed (`isRobotsRedirectAllowed`,
+  the AI's website sources too), and a site whose bare domain does not answer
+  (no DNS record, no valid certificate) is read on www (`locateSite`).
 - **Links to a page** (`incoming_internal_links_count`): the links other pages
   have to it, or to an address that redirects to it; its links to itself do not
   count. **Orphan pages** are the indexable pages of the sitemap with none, and

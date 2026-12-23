@@ -14,19 +14,11 @@ import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { BOT_CATEGORY_LABELS, type BotCategory } from './signatures.js';
 import { hasAnyImport } from './importService.js';
+import { analyticsTimeZone, dayReader, rangeBounds, trendDays, type DateRange } from '../webAnalytics/days.js';
 
 const ROW_CAP = 20_000;
 
-export interface DateRange {
-  startDate: string;
-  endDate: string;
-}
-
-function rangeToTimestamps(range: DateRange): { startIso: string; endIso: string } {
-  const start = new Date(`${range.startDate}T00:00:00.000Z`);
-  const end = new Date(`${range.endDate}T23:59:59.999Z`);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
+export type { DateRange };
 
 interface BotVisitRow {
   bot_name: string;
@@ -37,7 +29,7 @@ interface BotVisitRow {
 
 async function loadBotVisits(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ visits: BotVisitRow[]; truncated: boolean }> {
   const sb = getServiceClient(config);
-  const { startIso, endIso } = rangeToTimestamps(range);
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   // Up to ROW_CAP visits (+1 to know the cap was hit), page by page: the
   // data layer caps a single read at DATABASE_MAX_ROWS (1000).
   const { data, error } = await readRows<BotVisitRow>((from, to) => sb
@@ -78,19 +70,21 @@ export async function getOverview(config: ServerConfig, workspaceId: string, ran
     hasAnyImport(config, workspaceId),
   ]);
 
-  const byDate = new Map<string, number>();
+  const timeZone = await analyticsTimeZone(config);
+  const dayOf = dayReader(timeZone);
+  const byDate = new Map<string, { visits: number }>();
   const byBot = new Map<string, number>();
   const byCategory = new Map<string, number>();
   const paths = new Set<string>();
   for (const v of visits) {
-    const day = v.visited_at.slice(0, 10);
-    byDate.set(day, (byDate.get(day) || 0) + 1);
+    const day = dayOf(v.visited_at);
+    byDate.set(day, { visits: (byDate.get(day)?.visits || 0) + 1 });
     byBot.set(v.bot_name, (byBot.get(v.bot_name) || 0) + 1);
     byCategory.set(v.bot_category, (byCategory.get(v.bot_category) || 0) + 1);
     paths.add(v.path);
   }
 
-  const trend = Array.from(byDate.entries()).map(([date, count]) => ({ date, visits: count })).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const trend = trendDays(byDate, range, { timeZone, truncated, zero: () => ({ visits: 0 }) });
   const topBots = Array.from(byBot.entries()).map(([key, count]) => ({ key, label: key, visits: count })).sort((a, b) => b.visits - a.visits).slice(0, 8);
   const topCategories = Array.from(byCategory.entries())
     .map(([key, count]) => ({ key, label: BOT_CATEGORY_LABELS[key as BotCategory] || key, visits: count }))

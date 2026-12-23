@@ -14,15 +14,10 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { normalizePath, getSessionCount, readCapped, type DateRange } from './reportService.js';
+import { normalizePath, getSessionCount, readCapped } from './reportService.js';
+import { analyticsTimeZone, rangeBounds, type DateRange } from './days.js';
 
 const ROW_CAP = 20_000;
-
-function rangeToTimestamps(range: DateRange): { startIso: string; endIso: string } {
-  const start = new Date(`${range.startDate}T00:00:00.000Z`);
-  const end = new Date(`${range.endDate}T23:59:59.999Z`);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
 
 // ─── Ingestion ──────────────────────────────────────────────────────────
 
@@ -87,7 +82,7 @@ interface EventRow {
 
 async function loadEvents(config: ServerConfig, workspaceId: string, range: DateRange, eventName?: string): Promise<{ events: EventRow[]; truncated: boolean }> {
   const sb = getServiceClient(config);
-  const { startIso, endIso } = rangeToTimestamps(range);
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   // Paged up to ROW_CAP (+1 to know it was hit): the data layer caps a single
   // read at DATABASE_MAX_ROWS (1000).
   const { rows, truncated, error } = await readCapped<EventRow & { id: string }>((from, to) => {
@@ -252,7 +247,7 @@ export async function computeFunnel(
   const funnel = funnelRow as FunnelRow;
   const steps = funnel.steps;
 
-  const { startIso, endIso } = rangeToTimestamps(range);
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const [pageViewsRes, eventsRes] = await Promise.all([
     // Up to ROW_CAP rows each, page by page: the data layer caps a single
     // read at DATABASE_MAX_ROWS (1000).

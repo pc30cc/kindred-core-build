@@ -18,6 +18,7 @@ import { getServiceClient } from '../../supabase.js';
 import { readRows, type PagedRowsRead } from '../../lib/pagedRows.js';
 import { classifyChannel, referrerDomain, type Channel } from './channels.js';
 import { continentForCountry, CONTINENT_NAMES } from './continents.js';
+import { analyticsTimeZone, dayReader, rangeBounds, trendDays, type DateRange } from './days.js';
 import { getCrawlPages } from '../seo/canonicalRepository.js';
 
 const ROW_CAP = 20_000;
@@ -32,18 +33,7 @@ export async function readCapped<T>(read: PagedRowsRead<T>, cap: number = ROW_CA
   return { rows: data.slice(0, cap), truncated: data.length > cap, error };
 }
 
-export interface DateRange {
-  /** Inclusive, YYYY-MM-DD. */
-  startDate: string;
-  /** Inclusive, YYYY-MM-DD. */
-  endDate: string;
-}
-
-function rangeToTimestamps(range: DateRange): { startIso: string; endIso: string } {
-  const start = new Date(`${range.startDate}T00:00:00.000Z`);
-  const end = new Date(`${range.endDate}T23:59:59.999Z`);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
+export type { DateRange };
 
 interface SessionRow {
   id: string;
@@ -80,7 +70,7 @@ export interface LoadedRangeData {
 
 async function loadRangeData(config: ServerConfig, workspaceId: string, range: DateRange): Promise<LoadedRangeData> {
   const sb = getServiceClient(config);
-  const { startIso, endIso } = rangeToTimestamps(range);
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
 
   const [sessionsRes, pageViewsRes] = await Promise.all([
     readCapped<SessionRow>((from, to) => sb.from('visitor_sessions')
@@ -182,22 +172,24 @@ export async function getOverview(config: ServerConfig, workspaceId: string, ran
   const { sessions, pageViews, truncatedSessions, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
   const pvBySession = pageviewCountBySession(pageViews);
 
+  const timeZone = await analyticsTimeZone(config);
+  const dayOf = dayReader(timeZone);
   const byDate = new Map<string, { sessions: number; pageviews: number }>();
   for (const s of sessions) {
-    const day = s.started_at.slice(0, 10);
+    const day = dayOf(s.started_at);
     const bucket = byDate.get(day) || { sessions: 0, pageviews: 0 };
     bucket.sessions += 1;
     byDate.set(day, bucket);
   }
   for (const pv of pageViews) {
-    const day = pv.viewed_at.slice(0, 10);
+    const day = dayOf(pv.viewed_at);
     const bucket = byDate.get(day) || { sessions: 0, pageviews: 0 };
     bucket.pageviews += 1;
     byDate.set(day, bucket);
   }
-  const trend = Array.from(byDate.entries())
-    .map(([date, v]) => ({ date, ...v }))
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  const trend = trendDays(byDate, range, {
+    timeZone, truncated: truncatedSessions || truncatedPageViews, zero: () => ({ sessions: 0, pageviews: 0 }),
+  });
 
   const channelRows = buildBreakdown(sessions, pvBySession, (s) => classifyChannel({ referrer: s.referrer, utmSource: s.utm_source, utmMedium: s.utm_medium }));
   const uniqueVisitors = new Set(sessions.map((s) => s.id)).size;
@@ -238,7 +230,7 @@ export async function getOverview(config: ServerConfig, workspaceId: string, ran
 /** Cheap count-only query — total sessions started within `range`, used to compute event conversion rates. */
 export async function getSessionCount(config: ServerConfig, workspaceId: string, range: DateRange): Promise<number> {
   const sb = getServiceClient(config);
-  const { startIso, endIso } = rangeToTimestamps(range);
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const { count, error } = await sb
     .from('visitor_sessions')
     .select('id', { count: 'exact', head: true })
@@ -391,7 +383,7 @@ export async function getPages(
   // computed against the workspace's full page-view history.
   if (pageViews.length === 0) return { rows: [], truncated: truncatedPageViews };
   const sb = getServiceClient(config);
-  const { startIso } = rangeToTimestamps(range);
+  const { startIso } = rangeBounds(range, await analyticsTimeZone(config));
 
   const { rows: earlierViews, truncated: truncatedEarlier, error } = await readCapped<{ url: string }>((from, to) => sb
     .from('visitor_page_views')

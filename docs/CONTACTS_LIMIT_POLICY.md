@@ -28,6 +28,11 @@ moves the create/import boundary into Express:
   `enforceMaxContactsCreate` (single) and `assertContactsBatchFits`
   (bulk all-or-nothing). It is the only import seam between the route
   and the cap, so a single canonical check governs both flows.
+- **Requests that arrive together**: both flows write through
+  `insertContactsWithinLimit`, which counts again and inserts in one step
+  under a lock per workspace (`insert_within_plan_limit`, migration 394;
+  knowledge base articles use it too). One that finds the plan filled
+  meanwhile answers the same 403 as the check.
 - **Resolver**: `resolveMaxContacts` in
   `server/services/billing/usageResolvers.ts` performs a live
   `count(*)` on `public.contacts` scoped by `workspace_id`. No counter

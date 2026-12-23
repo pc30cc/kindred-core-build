@@ -26,6 +26,7 @@ import { getServiceClient } from '../supabase.js';
 import {
   enforceMaxContactsCreate,
   assertContactsBatchFits,
+  insertContactsWithinLimit,
 } from '../services/billing/contactsLimit.js';
 import { clearEntitlementCache } from '../middleware/featureGating.js';
 import { checkEntitlementFromDB, enforceModule } from '../middleware/featureGating.js';
@@ -191,15 +192,12 @@ contactsRouter.post('/', async (req, res) => {
     const ok = await enforceMaxContactsCreate(req, res, parsed.data.workspace_id);
     if (!ok) return;
 
-    const sb = getServiceClient(config);
-    const { data, error } = await sb
-      .from('contacts')
-      .insert(normalizeContactRow(parsed.data, parsed.data.workspace_id))
-      .select()
-      .single();
-    if (error) {
-      return res.status(500).json({ error: error.message });
-    }
+    const made = await insertContactsWithinLimit<ContactRow>(
+      req, res, getServiceClient(config), parsed.data.workspace_id,
+      [normalizeContactRow(parsed.data, parsed.data.workspace_id)], 'single',
+    );
+    if (!made) return;
+    const data = made.row;
     // Invalidate cached entitlement so a subsequent at-cap check sees the
     // new occupancy on the next request (cache TTL is 60s otherwise).
     clearEntitlementCache(parsed.data.workspace_id);
@@ -245,13 +243,12 @@ contactsRouter.post('/bulk', async (req, res) => {
     const rows = parsed.data.contacts.map((c) =>
       normalizeContactRow(c, parsed.data.workspace_id),
     );
-    const sb = getServiceClient(config);
-    const { data, error } = await sb.from('contacts').insert(rows).select('id');
-    if (error) {
-      return res.status(500).json({ error: error.message, inserted: 0 });
-    }
+    const made = await insertContactsWithinLimit(
+      req, res, getServiceClient(config), parsed.data.workspace_id, rows, 'bulk',
+    );
+    if (!made) return;
     clearEntitlementCache(parsed.data.workspace_id);
-    return res.json({ ok: true, inserted: data?.length ?? 0 });
+    return res.json({ ok: true, inserted: made.count });
   } catch (err) {
     console.error('[contacts/bulk] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

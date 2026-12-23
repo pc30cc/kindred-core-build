@@ -247,7 +247,7 @@ Going live since 2026-10-30: steps, probe and smoke test in section 1b. This sec
 - The adapter now uses **API v3**: `api.payping.ir/v3/pay` → `paymentCode`, `/v3/pay/start/{code}`, and `/v3/pay/verify` with `paymentRefId`, `paymentCode` and `amount`. v2 (`/v2/pay`, `gotoipg`) is retired, so the old adapter would no longer work.
 - **Amounts are Toman** in every PayPing service. The Rial amount is divided by 10, and only an exact division is sent. When VAT makes the total land on an odd Rial, the VAT of a PayPing checkout is rounded to whole Toman (down by the odd Rial, or up to the next Toman when the VAT is smaller than that; at most 9 Rial; the credit itself never changes). An amount without VAT that is not whole Toman is refused before any payment row exists (400 `AMOUNT_NOT_WHOLE_TOMAN`, with a message to the customer), never sent to PayPing.
 - Callback: PayPing **POSTs** a form (`status`, `errorCode`, `data` JSON with `paymentCode`, `paymentRefId`, `amount`). It goes to the API hop: register `api.webyar.ai` (and `app.webyar.ai`) as the return domain.
-- PayPing returns an unverified payment to the payer after **10 minutes**. A verify that answers 202 or 5xx is still settling and stays pending. A 4xx ends the payment.
+- PayPing returns an unverified payment to the payer after **10 minutes**. A verify that answers 202 or 5xx is still settling and stays pending, and so does one PayPing refuses for the call itself (401 or 403 the token, 408 a timeout, 429 the rate limit). Any other 4xx ends the payment.
 
 ### 4.3 NextPay (WebYar, IRR)
 
@@ -271,6 +271,7 @@ Going live since 2026-10-30: steps, probe and smoke test in section 1b. This sec
 - Callback: SEP **POSTs** a form (`State`, `Status`, `RefNum`, `ResNum`, `Token`, `TraceNo`, `Amount`, …). It goes to the API hop. A return without `RefNum` (cancelled at the bank) ends the payment without calling SEP.
 - The verified amount is read from `TransactionDetail.OrginalAmount` (SEP's own spelling), then `OriginalAmount`, then `AffectiveAmount`.
 - SEP reverses a payment that is not verified within **30 minutes**.
+- Verify: only -2 (not found) and -6 (older than 30 minutes) end the payment. Anything else leaves it pending and the return page asks again: a terminal or IP problem (-104, -105, -106), an unknown code, an HTTP error.
 - **Reachability: warning.** SEP answers only registered server IPs, in practice from inside Iran. From the production server it did not answer within 15 s (probed 2026-10-12 from the old box in Canada, 192.99.68.134; the server is 5.39.70.213, an OVH box in Europe, since 2026-10-28). The readiness card says so. Before switching SEP on, have the server's IP registered with SEP and press **Test**. Without that, every checkout fails after 20 s.
 
 ### 4.5 IDPay (WebYar, IRR)

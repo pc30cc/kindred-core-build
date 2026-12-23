@@ -91,20 +91,29 @@ function readSepVerifySuccess(body: unknown): unknown {
 }
 
 /**
+ * VerifyTransaction answers that are final for this RefNum: -2 not found, -6
+ * older than 30 minutes (SEP reversed it to the payer). Every other one (-104
+ * and -105 a terminal problem, -106 this server's IP, a code we do not know)
+ * is SEP's or ours to fix, and keeps the payment pending.
+ */
+const SEP_VERIFY_FINAL_FAILURES: ReadonlySet<unknown> = new Set([-2, -6]);
+
+/**
  * SEP VerifyTransaction result codes (Saman IPG contract):
  *    0  -> verified now (success)
  *    2  -> duplicate request: this RefNum was ALREADY verified
- *   <0  -> failure (-2 not found, -6 older than 30 min, -104/-105 terminal,
- *          -106 IP not allowed)
+ *   -2, -6 -> this payment will never verify (SEP_VERIFY_FINAL_FAILURES)
  * A duplicate is reported as `already_verified`, so the caller accepts it only
  * for the intent that itself consumed this RefNum, never for another one.
+ * Anything else, and a refusal that came with an HTTP error, is `pending`: it
+ * says nothing final about the payment, which the customer may have paid, so
+ * the return page asks again.
  */
-function classifySepVerifyResult(body: unknown): 'success' | 'already_verified' | 'failed' {
+function classifySepVerifyResult(body: unknown, httpOk: boolean): 'success' | 'already_verified' | 'failed' | 'pending' {
   const code = readSepVerifyResultCode(body);
-  if (readSepVerifySuccess(body) === false && code !== 2) return 'failed';
-  if (code === 0) return 'success';
   if (code === 2) return 'already_verified';
-  return 'failed';
+  if (code === 0 && readSepVerifySuccess(body) !== false) return 'success';
+  return httpOk && SEP_VERIFY_FINAL_FAILURES.has(code) ? 'failed' : 'pending';
 }
 
 /** `TransactionDetail` only when it is a plain object. */
@@ -175,9 +184,9 @@ export const sepProvider: BillingProviderHandler = {
       TerminalNumber: Number(settingText(config.terminal_id)) || settingText(config.terminal_id),
     }, PROVIDER_VERIFY_TIMEOUT_MS);
     const data: unknown = await readProviderJson('SEP', res, 'verify payment');
-    const outcome = classifySepVerifyResult(data);
+    const outcome = classifySepVerifyResult(data, res.ok);
     return {
-      verified: outcome !== 'failed',
+      verified: outcome === 'success' || outcome === 'already_verified',
       providerRef: refNum,
       // Gateway-reported original amount (Rial): the caller compares it with
       // the intent amount, which is what ties this RefNum to the checkout.

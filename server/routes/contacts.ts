@@ -52,8 +52,38 @@ import {
   resolveContactChatLocks,
   type ContactLockRow,
 } from '../services/contactChatLocks.js';
+import { contactForPanel, withoutStoredIp } from '../services/billing/locks/redact.js';
 
 export const contactsRouter = Router();
+
+/** The part of a contact's metadata the team edits: its company. Everything else there is the widget's, a channel's or a store's. */
+const TEAM_METADATA_KEYS = ['company', 'org', 'organization'] as const;
+
+/**
+ * The metadata to store when the team saves a contact: what the row holds NOW,
+ * with only the company taken from what was sent (none in it: the field was
+ * emptied). The page sends the whole metadata it read earlier, and the widget
+ * or a store may have written there since. `metadata: null` when nothing
+ * changes.
+ */
+async function metadataWithTeamPart(
+  sb: ReturnType<typeof getServiceClient>,
+  contactId: string,
+  sent: Record<string, unknown>,
+): Promise<{ metadata: Record<string, unknown> | null; error: { message: string } | null }> {
+  const { data, error } = await sb.from('contacts').select('metadata').eq('id', contactId).single();
+  if (error || !data) return { metadata: null, error: error ?? { message: 'not_found' } };
+  const stored = (data as { metadata: Record<string, unknown> | null }).metadata ?? {};
+  const next = { ...stored };
+  let changed = false;
+  for (const key of TEAM_METADATA_KEYS) {
+    const value = typeof sent[key] === 'string' ? sent[key].trim() : '';
+    if (value) next[key] = value;
+    else delete next[key];
+    changed ||= stored[key] !== next[key];
+  }
+  return { metadata: changed ? next : null, error: null };
+}
 
 /** The tag/note features a batch of new contacts needs. */
 function contactExtrasFeatures(rows: Array<{ tags?: string[] | null; notes?: string | null }>): string[] {
@@ -228,7 +258,7 @@ contactsRouter.post('/', async (req, res) => {
     // new occupancy on the next request (cache TTL is 60s otherwise).
     clearEntitlementCache(parsed.data.workspace_id);
     await hydrateContactAvatars(config, parsed.data.workspace_id, data ? [data] : []);
-    return res.json({ ok: true, contact: data });
+    return res.json({ ok: true, contact: withoutStoredIp(data) });
   } catch (err) {
     console.error('[contacts/create] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -383,7 +413,7 @@ contactsRouter.get('/:id', async (req, res) => {
     if (!(await contactsPlanAllows(req, res, config, loaded.contact.workspace_id))) return;
     if (await refuseLockedContact(res, config, loaded.contact)) return;
     await hydrateContactAvatars(config, loaded.contact.workspace_id, [loaded.contact]);
-    return res.json({ contact: { ...loaded.contact, locked: false } });
+    return res.json({ contact: contactForPanel(loaded.contact, false) });
   } catch (err) {
     console.error('[contacts get] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -533,19 +563,23 @@ contactsRouter.patch('/:id', async (req, res) => {
     if (!(await contactsPlanAllows(req, res, config, loaded.contact.workspace_id, features))) return;
     if (await refuseLockedContact(res, config, loaded.contact)) return;
 
+    const { metadata: sentMetadata, ...fields } = parsed.data;
+    const team = sentMetadata ? await metadataWithTeamPart(sb, req.params.id, sentMetadata) : { metadata: null, error: null };
+    if (team.error) return res.status(500).json({ error: team.error.message });
+
     const { data, error } = await sb
       .from('contacts')
       // No avatar field can reach here — the schema has none (see
       // contactSchema). Both avatar columns are owned exclusively by the
       // ingest path.
-      .update({ ...parsed.data, updated_at: new Date().toISOString() })
+      .update({ ...fields, ...(team.metadata ? { metadata: team.metadata } : {}), updated_at: new Date().toISOString() })
       .eq('id', req.params.id)
       .select()
       .single();
     if (refuseTakenIdentity(res, error)) return;
     if (error) return res.status(500).json({ error: error.message });
     await hydrateContactAvatars(config, loaded.contact.workspace_id, data ? [data] : []);
-    return res.json({ ok: true, contact: data });
+    return res.json({ ok: true, contact: withoutStoredIp(data) });
   } catch (err) {
     console.error('[contacts update] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

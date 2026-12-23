@@ -124,6 +124,8 @@ export default function ContactDetailPage() {
   const handleSave = async (values: ContactEditValues) => {
     if (!contact) return;
     try {
+      // Of all this, the server takes the company only: the widget or a store
+      // may have written to the rest since this page read it.
       const meta = { ...((contact.metadata ?? {}) as Record<string, unknown>) };
       if (values.company.trim()) meta.company = values.company.trim();
       else { delete meta.company; delete meta.org; delete meta.organization; }

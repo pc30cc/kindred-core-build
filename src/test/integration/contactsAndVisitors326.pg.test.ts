@@ -28,13 +28,13 @@ import { applyMigrationSql } from './pgMigrationChain';
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
 
-const who = vi.hoisted(() => ({ userId: '' }));
+const who = vi.hoisted(() => ({ userId: '', role: 'owner' }));
 /** What Centrifugo answers: null is realtime off (the stored row decides). */
 const live = vi.hoisted(() => ({ online: null as Set<string> | null }));
 
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
-  authorizeWorkspaceAccess: async () => ({ userId: who.userId, isAdmin: false, role: 'owner' }),
+  authorizeWorkspaceAccess: async () => ({ userId: who.userId, isAdmin: false, role: who.role }),
   requirePlatformAdmin: async () => who.userId,
 }));
 vi.mock('../../../server/services/widget/public.js', async (importOriginal) => ({
@@ -113,12 +113,14 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
     config = loadConfig() as never;
     sb = (await import('../../../server/supabase.js')).getServiceClient(config) as never;
     const { contactsRouter } = await import('../../../server/routes/contacts.js');
+    const { conversationsRouter } = await import('../../../server/routes/conversations.js');
     const { visitorRouter, visitorsAdminRouter } = await import('../../../server/routes/visitors.js');
     const { mapGeoRouter } = await import('../../../server/routes/mapGeo.js');
     app = express();
     app.use(express.json());
     app.use((req, _res, next) => { (req as unknown as { serverConfig: unknown }).serverConfig = config; next(); });
     app.use('/api/contacts', contactsRouter);
+    app.use('/api/conversations', conversationsRouter);
     app.use('/api/visitors', visitorRouter);
     app.use('/api/visitor-intel', visitorsAdminRouter);
     app.use('/api/admin/map-geo', mapGeoRouter);
@@ -130,7 +132,7 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
     await chain?.drop();
   });
 
-  beforeEach(() => { live.online = null; });
+  beforeEach(() => { live.online = null; who.role = 'owner'; });
 
   describe('a contact’s e-mail and phone', () => {
     it('are stored in one spelling, and a blank one is none', async () => {
@@ -158,6 +160,70 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
       // The same customer in another workspace is another contact.
       const elsewhere = await request(app).post('/api/contacts').send({ workspace_id: await workspace(), name: 'Sara', email: 'sara@shop.com' });
       expect(elsewhere.status).toBe(200);
+    });
+  });
+
+  describe('a contact’s metadata', () => {
+    const FULL = { visitor_id: 'v-1', source: 'widget', first_ip: '203.0.113.77', city: 'Tehran', company: 'Old Ltd' };
+    const contact = async (ws: string, metadata: Row = FULL) => String((await one(
+      `INSERT INTO public.contacts (workspace_id, name, metadata) VALUES ($1, 'Sara', $2) RETURNING id`, [ws, JSON.stringify(metadata)])).id);
+    const stored = async (id: string) => (await one(`SELECT metadata FROM public.contacts WHERE id = $1`, [id])).metadata as Row;
+
+    it('never carries the visitor’s address: the IP has its own route and rule', async () => {
+      const ws = await workspace();
+      const id = await contact(ws);
+      const answers = [
+        (await request(app).get('/api/contacts').query({ workspace_id: ws })).body.contacts[0],
+        (await request(app).get(`/api/contacts/${id}`)).body.contact,
+        (await request(app).patch(`/api/contacts/${id}`).send({ name: 'Sara B' })).body.contact,
+      ];
+      const conversation = randomUUID();
+      await q(`INSERT INTO public.conversations (id, workspace_id, contact_id, status) VALUES ($1, $2, $3, 'open')`, [conversation, ws, id]);
+      const inbox = await request(app).get('/api/conversations').query({ workspace_id: ws, queue: 'main', status: 'all', scope: 'all' });
+      answers.push(inbox.body.conversations.find((c: Row) => c.id === conversation).contacts);
+      const visit = await session(ws);
+      await q(`UPDATE public.visitor_sessions SET contact_id = $2 WHERE id = $1`, [visit, id]);
+      answers.push((await request(app).get(`/api/visitor-intel/${visit}`).query({ workspace_id: ws })).body.contact);
+      const { first_ip: address, ...rest } = FULL;
+      for (const answer of answers) {
+        expect(answer).toMatchObject({ id, metadata: rest });
+        expect(JSON.stringify(answer)).not.toContain(address);
+      }
+    });
+
+    it('does not get the visitor’s address from the pre-chat form', async () => {
+      const ws = await workspace();
+      await q(`UPDATE public.widget_settings SET store_raw_ip = true WHERE workspace_id = $1`, [ws]);
+      const visitorId = randomUUID();
+      const { mergeVisitorIdentity } = await import('../../../server/services/widget/identityMerge.js');
+      const merged = await mergeVisitorIdentity(config, sb, {
+        workspaceId: ws, visitorId, identity: { name: 'Omid' }, method: 'prechat', ipAddress: '203.0.113.77',
+      } as never);
+      expect(await stored(merged.contactId)).toMatchObject({ visitor_id: visitorId, first_method: 'prechat' });
+      expect(await stored(merged.contactId)).not.toHaveProperty('first_ip');
+    });
+
+    it('keeps what the widget and a store wrote while the team edits the company', async () => {
+      const ws = await workspace();
+      const id = await contact(ws);
+      // The page was open; the visitor typed an email and signed in to the store.
+      const meanwhile = { ...FULL, city: 'Shiraz', unverified_email: 'sara@shop.com', whmcs_user_id: '7' };
+      await q(`UPDATE public.contacts SET metadata = $2 WHERE id = $1`, [id, JSON.stringify(meanwhile)]);
+      const save = (metadata: Row) => request(app).patch(`/api/contacts/${id}`).send({ name: 'Sara', metadata });
+
+      // The page sends the whole metadata it read before that.
+      expect((await save({ ...FULL, company: ' New Ltd ', visitor_id: 'someone-else' })).status).toBe(200);
+      expect(await stored(id)).toEqual({ ...meanwhile, company: 'New Ltd' });
+      expect((await save({ company: 'Newer Ltd' })).status).toBe(200);
+      expect(await stored(id)).toEqual({ ...meanwhile, company: 'Newer Ltd' });
+      // No company in it: the field was emptied.
+      const { company: _was, ...emptied } = FULL;
+      expect((await save(emptied)).status).toBe(200);
+      const { company: _company, ...without } = meanwhile;
+      expect(await stored(id)).toEqual(without);
+      // A save that names no metadata leaves it alone.
+      expect((await request(app).patch(`/api/contacts/${id}`).send({ name: 'Sara C' })).body.contact.metadata).not.toHaveProperty('company');
+      expect(await stored(id)).toEqual(without);
     });
   });
 

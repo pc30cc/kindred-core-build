@@ -31,7 +31,7 @@ import {
 import { listVisitorCandidates } from './candidateIndex.js';
 import { hydrateContactAvatars } from '../storage/urlResolver.js';
 import { isContactLocked, resolveContactChatLocks } from '../contactChatLocks.js';
-import { redactContact } from '../billing/locks/redact.js';
+import { redactContact, withoutStoredIp } from '../billing/locks/redact.js';
 
 /** The `visitor_sessions` columns this module reads off a joined row. */
 type VisitorSessionRow = {
@@ -100,7 +100,7 @@ async function contactsForPanel(config: ServerConfig, workspaceId: string, rows:
   const state = await resolveContactChatLocks(config, workspaceId);
   const lockedAny = state.enabled && (state.contact?.locked ?? 0) > 0;
   return rows.map((row) => {
-    const shown: Record<string, unknown> = lockedAny && isContactLocked(state, row) ? redactContact(row) : { ...row };
+    const shown: Record<string, unknown> = lockedAny && isContactLocked(state, row) ? redactContact(row) : { ...withoutStoredIp(row) };
     for (const key of LOCK_ONLY_COLUMNS) delete shown[key];
     return shown as VisitorContactRow;
   });

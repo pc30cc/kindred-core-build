@@ -103,14 +103,15 @@ after boot (`server/services/geo/rawIpRetention.ts`, one replica at a time,
 through `visitor_raw_ip_clear_expired()`):
 
 - `visitor_sessions.ip_raw` of a session last seen before the period,
-- `contacts.metadata.first_ip` of a contact created before it,
+- `contacts.metadata.first_ip` of a contact created before it (no longer
+  written, and left out of every contact the panel reads),
 - `identity_merges.metadata.ip` of a merge made before it.
 
-The salted `ip_hash`, the resolved country and city and the rows themselves
-stay. `0` keeps none past the next pass. A pass that cannot read the setting,
-or finds no whole number of days in range there, removes nothing. An address
-removed cannot be brought back, so raise the period before it runs out, not
-after.
+The `ip_hash` (keyed by `PLATFORM_SIGNING_SECRET`, never sent to a client), the
+resolved country and city and the rows themselves stay. `0` keeps none past
+the next pass. A pass that cannot read the setting, or finds no whole number
+of days in range there, removes nothing. An address removed cannot be brought
+back, so raise the period before it runs out, not after.
 
 ### Admin surface
 Super Admin → Data Retention (`/admin/retention`), served by

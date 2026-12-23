@@ -190,9 +190,9 @@ export async function mergeVisitorIdentity(
   // both branches below can fold it into whichever metadata write they
   // already do, instead of a second read/update pass.
   // Privacy gate (Phase 10): the raw IP may only be persisted when the
-  // workspace opted in via widget_settings.store_raw_ip. Without this,
-  // `contacts.metadata.first_ip` and the identity_merges audit row stored a
-  // raw IP for every workspace regardless of the toggle.
+  // workspace opted in via widget_settings.store_raw_ip. Without this, the
+  // identity_merges audit row stored a raw IP for every workspace regardless
+  // of the toggle. The contact itself holds none: its visitor's session does.
   let mayStoreRawIp = false;
   try {
     const { data: wsRow } = await supabase
@@ -246,7 +246,6 @@ export async function mergeVisitorIdentity(
           visitor_id: opts.visitorId,
           source: 'widget',
           first_method: opts.method,
-          first_ip: persistableIp,
           ...placement.metadata,
           ...geoPatch,
         },

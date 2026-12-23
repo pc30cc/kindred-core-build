@@ -216,8 +216,9 @@ final class Updater {
 	 * download happens HERE: the manifest is fetched and its signature
 	 * checked afresh (nothing cached is trusted for an install), and the
 	 * archive is handed to WordPress only when it is no older than the
-	 * installed version and matches the signed sha256 and size. Anything else is refused with a WP_Error, which WordPress
-	 * reports and which leaves the installed plugin untouched.
+	 * installed version and matches the signed sha256 and size. Anything
+	 * else is refused with a WP_Error, which WordPress reports and which
+	 * leaves the installed plugin untouched.
 	 *
 	 * @param mixed $reply      false, or what an earlier filter decided
 	 * @param mixed $package    the package URL WordPress was given

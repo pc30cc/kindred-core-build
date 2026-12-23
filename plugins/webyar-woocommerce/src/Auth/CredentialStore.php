@@ -34,8 +34,10 @@ final class CredentialStore {
 	 * } $data
 	 */
 	public static function save( array $data ): void {
-		$secret               = $data['installation_secret'];
-		$data['installation_secret'] = self::encrypt( $secret );
+		$data['installation_secret'] = self::encrypt( $data['installation_secret'] );
+		// Copying a site replaces its address wherever the database spells it,
+		// so the connected one is also kept in a form such a replacement leaves.
+		$data['address_b64'] = base64_encode( (string) ( $data['approved_origin'] ?? '' ) ); // phpcs:ignore
 		update_option( self::OPTION_KEY, $data, false ); // autoload = false
 	}
 
@@ -46,13 +48,24 @@ final class CredentialStore {
 	 */
 	public static function get(): ?array {
 		$data = self::stored();
-		return null !== $data && self::belongs_here( $data ) ? $data : null;
+		if ( null === $data || ! self::belongs_here( $data ) ) {
+			return null;
+		}
+		if ( ! isset( $data['address_b64'] ) ) {
+			self::save( $data ); // connected by a build before 1.2.7
+		}
+		return $data;
 	}
 
 	/** The address the stored connection belongs to, when that is not this site; else null. */
 	public static function connected_elsewhere(): ?string {
 		$data = self::stored();
-		return null === $data || self::belongs_here( $data ) ? null : (string) $data['approved_origin'];
+		return null === $data || self::belongs_here( $data ) ? null : self::connected_address( $data );
+	}
+
+	private static function connected_address( array $data ): string {
+		$kept = base64_decode( (string) ( $data['address_b64'] ?? '' ), true ); // phpcs:ignore
+		return $kept ? $kept : (string) ( $data['approved_origin'] ?? '' );
 	}
 
 	/**
@@ -65,7 +78,7 @@ final class CredentialStore {
 
 	/** Is this the site the connection was made at? http or https, and a leading www, do not matter. */
 	private static function belongs_here( array $data ): bool {
-		$connected = (string) ( $data['approved_origin'] ?? '' );
+		$connected = self::connected_address( $data );
 		$current   = self::site_address();
 		$a         = self::host_and_path( $connected );
 		$b         = self::host_and_path( $current );

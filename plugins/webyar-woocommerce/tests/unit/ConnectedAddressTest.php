@@ -81,6 +81,46 @@ final class ConnectedAddressTest extends TestCase {
 		$this->assertSame( $paired, CredentialStore::connected_elsewhere() );
 	}
 
+	/** Copies the shop to $to the way staging tools do: the address is replaced in every option. */
+	private function copy_to( string $from, string $to ): void {
+		array_walk_recursive(
+			$GLOBALS['__webyar_test_options'],
+			static function ( &$value ) use ( $from, $to ) {
+				$value = is_string( $value ) ? str_replace( $from, $to, $value ) : $value;
+			}
+		);
+	}
+
+	public function test_a_copy_whose_addresses_were_replaced_is_still_a_copy(): void {
+		$this->shop_at( 'https://shop.example.com', 'https://shop.example.com' );
+		$this->copy_to( 'shop.example.com', 'staging.example.com' );
+		$this->assertNull( CredentialStore::get() );
+		$this->assertSame( 'https://shop.example.com', CredentialStore::connected_elsewhere() );
+		$this->assertSame( 'https://staging.example.com', CredentialStore::site_address() );
+	}
+
+	public function test_a_shop_connected_by_an_older_build_is_known_the_same_way(): void {
+		$this->shop_at( 'https://shop.example.com', 'https://shop.example.com' );
+		unset( $GLOBALS['__webyar_test_options']['webyar_wc_installation']['address_b64'] );
+		$this->assertSame( 'secret-1', CredentialStore::get()['installation_secret'] );
+
+		$stored = get_option( 'webyar_wc_installation' );
+		$this->assertStringNotContainsString( 'secret-1', wp_json_encode( $stored ) );
+		$this->assertSame( 'secret-1', CredentialStore::get()['installation_secret'] );
+		$this->assertSame( $stored, get_option( 'webyar_wc_installation' ), 'written once' );
+
+		$this->copy_to( 'shop.example.com', 'staging.example.com' );
+		$this->assertNull( CredentialStore::get() );
+	}
+
+	public function test_a_copy_connected_by_an_older_build_records_nothing(): void {
+		$this->shop_at( 'https://shop.example.com', 'https://staging.example.com' );
+		unset( $GLOBALS['__webyar_test_options']['webyar_wc_installation']['address_b64'] );
+		$stored = get_option( 'webyar_wc_installation' );
+		$this->assertNull( CredentialStore::get() );
+		$this->assertSame( $stored, get_option( 'webyar_wc_installation' ) );
+	}
+
 	public function test_the_connected_shop_sends_its_events(): void {
 		$this->shop_at( 'https://shop.example.com', 'https://shop.example.com' );
 		new WC_Product( array( 'id' => 5 ) );

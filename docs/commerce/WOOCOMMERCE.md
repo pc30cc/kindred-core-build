@@ -153,7 +153,11 @@ keeps that address with the credential (`approved_origin`) and compares it
 with the site's own (`home`, or `WP_HOME`) every time it is about to use the
 credential (1.2.7+, `CredentialStore::get()`). Host and path have to match;
 http or https, a leading `www.` and a language folder in the recorded address
-do not matter.
+do not matter. Staging tools and `wp search-replace` write a copy's address
+over the store's in every option, so the plugin compares with a second,
+base64 record of it (`address_b64`), which they leave as it is. A store that
+was connected before 1.2.7 gets that record the first time 1.2.7 uses its
+connection.
 
 On a site at another address (a staging copy made from the live database, or
 a store that moved) the plugin acts as not connected: it queues and sends no
@@ -169,13 +173,14 @@ page:
 
 The chat bubble itself stays in both cases. It carries the public workspace
 id alone, so a store that changed its domain keeps its chat while it waits;
-turn the bubble off, or disconnect, on a copy that should not show it.
+disconnect on a copy that should not show it.
 
 A store that answers at several addresses of its own can say so with the
 filter `webyar_commerce_is_connected_site` (`$here, $connected, $current`).
 Web Yar does not compare addresses for WooCommerce itself (the clone guard in
 `pairing.ts` is for direct stores), so a copy running an older build of the
-plugin is not recognised.
+plugin, or one made with such a tool before the store had 1.2.7, is not
+recognised.
 
 ## Updates and who may change the Web Yar URL (1.2.5+)
 

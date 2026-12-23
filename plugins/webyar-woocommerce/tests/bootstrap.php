@@ -1,15 +1,9 @@
 <?php
 /**
- * Minimal PHPUnit bootstrap for the pure-logic unit tests only
- * (Auth/RequestSigner, Auth/CredentialStore). These stubs are NOT a
- * WordPress test environment — they exist only so this narrow, dependency-
- * free logic can be verified without a full WP/WooCommerce install.
- *
- * ProductReader/OrderReader/Rest controllers depend on real WC_Product/
- * WC_Order/WP_REST_Request classes and are NOT covered here — they need
- * the actual WooCommerce PHPUnit test framework (wp-env + woocommerce/
- * tests), which is outside what this sandbox can provision. See the
- * engineering report's Known Limitations.
+ * Minimal PHPUnit bootstrap for the unit tests. These stubs are NOT a
+ * WordPress test environment: they exist so the plugin's own logic can be
+ * verified without a full WP/WooCommerce install. What the readers and the
+ * REST controllers use of WooCommerce is stubbed in tests/support/.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

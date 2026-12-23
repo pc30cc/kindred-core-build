@@ -7,7 +7,7 @@
  *     refuses unknown keys; a backend without 277 returns none), and the new
  *     controls wait (disabled, with a note) until the server has them;
  *   - the launcher style picker, the five placements (a stored older
- *     spelling shown as its placement and resent untouched), the edge note
+ *     spelling shown as its placement and left as stored), the edge note
  *     and the chat-side hint;
  *   - callback hours: the slots switch, the shared weekly editor, slot length,
  *     days offered, callbacks per slot, a legacy value kept read-only until
@@ -80,14 +80,6 @@ const PLATFORM = {
 const DESIGN = {
   launcher_style: 'round_label', callback_slots_enabled: false, callback_slot_minutes: 30, callback_days_ahead: 4, callback_slot_capacity: null,
 };
-// `enabled` is not among them: the workspace's switch is the owner's, in the
-// call center's masthead (owner, 2026-11-28).
-const OLD_KEYS = [
-  'display_name', 'voice_enabled', 'video_enabled', 'callback_enabled', 'pre_call_form_enabled',
-  'offline_behavior', 'recording_enabled', 'recording_consent_required', 'routing_mode', 'widget_position',
-  'widget_template_id', 'widget_theme', 'pre_call_form_schema', 'default_department_id', 'widget_default_locale',
-  'widget_enabled_locales', 'widget_custom_texts', 'operator_video_visible_to_visitor',
-];
 const DESIGN_KEYS = Object.keys(DESIGN);
 
 function settings(over: Record<string, unknown> = {}): CallCenterWorkspaceSettings {
@@ -177,12 +169,12 @@ afterEach(() => {
 });
 
 describe('rolling deploy: the migration-277 settings', () => {
-  it('loaded without them (old backend or no 277): a save sends the old keys only, and the new controls wait with a note', async () => {
+  it('loaded without them (old backend or no 277): a save sends none of them, and the new controls wait with a note', async () => {
     mount({}, { design: false });
     fireEvent.change(displayName(), { target: { value: 'Help desk' } });
     const patch = await save();
-    expect(patch.display_name).toBe('Help desk');
-    expect(Object.keys(patch).sort()).toEqual([...OLD_KEYS].sort());
+    // Only what was changed is sent, so a field another admin saved meanwhile stays theirs.
+    expect(patch).toEqual({ display_name: 'Help desk' });
     for (const k of [...DESIGN_KEYS, 'business_hours']) expect(patch).not.toHaveProperty(k);
     openTab(S.tabs.presentation);
     for (const b of document.querySelectorAll<HTMLButtonElement>('[data-call-launcher-style]')) expect(b.disabled).toBe(true);
@@ -246,12 +238,12 @@ describe('placement (General)', () => {
     expect(names).toEqual([S.positionOptions.right, S.positionOptions.left, S.positionOptions.top_right, S.positionOptions.top_left, S.positionOptions.bottom_center]);
   });
 
-  it('a stored older spelling shows as its placement and is resent untouched', async () => {
+  it('a stored older spelling shows as its placement and is left as stored', async () => {
     mount({ widget_position: 'bottom-left' });
     expect(document.querySelector<HTMLElement>('[data-call-position]')!.textContent).toBe(S.positionOptions.left);
     fireEvent.change(displayName(), { target: { value: 'Help desk' } });
     const patch = await save();
-    expect(patch.widget_position).toBe('bottom-left');
+    expect(patch).not.toHaveProperty('widget_position');
   });
 
   it('a chosen placement is stored as its canonical id', async () => {

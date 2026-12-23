@@ -11,8 +11,9 @@ import { useQuery } from '@tanstack/react-query';
 import { conversationsApi } from '@/lib/conversations-api';
 import { addVisitorNetwork } from '@/hooks/useVisitorNetwork';
 import { linkedConversationKey } from '@/hooks/inboxListCache';
+import type { Conversation } from '@/types/models';
 
-type LinkedRow = { id: string; locked_by_retention?: boolean } & Record<string, unknown>;
+type LinkedRow = Conversation & { locked_by_retention?: boolean };
 
 export function useLinkedConversation(workspaceId: string | undefined, conversationId: string | null) {
   const on = !!workspaceId && !!conversationId;
@@ -23,7 +24,7 @@ export function useLinkedConversation(workspaceId: string | undefined, conversat
     gcTime: 0,
     queryFn: async (): Promise<LinkedRow[]> => {
       const { conversation } = await conversationsApi.getConversation(workspaceId!, conversationId!);
-      const rows = conversation ? [conversation as LinkedRow] : [];
+      const rows = conversation ? [conversation as unknown as LinkedRow] : [];
       await addVisitorNetwork(workspaceId!, rows);
       return rows;
     },

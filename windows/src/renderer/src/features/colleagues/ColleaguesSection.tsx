@@ -105,7 +105,6 @@ function TeamThread({ colleague, workspaceId }: { colleague: Colleague; workspac
   const [failed, setFailed] = useState<ApiError | null>(null)
   const [sending, setSending] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
-  const lastUnread = useRef(-1)
 
   const load = useCallback(async () => {
     try {
@@ -113,9 +112,8 @@ function TeamThread({ colleague, workspaceId }: { colleague: Colleague; workspac
       setMessages(r.messages)
       setMe(r.me ?? null)
       setFailed(null)
-      const unread = r.messages.filter((m) => m.sender_id === colleague.user_id && !m.read_at).length
-      if (unread > 0 && unread !== lastUnread.current && document.hasFocus()) {
-        lastUnread.current = unread
+      // As long as the server still has one unread: marking is idempotent, and a mark that failed is due again.
+      if (r.messages.some((m) => m.sender_id === colleague.user_id && !m.read_at) && document.hasFocus()) {
         await api.markTeamRead(workspaceId, colleague.user_id).catch(() => undefined)
         void refreshColleagues(workspaceId)
       }

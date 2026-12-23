@@ -17,18 +17,22 @@ export function useTranscript(conversation: Conversation) {
   const [state, setState] = useState<LoadState<Message[]>>({ kind: 'loading' })
   const [visitor, setVisitor] = useState<VisitorProfile | null>(useInbox.getState().visitors[conversation.id] ?? null)
   const [sending, setSending] = useState(false)
-  const lastSeenCount = useRef(0)
+  /** The visitor's newest message already marked seen. */
+  const lastSeen = useRef<string | undefined>(undefined)
 
   const load = useCallback(
     async (quiet = false) => {
       try {
         const messages = await api.messages(conversation.id)
         setState({ kind: 'loaded', value: messages })
-        const incoming = messages.filter((m) => m.sender_type === 'contact').length
+        const incoming = messages.findLast((m) => m.sender_type === 'contact')?.id
         // Reading marks the thread seen — but only while the window is actually being looked at.
-        if (incoming !== lastSeenCount.current && document.hasFocus()) {
-          lastSeenCount.current = incoming
-          void api.markSeen(conversation.id).catch(() => undefined)
+        if (incoming && incoming !== lastSeen.current && document.hasFocus()) {
+          lastSeen.current = incoming
+          void api.markSeen(conversation.id).catch(() => {
+            // Not taken: the next read marks it again.
+            if (lastSeen.current === incoming) lastSeen.current = undefined
+          })
           useInbox.getState().patchLocal(conversation.id, { unread_count: 0 })
         }
       } catch (e) {
@@ -39,7 +43,7 @@ export function useTranscript(conversation: Conversation) {
   )
 
   useEffect(() => {
-    lastSeenCount.current = -1
+    lastSeen.current = undefined
     setState({ kind: 'loading' })
     void load()
     if (!visitor) {

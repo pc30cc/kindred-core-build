@@ -185,6 +185,16 @@ route's per-IP limiter (the bootstraps, the help center's `/api/widget/kb/*`
 and `/api/visitors` alike): a request refused for its own address is not
 counted, and one busy address never uses up the other visitors' allowance.
 
+**How large a body may be.** A JSON body is parsed on the one event loop, so
+every path reads at most 64 KB unless the caller is identified first
+(`server/middleware/bodyGate.ts`, behind the IP block and the abuse check): a
+valid session on the signed-in API, or the internal secret on
+`/internal/channels`, may send 50 MB. Bodies over 16 KB that nobody signed
+also spend one bucket per address (600 per minute, 429 with `retry_after`; the
+rest of the page's calls are far smaller, so a widget never meets it). The
+widget's attachment upload reads its body in its own route, after the token,
+the upload bucket and the reserved row, up to that file's declared size.
+
 **429s say how long.** Every widget and call-widget limiter answers 429 with
 `retry_after` (the real seconds until its window resets) and a `Retry-After`
 header, and passes through the widget's CORS first, so the 429 is as readable

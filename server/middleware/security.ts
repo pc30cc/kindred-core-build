@@ -354,6 +354,24 @@ export const widgetRateLimiter = rateLimit({
   },
 });
 
+/**
+ * JSON bodies over 16 KB that nobody signed (no session, no internal secret),
+ * per client address, before they are parsed (middleware/bodyGate.ts). Real
+ * ones are rare: a very long chat message, a page journey with long titles. It
+ * runs ahead of the body and so ahead of the widget's CORS, which needs it.
+ */
+export const anonymousBodyRateLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `large-body:${ipBucket(req)}`,
+  handler: async (req, res) => {
+    logRateLimited(req, 'warn', { endpoint: req.baseUrl + req.path, limit: '600/min', scope: 'large-body' });
+    res.status(429).json({ error: 'Too many requests. Please retry shortly.', code: 'RATE_LIMITED', retry_after: retryAfterSeconds(req) });
+  },
+});
+
 // ─── Per-workspace widget limiter (IP-rotation resistant) ────────
 
 /** Refresh endpoint uses grace-period token semantics, not plain verification. */

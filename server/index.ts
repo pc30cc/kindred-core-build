@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { primePlatformOrigins, isAllowedOrigin } from './services/platformOrigins.js';
 import { loadConfig, type ServerConfig } from './config.js';
 import { installClientIpGetter } from './utils/clientIp.js';
+import { jsonBodyGate } from './middleware/bodyGate.js';
 import { jsonBodyParser } from './middleware/bodyParsers.js';
 import { startCacheBusListener, stopCacheBusListener } from './lib/cacheBus.js';
 import { widgetRouter } from './routes/widget.js';
@@ -392,23 +393,6 @@ app.use('/api/commerce/connection', commercePluginActionsRouter);
 // mounts before express.json() with its own raw parser and rate limit.
 app.use('/api/email-events', emailEventsRouter);
 
-// JSON / cookies for everything else. Skip the webhook path explicitly so
-// a future re-order can't accidentally consume the raw body. The widget
-// bootstrap also accepts its JSON as text/plain (a CORS-simple request, no
-// preflight) — see middleware/bodyParsers.ts; parsed here, before
-// widgetCorsMiddleware reads body.workspace_id. This runs before the IP
-// block, the abuse check and every rate limiter, so the public prefixes get a
-// 64 KB limit and no body is inflated but a provider webhook's (limits per
-// prefix in bodyParsers.ts; audit widgetapi-1).
-const parseJsonBody = jsonBodyParser();
-app.use((req, res, next) => {
-  if (req.path === '/api/calls/livekit/webhook') return next();
-  if (req.path.startsWith('/api/billing/webhook')) return next();
-  if (req.path.startsWith('/api/commerce/events')) return next();
-  if (req.path.startsWith('/api/commerce/connection')) return next();
-  if (req.path.startsWith('/api/email-events')) return next();
-  return parseJsonBody(req, res, next);
-});
 app.use(cookieParser()); // Parse signed visitor cookies (HttpOnly dvsid)
 
 // Health (no rate limit), ahead of the IP block on purpose: it is the
@@ -424,6 +408,28 @@ app.use('/api/', ipBlockMiddleware());
 
 // Global: Abuse detection
 app.use('/api/', abuseDetectionMiddleware());
+
+// JSON for everything else, once the address is known to be welcome: parsing
+// a body holds up every other request, so a sizeable one is read only for a
+// caller jsonBodyGate has identified (a session, the internal secret), and up
+// to 64 KB otherwise (middleware/bodyGate.ts, middleware/bodyParsers.ts).
+// Skip the webhook path explicitly so a future re-order can't accidentally
+// consume the raw body. The widget bootstrap also accepts its JSON as
+// text/plain (a CORS-simple request, no preflight); parsed here, before
+// widgetCorsMiddleware reads body.workspace_id.
+const gateJsonBody = jsonBodyGate();
+const parseJsonBody = jsonBodyParser();
+app.use((req, res, next) => {
+  if (req.path === '/api/calls/livekit/webhook') return next();
+  if (req.path.startsWith('/api/billing/webhook')) return next();
+  if (req.path.startsWith('/api/commerce/events')) return next();
+  if (req.path.startsWith('/api/commerce/connection')) return next();
+  if (req.path.startsWith('/api/email-events')) return next();
+  return gateJsonBody(req, res, (err?: unknown) => {
+    if (err) return next(err);
+    return parseJsonBody(req, res, next);
+  });
+});
 
 // ─── Routes with per-endpoint rate limiting ──────────────────────
 

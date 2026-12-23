@@ -12,7 +12,7 @@
  * Reusing its path or its `emailRouter` export would conflate two different
  * things that happen to share the English word "email".
  */
-import { Router, raw, type Request, type Response } from 'express';
+import { Router, raw, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
@@ -257,6 +257,18 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
   }
 });
 
+/** Whether the caller may stage a file here, decided before its bytes are read. */
+async function authorizeStaging(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const workspaceId = String(req.params.workspaceId);
+  const provider = mailboxOf(req, res);
+  if (provider === null) return;
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  if (!auth) return;
+  if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
+  res.locals.mailbox = provider;
+  next();
+}
+
 /**
  * POST /:workspaceId/attachments?filename=&content_type= — raw bytes,
  * staged under a fresh storage key. The returned `storageKey` is passed back
@@ -264,13 +276,9 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
  * `email_attachments` row (that table's `message_id` is NOT NULL, so an
  * attachment cannot be persisted before the message it belongs to exists).
  */
-emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25mb' }), async (req, res) => {
+emailInboxRouter.post('/:workspaceId/attachments', authorizeStaging, raw({ type: '*/*', limit: '25mb' }), async (req, res) => {
   const { workspaceId } = req.params;
-  const provider = mailboxOf(req, res);
-  if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
-  if (!auth) return;
-  if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
+  const provider = res.locals.mailbox as EmailProvider | undefined;
   try {
     const filename = typeof req.query.filename === 'string' ? req.query.filename : 'attachment';
     const contentType = typeof req.query.content_type === 'string' ? req.query.content_type : 'application/octet-stream';

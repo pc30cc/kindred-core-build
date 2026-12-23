@@ -51,8 +51,8 @@ export async function getOverview(
   }
 
   const [aiChecks, webChecks, webAvailable, searchDemand] = await Promise.all([
-    getLatestAiChecksByTopic(config, args.workspaceId),
-    getLatestWebChecks(config, args.workspaceId),
+    getLatestAiChecksByTopic(config, args.workspaceId, args.settings),
+    getLatestWebChecks(config, args.workspaceId, args.settings),
     isWebVisibilityAvailable(config),
     getSearchDemand(config, {
       workspaceId: args.workspaceId,
@@ -95,8 +95,8 @@ export async function getCompetitors(
   args: { workspaceId: string; settings: BrandRadarSettings; startDate: string; endDate: string },
 ): Promise<{ rows: CompetitorRow[]; webAvailable: boolean; searchDemand: SearchDemandResult }> {
   const [aiChecks, webChecks, webAvailable, searchDemand] = await Promise.all([
-    getLatestAiChecksByTopic(config, args.workspaceId),
-    getLatestWebChecks(config, args.workspaceId),
+    getLatestAiChecksByTopic(config, args.workspaceId, args.settings),
+    getLatestWebChecks(config, args.workspaceId, args.settings),
     isWebVisibilityAvailable(config),
     getSearchDemand(config, {
       workspaceId: args.workspaceId,
@@ -114,7 +114,7 @@ export async function getCompetitors(
 
   const rows: CompetitorRow[] = names.map(({ name, isOwnBrand }) => {
     const aiMentionRate = aiChecks.length > 0
-      ? Math.round((aiChecks.filter((c: AiVisibilityCheckResult) => (isOwnBrand ? c.brandMentioned : textMentionsName(c.responseText, name))).length / aiChecks.length) * 1000) / 10
+      ? Math.round((aiChecks.filter((c: AiVisibilityCheckResult) => textMentionsName(c.responseText, name)).length / aiChecks.length) * 1000) / 10
       : null;
     const webCheck = webChecks.find((c: WebVisibilityCheckResult) => c.term.toLowerCase() === name.toLowerCase());
     const demandRow = searchDemand.rows.find((r) => r.term.toLowerCase() === name.toLowerCase());

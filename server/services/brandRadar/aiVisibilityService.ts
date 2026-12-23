@@ -17,7 +17,7 @@ import { getServiceClient } from '../../supabase.js';
 import { executeAICompletion } from '../ai/index.js';
 import { AiBillingError } from '../ai-billing/errors.js';
 import { textMentionsName, computeMentionPosition, mentionedCompetitors } from './mentionDetection.js';
-import type { BrandRadarSettings, BrandRadarTopic } from './settingsService.js';
+import type { BrandRadarSettings, BrandRadarTopic, TrackedNames } from './settingsService.js';
 
 const SYSTEM_PROMPT =
   'You are a helpful, knowledgeable assistant answering a user\'s question. ' +
@@ -39,6 +39,15 @@ export interface AiVisibilityCheckResult {
   createdAt: string;
 }
 
+/** Who an answer mentions, among the given names. */
+function mentionsIn(text: string, names: TrackedNames): Pick<AiVisibilityCheckResult, 'brandMentioned' | 'brandMentionPosition' | 'competitorsMentioned'> {
+  return {
+    brandMentioned: textMentionsName(text, names.brandName),
+    brandMentionPosition: computeMentionPosition(text, names.brandName, names.competitorNames),
+    competitorsMentioned: mentionedCompetitors(text, names.competitorNames),
+  };
+}
+
 export async function runAiVisibilityCheck(
   config: ServerConfig,
   args: { workspaceId: string; topic: BrandRadarTopic; settings: BrandRadarSettings; userId: string },
@@ -52,9 +61,7 @@ export async function runAiVisibilityCheck(
     billing: { entryPoint: 'brand_radar_ai_visibility', operationKey: `brand_radar_ai_visibility:${args.topic.id}:${Date.now()}` },
   });
 
-  const brandMentioned = textMentionsName(response.text, args.settings.brandName);
-  const brandMentionPosition = computeMentionPosition(response.text, args.settings.brandName, args.settings.competitorNames);
-  const competitorsMentioned = mentionedCompetitors(response.text, args.settings.competitorNames);
+  const mentions = mentionsIn(response.text, args.settings);
 
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -67,9 +74,9 @@ export async function runAiVisibilityCheck(
       provider: response.provider,
       model: response.model,
       response_text: response.text,
-      brand_mentioned: brandMentioned,
-      brand_mention_position: brandMentionPosition,
-      competitors_mentioned: competitorsMentioned,
+      brand_mentioned: mentions.brandMentioned,
+      brand_mention_position: mentions.brandMentionPosition,
+      competitors_mentioned: mentions.competitorsMentioned,
       checked_by: args.userId,
     })
     .select('*')
@@ -132,8 +139,12 @@ function toResult(row: Record<string, any>): AiVisibilityCheckResult {
   };
 }
 
-/** Most recent check per currently-defined topic (the "current AI visibility state"). */
-export async function getLatestAiChecksByTopic(config: ServerConfig, workspaceId: string): Promise<AiVisibilityCheckResult[]> {
+/**
+ * Most recent check per currently-defined topic (the "current AI visibility
+ * state"), its answer read for the names tracked now: what was marked when it
+ * ran belongs to the names of that day (the history keeps it).
+ */
+export async function getLatestAiChecksByTopic(config: ServerConfig, workspaceId: string, names: TrackedNames | null): Promise<AiVisibilityCheckResult[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('brand_radar_ai_checks')
@@ -154,7 +165,10 @@ export async function getLatestAiChecksByTopic(config: ServerConfig, workspaceId
     if (!row.topic_id) continue;
     if (!latestByTopic.has(row.topic_id)) latestByTopic.set(row.topic_id, row);
   }
-  return Array.from(latestByTopic.values()).map(toResult);
+  return Array.from(latestByTopic.values()).map((row) => {
+    const check = toResult(row);
+    return names ? { ...check, ...mentionsIn(check.responseText, names) } : check;
+  });
 }
 
 export async function getAiCheckHistory(config: ServerConfig, workspaceId: string, topicId?: string): Promise<AiVisibilityCheckResult[]> {

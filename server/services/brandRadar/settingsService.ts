@@ -28,6 +28,9 @@ export interface BrandRadarSettings {
   updatedAt: string;
 }
 
+/** The names a stored check is read for: the current ones, whatever they were when it ran. */
+export type TrackedNames = Pick<BrandRadarSettings, 'brandName' | 'competitorNames'>;
+
 function toSettings(row: Record<string, any>): BrandRadarSettings {
   return {
     id: row.id,

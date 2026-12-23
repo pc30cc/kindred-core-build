@@ -40,13 +40,13 @@ enum AppBrand {
     /// edition Persian is only right-to-left text, so its dates are Gregorian in Persian digits
     /// (`fa_IR@calendar=gregorian`), as in RESPOK's desktop apps.
     static let jalaliDates = false
+    /// Whether the site links follow the app's language (`SiteLinks`): RESPOK keeps
+    /// the pages it is given.
+    static let localizedSitePaths = false
     /// Seconds ahead of UTC of the zone the server counts analytics days in
     /// (docs/operations/EDITIONS.md): UTC for RESPOK, Tehran's for WebYar, which keeps
     /// one offset all year (a phone's own zone data may still say otherwise).
     static let analyticsUTCOffset = 0
-    /// Whether the site links follow the app's language (`SiteLinks`): RESPOK keeps
-    /// the pages it is given.
-    static let localizedSitePaths = false
     #else
     static let id = "webyar"
     static let name = "Webyar"
@@ -59,9 +59,9 @@ enum AppBrand {
     static let tempPrefix = "webyar"
     static let realtimeName = "webyar-ios"
     static let jalaliDates = true
-    static let analyticsUTCOffset = 12_600
     /// Persian at the site's root, every other language under its code (owner, 2026-11-01).
     static let localizedSitePaths = true
+    static let analyticsUTCOffset = 12_600
     #endif
 
     /// The API a fresh install makes its first request to: this brand's own bootstrap,

@@ -278,10 +278,13 @@ describe('a customer the store signed in on a second device', () => {
     expect(await owns('second-device', '99999999-9999-4999-8999-999999999999')).toBe(false);
   });
 
-  it('can mark that thread read', async () => {
-    const read = () => postMessage('second-device', {}, `/api/widget/conversations/${VICTIM_CONV}/read`);
+  it('can mark that thread read, and none of another channel', async () => {
+    const telegram = '99999999-9999-4999-8999-999999999999';
+    db.rows('conversations').push({ id: telegram, workspace_id: WS, contact_id: VICTIM_CONTACT, visitor_session_id: null, status: 'open', metadata: { channel: 'telegram' }, updated_at: new Date().toISOString() });
+    const read = (id = VICTIM_CONV) => postMessage('second-device', {}, `/api/widget/conversations/${id}/read`);
     expect((await read()).status).toBe(404);
     await signInOnSecondDevice();
     expect((await read()).status).toBe(200);
+    expect((await read(telegram)).status).toBe(404);
   });
 });

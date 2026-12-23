@@ -582,7 +582,9 @@ html[lang="en"] * {
     radial-gradient(circle at 88% 8%, hsl(265 85% 60% / 0.06), transparent 26%);
 }
 .admin-main > div > div {
-  animation: admin-page-enter 240ms ease-out both;
+  /* `backwards`: once the page is in, no transform stays on it, so a
+     `fixed` notice inside it holds to the window, not to the page. */
+  animation: admin-page-enter 240ms ease-out backwards;
 }
 .admin-main h1 {
   letter-spacing: -0.025em;
@@ -808,6 +810,58 @@ html[data-ui-accent="slate"] {
   --sidebar-accent-foreground: 215 30% 28%;
   --sidebar-ring: 215 25% 35%;
   --gradient-primary: linear-gradient(135deg, hsl(215 25% 35%), hsl(215 28% 26%));
+}
+
+/* The accents in dark mode: the pale surfaces above are for dark text, so
+   hovered and selected rows get a deep tone of the accent, and the accents
+   too deep to read on a dark panel (violet, slate) a lighter one. :where()
+   keeps the weight of the block it amends, so the monochrome mode and the
+   panel themes go on winning as they do over the light ones. */
+html[data-ui-accent="emerald"]:where(.dark) {
+  --accent: 160 35% 16%;
+  --accent-foreground: 160 65% 78%;
+  --sidebar-accent: 160 35% 16%;
+  --sidebar-accent-foreground: 160 65% 78%;
+}
+
+html[data-ui-accent="violet"]:where(.dark) {
+  --primary: 258 90% 72%;
+  --ring: 258 90% 72%;
+  --gold: 258 90% 72%;
+  --sidebar-primary: 258 90% 72%;
+  --sidebar-ring: 258 90% 72%;
+  --gradient-primary: linear-gradient(135deg, hsl(258 90% 72%), hsl(268 84% 66%));
+  --accent: 258 35% 16%;
+  --accent-foreground: 258 65% 78%;
+  --sidebar-accent: 258 35% 16%;
+  --sidebar-accent-foreground: 258 65% 78%;
+}
+
+html[data-ui-accent="amber"]:where(.dark) {
+  --accent: 38 35% 16%;
+  --accent-foreground: 38 65% 78%;
+  --sidebar-accent: 38 35% 16%;
+  --sidebar-accent-foreground: 38 65% 78%;
+}
+
+html[data-ui-accent="rose"]:where(.dark) {
+  --accent: 347 35% 16%;
+  --accent-foreground: 347 65% 78%;
+  --sidebar-accent: 347 35% 16%;
+  --sidebar-accent-foreground: 347 65% 78%;
+}
+
+html[data-ui-accent="slate"]:where(.dark) {
+  --primary: 215 25% 70%;
+  --ring: 215 25% 70%;
+  --gold: 215 25% 70%;
+  --sidebar-primary: 215 25% 70%;
+  --sidebar-ring: 215 25% 70%;
+  --gradient-primary: linear-gradient(135deg, hsl(215 25% 70%), hsl(215 22% 58%));
+  --accent: 215 35% 16%;
+  --accent-foreground: 215 65% 78%;
+  --sidebar-accent: 215 35% 16%;
+  --sidebar-accent-foreground: 215 65% 78%;
 }
 
 /* Panel skins — background / surface personality. */
@@ -1100,7 +1154,9 @@ html.native-app [data-selectable='true'] {
 @keyframes wy-ping-soft { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(2.4); opacity: 0; } }
 @keyframes wy-beam { to { --beam-angle: 360deg; } }
 @keyframes wy-shimmer { 0%,60% { transform: translateX(120%); } 100% { transform: translateX(-120%); } }
-@keyframes wy-marquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
+/* The track holds its items twice and starts at the strip's left edge (dir="ltr"):
+   half its width to the left, the second copy stands where the first began. */
+@keyframes wy-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .animate-marquee { animation: wy-marquee 40s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {

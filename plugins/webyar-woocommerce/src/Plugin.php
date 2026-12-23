@@ -4,6 +4,7 @@ namespace WebYar\WooCommerce;
 use WebYar\WooCommerce\Admin\SettingsPage;
 use WebYar\WooCommerce\Admin\ConnectionController;
 use WebYar\WooCommerce\Admin\PluginsScreen;
+use WebYar\WooCommerce\Commerce\ProductReader;
 use WebYar\WooCommerce\Events\WooEventSubscriber;
 use WebYar\WooCommerce\Events\EventDelivery;
 use WebYar\WooCommerce\Rest\ProductController;
@@ -39,6 +40,7 @@ final class Plugin {
 		( new PluginsScreen() )->register();
 		( new Router() )->register();
 		ProductController::register_query_filters();
+		ProductReader::register_price_hooks();
 		( new WooEventSubscriber() )->register();
 		( new EventDelivery() )->register();
 		( new WidgetLoader() )->register();

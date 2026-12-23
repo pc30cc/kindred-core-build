@@ -234,7 +234,7 @@ final class ProductController {
 				'found'           => true,
 				'stock_state'     => $target->is_on_backorder() ? 'backorder' : ( $target->is_in_stock() ? 'in_stock' : 'out_of_stock' ),
 				'stock_quantity'  => $target->managing_stock() ? $target->get_stock_quantity() : null,
-				'effective_price' => (string) $target->get_price(),
+				'effective_price' => (string) ProductReader::display_price( $target, $target->get_price() ),
 				'currency'        => get_woocommerce_currency(),
 			),
 			200

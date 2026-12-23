@@ -77,11 +77,14 @@ if ( ! class_exists( 'WC_Product' ) ) {
 
 if ( ! function_exists( 'wc_get_product' ) ) {
 	function wc_get_product( $id = false ) { return $GLOBALS['__webyar_test_products'][ (int) $id ] ?? false; }
-	/** Only what the readers ask for: every product of one status, as ids or objects. */
+	/** Only what the readers ask for: every product of one status, changed after a moment, as ids or objects. */
 	function wc_get_products( array $args ) {
 		$found = array_values( array_filter(
 			$GLOBALS['__webyar_test_products'] ?? array(),
-			static function ( $p ) use ( $args ) { return ! $p->is_type( 'variation' ) && $p->get_status() === $args['status']; }
+			static function ( $p ) use ( $args ) {
+				$after = (int) ltrim( $args['date_modified'] ?? '', '>' );
+				return ! $p->is_type( 'variation' ) && $p->get_status() === $args['status'] && $p->get_date_modified()->getTimestamp() > $after;
+			}
 		) );
 		$ids = 'ids' === ( $args['return'] ?? '' );
 		$out = $ids ? array_map( static function ( $p ) { return $p->get_id(); }, $found ) : $found;
@@ -94,6 +97,50 @@ if ( ! function_exists( 'wc_get_product' ) ) {
 	function wp_strip_all_tags( string $text ): string { return trim( strip_tags( $text ) ); }
 	function get_comments( array $args ): array { return array(); }
 	function get_post_type( $id ) { return isset( $GLOBALS['__webyar_test_products'][ (int) $id ] ) ? 'product' : false; }
+}
+
+if ( ! function_exists( 'wc_get_price_to_display' ) ) {
+	/**
+	 * WooCommerce's tax display, for prices entered without tax: the rate is
+	 * the one of the current customer's country, else of the shop's when the
+	 * location rules name it, else none (WC_Tax::get_tax_location()).
+	 */
+	function WC() {
+		static $wc = null;
+		if ( null === $wc ) {
+			$wc            = new stdClass();
+			$wc->customer  = null;
+			$wc->countries = new class() {
+				public function get_base_country(): string { return 'DE'; }
+				public function get_base_state(): string { return ''; }
+				public function get_base_postcode(): string { return ''; }
+				public function get_base_city(): string { return ''; }
+			};
+		}
+		return $wc;
+	}
+	function wc_tax_enabled(): bool { return 'yes' === get_option( 'woocommerce_calc_taxes' ); }
+	function wc_get_price_decimals(): int { return (int) get_option( 'woocommerce_price_num_decimals', 2 ); }
+	function wc_format_decimal( $number, $dp = false, bool $trim_zeros = false ): string {
+		$out = number_format( (float) $number, (int) $dp, '.', '' );
+		return $trim_zeros && false !== strpos( $out, '.' ) ? rtrim( rtrim( $out, '0' ), '.' ) : $out;
+	}
+	function wc_get_price_to_display( $product, array $args = array() ) {
+		$price    = (float) ( $args['price'] ?? $product->get_price() );
+		$customer = WC()->customer;
+		if ( ! $product->is_taxable() || 'incl' !== get_option( 'woocommerce_tax_display_shop' ) || ( $customer && $customer->vat_exempt ) ) {
+			return $price;
+		}
+		$location = array();
+		if ( $customer ) {
+			$location = array( $customer->country, '', '', '' );
+		} elseif ( 'base' === get_option( 'woocommerce_default_customer_address', 'base' ) ) {
+			$location = array( 'DE', '', '', '' );
+		}
+		$location = apply_filters( 'woocommerce_get_tax_location', $location, '', $customer );
+		$rates = array( 'DE' => 0.19, 'FR' => 0.2 );
+		return round( $price * ( 1 + ( $rates[ $location[0] ?? '' ] ?? 0 ) ), wc_get_price_decimals() );
+	}
 }
 
 if ( ! function_exists( 'as_schedule_single_action' ) ) {

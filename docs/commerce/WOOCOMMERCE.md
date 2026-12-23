@@ -61,6 +61,21 @@ update`, other plugins): once, at the end of that request, with that moment as
 its version. Rows an older build of the plugin left in the index for such
 products go with the next full sync ("Sync products").
 
+## Which price is told
+
+The one the product page shows (1.2.7+): regular, sale and effective prices,
+in the export, the events and the availability answer, go through
+WooCommerce's own `wc_get_price_to_display()`, so they carry tax or not by the
+shop's "Display prices in the shop" setting. The tax is that of a visitor from
+the shop's own country; the shopper whose request an event is sent from does
+not change it. A product without tax is sent exactly as its price is stored.
+
+Changing the tax settings, a tax rate or the currency changes every price and
+no product's modified date. The plugin keeps the moment
+(`webyar_wc_prices_since`): the next periodic sync (every 15 minutes) then
+gets the whole catalogue once, with that moment as the products' version. A
+shop with taxes gets the same once after updating from an older build.
+
 ## Tracking abstraction
 
 `TrackingResolver` checks known common tracking meta keys first (the

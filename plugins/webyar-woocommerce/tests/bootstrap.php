@@ -83,10 +83,23 @@ if ( ! function_exists( 'esc_url_raw' ) ) {
 	}
 }
 if ( ! function_exists( 'add_filter' ) ) {
-	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) { return true; }
+	// Kept in `$GLOBALS['__webyar_test_filters']` by hook; a test that adds
+	// some empties it again.
+	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {
+		$GLOBALS['__webyar_test_filters'][ $hook ][] = array( $callback, $args );
+		return true;
+	}
+	function remove_filter( $hook, $callback, $priority = 10 ) {
+		$GLOBALS['__webyar_test_filters'][ $hook ] = array_values( array_filter(
+			$GLOBALS['__webyar_test_filters'][ $hook ] ?? array(),
+			static function ( $f ) use ( $callback ) { return $f[0] !== $callback; }
+		) );
+		return true;
+	}
 }
 if ( ! function_exists( 'add_action' ) ) {
-	function add_action( $hook, $callback, $priority = 10, $args = 1 ) { return true; }
+	function add_action( $hook, $callback, $priority = 10, $args = 1 ) { return add_filter( $hook, $callback, $priority, $args ); }
+	function do_action( $hook, ...$args ) { apply_filters( $hook, ...( $args ?: array( '' ) ) ); }
 }
 
 if ( ! defined( 'WEBYAR_WC_VERSION' ) ) {
@@ -201,7 +214,12 @@ if ( ! function_exists( 'delete_site_transient' ) ) {
 	}
 }
 if ( ! function_exists( 'apply_filters' ) ) {
-	function apply_filters( string $hook, $value ) { return $value; }
+	function apply_filters( string $hook, $value, ...$rest ) {
+		foreach ( $GLOBALS['__webyar_test_filters'][ $hook ] ?? array() as $filter ) {
+			$value = call_user_func_array( $filter[0], array_slice( array_merge( array( $value ), $rest ), 0, $filter[1] ) );
+		}
+		return $value;
+	}
 }
 
 // Style registration, recorded rather than performed — what the plugins

@@ -53,7 +53,10 @@ final class CatalogController {
 					400
 				);
 			}
-			$args['date_modified'] = '>' . $timestamp;
+			// A change of the tax settings since then changed every product.
+			if ( ProductReader::prices_since() <= $timestamp ) {
+				$args['date_modified'] = '>' . $timestamp;
+			}
 		}
 
 		$result   = wc_get_products( $args );

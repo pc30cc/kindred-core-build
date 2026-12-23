@@ -17,6 +17,9 @@ final class ProductReader {
 	private const MAX_VARIANTS      = 50;
 	private const SHORT_DESC_LENGTH = 500;
 
+	/** Unix time of the last change that moved every price at once (tax settings, rates, currency). */
+	public const PRICES_SINCE_OPTION = 'webyar_wc_prices_since';
+
 	/**
 	 * May this product be told to a visitor? Only what the shop itself shows
 	 * everyone: published, listed in the catalogue and open without a
@@ -46,9 +49,9 @@ final class ProductReader {
 			'canonicalUrl'      => get_permalink( $product->get_id() ) ?: null,
 			'imageUrl'          => self::image_url( $product ),
 			'currency'          => $currency,
-			'regularPrice'      => self::money( $product->get_regular_price(), $currency ),
-			'salePrice'         => $product->is_on_sale() ? self::money( $product->get_sale_price(), $currency ) : null,
-			'effectivePrice'    => self::money( $product->get_price(), $currency ),
+			'regularPrice'      => self::money( self::display_price( $product, $product->get_regular_price() ), $currency ),
+			'salePrice'         => $product->is_on_sale() ? self::money( self::display_price( $product, $product->get_sale_price() ), $currency ) : null,
+			'effectivePrice'    => self::money( self::display_price( $product, $product->get_price() ), $currency ),
 			'stockState'        => self::stock_state( $product ),
 			'stockQuantity'     => $product->managing_stock() ? $product->get_stock_quantity() : null,
 			'categories'        => self::taxonomy_terms( $product->get_id(), 'product_cat' ),
@@ -95,14 +98,89 @@ final class ProductReader {
 			'externalId'     => (string) $variation->get_id(),
 			'sku'            => $variation->get_sku() ?: null,
 			'attributes'     => $attributes,
-			'regularPrice'   => self::money( $variation->get_regular_price(), $currency ),
-			'salePrice'      => $variation->is_on_sale() ? self::money( $variation->get_sale_price(), $currency ) : null,
-			'effectivePrice' => self::money( $variation->get_price(), $currency ),
+			'regularPrice'   => self::money( self::display_price( $variation, $variation->get_regular_price() ), $currency ),
+			'salePrice'      => $variation->is_on_sale() ? self::money( self::display_price( $variation, $variation->get_sale_price() ), $currency ) : null,
+			'effectivePrice' => self::money( self::display_price( $variation, $variation->get_price() ), $currency ),
 			'stockState'     => self::stock_state( $variation ),
 			'stockQuantity'  => $variation->managing_stock() ? $variation->get_stock_quantity() : null,
 			'imageUrl'       => self::image_url( $variation ),
 			'updatedAt'      => self::updated_at( $variation ),
 		);
+	}
+
+	/**
+	 * A stored price as the product page shows it: with or without tax, by
+	 * the shop's own display setting. Read for a visitor of the shop's own
+	 * country who is nobody in particular: this runs inside shoppers'
+	 * requests too, and what one of them would pay is not the shop's price.
+	 *
+	 * @param mixed $stored
+	 * @return mixed the price as a decimal string; no price stays as it is
+	 */
+	public static function display_price( \WC_Product $product, $stored ) {
+		if ( '' === $stored || null === $stored || ! $product->is_taxable() ) {
+			return $stored;
+		}
+		$shopper        = WC()->customer;
+		WC()->customer = null;
+		add_filter( 'woocommerce_get_tax_location', array( __CLASS__, 'locate_in_own_country' ) );
+		try {
+			$shown = wc_get_price_to_display( $product, array( 'price' => $stored ) );
+			return wc_format_decimal( $shown, wc_get_price_decimals(), true );
+		} catch ( \Throwable $e ) {
+			// Another plugin's tax rule that needs a shopper: never at the cost
+			// of the save or the checkout this runs in.
+			return $stored;
+		} finally {
+			remove_filter( 'woocommerce_get_tax_location', array( __CLASS__, 'locate_in_own_country' ) );
+			WC()->customer = $shopper;
+		}
+	}
+
+	/**
+	 * A shop that locates each visitor has no tax location without one. Every
+	 * other setting already names it (or, on purpose, none).
+	 *
+	 * @param mixed $location
+	 * @return mixed
+	 */
+	public static function locate_in_own_country( $location ) {
+		$located = in_array( get_option( 'woocommerce_default_customer_address' ), array( 'geolocation', 'geolocation_ajax' ), true );
+		if ( ! empty( $location ) || ! $located ) {
+			return $location;
+		}
+		$shop = WC()->countries;
+		return array( $shop->get_base_country(), $shop->get_base_state(), $shop->get_base_postcode(), $shop->get_base_city() );
+	}
+
+	/** Registered once from Plugin::boot(): what changes every price without touching a product. */
+	public static function register_price_hooks(): void {
+		$settings = array( 'calc_taxes', 'prices_include_tax', 'tax_display_shop', 'tax_based_on', 'default_country', 'default_customer_address', 'currency', 'price_num_decimals' );
+		foreach ( $settings as $setting ) {
+			add_action( 'update_option_woocommerce_' . $setting, array( __CLASS__, 'all_prices_changed' ), 10, 0 );
+		}
+		foreach ( array( 'added', 'updated', 'deleted' ) as $change ) {
+			add_action( 'woocommerce_tax_rate_' . $change, array( __CLASS__, 'all_prices_changed' ), 10, 0 );
+		}
+	}
+
+	public static function all_prices_changed(): void {
+		update_option( self::PRICES_SINCE_OPTION, time(), false );
+	}
+
+	/**
+	 * When every price last changed at once. A product's modified date does
+	 * not move with it, so the export and the version of what is sent count
+	 * from here. Builds before 1.2.7 sent prices without the display setting:
+	 * a shop with taxes starts at its first read by this one.
+	 */
+	public static function prices_since(): int {
+		$since = get_option( self::PRICES_SINCE_OPTION, null );
+		if ( null === $since ) {
+			$since = wc_tax_enabled() ? time() : 0;
+			update_option( self::PRICES_SINCE_OPTION, $since, false );
+		}
+		return (int) $since;
 	}
 
 	private static function map_type( \WC_Product $product ): string {
@@ -195,7 +273,8 @@ final class ProductReader {
 	}
 
 	private static function updated_at( \WC_Product $product ): string {
-		$date = $product->get_date_modified();
-		return $date ? $date->getTimestamp() === 0 ? gmdate( 'c' ) : gmdate( 'c', $date->getTimestamp() ) : gmdate( 'c' );
+		$date     = $product->get_date_modified();
+		$modified = $date ? $date->getTimestamp() : 0;
+		return gmdate( 'c', $modified ? max( $modified, self::prices_since() ) : time() );
 	}
 }

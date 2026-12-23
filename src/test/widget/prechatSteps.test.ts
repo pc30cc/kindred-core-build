@@ -476,6 +476,8 @@ describe('the phone prefix comes from the edition', () => {
     expect(await phoneOf(null, '٠٩١٢٣٤٥٦٧٨٩')).toMatchObject({ phone: '+989123456789' });
     expect(await phoneOf('iran', '+44 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
     expect(await phoneOf('iran', '0044 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
+    // A short foreign number after 00 is not taken for ten local digits.
+    expect(await phoneOf('iran', '00298 123456')).toMatchObject({ phone: '+298123456' });
   });
   it('Iran: a number that already begins with 98 gets no second prefix', async () => {
     expect(await phoneOf('iran', '989123456789')).toMatchObject({ phone: '+989123456789', step: undefined });

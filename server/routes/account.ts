@@ -757,10 +757,11 @@ accountRouter.delete('/security/sessions/:id', async (req, res) => {
 
     if (all) {
       const revoked = await revokeAllSessions(config, user.id, 'logout', currentSessionId ?? undefined);
-      // The native apps name their own device (`keep_device`, the id they
-      // register for push with): every other phone of this account stops
-      // receiving notifications as well as being signed out. Best effort —
-      // the sign-out itself has already happened.
+      // The phones signed out stop receiving notifications too: the database
+      // turns off the devices whose session ended (migration 317). The iPhone
+      // app also names its own device (`keep_device`, the id it registers for
+      // push with), which covers a registration from before that link. Best
+      // effort — the sign-out itself has already happened.
       const keepDevice = typeof req.query.keep_device === 'string' ? req.query.keep_device.trim().slice(0, 200) : '';
       const pushDevicesDisabled = keepDevice
         ? await disableOtherDevices(config, user.id, keepDevice).catch(() => 0)

@@ -11,13 +11,25 @@
   and that key is not exportable, so a transferred copy would be ciphertext
   nothing can read. Excluding it means the new device asks the operator to
   sign in, which is the honest outcome, rather than restoring a session that
-  silently cannot work.
+  silently cannot work. The conversations kept in databases/ and this phone's
+  push registration in files/ are not encrypted, and are this phone's alone.
+
+  Every domain by name: each is copied on its own, and `root` is only what is
+  left of the data directory beside the others.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
     </device-transfer>
 </data-extraction-rules>

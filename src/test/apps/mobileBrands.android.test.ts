@@ -331,3 +331,28 @@ describe('CI builds and tests both brands', () => {
     expect(shots).toContain('roborazzi/webyar');
   });
 });
+
+// android:allowBackup="false" does not cover a move to a new phone (Android
+// 12 and later), and each part of the app's data is copied on its own: leaving
+// out `root` alone still copies databases/ and files/, where the conversations
+// kept on the phone and its push registration live.
+describe("the app's data stays on the phone it is on", () => {
+  const DOMAINS = ['root', 'file', 'database', 'sharedpref', 'external'];
+  const excluded = (xml: string) => [...xml.matchAll(/<exclude domain="(\w+)"/g)].map((m) => m[1]).sort();
+  const section = (xml: string, tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(xml)?.[1] ?? '';
+  const rules = read(`${MAIN}/res/xml/data_extraction_rules.xml`).replace(/<!--[\s\S]*?-->/g, '');
+
+  it.each(['cloud-backup', 'device-transfer'])('no part of it goes with a %s', (tag) => {
+    expect(excluded(section(rules, tag))).toEqual([...DOMAINS].sort());
+    expect(rules).not.toContain('<include');
+  });
+
+  it('nor by the older rules, and the manifest names both files', () => {
+    const older = read(`${MAIN}/res/xml/backup_rules.xml`);
+    expect(excluded(older)).toEqual([...DOMAINS].sort());
+    const manifest = read(`${MAIN}/AndroidManifest.xml`);
+    expect(manifest).toContain('android:allowBackup="false"');
+    expect(manifest).toContain('android:dataExtractionRules="@xml/data_extraction_rules"');
+    expect(manifest).toContain('android:fullBackupContent="@xml/backup_rules"');
+  });
+});

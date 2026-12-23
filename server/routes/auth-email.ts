@@ -26,6 +26,7 @@ import {
   EmailOtpRateLimitedError,
 } from '../services/auth/emailOtp.js';
 import { getClientIp } from '../utils/clientIp.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 
 export const authEmailRouter = Router();
@@ -232,6 +233,7 @@ authEmailRouter.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Invalid or expired token' });
     }
 
+    void disconnectMember(config, redeemed.redeemed_user_id);
     // The new password works at once, also where the old one was mistyped.
     forgetLoginFailures(redeemed.redeemed_email);
 

@@ -412,9 +412,16 @@ export class CentrifugoDriver {
   }
 
   /** Server-to-server publish (used by backend to broadcast new messages, optional). */
+  publish(channel: string, data: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+    return this.command('publish', { channel, data });
+  }
 
+  /** Closes every connection of `user` on the whole cluster; `disconnect.code` tells the client whether to come back. */
+  disconnect(user: string, disconnect: { code: number; reason: string }): Promise<{ ok: boolean; error?: string }> {
+    return this.command('disconnect', { user, disconnect });
+  }
 
-  async publish(channel: string, data: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  private async command(method: string, params: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
     if (!this.cfg.api_url || !this.cfg.api_key) {
       return { ok: false, error: 'Centrifugo API not configured' };
     }
@@ -427,7 +434,7 @@ export class CentrifugoDriver {
           'Content-Type': 'application/json',
           'X-API-Key': this.cfg.api_key,
         },
-        body: JSON.stringify({ method: 'publish', params: { channel, data } }),
+        body: JSON.stringify({ method, params }),
         signal: ctrl.signal,
       });
       clearTimeout(timeout);
@@ -442,7 +449,7 @@ export class CentrifugoDriver {
       }
       return { ok: true };
     } catch (err: any) {
-      return { ok: false, error: err?.message || 'Publish failed' };
+      return { ok: false, error: err?.message || `${method} failed` };
     }
   }
 }

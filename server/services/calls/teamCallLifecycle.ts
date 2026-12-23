@@ -625,20 +625,23 @@ export async function onTeamCallRoomListed(
  * sessions go. Otherwise the colleague's phones ring on to the expiry, or
  * an answered call leaves them in an empty room. Covers every client (the
  * iPhone, Android and the web panel) alike. Resolves with the number of
- * calls ended; throws on a failed read.
+ * calls ended; throws on a failed read. With [workspaceId], only that
+ * workspace's calls (the member was suspended or removed there).
  */
-export async function endTeamCallsOfMember(config: ServerConfig, userId: string): Promise<number> {
+export async function endTeamCallsOfMember(
+  config: ServerConfig,
+  userId: string,
+  workspaceId: string | null = null,
+): Promise<number> {
   const sb = getServiceClient(config);
-  const [asCaller, asCallee] = await Promise.all([
-    sb.from('call_sessions').select(TEAM_CALL_COLUMNS)
+  const liveCallsAs = (side: 'caller_user_id' | 'callee_user_id') => {
+    const query = sb.from('call_sessions').select(TEAM_CALL_COLUMNS)
       .eq('entry_source', TEAM_CALL_ENTRY_SOURCE)
       .in('state', [...TEAM_CALL_LIVE_STATES])
-      .eq('metadata->team_call->>caller_user_id', userId),
-    sb.from('call_sessions').select(TEAM_CALL_COLUMNS)
-      .eq('entry_source', TEAM_CALL_ENTRY_SOURCE)
-      .in('state', [...TEAM_CALL_LIVE_STATES])
-      .eq('metadata->team_call->>callee_user_id', userId),
-  ]);
+      .eq(`metadata->team_call->>${side}`, userId);
+    return workspaceId ? query.eq('workspace_id', workspaceId) : query;
+  };
+  const [asCaller, asCallee] = await Promise.all([liveCallsAs('caller_user_id'), liveCallsAs('callee_user_id')]);
   for (const read of [asCaller, asCallee]) {
     if (read.error) throw new Error(`team_call_read_failed: ${read.error.message}`);
   }
@@ -661,7 +664,7 @@ export async function endTeamCallsOfMember(config: ServerConfig, userId: string)
       if (move.moved) ended += 1;
     } catch (err) {
       // One call that cannot be moved never keeps the others live.
-      console.warn('[team-calls] ending a call of a deleted account failed', row.id, err instanceof Error ? err.message : err);
+      console.warn('[team-calls] ending a member\'s call failed', row.id, err instanceof Error ? err.message : err);
     }
   }
   return ended;

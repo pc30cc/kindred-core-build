@@ -94,6 +94,8 @@ export interface ScopeProgress {
   verified: boolean;
   /** Consecutive failed ticks against this scope; reset by any successful listing. */
   failures?: number;
+  /** Listing calls so far; counted out for a storage the workspace runs itself (OWN_STORAGE_MAX_LISTINGS). */
+  listings?: number;
 }
 
 export type ScopeCleanupState = Record<string, ScopeProgress>;
@@ -134,6 +136,15 @@ export function emptyScopeProgress(status: ScopeProgressStatus): ScopeProgress {
 
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 
+/**
+ * A storage the workspace runs itself (`untrustedEndpoint`) holds its exports
+ * only, one page of files, in an account that stays the workspace's. One whose
+ * listing never ends, or that answers so slowly that a tick's deletes do not,
+ * is given up like an unreachable one: other workspaces' jobs are waiting.
+ */
+export const OWN_STORAGE_MAX_LISTINGS = 20;
+export const OWN_STORAGE_TICK_MS = 2 * 60_000;
+
 function findDoneScopeWithFingerprint(state: ScopeCleanupState, fingerprint: string): string | null {
   for (const [name, progress] of Object.entries(state)) {
     if (progress?.status === 'done' && progress.fingerprint === fingerprint && !progress.dedup_of) return name;
@@ -147,10 +158,12 @@ async function deleteKeysWithRetry(
   maxAttemptsPerKey: number,
   heartbeat: () => Promise<boolean>,
   heartbeatIntervalMs: number,
-): Promise<{ deleted: number; failedKey?: string; failedError?: string; failedStatus?: number; fencedOut?: boolean }> {
+): Promise<{ deleted: number; failedKey?: string; failedError?: string; failedStatus?: number; fencedOut?: boolean; giveUp?: boolean }> {
   let deleted = 0;
   let lastHeartbeat = Date.now();
+  const endAt = config.untrustedEndpoint ? Date.now() + OWN_STORAGE_TICK_MS : Infinity;
   for (const key of keys) {
+    if (Date.now() > endAt) return { deleted, failedKey: key, failedError: 'the deletes take too long', giveUp: true };
     if (Date.now() - lastHeartbeat > heartbeatIntervalMs) {
       const stillHeld = await heartbeat();
       if (!stillHeld) return { deleted, fencedOut: true };
@@ -160,10 +173,16 @@ async function deleteKeysWithRetry(
     let lastError: string | undefined;
     let lastStatus: number | undefined;
     for (let attempt = 1; attempt <= maxAttemptsPerKey && !ok; attempt++) {
-      const del = await deleteWithConfig(config, key);
-      ok = del.success;
-      lastError = del.error;
-      lastStatus = del.httpStatus;
+      try {
+        const del = await deleteWithConfig(config, key);
+        ok = del.success;
+        lastError = del.error;
+        lastStatus = del.httpStatus;
+      } catch (err) {
+        // No answer in time, or no connection: a failed attempt like any other.
+        lastError = err instanceof Error ? err.message : String(err);
+        lastStatus = undefined;
+      }
     }
     if (!ok) return { deleted, failedKey: key, failedError: lastError, failedStatus: lastStatus };
     deleted++;
@@ -183,13 +202,14 @@ async function recordScopeFailure(
   message: string,
   httpStatus: number | undefined,
   persist: (state: ScopeCleanupState) => Promise<void>,
+  giveUp = false,
 ): Promise<boolean> {
   const failures = (progress.failures ?? 0) + 1;
   const refused = httpStatus === 401 || httpStatus === 403;
   state[scopeName] = progress;
   progress.failures = failures;
   progress.error = message;
-  if (refused || failures >= MAX_SCOPE_FAILURES) {
+  if (giveUp || refused || failures >= MAX_SCOPE_FAILURES) {
     progress.status = 'skipped_unreachable';
     progress.cursor = null;
     console.warn(
@@ -244,11 +264,17 @@ export async function runScopeCleanupTick(ctx: ScopeCleanupContext): Promise<Sco
 
     const fingerprint = storageConfigFingerprint(resolution.config);
 
+    if (existing && resolution.config.untrustedEndpoint && (existing.listings ?? 0) >= OWN_STORAGE_MAX_LISTINGS) {
+      await recordScopeFailure(state, scope.name, existing, `scope ${scope.name}: the listing does not end`, undefined, persist, true);
+      continue;
+    }
+
     // ── Verification pass on a 'done'-but-unverified scope ──
     if (existing?.status === 'done' && !existing.verified) {
       const drift = driftMessage(scope.name, existing.fingerprint, fingerprint);
       if (drift) return { kind: 'error', message: drift };
 
+      existing.listings = (existing.listings ?? 0) + 1;
       const listing = await listWithConfig(resolution.config, prefix, undefined);
       if (!listing.success) {
         const message = `scope ${scope.name} verification listing failed: ${listing.error ?? 'unknown'}`;
@@ -269,7 +295,7 @@ export async function runScopeCleanupTick(ctx: ScopeCleanupContext): Promise<Sco
       existing.objects_deleted += delResult.deleted;
       if (delResult.failedKey) {
         const message = `scope ${scope.name}: failed to delete late-written object ${delResult.failedKey}: ${delResult.failedError ?? 'unknown'}`;
-        if (await recordScopeFailure(state, scope.name, existing, message, delResult.failedStatus, persist)) continue;
+        if (await recordScopeFailure(state, scope.name, existing, message, delResult.failedStatus, persist, delResult.giveUp)) continue;
         return { kind: 'error', message };
       }
       existing.objects_found += keys.length;
@@ -301,6 +327,7 @@ export async function runScopeCleanupTick(ctx: ScopeCleanupContext): Promise<Sco
       cur = existing;
     }
 
+    cur.listings = (cur.listings ?? 0) + 1;
     const listing = await listWithConfig(resolution.config, prefix, cur.cursor ?? undefined);
     if (!listing.success) {
       const message = `scope ${scope.name} listing failed: ${listing.error ?? 'unknown'}`;
@@ -315,7 +342,7 @@ export async function runScopeCleanupTick(ctx: ScopeCleanupContext): Promise<Sco
     cur.objects_deleted += delResult.deleted;
     if (delResult.failedKey) {
       const message = `scope ${scope.name}: failed to delete ${delResult.failedKey}: ${delResult.failedError ?? 'unknown'}`;
-      if (await recordScopeFailure(state, scope.name, cur, message, delResult.failedStatus, persist)) continue;
+      if (await recordScopeFailure(state, scope.name, cur, message, delResult.failedStatus, persist, delResult.giveUp)) continue;
       return { kind: 'error', message };
     }
     cur.objects_found += keys.length;

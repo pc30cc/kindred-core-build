@@ -366,7 +366,8 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
   if (job.expires_at && new Date(job.expires_at) < new Date()) {
     return res.status(410).json({ error: 'Export expired' });
   }
-  if ((job.download_count ?? 0) >= 3) {
+  const downloads: number = job.download_count ?? 0;
+  if (downloads >= 3) {
     return res.status(429).json({ error: 'Download limit reached' });
   }
 
@@ -374,6 +375,18 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
   if (!job.download_token_hash || expectedHash !== job.download_token_hash) {
     return res.status(403).json({ error: 'Invalid token' });
   }
+
+  // Single use: the token is spent, and the download counted, by the one
+  // update that accepts it, before the file is read.
+  const { data: taken, error: takeError } = await sb
+    .from('privacy_jobs')
+    .update({ download_token_hash: null, download_count: downloads + 1 })
+    .eq('id', job.id)
+    .eq('download_token_hash', expectedHash)
+    .eq('download_count', downloads)
+    .select('id');
+  if (takeError) return res.status(500).json({ error: 'Internal server error' });
+  if (!taken?.length) return res.status(403).json({ error: 'Invalid token' });
 
   // Resolve artifact bytes — provider-based for new jobs, legacy local
   // disk for jobs created before the storage-provider refactor.
@@ -389,7 +402,7 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
       // unchanged policy). Provider name mismatch falls through to a
       // 410 below.
       if (policy.provider === job.artifact_storage_provider) {
-        const dl = await downloadWithConfig(policy.config, job.artifact_storage_key);
+        const dl = await downloadWithConfig(policy.config, job.artifact_storage_key, { maxBytes: Number(job.artifact_size_bytes) || undefined });
         if (dl.success && dl.data) buf = dl.data;
       }
     } catch {
@@ -399,13 +412,15 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
     // Legacy on-disk artifact (pre-refactor jobs)
     buf = readLegacyArtifact(job.id);
   }
-  if (!buf) return res.status(410).json({ error: 'Artifact missing' });
-
-  // Single-use: invalidate the token immediately + bump count.
-  await sb
-    .from('privacy_jobs')
-    .update({ download_token_hash: null, download_count: (job.download_count ?? 0) + 1 })
-    .eq('id', job.id);
+  if (!buf) {
+    // Nothing was downloaded: the count goes back, the token stays spent.
+    await sb
+      .from('privacy_jobs')
+      .update({ download_count: downloads })
+      .eq('id', job.id)
+      .eq('download_count', downloads + 1);
+    return res.status(410).json({ error: 'Artifact missing' });
+  }
 
   await writePrivacyAudit(config, {
     workspaceId: job.workspace_id,
@@ -417,14 +432,17 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
   });
 
   // Auto-purge after first download — through whichever store actually holds it.
+  // The row forgets the file only once it is gone: one that is still there is
+  // the TTL sweep's (privacy/expirySweep.ts), which finds it by its key.
+  let gone = false;
   if (job.artifact_storage_provider && job.artifact_storage_key) {
     try {
       const policy = await resolvePrivacyStoragePolicy(config, job.workspace_id);
       if (policy.provider === job.artifact_storage_provider) {
-        await deleteWithConfig(policy.config, job.artifact_storage_key);
+        gone = (await deleteWithConfig(policy.config, job.artifact_storage_key)).success;
         // Mirror expirySweep.ts's symmetric delete-side logging — see
         // server/services/storage/categoryPolicy.ts's 'privacy_export' entry.
-        if (job.workspace_id) {
+        if (gone && job.workspace_id) {
           await logWorkspaceStorageUsage(config, {
             workspaceId: job.workspace_id,
             providerName: policy.provider,
@@ -436,15 +454,18 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
         }
       }
     } catch {
-      // best-effort delete; TTL sweep will retry later
+      // best-effort delete; the TTL sweep retries it
     }
   } else {
     deleteLegacyArtifact(job.id);
+    gone = true;
   }
-  await sb
-    .from('privacy_jobs')
-    .update({ artifact_path: null, artifact_storage_key: null })
-    .eq('id', job.id);
+  if (gone) {
+    await sb
+      .from('privacy_jobs')
+      .update({ artifact_path: null, artifact_storage_key: null })
+      .eq('id', job.id);
+  }
 
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="privacy-export-${job.id}.zip"`);

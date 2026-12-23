@@ -20,6 +20,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { checkOutboundUrl } from '../../../shared/net/hostGuard.js';
 import { assertOwnerScopedKey, assertSafeObjectKey, assertSafeStorageKey, isFolderLikeKey, isKnownLegacyStorageKey, LEGACY_USER_AVATAR_PATTERN, ownerRoot, StorageKeyError, type StorageOwner } from './keys.js';
+import { providerRequest, readBytes, readErrorText, readText } from './providerRequest.js';
 import { withOwnerWriteLease } from './writerLease.js';
 import {
   readStoragePool, replicaEntries, persistReplicaSync, markReplicaDirty, markReplicationUncertain,
@@ -50,7 +51,8 @@ export interface StorageConfig {
    * override, services/privacy/storageResolver.ts) and not from the
    * platform. Its S3 requests never follow a redirect: an https endpoint that
    * answers 3xx could otherwise send the server to an address inside its own
-   * network and hand the body back to the caller.
+   * network and hand the body back to the caller. And its answers are read
+   * within the limits of `answerLimits`.
    */
   untrustedEndpoint?: boolean;
 }
@@ -296,19 +298,37 @@ function validateFile(data: Buffer, contentType: string, maxSizeMB?: number): st
  */
 const PROVIDER_UPLOAD_TIMEOUT_MS = 120_000;
 
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number = PROVIDER_UPLOAD_TIMEOUT_MS): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`provider request timed out after ${timeoutMs}ms`);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
+/** How long a provider may take for an answer other than an upload's, and how much of it is read. */
+interface AnswerLimits {
+  /** A delete, or one page of a listing. */
+  metadataMs: number;
+  listingBytes: number;
+  downloadMs: number;
+  /** A download whose caller states no length of its own (`maxBytes`). */
+  downloadBytes: number;
+}
+
+const MB = 1024 * 1024;
+
+/**
+ * The platform's own storage: every call ends, and a file is read at whatever
+ * length it was stored (recordings and database backups are long).
+ */
+const PLATFORM_ANSWERS: AnswerLimits = {
+  metadataMs: 60_000, listingBytes: 256 * MB, downloadMs: 30 * 60_000, downloadBytes: Infinity,
+};
+
+/**
+ * A storage a workspace runs itself (`untrustedEndpoint`): its answers are
+ * whatever that host sends, and one process serves everyone, so they are read
+ * up to what a real answer needs and no further.
+ */
+const WORKSPACE_ANSWERS: AnswerLimits = {
+  metadataMs: 15_000, listingBytes: 8 * MB, downloadMs: 5 * 60_000, downloadBytes: 500 * MB,
+};
+
+function answerLimits(config: StorageConfig): AnswerLimits {
+  return config.untrustedEndpoint ? WORKSPACE_ANSWERS : PLATFORM_ANSWERS;
 }
 
 /**
@@ -358,7 +378,7 @@ async function bunnyUpload(config: StorageConfig, req: ProviderUploadRequest): P
   const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
 
-  const res = await fetchWithTimeout(storageObjectUrl(baseUrl, req.fileKey), {
+  const failure = await providerRequest(storageObjectUrl(baseUrl, req.fileKey), {
     method: 'PUT',
     headers: {
       'AccessKey': config.apiKey!,
@@ -369,11 +389,9 @@ async function bunnyUpload(config: StorageConfig, req: ProviderUploadRequest): P
     // `Uint8Array<ArrayBufferLike>`). Copy the exact same bytes into a fresh
     // `ArrayBuffer` so the payload is byte-identical and the type checks.
     body: new Uint8Array(req.data).buffer,
-  });
+  }, PROVIDER_UPLOAD_TIMEOUT_MS, (res) => (res.ok ? null : `BunnyCDN upload failed: ${res.statusText}`));
 
-  if (!res.ok) {
-    return { success: false, error: `BunnyCDN upload failed: ${res.statusText}` };
-  }
+  if (failure) return { success: false, error: failure };
 
   // Same derivation as bunnyGetUrl() below, `publicBase()` included. Without
   // it an operator-typed `cdn_url` with no scheme produced a URL that is not
@@ -383,11 +401,10 @@ async function bunnyUpload(config: StorageConfig, req: ProviderUploadRequest): P
   return { success: true, url: `${cdnBase}/${req.fileKey}`, fileKey: req.fileKey };
 }
 
-/**
- * A ceiling for Bunny's delete and listing calls. A hung call used to keep a
- * deletion worker on its lease indefinitely (the uploads already had one).
- */
-const PROVIDER_METADATA_TIMEOUT_MS = 60_000;
+/** What a delete answered. */
+function deleteOutcome(res: Response): StorageResult {
+  return { success: res.ok, error: res.ok ? undefined : `Delete failed: ${res.statusText}`, httpStatus: res.ok ? undefined : res.status };
+}
 
 async function bunnyDelete(config: StorageConfig, fileKey: string): Promise<StorageResult> {
   // Bunny deletes a path ending in `/` recursively: a folder-like key (the
@@ -399,12 +416,10 @@ async function bunnyDelete(config: StorageConfig, fileKey: string): Promise<Stor
   const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
 
-  const res = await fetchWithTimeout(storageObjectUrl(baseUrl, fileKey), {
+  return providerRequest(storageObjectUrl(baseUrl, fileKey), {
     method: 'DELETE',
     headers: { 'AccessKey': config.apiKey! },
-  }, PROVIDER_METADATA_TIMEOUT_MS);
-
-  return { success: res.ok, error: res.ok ? undefined : `Delete failed: ${res.statusText}`, httpStatus: res.ok ? undefined : res.status };
+  }, answerLimits(config).metadataMs, deleteOutcome);
 }
 
 /**
@@ -447,22 +462,28 @@ async function bunnyList(config: StorageConfig, prefix: string): Promise<ListRes
       return { success: false, error: `bunnyList exceeded ${MAX_DIRS} directory walks under ${prefix}` };
     }
     const dir = dirsToWalk.shift()!;
-    let res: Response;
+    const { metadataMs, listingBytes } = answerLimits(config);
+    let page: { ok: boolean; status: number; statusText: string; body: string | null };
     try {
-      res = await fetchWithTimeout(storageObjectUrl(baseUrl, dir), {
+      page = await providerRequest(storageObjectUrl(baseUrl, dir), {
         method: 'GET',
         headers: { AccessKey: config.apiKey!, Accept: 'application/json' },
-      }, PROVIDER_METADATA_TIMEOUT_MS);
+      }, metadataMs, async (res) => ({
+        ok: res.ok, status: res.status, statusText: res.statusText, body: res.ok ? await readText(res, listingBytes) : null,
+      }));
     } catch (err) {
       return { success: false, error: `BunnyCDN list failed: ${err instanceof Error ? err.message : String(err)}` };
     }
-    if (!res.ok) {
-      if (res.status === 404) continue; // empty/nonexistent directory — nothing under it
-      return { success: false, error: `BunnyCDN list failed: ${res.status} ${res.statusText}`, httpStatus: res.status };
+    if (!page.ok) {
+      if (page.status === 404) continue; // empty/nonexistent directory — nothing under it
+      return { success: false, error: `BunnyCDN list failed: ${page.status} ${page.statusText}`, httpStatus: page.status };
     }
     // An answer that is not a JSON array is a failure, never "empty": the
     // scope cleanup marks a scope verified empty on an empty listing.
-    const entries = (await res.json().catch(() => null)) as BunnyListEntry[] | null;
+    let entries: BunnyListEntry[] | null = null;
+    try {
+      entries = page.body === null ? null : JSON.parse(page.body) as BunnyListEntry[];
+    } catch { /* not JSON: refused below */ }
     if (!Array.isArray(entries)) {
       return { success: false, error: `BunnyCDN list failed: unreadable listing for ${dir}` };
     }
@@ -639,19 +660,16 @@ async function s3Upload(config: StorageConfig, req: ProviderUploadRequest): Prom
   const url = storageObjectUrl(s3BucketBase(config), req.fileKey);
   const headers = signS3Request('PUT', url, config, req.contentType, req.data);
 
-  const res = await fetchWithTimeout(url, {
+  const failure = await providerRequest(url, {
     method: 'PUT',
     ...s3RedirectPolicy(config),
     headers: { ...headers, 'Content-Type': req.contentType },
     // Same as bunnyUpload: an `ArrayBuffer` holding the identical bytes that
     // were just signed above, purely to satisfy `BodyInit` typing.
     body: new Uint8Array(req.data).buffer,
-  });
+  }, PROVIDER_UPLOAD_TIMEOUT_MS, async (res) => (res.ok ? null : `S3 upload failed: ${res.status} ${await readErrorText(res)}`));
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    return { success: false, error: `S3 upload failed: ${res.status} ${text.slice(0, 200)}` };
-  }
+  if (failure) return { success: false, error: failure };
 
   const publicUrl = config.cdnUrl
     ? `${publicBase(config.cdnUrl)}/${req.fileKey}`
@@ -664,8 +682,7 @@ async function s3Delete(config: StorageConfig, fileKey: string): Promise<Storage
   const url = storageObjectUrl(s3BucketBase(config), fileKey);
   const headers = signS3Request('DELETE', url, config);
 
-  const res = await fetch(url, { method: 'DELETE', headers, ...s3RedirectPolicy(config) });
-  return { success: res.ok, error: res.ok ? undefined : `Delete failed: ${res.statusText}`, httpStatus: res.ok ? undefined : res.status };
+  return providerRequest(url, { method: 'DELETE', headers, ...s3RedirectPolicy(config) }, answerLimits(config).metadataMs, deleteOutcome);
 }
 
 function s3GetUrl(config: StorageConfig, fileKey: string): string {
@@ -688,12 +705,19 @@ async function s3List(config: StorageConfig, prefix: string, cursor?: string): P
   const url = `${s3BucketBase(config)}?${s3QueryString(params)}`;
   const headers = signS3Request('GET', url, config);
 
-  const res = await fetch(url, { method: 'GET', headers, ...s3RedirectPolicy(config) });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    return { success: false, error: `S3 list failed: ${res.status} ${text.slice(0, 200)}`, httpStatus: res.status };
+  const { metadataMs, listingBytes } = answerLimits(config);
+  let page: ListResult | { xml: string };
+  try {
+    page = await providerRequest(url, { method: 'GET', headers, ...s3RedirectPolicy(config) }, metadataMs, async (res) => {
+      if (!res.ok) return { success: false, error: `S3 list failed: ${res.status} ${await readErrorText(res)}`, httpStatus: res.status };
+      const xml = await readText(res, listingBytes);
+      return xml === null ? { success: false, error: 'S3 list failed: the answer is longer than a listing can be' } : { xml };
+    });
+  } catch (err) {
+    return { success: false, error: `S3 list failed: ${err instanceof Error ? err.message : String(err)}` };
   }
-  const xml = await res.text();
+  if (!('xml' in page)) return page;
+  const { xml } = page;
   const keys = extractXmlTags(xml, 'Key');
   const isTruncated = extractXmlTags(xml, 'IsTruncated')[0] === 'true';
   const nextToken = extractXmlTags(xml, 'NextContinuationToken')[0];
@@ -808,6 +832,23 @@ function parseSingleRange(range: string, totalSize?: number): { start: number; e
   return { start, end };
 }
 
+const LONGER_THAN_EXPECTED = 'the stored file is longer than expected';
+
+/** A provider's 200 (whole file) or 206 (slice). */
+async function readRange(res: Response, maxBytes: number): Promise<RangedDownloadResult> {
+  const buf = await readBytes(res, maxBytes);
+  if (!buf) return { success: false, error: LONGER_THAN_EXPECTED };
+  const cl = res.headers.get('content-length');
+  return {
+    success: true,
+    status: res.status,
+    data: buf,
+    contentLength: cl ? Number(cl) : buf.length,
+    contentRange: res.headers.get('content-range') || undefined,
+    acceptRanges: res.status === 206 || /bytes/i.test(res.headers.get('accept-ranges') || ''),
+  };
+}
+
 async function bunnyDownloadRange(
   config: StorageConfig,
   fileKey: string,
@@ -817,21 +858,10 @@ async function bunnyDownloadRange(
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
   const headers: Record<string, string> = { 'AccessKey': config.apiKey! };
   if (rangeHeader) headers['Range'] = rangeHeader;
-  const res = await fetch(storageObjectUrl(baseUrl, fileKey), { method: 'GET', headers });
-  if (!res.ok && res.status !== 206) {
-    return { success: false, status: res.status, error: `BunnyCDN download failed: ${res.statusText}` };
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  const cr = res.headers.get('content-range') || undefined;
-  const cl = res.headers.get('content-length');
-  return {
-    success: true,
-    status: res.status,
-    data: buf,
-    contentLength: cl ? Number(cl) : buf.length,
-    contentRange: cr,
-    acceptRanges: res.status === 206 || /bytes/i.test(res.headers.get('accept-ranges') || ''),
-  };
+  const { downloadMs, downloadBytes } = answerLimits(config);
+  return providerRequest(storageObjectUrl(baseUrl, fileKey), { method: 'GET', headers }, downloadMs, (res) => (
+    res.ok ? readRange(res, downloadBytes) : { success: false, status: res.status, error: `BunnyCDN download failed: ${res.statusText}` }
+  ));
 }
 
 async function s3DownloadRange(
@@ -843,21 +873,10 @@ async function s3DownloadRange(
   const baseHeaders = signS3Request('GET', url, config);
   const headers: Record<string, string> = { ...baseHeaders };
   if (rangeHeader) headers['Range'] = rangeHeader;
-  const res = await fetch(url, { method: 'GET', headers, ...s3RedirectPolicy(config) });
-  if (!res.ok && res.status !== 206) {
-    return { success: false, status: res.status, error: `S3 download failed: ${res.status}` };
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  const cr = res.headers.get('content-range') || undefined;
-  const cl = res.headers.get('content-length');
-  return {
-    success: true,
-    status: res.status,
-    data: buf,
-    contentLength: cl ? Number(cl) : buf.length,
-    contentRange: cr,
-    acceptRanges: res.status === 206 || /bytes/i.test(res.headers.get('accept-ranges') || ''),
-  };
+  const { downloadMs, downloadBytes } = answerLimits(config);
+  return providerRequest(url, { method: 'GET', headers, ...s3RedirectPolicy(config) }, downloadMs, (res) => (
+    res.ok ? readRange(res, downloadBytes) : { success: false, status: res.status, error: `S3 download failed: ${res.status}` }
+  ));
 }
 
 async function localDownloadRange(
@@ -947,25 +966,30 @@ export async function downloadFileRange(
   return handler(storageConfig, fileKey, rangeHeader);
 }
 
-async function bunnyDownload(config: StorageConfig, fileKey: string): Promise<DownloadResult> {
-  const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
-  const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
-  const res = await fetch(storageObjectUrl(baseUrl, fileKey), {
-    method: 'GET',
-    headers: { 'AccessKey': config.apiKey! },
-  });
-  if (!res.ok) return { success: false, error: `BunnyCDN download failed: ${res.statusText}` };
-  const buf = Buffer.from(await res.arrayBuffer());
-  return { success: true, data: buf };
+async function readFile(res: Response, maxBytes: number): Promise<DownloadResult> {
+  const data = await readBytes(res, maxBytes);
+  return data ? { success: true, data } : { success: false, error: LONGER_THAN_EXPECTED };
 }
 
-async function s3Download(config: StorageConfig, fileKey: string): Promise<DownloadResult> {
+async function bunnyDownload(config: StorageConfig, fileKey: string, maxBytes?: number): Promise<DownloadResult> {
+  const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
+  const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
+  const { downloadMs, downloadBytes } = answerLimits(config);
+  return providerRequest(storageObjectUrl(baseUrl, fileKey), {
+    method: 'GET',
+    headers: { 'AccessKey': config.apiKey! },
+  }, downloadMs, (res) => (
+    res.ok ? readFile(res, maxBytes ?? downloadBytes) : { success: false, error: `BunnyCDN download failed: ${res.statusText}` }
+  ));
+}
+
+async function s3Download(config: StorageConfig, fileKey: string, maxBytes?: number): Promise<DownloadResult> {
   const url = storageObjectUrl(s3BucketBase(config), fileKey);
   const headers = signS3Request('GET', url, config);
-  const res = await fetch(url, { method: 'GET', headers, ...s3RedirectPolicy(config) });
-  if (!res.ok) return { success: false, error: `S3 download failed: ${res.status}` };
-  const buf = Buffer.from(await res.arrayBuffer());
-  return { success: true, data: buf };
+  const { downloadMs, downloadBytes } = answerLimits(config);
+  return providerRequest(url, { method: 'GET', headers, ...s3RedirectPolicy(config) }, downloadMs, (res) => (
+    res.ok ? readFile(res, maxBytes ?? downloadBytes) : { success: false, error: `S3 download failed: ${res.status}` }
+  ));
 }
 
 async function localDownload(config: StorageConfig, fileKey: string): Promise<DownloadResult> {
@@ -978,7 +1002,7 @@ async function localDownload(config: StorageConfig, fileKey: string): Promise<Do
   }
 }
 
-const downloadHandlers: Record<string, (config: StorageConfig, key: string) => Promise<DownloadResult>> = {
+const downloadHandlers: Record<string, (config: StorageConfig, key: string, maxBytes?: number) => Promise<DownloadResult>> = {
   bunny_storage: bunnyDownload,
   s3: s3Download,
   arvan_storage: s3Download,
@@ -1695,13 +1719,18 @@ export async function uploadWithConfig(
   return handler(storageConfig, req);
 }
 
+/**
+ * `maxBytes` is the length the caller knows the file has: an answer that goes
+ * on after it is not the file, and is refused without being read further.
+ */
 export async function downloadWithConfig(
   storageConfig: StorageConfig,
   fileKey: string,
+  opts?: { maxBytes?: number },
 ): Promise<DownloadResult> {
   const handler = downloadHandlers[storageConfig.provider];
   if (!handler) return { success: false, error: `Unsupported provider: ${storageConfig.provider}` };
-  return handler(storageConfig, fileKey);
+  return handler(storageConfig, fileKey, opts?.maxBytes);
 }
 
 /**

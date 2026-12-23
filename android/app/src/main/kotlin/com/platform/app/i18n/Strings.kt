@@ -10,7 +10,7 @@ package com.platform.app.i18n
 // product never reads the device language — the operator picks one and it
 // sticks — so locale resolution is not wanted here either.
 //
-// 466 of 486 strings are generated.
+// 468 of 488 strings are generated.
 // These are hand-written in StringsManual.kt because they are logic rather
 // than copy:
 //   resetSentDetail — takes more than a language
@@ -996,6 +996,13 @@ object Str {
         Language.EN -> "Use at least 8 characters."
         Language.FA -> "دست‌کم ۸ نویسه بگذارید."
         Language.TR -> "En az 8 karakter kullanın."
+    }
+
+    /** The server refused a password change because of the first field. */
+    fun currentPasswordWrong(l: Language): String = when (l) {
+        Language.EN -> "The current password is not right."
+        Language.FA -> "رمز عبور فعلی درست نیست."
+        Language.TR -> "Mevcut parola doğru değil."
     }
 
     fun activeSessions(l: Language): String = when (l) {

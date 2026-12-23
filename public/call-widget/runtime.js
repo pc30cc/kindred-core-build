@@ -48,13 +48,13 @@
       talk_now: 'Talk now', callback: 'Callback', live_support: 'Live support', leave_details: 'Leave details', support: 'Support', required: 'Required',
       operators_available: 'Operators available', callback_desk: 'Callback desk', loading: 'Loading…', offline: 'Offline',
       leave_callback_request: 'Leave a callback request', offline_copy: 'Our team is offline right now, but we can call you back.', offline_title: 'We are offline', offline_message: 'Our team is offline right now. Please try again later.', request_callback: 'Request callback',
-      live_now: 'Live now', channels: 'Voice · Video · Callback', talk_to_team: 'Talk to our team', online_copy: 'Start a secure voice or video call with the next available operator.',
+      live_now: 'Live now', talk_to_team: 'Talk to our team', online_copy: 'Start a secure voice or video call with the next available operator.',
       voice_call: 'Voice call', video_call: 'Video call', request_callback_instead: 'Request a callback',
       you_are_next: 'You are next', holding_place: 'Holding your place', queue_copy_many: 'Your request is in the live call queue. Keep this window open while we connect the operator.', queue_copy_next: 'We are ringing the next available operator now.',
       ringing_operator: 'Ringing an operator', waiting_time: 'Waiting time', mute_sound: 'Mute sound', unmute_sound: 'Unmute sound', 
       queue_position: 'Queue position', eta: 'ETA', tired_waiting: 'Tired of waiting? We can call you back instead.', cancel_call: 'Cancel call',
-      call_accepted_connecting: 'Call accepted, connecting…', connected: 'Connected', operator_joining: 'Operator joining…', operator_connected: 'Operator connected', operator_left: 'Operator left the call.', reconnecting_media: 'Reconnecting media…', media_disconnected: 'Media disconnected.', connecting_av: 'Connecting audio/video…',
-      fallback: 'Call accepted. Please continue on the operator side.', media_not_configured: 'Call accepted, media connection is not configured yet.', provider_not_configured: 'Call accepted, but the media server URL is not configured. Please request a callback.', provider_not_supported: 'Call accepted, but this provider has no in-browser client.', media_client_missing: 'Media client is not loaded. Call room is ready but the browser client is missing.', media_client_invalid: 'Media client loaded but is incompatible with this widget.', loading_media_client: 'Loading media client…', mic_denied: 'Microphone permission denied. Please allow access and try again.', camera_denied: 'Camera permission denied. Audio call continues without video.', room_failed: 'Failed to connect to the call room: {error}', token_expired: 'Your session expired. Please end and start a new call.',
+      call_accepted_connecting: 'Call accepted, connecting…', operator_joining: 'Operator joining…', operator_connected: 'Operator connected', operator_left: 'Operator left the call.', reconnecting_media: 'Reconnecting media…', media_disconnected: 'Media disconnected.', connecting_av: 'Connecting audio/video…',
+      media_not_configured: 'Call accepted, media connection is not configured yet.', provider_not_configured: 'Call accepted, but the media server URL is not configured. Please request a callback.', provider_not_supported: 'Call accepted, but this provider has no in-browser client.', media_client_missing: 'Media client is not loaded. Call room is ready but the browser client is missing.', media_client_invalid: 'Media client loaded but is incompatible with this widget.', loading_media_client: 'Loading media client…', mic_denied: 'Microphone permission denied. Please allow access and try again.', camera_denied: 'Camera permission denied. Audio call continues without video.', room_failed: 'Failed to connect to the call room: {error}', token_expired: 'Your session expired. Please end and start a new call.',
       in_call: 'In call', connected_waiting: 'Connected, waiting', connecting: 'Connecting', recording_progress: 'Recording in progress', recording_may_start: 'Recording may start after the operator begins the call.', mute: 'Mute', unmute: 'Unmute', camera_off: 'Camera off', camera_on: 'Camera on', end: 'End',
       callback_scheduled: 'Callback scheduled', reach_out: 'Our team will reach out {when}.', asap: 'as soon as possible', video_callback: 'Video callback', phone_callback: 'Phone callback', reference: 'Reference', type: 'Type', done: 'Done', call_ended: 'Call ended.', unknown: 'unknown', back: 'Back',
       request_callback_title: 'Request a callback', callback_intro: 'Tell us how to reach you and our team calls back fast.', callback_type: 'Callback type', phone: 'Phone', video: 'Video', department: 'Department', known_contact: 'Known contact', contact_saved: 'Contact details already saved', subject: 'Subject', full_name: 'Full name', email: 'Email', phone_field: 'Phone', contact_required_note: 'Email or phone is required so we can reach you.', message_min: 'Message (min {n} chars)', message_optional: 'Message (optional)', message_placeholder: 'Briefly describe what you need help with…', when_call: 'When should we call?', schedule: 'Schedule', priority: 'Priority', normal: 'Normal', urgent: 'Urgent', consent_required: 'I consent to this call being recorded for quality and security.', call_may_record: 'This call may be recorded for quality and security.', start_call: 'Start call', send_request: 'Send request',
@@ -85,13 +85,13 @@
       talk_now: 'همین حالا تماس بگیرید', callback: 'درخواست تماس', live_support: 'پشتیبانی آنلاین', leave_details: 'ثبت اطلاعات', support: 'پشتیبانی', required: 'الزامی',
       operators_available: 'اپراتورها آماده‌اند', callback_desk: 'میز درخواست تماس', loading: 'در حال بارگذاری…', offline: 'آفلاین',
       leave_callback_request: 'درخواست تماس ثبت کنید', offline_copy: 'تیم ما الان آفلاین است، اما می‌توانیم با شما تماس بگیریم.', offline_title: 'در حال حاضر آفلاین هستیم', offline_message: 'تیم ما الان آفلاین است. لطفاً بعداً دوباره تلاش کنید.', request_callback: 'درخواست تماس',
-      live_now: 'آنلاین', channels: 'صوتی · تصویری · درخواست تماس', talk_to_team: 'با تیم ما صحبت کنید', online_copy: 'یک تماس صوتی یا تصویری امن را با اولین اپراتور آزاد شروع کنید.',
+      live_now: 'آنلاین', talk_to_team: 'با تیم ما صحبت کنید', online_copy: 'یک تماس صوتی یا تصویری امن را با اولین اپراتور آزاد شروع کنید.',
       voice_call: 'تماس صوتی', video_call: 'تماس تصویری', request_callback_instead: 'درخواست تماس',
       you_are_next: 'نفر بعدی شما هستید', holding_place: 'جای شما محفوظ است', queue_copy_many: 'درخواست شما در صف تماس زنده است. این پنجره را باز نگه دارید تا اپراتور متصل شود.', queue_copy_next: 'در حال زنگ زدن به اولین اپراتور آزاد هستیم.',
       ringing_operator: 'در حال زنگ زدن به اپراتور', waiting_time: 'زمان انتظار', mute_sound: 'بی‌صدا کردن زنگ', unmute_sound: 'فعال کردن صدا', 
       queue_position: 'جایگاه در صف', eta: 'زمان تقریبی', tired_waiting: 'از انتظار خسته شدید؟ می‌توانیم با شما تماس بگیریم.', cancel_call: 'لغو تماس',
-      call_accepted_connecting: 'تماس پذیرفته شد، در حال اتصال…', connected: 'متصل شد', operator_joining: 'اپراتور در حال ورود است…', operator_connected: 'اپراتور متصل شد', operator_left: 'اپراتور تماس را ترک کرد.', reconnecting_media: 'در حال اتصال مجدد رسانه…', media_disconnected: 'ارتباط رسانه قطع شد.', connecting_av: 'در حال اتصال صدا/تصویر…',
-      fallback: 'تماس پذیرفته شد. لطفاً از سمت اپراتور ادامه دهید.', media_not_configured: 'تماس پذیرفته شد، اما اتصال رسانه هنوز تنظیم نشده است.', provider_not_configured: 'تماس پذیرفته شد، اما آدرس سرور رسانه تنظیم نشده است. لطفاً درخواست تماس ثبت کنید.', provider_not_supported: 'تماس پذیرفته شد، اما این ارائه‌دهنده کلاینت مرورگری ندارد.', media_client_missing: 'کلاینت رسانه بارگذاری نشده است. اتاق تماس آماده است اما کلاینت مرورگر موجود نیست.', media_client_invalid: 'کلاینت رسانه بارگذاری شده با این ویجت سازگار نیست.', loading_media_client: 'در حال بارگذاری کلاینت رسانه…', mic_denied: 'دسترسی میکروفون رد شد. لطفاً اجازه دسترسی بدهید و دوباره تلاش کنید.', camera_denied: 'دسترسی دوربین رد شد. تماس صوتی بدون تصویر ادامه دارد.', room_failed: 'اتصال به اتاق تماس ناموفق بود: {error}', token_expired: 'جلسه شما منقضی شد. لطفاً تماس را پایان دهید و دوباره شروع کنید.',
+      call_accepted_connecting: 'تماس پذیرفته شد، در حال اتصال…', operator_joining: 'اپراتور در حال ورود است…', operator_connected: 'اپراتور متصل شد', operator_left: 'اپراتور تماس را ترک کرد.', reconnecting_media: 'در حال اتصال مجدد رسانه…', media_disconnected: 'ارتباط رسانه قطع شد.', connecting_av: 'در حال اتصال صدا/تصویر…',
+      media_not_configured: 'تماس پذیرفته شد، اما اتصال رسانه هنوز تنظیم نشده است.', provider_not_configured: 'تماس پذیرفته شد، اما آدرس سرور رسانه تنظیم نشده است. لطفاً درخواست تماس ثبت کنید.', provider_not_supported: 'تماس پذیرفته شد، اما این ارائه‌دهنده کلاینت مرورگری ندارد.', media_client_missing: 'کلاینت رسانه بارگذاری نشده است. اتاق تماس آماده است اما کلاینت مرورگر موجود نیست.', media_client_invalid: 'کلاینت رسانه بارگذاری شده با این ویجت سازگار نیست.', loading_media_client: 'در حال بارگذاری کلاینت رسانه…', mic_denied: 'دسترسی میکروفون رد شد. لطفاً اجازه دسترسی بدهید و دوباره تلاش کنید.', camera_denied: 'دسترسی دوربین رد شد. تماس صوتی بدون تصویر ادامه دارد.', room_failed: 'اتصال به اتاق تماس ناموفق بود: {error}', token_expired: 'جلسه شما منقضی شد. لطفاً تماس را پایان دهید و دوباره شروع کنید.',
       in_call: 'در تماس', connected_waiting: 'متصل، در انتظار اپراتور', connecting: 'در حال اتصال', recording_progress: 'ضبط در حال انجام است', recording_may_start: 'ممکن است ضبط پس از شروع تماس توسط اپراتور آغاز شود.', mute: 'بی‌صدا', unmute: 'صدا', camera_off: 'خاموش کردن دوربین', camera_on: 'روشن کردن دوربین', end: 'پایان',
       callback_scheduled: 'درخواست تماس ثبت شد', reach_out: 'تیم ما {when} با شما تماس می‌گیرد.', asap: 'در اولین فرصت', video_callback: 'تماس تصویری', phone_callback: 'تماس تلفنی', reference: 'کد پیگیری', type: 'نوع', done: 'تمام', call_ended: 'تماس پایان یافت.', unknown: 'نامشخص', back: 'بازگشت',
       request_callback_title: 'درخواست تماس', callback_intro: 'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.', callback_type: 'نوع تماس', phone: 'تلفنی', video: 'تصویری', department: 'دپارتمان', known_contact: 'مخاطب شناخته‌شده', contact_saved: 'اطلاعات تماس قبلاً ذخیره شده است', subject: 'موضوع', full_name: 'نام کامل', email: 'ایمیل', phone_field: 'تلفن', contact_required_note: 'ایمیل یا تلفن برای تماس با شما الزامی است.', message_min: 'پیام (حداقل {n} کاراکتر)', message_optional: 'پیام (اختیاری)', message_placeholder: 'کوتاه توضیح دهید چه کمکی نیاز دارید…', when_call: 'چه زمانی تماس بگیریم؟', schedule: 'زمان‌بندی', priority: 'اولویت', normal: 'عادی', urgent: 'فوری', consent_required: 'رضایت می‌دهم این تماس برای کیفیت و امنیت ضبط شود.', call_may_record: 'ممکن است این تماس برای کیفیت و امنیت ضبط شود.', start_call: 'شروع تماس', send_request: 'ارسال درخواست',
@@ -122,13 +122,13 @@
       talk_now: 'Şimdi konuş', callback: 'Geri arama', live_support: 'Canlı destek', leave_details: 'Bilgilerini bırak', support: 'Destek', required: 'Zorunlu',
       operators_available: 'Operatörler müsait', callback_desk: 'Geri arama masası', loading: 'Yükleniyor…', offline: 'Çevrimdışı',
       leave_callback_request: 'Geri arama isteği bırakın', offline_copy: 'Ekibimiz şu anda çevrimdışı, ancak sizi geri arayabiliriz.', offline_title: 'Şu anda çevrimdışıyız', offline_message: 'Ekibimiz şu anda çevrimdışı. Lütfen daha sonra tekrar deneyin.', request_callback: 'Geri arama iste',
-      live_now: 'Canlı', channels: 'Ses · Video · Geri arama', talk_to_team: 'Ekibimizle konuşun', online_copy: 'İlk uygun operatörle güvenli sesli veya görüntülü arama başlatın.',
+      live_now: 'Canlı', talk_to_team: 'Ekibimizle konuşun', online_copy: 'İlk uygun operatörle güvenli sesli veya görüntülü arama başlatın.',
       voice_call: 'Sesli arama', video_call: 'Görüntülü arama', request_callback_instead: 'Geri arama iste',
       you_are_next: 'Sıradaki sizsiniz', holding_place: 'Yeriniz korunuyor', queue_copy_many: 'İsteğiniz canlı arama kuyruğunda. Operatöre bağlanırken bu pencereyi açık tutun.', queue_copy_next: 'Şimdi ilk uygun operatörü arıyoruz.',
       ringing_operator: 'Operatör aranıyor', waiting_time: 'Bekleme süresi', mute_sound: 'Sesi kapat', unmute_sound: 'Sesi aç', 
       queue_position: 'Kuyruk sırası', eta: 'Tahmini', tired_waiting: 'Beklemekten sıkıldınız mı? Sizi geri arayabiliriz.', cancel_call: 'Aramayı iptal et',
-      call_accepted_connecting: 'Arama kabul edildi, bağlanıyor…', connected: 'Bağlandı', operator_joining: 'Operatör katılıyor…', operator_connected: 'Operatör bağlandı', operator_left: 'Operatör aramadan ayrıldı.', reconnecting_media: 'Medya yeniden bağlanıyor…', media_disconnected: 'Medya bağlantısı koptu.', connecting_av: 'Ses/video bağlanıyor…',
-      fallback: 'Arama kabul edildi. Lütfen operatör tarafında devam edin.', media_not_configured: 'Arama kabul edildi, medya bağlantısı henüz yapılandırılmamış.', provider_not_configured: 'Arama kabul edildi, ancak medya sunucusu URL’si yapılandırılmamış. Lütfen geri arama isteyin.', provider_not_supported: 'Arama kabul edildi, ancak bu sağlayıcının tarayıcı istemcisi yok.', media_client_missing: 'Medya istemcisi yüklenmedi. Arama odası hazır ancak tarayıcı istemcisi eksik.', media_client_invalid: 'Yüklenen medya istemcisi bu widget ile uyumlu değil.', loading_media_client: 'Medya istemcisi yükleniyor…', mic_denied: 'Mikrofon izni reddedildi. Lütfen izin verip tekrar deneyin.', camera_denied: 'Kamera izni reddedildi. Sesli arama video olmadan devam eder.', room_failed: 'Arama odasına bağlanılamadı: {error}', token_expired: 'Oturumunuz sona erdi. Lütfen aramayı bitirip yeniden başlatın.',
+      call_accepted_connecting: 'Arama kabul edildi, bağlanıyor…', operator_joining: 'Operatör katılıyor…', operator_connected: 'Operatör bağlandı', operator_left: 'Operatör aramadan ayrıldı.', reconnecting_media: 'Medya yeniden bağlanıyor…', media_disconnected: 'Medya bağlantısı koptu.', connecting_av: 'Ses/video bağlanıyor…',
+      media_not_configured: 'Arama kabul edildi, medya bağlantısı henüz yapılandırılmamış.', provider_not_configured: 'Arama kabul edildi, ancak medya sunucusu URL’si yapılandırılmamış. Lütfen geri arama isteyin.', provider_not_supported: 'Arama kabul edildi, ancak bu sağlayıcının tarayıcı istemcisi yok.', media_client_missing: 'Medya istemcisi yüklenmedi. Arama odası hazır ancak tarayıcı istemcisi eksik.', media_client_invalid: 'Yüklenen medya istemcisi bu widget ile uyumlu değil.', loading_media_client: 'Medya istemcisi yükleniyor…', mic_denied: 'Mikrofon izni reddedildi. Lütfen izin verip tekrar deneyin.', camera_denied: 'Kamera izni reddedildi. Sesli arama video olmadan devam eder.', room_failed: 'Arama odasına bağlanılamadı: {error}', token_expired: 'Oturumunuz sona erdi. Lütfen aramayı bitirip yeniden başlatın.',
       in_call: 'Aramada', connected_waiting: 'Bağlandı, bekleniyor', connecting: 'Bağlanıyor', recording_progress: 'Kayıt devam ediyor', recording_may_start: 'Kayıt, operatör aramayı başlattıktan sonra başlayabilir.', mute: 'Sessize al', unmute: 'Sesi aç', camera_off: 'Kamerayı kapat', camera_on: 'Kamerayı aç', end: 'Bitir',
       callback_scheduled: 'Geri arama planlandı', reach_out: 'Ekibimiz {when} size ulaşacak.', asap: 'en kısa sürede', video_callback: 'Görüntülü geri arama', phone_callback: 'Telefonla geri arama', reference: 'Referans', type: 'Tür', done: 'Tamam', call_ended: 'Arama sona erdi.', unknown: 'bilinmiyor', back: 'Geri',
       request_callback_title: 'Geri arama iste', callback_intro: 'Size nasıl ulaşacağımızı yazın; ekibimiz hızlıca geri arar.', callback_type: 'Geri arama türü', phone: 'Telefon', video: 'Video', department: 'Departman', known_contact: 'Bilinen kişi', contact_saved: 'İletişim bilgileri kayıtlı', subject: 'Konu', full_name: 'Ad soyad', email: 'E-posta', phone_field: 'Telefon', contact_required_note: 'Size ulaşabilmemiz için e-posta veya telefon gerekir.', message_min: 'Mesaj (en az {n} karakter)', message_optional: 'Mesaj (isteğe bağlı)', message_placeholder: 'Neye ihtiyacınız olduğunu kısaca yazın…', when_call: 'Ne zaman arayalım?', schedule: 'Planla', priority: 'Öncelik', normal: 'Normal', urgent: 'Acil', consent_required: 'Bu aramanın kalite ve güvenlik için kaydedilmesine izin veriyorum.', call_may_record: 'Bu arama kalite ve güvenlik için kaydedilebilir.', start_call: 'Aramayı başlat', send_request: 'İstek gönder',
@@ -249,11 +249,7 @@
   // ── Visitor-side ringback (on-hold) audio ────────────────────────────
   var Ringback = (function () {
     var ctx = null, timer = null, holdTimer = null, speakTimer = null, announceDelayTimer = null, active = false, audioEl = null, announceAudioEl = null, mode = 'off', lastCfg = null, needsGesture = false, unlockHandlersInstalled = false, muted = false;
-    try {
-      if (typeof window !== 'undefined' && window.sessionStorage) {
-        muted = window.sessionStorage.getItem('ccw_ringback_muted') === '1';
-      }
-    } catch (_) {}
+    try { muted = window.sessionStorage.getItem('ccw_ringback_muted') === '1'; } catch (_) {}
     var phase = 'hold';
     var locale = 'en';
     var announceText = '';
@@ -262,7 +258,6 @@
     var LANG_MAP = { en: 'en-US', fa: 'fa-IR', tr: 'tr-TR' };
     function ensure() {
       try {
-        if (typeof window === 'undefined') return null;
         var C = window.AudioContext || window.webkitAudioContext;
         if (!C) return null;
         if (!ctx) ctx = new C();
@@ -270,7 +265,7 @@
       } catch (_) { return null; }
     }
     function installUnlockHandlers() {
-      if (unlockHandlersInstalled || typeof window === 'undefined') return;
+      if (unlockHandlersInstalled) return;
       unlockHandlersInstalled = true;
       var retry = function () {
         if (!active) return;
@@ -280,13 +275,18 @@
       window.addEventListener('touchstart', retry, { capture: true, passive: true });
       window.addEventListener('keydown', retry, { capture: true, passive: true });
     }
+    /** The browser wants a gesture before it plays: the next one starts the sound. */
+    function blocked() { needsGesture = true; installUnlockHandlers(); }
+    function hush() { try { window.speechSynthesis.cancel(); } catch (_) {} }
+    function pause(el) { try { el.pause(); } catch (_) {} }
+    function setVolume() { try { audioEl.volume = muted ? 0 : (phase === 'ring' ? 0.62 : 0.38); } catch (_) {} }
     function unlock() {
       var c = ensure();
       if (!c) return null;
       try {
         if (c.state === 'suspended' && c.resume) {
           var rp = c.resume();
-          if (rp && rp.then) rp.then(function () { needsGesture = false; startPhase(); }).catch(function () { needsGesture = true; installUnlockHandlers(); });
+          if (rp && rp.then) rp.then(function () { needsGesture = false; startPhase(); }).catch(blocked);
         }
         // A near-silent oscillator is more reliable than a zero-length buffer
         // on mobile Safari for preserving the user-activation audio unlock.
@@ -296,7 +296,7 @@
         osc.connect(g).connect(c.destination);
         osc.start(c.currentTime);
         osc.stop(c.currentTime + 0.03);
-      } catch (_) { needsGesture = true; installUnlockHandlers(); }
+      } catch (_) { blocked(); }
       return c;
     }
     function trackNode(n) {
@@ -305,17 +305,31 @@
         var i = holdNodes.indexOf(n);
         if (i >= 0) holdNodes.splice(i, 1);
       }); } catch (_) {}
-      return n;
     }
     function stopHoldNodes() {
       var nodes = holdNodes.slice();
       holdNodes = [];
       nodes.forEach(function (n) { try { n.stop(0); } catch (_) {} });
     }
+    /** One note into `out`: up to `peak` in `up` s, held until `down` when given, silent at `end`; `tail` later it stops. */
+    function note(out, type, f, at, peak, up, down, end, tail) {
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f, at);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(peak, at + up);
+      if (down) g.gain.setValueAtTime(peak, at + down);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + end);
+      osc.connect(g).connect(out);
+      osc.start(at);
+      osc.stop(at + end + tail);
+      return osc;
+    }
     function ringOnce() {
       var c = ensure(); if (!c || !active || mode !== 'tone' || muted) return;
       if (c.state && c.state !== 'running') {
-        needsGesture = true; installUnlockHandlers();
+        blocked();
         try {
           var p = c.resume && c.resume();
           if (p && p.then) p.then(function () { if (active) { needsGesture = false; ringOnce(); } }).catch(function () { needsGesture = true; });
@@ -325,32 +339,16 @@
       needsGesture = false;
       try {
         var t0 = c.currentTime + 0.015;
-        var pattern = [
-          { f1: 440, f2: 480, at: 0.0, dur: 0.58 },
-          { f1: 440, f2: 480, at: 0.72, dur: 0.58 },
-        ];
-        for (var i = 0; i < pattern.length; i++) {
-          var n = pattern[i];
-          [n.f1, n.f2].forEach(function (f, idx) {
-            var osc = c.createOscillator();
-            var g = c.createGain();
-            osc.type = idx === 0 ? 'sine' : 'triangle';
-            osc.frequency.setValueAtTime(f, t0 + n.at);
-            g.gain.setValueAtTime(0.0001, t0 + n.at);
-            g.gain.exponentialRampToValueAtTime(0.22, t0 + n.at + 0.035);
-            g.gain.setValueAtTime(0.22, t0 + n.at + n.dur - 0.06);
-            g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.at + n.dur);
-            osc.connect(g).connect(c.destination);
-            osc.start(t0 + n.at);
-            osc.stop(t0 + n.at + n.dur + 0.04);
-          });
-        }
-      } catch (_) { needsGesture = true; installUnlockHandlers(); }
+        [0, 0.72].forEach(function (at) {
+          note(c.destination, 'sine', 440, t0 + at, 0.22, 0.035, 0.52, 0.58, 0.04);
+          note(c.destination, 'triangle', 480, t0 + at, 0.22, 0.035, 0.52, 0.58, 0.04);
+        });
+      } catch (_) { blocked(); }
     }
     function holdMusicLoop() {
       var c = ensure(); if (!c || !active || mode !== 'tone' || muted) return;
       if (c.state && c.state !== 'running') {
-        needsGesture = true; installUnlockHandlers();
+        blocked();
         try { var p = c.resume && c.resume(); if (p && p.then) p.then(function () { needsGesture = false; }).catch(function () {}); } catch (_) {}
         return;
       }
@@ -365,33 +363,10 @@
         // Calm generated hold music: warm pad + small bell melody. This avoids
         // the old short repeated tone that sounded like "داد داد" to visitors.
         [196.0, 246.94, 293.66].forEach(function (f, idx) {
-          var osc = c.createOscillator();
-          var g = c.createGain();
-          osc.type = idx === 0 ? 'sine' : 'triangle';
-          osc.frequency.setValueAtTime(f, t0);
-          g.gain.setValueAtTime(0.0001, t0);
-          g.gain.exponentialRampToValueAtTime(0.055 - idx * 0.01, t0 + 1.4);
-          g.gain.setValueAtTime(0.055 - idx * 0.01, t0 + 10.0);
-          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 11.5);
-          osc.connect(g).connect(master);
-          osc.start(t0);
-          osc.stop(t0 + 11.7);
-          trackNode(osc);
+          trackNode(note(master, idx === 0 ? 'sine' : 'triangle', f, t0, 0.055 - idx * 0.01, 1.4, 10.0, 11.5, 0.2));
         });
-        var melody = [392.0, 329.63, 369.99, 293.66, 329.63, 246.94, 293.66, 329.63, 392.0, 493.88, 440.0, 392.0];
-        melody.forEach(function (f, idx) {
-          var at = t0 + 0.55 + idx * 0.78;
-          var osc = c.createOscillator();
-          var g = c.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(f, at);
-          g.gain.setValueAtTime(0.0001, at);
-          g.gain.exponentialRampToValueAtTime(0.045, at + 0.08);
-          g.gain.exponentialRampToValueAtTime(0.0001, at + 0.58);
-          osc.connect(g).connect(master);
-          osc.start(at);
-          osc.stop(at + 0.64);
-          trackNode(osc);
+        [392.0, 329.63, 369.99, 293.66, 329.63, 246.94, 293.66, 329.63, 392.0, 493.88, 440.0, 392.0].forEach(function (f, idx) {
+          trackNode(note(master, 'sine', f, t0 + 0.55 + idx * 0.78, 0.045, 0.08, 0, 0.58, 0.06));
         });
       } catch (_) { stopHoldNodes(); }
     }
@@ -409,7 +384,7 @@
       if (!force && now - lastSpeakAt < 14000) return true;
       try {
         if (!announceAudioEl || announceAudioEl.src !== url) {
-          if (announceAudioEl) { try { announceAudioEl.pause(); } catch (_) {} }
+          if (announceAudioEl) pause(announceAudioEl);
           announceAudioEl = new Audio(url);
         }
         announceAudioEl.loop = false;
@@ -417,24 +392,22 @@
         announceAudioEl.currentTime = 0;
         var p = announceAudioEl.play();
         lastSpeakAt = now;
-        if (p && p.then) p.then(function () { needsGesture = false; }).catch(function () { needsGesture = true; installUnlockHandlers(); });
+        if (p && p.then) p.then(function () { needsGesture = false; }).catch(blocked);
         return true;
-      } catch (_) { needsGesture = true; installUnlockHandlers(); return true; }
+      } catch (_) { blocked(); return true; }
     }
     function getVoices() {
       try { return (window.speechSynthesis && window.speechSynthesis.getVoices && window.speechSynthesis.getVoices()) || []; } catch (_) { return []; }
     }
     function pickVoice(loc) {
-      var voices = getVoices();
-      var lang = LANG_MAP[loc] || 'en-US';
-      var prefix = String(lang).slice(0, 2).toLowerCase();
+      var voices = getVoices(), lang = (LANG_MAP[loc] || 'en-US').toLowerCase(), near = null;
+      // The language's own region, else the first voice of the language.
       for (var i = 0; i < voices.length; i++) {
-        if (String(voices[i].lang || '').toLowerCase() === String(lang).toLowerCase()) return voices[i];
+        var v = String(voices[i].lang || '').toLowerCase();
+        if (v === lang) return voices[i];
+        if (!near && v.slice(0, 2) === lang.slice(0, 2)) near = voices[i];
       }
-      for (var j = 0; j < voices.length; j++) {
-        if (String(voices[j].lang || '').toLowerCase().slice(0, 2) === prefix) return voices[j];
-      }
-      return null;
+      return near;
     }
     function speakAnnounce(force) {
       if (!active || phase !== 'hold' || !announceText || muted) return;
@@ -446,7 +419,7 @@
       var now = Date.now();
       if (!force && now - lastSpeakAt < 12000) return;
       try {
-        if (typeof window === 'undefined' || !window.speechSynthesis) return;
+        if (!window.speechSynthesis) return;
         var voice = pickVoice(locale);
         if (!voice && locale !== 'en') {
           if (!pendingVoiceRetry) {
@@ -458,50 +431,40 @@
           if (now - lastSpeakAt < 2600) return;
         }
         if (!voice && locale !== 'en') return;
-        var spokenText = announceText;
-        var u = new window.SpeechSynthesisUtterance(spokenText);
+        var u = new window.SpeechSynthesisUtterance(announceText);
         u.lang = LANG_MAP[locale] || 'en-US';
         if (voice) u.voice = voice;
         u.rate = 0.88;
         u.pitch = 1;
         u.volume = 0.62;
-        try { window.speechSynthesis.cancel(); } catch (_) {}
+        hush();
         lastSpeakAt = now;
         window.speechSynthesis.speak(u);
       } catch (_) {}
     }
     function clearTimers() {
-      if (timer) { try { clearInterval(timer); } catch (_) {} timer = null; }
-      if (holdTimer) { try { clearInterval(holdTimer); } catch (_) {} holdTimer = null; }
-      if (speakTimer) { try { clearInterval(speakTimer); } catch (_) {} speakTimer = null; }
-      if (announceDelayTimer) { try { clearTimeout(announceDelayTimer); } catch (_) {} announceDelayTimer = null; }
-      if (pendingVoiceRetry) { try { clearTimeout(pendingVoiceRetry); } catch (_) {} pendingVoiceRetry = null; }
+      [timer, holdTimer, speakTimer].forEach(clearInterval);
+      [announceDelayTimer, pendingVoiceRetry].forEach(clearTimeout);
+      timer = holdTimer = speakTimer = announceDelayTimer = pendingVoiceRetry = null;
       stopHoldNodes();
     }
     function startPhase() {
       clearTimers();
       if (!active) return;
-      if (audioEl) {
-        try { audioEl.volume = muted ? 0 : (phase === 'ring' ? 0.62 : 0.38); } catch (_) {}
-      }
-      if (mode !== 'tone') {
-        // music URL handles its own loop; only schedule announcements during hold
-        if (phase === 'hold' && announceText) {
-          announceDelayTimer = setTimeout(function () { announceDelayTimer = null; speakAnnounce(true); }, 1400);
-          speakTimer = setInterval(function () { speakAnnounce(false); }, 18000);
+      if (audioEl) setVolume();
+      // A music URL handles its own loop: only the hold's announcements are scheduled.
+      if (mode === 'tone') {
+        if (phase === 'ring') {
+          ringOnce();
+          timer = setInterval(ringOnce, 2800);
+        } else {
+          holdMusicLoop();
+          holdTimer = setInterval(holdMusicLoop, 11000);
         }
-        return;
       }
-      if (phase === 'ring') {
-        ringOnce();
-        timer = setInterval(ringOnce, 2800);
-      } else {
-        holdMusicLoop();
-        holdTimer = setInterval(holdMusicLoop, 11000);
-        if (announceText) {
-          announceDelayTimer = setTimeout(function () { announceDelayTimer = null; speakAnnounce(true); }, 1400);
-          speakTimer = setInterval(function () { speakAnnounce(false); }, 18000);
-        }
+      if (phase === 'hold' && announceText) {
+        announceDelayTimer = setTimeout(function () { announceDelayTimer = null; speakAnnounce(true); }, 1400);
+        speakTimer = setInterval(function () { speakAnnounce(false); }, 18000);
       }
     }
     return {
@@ -517,9 +480,8 @@
         // Position changed → force re-announcement so visitor hears the new
         // position-specific audio (or generic announcement) immediately.
         if (active && phase === 'hold') {
-          try {
-            if (announceAudioEl) { try { announceAudioEl.pause(); } catch (_) {} announceAudioEl = null; }
-          } catch (_) {}
+          if (announceAudioEl) pause(announceAudioEl);
+          announceAudioEl = null;
           lastSpeakAt = 0;
           try { speakAnnounce(true); } catch (_) {}
         }
@@ -528,12 +490,9 @@
         var next = p === 'ring' ? 'ring' : 'hold';
         if (next === phase) return;
         phase = next;
-        if (phase === 'ring') {
-          try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
-        }
+        if (phase === 'ring') hush();
         if (active) startPhase();
       },
-      getPhase: function () { return phase; },
       start: function (cfg) {
         lastCfg = cfg || lastCfg || {};
         mode = (lastCfg && lastCfg.ringback_mode) || 'tone';
@@ -542,25 +501,20 @@
         if (mode === 'music' && lastCfg.ringback_music_url) {
           try {
             if (!audioEl) audioEl = new Audio(lastCfg.ringback_music_url);
-            audioEl.loop = true; audioEl.volume = phase === 'ring' ? 0.62 : 0.38;
-            audioEl.onerror = function () {
-              if (!active) return;
-              try { audioEl && audioEl.pause(); } catch (_) {}
-              audioEl = null;
-              mode = 'tone';
-              unlock();
-              startPhase();
+            audioEl.loop = true; setVolume();
+            // The music cannot be played: the generated tone instead.
+            var toTone = function () {
+              pause(audioEl);
+              audioEl = null; mode = 'tone'; unlock(); startPhase();
             };
+            audioEl.onerror = function () { if (active) toTone(); };
             var p = audioEl.play();
             if (p && p.then) p.then(function () { needsGesture = false; }).catch(function (err) {
               var name = String((err && err.name) || '').toLowerCase();
-              if (name && name !== 'notallowederror') {
-                try { audioEl && audioEl.pause(); } catch (_) {}
-                audioEl = null; mode = 'tone'; unlock(); startPhase(); return;
-              }
-              needsGesture = true; installUnlockHandlers();
+              if (name && name !== 'notallowederror') { toTone(); return; }
+              blocked();
             });
-          } catch (_) { needsGesture = true; installUnlockHandlers(); }
+          } catch (_) { blocked(); }
           startPhase();
           return;
         }
@@ -571,7 +525,7 @@
       stop: function () {
         active = false; needsGesture = false;
         clearTimers();
-        try { if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+        hush();
         if (audioEl) { try { audioEl.pause(); audioEl.src = ''; } catch (_) {} audioEl = null; }
         if (announceAudioEl) { try { announceAudioEl.pause(); announceAudioEl.src = ''; } catch (_) {} announceAudioEl = null; }
       },
@@ -592,16 +546,12 @@
       isMuted: function () { return !!muted; },
       setMuted: function (m) {
         muted = !!m;
-        try {
-          if (typeof window !== 'undefined' && window.sessionStorage) {
-            window.sessionStorage.setItem('ccw_ringback_muted', muted ? '1' : '0');
-          }
-        } catch (_) {}
-        if (audioEl) { try { audioEl.volume = muted ? 0 : (phase === 'ring' ? 0.62 : 0.38); } catch (_) {} }
+        try { window.sessionStorage.setItem('ccw_ringback_muted', muted ? '1' : '0'); } catch (_) {}
+        if (audioEl) setVolume();
         if (muted) {
           clearTimers();
-          try { if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
-          if (announceAudioEl) { try { announceAudioEl.pause(); } catch (_) {} }
+          hush();
+          if (announceAudioEl) pause(announceAudioEl);
         } else if (active) {
           startPhase();
         }
@@ -659,6 +609,24 @@
     this.availableLocales = ['en'];
     this.localeStorageKey = LOCALE_KEY;
   }
+
+  /** A part of the bootstrap (`config`, `departments`, …), an empty object when it has none. */
+  CallCenterWidgetCtor.prototype._of = function (part) {
+    return (this.bootstrap && this.bootstrap[part]) || {};
+  };
+
+  /** The sound of a wait: `hold` (the music, the announcement) or `ring`; `how`: startFromGesture inside a click. */
+  CallCenterWidgetCtor.prototype._ring = function (phase, how) {
+    try {
+      Ringback.setLocale(this.locale, this.t('queue_wait_announce'));
+      Ringback.setQueuePosition(this.queuePosition);
+      Ringback.setPhase(phase);
+      Ringback[how || 'start'](this._of('queue_experience'));
+    } catch (_) {}
+  };
+
+  /** The server's call states with an operator: the visitor is in the call, not in the line. */
+  function isLive(state) { return ['active', 'ringing', 'connecting'].indexOf(state) >= 0; }
 
   CallCenterWidgetCtor.prototype.t = function (key, vars) {
     var fa = this.locale === 'fa';
@@ -838,9 +806,6 @@
     if (!this.bootstrap || this.bootstrap.status !== 'ok') {
       this.state = STATES.OFFLINE; this.render(); return;
     }
-    if (!this.bootstrap.provider_ready) {
-      // still allow visit but warn — will block at request time
-    }
     this.state = (this.isOnline() ? STATES.ONLINE : STATES.OFFLINE);
     this.render();
     // Resume any in-flight call across refresh / navigation.
@@ -889,16 +854,14 @@
   // The five placements (right, left, top_right, top_left, bottom_center)
   // and the spellings stored before them: a stored `bottom-left` is left.
   var POSITION_ALIASES = {
-    right: 'right', 'bottom-right': 'right', bottom_right: 'right',
-    left: 'left', 'bottom-left': 'left', bottom_left: 'left',
-    top_right: 'top_right', 'top-right': 'top_right',
-    top_left: 'top_left', 'top-left': 'top_left',
-    bottom_center: 'bottom_center', 'bottom-center': 'bottom_center', center: 'bottom_center',
+    right: 'right', bottom_right: 'right', left: 'left', bottom_left: 'left',
+    top_right: 'top_right', top_left: 'top_left', bottom_center: 'bottom_center', center: 'bottom_center',
   };
+  /** The map's own value for `key` (never what an object inherits), else undefined. */
+  function own(map, key) { return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined; }
 
   CallCenterWidgetCtor.prototype.position = function () {
-    var p = this.bootstrap && this.bootstrap.config && this.bootstrap.config.widget_position;
-    return (typeof p === 'string' && Object.prototype.hasOwnProperty.call(POSITION_ALIASES, p) && POSITION_ALIASES[p]) || 'right';
+    return own(POSITION_ALIASES, String(this._of('config').widget_position).replace('-', '_')) || 'right';
   };
 
   CallCenterWidgetCtor.prototype.persistActiveSession = function () {
@@ -977,9 +940,6 @@
 
   CallCenterWidgetCtor.prototype.toggleOpen = function () {
     this.open = !this.open;
-    if (this.open && this.state === STATES.OFFLINE) {
-      // allow callback path
-    }
     this.render();
   };
 
@@ -990,15 +950,13 @@
     try { Ringback.prime(); } catch (_) {}
     this.formData.call_type = callType;
     // Auto-select sole department for the chosen channel, otherwise reset.
-    var depts = (this.bootstrap && this.bootstrap.departments) || {};
+    var depts = this._of('departments');
     var list = (callType === 'video' ? depts.video : depts.voice) || [];
     this.formData.department_id = (list.length === 1) ? list[0].id : '';
-    var rec = (this.bootstrap && this.bootstrap.recording) || {};
+    var rec = this._of('recording');
     var consentNeeded = !!(rec.effective_enabled && rec.consent_required);
     var passiveNotice = !!(rec.effective_enabled && !rec.consent_required);
-    var depts2 = (this.bootstrap && this.bootstrap.departments) || {};
-    var list2 = (callType === 'video' ? depts2.video : depts2.voice) || [];
-    var needsDepartmentChoice = list2.length > 1;
+    var needsDepartmentChoice = list.length > 1;
     // Returning visitors with a known contact identity skip the pre-call
     // form unless we still need consent / department choice / a notice.
     var alreadyIdentified = !!(this.identifiedContact && this.identifiedContact.id);
@@ -1014,27 +972,20 @@
     // Re-prime in case the user reached submitCall via the pre-call form
     // (a different click than the initial Voice/Video button).
     try { Ringback.prime(); } catch (_) {}
-    try {
-      Ringback.setLocale(this.locale, this.t('queue_wait_announce'));
-      Ringback.setQueuePosition(this.queuePosition);
-      Ringback.setPhase('hold');
-    } catch (_) {}
-    try {
-      // Start while still inside the click gesture. Starting after the
-      // /calls/request promise resolves is blocked by Safari/Chrome autoplay
-      // rules on many devices, even if the AudioContext was primed earlier.
-      Ringback.startFromGesture((this.bootstrap && this.bootstrap.queue_experience) || {});
-    } catch (_) {}
-    var rec = (this.bootstrap && this.bootstrap.recording) || {};
+    // Start while still inside the click gesture. Starting after the
+    // /calls/request promise resolves is blocked by Safari/Chrome autoplay
+    // rules on many devices, even if the AudioContext was primed earlier.
+    this._ring('hold', 'startFromGesture');
+    var rec = this._of('recording');
     var invalidField = this.validatePreCallForm();
     if (invalidField) {
-      try { Ringback.stop(); } catch (_) {}
+      Ringback.stop();
       this.error = invalidField.label + ': ' + this.t('required');
       this.render(); return;
     }
     var consentNeeded = !!(rec.effective_enabled && rec.consent_required);
     if (consentNeeded && !this.formData.consent) {
-      try { Ringback.stop(); } catch (_) {}
+      Ringback.stop();
       this.error = this.t('err_recording_required');
       this.render(); return;
     }
@@ -1068,7 +1019,7 @@
         return;
       }
       if (!r.ok) {
-        try { Ringback.stop(); } catch (_) {}
+        Ringback.stop();
         var code = r.body && r.body.error;
         if (code === 'recording_consent_required') {
           self.error = self.t('err_recording_accept');
@@ -1083,57 +1034,59 @@
         self.error = self.t('err_failed_start');
         self.state = STATES.ERROR; self.render(); return;
       }
-      self.session = r.body.session || self.session;
       if (r.body.contact && r.body.contact.id) {
         self.identifiedContact = r.body.contact;
         self.formData.name = r.body.contact.name || self.formData.name || '';
         self.formData.email = r.body.contact.email || self.formData.email || '';
         self.formData.phone = r.body.contact.phone || self.formData.phone || '';
       }
-      self.callId = r.body.call_id;
-      self.persistActiveSession();
-      var startedAt = r.body.created_at ? Date.parse(r.body.created_at) : NaN;
-      self.queueStartedAt = isNaN(startedAt) ? Date.now() : startedAt;
-      self.queuePosition = typeof r.body.queue_position === 'number' ? r.body.queue_position : null;
-      self.queueEta = null;
-      if (r.body.call_type) self.formData.call_type = (r.body.call_type === 'video') ? 'video' : 'voice';
-      if (['active', 'ringing', 'connecting'].indexOf(String(r.body.call_state || '')) >= 0) {
-        self.state = STATES.IN_CALL;
-        self.render();
-        try { Ringback.stop(); } catch (_) {}
-        self.startPolling();
-        self.requestJoinToken();
-        return;
-      }
-      self.state = STATES.QUEUE;
-      self.render();
-      // Start ringback (visitor-side on-hold audio).
-      try {
-        var qe = (self.bootstrap && self.bootstrap.queue_experience) || {};
-        Ringback.setLocale(self.locale, self.t('queue_wait_announce'));
-        Ringback.setQueuePosition(self.queuePosition);
-        // Always begin in hold phase — gentle pad + spoken "please wait"
-        // announcement. Phase only flips to 'ring' when the server reports
-        // call.state = 'ringing' / 'connecting' / 'active' (operator is
-        // actually being rung). Queue position alone never triggers ringing.
-        Ringback.setPhase('hold');
-        Ringback.start(qe);
-        if (Ringback.needsGesture && Ringback.needsGesture()) self.render();
-      } catch (_) {}
-      self.startPolling();
-      self.startTimer();
+      self._enter(r.body, r.body.call_state);
     }).catch(function () {
       if (gen !== self._reqGen) return;
       // A network or script error: the widget's own sentence, never the
       // browser's English ('Failed to fetch').
-      try { Ringback.stop(); } catch (_) {}
+      Ringback.stop();
       self.error = self.t('err_failed_start');
       self.state = STATES.ERROR; self.render();
     });
   };
 
+  /**
+   * The widget is in call `a` from here on (a new one, or one the bootstrap
+   * or the server's answer resumed): its session, its place in the line, its
+   * screen, its sound and its polling.
+   */
+  CallCenterWidgetCtor.prototype._enter = function (a, state, restored) {
+    this.session = a.session || this.session;
+    this.callId = a.call_id;
+    this.persistActiveSession();
+    this.queueStartedAt = Date.parse(a.created_at) || Date.now();
+    this.queuePosition = typeof a.queue_position === 'number' ? a.queue_position : null;
+    this.queueEta = null;
+    if (a.call_type) this.formData.call_type = a.call_type === 'video' ? 'video' : 'voice';
+    var live = isLive(state);
+    this.state = live ? STATES.IN_CALL : STATES.QUEUE;
+    this.render();
+    if (live) {
+      // A restored call rings until its operator is in the room (E6).
+      if (restored) this._ring('ring'); else Ringback.stop();
+      this.startPolling();
+      this.requestJoinToken();
+      return;
+    }
+    // Start ringback (visitor-side on-hold audio). Always begin in hold
+    // phase — gentle pad + spoken "please wait" announcement. Phase only
+    // flips to 'ring' when the server reports call.state = 'ringing' /
+    // 'connecting' / 'active' (operator is actually being rung). Queue
+    // position alone never triggers ringing.
+    this._ring('hold');
+    if (Ringback.needsGesture()) this.render();
+    this.startPolling();
+    this.startTimer();
+  };
+
   CallCenterWidgetCtor.prototype.validatePreCallForm = function () {
-    var cfg = (this.bootstrap && this.bootstrap.config) || {};
+    var cfg = this._of('config');
     var schema = Array.isArray(cfg.pre_call_form_schema) ? cfg.pre_call_form_schema : [];
     if (!cfg.pre_call_form_enabled || !schema.length) return null;
     for (var i = 0; i < schema.length; i++) {
@@ -1155,9 +1108,8 @@
       // Re-render once when the offer-callback threshold is crossed so the
       // button appears without waiting for the next status poll.
       if (self.state === STATES.QUEUE && !self._calloutShown) {
-        var qe = (self.bootstrap && self.bootstrap.queue_experience) || {};
-        var caps = (self.bootstrap && self.bootstrap.capabilities) || {};
-        var th = qe.offer_callback_after_seconds || 0;
+        var caps = self._of('capabilities');
+        var th = self._of('queue_experience').offer_callback_after_seconds || 0;
         var elapsed = self.queueStartedAt ? Math.floor((Date.now() - self.queueStartedAt) / 1000) : 0;
         if (caps.callback && th > 0 && elapsed >= th) {
           self._calloutShown = true;
@@ -1190,19 +1142,16 @@
     if (!self.endedCallId || !self.ratingValue || self.ratingSending || self.ratingSubmitted) return;
     var id = self.endedCallId;
     self.ratingSending = true;
+    // Even on failure, treat as submitted so the visitor isn't stuck.
+    var done = function () {
+      self.ratingSending = false;
+      self.ratingSubmitted = true;
+      self.render();
+    };
     self.api('/api/call-widget/calls/' + id + '/rate', {
       method: 'POST',
       body: { rating: self.ratingValue, comment: self.ratingComment || null },
-    }).then(function () {
-      self.ratingSending = false;
-      self.ratingSubmitted = true;
-      self.render();
-    }).catch(function () {
-      // Even on failure, treat as submitted so the visitor isn't stuck.
-      self.ratingSending = false;
-      self.ratingSubmitted = true;
-      self.render();
-    });
+    }).then(done, done);
   };
 
   CallCenterWidgetCtor.prototype.startPolling = function () {
@@ -1243,7 +1192,7 @@
         // The reference is back on the operator still in the room: no transfer after all.
         if (nextAgent === self._xferFrom && self._remoteCount > 0) {
           self._endTransfer();
-          try { Ringback.stop(); } catch (_) {}
+          Ringback.stop();
           self.render();
         }
       } else if (self.state === STATES.IN_CALL && prevAgent && prevAgent !== nextAgent && self._opJoined && !(self._joinedSincePoll && self._remoteCount)) {
@@ -1264,14 +1213,10 @@
           // hand-off is manual: they stay until they hang up).
           self._endTransfer();
           self._live(self._remoteCount ? 'in_call' : 'operator_left');
-          try { Ringback.stop(); } catch (_) {}
+          Ringback.stop();
           self.render();
         }, 120000);
-        try {
-          Ringback.setLocale(self.locale, self.t('queue_wait_announce'));
-          Ringback.setPhase('hold');
-          Ringback.start((self.bootstrap && self.bootstrap.queue_experience) || {});
-        } catch (_) {}
+        self._ring('hold');
         self.render();
       }
       self._joinedSincePoll = false;
@@ -1279,7 +1224,6 @@
         self.operatorName = newOpName;
         self.render();
       }
-      // Initialise call-duration timer the first time the server reports a started_at.
       // Initialise call-duration timer as soon as the call is connected.
       // Prefer server `started_at`; fall back to "now" the first time we
       // observe an active/ringing/connecting state so the visitor never
@@ -1288,7 +1232,7 @@
         var ts = c.started_at ? Date.parse(c.started_at) : NaN;
         if (!isNaN(ts)) {
           self.callStartedAt = ts;
-        } else if (['active', 'ringing', 'connecting'].indexOf(c.state) >= 0) {
+        } else if (isLive(c.state)) {
           self.callStartedAt = Date.now();
         }
         if (self.callStartedAt && self.state === STATES.IN_CALL) self.startCallTimer();
@@ -1296,16 +1240,16 @@
       if (['cancelled', 'ended', 'missed', 'failed'].indexOf(c.state) >= 0) {
         self.stopPolling(); self.stopTimer(); self.stopCallTimer();
         self._endTransfer();
-        try { Ringback.stop(); } catch (_) {}
+        Ringback.stop();
         self.endedCallId = self.callId;
         self.endedDuration = self.callStartedAt ? Math.floor((Date.now() - self.callStartedAt) / 1000) : 0;
         self.clearActiveSession();
         self.state = STATES.ENDED; self.render(); return;
       }
-      if (['active', 'ringing', 'connecting'].indexOf(c.state) >= 0) {
+      if (isLive(c.state)) {
         if (!self.transferring) { try { Ringback.setPhase('ring'); } catch (_) {} }
         if (self.state !== STATES.IN_CALL) {
-          try { Ringback.stop(); } catch (_) {}
+          Ringback.stop();
           self.state = STATES.IN_CALL; self.render();
           self.requestJoinToken();
         }
@@ -1477,7 +1421,7 @@
       // ring; a transfer's hold stops with the transfer, E19).
       var joined = function () {
         self._opJoined = true;
-        if (!self.transferring) { try { Ringback.stop(); } catch (_) {} }
+        if (!self.transferring) { Ringback.stop(); }
       };
       on('Disconnected', 'disconnected', function (reason) {
         var r = String(reason || '').toLowerCase();
@@ -1503,8 +1447,7 @@
           // Workspace can hide the operator's camera from the visitor. We
           // still subscribe to the audio so the call is functional.
           if (track.kind === 'video') {
-            var caps_ = (self.bootstrap && self.bootstrap.capabilities) || {};
-            if (caps_.operator_video_visible === false) return;
+            if (self._of('capabilities').operator_video_visible === false) return;
           }
           var el = track.attach();
           el.autoplay = true;
@@ -1801,42 +1744,8 @@
   CallCenterWidgetCtor.prototype.resumeActiveCall = function () {
     var ac = this.bootstrap && this.bootstrap.active_call;
     if (!ac || !ac.call_id) return;
-    if (ac.session) this.session = ac.session;
-    this.callId = ac.call_id;
-    this.persistActiveSession();
-    this.formData.call_type = (ac.call_type === 'video') ? 'video' : 'voice';
-    var startedAt = null;
-    if (ac.created_at) {
-      var ts = Date.parse(ac.created_at);
-      if (!isNaN(ts)) startedAt = ts;
-    }
-    this.queueStartedAt = startedAt || Date.now();
-    this.queuePosition = typeof ac.queue_position === 'number' ? ac.queue_position : null;
     this.open = true;
-    if (['active', 'ringing', 'connecting'].indexOf(ac.state) >= 0) {
-      this.state = STATES.IN_CALL;
-      this.render();
-      try {
-        var qe = (this.bootstrap && this.bootstrap.queue_experience) || {};
-        Ringback.setLocale(this.locale, this.t('queue_wait_announce'));
-        Ringback.setPhase('ring');
-        Ringback.start(qe);
-      } catch (_) {}
-      this.startPolling();
-      this.requestJoinToken();
-    } else {
-      this.state = STATES.QUEUE;
-      this.render();
-      try {
-        var qe2 = (this.bootstrap && this.bootstrap.queue_experience) || {};
-        Ringback.setLocale(this.locale, this.t('queue_wait_announce'));
-        Ringback.setQueuePosition(this.queuePosition);
-        Ringback.setPhase('hold');
-        Ringback.start(qe2);
-      } catch (_) {}
-      this.startPolling();
-      this.startTimer();
-    }
+    this._enter(ac, ac.state, true);
   };
 
   /**
@@ -1853,7 +1762,7 @@
     var self = this, id = this.callId, sess = this.session;
     this._mediaLoadGeneration = (this._mediaLoadGeneration || 0) + 1;
     this.disconnectRoom();
-    try { Ringback.stop(); } catch (_) {}
+    Ringback.stop();
     // E21: no call id yet (the start request on its way): home at once.
     if (!id) { this.reset(); return Promise.resolve(); }
     this.stopPolling(); this.stopTimer(); this.stopCallTimer();
@@ -1898,7 +1807,7 @@
     // E21: a start request still on its way is stale from now on.
     this._reqGen = (this._reqGen || 0) + 1;
     this.disconnectRoom();
-    try { Ringback.stop(); } catch (_) {}
+    Ringback.stop();
     this.clearActiveSession();
     this.stopCallTimer();
     this.callId = null; this.call = null; this.queueStartedAt = null;
@@ -1924,8 +1833,7 @@
   };
 
   CallCenterWidgetCtor.prototype.openCallback = function () {
-    var depts = (this.bootstrap && this.bootstrap.departments) || {};
-    var list = depts.callback || [];
+    var list = this._of('departments').callback || [];
     this.formData.department_id = (list.length === 1) ? list[0].id : '';
     this.formData.hp_company = '';
     this.callbackOpenedAt = Date.now();
@@ -1947,7 +1855,7 @@
     // E15: the error's key travels with it (the form steps back to the time choice for err_future_time).
     var fail = function (key, vars) { self.error = self.t(key, vars); self.errorKey = key; self.render(); };
     this.error = null; this.errorKey = null;
-    var policy = (this.bootstrap && this.bootstrap.callback_policy) || {};
+    var policy = this._of('callback_policy');
     // Client-side cooldown guard (server still enforces).
     if (this.callbackCooldownUntil && Date.now() < this.callbackCooldownUntil) {
       return fail('err_wait_seconds', { n: Math.ceil((this.callbackCooldownUntil - Date.now()) / 1000) });
@@ -1994,7 +1902,7 @@
         }
         // Any other refusal: the widget's own sentence, never the server's
         // `message` (English) or its code.
-        return fail((typeof code === 'string' && Object.prototype.hasOwnProperty.call(CALLBACK_ERRORS, code) && CALLBACK_ERRORS[code]) || 'err_failed');
+        return fail(own(CALLBACK_ERRORS, code) || 'err_failed');
       }
       self.callbackId = a.callback_id;
       // E11: a time booked stays on the launcher until then (the server's
@@ -2007,9 +1915,8 @@
           urgency: (a.urgency || body.urgency) === 'urgent' ? 'urgent' : 'normal',
         });
       }
-      var pol = (self.bootstrap && self.bootstrap.callback_policy) || {};
-      if (pol.cooldown_seconds) {
-        self.callbackCooldownUntil = Date.now() + Number(pol.cooldown_seconds) * 1000;
+      if (policy.cooldown_seconds) {
+        self.callbackCooldownUntil = Date.now() + Number(policy.cooldown_seconds) * 1000;
       }
       self.state = STATES.ENDED;
       self.render();
@@ -2023,7 +1930,7 @@
   CallCenterWidgetCtor.prototype.render = function () {
     if (!this.root) return;
     var self = this;
-    var theme = (this.bootstrap && this.bootstrap.config && this.bootstrap.config.widget_theme) || {};
+    var theme = this._of('config').widget_theme || {};
     var context = {
       contractVersion: 1,
       root: this.root,
@@ -2056,8 +1963,8 @@
       direction: (LOCALE_META[this.locale] && LOCALE_META[this.locale].dir) || 'ltr',
       online: this.isOnline(),
       position: this.position(),
-      config: Object.freeze(Object.assign({}, (this.bootstrap && this.bootstrap.config) || {})),
-      capabilities: Object.freeze(Object.assign({}, (this.bootstrap && this.bootstrap.capabilities) || {})),
+      config: Object.freeze(Object.assign({}, this._of('config'))),
+      capabilities: Object.freeze(Object.assign({}, this._of('capabilities'))),
       error: this.error || null,
       queuePosition: this.queuePosition,
       queueEta: this.queueEta,

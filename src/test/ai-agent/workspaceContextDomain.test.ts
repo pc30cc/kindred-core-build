@@ -62,6 +62,30 @@ beforeEach(() => {
   tablesRead.length = 0;
 });
 
+describe('workspace context pages', () => {
+  const pages = (...urls: string[]) => {
+    db.ai_knowledge_chunks = urls.map((source_url) => ({ workspace_id: WS, status: 'active', source_url }));
+    return loadWorkspaceContext(CFG, WS);
+  };
+
+  it('finds a page by its Persian or Turkish address, and offers it as it is stored', async () => {
+    const contact = new URL('https://shop.example/تماس-با-ما').toString();
+    const help = new URL('https://shop.example/راهنما').toString();
+    expect(contact).toContain('%');
+    expect(await pages('https://shop.example/', contact, help)).toMatchObject({ contactUrl: contact, helpUrl: help });
+
+    const iletisim = new URL('https://shop.example/İletişim').toString();
+    const yardim = new URL('https://shop.example/yardım').toString();
+    expect(await pages(iletisim, yardim)).toMatchObject({ contactUrl: iletisim, helpUrl: yardim });
+  });
+
+  it('reads an address that is not valid percent-encoding as it is', async () => {
+    expect(await pages('https://shop.example/%E0%A4%A', 'https://shop.example/Contact?ref=100%')).toMatchObject({
+      contactUrl: 'https://shop.example/Contact?ref=100%', helpUrl: null,
+    });
+  });
+});
+
 describe('workspace context domain', () => {
   it('offers the primary verified domain', async () => {
     db.workspace_domains = [

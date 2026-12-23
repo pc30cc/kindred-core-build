@@ -41,7 +41,7 @@ type LegacyPageRecord = {
   has_mixed_content: boolean;
   is_nofollow: boolean;
   discovered_via: SeoPageForRules['discoveredVia'];
-  incoming_internal_links_count: number;
+  incoming_internal_links_count: number | null;
   fetch_error: string;
   response_time_ms: number;
 };
@@ -85,7 +85,8 @@ async function fetchAllPages(config: ServerConfig, crawlId: string): Promise<(Se
         hasMixedContent: row.has_mixed_content,
         isNofollow: row.is_nofollow,
         discoveredVia: row.discovered_via,
-        incomingInternalLinksCount: row.incoming_internal_links_count,
+        depth: row.depth ?? null,
+        incomingInternalLinksCount: row.incoming_internal_links_count ?? null,
         fetchError: row.fetch_error,
         responseTimeMs: row.response_time_ms,
       });
@@ -102,6 +103,7 @@ async function fetchAllLinks(
   return edges.map((e) => ({
     sourceUrl: e.sourceUrl,
     targetUrl: e.targetUrl,
+    targetNormalizedUrl: e.targetNormalizedUrl,
     isExternal: e.isExternal,
     isBroken: e.isBroken,
     httpStatus: e.httpStatus,

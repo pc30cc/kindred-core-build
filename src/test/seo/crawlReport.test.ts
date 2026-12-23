@@ -7,8 +7,10 @@
  *   · a link is broken when its target answers with an error or cannot be
  *     reached, not when the site's robots.txt closes it to crawlers or when it
  *     leads to another public site;
+ *   · a page no link leads to is an orphan, once the whole site was visited;
  *   · a page's depth is its clicks from the home page, unknown (null) when no
- *     link leads to it, and it is this crawl's, not an older one's.
+ *     link leads to it, and it is this crawl's, not an older one's;
+ *   · PageSpeed measures the home page, then the most linked pages.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
@@ -33,6 +35,10 @@ const fetched: string[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 vi.mock('../../../server/middleware/featureGating.js', () => ({ getWorkspacePlanInfo: vi.fn(async () => null) }));
+vi.mock('../../../server/services/seo/performanceLimits.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/seo/performanceLimits.js')>()),
+  resolvePerformanceLimits: async () => ({ limits: { seo_performance_max_pages_per_audit: 2, seo_performance_audit_frequency_hours: 0 } }),
+}));
 vi.mock('../../../server/services/ai-agent/crawler/robots.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/ai-agent/crawler/robots.js')>()),
   getRobotsRules: async () => ({ allow: [], disallow: robots.disallow }),
@@ -50,6 +56,7 @@ vi.mock('../../../server/services/seo/crawler/seoFetch.js', () => ({
 }));
 
 const { createCrawl, getCrawl, listCrawlPages, listCrawlIssues, listCrawlLinks, getIssueAffectedUrls } = await import('../../../server/services/seo/crawlService.js');
+const { createPerformanceAudit } = await import('../../../server/services/seo/performanceAuditService.js');
 const { claimNextJob } = await import('../../../server/services/jobs/queue.js');
 const { processCrawl } = await import('../../../worker/seo-crawler/index.js');
 
@@ -138,6 +145,53 @@ describe('broken internal links', () => {
     expect((await crawlTheSite()).broken).toEqual(['/b']);
     limits.seo_max_pages_per_crawl = 2;
     expect((await crawlTheSite()).broken).toEqual([]);
+  });
+});
+
+describe('orphan pages', () => {
+  it('are the pages no other page links to, in every crawl of the site', async () => {
+    site = {
+      '/': page('/a', '/old'),
+      '/a': page('/'),
+      // An address that redirects to a page leads to it.
+      '/old': { ...page(), finalUrl: `${ORIGIN}/new` },
+      '/new': page(),
+      '/lonely': page('/lonely', '/lonely#top'),
+      '/sitemap.xml': sitemap('/', '/a', '/new', '/lonely'),
+    };
+    expect(await (await crawlTheSite()).affected('orphan_pages')).toEqual(['/lonely']);
+    // The same site again: no page changed, and the report is the same.
+    const again = await crawlTheSite();
+    expect(await again.affected('orphan_pages')).toEqual(['/lonely']);
+    expect(again.pages['/a'].incoming_internal_links_count).toBe(1);
+    expect(again.pages['/lonely'].incoming_internal_links_count).toBe(0);
+
+    // A page starts to link to it.
+    site['/a'] = page('/', '/lonely');
+    expect(await (await crawlTheSite()).affected('orphan_pages')).toBeNull();
+  });
+
+  it('are not claimed by a crawl that stopped before the whole site was visited', async () => {
+    site = {
+      '/': page('/a'), '/a': page('/lonely'), '/lonely': page(),
+      '/sitemap.xml': sitemap('/lonely'),
+    };
+    limits.seo_max_pages_per_crawl = 2;
+    expect(await (await crawlTheSite()).affected('orphan_pages')).toBeNull();
+  });
+});
+
+describe('the PageSpeed run of a crawl', () => {
+  it('takes the home page and the pages with the most links to them', async () => {
+    const plain = ['/p1', '/p2', '/p3'];
+    site = {
+      '/': page(...plain, '/hub'), '/hub': page('/'), '/quiet': page('/hub'),
+      ...Object.fromEntries(plain.map((p) => [p, page('/hub', '/')])),
+      '/sitemap.xml': sitemap('/quiet', ...plain, '/hub'),
+    };
+    const { id } = await crawlTheSite();
+    const run = await createPerformanceAudit(config, { workspaceId: WS, crawlId: id, userId: USER });
+    expect(tables.seo_performance_results.filter((r) => r.audit_id === run.id).map((r) => String(r.url).replace(ORIGIN, ''))).toEqual(['/', '/hub']);
   });
 });
 

@@ -72,7 +72,11 @@ the actual crawl happens in a separate worker process/container.
   (`isBrokenTarget`, `finalizeCanonicalLinkGraph`).
 - **Links to a page** (`incoming_internal_links_count`): the links other pages
   have to it, or to an address that redirects to it; its links to itself do not
-  count.
+  count. **Orphan pages** are the indexable pages of the sitemap with none, and
+  are only reported when every page the site shows (its sitemap and its links)
+  was visited: after a crawl that stopped at a limit, the link may be on a page
+  that was not reached. A performance audit takes the home page, then the pages
+  with the most links to them.
 - **Depth**: the fewest clicks from the home page; null (shown as a dash) when
   no link leads to the page. The plan's `seo_max_depth` counts the same clicks;
   the links of a sitemap page no link has led to so far are followed from there.

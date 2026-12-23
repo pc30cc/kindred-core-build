@@ -52,8 +52,6 @@ export interface SeoPerformanceAuditRow {
   updated_at: string;
 }
 
-const CANDIDATE_FETCH_LIMIT = 500;
-
 /**
  * Candidate pages come from the canonical repository, so an audit never needs
  * a legacy `seo_pages` row to exist. Results are keyed by canonical `url_id`;
@@ -69,8 +67,7 @@ async function selectCandidatePages(
     .filter((p) => {
       const status = p.page.http_status as number | null;
       return p.page.is_indexable !== false && typeof status === 'number' && status >= 200 && status < 400;
-    })
-    .slice(0, CANDIDATE_FETCH_LIMIT);
+    });
   rows.sort((a, b) => {
     const aStart = a.page.discovered_via === 'start' ? 1 : 0;
     const bStart = b.page.discovered_via === 'start' ? 1 : 0;

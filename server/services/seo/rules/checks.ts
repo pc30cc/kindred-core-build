@@ -344,9 +344,24 @@ const missingTwitterCard: Rule = ({ pages }) => {
   });
 };
 
-const orphanPages: Rule = ({ pages }) => {
-  const affected = pages.filter(
-    (p) => p.discoveredVia !== 'start' && p.incomingInternalLinksCount === 0 && p.isIndexable && p.httpStatus !== null && p.httpStatus < 400,
+/**
+ * "No link points here" is only known once every page the site shows was
+ * visited: after a crawl that stopped at a limit, the link may be on a page
+ * that was not reached.
+ */
+function everyKnownPageVisited({ pages, links, sitemapUrls, sitemapUrlsNotCrawledCount }: RuleContext): boolean {
+  // `sitemapUrls` is a sample on a very large site. The count is of the whole
+  // sitemap; pages that were visited but did not open are part of it.
+  if (sitemapUrlsNotCrawledCount > pages.filter((p) => p.fetchError).length) return false;
+  const visited = new Set(pages.map((p) => p.normalizedUrl));
+  return sitemapUrls.every((url) => visited.has(url))
+    && links.every((l) => l.isExternal || !l.targetNormalizedUrl || visited.has(l.targetNormalizedUrl));
+}
+
+const orphanPages: Rule = (ctx) => {
+  if (!everyKnownPageVisited(ctx)) return [];
+  const affected = ctx.pages.filter(
+    (p) => p.discoveredVia !== 'start' && p.depth !== 0 && p.incomingInternalLinksCount === 0 && p.isIndexable && p.httpStatus !== null && p.httpStatus < 400,
   );
   return issue({
     issueType: 'orphan_pages', category: 'links', severity: 'medium',

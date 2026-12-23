@@ -392,6 +392,7 @@ suite('the call widget\'s visitor routes on a real database', { timeout: 30_000 
   describe('a rating', () => {
     it('is answered as saved only once it is', async () => {
       const call = (await request(String((await page()).session))).body;
+      await q('UPDATE public.call_sessions SET connected_at = now() WHERE id = $1', [call.call_id]);
       const rate = (rating: number) => site.post<Dict>(`/api/call-widget/calls/${call.call_id}/rate`, { rating }, { 'x-cc-session': String(call.session) });
       const saved = async () => (await q('SELECT rating FROM public.call_ratings WHERE call_session_id = $1', [call.call_id])).map((r) => r.rating);
       await q('ALTER TABLE public.call_ratings ADD CONSTRAINT no_more CHECK (rating > 5) NOT VALID');

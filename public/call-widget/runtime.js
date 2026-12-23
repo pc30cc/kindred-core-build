@@ -1199,7 +1199,8 @@
     var self = this;
     // Once per call: a second tap while it is on its way sends nothing.
     if (!self.endedCallId || !self.ratingValue || self.ratingSending || self.ratingSubmitted) return;
-    var path = '/api/call-widget/calls/' + self.endedCallId + '/rate';
+    var id = self.endedCallId;
+    var path = '/api/call-widget/calls/' + id + '/rate';
     var opts = {
       method: 'POST',
       body: { rating: self.ratingValue, comment: self.ratingComment || null },
@@ -1214,6 +1215,8 @@
       // visitor is thanked all the same, never stuck.
       setTimeout(function () { send().catch(function () {}); }, 5000);
     }).then(function () {
+      // Late, once the visitor has left that call: nothing of the next one's.
+      if (self.endedCallId !== id) return;
       self.ratingSending = false;
       self.ratingSubmitted = true;
       self.render();

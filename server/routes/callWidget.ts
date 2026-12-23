@@ -978,9 +978,9 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
   // The visitor: dvsid cookie shared with the chat widget (or, in a browser
   // that keeps none, the visitor credential, which the two share the same
   // way: services/widget/visitorIdentity.ts), the Online Visitors row, and
-  // the contact to pre-fill the pre-call form with. A
-  // valid presence ticket (presenceTicket.ts) means all of it was settled
-  // under a minute ago on this network: no visitor query then.
+  // the contact to pre-fill the pre-call form with. A valid presence ticket
+  // (presenceTicket.ts) means all of it was settled under a minute ago on
+  // this network: no visitor query then.
   let visitorBlock: { id: string; contact: { id: string; name: string | null; email: string | null; phone: string | null } | null } | null = null;
   let visitorCredential: { visitor_credential: string; visitor_cookie: boolean } | null = null;
   let resolvedVisitorId: string | null = null;

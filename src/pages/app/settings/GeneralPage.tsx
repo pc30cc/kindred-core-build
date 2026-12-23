@@ -373,7 +373,7 @@ function toLatinDigits(input: string) {
 function sanitizeIranInput(input: string) {
   let v = toLatinDigits(input).replace(/[^\d]/g, '');
   if (v.startsWith('0098')) v = '0' + v.slice(4);
-  else if (v.startsWith('98') && v.length > 10) v = '0' + v.slice(2);
+  else if (v.startsWith('98') && v.length > 10) v = '0' + v.slice(2).replace(/^0/, ''); // +98 (0)912…
   return v.slice(0, 11);
 }
 
@@ -438,7 +438,8 @@ function ContactField({
           dir={phone ? 'ltr' : undefined}
           inputMode={iranPhone ? 'numeric' : intlPhone ? 'tel' : undefined}
           autoComplete={iranPhone ? 'tel-national' : intlPhone ? 'tel' : undefined}
-          maxLength={iranPhone ? 11 : intlPhone ? 18 : undefined}
+          // No maxLength: the browser would cut a pasted number before its
+          // prefix and separators are taken out. The sanitizers set the length.
           onChange={e => {
             const next = iranPhone
               ? sanitizeIranInput(e.target.value)

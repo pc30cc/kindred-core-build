@@ -141,4 +141,39 @@ describe('sent', () => {
     answer();
     await flush(20);
   });
+
+  it('nor does a form drawn afresh meanwhile send it twice; one that failed can be sent from there', async () => {
+    const answers: Array<(status: number) => void> = [];
+    const h = await form({
+      config: { availability: AWAY },
+      api: (url) => (url.endsWith('/offline-messages')
+        ? new Promise((r) => { answers.push((status) => r({ status, body: status === 200 ? { captured: true, conversation_id: 'c-off' } : {} })); }) : undefined),
+    });
+    const posts = () => h.posts.filter((p) => p.url.endsWith('/offline-messages')).length;
+    const submit = () => h.q<HTMLButtonElement>('[data-fb-submit]')!;
+    fill(h);
+    click(submit());
+    await flush(5);
+    h.runtime.setTab('home');
+    await flush(10);
+    h.runtime.setTab('chat');
+    await flush(10);
+    expect(values(h)).toEqual(FILLED);
+    submit().click(); // a disabled button takes none
+    await flush(5);
+    expect(posts()).toBe(1);
+
+    answers[0](500);
+    await flush(20);
+    expect(submit().disabled).toBe(false);
+    expect(h.q('[data-fb-status]')!.className).toContain('error');
+    expect(values(h)).toEqual(FILLED);
+    submit().click();
+    await flush(5);
+    expect(posts()).toBe(2);
+    answers[1](200);
+    await flush(20);
+    expect(h.body.textContent).toContain(TEXT);
+    expect(h.q('[data-fb-submit]')).toBeNull();
+  });
 });

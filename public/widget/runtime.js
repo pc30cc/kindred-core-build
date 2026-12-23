@@ -5549,6 +5549,7 @@
     // No new endpoints, no parallel submission system, no localStorage drafts.
     var fallbackDraft = {};   // what the visitor typed into it and did not send yet
     var fallbackDrawn = null; // the form as last drawn: its HTML and its privacy line
+    var fallbackSending = false; // its message is on its way: a form drawn afresh meanwhile sends no second one
     function renderContactFallback(body, identity, locale, presence, onSent) {
       // Opened because the monthly chat quota is full (phase 4): say so
       // instead of "the team is offline", and keep what the visitor typed.
@@ -5612,6 +5613,14 @@
       });
 
       if (!submitBtn) return;
+      function sending(on) {
+        fallbackSending = on;
+        // The form on screen now, which may be a later one than the sender's.
+        var btn = body.querySelector('[data-fb-submit]');
+        if (btn) { btn.disabled = on; btn.style.opacity = on ? '0.6' : '1'; }
+        statusEl = body.querySelector('[data-fb-status]') || statusEl;
+      }
+      if (fallbackSending) sending(true);
       // The workspace's privacy line, above the button (identity.privacyInto):
       // the form's last field row's end, wherever the template put the button.
       var fbRow = submitBtn.parentNode && submitBtn.parentNode !== body && !submitBtn.parentNode.querySelector('[data-fb]')
@@ -5642,7 +5651,7 @@
         }
         if (!ok) return;
 
-        submitBtn.disabled = true; submitBtn.style.opacity = '0.6';
+        sending(true);
         if (statusEl) { statusEl.textContent = ''; statusEl.className = 'fallback-status'; }
 
         // Dedicated offline capture endpoint. This MUST NOT hit /message —
@@ -5679,6 +5688,7 @@
             });
           })
           .then(function (data) {
+            sending(false);
             fallbackDraft = {};
             fallbackDrawn = null; // the next one is a new form
             // captured: false only happens for the honeypot path; treat
@@ -5719,7 +5729,7 @@
             if (typeof onSent === 'function') onSent();
           })
           .catch(function (err) {
-            submitBtn.disabled = false; submitBtn.style.opacity = '1';
+            sending(false);
             // Said where it belongs: a field the server refused under it;
             // otherwise why (too many at once, no connection) on the status line.
             var st = err && err.status;

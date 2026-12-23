@@ -209,7 +209,10 @@ visitor supplies order number + email/phone, the WooCommerce connector's
 `verifyOrderContactMatch()` confirms it against the live order (masked
 comparison only — the raw values never appear in a tool result before
 verification), and only on a match does Web Yar issue the real OTP through
-the Generic Verification Core. Order number alone is never sufficient.
+the Generic Verification Core. Order number alone is never sufficient. A
+phone is compared as its digits in full, in the order's country (else the
+shop's), however either side wrote it: `0912…`, `+98912…`, Persian digits
+(1.2.7+). An order without the contact asked about matches nothing.
 
 ## Fail-closed rules
 

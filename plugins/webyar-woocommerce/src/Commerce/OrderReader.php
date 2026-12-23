@@ -16,6 +16,9 @@ final class OrderReader {
 	/** How many of a customer's own orders are searched for the number they give. */
 	private const NUMBER_SEARCH_LIMIT = 50;
 
+	/** Country code included: less than this names no phone. */
+	private const MIN_PHONE_DIGITS = 8;
+
 	public static function find( string $external_id ): ?\WC_Order {
 		// Never let a partial numeric string resolve another order, or a refund
 		// masquerade as an order (WC_Order_Refund extends WC_Order).
@@ -117,16 +120,56 @@ final class OrderReader {
 		);
 	}
 
-	/** Boolean-only contact match — never returns unmasked values (spec §29). */
+	/**
+	 * Boolean-only contact match — never returns unmasked values (spec §29).
+	 * An order without the contact matches nothing.
+	 */
 	public static function contact_matches( \WC_Order $order, ?string $email, ?string $phone ): bool {
 		if ( $email ) {
-			return hash_equals( strtolower( trim( $order->get_billing_email() ) ), strtolower( trim( $email ) ) );
+			$own = strtolower( trim( $order->get_billing_email() ) );
+			return '' !== $own && hash_equals( $own, strtolower( trim( $email ) ) );
 		}
 		if ( $phone ) {
-			$normalize = static fn( string $p ) => preg_replace( '/[^0-9]/', '', $p );
-			return hash_equals( $normalize( $order->get_billing_phone() ), $normalize( $phone ) );
+			$code = self::calling_code( $order );
+			$own  = self::full_phone( $order->get_billing_phone(), $code );
+			return strlen( $own ) >= self::MIN_PHONE_DIGITS && hash_equals( $own, self::full_phone( $phone, $code ) );
 		}
 		return false;
+	}
+
+	/**
+	 * A phone as its digits in full, country first. Without a + or 00 it is one
+	 * of the order's country, with its leading 0 or without; a longer one that
+	 * already starts with the country's code is taken as written in full.
+	 */
+	private static function full_phone( string $phone, string $code ): string {
+		$digits = self::digits( $phone );
+		if ( '+' === substr( trim( $phone ), 0, 1 ) ) {
+			$full = $digits;
+		} elseif ( 0 === strpos( $digits, '00' ) ) {
+			$full = substr( $digits, 2 );
+		} elseif ( '' !== $code && 0 === strpos( $digits, $code ) && strlen( $digits ) > 10 ) {
+			$full = $digits;
+		} else {
+			$full = $code . $digits;
+		}
+		// "+98 (0)912 …": the 0 is only dialled inside the country.
+		return '' !== $code && 0 === strpos( $full, $code . '0' ) ? $code . ltrim( substr( $full, strlen( $code ) ), '0' ) : $full;
+	}
+
+	/** The calling code of the order's country, else of the shop's, without its +. */
+	private static function calling_code( \WC_Order $order ): string {
+		$countries = WC()->countries;
+		$code      = $countries->get_country_calling_code( $order->get_billing_country() ?: $countries->get_base_country() );
+		return preg_match( '/^\+?([0-9]+)/', (string) $code, $m ) ? $m[1] : '';
+	}
+
+	/** The digits of a phone, whichever keyboard typed them. */
+	private static function digits( string $phone ): string {
+		$persian = array( '۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹' );
+		$arabic  = array( '٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩' );
+		$ascii   = range( 0, 9 );
+		return (string) preg_replace( '/[^0-9]/', '', str_replace( $arabic, $ascii, str_replace( $persian, $ascii, $phone ) ) );
 	}
 
 	private static function map_status( string $wc_status ): string {
@@ -152,7 +195,7 @@ final class OrderReader {
 	}
 
 	private static function mask_phone( string $phone ): ?string {
-		$digits = preg_replace( '/[^0-9]/', '', $phone );
+		$digits = self::digits( $phone );
 		if ( strlen( $digits ) < 4 ) {
 			return null;
 		}

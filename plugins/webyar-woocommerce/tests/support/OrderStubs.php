@@ -21,8 +21,9 @@ if ( ! class_exists( 'WC_Order' ) ) {
 		public function get_items(): array { return array(); }
 		public function get_date_created() { return new WC_DateTime( '2026-01-01T00:00:00+00:00' ); }
 		public function get_date_modified() { return new WC_DateTime( '2026-01-02T00:00:00+00:00' ); }
-		public function get_billing_email(): string { return 'shopper@example.com'; }
-		public function get_billing_phone(): string { return ''; }
+		public function get_billing_email(): string { return $this->props['email'] ?? 'shopper@example.com'; }
+		public function get_billing_phone(): string { return $this->props['phone'] ?? ''; }
+		public function get_billing_country(): string { return $this->props['country'] ?? ''; }
 		public function get_meta( string $key ) { return $this->props['meta'][ $key ] ?? ''; }
 	}
 

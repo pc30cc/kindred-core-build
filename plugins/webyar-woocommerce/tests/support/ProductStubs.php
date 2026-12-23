@@ -145,6 +145,7 @@ if ( ! function_exists( 'wc_get_price_to_display' ) ) {
 				public function get_base_state(): string { return ''; }
 				public function get_base_postcode(): string { return ''; }
 				public function get_base_city(): string { return ''; }
+				public function get_country_calling_code( $cc ) { return array( 'DE' => '+49', 'IR' => '+98', 'TR' => '+90', 'GB' => '+44', 'US' => '+1' )[ $cc ] ?? ''; }
 			};
 		}
 		return $wc;

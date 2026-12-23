@@ -45,12 +45,11 @@ import {
 import { mintPlaybackToken } from '../services/calls/recordingPlaybackToken.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { checkModuleAccess } from '../middleware/featureGating.js';
-import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig, downloadWithConfig } from '../services/storage/index.js';
+import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig } from '../services/storage/index.js';
 import { callCenterAvatarKey, platformCallCenterRingbackKey } from '../services/storage/keys.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
-import { resolveRecordingStorageConfig, RecordingStorageNotConfigured } from '../services/calls/recordingStorageResolver.js';
-import { buildStoreZip, safeArchiveName } from '../services/calls/zipStore.js';
+import { ARCHIVE_LIMIT, sendRecordingArchive, type ArchiveItem } from '../services/calls/recordingArchive.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import {
   listDepartments, getDepartment, createDepartment, updateDepartment, deleteDepartment,
@@ -1679,45 +1678,11 @@ callCenterRouter.post('/calls/:id/recordings/bulk-download-tokens', async (req, 
 //   POST /api/call-center/calls/:id/recordings/archive
 //   body: { workspaceId, recording_ids: string[] }
 //
-// Packages up to ARCHIVE_LIMIT recordings on a single call that the
-// current operator is already allowed to bulk-download into one ZIP
-// response. This is purely a packaging convenience around the same
-// canonical access model used by `bulk-download-tokens`:
-//
-//   • same operator gate (requireCallOperator)
-//   • same per-id workspace/call validation
-//   • same uniform "not_found" semantics — cross-workspace or cross-call
-//     ids never leak existence
-//   • bytes are read through the canonical storage abstraction
-//     (downloadFile), never via raw provider URLs/credentials
-//
-// Partial-failure model: any id that fails (missing, wrong workspace,
-// wrong call, storage missing, download error) is omitted from the
-// archive and recorded in an inline `manifest.txt` so the operator can
-// see exactly what was excluded and why. The archive itself only fails
-// the request if zero recordings could be packaged.
-//
-// Hard caps protect memory:
-//   • ARCHIVE_LIMIT  — max ids per request (matches bulk download)
-//   • ARCHIVE_MAX_TOTAL_BYTES — total uncompressed payload (per request)
-//
-// No persistent artifact is created on disk or in storage; the ZIP is
-// built in memory and streamed in a single response. No retention,
-// legal-hold, or deletion semantics change. The janitor remains the
-// sole deletion path.
+// One ZIP of up to ARCHIVE_LIMIT recordings of a single call that the
+// operator may already bulk-download: the same gate (requireCallOperator)
+// and the same per-id checks as `bulk-download-tokens`. What is packaged,
+// what is left out and how it is streamed: services/calls/recordingArchive.ts.
 // ─────────────────────────────────────────────────────────────────────────
-const ARCHIVE_LIMIT = 25;
-const ARCHIVE_MAX_TOTAL_BYTES = 500 * 1024 * 1024; // 500 MB
-
-function archiveExtForContentType(row: RecordingWithSessionRow): string {
-  const path = String(row?.storage_path || '').toLowerCase();
-  const ext = path.includes('.') ? path.split('.').pop() || '' : '';
-  const allowed = new Set(['mp4', 'webm', 'mkv', 'ogg', 'm4a', 'mp3', 'wav', 'opus']);
-  if (ext && allowed.has(ext)) return ext;
-  if (row?.recording_type === 'audio_only') return 'm4a';
-  return 'mp4';
-}
-
 callCenterRouter.post('/calls/:id/recordings/archive', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1742,91 +1707,11 @@ callCenterRouter.post('/calls/:id/recordings/archive', async (req, res) => {
     if (!seen.has(id)) { seen.add(id); ids.push(id); }
   }
 
-  const sb = getServiceClient(ctx.config);
-  let recordingStorageConfig;
-  try {
-    recordingStorageConfig = await resolveRecordingStorageConfig(ctx.config);
-  } catch (err) {
-    if (err instanceof RecordingStorageNotConfigured) return res.status(502).json({ error: 'recording_storage_not_configured' });
-    throw err;
-  }
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  const manifest: string[] = [
-    `# Call recording archive`,
-    `call_id: ${callId}`,
-    `workspace_id: ${wid}`,
-    `generated_at: ${new Date().toISOString()}`,
-    ``,
-  ];
-  let totalBytes = 0;
-  let included = 0;
-  let excluded = 0;
-
-  for (const recordingId of ids) {
-    const { data: row, error } = await sb
-      .from('call_recordings')
-      .select('id, storage_path, recording_type, created_at, call_session_id, call_sessions!inner(workspace_id)')
-      .eq('id', recordingId)
-      .maybeSingle();
-    if (error) { manifest.push(`EXCLUDED ${recordingId}  reason=lookup_failed`); excluded++; continue; }
-    if (!row) { manifest.push(`EXCLUDED ${recordingId}  reason=not_found`); excluded++; continue; }
-    const recRow = row as unknown as RecordingWithSessionRow;
-    if (recRow.call_session_id !== callId) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    if (recRow.call_sessions?.workspace_id !== wid) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    const storagePath = recRow.storage_path;
-    if (!storagePath) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=missing_storage_path`); excluded++; continue;
-    }
-
-    const dl = await downloadWithConfig(recordingStorageConfig, storagePath);
-    if (!dl.success || !dl.data) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=download_failed`);
-      excluded++;
-      continue;
-    }
-    if (totalBytes + dl.data.length > ARCHIVE_MAX_TOTAL_BYTES) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=archive_size_cap_exceeded`);
-      excluded++;
-      continue;
-    }
-
-    const ext = archiveExtForContentType(recRow);
-    const ts = recRow.created_at
-      ? new Date(recRow.created_at).toISOString().replace(/[:.]/g, '-')
-      : 'recording';
-    const base = safeArchiveName(
-      `call-recording-${String(recRow.id || 'unknown').slice(0, 12)}-${ts}.${ext}`,
-      `recording-${recordingId.slice(0, 8)}.${ext}`,
-    );
-    entries.push({ name: base, data: dl.data });
-    manifest.push(`INCLUDED ${recordingId}  file=${base}  bytes=${dl.data.length}`);
-    totalBytes += dl.data.length;
-    included++;
-  }
-
-  if (included === 0) {
-    // Nothing safely packageable — surface a structured error rather than
-    // a misleading empty archive.
-    return res.status(404).json({ error: 'no_recordings_available', excluded });
-  }
-
-  manifest.push(``, `summary: included=${included} excluded=${excluded} bytes=${totalBytes}`);
-  entries.push({ name: 'manifest.txt', data: Buffer.from(manifest.join('\n') + '\n', 'utf8') });
-
-  const zip = buildStoreZip(entries);
-  const fname = `call-${callId.slice(0, 8)}-recordings-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Cache-Control', 'private, no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
-  res.setHeader('Content-Length', String(zip.length));
-  res.setHeader('X-Archive-Included', String(included));
-  res.setHeader('X-Archive-Excluded', String(excluded));
-  return res.status(200).send(zip);
+  await sendRecordingArchive(ctx.config, res, {
+    workspaceId: wid,
+    items: ids.map((id) => ({ call_id: callId, recording_id: id })),
+    scope: 'call',
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1835,25 +1720,9 @@ callCenterRouter.post('/calls/:id/recordings/archive', async (req, res) => {
 //   POST /api/call-center/workspaces/recordings/archive
 //   body: { workspaceId, items: Array<{ call_id, recording_id }> }
 //
-// Sibling of the single-call archive route above. Identical safety model:
-//
-//   • requireCallOperator gate on the supplied workspaceId
-//   • each item validated independently against
-//     call_recordings.id + call_session_id + call_sessions.workspace_id
-//   • cross-workspace / cross-call items are silently excluded via the
-//     manifest with a uniform `not_found` reason (no existence leak)
-//   • bytes flow through the canonical storage abstraction (downloadFile),
-//     never via raw provider URLs or credentials
-//   • same ARCHIVE_LIMIT / ARCHIVE_MAX_TOTAL_BYTES caps apply to the
-//     combined multi-call selection
-//   • partial-failure model is identical: included entries are packaged,
-//     excluded entries are listed in manifest.txt, zero successes returns
-//     a structured 404 instead of an empty archive
-//   • retention, legal-hold, override and deletion semantics are
-//     unchanged — the janitor remains the sole deletion path
-//
-// Archive layout groups files by call to avoid filename collisions across
-// calls:  `call-<call_id[:8]>/<safe-recording-name>.<ext>`
+// Sibling of the single-call archive route above, for recordings of several
+// calls of the workspace: the same gate, checks and caps, and each file in
+// its call's folder (`call-<call_id[:8]>/<name>.<ext>`).
 // ─────────────────────────────────────────────────────────────────────────
 callCenterRouter.post('/workspaces/recordings/archive', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
@@ -1868,8 +1737,7 @@ callCenterRouter.post('/workspaces/recordings/archive', async (req, res) => {
     return res.status(400).json({ error: 'too_many_recordings', limit: ARCHIVE_LIMIT });
   }
 
-  type Item = { call_id: string; recording_id: string };
-  const items: Item[] = [];
+  const items: ArchiveItem[] = [];
   const seen = new Set<string>();
   for (const raw of rawItems) {
     const callId = String(raw?.call_id || '');
@@ -1884,92 +1752,7 @@ callCenterRouter.post('/workspaces/recordings/archive', async (req, res) => {
     if (!seen.has(key)) { seen.add(key); items.push({ call_id: callId, recording_id: recordingId }); }
   }
 
-  const sb = getServiceClient(ctx.config);
-  let recordingStorageConfig;
-  try {
-    recordingStorageConfig = await resolveRecordingStorageConfig(ctx.config);
-  } catch (err) {
-    if (err instanceof RecordingStorageNotConfigured) return res.status(502).json({ error: 'recording_storage_not_configured' });
-    throw err;
-  }
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  const manifest: string[] = [
-    `# Workspace recording archive`,
-    `workspace_id: ${wid}`,
-    `generated_at: ${new Date().toISOString()}`,
-    ``,
-  ];
-  let totalBytes = 0;
-  let included = 0;
-  let excluded = 0;
-  const callsTouched = new Set<string>();
-
-  for (const { call_id: callId, recording_id: recordingId } of items) {
-    const { data: row, error } = await sb
-      .from('call_recordings')
-      .select('id, storage_path, recording_type, created_at, call_session_id, call_sessions!inner(workspace_id)')
-      .eq('id', recordingId)
-      .maybeSingle();
-    if (error) { manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=lookup_failed`); excluded++; continue; }
-    if (!row) { manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=not_found`); excluded++; continue; }
-    const recRow = row as unknown as RecordingWithSessionRow;
-    if (recRow.call_session_id !== callId) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    if (recRow.call_sessions?.workspace_id !== wid) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    const storagePath = recRow.storage_path;
-    if (!storagePath) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=missing_storage_path`); excluded++; continue;
-    }
-
-    const dl = await downloadWithConfig(recordingStorageConfig, storagePath);
-    if (!dl.success || !dl.data) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=download_failed`);
-      excluded++;
-      continue;
-    }
-    if (totalBytes + dl.data.length > ARCHIVE_MAX_TOTAL_BYTES) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=archive_size_cap_exceeded`);
-      excluded++;
-      continue;
-    }
-
-    const ext = archiveExtForContentType(recRow);
-    const ts = recRow.created_at
-      ? new Date(recRow.created_at).toISOString().replace(/[:.]/g, '-')
-      : 'recording';
-    const base = safeArchiveName(
-      `recording-${String(recRow.id || 'unknown').slice(0, 12)}-${ts}.${ext}`,
-      `recording-${recordingId.slice(0, 8)}.${ext}`,
-    );
-    const dir = `call-${callId.slice(0, 8)}`;
-    entries.push({ name: `${dir}/${base}`, data: dl.data });
-    manifest.push(`INCLUDED call=${callId} rec=${recordingId}  file=${dir}/${base}  bytes=${dl.data.length}`);
-    totalBytes += dl.data.length;
-    included++;
-    callsTouched.add(callId);
-  }
-
-  if (included === 0) {
-    return res.status(404).json({ error: 'no_recordings_available', excluded });
-  }
-
-  manifest.push(``, `summary: calls=${callsTouched.size} included=${included} excluded=${excluded} bytes=${totalBytes}`);
-  entries.push({ name: 'manifest.txt', data: Buffer.from(manifest.join('\n') + '\n', 'utf8') });
-
-  const zip = buildStoreZip(entries);
-  const fname = `workspace-${wid.slice(0, 8)}-recordings-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Cache-Control', 'private, no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
-  res.setHeader('Content-Length', String(zip.length));
-  res.setHeader('X-Archive-Included', String(included));
-  res.setHeader('X-Archive-Excluded', String(excluded));
-  res.setHeader('X-Archive-Calls', String(callsTouched.size));
-  return res.status(200).send(zip);
+  await sendRecordingArchive(ctx.config, res, { workspaceId: wid, items, scope: 'workspace' });
 });
 
 // ── Agent status ──────────────────────────────────────────────────────────

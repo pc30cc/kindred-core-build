@@ -1,38 +1,32 @@
 /**
- * Minimal STORE-only ZIP builder.
+ * Minimal streaming ZIP writer, for the read-only recording archives
+ * (recordingArchive.ts).
  *
- * Used exclusively by the read-only recording archive export surface
- * (operator-scoped, single-call). Recordings are already-compressed
- * media (mp4/mp3/m4a/ogg/webm), so the DEFLATE method would not
- * meaningfully reduce size — STORE keeps memory bounded and avoids
- * pulling in a third-party archive dependency.
- *
- * Output is a single Buffer to keep the surface trivially testable and
- * to make the response Content-Length honest. The caller enforces a
- * hard total-bytes cap before invoking this helper.
+ * Recordings are already-compressed media (mp4/mp3/m4a/ogg/webm), so nothing
+ * is compressed: each entry is a deflate stream of stored blocks. That is the
+ * form a ZIP may be written in without knowing an entry's checksum before its
+ * bytes (the checksum follows them, in a data descriptor), and every reader
+ * opens it. The sizes are known, so `zipLength` gives the exact
+ * Content-Length before the first byte, and only the piece being written is
+ * ever in memory.
  *
  * This module is intentionally read-only — it never touches storage or
  * the database.
  */
+import { crc32 } from 'node:zlib';
 
-const CRC_TABLE: number[] = (() => {
-  const t: number[] = new Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
+/** The most a stored block holds (its length field is 16 bits). */
+const BLOCK = 0xffff;
+const BLOCK_HEADER = 5;
+const LOCAL_HEADER = 30;
+const DESCRIPTOR = 16;
+const CENTRAL_HEADER = 46;
+const END_RECORD = 22;
+/** UTF-8 names, and sizes and checksum in the data descriptor. */
+const FLAGS = 0x0808;
+const METHOD_DEFLATE = 8;
 
-function crc32(buf: Buffer): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-// DOS time/date encoding for the ZIP local/central headers. We always emit a
-// stable, UTC epoch so archive bytes are deterministic for tests.
+// DOS time/date encoding for the ZIP local/central headers.
 function dosTime(d: Date): { time: number; date: number } {
   const time = ((d.getUTCHours() & 0x1f) << 11) | ((d.getUTCMinutes() & 0x3f) << 5) | ((Math.floor(d.getUTCSeconds() / 2)) & 0x1f);
   const date = (((d.getUTCFullYear() - 1980) & 0x7f) << 9) | (((d.getUTCMonth() + 1) & 0xf) << 5) | (d.getUTCDate() & 0x1f);
@@ -42,83 +36,113 @@ function dosTime(d: Date): { time: number; date: number } {
 export interface ZipEntry {
   /** Name inside the archive. Forward-slashes, no leading slash. */
   name: string;
-  data: Buffer;
+  /** The exact number of bytes `data` yields. */
+  size: number;
+  data: AsyncIterable<Buffer> | Iterable<Buffer>;
   /** Optional mtime; defaults to now. */
   mtime?: Date;
 }
 
+/** An entry's bytes inside the archive: its own, and one header per stored block (an empty one has one). */
+function packedSize(size: number): number {
+  return size + BLOCK_HEADER * Math.max(1, Math.ceil(size / BLOCK));
+}
+
+/** The exact length of the archive `zipStream` writes for these entries. */
+export function zipLength(entries: ReadonlyArray<Pick<ZipEntry, 'name' | 'size'>>): number {
+  return entries.reduce((sum, entry) => {
+    const name = Buffer.byteLength(entry.name, 'utf8');
+    return sum + LOCAL_HEADER + name + packedSize(entry.size) + DESCRIPTOR + CENTRAL_HEADER + name;
+  }, END_RECORD);
+}
+
+function blockHeader(length: number, last: boolean): Buffer {
+  const header = Buffer.alloc(BLOCK_HEADER);
+  header.writeUInt8(last ? 1 : 0, 0);
+  header.writeUInt16LE(length, 1);
+  header.writeUInt16LE(length ^ 0xffff, 3);
+  return header;
+}
+
 /**
- * Build a STORE-only ZIP archive from the given entries. Names are encoded
- * as UTF-8 (bit 11 of general purpose flag set) so non-ASCII filenames are
- * preserved by spec-compliant unzippers.
+ * The archive, piece by piece, reading each entry as its turn comes. Throws
+ * when an entry yields more or fewer bytes than its size: an archive that
+ * ends normally is whole. Meant for the caps of its caller (far below the
+ * 4 GB of a plain ZIP).
  */
-export function buildStoreZip(entries: ZipEntry[]): Buffer {
-  const localParts: Buffer[] = [];
-  const centralParts: Buffer[] = [];
+export async function* zipStream(entries: ReadonlyArray<ZipEntry>): AsyncGenerator<Buffer, void, undefined> {
+  const central: Buffer[] = [];
   let offset = 0;
 
   for (const entry of entries) {
-    const nameBuf = Buffer.from(entry.name, 'utf8');
-    const data = entry.data;
-    const crc = crc32(data);
-    const size = data.length;
+    const name = Buffer.from(entry.name, 'utf8');
+    const { size } = entry;
     const { time, date } = dosTime(entry.mtime ?? new Date());
 
-    // Local file header (30 bytes + name)
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);  // signature
-    local.writeUInt16LE(20, 4);          // version needed
-    local.writeUInt16LE(0x0800, 6);      // general purpose flag (UTF-8 names)
-    local.writeUInt16LE(0, 8);           // method = STORE
+    const local = Buffer.alloc(LOCAL_HEADER);
+    local.writeUInt32LE(0x04034b50, 0);   // signature
+    local.writeUInt16LE(20, 4);           // version needed
+    local.writeUInt16LE(FLAGS, 6);
+    local.writeUInt16LE(METHOD_DEFLATE, 8);
     local.writeUInt16LE(time, 10);
     local.writeUInt16LE(date, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(size, 18);       // compressed size
-    local.writeUInt32LE(size, 22);       // uncompressed size
-    local.writeUInt16LE(nameBuf.length, 26);
-    local.writeUInt16LE(0, 28);          // extra field length
+    // 14..25: checksum and sizes, in the data descriptor
+    local.writeUInt16LE(name.length, 26);
+    yield Buffer.concat([local, name]);
 
-    localParts.push(local, nameBuf, data);
-    const localHeaderOffset = offset;
-    offset += local.length + nameBuf.length + data.length;
+    let crc = 0;
+    let written = 0;
+    if (size === 0) yield blockHeader(0, true);
+    for await (const chunk of entry.data) {
+      if (written + chunk.length > size) throw new Error('zip_entry_size_mismatch');
+      crc = crc32(chunk, crc);
+      for (let at = 0; at < chunk.length;) {
+        const inBlock = written % BLOCK;
+        if (inBlock === 0) {
+          const length = Math.min(BLOCK, size - written);
+          yield blockHeader(length, written + length === size);
+        }
+        const part = chunk.subarray(at, at + BLOCK - inBlock);
+        yield part;
+        at += part.length;
+        written += part.length;
+      }
+    }
+    if (written !== size) throw new Error('zip_entry_size_mismatch');
 
-    // Central directory header (46 bytes + name)
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);        // version made by
-    central.writeUInt16LE(20, 6);        // version needed
-    central.writeUInt16LE(0x0800, 8);    // general purpose flag (UTF-8)
-    central.writeUInt16LE(0, 10);        // method = STORE
-    central.writeUInt16LE(time, 12);
-    central.writeUInt16LE(date, 14);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(size, 20);
-    central.writeUInt32LE(size, 24);
-    central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt16LE(0, 30);        // extra
-    central.writeUInt16LE(0, 32);        // comment
-    central.writeUInt16LE(0, 34);        // disk number
-    central.writeUInt16LE(0, 36);        // internal attrs
-    central.writeUInt32LE(0, 38);        // external attrs
-    central.writeUInt32LE(localHeaderOffset, 42);
+    const descriptor = Buffer.alloc(DESCRIPTOR);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    descriptor.writeUInt32LE(crc, 4);
+    descriptor.writeUInt32LE(packedSize(size), 8);
+    descriptor.writeUInt32LE(size, 12);
+    yield descriptor;
 
-    centralParts.push(central, nameBuf);
+    const header = Buffer.alloc(CENTRAL_HEADER);
+    header.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(20, 4);          // version made by
+    header.writeUInt16LE(20, 6);          // version needed
+    header.writeUInt16LE(FLAGS, 8);
+    header.writeUInt16LE(METHOD_DEFLATE, 10);
+    header.writeUInt16LE(time, 12);
+    header.writeUInt16LE(date, 14);
+    header.writeUInt32LE(crc, 16);
+    header.writeUInt32LE(packedSize(size), 20);
+    header.writeUInt32LE(size, 24);
+    header.writeUInt16LE(name.length, 28);
+    // 30..41: no extra field, comment, disk number or attributes
+    header.writeUInt32LE(offset, 42);
+    central.push(header, name);
+    offset += LOCAL_HEADER + name.length + packedSize(size) + DESCRIPTOR;
   }
 
-  const centralBuf = Buffer.concat(centralParts);
-  const centralOffset = offset;
-
-  const end = Buffer.alloc(22);
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(END_RECORD);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(0, 4);                       // disk number
-  end.writeUInt16LE(0, 6);                       // disk where CD starts
-  end.writeUInt16LE(entries.length, 8);          // entries on this disk
-  end.writeUInt16LE(entries.length, 10);         // total entries
-  end.writeUInt32LE(centralBuf.length, 12);
-  end.writeUInt32LE(centralOffset, 16);
-  end.writeUInt16LE(0, 20);                      // comment length
-
-  return Buffer.concat([...localParts, centralBuf, end]);
+  end.writeUInt16LE(entries.length, 8);   // entries on this disk
+  end.writeUInt16LE(entries.length, 10);  // total entries
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  yield Buffer.concat([directory, end]);
 }
 
 /**

@@ -22,7 +22,7 @@
  * bucket. Known consumers, all fixed to use this resolver:
  *   - server/routes/recordingPlayback.ts (ranged streaming playback)
  *   - server/routes/adminCalls.ts (admin ranged streaming playback)
- *   - server/routes/callCenter.ts (operator zip-archive export, x2)
+ *   - server/services/calls/recordingArchive.ts (operator zip-archive export)
  *   - server/services/recordings/retentionJanitor.ts (sole deletion path)
  *   - server/services/storage/legacyMigration/categories.ts (migration tool)
  *   - server/services/workspaceDeletion/worker.ts (workspace deletion)

@@ -666,22 +666,26 @@ are reused.
   no cross-workspace export.
 - Hard caps per request: `ARCHIVE_LIMIT = 25` ids,
   `ARCHIVE_MAX_TOTAL_BYTES = 500 MB` of payload.
-- Method: STORE-only (no DEFLATE) — recordings are already-compressed
-  media, so STORE keeps memory bounded and avoids a third-party
-  archive dependency.
-- Delivery: built in memory and sent as a single
-  `application/zip; attachment` response. No persistent artifact is
-  created on disk or in storage. No temporary lifetime to manage.
+- Method: nothing is compressed — recordings are already-compressed
+  media — and there is no third-party archive dependency.
+- Delivery: streamed as a single `application/zip; attachment` response
+  (`server/services/calls/recordingArchive.ts`): the sizes are read first,
+  so the length, the headers and the manifest are exact, then each recording
+  is read 8 MB at a time at the reader's pace. One piece is in memory,
+  whatever the size. No persistent artifact is created on disk or in
+  storage. No temporary lifetime to manage.
 - Partial-failure model: any id that fails (not found, cross-workspace,
   cross-call, missing storage, download failure, size cap exceeded) is
   omitted from the ZIP and logged in an inline `manifest.txt`. The
-  request only 404s if zero recordings could be safely packaged.
+  request only 404s if zero recordings could be safely packaged. A
+  recording that becomes unreadable while it is being sent breaks the
+  download off, so an archive that arrives is whole.
 
 ### Operator backend surface
 - `POST /api/call-center/calls/:id/recordings/archive`
   - Body: `{ workspaceId, recording_ids: string[] }`.
   - Auth: workspace operator gate (same as bulk-download-tokens).
-  - Reads bytes via the canonical `downloadFile(...)` storage helper —
+  - Reads bytes via the storage service (`downloadRangeWithConfig`) —
     never a raw provider URL/credential.
   - Returns `application/zip` with `Content-Disposition: attachment`,
     plus `X-Archive-Included` / `X-Archive-Excluded` headers.
@@ -703,14 +707,12 @@ are reused.
   bulk-token-mint flows are intact.
 - No raw provider URL or storage path leaks into the response,
   archive entries, or `manifest.txt` (only the in-archive basename).
-- Hard caps prevent runaway memory use; entries above the size cap
-  are excluded with a clear `manifest.txt` reason.
+- Hard caps bound the download; entries above the size cap are excluded
+  unread, with a clear `manifest.txt` reason.
 
 ### Still deferred after the archive export pass
 - Bulk retention edits / bulk legacy adoption / bulk delete.
 - Cross-call / cross-workspace archive export.
-- Streaming/chunked archive responses (current implementation builds
-  the ZIP in memory under the 500 MB cap).
 - Waveform/timeline UI, annotations, comments.
 
 ## Storage-provider correctness pass
@@ -785,7 +787,6 @@ existing recording playback surfaces:
 - Annotations, comments, markers, chapters.
 - Bulk retention edits, bulk legacy adoption, bulk delete.
 - Cross-workspace export (workspace-scoped multi-call export now exists; see below).
-- Streaming/chunked ZIP responses above the in-memory archive cap.
 - Legacy `call_recordings.storage_provider` backfill.
 
 ## Workspace-scoped multi-call archive export (read-only)
@@ -812,8 +813,9 @@ inside one authorized workspace.
 - Archive layout: files are grouped under `call-<call_id[:8]>/...` to
   avoid filename collisions across calls. Only sanitized basenames
   (`safeArchiveName`) appear inside the ZIP; no storage paths.
-- Bytes flow through the canonical `downloadFile` storage abstraction —
-  raw provider URLs and credentials are never exposed.
+- Bytes flow through the storage service in pieces, streamed as the
+  single-call archive is (same code) — raw provider URLs and credentials
+  are never exposed.
 - Retention, legal-hold, override, and deletion semantics are unchanged.
   The janitor remains the sole deletion path.
 
@@ -828,7 +830,6 @@ inside one authorized workspace.
 
 ### Still deferred after this pass
 - Cross-workspace export.
-- Streaming/chunked ZIP responses above the in-memory archive cap.
 - Bulk retention edits, bulk legacy adoption, bulk delete.
 - Annotations / comments / decoded waveforms.
 - Legacy `call_recordings.storage_provider` backfill / re-stamp.

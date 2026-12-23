@@ -264,6 +264,28 @@ describe('a site no page of which can be read', () => {
   });
 });
 
+describe('what a page says to search engines', () => {
+  const at = (path: string) => `https://${domain}${path}`;
+  const robotsMeta = (path: string, content: string): Answer => ({ body: `<html><head><title>${path}</title><meta name="robots" content="${content}"></head><body><h1>${path}</h1></body></html>` });
+
+  it('`none` is noindex and nofollow, in the page and in its header', async () => {
+    network = {
+      [at('/')]: page('Home', '/meta', '/header', '/one-crawler', '/file', '/preview', '/open'),
+      [at('/meta')]: robotsMeta('/meta', 'None, noarchive'),
+      [at('/header')]: { ...page('Header'), headers: { 'x-robots-tag': 'none' } },
+      [at('/one-crawler')]: { ...page('One crawler'), headers: { 'x-robots-tag': 'googlebot: none' } },
+      [at('/file')]: { type: 'application/pdf', body: '%PDF', headers: { 'x-robots-tag': 'none' } },
+      // No picture in the results, and that is all it says.
+      [at('/preview')]: robotsMeta('/preview', 'max-image-preview: none'),
+      [at('/open')]: robotsMeta('/open', 'index, follow, max-image-preview:none'),
+    };
+    const report = await audit();
+    expect(await report.affected('noindex_pages')).toEqual(['/file', '/header', '/meta', '/one-crawler'].map(at));
+    const closed = Object.fromEntries(Object.entries(report.pages).map(([url, p]) => [new URL(url).pathname, [p.is_indexable, p.is_nofollow]]));
+    expect(closed).toMatchObject({ '/meta': [false, true], '/header': [false, true], '/one-crawler': [false, true], '/preview': [true, false], '/open': [true, false] });
+  });
+});
+
 describe('a crawl that a limit cut short', () => {
   const at = (path: string) => `https://${domain}${path}`;
   const active = () => Object.fromEntries(tables.seo_urls.map((u) => [u.normalized_url, u.is_active]));

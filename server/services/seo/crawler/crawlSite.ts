@@ -292,6 +292,11 @@ interface PageOutcome {
   failure?: string;
 }
 
+/** Whether a robots meta tag or header says it; `none` is short for both (`max-image-preview: none` is not that one). */
+function robotsSay(value: string, directive: 'noindex' | 'nofollow'): boolean {
+  return value.includes(directive) || /(?<!preview\s*:\s*)\bnone\b/.test(value);
+}
+
 async function processPage(
   args: CrawlSiteArgs,
   item: QueueItem,
@@ -339,7 +344,7 @@ async function processPage(
       discovered_via: item.discoveredVia,
       depth,
       // A file (a PDF) is indexed too, unless its header says not to.
-      is_indexable: !xRobotsTag.includes('noindex'),
+      is_indexable: !robotsSay(xRobotsTag, 'noindex'),
       http_status: res.status ?? null,
       response_time_ms: res.responseTimeMs,
       redirect_chain: res.redirectChain,
@@ -367,9 +372,9 @@ async function processPage(
   const parsed = parseHtml(res.html, res.finalUrl || url);
   const isHttps = new URL(res.finalUrl || url).protocol === 'https:';
   const hasMixedContent = isHttps && /\s(?:src|href)\s*=\s*["']http:\/\//i.test(res.html);
-  const metaRobotsLower = (parsed.metaRobots || '').toLowerCase();
-  const isNoindex = metaRobotsLower.includes('noindex') || xRobotsTag.includes('noindex');
-  const isNofollow = metaRobotsLower.includes('nofollow') || xRobotsTag.includes('nofollow');
+  const robotsValues = `${(parsed.metaRobots || '').toLowerCase()}, ${xRobotsTag}`;
+  const isNoindex = robotsSay(robotsValues, 'noindex');
+  const isNofollow = robotsSay(robotsValues, 'nofollow');
 
   let canonicalStatus: 'missing' | 'self' | 'points_elsewhere' | 'invalid' = 'missing';
   if (parsed.canonicalUrl) {

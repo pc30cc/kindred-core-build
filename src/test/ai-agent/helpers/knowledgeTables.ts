@@ -1,0 +1,109 @@
+/**
+ * In-memory tables behind the query builder the AI Agent's knowledge routes
+ * and services use, with the data layer's rule that decides these tests: a
+ * read returns at most `maxRows` rows (DATABASE_MAX_ROWS, 1000), an explicit
+ * larger `.limit()` included. `failOn` makes one table and operation answer an
+ * error, as a dropped connection does.
+ */
+import { randomUUID } from 'node:crypto';
+
+export type Row = Record<string, unknown>;
+type Op = 'select' | 'insert' | 'update' | 'delete';
+type Answer = { data: unknown; error: { message: string } | null; count: number | null };
+
+export class KnowledgeTables {
+  readonly rows: Record<string, Row[]>;
+  readonly failOn = new Set<`${string}:${Op}`>();
+
+  constructor(rows: Record<string, Row[]> = {}, readonly maxRows = 1000) {
+    this.rows = rows;
+  }
+
+  table(name: string): Row[] {
+    this.rows[name] ??= [];
+    return this.rows[name];
+  }
+
+  client() {
+    return { from: (name: string) => new Query(this, name) };
+  }
+}
+
+class Query implements PromiseLike<Answer> {
+  private op: Op = 'select';
+  private readonly filters: Array<(row: Row) => boolean> = [];
+  private readonly orders: Array<{ column: string; ascending: boolean }> = [];
+  private values: Row[] = [];
+  private max = Infinity;
+  private counted = false;
+  private head = false;
+
+  constructor(private readonly db: KnowledgeTables, private readonly name: string) {}
+
+  select(_columns = '*', options: { count?: string; head?: boolean } = {}) {
+    this.counted ||= !!options.count;
+    this.head ||= !!options.head;
+    return this;
+  }
+  insert(values: Row | Row[]) { this.op = 'insert'; this.values = [values].flat(); return this; }
+  update(values: Row) { this.op = 'update'; this.values = [values]; return this; }
+  delete(options: { count?: string } = {}) { this.op = 'delete'; this.counted ||= !!options.count; return this; }
+
+  private where(keep: (row: Row) => boolean) { this.filters.push(keep); return this; }
+  eq(column: string, value: unknown) { return this.where((r) => r[column] === value); }
+  neq(column: string, value: unknown) { return this.where((r) => r[column] !== value); }
+  in(column: string, values: unknown[]) { return this.where((r) => values.includes(r[column])); }
+  gt(column: string, value: string) { return this.where((r) => String(r[column]) > value); }
+  gte(column: string, value: string) { return this.where((r) => String(r[column]) >= value); }
+  is(column: string, value: null) { return this.where((r) => (r[column] ?? null) === value); }
+  not(column: string, _operator: 'is', value: null) { return this.where((r) => (r[column] ?? null) !== value); }
+  like(column: string, pattern: string) {
+    const prefix = pattern.replace(/%$/, '');
+    return this.where((r) => String(r[column]).startsWith(prefix));
+  }
+  order(column: string, options: { ascending?: boolean } = {}) {
+    this.orders.push({ column, ascending: options.ascending !== false });
+    return this;
+  }
+  limit(n: number) { this.max = n; return this; }
+
+  private run(): Answer {
+    if (this.db.failOn.has(`${this.name}:${this.op}`)) {
+      return { data: null, error: { message: 'connection reset' }, count: null };
+    }
+    const table = this.db.table(this.name);
+    if (this.op === 'insert') {
+      const now = new Date().toISOString();
+      const added = this.values.map((v) => ({ id: randomUUID(), created_at: now, updated_at: now, ...v }));
+      table.push(...added);
+      return { data: added, error: null, count: added.length };
+    }
+    const hits = table.filter((row) => this.filters.every((keep) => keep(row)));
+    if (this.op === 'update') for (const row of hits) Object.assign(row, this.values[0]);
+    if (this.op === 'delete') this.db.rows[this.name] = table.filter((row) => !hits.includes(row));
+    for (const { column, ascending } of [...this.orders].reverse()) {
+      hits.sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : 1) * (ascending ? 1 : -1));
+    }
+    return {
+      data: this.head ? null : hits.slice(0, Math.min(this.max, this.db.maxRows)).map((row) => ({ ...row })),
+      error: null,
+      count: this.counted ? hits.length : null,
+    };
+  }
+
+  private one(required: boolean): Promise<Answer> {
+    const answer = this.run();
+    const row = (answer.data as Row[] | null)?.[0] ?? null;
+    if (!answer.error && !row && required) return Promise.resolve({ ...answer, data: null, error: { message: 'no rows' } });
+    return Promise.resolve({ ...answer, data: row });
+  }
+  single() { return this.one(true); }
+  maybeSingle() { return this.one(false); }
+
+  then<A = Answer, B = never>(
+    resolve?: ((answer: Answer) => A | PromiseLike<A>) | null,
+    reject?: ((reason: unknown) => B | PromiseLike<B>) | null,
+  ): PromiseLike<A | B> {
+    return Promise.resolve(this.run()).then(resolve, reject);
+  }
+}

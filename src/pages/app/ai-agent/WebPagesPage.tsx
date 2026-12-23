@@ -89,18 +89,22 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
     }
   }
 
+  /** A crawl the server did not start: over the plan's month, or with the server's own reason. */
+  function crawlNotStarted(e: unknown, title: string) {
+    const msg = errorText(e) ?? '';
+    if (msg.includes('plan_limit_reached')) {
+      toast({ title: t('aiAgent.webPages.planLimitReached'), description: t('aiAgent.webPages.planLimitReachedDesc'), variant: 'destructive' });
+    } else {
+      toast({ title, description: msg, variant: 'destructive' });
+    }
+  }
   async function sync(s: DataSource) {
     try {
       const r = await aiAgentApi.syncDataSource(s.id);
       toast({ title: r.bypass ? t('aiAgent.webPages.syncQueuedBypass') : t('aiAgent.webPages.syncQueued') });
       refresh();
     } catch (e: unknown) {
-      const msg = errorText(e) ?? '';
-      if (msg.includes('plan_limit_reached')) {
-        toast({ title: t('aiAgent.webPages.planLimitReached'), description: t('aiAgent.webPages.planLimitReachedDesc'), variant: 'destructive' });
-      } else {
-        toast({ title: t('aiAgent.webPages.syncFailed'), description: msg, variant: 'destructive' });
-      }
+      crawlNotStarted(e, t('aiAgent.webPages.syncFailed'));
     }
   }
   async function retry(s: DataSource) {
@@ -109,7 +113,9 @@ export default function WebPagesPage({ embedded = false }: { embedded?: boolean 
       toast({ title: r.reused ? t('aiAgent.webPages.existingJobQueued') : t('aiAgent.webPages.retryQueued') });
       refresh();
     } catch (e: unknown) {
-      toast({ title: t('aiAgent.webPages.retryFailed'), description: errorText(e), variant: 'destructive' });
+      // The latest job no longer failed (someone synced meanwhile): show it as it is now.
+      if ((errorText(e) ?? '').includes('no_failed_job')) refresh();
+      else crawlNotStarted(e, t('aiAgent.webPages.retryFailed'));
     }
   }
   async function remove(s: DataSource) {

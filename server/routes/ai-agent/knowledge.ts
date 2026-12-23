@@ -17,7 +17,7 @@ import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/
 import { syncKnowledgeSource, rebuildWorkspaceIndex, getKnowledgeIndexStatus } from '../../services/ai-agent/knowledgeIndex/sync.js';
 import { buildTrainOverview, listChunks, rebuildSingleSource } from '../../services/ai-agent/train.js';
 import { resolveAiAgentDataLimits, countSourceJobsThisMonth } from '../../services/ai-agent/limits.js';
-import { enqueueSourceSyncJob, cancelSourceSyncJob } from '../../services/ai-agent/sourceJobs.js';
+import { queueWebsiteCrawl, cancelSourceSyncJob, type QueuedWebsiteCrawl } from '../../services/ai-agent/sourceJobs.js';
 import { processOne as processOneSourceJob, getWorkerInfo } from '../../services/ai-agent/sourceWorker.js';
 import { generatePendingCandidates } from '../../services/ai-agent/learning/generator.js';
 import { normalizeQuestion } from '../../services/ai-agent/learning/normalize.js';
@@ -358,6 +358,16 @@ knowledgeRouter.get('/knowledge-index/chunks', async (req: Request, res: Respons
   }
 });
 
+/** A crawl that was not started: over the plan's monthly sync jobs, or a retry with nothing to retry. */
+function crawlRefused(res: Response, refused: Extract<QueuedWebsiteCrawl, { ok: false }>) {
+  if (refused.error === 'plan_limit_reached') {
+    return res.status(403).json({
+      error: refused.error, detail: 'ai_kb_jobs_per_month', limit: refused.limit, used: refused.used,
+    });
+  }
+  return res.status(409).json({ error: refused.error });
+}
+
 const rebuildSourceSchema = z.object({
   workspaceId: z.string().uuid(),
   sourceType: z.enum(['kb_article', 'qna', 'business_profile', 'website', 'web_page']),
@@ -383,13 +393,15 @@ knowledgeRouter.post('/knowledge-index/rebuild-source', async (req: Request, res
       return res.status(404).json({ error: 'source_not_found' });
     }
     if (src.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-    const job = await enqueueSourceSyncJob(config, {
+    const queued = await queueWebsiteCrawl(config, {
       workspaceId, sourceId: src.id, jobType: 'website_rebuild', createdBy: auth.userId,
+      bypassPlanLimit: auth.isAdmin,
     });
+    if (queued.ok === false) return crawlRefused(res, queued);
     if (process.env.AI_KB_WORKER_INPROC === '1') {
       setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
     }
-    return res.json({ ok: true, jobId: job.id, status: 'queued' });
+    return res.json({ ok: true, jobId: queued.job.id, status: queued.job.status });
   }
   const r = await rebuildSingleSource(config, workspaceId, sourceType, sourceId);
   return res.json(r);
@@ -1090,38 +1102,19 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-  // Plan: monthly job ceiling. Platform admins bypass for operational use.
-  if (!auth.isAdmin) {
-    const { limits } = await resolveAiAgentDataLimits(config, existing.workspace_id);
-    const monthly = await countSourceJobsThisMonth(config, existing.workspace_id);
-    if (monthly >= limits.ai_kb_jobs_per_month) {
-      return res.status(403).json({ error: 'plan_limit_reached', detail: 'ai_kb_jobs_per_month', limit: limits.ai_kb_jobs_per_month, used: monthly });
-    }
-  }
-  // Block if a queued/running job already exists. Otherwise (including when
-  // the latest job is failed/max-attempts), enqueue a fresh queued job —
-  // failed jobs are never auto-claimed; this is the explicit retry path.
-  const { data: active } = await sb
-    .from('ai_source_sync_jobs')
-    .select('id, status')
-    .eq('source_id', existing.id)
-    .in('status', ['queued', 'running'])
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  let job: { id: string; status: string };
-  if (active) {
-    job = active as { id: string; status: string };
-  } else {
-    const created = await enqueueSourceSyncJob(config, {
-      workspaceId: existing.workspace_id,
-      sourceId: existing.id,
-      jobType: 'website_sync',
-      createdBy: auth.userId || null,
-      metadata: auth.isAdmin ? { admin_override: true } : {},
-    });
-    job = created;
-  }
+  // A job of this source that waits or runs is the answer. Otherwise (also
+  // when the latest one failed) a new one is queued, within the plan's
+  // monthly ceiling; platform admins bypass it for operational use.
+  const queued = await queueWebsiteCrawl(config, {
+    workspaceId: existing.workspace_id,
+    sourceId: existing.id,
+    jobType: 'website_sync',
+    createdBy: auth.userId || null,
+    metadata: auth.isAdmin ? { admin_override: true } : {},
+    bypassPlanLimit: auth.isAdmin,
+  });
+  if (queued.ok === false) return crawlRefused(res, queued);
+  const job = queued.job;
   await recordSourceSyncLog(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,
@@ -1136,9 +1129,11 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
   return res.json({ ok: true, jobId: job.id, status: job.status, bypass: auth.isAdmin || undefined, worker: getWorkerInfo() });
 });
 
-// Explicit retry of the latest job for a source. Creates a fresh queued job
-// (preferred for clean audit history) when no queued/running job already
-// exists. Failed jobs are NEVER auto-claimed by the worker.
+// Explicit retry of a source whose latest job failed (409 no_failed_job
+// otherwise). Creates a fresh queued job (preferred for clean audit history)
+// when no queued/running job already exists; it is a sync job like any other
+// and counts in the plan's month. Failed jobs are NEVER auto-claimed by the
+// worker.
 knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
@@ -1148,25 +1143,20 @@ knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, 
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-  const { data: active } = await sb
-    .from('ai_source_sync_jobs')
-    .select('id, status')
-    .eq('source_id', existing.id)
-    .in('status', ['queued', 'running'])
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (active) {
-    const reused = active as { id: string; status: string };
-    return res.json({ ok: true, jobId: reused.id, status: reused.status, reused: true, worker: getWorkerInfo() });
-  }
-  const created = await enqueueSourceSyncJob(config, {
+  const queued = await queueWebsiteCrawl(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,
     jobType: 'website_sync',
     createdBy: auth.userId || null,
     metadata: { retry: true, ...(auth.isAdmin ? { admin_override: true } : {}) },
+    afterFailureOnly: true,
+    bypassPlanLimit: auth.isAdmin,
   });
+  if (queued.ok === false) return crawlRefused(res, queued);
+  const created = queued.job;
+  if (queued.reused) {
+    return res.json({ ok: true, jobId: created.id, status: created.status, reused: true, worker: getWorkerInfo() });
+  }
   await recordSourceSyncLog(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,

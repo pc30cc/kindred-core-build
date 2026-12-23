@@ -11,6 +11,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { countSourceJobsThisMonth, resolveAiAgentDataLimits } from './limits.js';
 
 export type SourceJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -69,6 +70,54 @@ export async function enqueueSourceSyncJob(
     .single();
   if (error) throw new Error(`enqueue_source_job_failed: ${error.message}`);
   return data as SourceSyncJob;
+}
+
+export type QueuedWebsiteCrawl =
+  | { ok: true; job: Pick<SourceSyncJob, 'id' | 'status'>; reused: boolean }
+  | { ok: false; error: 'no_failed_job' }
+  | { ok: false; error: 'plan_limit_reached'; limit: number; used: number };
+
+/**
+ * The one way a website crawl is started, whatever asks for it (a sync, a
+ * retry, a rebuild): the source's job that already waits or runs is the
+ * answer; otherwise the new one counts towards the plan's monthly sync jobs
+ * (-1 is no ceiling, and platform admins are not counted against it).
+ * `afterFailureOnly` starts one only when the source's latest job failed.
+ */
+export async function queueWebsiteCrawl(
+  config: ServerConfig,
+  args: {
+    workspaceId: string;
+    sourceId: string;
+    jobType: 'website_sync' | 'website_rebuild';
+    createdBy: string | null;
+    metadata?: Record<string, unknown>;
+    afterFailureOnly?: boolean;
+    bypassPlanLimit?: boolean;
+  },
+): Promise<QueuedWebsiteCrawl> {
+  const sb = getServiceClient(config);
+  const latestJob = async (statuses?: SourceJobStatus[]) => {
+    let q = sb.from('ai_source_sync_jobs').select('id, status').eq('source_id', args.sourceId);
+    if (statuses) q = q.in('status', statuses);
+    const { data, error } = await q.order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw new Error(`source_job_lookup_failed: ${error.message}`);
+    return data as Pick<SourceSyncJob, 'id' | 'status'> | null;
+  };
+
+  const active = await latestJob(['queued', 'running']);
+  if (active) return { ok: true, job: active, reused: true };
+  if (args.afterFailureOnly && (await latestJob())?.status !== 'failed') {
+    return { ok: false, error: 'no_failed_job' };
+  }
+  if (!args.bypassPlanLimit) {
+    const { limits } = await resolveAiAgentDataLimits(config, args.workspaceId);
+    const limit = limits.ai_kb_jobs_per_month;
+    const used = await countSourceJobsThisMonth(config, args.workspaceId);
+    if (limit >= 0 && used >= limit) return { ok: false, error: 'plan_limit_reached', limit, used };
+  }
+  const job = await enqueueSourceSyncJob(config, args);
+  return { ok: true, job, reused: false };
 }
 
 /**

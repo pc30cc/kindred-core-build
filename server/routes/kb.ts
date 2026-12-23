@@ -134,6 +134,25 @@ interface KbArticleRow {
   category_id?: string | null;
 }
 
+/** How soon to ask again after a read that failed. */
+const KB_RETRY_SECONDS = 30;
+
+type ReadError = { message?: string } | null | undefined;
+
+/**
+ * A read of the help center failed: 503, never the 404 or the empty list of
+ * a read that worked, which would tell a visitor (or a search engine) that
+ * the articles are gone.
+ */
+function kbUnavailable(res: Response, what: string, error: ReadError): Response {
+  console.error(`[kb] ${what} failed:`, error?.message);
+  res.setHeader('Retry-After', String(KB_RETRY_SECONDS));
+  return res.status(503);
+}
+
+/** A slug no row can have (text columns hold no NUL): not found, without a read that would fail. */
+const isImpossibleSlug = (slug: string | undefined): boolean => String(slug ?? '').includes('\u0000');
+
 export const widgetKbRouter: Router = express.Router();
 
 /**
@@ -210,7 +229,7 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
   const kbLock = await resolveKbLock(config, workspace_id);
   // Articles are NOT split by language: every published article of the
   // workspace is returned regardless of its locale.
-  const [{ data: cats }, { data: articles }, categoryIds] = await Promise.all([
+  const [{ data: cats, error: catsError }, { data: articles, error: articlesError }, categoryIds] = await Promise.all([
     supabase
       .from('knowledge_base_categories')
       .select('id, name, slug, description, icon, sort_order')
@@ -222,6 +241,8 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
     // hid it) or empty (t2).
     publishedCategoryIds(config, workspace_id, kbLock),
   ]);
+
+  if (catsError || articlesError) return kbUnavailable(res, 'categories', catsError || articlesError).json({ error: 'unavailable' });
 
   const list = (articles || []) as KbArticleRow[];
   // An unreadable count leaves the categories as they were: the widget then
@@ -296,18 +317,21 @@ widgetKbRouter.get('/category-articles', async (req: Request, res: Response) => 
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const workspaceId = await resolveWorkspaceForHost(config, req);
   if (!workspaceId) return res.status(404).json({ error: 'no_workspace' });
+  if (isImpossibleSlug(parsed.data.slug)) return res.json({ articles: [] });
   const supabase = getServiceClient(config);
-  const { data: cats } = await supabase
+  const { data: cats, error: catsError } = await supabase
     .from('knowledge_base_categories')
     .select('id')
     .eq('workspace_id', workspaceId)
     .eq('slug', parsed.data.slug);
+  if (catsError) return kbUnavailable(res, 'category', catsError).json({ error: 'unavailable' });
   const catIds = ((cats || []) as KbCategoryRow[]).map((c) => c.id);
   if (!catIds.length) return res.json({ articles: [] });
   const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: arts } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
+  const { data: arts, error: artsError } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
     .in('category_id', catIds)
     .order('sort_order', { ascending: true });
+  if (artsError) return kbUnavailable(res, 'category articles', artsError).json({ error: 'unavailable' });
   return res.json({ articles: arts || [] });
 
 });
@@ -348,6 +372,7 @@ widgetKbRouter.get('/article', async (req: Request, res: Response) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
 
   const { workspace_id, slug } = parsed.data;
+  if (isImpossibleSlug(slug)) return res.status(404).json({ error: 'not_found' });
   // `meta=1` (the article view of a renderer declaring the author byline,
   // runtime-ext.js `kbMeta`) adds `author_name`. Without it the query and
   // the answer are exactly what they always were.
@@ -366,6 +391,7 @@ widgetKbRouter.get('/article', async (req: Request, res: Response) => {
   if (withMeta && error && (error as { code?: string }).code === '42703') {
     ({ data: rows, error } = await read(ARTICLE_COLUMNS));
   }
+  if (error) return kbUnavailable(res, 'article', error).json({ error: 'unavailable' });
   const article = (rows && rows[0]) || null;
 
 
@@ -422,10 +448,7 @@ widgetKbRouter.get('/search', async (req: Request, res: Response) => {
     ? await articles.or(kbSearchOrFilter([...new Set([...words, ...kbSearchWords(q, false)])])).order('updated_at', { ascending: false }).limit(readLimit)
     : await articles.or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`).limit(limit));
 
-  if (error) {
-    console.error('[kb-search] failed:', error.message);
-    return res.json({ results: [] });
-  }
+  if (error) return kbUnavailable(res, 'search', error).json({ error: 'unavailable' });
 
   if (!byWord) return res.json({ locale, q, results: rows || [] });
   // Word by word, each result also carries the words it matched (the widget
@@ -562,6 +585,25 @@ function renderShell(opts: SsrShellOpts): string {
 </html>`;
 }
 
+const UNAVAILABLE: Record<Locale, { title: string; text: string }> = {
+  en: { title: 'The help center is not available right now', text: 'Please try again in a moment.' },
+  fa: { title: 'مرکز راهنما فعلاً در دسترس نیست', text: 'لطفاً کمی بعد دوباره امتحان کنید.' },
+  tr: { title: 'Yardım merkezine şu anda ulaşılamıyor', text: 'Lütfen biraz sonra yeniden deneyin.' },
+};
+
+/** The help page of a read that failed (kbUnavailable). */
+function sendUnavailablePage(req: Request, res: Response, locale: Locale, what: string, error: ReadError): Response {
+  const { title, text } = UNAVAILABLE[locale];
+  return kbUnavailable(res, what, error).send(renderShell({
+    title,
+    description: '',
+    canonical: `${getRequestHostUrl(req)}${req.path}`,
+    locale,
+    hreflangs: [],
+    bodyHtml: `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>`,
+  }));
+}
+
 function buildHreflangs(req: Request, pathBuilder: (l: Locale) => string): Array<{ hreflang: string; href: string }> {
   const base = getRequestHostUrl(req);
   return SUPPORTED_LOCALES.map((l) => ({ hreflang: l, href: `${base}${pathBuilder(l)}` }));
@@ -629,10 +671,11 @@ publicKbRouter.get('/help/sitemap.xml', async (req: Request, res: Response) => {
   }
 
   const supabase = getServiceClient(config);
-  const { data: cats } = await supabase
+  const { data: cats, error: catsError } = await supabase
     .from('knowledge_base_categories')
     .select('locale, slug')
     .eq('workspace_id', workspaceId);
+  if (catsError) return kbUnavailable(res, 'sitemap', catsError).send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
   const kbLock = await resolveKbLock(config, workspaceId);
   const { data: arts } = await publicArticles(config, workspaceId, 'locale, slug, updated_at', kbLock);
 
@@ -677,16 +720,17 @@ publicKbRouter.get('/help/:locale', async (req: Request, res: Response) => {
   }
 
   const supabase = getServiceClient(config);
-  const { data: cats } = await supabase
+  const { data: cats, error: catsError } = await supabase
     .from('knowledge_base_categories')
     .select('id, name, slug, description, icon, sort_order')
     .eq('workspace_id', workspaceId)
     .order('sort_order', { ascending: true });
 
   const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: featured } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
+  const { data: featured, error: featuredError } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
     .order('sort_order', { ascending: true })
     .limit(12);
+  if (catsError || featuredError) return sendUnavailablePage(req, res, locale, 'help index', catsError || featuredError);
 
 
   const base = getRequestHostUrl(req);
@@ -762,19 +806,22 @@ publicKbRouter.get('/help/:locale/c/:slug', async (req: Request, res: Response) 
   if (!workspaceId) return res.status(404).send('Not found');
 
   const supabase = getServiceClient(config);
-  const { data: catRows } = await supabase
+  if (isImpossibleSlug(req.params.slug)) return res.status(404).send('Not found');
+  const { data: catRows, error: catError } = await supabase
     .from('knowledge_base_categories')
     .select('id, name, slug, description')
     .eq('workspace_id', workspaceId)
     .eq('slug', req.params.slug);
+  if (catError) return sendUnavailablePage(req, res, locale, 'help category', catError);
 
   const cat = ((catRows && catRows[0]) || null) as (KbCategoryRow & { name: string; slug: string }) | null;
   if (!cat) return res.status(404).send('Not found');
 
   const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: arts } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
+  const { data: arts, error: artsError } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
     .in('category_id', ((catRows || []) as KbCategoryRow[]).map((c) => c.id))
     .order('sort_order', { ascending: true });
+  if (artsError) return sendUnavailablePage(req, res, locale, 'help category', artsError);
 
 
   const base = getRequestHostUrl(req);
@@ -838,12 +885,13 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
   const supabase = getServiceClient(config);
   // A locked article (simple billing phase 4) is not found.
   const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: articleRows } = await publicArticles(
+  const { data: articleRows, error: articleError } = isImpossibleSlug(req.params.slug) ? { data: null, error: null } : await publicArticles(
     config, workspaceId, 'id, title, slug, excerpt, content, locale, updated_at, category_id', kbLock,
   )
     .eq('slug', req.params.slug)
     .order('updated_at', { ascending: false })
     .limit(1);
+  if (articleError) return sendUnavailablePage(req, res, locale, 'help article', articleError);
   const article = ((articleRows && articleRows[0]) || null) as (KbArticleRow & { title: string; slug: string }) | null;
   // Persian dates: Jalali in the Iranian edition (and while unknown, as
   // before), Gregorian in the International one.
@@ -939,9 +987,10 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
     const columns = 'id, title, slug, excerpt, locale';
     // Folded on both sides (V-30), as the widget searches.
     const folded = await kbFoldedSearch<KbArticleRow>(config, workspaceId, columns, kbLock, [q], { content: true }, 20);
-    const { data } = folded ?? await publicArticles(config, workspaceId, columns, kbLock)
+    const { data, error } = folded ?? await publicArticles(config, workspaceId, columns, kbLock)
       .or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`)
       .limit(20);
+    if (error) return sendUnavailablePage(req, res, locale, 'help search', error);
     results = (data as KbArticleRow[] | null) || [];
   }
 

@@ -457,6 +457,18 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
     expect(db.workspace_deletion_jobs).toHaveLength(1); // never a second row
   });
 
+  it('writes one platform audit entry per deletion, naming the workspace', async () => {
+    db.audit_logs = [];
+    await call('DELETE', `/api/admin/management/workspaces/${WS_A}`, 'admin-token');
+    await call('DELETE', `/api/admin/management/workspaces/${WS_A}`, 'admin-token'); // already under way
+
+    expect(db.audit_logs).toHaveLength(1);
+    expect(db.audit_logs[0]).toMatchObject({
+      workspace_id: null, user_id: ADMIN_USER, action: 'admin.workspace.deletion_requested', entity_type: 'workspace', entity_id: WS_A,
+      new_value: { job_id: db.workspace_deletion_jobs[0].id, slug: 'acme', name: 'Acme' },
+    });
+  });
+
   it('a non-admin cannot trigger workspace deletion', async () => {
     const res = await call('DELETE', `/api/admin/management/workspaces/${WS_A}`, 'ordinary-token');
 

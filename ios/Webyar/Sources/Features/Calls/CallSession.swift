@@ -257,6 +257,10 @@ final class CallSession {
             roomDelegate = observer
             self.room = room
 
+            // `AudioManager` is the whole app's and keeps what the last call
+            // chose: every call starts where its own button says it is.
+            AudioManager.shared.isSpeakerOutputPreferred = isSpeakerOn
+
             try await room.connect(
                 url: url,
                 token: credentials.token,

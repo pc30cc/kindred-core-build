@@ -6,6 +6,8 @@
  *
  * - the call is connected, and its timer counts, only once the visitor is in
  *   the room with the operator; a visitor who never arrives ends it;
+ * - the loudspeaker is what the button says from the first second, whatever
+ *   the call before it chose (LiveKit keeps that choice for the whole app);
  *
  * There is no Xcode here: the sources are read as text; CI's ios.yml builds
  * them, and ios/Webyar/Tests/App/VisitorCallJoinTests.swift runs the joins
@@ -75,5 +77,13 @@ describe('a visitor call on the iPhone is connected when both sides are in', () 
     expect(seconds).toBeGreaterThanOrEqual(30);
     expect(seconds).toBeLessThanOrEqual(60);
     expect(FINISH).toContain('joinTimer?.cancel()');
+  });
+});
+
+describe('a visitor call on the iPhone starts on the loudspeaker its button shows', () => {
+  it('sets the output before the room connects, on every join', () => {
+    const set = JOIN.indexOf('AudioManager.shared.isSpeakerOutputPreferred = isSpeakerOn');
+    expect(set).toBeGreaterThan(-1);
+    expect(set).toBeLessThan(JOIN.indexOf('room.connect('));
   });
 });

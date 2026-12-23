@@ -1878,19 +1878,28 @@ actor APIClient {
     /// owns. The console's private-guidance calls are deliberately not here:
     /// nothing on iOS reaches them, and an API method with no caller reads
     /// like a live path to whoever finds it next.
+    ///
+    /// `clientMessageID` names this dictation: a request repeated after a lost
+    /// answer carries the same one, and the server answers it with the message
+    /// it already delivered.
     func aiSayNow(
         conversationID: String,
         body: String,
-        voice: SayNowVoice
+        voice: SayNowVoice,
+        clientMessageID: String
     ) async throws {
-        let request = try makeRequest(
+        var request = try makeRequest(
             "POST",
             "/api/ai-agent/conversations/\(conversationID)/ai-say-now",
             // The server's field is still `attribution`; only the app's name
             // for it changed, and renaming the wire format to match would be
             // a server change for a label.
-            body: SayNowBody(body: body, attribution: voice.rawValue)
+            body: SayNowBody(body: body, attribution: voice.rawValue, client_message_id: clientMessageID)
         )
+        // The answer comes when the AI has written the message, and the server
+        // may try a second model first: 40 s and more without a byte, which is
+        // work and not a dead connection.
+        request.timeoutInterval = 90
         try await performIgnoringBody(request)
     }
 
@@ -1903,6 +1912,7 @@ actor APIClient {
     private struct SayNowBody: Encodable, Sendable {
         let body: String
         let attribution: String
+        let client_message_id: String
     }
 
 

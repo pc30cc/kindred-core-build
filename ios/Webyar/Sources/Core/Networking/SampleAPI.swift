@@ -173,7 +173,7 @@ actor SampleAPI: WebyarAPI {
 
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws {}
 
-    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws {}
+    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws {}
 
     func contacts(workspaceID: String) async throws -> [Contact] { Self.contacts }
 

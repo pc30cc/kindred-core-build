@@ -353,6 +353,7 @@ export async function handleTelegramCallbackQuery(
     let screen: { text: string; replyMarkup: Record<string, unknown> } | null;
     if (payload === 'dept' || payload.startsWith('dept:')) {
       screen = await resolveDepartmentCallback(config, {
+        provider,
         settings,
         workspaceId: ctx.workspaceId,
         installationId: installation.id,
@@ -404,12 +405,13 @@ export async function handleTelegramCallbackQuery(
 
 /**
  * `tg:dept` (re-open picker) and `tg:dept:<id>` (choose department) taps.
- * The conversation is resolved from the Telegram chat id so the choice is
+ * The conversation is resolved from the channel's chat id so the choice is
  * stored on the very thread the operator sees in the Inbox.
  */
 async function resolveDepartmentCallback(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
     installationId: string;
@@ -432,6 +434,7 @@ async function resolveDepartmentCallback(
   const integration = await getIntegrationForInstallation(config, args.installationId);
   const conversationId = integration
     ? await findTelegramConversationId(config, {
+        provider: args.provider,
         workspaceId: args.workspaceId,
         integrationId: integration.id,
         chatId: args.chatId,

@@ -210,19 +210,23 @@ export async function reopenDepartmentPicker(
   return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale);
 }
 
-/** Resolves the open Telegram conversation for a chat id (callback context). */
+/**
+ * The conversation a tap belongs to: the chat's current one on the channel it
+ * came from, a resolved one included (the customer's next message continues
+ * it, `ensure_active_conversation`).
+ */
 export async function findTelegramConversationId(
   config: ServerConfig,
-  args: { workspaceId: string; integrationId: string; chatId: string },
+  args: { provider: string; workspaceId: string; integrationId: string; chatId: string },
 ): Promise<string | null> {
   const sb = getServiceClient(config);
-  const threadKey = `telegram:${args.integrationId}:${args.chatId}`;
+  const threadKey = `${args.provider}:${args.integrationId}:${args.chatId}`;
   const { data } = await sb
     .from('conversations')
     .select('id')
     .eq('workspace_id', args.workspaceId)
     .contains('metadata', { channel_thread_key: threadKey })
-    .in('status', ['open', 'pending'])
+    .in('status', ['open', 'pending', 'resolved'])
     .order('updated_at', { ascending: false })
     .limit(1)
     .maybeSingle();

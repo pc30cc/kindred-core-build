@@ -553,9 +553,7 @@ per channel.
   `conversations_count` like any other; that path has no `max_conversations`
   gate (`docs/CONVERSATION_LIMIT_POLICY.md`).
 - **Out of scope** (owner, 2026-10-26; not built): a notice or a rating on a
-  channel; WhatsApp templates; a window per channel; the Telegram department
-  picker's key that hard-codes `telegram:` (a defect from before the close,
-  unrelated to it).
+  channel; WhatsApp templates; a window per channel.
 
 ## Rollout checklist
 

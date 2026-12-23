@@ -76,26 +76,47 @@ function capText(text: string, warnings: string[]): string {
   return text;
 }
 
-function decodeBuffer(buf: Buffer): string {
-  // Try UTF-8 first; fall back to latin1 if replacement chars appear excessively.
+/** The byte order marks Notepad ("Unicode") and Excel ("Unicode text", CSV UTF-8) start a file with. */
+const BYTE_ORDER_MARKS: Array<[encoding: string, mark: number[]]> = [
+  ['utf-8', [0xef, 0xbb, 0xbf]], ['utf-16le', [0xff, 0xfe]], ['utf-16be', [0xfe, 0xff]],
+];
+const NOT_ASCII = /[^\x00-\x7f]/g;
+const ARABIC_WORD = /[\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af]{2,}/g;
+const ARABIC_IN_LATIN_WORD = /[a-z][\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af]|[\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af][a-z]/gi;
+
+const countOf = (text: string, what: RegExp): number => (text.match(what) || []).length;
+
+/**
+ * The text of a file whose encoding nobody states. Its byte order mark says
+ * it, else it is UTF-8 when it reads as that (a few broken characters among
+ * whole ones included). The rest is a Windows code page, as Excel saves a
+ * CSV: 1256 for Persian and Arabic, else 1254, which is Western European
+ * with the Turkish letters. Read as 1256, a Latin text has single Arabic
+ * letters inside its words; a Persian one has words of them. That last step
+ * is a guess and says so.
+ */
+function decodeText(buf: Buffer, warnings: string[]): string {
+  const marked = BYTE_ORDER_MARKS.find(([, mark]) => mark.every((byte, i) => buf[i] === byte));
+  if (marked) return new TextDecoder(marked[0]).decode(buf);
   const utf8 = buf.toString('utf8');
-  const replCount = (utf8.match(/\uFFFD/g) || []).length;
-  if (replCount > 5 && replCount / Math.max(utf8.length, 1) > 0.001) {
-    return buf.toString('latin1');
-  }
-  return utf8;
+  const broken = countOf(utf8, /\ufffd/g);
+  if (broken * 2 <= countOf(utf8, NOT_ASCII)) return utf8;
+  warnings.push('encoding_guessed');
+  const arabic = new TextDecoder('windows-1256').decode(buf);
+  if (countOf(arabic, ARABIC_WORD) > countOf(arabic, ARABIC_IN_LATIN_WORD)) return arabic;
+  return new TextDecoder('windows-1254').decode(buf);
 }
 
 async function parseTxt(buffer: Buffer): Promise<ParseResult> {
   const warnings: string[] = [];
-  const text = capText(normalizeText(decodeBuffer(buffer)), warnings);
+  const text = capText(normalizeText(decodeText(buffer, warnings)), warnings);
   if (!text) throw new ParseError('empty_text');
   return { text, parser: 'txt', warnings, textLength: text.length };
 }
 
 async function parseMarkdown(buffer: Buffer): Promise<ParseResult> {
   const warnings: string[] = [];
-  const text = capText(normalizeText(decodeBuffer(buffer)), warnings);
+  const text = capText(normalizeText(decodeText(buffer, warnings)), warnings);
   if (!text) throw new ParseError('empty_text');
   return { text, parser: 'markdown', warnings, textLength: text.length };
 }
@@ -103,7 +124,7 @@ async function parseMarkdown(buffer: Buffer): Promise<ParseResult> {
 async function parseCsv(buffer: Buffer): Promise<ParseResult> {
   const warnings: string[] = [];
   // Treat CSV as plain text (no remote fetch, no formulas executed).
-  const text = capText(normalizeText(decodeBuffer(buffer)), warnings);
+  const text = capText(normalizeText(decodeText(buffer, warnings)), warnings);
   if (!text) throw new ParseError('empty_text');
   return { text, parser: 'csv', warnings, textLength: text.length };
 }

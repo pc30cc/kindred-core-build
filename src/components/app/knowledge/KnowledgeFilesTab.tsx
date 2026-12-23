@@ -66,6 +66,11 @@ export default function KnowledgeFilesTab() {
     return code ? tr(`error.${code}`, tr('error.default', 'Unknown error')) : tr('error.default', 'Unknown error');
   }
 
+  /** What the reader of a file noted about it, in words. */
+  function warningsText(codes: string[]): string {
+    return codes.map((code) => tr(`warning.${code}`, code)).join(' ');
+  }
+
   async function refresh() {
     if (!wsId) return;
     setLoading(true);
@@ -312,7 +317,7 @@ export default function KnowledgeFilesTab() {
                       </p>
                     )}
                     {Array.isArray(m.warnings) && m.warnings.length > 0 && (
-                      <p className="text-[11px] text-amber-600 mt-1">⚠ {m.warnings.join(', ')}</p>
+                      <p className="text-[11px] text-amber-600 mt-1">⚠ {warningsText(m.warnings)}</p>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -355,7 +360,7 @@ export default function KnowledgeFilesTab() {
                 <p className="text-xs text-destructive">⚠ {errorLabel(previewData.last_error)}</p>
               )}
               {previewData.warnings.length > 0 && (
-                <p className="text-xs text-amber-600">⚠ {previewData.warnings.join(', ')}</p>
+                <p className="text-xs text-amber-600">⚠ {warningsText(previewData.warnings)}</p>
               )}
               {previewData.text_preview ? (
                 <pre className="text-xs bg-muted p-3 rounded max-h-[50vh] overflow-auto whitespace-pre-wrap">

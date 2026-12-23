@@ -2089,6 +2089,10 @@ const fa: TranslationKeys = {
         paused: 'متوقف‌شده',
         completed: 'تکمیل‌شده',
       },
+      warning: {
+        text_truncated: 'فایل طولانی است و فقط بخش اول آن خوانده شد.',
+        encoding_guessed: 'نوع کدگذاری متن فایل مشخص نبود و حدس زده شد. اگر پیش‌نمایش خوانا نیست، فایل را با کدگذاری UTF-8 ذخیره و دوباره بارگذاری کنید.',
+      },
       error: {
         default: 'خطای ناشناخته',
         unsupported_file_type: 'نوع فایل پشتیبانی نمی‌شود. از TXT، MD، CSV یا PDF استفاده کنید.',

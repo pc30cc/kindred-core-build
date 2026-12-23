@@ -2093,6 +2093,10 @@ const tr: TranslationKeys = {
         paused: 'Duraklatıldı',
         completed: 'Tamamlandı',
       },
+      warning: {
+        text_truncated: 'Dosya uzun olduğu için yalnızca ilk bölümü okundu.',
+        encoding_guessed: 'Dosyanın metin kodlaması belirtilmediği için tahmin edildi. Önizleme okunmuyorsa dosyayı UTF-8 olarak kaydedip yeniden yükleyin.',
+      },
       error: {
         default: 'Bilinmeyen hata',
         unsupported_file_type: 'Dosya türü desteklenmiyor. TXT, MD, CSV veya PDF kullanın.',

@@ -2103,6 +2103,10 @@ const en = {
         paused: 'Paused',
         completed: 'Completed',
       },
+      warning: {
+        text_truncated: 'The file is long: only its first part was read.',
+        encoding_guessed: "The file's text encoding was not stated, so it was guessed. If the preview is unreadable, save the file as UTF-8 and upload it again.",
+      },
       error: {
         default: 'Unknown error',
         unsupported_file_type: 'File type not supported. Use TXT, MD, CSV, or PDF.',

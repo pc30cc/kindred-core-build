@@ -104,3 +104,46 @@ describe('AI Agent text files', () => {
     expect(parsed.text.endsWith(' c\n\nd')).toBe(true);
   }, 20_000);
 });
+
+describe('the encoding of a text file', () => {
+  /** `text` in a Windows code page, as Excel saves a CSV. */
+  const inCodePage = (codePage: string, text: string) => {
+    const letters = new TextDecoder(codePage).decode(Uint8Array.from({ length: 256 }, (_, byte) => byte));
+    return Buffer.from(Array.from(text, (letter) => {
+      const byte = letters.indexOf(letter);
+      if (byte < 0) throw new Error(`${letter} is not in ${codePage}`);
+      return byte;
+    }));
+  };
+  const swapped = (utf16: Buffer) => Buffer.from(utf16).swap16();
+  const PERSIAN = 'نام کالا,قيمت\nگوشي Samsung A15,12000000\nکابل USB-C چرمي,250000';
+  const TURKISH = 'Ürün,Açıklama\nIŞIKLI ÇAKMAK,"Şarj edilebilir, ağır gövde"';
+  const FRENCH = 'Café crème, 3,50 \u20ac \u2019\u00e0 emporter\u2019';
+
+  it.each([
+    ['UTF-16 (Notepad\'s "Unicode")', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(PERSIAN, 'utf16le')]), PERSIAN],
+    ['UTF-16, big-endian', Buffer.concat([Buffer.from([0xfe, 0xff]), swapped(Buffer.from(PERSIAN, 'utf16le'))]), PERSIAN],
+    ['UTF-8 with its mark', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(PERSIAN)]), PERSIAN],
+    ['UTF-8', Buffer.from(PERSIAN), PERSIAN],
+  ])('%s is read as it says', async (_name, file, text) => {
+    expect(await parseAiFile('text/csv', file)).toMatchObject({ text, warnings: [] });
+  });
+
+  it.each([
+    ['Persian', 'windows-1256', PERSIAN],
+    ['Turkish', 'windows-1254', TURKISH],
+    ['French', 'windows-1252', FRENCH],
+    ['an English text with one typographic quote', 'windows-1252', 'Today\u2019s price list'],
+  ])('a Windows code page is told from the text: %s', async (_name, codePage, text) => {
+    for (const mime of ['text/plain', 'text/csv', 'text/markdown']) {
+      expect(await parseAiFile(mime, inCodePage(codePage, text))).toMatchObject({ text, warnings: ['encoding_guessed'] });
+    }
+  });
+
+  it('a few broken bytes leave the rest of a UTF-8 file as it is', async () => {
+    const lines = Array.from({ length: 8 }, () => Buffer.concat([Buffer.from('قيمت'), Buffer.from([0xd9, 0x20])]));
+    const parsed = await parseAiFile('text/plain', Buffer.concat(lines));
+    expect(parsed.text.match(/قيمت/g)).toHaveLength(8);
+    expect(parsed.warnings).toEqual([]);
+  });
+});

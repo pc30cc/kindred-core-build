@@ -1,0 +1,47 @@
+/**
+ * What the reader of an uploaded file noted about it (a guessed encoding, a
+ * text cut short) is said in words, in every language of the panel.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
+import tr from '@/i18n/locales/tr';
+
+const LOCALES = { en, fa, tr };
+let locale: keyof typeof LOCALES = 'en';
+const words = (key: string): string => {
+  const text = key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], LOCALES[locale]);
+  return typeof text === 'string' ? text : key;
+};
+
+vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'acme' }) }));
+vi.mock('@/i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/i18n')>()),
+  useTranslation: () => ({ locale, dir: locale === 'fa' ? 'rtl' : 'ltr', t: words }),
+}));
+vi.mock('@/lib/ai-agent-api', () => ({
+  aiAgentApi: {
+    listAiFiles: async () => ({
+      items: [{
+        id: 'f-1', name: 'prices.csv', source_type: 'file', status: 'active', last_error: null,
+        metadata: { job_status: 'completed', warnings: ['encoding_guessed', 'text_truncated'] },
+      }],
+    }),
+    getAiFileLimits: async () => null,
+  },
+}));
+
+import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
+
+afterEach(cleanup);
+
+describe('a file\'s warnings', () => {
+  it.each(['en', 'fa', 'tr'] as const)('are words, not codes: %s', async (language) => {
+    locale = language;
+    render(<KnowledgeFilesTab />);
+    const { encoding_guessed: guessed, text_truncated: cut } = LOCALES[language].knowledgeBase.files.warning;
+    expect(await screen.findByText(`⚠ ${guessed} ${cut}`)).toBeInTheDocument();
+    expect(guessed).toContain('UTF-8');
+  });
+});

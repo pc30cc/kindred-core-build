@@ -152,7 +152,9 @@ export async function loadPublishedSmartRules(
       .eq('workspace_id', workspaceId)
       .eq('status', 'active')
       .gt('published_version', 0)
-      .order('priority', { ascending: false })
+      // By what is published, like every field served (the engine's own order: ties by id).
+      .order('published_priority', { ascending: false, nullsFirst: false })
+      .order('id', { ascending: true })
       .limit(SMART_PUBLIC_RULE_LIMIT);
     if (error) throw error;
     const rules = (data || [])

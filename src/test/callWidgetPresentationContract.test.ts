@@ -73,7 +73,8 @@ describe('Call Widget presentation contract', () => {
     expect(loader).not.toMatch(/ensureLiveKitSdk\((?!cb)/);
     expect(loader).toContain('loadLiveKitSdk: ensureLiveKitSdk');
     expect(runtime).toContain('this.loadLiveKitSdk(function (ready)');
-    expect(runtime).toContain('(self._mediaLoadGeneration || 0) !== pendingGeneration');
+    // What arrives serves the call that waits for it now (callWidget/callWidgetMedia.test.ts).
+    expect(runtime).toContain("if (!self.callId || self.connectStatus !== 'loading_media_client') return;");
   });
 
   it('keeps every declared UI state renderable by the default presentation', () => {

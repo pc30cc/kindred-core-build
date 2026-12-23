@@ -56,6 +56,21 @@ function resumed(s: CallServerState, o: Options = {}) {
   return { m, api, c: m.ctrl as unknown as Engine };
 }
 
+/** The client is not on the page: `arrive(ok)` answers the loader's hook. */
+function slow() {
+  const waiting: Array<(ok: boolean) => void> = [];
+  const s: CallServerState = { state: 'active' };
+  let n = 0;
+  const p = resumed(s, {
+    mountExtra: { loadLiveKitSdk: (cb: (ok: boolean) => void) => { waiting.push(cb); } },
+    more: (req) => (req.path.endsWith('/calls/request') ? { body: { call_id: `n${++n}`, session: `N${n}`, queue_position: 1 } } : undefined),
+  });
+  const win = p.m.win as unknown as { LivekitClient?: unknown };
+  const client = win.LivekitClient;
+  delete win.LivekitClient;
+  return { ...p, s, waiting, arrive: async (ok = true) => { if (ok) win.LivekitClient = client; for (const cb of waiting.splice(0)) cb(ok); await settle(); } };
+}
+
 describe('no connection while a call is on', () => {
   it.each<ApiAnswer>(['network', 'html'])('%s: the poll raises nothing on the page, and goes on once there is one', async (failure) => {
     const raised: unknown[] = [];
@@ -173,5 +188,49 @@ describe('the browser\'s microphone prompt, answered after the hang-up', () => {
     expect(lp.published).toEqual([{ kind: 'audio', source: 'microphone' }]);
     expect(live(m)).toHaveLength(1);
     expect(c.connectStatus).toBe('in_call');
+  });
+});
+
+describe('the media client arrives late', () => {
+  it('the call called off meanwhile never connects; the one after it does', async () => {
+    const { m, c, s, waiting, arrive } = slow();
+    await settle();
+    expect(c.connectStatus).toBe('loading_media_client');
+    c.cancelCall();
+    await settle();
+    expect(c.state).toBe('online_available');
+    s.state = 'queued';
+    c.startCall('voice');
+    await settle();
+    expect(c.callId).toBe('n1');
+    s.state = 'active';
+    await next();
+    expect(c.connectStatus).toBe('loading_media_client');
+    expect(waiting).toHaveLength(1);
+    await arrive();
+    expect(m.lk!.rooms).toHaveLength(1);
+    expect(c.connectStatus).toBe('waiting_for_operator');
+  });
+
+  it('nothing connects while the next call is still in the line, nor once the call is over', async () => {
+    const line = slow();
+    await settle();
+    line.c.cancelCall();
+    await settle();
+    line.s.state = 'queued';
+    line.c.startCall('voice');
+    await settle();
+    await line.arrive();
+    expect(line.m.lk!.rooms).toHaveLength(0);
+    expect(line.c.state).toBe('queue_waiting');
+
+    const over = slow();
+    await settle();
+    over.s.state = 'ended';
+    await next();
+    expect(over.c.state).toBe('ended');
+    await over.arrive();
+    expect(over.m.lk!.rooms).toHaveLength(0);
+    expect(over.c.state).toBe('ended');
   });
 });

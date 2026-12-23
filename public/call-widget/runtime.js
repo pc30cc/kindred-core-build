@@ -1391,6 +1391,8 @@
 
   CallCenterWidgetCtor.prototype.connectMedia = function () {
     var self = this;
+    // The call was called off, or ended, before what it waited for came.
+    if (!this.callId || this.state !== STATES.IN_CALL) return;
     var info = this.joinInfo || {};
     var connect = info.connect || {};
     if (!connect.supported || !connect.server_url || !info.token) {
@@ -1406,16 +1408,12 @@
     if (!LK && this.loadLiveKitSdk) {
       if (this._mediaLoadPending) return;
       this._mediaLoadPending = true;
-      var pendingCallId = this.callId;
-      var pendingJoinInfo = this.joinInfo;
-      var pendingGeneration = this._mediaLoadGeneration || 0;
       this.loadLiveKitSdk(function (ready) {
         self._mediaLoadPending = false;
-        // A cancelled call must never connect after the SDK arrives.
-        if (self.callId !== pendingCallId || self.joinInfo !== pendingJoinInfo ||
-            (self._mediaLoadGeneration || 0) !== pendingGeneration) return;
-        if (ready) { self.connectMedia(); return; }
-        self._media('media_client_missing');
+        // It serves the call that waits for it now: never one called off
+        // meanwhile, but the one that came after it.
+        if (!self.callId || self.connectStatus !== 'loading_media_client') return;
+        if (ready) self.connectMedia(); else self._media('media_client_missing');
       });
       return;
     }
@@ -1835,7 +1833,6 @@
     // request never traps the visitor) and sends nothing more.
     if (this._cancelDone) { this._cancelDone(); return Promise.resolve(); }
     var self = this, id = this.callId, sess = this.session;
-    this._mediaLoadGeneration = (this._mediaLoadGeneration || 0) + 1;
     this.disconnectRoom();
     Ringback.stop();
     // E21: no call id yet (the start request on its way): home at once.
@@ -1879,7 +1876,6 @@
 
   /** Leaves the call or the form for the home screen, or for the error screen with the sentence `why`. */
   CallCenterWidgetCtor.prototype.reset = function (why) {
-    this._mediaLoadGeneration = (this._mediaLoadGeneration || 0) + 1;
     // E21: a start request still on its way is stale from now on.
     this._reqGen = (this._reqGen || 0) + 1;
     this.disconnectRoom();

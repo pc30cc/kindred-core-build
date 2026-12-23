@@ -16,6 +16,7 @@
  * candidates are filtered there as well (E5-Final).
  */
 import type { ServerConfig } from '../../config.js';
+import { carriesCredential } from '../../lib/credentialShapes.js';
 import { getOrCreateSettings } from './settings.js';
 import { retrieveHybridSources, type HybridSource } from './retrievalHybrid.js';
 import { decideStrategy } from './answerStrategy.js';
@@ -109,12 +110,6 @@ const SENSITIVE_KEY_PATTERNS = [
   'api_key', 'apikey', 'access_key', 'accesskey',
   'authorization', 'signature', 'bucket',
 ];
-const SENSITIVE_VALUE_PATTERNS = [
-  'storage_path', 'storage_url', 'signed_url', 'public_url',
-  'signedurl', 'token=', 'secret', 'api_key', 'access_key',
-  'x-amz-signature', 'awsaccesskeyid',
-  'storage.googleapis.com', 'supabase.co/storage', '/storage/v1/object',
-];
 
 function buildRuntime(
   llmCalled: boolean,
@@ -150,29 +145,17 @@ export function redactDeep(obj: any, depth = 0): any {
     }
     return out;
   }
-  if (typeof obj === 'string') {
-    const lv = obj.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => lv.includes(p))) return '[redacted]';
-  }
+  if (typeof obj === 'string' && carriesCredential(obj)) return '[redacted]';
   return obj;
 }
 
-/** Scan a free-form string (e.g. prompt_preview) and redact leak patterns. */
+/** Scan a free-form string (e.g. prompt_preview) and redact the lines that carry a credential. */
 export function redactString(s: string | null | undefined): string | null | undefined {
-  if (!s) return s;
-  let out = s;
-  // Replace matched patterns line-by-line so we keep mostly-readable output.
-  const lower = out.toLowerCase();
-  if (SENSITIVE_VALUE_PATTERNS.some((p) => lower.includes(p))) {
-    out = out
-      .split('\n')
-      .map((line) => {
-        const ll = line.toLowerCase();
-        return SENSITIVE_VALUE_PATTERNS.some((p) => ll.includes(p)) ? '[redacted]' : line;
-      })
-      .join('\n');
-  }
-  return out;
+  if (!s || !carriesCredential(s)) return s;
+  // A private key is a block, not a line.
+  return s
+    .replace(/-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,20}PRIVATE KEY-----|$)/g, '[redacted]')
+    .split('\n').map((line) => (carriesCredential(line) ? '[redacted]' : line)).join('\n');
 }
 
 function strategyToAction(decisionType: string, handoffRequired: boolean):
@@ -427,11 +410,7 @@ function deepHasSensitive(value: any, depth = 0): boolean {
       if (deepHasSensitive(v, depth + 1)) return true;
     }
   }
-  if (typeof value === 'string') {
-    const lv = value.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => lv.includes(p))) return true;
-  }
-  return false;
+  return typeof value === 'string' && carriesCredential(value);
 }
 
 const SUPPORTED_EXPECTED_SOURCE_TYPES = new Set(['qna','learned_qna','kb_article','web_page','file']);
@@ -528,11 +507,8 @@ export function evaluateExpectations(
     reasons.push('sensitive_metadata_leak');
   }
 
-  if (result.prompt_preview) {
-    const blob = `${result.prompt_preview.system}\n${result.prompt_preview.user}`.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => blob.includes(p))) {
-      reasons.push('prompt_preview_leak');
-    }
+  if (result.prompt_preview && carriesCredential(`${result.prompt_preview.system}\n${result.prompt_preview.user}`)) {
+    reasons.push('prompt_preview_leak');
   }
 
   return { passed: reasons.length === 0, failure_reasons: reasons };

@@ -12,6 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
+import { carriesCredential } from '../../lib/credentialShapes.js';
 import { recordAiAgentDebugEvent } from './debugEvents.js';
 import {
   runDryRunTest,
@@ -963,14 +964,15 @@ export async function getRegressionOverview(
   };
 }
 
-// E11.1 — strip any value/key containing storage paths, URLs, tokens, or
-// credentials. Defense-in-depth so titles or future fields cannot leak file
-// URLs / signed URLs / secrets into exported CSV.
-const FORBIDDEN_RX = /(storage_path|storage_url|signed_url|public_url|token|secret|password|credential|api_key|access_key|bucket|x-amz|\/storage\/v1\/object)/i;
+// E11.1 — strip any key that names a storage path, URL, token or credential,
+// and any value that carries one (lib/credentialShapes.ts: by its shape, so a
+// title such as "Reset your password" stays). Defense-in-depth so titles or
+// future fields cannot leak file URLs / signed URLs / secrets into exported CSV.
+const FORBIDDEN_KEY_RX = /(storage_path|storage_url|signed_url|public_url|token|secret|password|credential|api_key|access_key|bucket|x-amz|\/storage\/v1\/object)/i;
 function sanitizeString(s: string): string {
   if (!s) return s;
-  if (FORBIDDEN_RX.test(s)) return '[redacted]';
-  // Strip any URL-ish path that looks like an object path even without keywords above.
+  if (carriesCredential(s)) return '[redacted]';
+  // Strip any URL-ish path that looks like an object path even without a shape above.
   if (/https?:\/\/\S+/i.test(s) && /\/(storage|object|sign)\//i.test(s)) return '[redacted]';
   return s;
 }
@@ -981,7 +983,7 @@ function sanitizeValue(v: unknown): unknown {
   if (typeof v === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      if (FORBIDDEN_RX.test(k)) { out[k] = '[redacted]'; continue; }
+      if (FORBIDDEN_KEY_RX.test(k)) { out[k] = '[redacted]'; continue; }
       out[k] = sanitizeValue(val);
     }
     return out;

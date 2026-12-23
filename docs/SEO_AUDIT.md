@@ -86,7 +86,14 @@ the actual crawl happens in a separate worker process/container.
   shares with earlier crawls.
 - **Sitemaps**: the ones robots.txt declares; `/sitemap.xml` is tried only when
   none of them can be read, and is recorded only when a sitemap is there. A site
-  with neither has `sitemapCount` 0 and no sitemap error.
+  with neither has `sitemapCount` 0 and no sitemap error. A sitemap may be a
+  gzip file (`sitemap.xml.gz`), whatever its type says.
+- **Sitemaps are inside the crawl's limits**: at most 20, together at most half
+  of the plan's `seo_max_total_bytes` (never over 50 MB, unpacked) and half of
+  its time, so pages always have the rest. A sitemap there was no room for is
+  left out, not reported as an error; the crawl is then cut short by that limit
+  (`truncatedBy`). Everything a crawl downloads counts, a page given up as too
+  large included.
 
 ## Scoring
 

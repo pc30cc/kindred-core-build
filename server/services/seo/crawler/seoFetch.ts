@@ -19,13 +19,16 @@
  *   - Connect-time DNS pinning (`pinnedFetch`) defeats DNS rebinding: the
  *     socket can only open against an address that itself passed the
  *     pre-flight guard.
- *   - The body is read through `readCapped`, which aborts the stream the
- *     moment it exceeds the byte cap.
+ *   - The body is read through `readCappedBytes`, which aborts the stream the
+ *     moment it exceeds the byte cap. A gzip file (`gunzip`) is unpacked
+ *     under the same cap.
  *   - A single deadline spans DNS validation, connect, headers AND body
  *     streaming for the whole hop chain.
  */
 import type { LookupAddress } from 'node:dns';
-import { assertHopAllowed, pinnedFetch, readCapped, type CrawlFetchFailure } from '../../ai-agent/crawler/safeCrawlFetch.js';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
+import { assertHopAllowed, bodyText, pinnedFetch, readCappedBytes, type CrawlFetchFailure } from '../../ai-agent/crawler/safeCrawlFetch.js';
 
 export interface SeoFetchOptions {
   userAgent: string;
@@ -35,6 +38,8 @@ export interface SeoFetchOptions {
   maxRedirects?: number;
   accept?: string;
   isContentTypeAllowed?: (contentType: string) => boolean;
+  /** A body that is a gzip file (`sitemap.xml.gz`) is unpacked, whatever its name or type. */
+  gunzip?: boolean;
   lookupImpl?: (hostname: string) => Promise<LookupAddress[]>;
   fetchImpl?: typeof fetch;
 }
@@ -53,6 +58,7 @@ export interface SeoFetchResult {
   redirectChain: RedirectHop[];
   responseTimeMs: number;
   contentType?: string;
+  /** Bytes of the body that were taken in (unpacked): all of it, or the cap when it was longer. */
   contentLength?: number;
   headers?: Record<string, string>;
 }
@@ -60,6 +66,16 @@ export interface SeoFetchResult {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const DEFAULT_MAX_REDIRECTS = 5;
 const CAPTURED_HEADERS = ['content-type', 'content-length', 'last-modified', 'cache-control', 'x-robots-tag', 'server'];
+
+/** A gzip file's content, null when it is longer than the cap. Anything else, or a broken file, is returned as it is. */
+async function unpacked(bytes: Uint8Array, maxBytes: number): Promise<Uint8Array | null> {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  try {
+    return await promisify(gunzip)(bytes, { maxOutputLength: maxBytes });
+  } catch (err) {
+    return (err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE' ? null : bytes;
+  }
+}
 
 export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise<SeoFetchResult> {
   const doFetch = opts.fetchImpl || (pinnedFetch as unknown as typeof fetch);
@@ -157,9 +173,10 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
         };
       }
 
-      let html: string | null;
+      let bytes: Uint8Array | null;
       try {
-        html = await readCapped(res, opts.maxBytes);
+        bytes = await readCappedBytes(res, opts.maxBytes);
+        if (bytes && opts.gunzip) bytes = await unpacked(bytes, opts.maxBytes);
       } catch (err: any) {
         const aborted = err?.name === 'AbortError' || ctrl.signal.aborted;
         return {
@@ -167,15 +184,15 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
           responseTimeMs: Date.now() - startedAt, error: aborted ? 'timeout' : 'fetch_error',
         };
       }
-      if (html === null) {
+      if (bytes === null) {
         return {
           ok: false, status: res.status, error: 'page_too_large', finalUrl: url, redirectChain, contentType, headers,
-          responseTimeMs: Date.now() - startedAt,
+          responseTimeMs: Date.now() - startedAt, contentLength: opts.maxBytes,
         };
       }
       return {
-        ok: true, html, status: res.status, finalUrl: url, redirectChain,
-        responseTimeMs: Date.now() - startedAt, contentType, contentLength: Buffer.byteLength(html, 'utf8'), headers,
+        ok: true, html: bodyText(bytes), status: res.status, finalUrl: url, redirectChain,
+        responseTimeMs: Date.now() - startedAt, contentType, contentLength: bytes.byteLength, headers,
       };
     } finally {
       clearTimeout(timer);

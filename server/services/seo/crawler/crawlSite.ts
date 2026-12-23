@@ -27,7 +27,7 @@ import { isSafeOutboundUrl } from '../../../../shared/net/hostGuard.js';
 import { seoFetch, type SeoFetchResult } from './seoFetch.js';
 import { parseHtml } from './htmlParse.js';
 import { fetchRobotsInfo, type RobotsInfo } from './robotsInfo.js';
-import { discoverAndFetchSitemaps, type SitemapResult } from './sitemap.js';
+import { discoverAndFetchSitemaps } from './sitemap.js';
 import { getRobotsRules, isPathAllowedByRobots } from '../../ai-agent/crawler/robots.js';
 import { canonicalize, isSameDomain, normalizeHost } from '../../ai-agent/crawler/urlRules.js';
 import { heartbeatJob } from '../../jobs/queue.js';
@@ -64,6 +64,8 @@ export interface SitemapCoverage {
 }
 
 const SITEMAP_SAMPLE_CAP = 5000;
+/** All the sitemaps of a crawl, whatever its plan: the addresses in them stay in memory until it ends. */
+const SITEMAPS_MAX_BYTES = 50 * 1024 * 1024;
 
 export interface CrawlSiteResult {
   pagesDiscovered: number;
@@ -92,19 +94,25 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const limits = args.limits;
   const canonicalHost = normalizeHost(new URL(args.canonicalUrl).hostname);
   const siteId = args.websiteId || (await resolveWebsiteId(sb, args.crawlId));
-  const deadline = Date.now() + limits.seo_max_duration_seconds * 1000;
+  const startedAt = Date.now();
+  const deadline = startedAt + limits.seo_max_duration_seconds * 1000;
 
   const robotsSummary = await fetchRobotsInfo(args.canonicalUrl, args.userAgent);
   const robotsRules = args.respectRobots
     ? await getRobotsRules(args.canonicalUrl, args.userAgent)
     : { allow: [], disallow: [] };
 
-  const sitemapResults = await discoverAndFetchSitemaps({
+  // Sitemaps get at most half of the crawl's time and bytes: whatever they are
+  // like, there is room left to read pages.
+  const found = await discoverAndFetchSitemaps({
     canonicalHost,
     canonicalUrl: args.canonicalUrl,
     userAgent: args.userAgent,
     robotsDeclaredSitemaps: robotsSummary.sitemaps,
+    maxBytes: Math.min(SITEMAPS_MAX_BYTES, limits.seo_max_total_bytes / 2),
+    deadline: (startedAt + deadline) / 2,
   });
+  const sitemapResults = found.sitemaps;
   if (sitemapResults.length) {
     await sb.from('seo_sitemaps').insert(
       sitemapResults.map((sm) => ({
@@ -120,13 +128,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     );
   }
 
-  const sitemapUrls = new Set<string>();
-  for (const sm of sitemapResults) {
-    for (const raw of sm.urls) {
-      const c = canonicalize(raw);
-      if (c.ok && c.url && isSameDomain(c.url, canonicalHost)) sitemapUrls.add(c.url);
-    }
-  }
+  const sitemapUrls = new Set(sitemapResults.flatMap((sm) => sm.urls));
 
   const seen = new Set<string>();
   const queue: QueueItem[] = [];
@@ -157,9 +159,9 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   let pagesCrawled = 0;
   let pagesFailed = 0;
   let pagesSkipped = 0;
-  let totalBytes = 0;
+  let totalBytes = found.bytesRead;
   let cancelled = false;
-  let truncatedBy: TruncationReason = null;
+  let truncatedBy: TruncationReason = found.truncatedBy;
 
   while (queue.length && pagesCrawled < limits.seo_max_pages_per_crawl) {
     if (Date.now() > deadline) { truncatedBy = 'max_duration'; break; }
@@ -187,11 +189,11 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     for (let i = 0; i < outcomes.length; i++) {
       const outcome = outcomes[i];
       const item = batch[i];
+      totalBytes += outcome.responseBytes;
       if (outcome.status === 'skipped') { pagesSkipped++; continue; }
       if (outcome.status === 'failed') { pagesFailed++; continue; }
 
       pagesCrawled++;
-      totalBytes += outcome.responseBytes;
       crawledNormalizedUrls.add(outcome.normalizedUrl);
 
       const known = clicks.get(item.url);

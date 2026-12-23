@@ -192,13 +192,12 @@ export async function assertHopAllowed(
   return null;
 }
 
-/** Reads a response body with a hard streaming byte cap. Exported for other hardened-transport callers (e.g. the SEO crawler). */
-export async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
+/** Reads a response body with a hard streaming byte cap; null when it is longer. Exported for other hardened-transport callers (e.g. the SEO crawler). */
+export async function readCappedBytes(res: Response, maxBytes: number): Promise<Uint8Array | null> {
   const body = res.body as ReadableStream<Uint8Array> | null;
   if (!body || typeof body.getReader !== 'function') {
     const buf = await res.arrayBuffer();
-    if (buf.byteLength > maxBytes) return null;
-    return new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    return buf.byteLength > maxBytes ? null : new Uint8Array(buf);
   }
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -217,7 +216,17 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
   const merged = new Uint8Array(total);
   let offset = 0;
   for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
-  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+  return merged;
+}
+
+/** The text of a body, read with the same cap. */
+export async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
+  const bytes = await readCappedBytes(res, maxBytes);
+  return bytes && bodyText(bytes);
+}
+
+export function bodyText(bytes: Uint8Array): string {
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
 /** Cancels a response body that will not be read, releasing its socket. Never throws. */

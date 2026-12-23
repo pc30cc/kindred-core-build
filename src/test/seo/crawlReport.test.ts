@@ -14,6 +14,8 @@
  *   · an address that gave no page (an error, a file, one closed to crawlers)
  *     is reported for that, never as served over HTTP, noindexed or untitled;
  *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap;
+ *   · whatever a crawl downloads counts in its byte limit, and sitemaps leave
+ *     half of it to the pages;
  *   · the stored duration is the crawl's own.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,6 +65,7 @@ const { createCrawl, getCrawl, listCrawlPages, listCrawlIssues, listCrawlLinks, 
 const { createPerformanceAudit } = await import('../../../server/services/seo/performanceAuditService.js');
 const { claimNextJob } = await import('../../../server/services/jobs/queue.js');
 const { processCrawl } = await import('../../../worker/seo-crawler/index.js');
+const { seoFetch } = await import('../../../server/services/seo/crawler/seoFetch.js');
 
 const config = {} as unknown as Parameters<typeof createCrawl>[0];
 
@@ -308,6 +311,24 @@ describe('sitemaps', () => {
     const report = await crawlTheSite();
     expect(report.sitemaps).toEqual([['/gone.xml', 'unreachable'], ['/sitemap.xml', 'valid']]);
     expect(await report.affected('sitemap_errors')).toEqual(['/gone.xml']);
+  });
+});
+
+describe('the byte limit of a crawl', () => {
+  it('counts sitemaps and pages given up as too large, and keeps half for the pages', async () => {
+    robots.sitemaps = [`${ORIGIN}/map.xml`];
+    site = {
+      '/map.xml': { ...sitemap('/', '/a', '/b'), contentLength: 450 },
+      '/': { ...page('/a', '/b'), contentLength: 100 },
+      '/a': { ok: false, status: 200, error: 'page_too_large', contentLength: 500 },
+      '/b': page(),
+    };
+    Object.assign(limits, { seo_max_total_bytes: 1000, seo_crawl_concurrency: 1 });
+    expect(Object.keys((await crawlTheSite()).pages)).toEqual(['/', '/a']);
+    expect(vi.mocked(seoFetch).mock.calls.find(([url]) => url.endsWith('/map.xml'))![1]).toMatchObject({ maxBytes: 500 });
+
+    limits.seo_max_total_bytes = 1100;
+    expect(Object.keys((await crawlTheSite()).pages)).toEqual(['/', '/a', '/b']);
   });
 });
 

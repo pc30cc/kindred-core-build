@@ -781,7 +781,7 @@
   function createLifecycleFSM() {
     var TRANSITIONS = {
       bootstrapping:     ['restoring_session', 'unavailable', 'auth_expired', 'failed', 'idle'],
-      restoring_session: ['connecting', 'unavailable', 'failed', 'idle'],
+      restoring_session: ['connecting', 'offline', 'unavailable', 'failed', 'idle'],
       connecting:        ['subscribing', 'connected', 'degraded', 'reconnecting', 'offline', 'unavailable', 'auth_expired', 'failed', 'idle'],
       subscribing:       ['connected', 'degraded', 'reconnecting', 'offline', 'auth_expired', 'idle'],
       connected:         ['subscribing', 'reconnecting', 'degraded', 'offline', 'waking', 'auth_expired', 'idle'],
@@ -1893,7 +1893,11 @@
     // UI to call bootstrapHistory() again right after the initial load —
     // the source of the duplicate "transport reconnect — refreshing
     // history" log on a healthy first connect.
+    // `cameBack`: reconnect() started over, so the way back runs through
+    // 'connecting' (never 'reconnecting' → 'online'): what the thread missed
+    // meanwhile is read all the same once it is online.
     var everOnline = false;
+    var cameBack = false;
     function syncLegacyState(reason) {
       var legacy = fsm ? fsm.legacyConnectionState() : 'idle';
       var prev = transportStore.get().connectionState;
@@ -1905,13 +1909,28 @@
         // at least once before and just came back from a degraded state.
         // Initial connect MUST NOT fire 'reconnect' (it would double-load
         // history and is semantically wrong).
-        if (everOnline && (prev === 'reconnecting' || prev === 'offline')) {
-          emit('reconnect', { reason: reason || null });
-        }
+        var again = cameBack || (everOnline && (prev === 'reconnecting' || prev === 'offline'));
+        cameBack = false;
         everOnline = true;
+        if (again) emit('reconnect', { reason: reason || null });
       }
     }
     if (fsm) fsm.onChange(function () { syncLegacyState('fsm'); });
+    // Nothing is sent while a conversation is 'subscribing', and only the
+    // driver's ack ends that. One that never comes (its request failed, or
+    // was never answered, on a socket that stays up) hands over to polling
+    // after this long, which leaves the driver its own retries first.
+    var SUBSCRIBE_WAIT_MS = 20000;
+    var subscribeTimer = null;
+    var rtFallback = null; // the current negotiation's way to polling
+    if (fsm) fsm.onChange(function (e) {
+      if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
+      if (e.state !== 'subscribing') return;
+      subscribeTimer = setTimeout(function () {
+        subscribeTimer = null;
+        if (rtFallback) rtFallback('subscribe_timeout');
+      }, SUBSCRIBE_WAIT_MS);
+    });
     // Driver-level state callback. Drivers report low-level transport state
     // ('idle' | 'connecting' | 'online' | 'reconnecting'); we translate to FSM.
     function onDriverState(driverState, reason) {
@@ -1985,7 +2004,7 @@
     // UI/transport contract stays identical; polling is paused while WS owns state.
     var rtDriver = null;
     var fallbackPolicy = 'lenient';
-    var resolvedVendor = 'polling_builtin';
+    var resolvedVendor = null; // what the server chose; null until it has answered
 
     // ─── Capabilities (provider-agnostic). Updated dynamically after resolve.
     var capabilities = {
@@ -2295,12 +2314,29 @@
       }
     }
 
+    // The network is back. A poll loop the server chose recovers on its own
+    // next tick. Nothing else says a word by itself (a socket that outlived
+    // the gap reports no change, and reconnect() starts nothing while there
+    // is no network), so it negotiates again, a second later: a network that
+    // flaps does it once.
+    var ONLINE_SETTLE_MS = 1000;
+    var onlineTimer = null;
+    function clearOnlineTimer() {
+      if (onlineTimer) { clearTimeout(onlineTimer); onlineTimer = null; }
+    }
     function handleBrowserOnline() {
       browserOnline = true;
       setConnectionState('reconnecting');
+      clearOnlineTimer();
+      if (pollingHandle && resolvedVendor === 'polling_builtin') return;
+      onlineTimer = setTimeout(function () {
+        onlineTimer = null;
+        if (!fsm || !fsm.isSendable()) reconnect(); // the driver may have come back by itself
+      }, ONLINE_SETTLE_MS);
     }
     function handleBrowserOffline() {
       browserOnline = false;
+      clearOnlineTimer();
       setConnectionState('offline');
     }
 
@@ -2385,6 +2421,7 @@
               else setConnectionState('offline');
             }
           }
+          rtFallback = fallback;
 
           // Vendor needs a real driver module — load via resolver.
           ensureResolverModule(function (resolver) {
@@ -2408,7 +2445,7 @@
                   fallback(resolvedVendor + '_module_load_failed');
                   return;
                 }
-                rtDriver = mod.create(ctx, resolved, {
+                var hooks = {
                   onConnectionState: function (s) { onDriverState(s, resolvedVendor); },
                   onMessage: function (e) { emit('message', e); },
                   onTyping: function (e) { emit('typing', e); },
@@ -2436,7 +2473,15 @@
                     }
                   },
                   fallbackToPolling: fallback,
+                };
+                // A driver that was replaced has no more say (its socket may
+                // close long after the new one is up).
+                var driver = null;
+                Object.keys(hooks).forEach(function (name) {
+                  var hook = hooks[name];
+                  hooks[name] = function (e) { if (driver && rtDriver === driver) hook(e); };
                 });
+                driver = rtDriver = mod.create(ctx, resolved, hooks);
                 rtDriver.connect();
                 // Resubscribe canonical conversation. FSM is the source of
                 // truth for the active cid — it survives driver swaps and
@@ -2478,6 +2523,8 @@
         window.addEventListener('online', handleBrowserOnline);
         window.addEventListener('offline', handleBrowserOffline);
       }
+      // Read now that the events are heard: it may have changed since init.
+      browserOnline = (typeof navigator === 'undefined') ? true : navigator.onLine !== false;
       if (!browserOnline) {
         if (fsm) fsm.transition('offline', 'connect:no-network');
         else setConnectionState('offline');
@@ -2493,6 +2540,7 @@
     function disconnect() {
       connectionGeneration++;
       manuallyClosed = true;
+      clearOnlineTimer();
       stopPolling();
       if (rtDriver && rtDriver.disconnect) {
         try { rtDriver.disconnect(); } catch (_) {}
@@ -2527,6 +2575,8 @@
         }
       }
       Util.log('[transport] forced reconnect');
+      clearOnlineTimer();
+      cameBack = true;
       connectionGeneration++;
       manuallyClosed = false;
       try {

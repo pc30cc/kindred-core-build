@@ -40,6 +40,7 @@ import {
 } from '../../storage/index.js';
 import { workspaceRoot } from '../../storage/keys.js';
 import { IdleBackoff } from '../../jobs/idleBackoff.js';
+import { withoutStoredIp } from './redact.js';
 import { readLockedIds } from './state.js';
 
 export const LOCK_EXPORT_KINDS = ['kb_article', 'contact', 'conversation'] as const;
@@ -221,7 +222,7 @@ export async function buildLockedExportZip(
   }
 
   if (kinds.has('contact')) {
-    const rows = await readRows(sb, 'contacts', ws, await lockedIds('contact'));
+    const rows = (await readRows(sb, 'contacts', ws, await lockedIds('contact'))).map(withoutStoredIp);
     zip.add('contacts.json', JSON.stringify(rows, null, 2));
     zip.add('contacts.csv', contactsCsv(rows));
     counts.contact = rows.length;

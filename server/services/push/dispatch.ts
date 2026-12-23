@@ -1106,8 +1106,8 @@ export interface EmailPushInput {
  * A new email in the workspace's email inbox.
  *
  * Email is not a conversation — it has its own threads and no assignee — so
- * it reaches everyone who follows all of the workspace's traffic, as an
- * unassigned customer message does. `data` names the thread the app opens.
+ * it reaches the owner and the admins (whose section the mailbox is) who
+ * follow all of the workspace's traffic. `data` names the thread the app opens.
  */
 export async function notifyEmailMessage(config: ServerConfig, input: EmailPushInput): Promise<void> {
   try {

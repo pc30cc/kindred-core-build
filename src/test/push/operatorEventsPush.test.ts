@@ -230,8 +230,12 @@ describe('an internal note', () => {
 });
 
 describe('a new email', () => {
-  it('reaches those following everything, naming the thread to open', async () => {
-    db.user_notification_prefs = [prefs(OTHER, { push_scope: 'assigned' })];
+  it('reaches the owner and admins following everything, naming the thread to open', async () => {
+    db.workspace_members = [
+      { workspace_id: WS, user_id: ME, suspended_at: null, role: 'owner' },
+      { workspace_id: WS, user_id: COLLEAGUE, suspended_at: null, role: 'admin' },
+      { workspace_id: WS, user_id: OTHER, suspended_at: null, role: 'support_agent' },
+    ];
     await dispatch.notifyEmailMessage(CONFIG, { workspaceId: WS, threadId: 'thread-1', messageId: 'email-1', from: 'ali@example.com', subject: 'Invoice', snippet: 'Please find it attached' });
     expect(sent.fcm.map((m) => m.token).sort()).toEqual([`token-${COLLEAGUE}`, `token-${ME}`].sort());
     const mine = sent.fcm.find((m) => m.token === `token-${ME}`)!;

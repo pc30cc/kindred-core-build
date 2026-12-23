@@ -29,7 +29,7 @@ the operator APIs' system messages follow too):
 | Customer message (widget, bot channels, widget "leave a message") | `notifyInboundMessage` | `new_message` | assignee, or everyone following all conversations |
 | Internal note | `POST /api/conversations/:id/notes` | `internal_note` | the same people, never the author |
 | Conversation assigned (by a colleague, or by routing) | `notifyAssignment` | `assignment` | the new assignee |
-| New email (Gmail / Yahoo, received in the last 15 minutes) | `notifyEmailMessage` | `email_message` + `threadId` | everyone following everything |
+| New email (Gmail / Yahoo, received in the last 15 minutes) | `notifyEmailMessage` | `email_message` + `threadId` | the owner and admins following everything (the mailbox is their section) |
 | Callback request | `notifyCallbackRequest` | `callback_request` + `callbackId` | everyone following everything |
 | Call-centre call | `ringOperators` / `cancelRing` | `call_incoming` / `call_cancel` (Android, data-only) | the agent routed to, or every available agent |
 | Colleague call | `ringTeamCall` / `cancelTeamCallRing` (`teamCallRing.ts`) | VoIP `{kind: team_call, event: incoming}` (iOS); `team_call_incoming` / `team_call_cancel` (Android, data-only) | every phone of the colleague called |

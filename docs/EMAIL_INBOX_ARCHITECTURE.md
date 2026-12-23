@@ -40,6 +40,12 @@ still passes through our API on its way to the user.
 9. **Watch renewal is scheduled and staggered**, under the cluster-wide ticker
    lease. Shared coordination (Redis) is added only if the multi-server setup
    actually needs it.
+10. **An owner/admin section.** The connected mailbox is the workspace's
+    owner's and admins' only: every `/api/email-inbox` route answers 403 to
+    any other member, a new-mail push goes to nobody else, and the panel and
+    the apps do not show the section to them. The realtime signal shares the
+    workspace's inbox channel with the chat team, and says only that a mailbox
+    changed (rule 7).
 
 Providers without push or incremental sync (Yahoo IMAP today) use bounded,
 adaptive polling only while a client needs fresh data, and follow rules 2–8.

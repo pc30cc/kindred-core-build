@@ -43,7 +43,10 @@ export const emailInboxRouter = Router();
 const MAX_INLINE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const INLINE_KEY_PREFIX = 'inline:';
 
-// Every route below also answers to the workspace plan: the Email Inbox is the
+// The connected mailbox is an owner/admin section: every route below asks for
+// `manage`, as the panel and the apps show the section to nobody else.
+//
+// Every route also answers to the workspace plan: the Email Inbox is the
 // `email_inbox` module, and a plan without it gets a 403 here exactly as the
 // app hides the section.
 
@@ -100,7 +103,7 @@ emailInboxRouter.get('/:workspaceId/mailboxes', async (req, res) => {
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -120,7 +123,7 @@ emailInboxRouter.get('/:workspaceId/folders', async (req, res) => {
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -137,7 +140,7 @@ emailInboxRouter.get('/:workspaceId/threads', async (req, res) => {
   if (provider === null) return;
   const folder = folderOf(req, res);
   if (folder === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -162,7 +165,7 @@ emailInboxRouter.get('/:workspaceId/threads/:threadId', async (req, res) => {
   if (provider === null) return;
   const folder = folderOf(req, res);
   if (folder === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -183,7 +186,7 @@ emailInboxRouter.get('/:workspaceId/changes', async (req, res) => {
   if (!since) return res.status(400).json({ error: 'invalid_since' });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -201,7 +204,7 @@ emailInboxRouter.post('/:workspaceId/threads/:threadId/read', async (req, res) =
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -219,7 +222,7 @@ emailInboxRouter.post('/:workspaceId/threads/:threadId/star', async (req, res) =
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -241,7 +244,7 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
   const { workspaceId, attachmentId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -269,7 +272,7 @@ emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -334,7 +337,7 @@ emailInboxRouter.post('/:workspaceId/send', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload', details: parsed.error.flatten() });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   const config = serverConfigOf(req);

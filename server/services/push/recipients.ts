@@ -103,17 +103,24 @@ interface MemberRow {
 }
 
 /**
- * Events about a customer's conversation (or the workspace's email inbox):
- * they reach only roles that may open the Inbox (shared/chatRoles.ts
- * INBOX_ROLES). Staff without one get 403 there, so a push with the
- * visitor's text would be a leak they cannot even open. A colleague's
+ * Events about a customer's conversation: they reach only roles that may open
+ * the Inbox (shared/chatRoles.ts INBOX_ROLES). Staff without one get 403
+ * there, so a push would show them a text they cannot open. A colleague's
  * direct message, a support reply and a callback request reach every
  * member, as before.
  */
-const INBOX_EVENTS: ReadonlySet<PushEventType> = new Set(['new_message', 'internal_note', 'assignment', 'handoff', 'email_message']);
+const INBOX_EVENTS: ReadonlySet<PushEventType> = new Set(['new_message', 'internal_note', 'assignment', 'handoff']);
 
-function needsInbox(ctx: RecipientContext): boolean {
-  return INBOX_EVENTS.has(ctx.eventType) || (ctx.eventType === 'mention' && !!ctx.conversationId);
+/**
+ * Whether a member of this role may be told about the event at all. A new
+ * mail is the owner's and the admins' only: the connected mailbox is their
+ * section, and `/api/email-inbox` answers nobody else
+ * (server/routes/emailInbox.ts).
+ */
+function mayHear(ctx: RecipientContext, role: string | null): boolean {
+  if (ctx.eventType === 'email_message') return role === 'owner' || role === 'admin';
+  if (INBOX_EVENTS.has(ctx.eventType) || (ctx.eventType === 'mention' && !!ctx.conversationId)) return canUseInbox(role);
+  return true;
 }
 
 interface PrefsRow {
@@ -239,10 +246,9 @@ export async function resolveRecipients(
 
   const mentioned = new Set(ctx.mentionedUserIds ?? []);
   const locks = await resolveLockState(config, ctx.workspaceId, ['member']);
-  const inboxOnly = needsInbox(ctx);
   const eligible = (members as MemberRow[] | null ?? [])
     .filter((m) => !m.suspended_at)
-    .filter((m) => !inboxOnly || canUseInbox(m.role))
+    .filter((m) => mayHear(ctx, m.role))
     .map((m) => String(m.user_id))
     .filter((id) => id !== ctx.actorId)
     .filter((id) => !isMemberLocked(locks, id));

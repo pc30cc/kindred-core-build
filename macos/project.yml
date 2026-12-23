@@ -14,6 +14,10 @@ options:
     macOS: "14.0"
   createIntermediateGroups: true
   groupSortPosition: top
+  # The packages' versions, down to the commit, where Xcode reads them (README.md, "Versions").
+  postGenCommand: >-
+    mkdir -p Webyar.xcodeproj/project.xcworkspace/xcshareddata/swiftpm &&
+    cp Package.resolved Webyar.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 settings:
   base:
@@ -32,17 +36,19 @@ settings:
     # self-update off, as for any build from source.
     SPARKLE_PUBLIC_KEY: "9PfemqCNjPl8N7vYtWgNn1cB/NCf4XMfNiaEdW7JxIA="
 
+# Exact versions, the same as in Package.resolved: a release is built with what is written here,
+# not with what is newest that day (README.md, "Versions", says how to move to a newer one).
 packages:
   # A call needs a real WebRTC stack, and the platform's calls already run on
   # LiveKit — the web console, the iOS app and the Windows app all join the
   # same rooms with the same tokens, so the Mac does too.
   LiveKit:
     url: https://github.com/livekit/client-sdk-swift
-    from: 2.0.0
+    exactVersion: 2.19.0
   # The Mac's standard self-updater.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: 2.6.0
+    exactVersion: 2.10.1
 
 targets:
   Webyar:

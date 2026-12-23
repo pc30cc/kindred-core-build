@@ -42,6 +42,7 @@ command -v xcodegen >/dev/null || { echo "brew install xcodegen"; exit 1; }
 # 1. Build — Release, ad hoc, without the hardened runtime (see install-local.sh).
 xcodegen -q
 xcodebuild -project Webyar.xcodeproj -scheme "$SCHEME" -configuration Release \
+  -disableAutomaticPackageResolution \
   -derivedDataPath build/release ENABLE_HARDENED_RUNTIME=NO CODE_SIGN_IDENTITY=- \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
   build -quiet

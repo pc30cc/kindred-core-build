@@ -118,13 +118,9 @@ jobs:
           - brand: Webyar
             app: Webyar
             prefix: Webyar
-            feed_repo: pc30cc/mac-os
-            token: MAC_RELEASES_TOKEN
           - brand: Respok
             app: RESPOK
             prefix: RESPOK
-            feed_repo: pc30cc/respok-releases
-            token: RESPOK_RELEASES_TOKEN
     defaults:
       run:
         shell: bash -eo pipefail {0}
@@ -137,8 +133,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # XcodeGen at one version, checked by the hash of its release (macos/README.md, "Versions").
       - name: Tools
-        run: brew install xcodegen
+        env:
+          XCODEGEN_VERSION: 2.47.0
+          XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate project
         run: xcodegen
@@ -146,7 +150,7 @@ jobs:
       # The unit tests host in Webyar.app; both targets share every Swift file, so each leg runs
       # them and a failure stops that brand's publish.
       - name: Test
-        run: xcodebuild test -project Webyar.xcodeproj -scheme Webyar -destination 'platform=macOS' -derivedDataPath build/dd | xcbeautify
+        run: xcodebuild test -project Webyar.xcodeproj -scheme Webyar -destination 'platform=macOS' -disableAutomaticPackageResolution -derivedDataPath build/dd | xcbeautify
 
       - name: Signing
         id: signing
@@ -192,8 +196,70 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$app" "out/${{ matrix.prefix }}-$VERSION.zip"
           cp "build/dmg/$BRAND/${{ matrix.prefix }}-$VERSION.dmg" out/
 
+      # What the publish job takes from here.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.prefix }}-macos-${{ needs.version.outputs.version }}
+          path: macos/out/
+          if-no-files-found: error
+          # A run started again uploads the same name.
+          overwrite: true
+
+  # The key every installed app trusts and the feeds' tokens are read here and nowhere else: this
+  # job compiles nothing and installs nothing. It takes the app the build job made and tested, and
+  # signs it with Sparkle's own tool, of the version the app is built with.
+  publish:
+    name: Publish (${{ matrix.brand }})
+    needs: [version, build]
+    # Also when the other brand's build failed. A brand whose own build failed has no artifact, so
+    # its job stops there.
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' }}
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - brand: Webyar
+            app: Webyar
+            prefix: Webyar
+            feed_repo: pc30cc/mac-os
+            token: MAC_RELEASES_TOKEN
+          - brand: Respok
+            app: RESPOK
+            prefix: RESPOK
+            feed_repo: pc30cc/respok-releases
+            token: RESPOK_RELEASES_TOKEN
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+        working-directory: macos
+    env:
+      BRAND: ${{ matrix.brand }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: macos/scripts
+
+      - name: The app this run built
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.prefix }}-macos-${{ needs.version.outputs.version }}
+          path: macos/out
+
+      # The archive SwiftPM takes Sparkle from; its hash is the `checksum` in that version's
+      # Package.swift. Change it together with Sparkle's exactVersion in project.yml.
+      - name: Sparkle's signing tool
+        env:
+          SPARKLE_VERSION: 2.10.1
+          SPARKLE_SHA256: 4c2e48a3e50ebcc2c88a58a4c7264a1a99c3c31857ce754357afb9cdb323022a
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sparkle.zip" "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-for-Swift-Package-Manager.zip"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/sparkle.zip" bin/sign_update -d "$RUNNER_TEMP/sparkle"
+
       - name: Sign the update and publish
-        if: env.PUBLISH == 'true'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           TOKEN: ${{ secrets[matrix.token] }}
@@ -203,11 +269,8 @@ jobs:
             echo "Not published: SPARKLE_PRIVATE_KEY or ${{ matrix.token }} is missing" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # make-dmg.sh built into build/universal; SwiftPM keeps Sparkle's tools in its SourcePackages.
-          sparkle=$(find build/universal/SourcePackages -path '*artifacts/sparkle/Sparkle/bin' -type d 2>/dev/null | head -1 || true)
-          [ -n "$sparkle" ] || { echo "::error::Sparkle tools not found"; exit 1; }
           zip="out/${{ matrix.prefix }}-$VERSION.zip"
-          sig=$(echo "$SPARKLE_PRIVATE_KEY" | "$sparkle/sign_update" --ed-key-file - "$zip")
+          sig=$(echo "$SPARKLE_PRIVATE_KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - "$zip")
           git clone "https://x-access-token:${TOKEN}@github.com/${{ matrix.feed_repo }}" "$RUNNER_TEMP/feed"
           git -C "$RUNNER_TEMP/feed" config user.name "github-actions[bot]"
           git -C "$RUNNER_TEMP/feed" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -215,9 +278,3 @@ jobs:
           BRAND="$BRAND" FEED_DIR="$RUNNER_TEMP/feed" zsh scripts/publish-feed.sh "$VERSION" "$BUILD" "$channel" \
             "$zip" "out/${{ matrix.prefix }}-$VERSION.dmg" "$sig" "${{ matrix.app }} for Mac $VERSION"
           echo "Published ${{ matrix.app }} for Mac $VERSION to ${{ matrix.feed_repo }}" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.prefix }}-macos-${{ needs.version.outputs.version }}
-          path: macos/out/
-          if-no-files-found: error

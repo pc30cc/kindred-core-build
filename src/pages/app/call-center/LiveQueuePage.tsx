@@ -47,7 +47,7 @@ import OperatorMediaConsole, { type OperatorConnectInfo } from '@/components/cal
 import { useTranslation } from '@/i18n';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { contactDisplayName } from '@/lib/contact-display';
-import { formatTime } from '@/lib/date';
+import { formatTime, formatTimeOrDay } from '@/lib/date';
 import {
   callEventLabel, callStateLabel, endReasonLabel,
   recordingReasonLabel, recordingStateLabel,
@@ -226,7 +226,7 @@ function VisitorCallHistory({
             <span className="ms-auto shrink-0 tabular-nums text-muted-foreground">
               {c.duration_seconds ? clock(c.duration_seconds) : t('callCenter.history.noDuration')}
             </span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">{formatTime(c.created_at)}</span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{formatTimeOrDay(c.created_at)}</span>
           </li>
         ))}
       </ul>

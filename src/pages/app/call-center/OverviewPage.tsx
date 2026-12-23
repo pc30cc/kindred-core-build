@@ -26,7 +26,7 @@ import { useTranslation } from '@/i18n';
 import { useCallCenterMasterSwitch } from '@/features/calls/useCallCenterMasterSwitch';
 import { callbackStatusLabel } from '@/features/calls/callLabels';
 import { CallDuration } from '@/features/calls/CallDuration';
-import { formatTime } from '@/lib/date';
+import { formatTimeOrDay } from '@/lib/date';
 import {
   EmptyState, LiveDot, MetricTile, Panel, SectionHeading, StatusChip, ToneBar,
   TONE_DOT, TONE_TEXT, type Tone,
@@ -397,7 +397,7 @@ export default function CallCenterOverviewPage() {
                           {c.visitor_name || c.visitor_email || t('callCenter.common.anonymous')}
                         </span>
                         <span className="text-xs tabular-nums text-muted-foreground">
-                          {formatTime(c.created_at)}
+                          {formatTimeOrDay(c.created_at)}
                         </span>
                       </li>
                     ))}

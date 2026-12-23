@@ -5545,7 +5545,7 @@
     // for contact details and the existing message endpoint for the message.
     // No new endpoints, no parallel submission system, no localStorage drafts.
     var fallbackDraft = {};   // what the visitor typed into it and did not send yet
-    var fallbackHtml = null;  // the form as last drawn
+    var fallbackDrawn = null; // the form as last drawn: its HTML and its privacy line
     function renderContactFallback(body, identity, locale, presence, onSent) {
       // Opened because the monthly chat quota is full (phase 4): say so
       // instead of "the team is offline", and keep what the visitor typed.
@@ -5564,10 +5564,11 @@
         locale,
         formPresence,
       );
+      var drawn = html + JSON.stringify(identity.privacy());
       if (ctx.__quotaDraft) {
         fallbackDraft.message = ctx.__quotaDraft;
         ctx.__quotaDraft = '';
-      } else if (html === fallbackHtml && body.querySelector('[data-fb="message"]')) {
+      } else if (drawn === fallbackDrawn && body.querySelector('[data-fb="message"]')) {
         // The same form is on screen: it stays, with its focus, its errors
         // and a send under way.
         return;
@@ -5575,7 +5576,8 @@
       var focused = body.getRootNode().activeElement;
       var focusKey = focused && body.contains(focused) ? focused.getAttribute('data-fb') : null;
       var caret = focusKey ? [focused.selectionStart, focused.selectionEnd] : null;
-      body.innerHTML = fallbackHtml = html;
+      body.innerHTML = html;
+      fallbackDrawn = drawn;
       var draftEl = body.querySelector('[data-fb="message"]');
       // As long as a chat message may be (POST /message and /offline-messages).
       if (draftEl) draftEl.maxLength = MAX_MESSAGE_CHARS;
@@ -5675,7 +5677,7 @@
           })
           .then(function (data) {
             fallbackDraft = {};
-            fallbackHtml = null; // the next one is a new form
+            fallbackDrawn = null; // the next one is a new form
             // captured: false only happens for the honeypot path; treat
             // visually as success since the real path always returns true.
             if (data && data.conversation_id) {

@@ -63,6 +63,7 @@ export interface RuntimeInstance {
     setConnectionState: (state: string) => void;
     /** The thread list read again (its Retry). */
     retryConversations: () => void;
+    callSurface: (patch: Dict) => void;
     chatState: () => { drafts: Record<string, string>; aiThinking: boolean; freshIntent: boolean } & Dict;
   };
 }

@@ -16,12 +16,12 @@ const row = (id: string, sender: 'contact' | 'agent' | 'ai' | 'system', text: st
 });
 
 async function thread(opts: BootOptions & { closed?: boolean } = {}) {
-  const history: Record<string, unknown[]> = { c1: [row('m1', 'contact', 'where is my parcel'), row('m2', 'agent', 'one moment')] };
+  const history: NonNullable<BootOptions['history']> = { c1: [row('m1', 'contact', 'where is my parcel'), row('m2', 'agent', 'one moment')] };
   const h = boot({ realtime: true, publicEvents: true, conversations: [{ id: 'c1', status: 'open', hasVisitorMessage: true }], history, ...opts });
   await flush(20);
   h.runtime.setTab('chat');
   await flush(20);
-  expect((h.runtime.__test.chatState() as { conversationId: string }).conversationId).toBe('c1');
+  expect(h.runtime.__test.chatState().conversationId).toBe('c1');
   if (opts.closed !== false) { h.runtime.close(); await flush(5); }
   return { h, history };
 }
@@ -109,12 +109,12 @@ it('a reload that failed first: told when its retry brings the reply', async () 
 }, 20_000);
 
 it('nobody had written yet: a conversation the team started meanwhile comes from the list', async () => {
-  const conversations: Array<Record<string, unknown>> = [];
+  const conversations: NonNullable<BootOptions['conversations']> = [];
   const h = boot({ realtime: true, open: false, conversations, history: { 'c-out': [row('o1', 'agent', 'Can I help?')] } });
   await flush(30);
-  conversations.push({ id: 'c-out', status: 'open', hasVisitorMessage: false, unreadCount: 1, unreadReplies: 1, lastMessageAt: new Date().toISOString(), preview: 'Can I help?' });
+  conversations.push({ id: 'c-out', status: 'open', hasVisitorMessage: false, unreadCount: 1, unreadReplies: 1 });
   h.emitReconnect();
   await flush(30);
   expect(badge(h)).toBe(1);
-  expect((h.runtime.__test.chatState() as { conversationId: string }).conversationId).toBe('c-out');
+  expect(h.runtime.__test.chatState().conversationId).toBe('c-out');
 });

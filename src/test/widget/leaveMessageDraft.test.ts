@@ -93,6 +93,20 @@ describe('the form redrawn in other words', () => {
   });
 });
 
+describe('a privacy line the workspace adds while the form is open', () => {
+  it('comes into the form, which keeps the values', async () => {
+    const prechat: Record<string, unknown> = { ask_name: true, ask_email: true, timing: 'never' };
+    const h = await form({ config: { availability: AWAY }, identity: { identity_state: 'anonymous', contact: null, prechat } });
+    fill(h);
+    expect(h.q('[data-prechat-privacy]')).toBeNull();
+    prechat.privacy = { text: null, url: 'https://shop.test/privacy', consent: true };
+    (h.runtime as unknown as { refreshIdentity: () => void }).refreshIdentity();
+    await flush(20);
+    expect(h.q('[data-prechat-privacy] [data-prechat-consent]')).not.toBeNull();
+    expect(values(h)).toEqual(FILLED);
+  });
+});
+
 describe('sent', () => {
   it('the form starts empty the next time, with the details given', async () => {
     const h = await form({ config: { availability: AWAY } });

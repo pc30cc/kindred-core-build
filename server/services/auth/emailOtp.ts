@@ -33,7 +33,7 @@ import {
   VerificationIdempotencyConflictError,
 } from '../verification/service.js';
 import { hasVerificationPepper } from '../verification/crypto.js';
-import type { VerificationLocale } from '../verification/types.js';
+import { VerificationScopeMismatchError, type VerificationLocale } from '../verification/types.js';
 
 const PURPOSE = 'signup_email' as const;
 const CHANNEL = 'email' as const;
@@ -49,6 +49,14 @@ export class EmailOtpRateLimitedError extends Error {
   constructor() {
     super('Too many verification requests — try again later');
     this.name = 'EmailOtpRateLimitedError';
+  }
+}
+
+/** The code named for a resend was replaced by a newer one, used or revoked. */
+export class EmailOtpChallengeGoneError extends Error {
+  constructor() {
+    super('This verification code was replaced or used — request a new one');
+    this.name = 'EmailOtpChallengeGoneError';
   }
 }
 
@@ -143,6 +151,7 @@ export async function resendEmailVerificationOtp(
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {
+    if (err instanceof VerificationScopeMismatchError) throw new EmailOtpChallengeGoneError();
     return mapCoreError(err);
   }
 }

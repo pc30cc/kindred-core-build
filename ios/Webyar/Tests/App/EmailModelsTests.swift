@@ -122,13 +122,14 @@ private func thread(
 }
 
 private func mail(
-    _ id: String, from: String, to: [String], cc: [String] = [], outbound: Bool = false, text: String = "Hello"
+    _ id: String, from: String, to: [String], cc: [String] = [], outbound: Bool = false, text: String = "Hello",
+    sentAt: Date = Date(timeIntervalSince1970: 1_790_000_000), status: String? = nil
 ) -> EmailMessageView {
     EmailMessageView(
         id: id, externalMessageId: nil, direction: outbound ? "outbound" : "inbound", fromAddress: from,
         toAddresses: to.map(EmailAddress.init), ccAddresses: cc.map(EmailAddress.init), textBody: text, htmlBody: nil,
-        snippet: nil, isRead: true, deliveryStatus: nil, deliveryError: nil,
-        sentAt: Date(timeIntervalSince1970: 1_790_000_000), attachments: nil
+        snippet: nil, isRead: true, deliveryStatus: status, deliveryError: nil,
+        sentAt: sentAt, attachments: nil
     )
 }
 
@@ -415,6 +416,26 @@ final class EmailComposeModelTests: XCTestCase {
         XCTAssertTrue(prefill.body.contains(EmailStr.forwardedHeader(.en)))
         XCTAssertTrue(prefill.body.contains("From: shop@acme.com"))
         XCTAssertTrue(prefill.body.hasSuffix("Hello"))
+    }
+
+    func testAnAnswerIsToTheLastMailNotToTheDraftUnderIt() {
+        let draft = mail("m3", from: "shop@acme.com", to: ["other@x.com"], outbound: true, text: "Half a sentence", status: "draft")
+        let all = EmailComposeModel.prefill(.replyAll, thread: thread("t1"), messages: trail + [draft], mailbox: "shop@acme.com", language: .en)
+        XCTAssertEqual(all.to, ["sara@x.com"])
+        XCTAssertEqual(all.cc, ["ali@x.com"])
+        let forward = EmailComposeModel.prefill(.forward, thread: thread("t1"), messages: trail + [draft], mailbox: "shop@acme.com", language: .en)
+        XCTAssertTrue(forward.body.hasSuffix("Hello"), forward.body)
+    }
+
+    func testAForwardedMailSaysItsDateInFull() {
+        for language in [Language.en, .fa, .tr] {
+            for sentAt in [Date(), Date().addingTimeInterval(-86_400)] {
+                let original = mail("m1", from: "sara@x.com", to: ["shop@acme.com"], sentAt: sentAt)
+                let body = EmailComposeModel.prefill(.forward, thread: thread("t1"), messages: [original], mailbox: nil, language: language).body
+                XCTAssertTrue(body.contains("\(EmailStr.date(language)): \(Format.fullDate(sentAt, locale: language.locale))"), body)
+                XCTAssertFalse(body.contains(Format.dayHeader(sentAt, locale: language.locale)), body)
+            }
+        }
     }
 
     func testWhatStopsAMailIsSaidBeforeItGoes() async {

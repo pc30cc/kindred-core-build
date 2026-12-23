@@ -800,7 +800,11 @@ final class EmailComposeModel {
         if mode != .forward { threadID = sourceThreadID }
         do {
             let response = try await api.emailThread(workspaceID: workspaceID, threadID: sourceThreadID, mailbox: provider, folder: folder)
-            let prefill = Self.prefill(mode, thread: response.thread, messages: response.messages, mailbox: mailbox, language: language)
+            // A forward sets the whole mail out as text, and a mail can be
+            // very long: off the main thread, so the screen keeps moving.
+            let prefill = await Task.detached(priority: .userInitiated) { [language] in
+                Self.prefill(mode, thread: response.thread, messages: response.messages, mailbox: mailbox, language: language)
+            }.value
             threadID = prefill.threadID
             fields = ComposeFields(
                 to: prefill.to.joined(separator: ", "),
@@ -901,10 +905,10 @@ final class EmailComposeModel {
         return named
     }
 
-    private static let re = try! NSRegularExpression(pattern: "^(re|پاسخ|ynt|yanıt)\\s*:", options: .caseInsensitive)
-    private static let fwd = try! NSRegularExpression(pattern: "^(fwd?|ارسال|ilt)\\s*:", options: .caseInsensitive)
+    nonisolated private static let re = try! NSRegularExpression(pattern: "^(re|پاسخ|ynt|yanıt)\\s*:", options: .caseInsensitive)
+    nonisolated private static let fwd = try! NSRegularExpression(pattern: "^(fwd?|ارسال|ilt)\\s*:", options: .caseInsensitive)
 
-    private static func starts(_ pattern: NSRegularExpression, _ text: String) -> Bool {
+    nonisolated private static func starts(_ pattern: NSRegularExpression, _ text: String) -> Bool {
         pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
@@ -913,7 +917,7 @@ final class EmailComposeModel {
     /// Reply is the last person who wrote in; Reply all adds everyone else on
     /// that mail, less the mailbox itself; Forward starts a new thread
     /// addressed to nobody, with the mail it forwards set out underneath.
-    static func prefill(
+    nonisolated static func prefill(
         _ mode: EmailReplyMode,
         thread: EmailThreadSummary,
         messages: [EmailMessageView],
@@ -922,8 +926,12 @@ final class EmailComposeModel {
     ) -> EmailPrefill {
         func isMailbox(_ address: String) -> Bool { mailbox.map { EmailAddressing.same(address, $0) } ?? false }
         let subject = (thread.subject ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let last = messages.last
-        let lastInbound = messages.last { !$0.isOutbound }
+        // Opened from Drafts, a thread ends with the unsent draft: what is
+        // answered or forwarded is the last mail that was sent or received.
+        let mails = messages.filter { $0.deliveryStatus != "draft" }
+        let written = mails.isEmpty ? messages : mails
+        let last = written.last
+        let lastInbound = written.last { !$0.isOutbound }
 
         let sender = lastInbound?.fromAddress.map(EmailAddressing.address).flatMap { $0.isEmpty ? nil : $0 }
         let fallback = (thread.participants ?? [])
@@ -949,7 +957,8 @@ final class EmailComposeModel {
                 body += "\n\n" + EmailStr.forwardedHeader(language) + "\n"
                 body += "\(EmailStr.from(language)): \(original.fromAddress ?? "")\n"
                 if let at = original.sentAt {
-                    body += "\(EmailStr.date(language)): \(Format.dayHeader(at, locale: language.locale)) "
+                    // In full: it is read by somebody else, on another day.
+                    body += "\(EmailStr.date(language)): \(Format.fullDate(at, locale: language.locale)) "
                         + "\(Format.bubbleTime(at, locale: language.locale))\n"
                 }
                 body += "\(EmailStr.subject(language)): \(subject)\n"

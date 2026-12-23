@@ -894,6 +894,8 @@ async function removeArtifact(config: ServerConfig, row: DatabaseBackupRow, sett
   });
 }
 
+const PRUNE_PAGE_SIZE = 200;
+
 /**
  * Removes the files of successful backups older than the retention window.
  * The newest successful backup is always kept, and each record stays in the
@@ -902,18 +904,28 @@ async function removeArtifact(config: ServerConfig, row: DatabaseBackupRow, sett
  */
 export async function pruneOldBackups(config: ServerConfig, settings: DatabaseBackupSettings, keepId: string): Promise<number> {
   const cutoff = new Date(Date.now() - settings.retentionDays * 24 * 3600_000).toISOString();
-  const { data, error } = await runsQuery(config)
-    .eq('status', 'succeeded')
-    .lt('started_at', cutoff)
-    .order('started_at', { ascending: true })
-    .limit(200);
-  if (error) throw new DatabaseBackupError('backup_list_failed', 500, error.message);
+  // Every expired backup that still has its file. The history keeps the removed
+  // ones, and some cannot be reached: neither may take the place of the rest.
+  const expired: DatabaseBackupRow[] = [];
+  for (;;) {
+    const { data, error } = await runsQuery(config)
+      .eq('status', 'succeeded')
+      .is('metadata->>pruned_at', null)
+      .lt('started_at', cutoff)
+      .order('started_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(expired.length, expired.length + PRUNE_PAGE_SIZE - 1);
+    if (error) throw new DatabaseBackupError('backup_list_failed', 500, error.message);
+    const page = (data ?? []) as DatabaseBackupRow[];
+    expired.push(...page);
+    if (page.length < PRUNE_PAGE_SIZE) break;
+  }
   const { data: newest } = await runsQuery(config).eq('status', 'succeeded').order('started_at', { ascending: false }).limit(1);
   const newestId = (newest as DatabaseBackupRow[] | null)?.[0]?.id;
   let pruned = 0;
   const failures: string[] = [];
-  for (const row of (data ?? []) as DatabaseBackupRow[]) {
-    if (row.id === keepId || row.id === newestId || row.metadata?.pruned_at) continue;
+  for (const row of expired) {
+    if (row.id === keepId || row.id === newestId) continue;
     try {
       await removeArtifact(config, row, settings);
     } catch (err) {

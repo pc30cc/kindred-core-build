@@ -38,7 +38,8 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: { message: string
   private op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' = 'select';
   private payload: Row = {};
   private filters: ((r: Row) => boolean)[] = [];
-  private sort: { col: string; asc: boolean } | null = null;
+  private sort: { col: string; asc: boolean }[] = [];
+  private first = 0;
   private max = Infinity;
   private mode: 'many' | 'single' | 'maybe' = 'many';
   constructor(private table: string) {}
@@ -49,8 +50,10 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: { message: string
   delete() { this.op = 'delete'; return this; }
   eq(col: string, v: unknown) { this.filters.push((r) => String(field(r, col)) === String(v)); return this; }
   lt(col: string, v: unknown) { this.filters.push((r) => field(r, col) !== null && String(field(r, col)) < String(v)); return this; }
-  order(col: string, o?: { ascending?: boolean }) { this.sort = { col, asc: o?.ascending !== false }; return this; }
+  is(col: string, v: null) { this.filters.push((r) => (field(r, col) ?? null) === v); return this; }
+  order(col: string, o?: { ascending?: boolean }) { this.sort.push({ col, asc: o?.ascending !== false }); return this; }
   limit(n: number) { this.max = n; return this; }
+  range(from: number, to: number) { this.first = from; this.max = to - from + 1; return this; }
   single() { this.mode = 'single'; return this; }
   maybeSingle() { this.mode = 'maybe'; return this; }
 
@@ -90,11 +93,14 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: { message: string
         tables[this.table] = rows.filter((r) => !out.includes(r));
       }
     }
-    if (this.sort) {
-      const { col, asc } = this.sort;
-      out = [...out].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : 1) * (asc ? 1 : -1));
-    }
-    out = out.slice(0, this.max).map((r) => structuredClone(r));
+    out = [...out].sort((a, b) => {
+      for (const { col, asc } of this.sort) {
+        const [x, y] = [String(a[col]), String(b[col])];
+        if (x !== y) return (x < y ? -1 : 1) * (asc ? 1 : -1);
+      }
+      return 0;
+    });
+    out = out.slice(this.first, this.first + this.max).map((r) => structuredClone(r));
     if (this.mode === 'single') return out.length === 1 ? { data: out[0], error: null } : { data: null, error: { message: `expected 1 row, got ${out.length}` } };
     if (this.mode === 'maybe') return { data: out[0] ?? null, error: null };
     return { data: out, error: null };
@@ -332,6 +338,27 @@ describe('database backups', () => {
     await svc.deleteDatabaseBackup(config, done.id);
     expect(existsSync(file)).toBe(false);
     expect(tables.backup_runs.some((r) => r.id === done.id)).toBe(false);
+  });
+
+  it.each([
+    ['already removed', { location: { type: 'local', file: 'gone.dump' }, pruned_at: '2026-06-01T00:00:00.000Z' }],
+    ['on storage that is no longer set up', { location: { type: 'storage', provider: 'bunny_storage', key: 'k', bucket: 'b' } }],
+  ])('retention goes on past a long history of backups %s', async (_what, metadata) => {
+    setSettings({ retentionDays: 30 });
+    const add = (day: number, backupId: string, meta: Record<string, unknown>) => tables.backup_runs.push({
+      id: randomUUID(), backup_id: backupId, kind: 'logical', status: 'succeeded', encrypted: false,
+      started_at: new Date(Date.UTC(2025, 0, day)).toISOString(), metadata: { source: 'database_backup', trigger: 'schedule', ...meta },
+    });
+    for (let i = 1; i <= 450; i += 1) add(i, `old-${i}`, metadata);
+    writeFileSync(path.join(backupDir, 'expired.dump'), 'old');
+    add(500, 'expired', { location: { type: 'local', file: 'expired.dump' } });
+
+    const done = await (await svc.startDatabaseBackup(config, { trigger: 'manual', actorId: null })).job;
+    expect(done.status).toBe('succeeded');
+    expect(existsSync(path.join(backupDir, 'expired.dump'))).toBe(false);
+    expect(tables.backup_runs.find((r) => r.backup_id === 'expired')!.metadata).toMatchObject({ pruned_at: expect.any(String) });
+    // What was removed before keeps its own date, what cannot be reached has none.
+    expect(tables.backup_runs.find((r) => r.backup_id === 'old-1')!.metadata).toEqual({ source: 'database_backup', trigger: 'schedule', ...metadata });
   });
 
   it('the destination test writes and removes a probe', async () => {

@@ -33,6 +33,7 @@ import { takeNewVisitorSession, readWidgetToken, verifySessionToken } from '../s
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { canonicalWorkspaceId } from '../lib/workspaceId.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
+import { upsertVisitorPresence } from '../services/widget/crossWidgetIdentity.js';
 import { isConversationId } from '../services/conversationIds.js';
 
 export const visitorRouter = Router();
@@ -227,32 +228,10 @@ visitorRouter.post('/track', async (req: Request, res: Response) => {
       });
     }
 
-    // Upsert presence
-    const { data: existingPresence } = await supabase
-      .from('visitor_presence')
-      .select('id')
-      .eq('visitor_session_id', sessionId)
-      .single();
-
-    if (existingPresence) {
-      await supabase
-        .from('visitor_presence')
-        .update({
-          status: 'online',
-          current_page: data.current_page,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existingPresence.id);
-    } else {
-      await supabase
-        .from('visitor_presence')
-        .insert({
-          workspace_id: data.workspace_id,
-          visitor_session_id: sessionId,
-          status: 'online',
-          current_page: data.current_page,
-        });
-    }
+    // Upsert presence (the shared writer: one row per session).
+    await upsertVisitorPresence(supabase, data.workspace_id, sessionId, data.current_page ?? null, {
+      keepExistingPage: !data.current_page,
+    });
 
     // Realtime push to operator visitors channel — best-effort.
     publishVisitorEvent(config, {

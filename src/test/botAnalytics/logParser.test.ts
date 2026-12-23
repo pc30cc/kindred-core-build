@@ -39,3 +39,41 @@ describe('combined log lines', () => {
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
+
+describe('the time of a visit', () => {
+  const jsonLine = (fields: Record<string, unknown>) =>
+    parseOne(JSON.stringify({ ip: '203.0.113.5', path: '/pricing', status: 200, userAgent: GPTBOT, ...fields }))?.timestamp ?? null;
+
+  it('reads a number of seconds, milliseconds, microseconds or nanoseconds', () => {
+    const at = '2025-09-10T14:32:01.000Z';
+    expect(jsonLine({ timestamp: 1757514721 })).toBe(at);
+    expect(jsonLine({ timestamp: 1757514721000 })).toBe(at);
+    expect(jsonLine({ timestamp: 1757514721000000 })).toBe(at);
+    expect(jsonLine({ EdgeStartTimestamp: 1757514721000000000 })).toBe(at);
+  });
+
+  it('reads the same numbers written as text, with a fraction or not', () => {
+    expect(jsonLine({ timestamp: '1757514721' })).toBe('2025-09-10T14:32:01.000Z');
+    expect(jsonLine({ msec: '1757514721.250' })).toBe('2025-09-10T14:32:01.250Z');
+  });
+
+  it("reads an ISO time and the combined format's own, in every field an exporter may use", () => {
+    expect(jsonLine({ '@timestamp': '2026-09-10T14:32:01+03:30' })).toBe('2026-09-10T11:02:01.000Z');
+    expect(jsonLine({ time: '10/Sep/2026:14:32:01 +0000' })).toBe('2026-09-10T14:32:01.000Z');
+    expect(jsonLine({ time_local: '10/Sep/2026:14:32:01 +0330' })).toBe('2026-09-10T11:02:01.000Z');
+    expect(parseOne(`203.0.113.5 - - [2026-09-10T14:32:01+00:00] "GET / HTTP/1.1" 200 1 "-" "${GPTBOT}"`)?.timestamp)
+      .toBe('2026-09-10T14:32:01.000Z');
+  });
+
+  it('passes over a field that holds no time (a duration) to the one that does', () => {
+    expect(jsonLine({ time: 0.034, datetime: '2026-09-10T14:32:01Z' })).toBe('2026-09-10T14:32:01.000Z');
+  });
+
+  it('a line without a readable time counts as unparsed, never as a visit of now', () => {
+    expect(jsonLine({})).toBeNull();
+    expect(jsonLine({ time: 0.034 })).toBeNull();
+    expect(jsonLine({ timestamp: 'yesterday' })).toBeNull();
+    expect(jsonLine({ timestamp: 1e30 })).toBeNull();
+    expect(parseOne(`203.0.113.5 - - [-] "GET / HTTP/1.1" 200 1 "-" "${GPTBOT}"`)).toBeNull();
+  });
+});

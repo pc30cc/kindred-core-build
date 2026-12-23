@@ -13064,7 +13064,7 @@ const en = {
         limit_reached: 'This log exceeds the maximum number of lines your plan can process.',
         bot_import_too_large: 'This file is too large. Please upload a smaller log (under 15MB).',
         bot_import_empty: 'This file is empty.',
-        bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a User-Agent field.',
+        bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a time and a User-Agent on every line.',
         generic: 'Could not process this request. Please try again.',
       },
       column: {

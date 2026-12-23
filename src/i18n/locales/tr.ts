@@ -13045,7 +13045,7 @@ const tr: TranslationKeys = {
         limit_reached: 'Bu günlük, planınızın işleyebileceği maksimum satır sayısını aşıyor.',
         bot_import_too_large: 'Bu dosya çok büyük. Lütfen daha küçük bir günlük yükleyin (15MB altı).',
         bot_import_empty: 'Bu dosya boş.',
-        bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Bunun bir User-Agent alanı içeren ham erişim günlüğü olduğunu kontrol edin.',
+        bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Her satırında zaman ve User-Agent bulunan ham bir erişim günlüğü olduğunu kontrol edin.',
         generic: 'Bu istek işlenemedi. Lütfen tekrar deneyin.',
       },
       column: {

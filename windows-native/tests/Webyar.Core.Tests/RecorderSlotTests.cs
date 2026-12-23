@@ -41,8 +41,9 @@ public class RecorderSlotTests
         var starting = slot.StartAsync(first);
         Assert.Null(slot.Running);
 
-        Assert.False(await slot.StartAsync(second));
+        var pressedAgain = slot.StartAsync(second);
         Assert.Equal(0, second.Starts);
+        Assert.False(await pressedAgain);
 
         first.Opens();
         Assert.True(await starting);

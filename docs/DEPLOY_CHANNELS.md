@@ -108,10 +108,10 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   does not take is retried without sending again, and a media reply resumes
   at the file that failed. A text longer than one message of its provider
   (`textLimit` in `shared/channels/botProviders.ts`) goes out in parts, and a
-  retry goes on with the first part that has not gone out. A 404 naming a row (`unknown_message`,
-  `unknown_operation`) ends the job; only a missing route (`Not found`), 401
-  and 503 requeue it without spending a retry. Calls to Core time out after
-  30 s (`CHANNELS_CORE_CALL_TIMEOUT_MS`; uploads 90 s,
+  retry goes on with the first part that has not gone out. A 404 naming a row
+  (`unknown_message`, `unknown_operation`) ends the job; only a missing route
+  (`Not found`), 401 and 503 requeue it without spending a retry. Calls to
+  Core time out after 30 s (`CHANNELS_CORE_CALL_TIMEOUT_MS`; uploads 90 s,
   `CHANNELS_CORE_UPLOAD_TIMEOUT_MS`).
 - A provider operation (connect, disconnect, repair, profile, file fetch)
   always ends: one of a kind may be open per integration, so the Worker

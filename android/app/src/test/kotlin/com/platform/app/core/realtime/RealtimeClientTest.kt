@@ -141,6 +141,93 @@ class RealtimeClientTest {
         assertEquals(RealtimeHealth.CONNECTED, sink.health.last())
     }
 
+    /** A role without an Inbox: refused the inbox channel, granted the other two. */
+    private fun withoutInbox() {
+        api.failInbox = ApiError.Server(403, "inbox_not_allowed")
+        api.userAnswer = RealtimeSubscribe(vendor = "centrifugo", channel = "ws:ws-1:user:u-1", token = "user-token")
+    }
+
+    @Test
+    fun `a member without an Inbox still gets team chat and colleague calls live`() = runTest {
+        withoutInbox()
+        keepAlive()
+        start()
+
+        assertEquals(
+            listOf("ws:ws-1:operators", "ws:ws-1:user:u-1"),
+            server.latest.subscribes.map { it["channel"].toString().trim('"') },
+        )
+        server.publish(
+            "ws:ws-1:user:u-1",
+            """{"type":"event","payload":{"kind":"team_call","workspace_id":"ws-1","call_id":"call-1"}}""",
+        )
+        runCurrent()
+        assertEquals("team_call", sink.events.single().kind)
+        // The queue is not carried by this socket: its poll keeps its pace.
+        assertEquals(RealtimeHealth.DEGRADED, sink.health.last())
+
+        advanceTimeBy(20 * 60_000L)
+        assertEquals("one connection, not a loop", 1, api.connectIntents.size)
+        assertEquals(1, api.inboxAsks)
+    }
+
+    @Test
+    fun `a refused inbox channel is not asked for on every reconnect, and is again later`() = runTest {
+        withoutInbox()
+        keepAlive()
+        start()
+        server.latest.drop()
+        advanceTimeBy(1_001)
+        assertEquals(2, server.sockets.size)
+        assertEquals(1, api.inboxAsks)
+
+        // The member was given an Inbox meanwhile.
+        api.failInbox = null
+        advanceTimeBy(300_000)
+        server.latest.drop()
+        advanceTimeBy(1_001)
+        assertEquals(2, api.inboxAsks)
+        assertEquals("ws:ws-1:inbox", server.latest.subscribes.first()["channel"].toString().trim('"'))
+        assertEquals(RealtimeHealth.CONNECTED, sink.health.last())
+        assertEquals("the queue is read once for the gap", listOf(false), sink.reconnects)
+    }
+
+    @Test
+    fun `a member granted no channel at all asks again after the long wait`() = runTest {
+        withoutInbox()
+        api.userAnswer = RealtimeSubscribe(vendor = "disabled")
+        api.presenceAnswer = RealtimeSubscribe(vendor = "disabled")
+        start()
+        assertTrue(server.sockets.isEmpty())
+        advanceTimeBy(299_000)
+        assertEquals(1, api.connectIntents.size)
+        advanceTimeBy(1_001)
+        assertEquals(2, api.connectIntents.size)
+    }
+
+    /** Only the server's own "no" is an answer: a request that failed is tried again soon. */
+    @Test
+    fun `without an inbox channel, a failed request for the member's own is a failed attempt`() = runTest {
+        withoutInbox()
+        api.failUser = ApiError.Transport()
+        start()
+        assertTrue(server.sockets.isEmpty())
+        api.failUser = null
+        advanceTimeBy(1_001)
+        assertEquals(1, server.sockets.size)
+    }
+
+    @Test
+    fun `any other failure of the inbox channel is still a failed attempt`() = runTest {
+        api.failInbox = ApiError.Server(500, null)
+        start()
+        assertTrue(server.sockets.isEmpty())
+        api.failInbox = null
+        advanceTimeBy(1_001)
+        assertEquals(1, server.sockets.size)
+        assertEquals(RealtimeHealth.CONNECTED, sink.health.last())
+    }
+
     @Test
     fun `a ping is answered with a pong`() = runTest {
         start()

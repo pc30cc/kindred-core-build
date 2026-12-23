@@ -166,11 +166,17 @@ class ChatViewModel(
         jobs = listOf(
             viewModelScope.launch {
                 if (known != null) sync.conversations.remember(scope, known)
-                sync.conversations.markOpened(scope, conversationId)
+                // The opening is written on the row, so once there is one: a
+                // chat the cache had never seen gets its row a moment later.
+                // Without it the daily cleanup takes the chat for one never
+                // opened and drops its saved transcript.
+                var opened = false
                 // A row that disappears (the conversation was deleted) keeps
                 // its last header rather than blanking it under the operator.
                 sync.conversations.observeConversation(scope, conversationId).collect { row ->
                     row?.let { _conversation.value = it }
+                    if (row != null && !opened) sync.conversations.markOpened(scope, conversationId)
+                    opened = row != null
                 }
             },
             viewModelScope.launch {

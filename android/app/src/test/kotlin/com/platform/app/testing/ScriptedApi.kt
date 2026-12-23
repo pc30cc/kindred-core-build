@@ -305,11 +305,24 @@ open class ScriptedApi(base: ServerApi = SampleApi()) : ServerApi by base {
         return connectAnswer
     }
 
-    override suspend fun realtimeInboxSubscribe(workspaceId: String): RealtimeSubscribe = inboxAnswer
+    /** How often the inbox channel was asked for, and what asking throws (a 403 for a role without an Inbox). */
+    var inboxAsks = 0
+    var failInbox: Throwable? = null
+
+    override suspend fun realtimeInboxSubscribe(workspaceId: String): RealtimeSubscribe {
+        inboxAsks++
+        failInbox?.let { throw it }
+        return inboxAnswer
+    }
 
     override suspend fun realtimePresenceSubscribe(workspaceId: String): RealtimeSubscribe = presenceAnswer
 
-    override suspend fun realtimeUserSubscribe(workspaceId: String): RealtimeSubscribe = userAnswer
+    var failUser: Throwable? = null
+
+    override suspend fun realtimeUserSubscribe(workspaceId: String): RealtimeSubscribe {
+        failUser?.let { throw it }
+        return userAnswer
+    }
 
     // MARK: - Push devices
 

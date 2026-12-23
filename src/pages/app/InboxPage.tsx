@@ -69,11 +69,12 @@ import { ConversationActivityPanel } from '@/components/inbox/ConversationActivi
 import { AiSuggestionCard } from '@/components/inbox/AiSuggestionCard';
 import { OperatorAssistPanel } from '@/components/inbox/OperatorAssistPanel';
 import { aiAgentApi } from '@/lib/ai-agent-api';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
 import { CannedResponsePicker, type CannedPickerHandle } from '@/components/canned-responses/CannedResponsePicker';
 import { interpolate, unresolvedPlaceholders } from '@/components/canned-responses/interpolation';
 import { useTrackCannedResponseUse } from '@/hooks/useCannedResponses';
-import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
+import { lockedReason, toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
 import type { CannedLocale, CannedResponse } from '@/lib/canned-responses-api';
 import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
@@ -471,7 +472,7 @@ export default function InboxPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
-  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos, isFetching: isFetchingConvos } = useConversations(
+  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos, isFetching: isFetchingConvos, isError: listFailed, refetch: readListAgain } = useConversations(
     workspace?.id,
     filter === 'all' ? undefined : filter === 'resolved' ? 'resolved,closed' : filter,
     queue,
@@ -496,6 +497,8 @@ export default function InboxPage() {
     hasOlder: threadHasOlder,
     loadingOlder: threadLoadingOlder,
     loadOlder: loadOlderMessages,
+    isError: threadFailed,
+    refetch: readThreadAgain,
   } = useConversationMessages(selectedLocked ? undefined : (selectedId ?? undefined));
   // Reacting to a visitor's message (the server marks which: `can_react`).
   const react = useMessageReaction(selectedId ?? undefined, workspace?.id, () => {
@@ -503,6 +506,15 @@ export default function InboxPage() {
   });
   const sendMessage = useSendMessage(selectedId ?? undefined, workspace?.id);
   const updateConv = useUpdateConversation();
+  // A conversation's status, priority or tags. The row shows the change at
+  // once and goes back when it was refused: the operator is told, since they
+  // may be in another chat by then (hence mutateAsync, heard for every call).
+  const changeConversation = (change: Omit<Parameters<typeof updateConv.mutateAsync>[0], 'workspace_id'>) => {
+    if (!workspace?.id) return;
+    updateConv.mutateAsync({ ...change, workspace_id: workspace.id }).catch((err: unknown) => {
+      toast({ title: t('inbox.actionFailed'), description: lockedReason(t, err), variant: 'destructive' });
+    });
+  };
   const deleteAll = useDeleteAllConversations();
   const markSeen = useMarkConversationSeen();
   const { data: isGlobalAdmin } = useIsGlobalAdmin();
@@ -1641,6 +1653,8 @@ export default function InboxPage() {
                 </div>
               ))}
             </div>
+          ) : listFailed && !conversations ? (
+            <LoadFailed title={t('inbox.listLoadFailed')} onRetry={readListAgain} />
           ) : !filteredConvos?.length ? (
             <div className="py-16 px-6 text-center flex flex-col items-center gap-3">
               <div data-inbox="list-empty" className="w-14 h-14 rounded-2xl bg-secondary/40 flex items-center justify-center">
@@ -2301,9 +2315,8 @@ export default function InboxPage() {
                 {(selected.status === 'open' || selected.status === 'pending') && (
                   <button
                     aria-label={t('inbox.markAwaitingReply') || 'Awaiting customer reply'}
-                    onClick={() => workspace?.id && selectedId && updateConv.mutate({
+                    onClick={() => changeConversation({
                       id: selectedId,
-                      workspace_id: workspace.id,
                       status: selected.status === 'pending' ? 'open' : 'pending',
                     })}
                     className={cn(
@@ -2317,7 +2330,7 @@ export default function InboxPage() {
                 {selected.status === 'open' && (
                   <button
                     aria-label={t('inbox.resolve') || 'Resolve'}
-                    onClick={() => workspace?.id && updateConv.mutate({ id: selectedId, workspace_id: workspace.id, status: 'resolved' })}
+                    onClick={() => changeConversation({ id: selectedId, status: 'resolved' })}
                     className="p-2 rounded-xl text-success hover:bg-success/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <CheckCircle2 className="w-5 h-5" />
@@ -2375,6 +2388,9 @@ export default function InboxPage() {
                     <span className={threadLoadingOlder ? 'ms-1.5' : undefined}>{t('inbox.loadOlder')}</span>
                   </button>
                 </div>
+              )}
+              {threadFailed && !rawMessages && (
+                <LoadFailed title={t('inbox.threadLoadFailed')} onRetry={readThreadAgain} />
               )}
               {rawMessages?.map((msg, idx) => {
                 const isVisitor = msg.sender_type === 'contact';
@@ -3230,7 +3246,7 @@ export default function InboxPage() {
                         variant="outline"
                         data-inbox="resolve"
                         className="h-8 flex-1 px-2 text-[11.5px] font-semibold bg-success/10 border-success/20 text-success hover:bg-success/20"
-                        onClick={() => workspace?.id && updateConv.mutate({ id: selectedId, workspace_id: workspace.id, status: 'resolved' })}
+                        onClick={() => changeConversation({ id: selectedId, status: 'resolved' })}
                       >
                         <CheckCircle2 className={cn('w-3.5 h-3.5', dir === 'rtl' ? 'ml-1' : 'mr-1')} />
                         {t('inbox.resolve') || 'Resolve'}
@@ -3257,9 +3273,8 @@ export default function InboxPage() {
                             ? (t('inbox.awaitingReplyActiveHint') || 'Waiting for the customer. Returns to Active automatically when they reply.')
                             : (t('inbox.markAwaitingReplyHint') || 'Park this thread until the customer replies.')
                         }
-                        onClick={() => workspace?.id && selectedId && updateConv.mutate({
+                        onClick={() => changeConversation({
                           id: selectedId,
-                          workspace_id: workspace.id,
                           status: selected.status === 'pending' ? 'open' : 'pending',
                         })}
                       >
@@ -3369,13 +3384,7 @@ export default function InboxPage() {
                   viewerRole={wsRole ?? null}
                   locale={locale}
                   tags={selected.tags ?? []}
-                  onMutate={(vars) =>
-                    workspace?.id && updateConv.mutate({
-                      id: selectedId!,
-                      workspace_id: workspace.id,
-                      ...vars,
-                    })
-                  }
+                  onMutate={(vars) => changeConversation({ id: selectedId!, ...vars })}
                   isPending={updateConv.isPending}
                   t={t}
                   dir={dir}

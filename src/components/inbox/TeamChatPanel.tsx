@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { toast } from '@/hooks/use-toast';
 import { EmojiPicker } from '@/components/inbox/EmojiPicker';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
@@ -78,11 +79,12 @@ export default function TeamChatPanel() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: dirData, isLoading } = useColleagues(workspace?.id);
+  const { data: dirData, isLoading, isError: listFailed, refetch: readListAgain } = useColleagues(workspace?.id);
   const { data: presence } = useTeamPresence(workspace?.id);
   const pMap = useMemo(() => presenceMap(presence?.presence), [presence]);
   const {
     data: threadData, isLoading: threadLoading, hasOlder, loadingOlder, loadOlder,
+    isError: threadFailed, refetch: readThreadAgain,
   } = useTeamThread(workspace?.id, peerId);
   const send = useSendTeamMessage(workspace?.id);
   const markRead = useMarkTeamThreadRead(workspace?.id);
@@ -243,6 +245,8 @@ export default function TeamChatPanel() {
                 </div>
               ))}
             </div>
+          ) : listFailed && !dirData ? (
+            <LoadFailed title={t('inbox.colleaguesLoadFailed')} onRetry={readListAgain} />
           ) : !filtered.length ? (
             <div className="py-16 px-6 text-center flex flex-col items-center gap-3">
               <div data-inbox="list-empty" className="w-14 h-14 rounded-2xl bg-secondary/40 flex items-center justify-center">
@@ -409,6 +413,8 @@ export default function TeamChatPanel() {
                 )}
                 {threadLoading && !messages.length ? (
                   <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>
+                ) : threadFailed && !threadData ? (
+                  <LoadFailed title={t('inbox.threadLoadFailed')} onRetry={readThreadAgain} />
                 ) : !messages.length ? (
                   <div className="py-14 text-center text-[12.5px] text-muted-foreground">
                     {t('inbox.emptyTeamThread') || 'No messages yet — say hello.'}

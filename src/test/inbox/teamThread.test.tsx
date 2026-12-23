@@ -87,3 +87,25 @@ it('reads earlier messages, stays where the reader is, and keeps them at the nex
   expect(shown()).toHaveLength(32);
   expect(shown()[0]).toBe('text 1');
 });
+
+it('a list or a thread that could not be read says so, never that it is empty', async () => {
+  cleanup();
+  let down = true;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (down
+    ? new Response(JSON.stringify({ error: 'Internal error' }), { status: 500 })
+    : new Response(JSON.stringify(answer(url))))));
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  ({ container } = render(<QueryClientProvider client={qc}><TeamChatPanel /></QueryClientProvider>));
+  expect(await screen.findByText('inbox.colleaguesLoadFailed')).toBeTruthy();
+  expect(screen.queryByText('inbox.noColleagues')).toBeNull();
+  down = false;
+  fireEvent.click(screen.getByText('common.retry'));
+  const ana = await screen.findByText('Ana');
+  down = true;
+  fireEvent.click(ana);
+  expect(await screen.findByText('inbox.threadLoadFailed')).toBeTruthy();
+  expect(screen.queryByText('inbox.emptyTeamThread')).toBeNull();
+  down = false;
+  fireEvent.click(screen.getByText('common.retry'));
+  await waitFor(() => expect(shown()).toHaveLength(PAGE));
+});

@@ -93,7 +93,7 @@ export async function queueWebsiteCrawl(
     createdBy: string | null;
     metadata?: Record<string, unknown>;
     afterFailureOnly?: boolean;
-    bypassPlanLimit?: boolean;
+    withoutPlanLimit?: boolean;
   },
 ): Promise<QueuedWebsiteCrawl> {
   const sb = getServiceClient(config);
@@ -110,7 +110,7 @@ export async function queueWebsiteCrawl(
   if (args.afterFailureOnly && (await latestJob())?.status !== 'failed') {
     return { ok: false, error: 'no_failed_job' };
   }
-  if (!args.bypassPlanLimit) {
+  if (!args.withoutPlanLimit) {
     const { limits } = await resolveAiAgentDataLimits(config, args.workspaceId);
     const limit = limits.ai_kb_jobs_per_month;
     const used = await countSourceJobsThisMonth(config, args.workspaceId);

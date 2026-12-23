@@ -422,7 +422,7 @@ knowledgeRouter.post('/knowledge-index/rebuild-source', async (req: Request, res
     if (src.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
     const queued = await queueWebsiteCrawl(config, {
       workspaceId, sourceId: src.id, jobType: 'website_rebuild', createdBy: auth.userId,
-      bypassPlanLimit: auth.isAdmin,
+      withoutPlanLimit: auth.isAdmin,
     });
     if (queued.ok === false) return crawlRefused(res, queued);
     if (process.env.AI_KB_WORKER_INPROC === '1') {
@@ -1133,14 +1133,14 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
   // A job of this source that waits or runs is the answer. Otherwise (also
   // when the latest one failed) a new one is queued, within the plan's
-  // monthly ceiling; platform admins bypass it for operational use.
+  // monthly ceiling, which does not hold platform admins (operational use).
   const queued = await queueWebsiteCrawl(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,
     jobType: 'website_sync',
     createdBy: auth.userId || null,
     metadata: auth.isAdmin ? { admin_override: true } : {},
-    bypassPlanLimit: auth.isAdmin,
+    withoutPlanLimit: auth.isAdmin,
   });
   if (queued.ok === false) return crawlRefused(res, queued);
   const job = queued.job;
@@ -1159,7 +1159,7 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
 });
 
 // Explicit retry of a source whose latest job failed (409 no_failed_job
-// otherwise). Creates a fresh queued job (preferred for clean audit history)
+// otherwise). Creates a fresh queued job (the old one stays as it ended)
 // when no queued/running job already exists; it is a sync job like any other
 // and counts in the plan's month. Failed jobs are NEVER auto-claimed by the
 // worker.
@@ -1180,7 +1180,7 @@ knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, 
     createdBy: auth.userId || null,
     metadata: { retry: true, ...(auth.isAdmin ? { admin_override: true } : {}) },
     afterFailureOnly: true,
-    bypassPlanLimit: auth.isAdmin,
+    withoutPlanLimit: auth.isAdmin,
   });
   if (queued.ok === false) return crawlRefused(res, queued);
   const created = queued.job;
@@ -1395,7 +1395,7 @@ knowledgeRouter.post('/files/upload', async (req: Request, res: Response) => {
     // Pass E4-C: queue background ingestion job; do NOT parse/index in request.
     const result = await queueAiFileIngest(config, {
       workspaceId, userId: auth.userId, fileName, mimeType, buffer,
-    }, { bypassPlanLimits: !!auth.isAdmin });
+    }, { withoutPlanLimits: !!auth.isAdmin });
     return res.json({
       ok: true,
       source: result.source,

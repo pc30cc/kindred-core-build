@@ -15,8 +15,9 @@
  * ones a plain error, a write naming one of `missingColumns` 42703 (a
  * database before the column's migration); `conversation_ratings.closed_message_id` and a
  * reaction's (message_id, actor_type, actor_id, emoji) are unique (23505), as
- * in 276, and so is a channel event's (integration_id, external_event_id),
- * the channel inbound idempotency gate.
+ * in 276, and so are a channel event's (integration_id, external_event_id),
+ * the channel inbound idempotency gate, and a message's client_message_id in
+ * its conversation (070).
  */
 import { randomUUID } from 'node:crypto';
 
@@ -170,6 +171,15 @@ export function fakeServiceClient(db: FakeServiceDb) {
                 error: { code: '23505', message: `duplicate key value violates unique constraint "${table}_${cols.join('_')}"`, details: null },
               };
             }
+          }
+          // idx_conversation_messages_client_message_id (migration 070).
+          const clientMessageId = table === 'conversation_messages' ? (raw.metadata as Row | null | undefined)?.client_message_id : null;
+          if (clientMessageId && list.some((r) => r.conversation_id === raw.conversation_id
+            && (r.metadata as Row | null | undefined)?.client_message_id === clientMessageId)) {
+            return {
+              data: null,
+              error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_conversation_messages_client_message_id"', details: null },
+            };
           }
           const row: Row = { id: randomUUID(), created_at: db.now(), ...raw };
           list.push(row);

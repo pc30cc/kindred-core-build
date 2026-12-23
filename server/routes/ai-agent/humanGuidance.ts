@@ -225,10 +225,14 @@ humanGuidanceRouter.get('/conversations/:id/ai-reply-now/eligibility', async (re
 // delivers it to the visitor immediately. Unlike guidance this is NOT stored
 // as an instruction, and unlike "AI Reply Now" it does not need a pending
 // visitor message: the operator decides the content of this very message.
+// A chat the AI does not have any more (handed to the team, taken over,
+// assigned, closed) is answered 409 `not_ai_managed`, and nothing is sent.
 const sayNowSchema = z.object({
   body: z.string().min(1).max(MAX_SAY_NOW_BODY),
   attribution: z.enum(['specialist', 'assistant']).optional(),
   locale: z.string().max(10).optional(),
+  // As POST /api/conversations/send-message: a repeated id is the same message.
+  client_message_id: z.string().min(8).max(64).optional(),
 });
 
 humanGuidanceRouter.post('/conversations/:id/ai-say-now', async (req: Request, res: Response) => {
@@ -256,6 +260,7 @@ humanGuidanceRouter.post('/conversations/:id/ai-say-now', async (req: Request, r
     body: parsed.data.body,
     attribution: parsed.data.attribution,
     locale: parsed.data.locale || null,
+    clientMessageId: parsed.data.client_message_id ?? null,
   });
   if (result.ok !== true) {
     return res.status(result.httpStatus || 400).json({ error: result.reason, detail: result.detail });

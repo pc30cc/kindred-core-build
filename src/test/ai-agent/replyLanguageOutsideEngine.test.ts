@@ -29,7 +29,7 @@ vi.mock('../../../server/supabase.js', () => ({
         select: () => chain, eq: () => chain, order: () => chain, limit: () => chain,
         insert: () => Promise.resolve({ data: null, error: null }),
         maybeSingle: async () => ({
-          data: table === 'conversations' ? { id: 'c-1', status: 'open', metadata: {} }
+          data: table === 'conversations' ? { id: 'c-1', status: 'open', assigned_to: null, metadata: { ai_state: 'ai_managed' } }
             : table === 'workspaces' ? h.workspaceRow
               : null,
           error: null,

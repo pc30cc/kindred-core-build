@@ -1,0 +1,97 @@
+/**
+ * How a call ends, and how it holds, for the visitor.
+ *
+ *  - A call nobody answered (missed in the line, or turned away) says that no
+ *    operator is free and offers a callback; only a call the visitor was in
+ *    asks for a rating. (The server takes no rating for the other either:
+ *    src/test/calls/callStateGuards.test.ts.)
+ *
+ * @vitest-environment node
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  callRoutes, closeCallWidgets, fakeApi, mountCallWidget, settle,
+  type ApiAnswer, type ApiRequest, type CallServerState, type Engine,
+} from './mountCallWidget';
+
+const NOW = Date.parse('2026-10-22T07:30:00Z');
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] }); });
+afterEach(() => { closeCallWidgets(); vi.useRealTimers(); });
+
+type Server = CallServerState & { endReason?: string };
+/** A page that comes back to call `c1`, answered by `s`. */
+function call(s: Server, more?: (req: ApiRequest) => ApiAnswer | Promise<ApiAnswer> | undefined) {
+  const routes = callRoutes(s, more);
+  const api = fakeApi(async (req) => {
+    const a = await routes(req);
+    if (s.endReason && a && typeof a === 'object' && /\/status$/.test(req.path)) Object.assign((a.body as { call: object }).call, { end_reason: s.endReason });
+    return a as ApiAnswer;
+  });
+  const m = mountCallWidget({
+    locale: 'en', now: NOW, liveKit: true, fetch: api.fetch,
+    bootstrap: {
+      queue_experience: { ringback_enabled: true },
+      active_call: { call_id: 'c1', state: s.state, session: 'S1', call_type: 'audio', created_at: new Date(NOW - 60_000).toISOString(), queue_position: s.position ?? null },
+    },
+  });
+  m.loadLinks();
+  return { m, api, c: m.ctrl as unknown as Engine, posts: (tail: string) => api.requests.filter((r) => r.method === 'POST' && r.path.endsWith(tail)) };
+}
+const next = async (ms = 5_000) => { await vi.advanceTimersByTimeAsync(ms); await settle(); };
+
+describe('a call nobody answered', () => {
+  it.each([['missed', 'system_ended'], ['cancelled', 'operator_ended'], ['failed', 'system_ended']])('%s in the line: no operator is free, with a callback to ask for; nothing to rate', async (state, endReason) => {
+    const s: Server = { state: 'queued', position: 1 };
+    const { m, c } = call(s);
+    await settle();
+    expect(c.state).toBe('queue_waiting');
+    Object.assign(s, { state, endReason });
+    await next();
+    expect(c.state).toBe('error');
+    expect(m.screenId()).toBe('error');
+    expect(c.error).toBe(c.t('no_operator_now'));
+    expect(c.endedCallId).toBeNull();
+    expect(c.callId).toBeNull();
+    expect(m.context().audio.isActive()).toBe(false);
+    m.click('[data-screen="error"] [data-action="callback"]');
+    expect(c.state).toBe('callback_form');
+    expect(c.error).toBeNull();
+  });
+
+  it('missed after the ring, before anyone was there: the same', async () => {
+    const s: Server = { state: 'ringing' };
+    const { c } = call(s);
+    await settle();
+    expect(c.state).toBe('in_call');
+    Object.assign(s, { state: 'missed', endReason: 'system_ended' });
+    await next();
+    expect(c.state).toBe('error');
+    expect(c.error).toBe(c.t('no_operator_now'));
+  });
+
+  it('called off by the visitor in another tab: home, and nothing to explain', async () => {
+    const s: Server = { state: 'queued', position: 1 };
+    const { c } = call(s);
+    await settle();
+    Object.assign(s, { state: 'cancelled', endReason: 'visitor_ended' });
+    await next();
+    expect(c.state).toBe('online_available');
+    expect(c.error).toBeNull();
+    expect(c.endedCallId).toBeNull();
+  });
+
+  it('a call the visitor was in still asks for its rating', async () => {
+    const s: Server = { state: 'active', startedAt: new Date(NOW - 30_000).toISOString() };
+    const { m, c } = call(s);
+    await settle();
+    m.lk!.room().join('operator:1');
+    s.state = 'ended';
+    await next();
+    expect(c.state).toBe('ended');
+    expect(m.screenId()).toBe('rating');
+    expect(c.endedDuration).toBe(30);
+    // The room is left too: no microphone stays open behind the rating.
+    expect(m.lk!.room().disconnected).toBe(true);
+  });
+});

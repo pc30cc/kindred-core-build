@@ -601,3 +601,18 @@ describe('calls-4: through POST /api/call-widget/calls/request', () => {
     }
   }, 15_000);
 });
+
+describe('a rating belongs to a call the visitor was in', () => {
+  it('a call nobody answered takes none; one the visitor joined does', async () => {
+    db.call_ratings = [];
+    const missed = waitingCall({ state: 'missed', ended_at: new Date().toISOString() });
+    const refused = await site.post<Dict>(`/api/call-widget/calls/${missed.id}/rate`, { rating: 1 }, { 'x-cc-session': missed.session });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('call_not_connected');
+    expect(db.call_ratings).toEqual([]);
+
+    const talked = waitingCall({ state: 'ended', connected_at: new Date().toISOString(), ended_at: new Date().toISOString() });
+    expect((await site.post(`/api/call-widget/calls/${talked.id}/rate`, { rating: 5 }, { 'x-cc-session': talked.session })).status).toBe(200);
+    expect(db.call_ratings).toEqual([expect.objectContaining({ call_session_id: talked.id, workspace_id: WS, rating: 5 })]);
+  });
+});

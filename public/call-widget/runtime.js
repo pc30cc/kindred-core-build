@@ -1251,8 +1251,15 @@
         if (self.callStartedAt && self.state === STATES.IN_CALL) self.startCallTimer();
       }
       if (['cancelled', 'ended', 'missed', 'failed'].indexOf(c.state) >= 0) {
+        // Nobody answered (missed, or turned away in the line): there is no
+        // call to rate, so the error screen, with its callback. Called off by
+        // the visitor in another tab: home.
+        if (c.state === 'missed' || (c.state !== 'ended' && self.state !== STATES.IN_CALL)) {
+          self.reset(c.end_reason === 'visitor_ended' ? null : self.t('no_operator_now'));
+          return;
+        }
         self.stopPolling(); self.stopTimer(); self.stopCallTimer();
-        self._endTransfer();
+        self.disconnectRoom();
         Ringback.stop();
         self.endedCallId = self.callId;
         self.endedDuration = self.callStartedAt ? Math.floor((Date.now() - self.callStartedAt) / 1000) : 0;
@@ -1815,17 +1822,18 @@
     return send().then(function (r) { if (r.status >= 500 || r.status === 429) retry(); }, retry);
   };
 
-  CallCenterWidgetCtor.prototype.reset = function () {
+  /** Leaves the call or the form for the home screen, or for the error screen with the sentence `why`. */
+  CallCenterWidgetCtor.prototype.reset = function (why) {
     this._mediaLoadGeneration = (this._mediaLoadGeneration || 0) + 1;
     // E21: a start request still on its way is stale from now on.
     this._reqGen = (this._reqGen || 0) + 1;
     this.disconnectRoom();
     Ringback.stop();
     this.clearActiveSession();
-    this.stopCallTimer();
+    this.stopPolling(); this.stopTimer(); this.stopCallTimer();
     this.callId = null; this.call = null; this.queueStartedAt = null;
     this.queuePosition = null; this.queueEta = null;
-    this.connectStatus = null; this.joinInfo = null; this.error = null; this.errorKey = null;
+    this.connectStatus = null; this.joinInfo = null; this.error = why || null; this.errorKey = null;
     this.micOn = false; this.camOn = false; this._remoteHolder = null;
     this.cameraDenied = false;
     this.operatorName = null;
@@ -1843,7 +1851,7 @@
     this.ratingValue = 0;
     this.ratingComment = '';
     this._lastAgentId = null;
-    this.state = this.isOnline() ? STATES.ONLINE : STATES.OFFLINE;
+    this.state = why ? STATES.ERROR : this.isOnline() ? STATES.ONLINE : STATES.OFFLINE;
     this.render();
   };
 

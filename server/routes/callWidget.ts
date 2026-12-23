@@ -1993,8 +1993,10 @@ callWidgetRouter.post('/calls/:id/rate', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
   const sb = getServiceClient(config);
   const { data: call } = await sb.from('call_sessions')
-    .select('id,workspace_id,state').eq('id', req.params.id).maybeSingle();
+    .select('id,workspace_id,state,connected_at').eq('id', req.params.id).maybeSingle();
   if (!call) return res.status(404).json({ error: 'not_found' });
+  // A rating is of a call the visitor was in: one nobody answered has none.
+  if (!call.connected_at) return res.status(409).json({ error: 'call_not_connected' });
   try {
     await sb.from('call_ratings').upsert({
       call_session_id: req.params.id,

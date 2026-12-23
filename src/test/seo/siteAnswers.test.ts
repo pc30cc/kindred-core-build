@@ -286,6 +286,21 @@ describe('what a page says to search engines', () => {
   });
 });
 
+describe('the issues of a report', () => {
+  it('come from the most severe to the least, the ones on most pages first', async () => {
+    const crawlId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const issue = (severity: string, affected_count: number) => ({ id: `${severity}-${affected_count}`, workspace_id: WS, crawl_id: crawlId, severity, affected_count, category: 'content', status: 'new' });
+    tables.seo_issues = [issue('info', 9), issue('low', 1), issue('medium', 2), issue('high', 1), issue('critical', 1), issue('medium', 7), { ...issue('critical', 5), id: 'other', crawl_id: 'another' }];
+    const ids = async (filters: Parameters<typeof listCrawlIssues>[3]) => {
+      const { issues, total } = await listCrawlIssues(config, WS, crawlId, filters);
+      return { total, ids: (issues as Row[]).map((i) => i.id) };
+    };
+    expect(await ids({})).toEqual({ total: 6, ids: ['critical-1', 'high-1', 'medium-7', 'medium-2', 'low-1', 'info-9'] });
+    expect(await ids({ limit: 2, offset: 2 })).toEqual({ total: 6, ids: ['medium-7', 'medium-2'] });
+    expect(await ids({ severity: 'medium', limit: 1 })).toEqual({ total: 2, ids: ['medium-7'] });
+  });
+});
+
 describe('a crawl that a limit cut short', () => {
   const at = (path: string) => `https://${domain}${path}`;
   const active = () => Object.fromEntries(tables.seo_urls.map((u) => [u.normalized_url, u.is_active]));

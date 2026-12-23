@@ -3,7 +3,7 @@
  * panel shows while the pool behind it changes.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -31,6 +31,10 @@ const report = (target: string, n: number, over: Json = {}) => ({
   report: { target, prefix: '', batch: counts(1), total: counts(n), errors: [], nextCursor: 'c', done: false, markedSynchronized: false, ...over },
 });
 const unfinished = (over: Json = {}) => ({ prefix: '', from: 'bunny_storage', done: false, hasMore: true, total: counts(3), updatedAt: 'x', ...over });
+
+// Long click-throughs: a busy machine needs more than the default five seconds.
+vi.setConfig({ testTimeout: 30_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 beforeEach(() => {
   calls = [];

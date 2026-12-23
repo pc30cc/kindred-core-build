@@ -4,7 +4,7 @@
  * Each cell shows three states: "inherit" (platform default), "allow",
  * "deny". Switching to inherit clears the workspace override row.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -16,6 +16,7 @@ import {
 } from '@/lib/workspace-calls-api';
 import type { CallPermissionKey, RoleSlug } from '@/lib/admin-calls-api';
 import { useToast } from '@/hooks/use-toast';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 const PERMISSION_LABELS: Record<CallPermissionKey, string> = {
@@ -49,22 +50,32 @@ function triToGranted(t: Tri): boolean | null {
 
 export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: string }) {
   const { toast } = useToast();
+  const { t } = useI18n();
   const [data, setData] = useState<WorkspaceRolePermissionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadId = useRef(0);
   const [pending, setPending] = useState<string | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
+    // Another workspace's settings never stay on screen while this one's load.
+    const id = ++loadId.current;
+    const isCurrent = () => loadId.current === id;
+    setData(null);
+    setLoadError(null);
     setLoading(true);
     try {
-      setData(await fetchWorkspaceRolePermissions(workspaceId));
-    } catch (e: any) {
-      toast({ title: 'Failed to load permissions', description: e.message, variant: 'destructive' });
+      const next = await fetchWorkspaceRolePermissions(workspaceId);
+      if (isCurrent()) setData(next);
+    } catch (e) {
+      if (!isCurrent()) return;
+      setLoadError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }
+  }, [workspaceId]);
 
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [workspaceId]);
+  useEffect(() => { void load(); }, [load]);
 
   async function cycle(role: RoleSlug, perm: CallPermissionKey) {
     if (!data) return;
@@ -83,15 +94,29 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
         permission_key: perm,
         granted: triToGranted(next),
       });
-    } catch (e: any) {
+    } catch (e) {
       setData(d => d && ({
         ...d,
         workspace: { ...d.workspace, [role]: { ...d.workspace[role], [perm]: prev } },
       }));
-      toast({ title: 'Save failed', description: e.message, variant: 'destructive' });
+      toast({ title: 'Save failed', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     } finally {
       setPending(null);
     }
+  }
+
+  if (!loading && !data) {
+    return (
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div role="alert" className="min-w-0">
+            <p className="text-sm text-destructive">{t('adminProviders.panel.settingsLoadFailed')}</p>
+            {loadError && <p dir="ltr" className="text-xs text-muted-foreground break-words">{loadError}</p>}
+          </div>
+          <Button size="sm" variant="outline" onClick={() => void load()}>{t('adminProviders.panel.retry')}</Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   if (loading || !data) {

@@ -531,7 +531,9 @@ export function AdminEmailProvidersPanel() {
       </Card>
     );
   }
-  if (isError || !data) {
+  // A failed refresh keeps the settings that are on screen, and what is being
+  // typed into them; only a first load that failed has nothing to show.
+  if (!data) {
     return (
       <Card className="border-destructive/30">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">

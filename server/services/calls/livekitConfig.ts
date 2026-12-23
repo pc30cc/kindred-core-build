@@ -166,11 +166,17 @@ export async function loadLiveKitConfig(
     return cache.value;
   }
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
+  // Not read is not "not configured": the last known settings serve a call,
+  // and whoever needs the current ones (a save, a cleanup) is told.
+  if (error) {
+    if (!forceRefresh && cache) return cache.value;
+    throw new Error(`LiveKit settings could not be read: ${error.message}`);
+  }
 
   const value = normalizeConfig((data?.value as unknown) ?? DEFAULT_LIVEKIT_CONFIG);
   cache = { value, loadedAt: Date.now() };

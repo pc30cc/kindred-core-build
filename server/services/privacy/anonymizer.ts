@@ -22,7 +22,7 @@
 import * as crypto from 'crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { deleteFile, deleteForOwner } from '../storage/index.js';
+import { deleteFile, deleteForOwner, type StorageResult } from '../storage/index.js';
 import { scrubPii } from './scrub.js';
 import type { PrivacyJobRow, ResolvedSubject } from './types.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
@@ -84,6 +84,16 @@ function relationMissing(error: { code?: string } | null | undefined): boolean {
  */
 function check(step: string, error: { code?: string; message?: string } | null | undefined): void {
   if (error && !relationMissing(error)) throw new Error(`anonymize: ${step} failed: ${error.message}`);
+}
+
+/**
+ * A stored file of the subject is deleted, or the job fails before the row
+ * that names it goes: nothing else would find the file again. A file that is
+ * not there, or a key that names none, has nothing left to delete.
+ */
+function checkFileDeleted(step: string, result: StorageResult): void {
+  if (result.success || result.invalidKey || result.httpStatus === 404) return;
+  throw new Error(`anonymize: ${step} failed: ${result.error || 'unknown error'}`);
 }
 
 /** Id lists in bounded slices (a long `in.(…)` filter stays a short request). */
@@ -309,14 +319,15 @@ export async function runAnonymize(
     // canonical uploader; legacy pre-migration rows (no avatar_storage_key,
     // only the old avatars/<userId>/... URL) are left as a known orphan here
     // — same acceptance as the rest of this migration's legacy window.
-    const { data: priorProfile } = await sb
+    const { data: priorProfile, error: priorProfileErr } = await sb
       .from('profiles')
       .select('avatar_storage_key')
       .eq('id', userId)
       .maybeSingle();
+    check('reading the avatar', priorProfileErr);
     const avatarKey = (priorProfile as { avatar_storage_key?: string | null } | null)?.avatar_storage_key;
     if (avatarKey) {
-      await deleteForOwner(config, { kind: 'user', userId }, avatarKey).catch(() => undefined);
+      checkFileDeleted('deleting the avatar file', await deleteForOwner(config, { kind: 'user', userId }, avatarKey));
     }
 
     // Clear PII from profile
@@ -460,11 +471,7 @@ export async function runAnonymize(
       .eq('uploaded_by_type', 'visitor');
     check('reading attachments', attErr);
     for (const a of subjectAttachments || []) {
-      try {
-        await deleteFile(config, wsId, a.storage_path);
-      } catch {
-        // best-effort — DB row removal still progresses idempotency
-      }
+      checkFileDeleted('deleting an attached file', await deleteFile(config, wsId, a.storage_path));
       const { error } = await sb.from('conversation_attachments').delete().eq('id', a.id);
       check('deleting an attachment row', error);
       summary.attachments_deleted++;

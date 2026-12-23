@@ -87,6 +87,8 @@ export interface StorageResult {
   error?: string;
   /** HTTP status of a failed provider call, when there was one (e.g. 403 for a refused credential). */
   httpStatus?: number;
+  /** The key names no object of this owner: asking again will not change the answer. */
+  invalidKey?: boolean;
   /**
    * Per-replica outcome when the write was mirrored (see replicateUpload).
    * A failed mirror never fails the operation — the primary already holds
@@ -749,8 +751,18 @@ async function localUpload(config: StorageConfig, req: ProviderUploadRequest): P
 
 async function localDelete(config: StorageConfig, fileKey: string): Promise<StorageResult> {
   const filePath = localObjectPath(config, fileKey);
-  try { fs.unlinkSync(filePath); } catch { /* file may already be gone */ }
+  try {
+    fs.unlinkSync(filePath);
+  } catch (err) {
+    if (!isAbsent(err)) return { success: false, error: `Delete failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
   return { success: true };
+}
+
+/** Nothing is at that path. Any other error leaves what is there unknown. */
+function isAbsent(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
 function localGetUrl(config: StorageConfig, fileKey: string): string {
@@ -771,8 +783,9 @@ async function localList(config: StorageConfig, prefix: string): Promise<ListRes
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return; // directory doesn't exist — nothing under this prefix
+    } catch (err) {
+      if (isAbsent(err)) return; // directory doesn't exist — nothing under this prefix
+      throw err;
     }
     for (const entry of entries) {
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
@@ -780,7 +793,11 @@ async function localList(config: StorageConfig, prefix: string): Promise<ListRes
       else keys.push(`${prefix.replace(/\/$/, '')}/${rel}`);
     }
   }
-  walk(dirPath, '');
+  try {
+    walk(dirPath, '');
+  } catch (err) {
+    return { success: false, error: `Local list failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
   return { success: true, keys, nextCursor: null };
 }
 
@@ -959,8 +976,8 @@ export async function downloadFileRange(
 ): Promise<RangedDownloadResult> {
   const scopeError = enforceWorkspaceScope(workspaceId, fileKey, opts?.allowLegacyKey);
   if (scopeError) return { success: false, error: scopeError };
-  const storageConfig = await resolveStorageConfig(serverConfig, workspaceId);
-  if (!storageConfig) return { success: false, error: 'No storage provider configured' };
+  const { config: storageConfig, error: storageError } = await ownerStorage(serverConfig, { kind: 'workspace', workspaceId });
+  if (!storageConfig) return { success: false, error: storageError };
   const handler = rangedDownloadHandlers[storageConfig.provider];
   if (!handler) return { success: false, error: `Unsupported provider: ${storageConfig.provider}` };
   return handler(storageConfig, fileKey, rangeHeader);
@@ -1080,7 +1097,20 @@ const urlHandlers: Record<string, (config: StorageConfig, key: string) => string
 };
 
 /**
- * Resolve storage config from DB for a workspace.
+ * A storage setting that could not be read. It is unknown, never "not set":
+ * the defaults for an unset one name another storage than the one that holds
+ * the files.
+ */
+export class StorageConfigUnreadable extends Error {
+  constructor(setting: string, detail: string) {
+    super('The storage settings could not be read');
+    console.error(`[storage] ${setting} lookup failed:`, detail);
+  }
+}
+
+/**
+ * Resolve storage config from DB for a workspace. Throws
+ * StorageConfigUnreadable when the answer cannot be known.
  */
 export async function resolveStorageConfig(serverConfig: ServerConfig, workspaceId: string): Promise<StorageConfig | null> {
   const sb = getServiceClient(serverConfig);
@@ -1112,10 +1142,7 @@ export async function resolveStorageConfig(serverConfig: ServerConfig, workspace
 
   // 1. Workspace override
   const { data: wsConfig, error: wsConfigError } = wsResult;
-  if (wsConfigError) {
-    // Fall through to the global default (intended behaviour) but say so.
-    console.error('[storage] provider_configs lookup failed:', wsConfigError.message);
-  }
+  if (wsConfigError) throw new StorageConfigUnreadable('provider_configs', wsConfigError.message);
 
   if (wsConfig?.config) {
     return mapDBConfigToStorage(wsConfig.provider_name, wsConfig.config as Record<string, unknown>);
@@ -1123,31 +1150,31 @@ export async function resolveStorageConfig(serverConfig: ServerConfig, workspace
 
   // 2. Global default
   const { data: globalConfig, error: globalConfigError } = globalResult;
-  if (globalConfigError) {
-    console.error('[storage] default_storage_provider lookup failed:', globalConfigError.message);
-  }
+  if (globalConfigError) throw new StorageConfigUnreadable('default_storage_provider', globalConfigError.message);
 
   if (globalConfig?.value) {
     const { providerName, providerConfig } = splitProviderNameAndConfig(globalConfig.value);
     return mapDBConfigToStorage(providerName, providerConfig);
   }
 
-  // 3. Fallback to local
+  // 3. Nothing configured: local
   return { provider: 'local', localPath: '/tmp/storage' };
 }
 
 /**
  * Resolve the app-wide storage provider only (no workspace override).
  * Used for platform-owned assets such as global call-center ringback audio.
+ * Null when none is set; throws StorageConfigUnreadable when it cannot be read.
  */
 export async function resolveGlobalStorageConfig(serverConfig: ServerConfig): Promise<StorageConfig | null> {
   const sb = getServiceClient(serverConfig);
-  const { data: globalConfig } = await sb
+  const { data: globalConfig, error } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', 'default_storage_provider')
     .maybeSingle();
 
+  if (error) throw new StorageConfigUnreadable('default_storage_provider', error.message);
   if (!globalConfig?.value) return null;
   const { providerName, providerConfig } = splitProviderNameAndConfig(globalConfig.value);
   return mapDBConfigToStorage(providerName, providerConfig);
@@ -1164,6 +1191,16 @@ export async function resolveGlobalStorageConfig(serverConfig: ServerConfig): Pr
 export async function resolveStorageConfigForOwner(serverConfig: ServerConfig, owner: StorageOwner): Promise<StorageConfig | null> {
   if (owner.kind === 'workspace') return resolveStorageConfig(serverConfig, owner.workspaceId);
   return resolveGlobalStorageConfig(serverConfig);
+}
+
+/** The same for one operation on a file: without a storage it fails, and says why. */
+async function ownerStorage(serverConfig: ServerConfig, owner: StorageOwner): Promise<{ config: StorageConfig; error?: undefined } | { config?: undefined; error: string }> {
+  try {
+    const config = await resolveStorageConfigForOwner(serverConfig, owner);
+    return config ? { config } : { error: 'No storage provider configured' };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 function asString(v: unknown): string | undefined {
@@ -1349,10 +1386,8 @@ export async function uploadForOwner(
   if (scopeError) return { success: false, error: scopeError };
 
   const doUpload = async (): Promise<StorageResult> => {
-    const storageConfig = await resolveStorageConfigForOwner(serverConfig, req.owner);
-    if (!storageConfig) {
-      return { success: false, error: 'No storage provider configured' };
-    }
+    const { config: storageConfig, error: storageError } = await ownerStorage(serverConfig, req.owner);
+    if (!storageConfig) return { success: false, error: storageError };
 
     const validationError = validateFile(req.data, req.contentType, storageConfig.maxFileSizeMB);
     if (validationError) {
@@ -1496,8 +1531,8 @@ export async function listForOwner(
     return { success: false, error: `Resolved list prefix escapes owner root: ${prefix}` };
   }
 
-  const storageConfig = await resolveStorageConfigForOwner(serverConfig, owner);
-  if (!storageConfig) return { success: false, error: 'No storage provider configured' };
+  const { config: storageConfig, error: storageError } = await ownerStorage(serverConfig, owner);
+  if (!storageConfig) return { success: false, error: storageError };
 
   const handler = listHandlers[storageConfig.provider];
   if (!handler) return { success: false, error: `Unsupported provider for listing: ${storageConfig.provider}` };
@@ -1518,10 +1553,10 @@ export async function deleteForOwner(
   opts?: { allowLegacyKey?: boolean },
 ): Promise<StorageResult> {
   const scopeError = enforceOwnerScope(owner, fileKey, opts?.allowLegacyKey);
-  if (scopeError) return { success: false, error: scopeError };
+  if (scopeError) return { success: false, error: scopeError, invalidKey: true };
 
-  const storageConfig = await resolveStorageConfigForOwner(serverConfig, owner);
-  if (!storageConfig) return { success: false, error: 'No storage provider configured' };
+  const { config: storageConfig, error: storageError } = await ownerStorage(serverConfig, owner);
+  if (!storageConfig) return { success: false, error: storageError };
 
   const handler = deleteHandlers[storageConfig.provider];
   if (!handler) return { success: false, error: `Unsupported provider: ${storageConfig.provider}` };
@@ -1604,8 +1639,8 @@ export async function downloadForOwner(
 ): Promise<DownloadResult> {
   const scopeError = enforceOwnerScope(owner, fileKey, opts?.allowLegacyKey);
   if (scopeError) return { success: false, error: scopeError };
-  const storageConfig = await resolveStorageConfigForOwner(serverConfig, owner);
-  if (!storageConfig) return { success: false, error: 'No storage provider configured' };
+  const { config: storageConfig, error: storageError } = await ownerStorage(serverConfig, owner);
+  if (!storageConfig) return { success: false, error: storageError };
   const handler = downloadHandlers[storageConfig.provider];
   if (!handler) return { success: false, error: `Unsupported provider: ${storageConfig.provider}` };
   return handler(storageConfig, fileKey);
@@ -1624,7 +1659,7 @@ export async function getFileUrlForOwner(
   const scopeError = enforceOwnerScope(owner, fileKey, opts?.allowLegacyKey);
   if (scopeError) return null;
 
-  const storageConfig = await resolveStorageConfigForOwner(serverConfig, owner);
+  const { config: storageConfig } = await ownerStorage(serverConfig, owner);
   if (!storageConfig) return null;
   const handler = urlHandlers[storageConfig.provider];
   if (!handler) return null;

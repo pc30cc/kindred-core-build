@@ -777,7 +777,6 @@
     // And for a language the core was not run with (l.js ensureLocale).
     this.loadLocale = typeof opts.loadLocale === 'function' ? opts.loadLocale : null;
     this.preview = opts.preview === true;
-    this.pageTitle = opts.pageTitle || '';
     this.session = opts.bootstrap && opts.bootstrap.session;
     this.initLocale();
 
@@ -1025,7 +1024,7 @@
         visitor_phone: this.formData.phone || null,
         subject: this.formData.subject || null,
         page_url: cleanPageUrl(),
-        page_title: this.pageTitle,
+        page_title: String(document.title),
         consent_recording: !!this.formData.consent,
         recording_consent: !!this.formData.consent,
         recording_consent_at: consentAt,

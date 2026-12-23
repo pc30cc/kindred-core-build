@@ -234,7 +234,6 @@
       assetUrl: assetUrl,
       fontsUrl: (BUILD && BUILD.fonts && !stale) ? origin + BUILD.fonts : null,
       activeSessionKey: activeSessionKey,
-      pageTitle: document.title,
       bootstrap: bootstrap,
       loadLiveKitSdk: ensureLiveKitSdk,
       loadPanel: ensurePanel,

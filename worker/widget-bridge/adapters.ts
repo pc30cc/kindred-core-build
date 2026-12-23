@@ -1,6 +1,6 @@
 import { explicitAiResponder } from './aiReply.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Frame, Page, Locator } from '@playwright/test';
+import type { Page, Locator } from '@playwright/test';
 import type { BridgeIdentity, BridgeSelectors } from '../../shared/widgetBridge.js';
 // The worker reads and writes the stored provider ids, never the API's (providerIds.ts).
 import {
@@ -233,17 +233,6 @@ export class RaychatAdapter implements BridgeAdapter {
     }, identity);
     await this.passForm(identity);
   }
-  /** Raychat's own frames only, never a frame or a form of the site. */
-  private async frames() {
-    const own: Frame[] = [];
-    for (const frame of this.page.frames()) {
-      if (frame === this.page.mainFrame()) continue;
-      const element = await frame.frameElement().catch(() => null);
-      const name = element ? `${await element.getAttribute('id').catch(() => '')} ${await element.getAttribute('class').catch(() => '')}` : '';
-      if (/raychat/i.test(name)) own.push(frame);
-    }
-    return own;
-  }
   /**
    * A site can put a form before the chat. Raychat skips it when setUser()
    * already answers it (name, phone, e-mail); a form with any other question
@@ -252,19 +241,22 @@ export class RaychatAdapter implements BridgeAdapter {
    * An open message box means there is nothing to fill.
    */
   private async passForm(identity: BridgeIdentity) {
-    let started = false;
+    // Raychat's own frame only, never a form of the site.
+    const frame = this.page.frameLocator('iframe#raychat_widget').first();
+    const form = frame.locator('form').filter({ has: this.page.locator('button[type="submit"]') }).first();
+    // The start button carries no type attribute; every other home button says "button".
+    const start = frame.locator('button:not([type="button"])').first();
+    let starts = 0;
     let submitted = false;
-    for (let i = 0; i < 16; i++) {
-      for (const frame of await this.frames()) {
-        if (await frame.locator('textarea:not(form textarea)').first().isVisible().catch(() => false)) return;
-        const form = frame.locator('form').filter({ has: frame.locator('button[type="submit"]') }).first();
-        if (await form.isVisible().catch(() => false)) {
-          if (!submitted) { await this.fillForm(form, identity); submitted = true; }
-        } else if (!started && !submitted) {
-          // The home page: its first submit button starts the chat.
-          const start = frame.locator('button[type="submit"]').first();
-          if (await start.isVisible().catch(() => false)) { await start.click({ timeout: 5000 }); started = true; }
-        }
+    for (let i = 0; i < 20; i++) {
+      if (await form.isVisible().catch(() => false)) {
+        if (!submitted) { await this.fillForm(form, identity); submitted = true; }
+      } else if (await frame.locator('textarea').first().isVisible().catch(() => false)) return;
+      // The home page: its start button opens the chat. A click during
+      // the opening animation is lost, so it is tried again while still there.
+      else if (!submitted && starts < 3 && i % 4 === 1 && await start.isVisible().catch(() => false)) {
+        starts++;
+        await start.click({ timeout: 3000 }).catch(() => {});
       }
       await new Promise(resolve => setTimeout(resolve, 500));
     }

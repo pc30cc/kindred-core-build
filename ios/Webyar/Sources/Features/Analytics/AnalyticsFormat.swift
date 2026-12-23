@@ -51,6 +51,18 @@ enum AnalyticsFormat {
         return calendar.date(from: components)
     }
 
+    /// Noon of a UTC day: where the chart draws it and writes its name. A
+    /// moment, never a calendar unit, which the chart would count in the
+    /// phone's own time zone while the server's days are UTC.
+    static func middle(of day: Date) -> Date { day.addingTimeInterval(43_200) }
+
+    /// The days named under the chart, about four of them, each where its
+    /// own mark stands.
+    static func axisDays(_ days: [Date]) -> [Date] {
+        let step = max(1, Int((Double(days.count) / 4).rounded()))
+        return stride(from: 0, to: days.count, by: step).map { middle(of: days[$0]) }
+    }
+
     /// "12 Mehr" / "4 Oct": a trend day on the chart's axis. Persian reads it
     /// in the Persian calendar, like every other date in the app — in WebYar;
     /// RESPOK's Persian dates are Gregorian (`AppBrand.jalaliDates`). In UTC,

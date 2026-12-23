@@ -201,7 +201,7 @@ describe('clipboard image/file paste', () => {
 
 describe('regression: attachCfg ReferenceError (startUpload previously threw on every call)', () => {
   it('startUpload declares attachCfg locally from the real config object before using it', () => {
-    const idx = runtime.indexOf('function startUpload(file) {');
+    const idx = runtime.indexOf('function startUpload(file, voiceMs) {');
     expect(idx).toBeGreaterThan(-1);
     const body = runtime.slice(idx, idx + 600);
     expect(body).toContain('var attachCfg = (ctx.config && ctx.config.attachments) || {};');

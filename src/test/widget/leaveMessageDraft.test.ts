@@ -24,6 +24,7 @@ async function form(opts: BootOptions) {
   await flush(20);
   h.runtime.setTab('chat');
   await flush(20);
+  await new Promise((r) => setTimeout(r, 320)); // the open's own look at the focus (300 ms)
   return h;
 }
 const field = (h: Harness, k: string) => h.q<HTMLInputElement>(`[data-fb="${k}"]`)!;

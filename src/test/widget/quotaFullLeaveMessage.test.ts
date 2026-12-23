@@ -95,7 +95,10 @@ describe('the entry flow while the quota is full', () => {
   it('the form says why and is prefilled with what the visitor typed', () => {
     const form = fnSource('renderContactFallback');
     expect(form).toMatch(/introLabel: t\('quotaFullIntro'\)/);
-    expect(form).toMatch(/draftEl\.value = ctx\.__quotaDraft/);
+    // As the form's own draft, which every drawing of it puts in the fields
+    // (leaveMessageDraft.test.ts).
+    expect(form).toMatch(/fallbackDraft\.message = ctx\.__quotaDraft/);
+    expect(form).toMatch(/input\.value = fallbackDraft\[k\]/);
   });
 
   it('has the text in en, fa and tr', () => {

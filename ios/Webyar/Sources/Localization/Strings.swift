@@ -2944,10 +2944,10 @@ extension Str {
         case .en: text = "Rated the conversation {score}/5"
         case .fa: text = "به این گفتگو {score} از ۵ امتیاز داد"
         case .tr: text = "Sohbete 5 üzerinden {score} puan verdi"
-        case .ar: text = "قيّم المحادثة بـ {score}/5"
+        case .ar: text = "قيّم المحادثة بـ {score}/٥"
         }
         return text
-            .replacingOccurrences(of: "{score}", with: String(score))
+            .replacingOccurrences(of: "{score}", with: Format.number(score, language: l))
     }
 
     static func sysSupportRatingComment(_ l: Language, rating: String, comment: String) -> String {

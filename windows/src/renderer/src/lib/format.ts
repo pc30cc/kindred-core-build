@@ -202,7 +202,7 @@ export function systemText(meta: JSONObject | null | undefined, language: Langua
       // Without a whole score from 1 to 5 there is nothing to say; the stored body is better.
       const score = meta?.score
       if (typeof score !== 'number' || !Number.isInteger(score) || score < 1 || score > 5) return null
-      const rated = t('sysSupportRating', { score: String(score) })
+      const rated = t('sysSupportRating', { score: formatNumber(score, language) })
       const comment = metaString(meta, 'comment')
       return comment ? t('sysSupportRatingComment', { rating: rated, comment }) : rated
     }

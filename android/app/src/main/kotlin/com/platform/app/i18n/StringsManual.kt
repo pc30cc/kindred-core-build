@@ -97,7 +97,7 @@ object StrManual {
         Language.EN -> "Rated the conversation {score}/5"
         Language.FA -> "به این گفتگو {score} از ۵ امتیاز داد"
         Language.TR -> "Sohbete 5 üzerinden {score} puan verdi"
-    }.replace("{score}", score.toString())
+    }.replace("{score}", Format.number(score, l))
 
     // The comment goes in last, so what the user typed is never read as a
     // placeholder.

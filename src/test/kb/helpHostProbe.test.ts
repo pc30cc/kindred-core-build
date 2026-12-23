@@ -85,7 +85,7 @@ describe('the SPA calls the mounted path', () => {
     const urls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       urls.push(url);
-      return { ok: url.endsWith('/help-host'), json: async () => (url.endsWith('/help-host') ? { workspace_id: PLATFORM_WS } : { categories: [] }) };
+      return { ok: true, status: 200, json: async () => (url.endsWith('/help-host') ? { workspace_id: PLATFORM_WS } : { categories: [] }) };
     }));
     const { fetchKbCategories } = await import('@/lib/kb-api');
     await fetchKbCategories('en');

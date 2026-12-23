@@ -187,9 +187,13 @@ at most 50 MB; a larger database is moved with the SQL dump or a `.dump`.
   history of backups and the tickers' leases; the file only adds rows they
   lack. Payments and ledger rows made after the backup go to 269's archives,
   so the revenue reports keep them.
+- **A card saved after the backup** comes back as `canceling`: the job ends its
+  subscription at the provider, which would otherwise go on charging a
+  customer whose restored account does not have it.
 - **Rows whose parent is not in the file** (see "Rows" above) follow their
   foreign key's own delete rule: removed, or the reference cleared. The answer
-  counts them by key (`adjusted`) and the backend logs it.
+  counts them by key (`adjusted`), and rows the file holds twice by table
+  (`skipped`); the backend logs both.
 
 ## Deleting data
 

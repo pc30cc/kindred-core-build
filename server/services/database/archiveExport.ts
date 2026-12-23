@@ -6,7 +6,7 @@
  * JSON backup, the SQL dump and the one-click migration read `public` through
  * admin_list_export_tables, so without this they would leave those records
  * out without a word. admin_export_archive_tables (268) lists the archive's
- * tables with their columns, and admin_export_table reads one as
+ * tables with their columns, and admin_export_table_page reads one as
  * 'billing_v2_archive.<table>'.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -19,7 +19,7 @@ export interface ArchiveColumn {
   generated: boolean;
 }
 
-/** 'billing_v2_archive.<table>': the name admin_export_table takes, and the backup's key. */
+/** 'billing_v2_archive.<table>': the name admin_export_table_page takes, and the backup's key. */
 export function archiveKey(table: string): string {
   return `${ARCHIVE_SCHEMA}.${table}`;
 }

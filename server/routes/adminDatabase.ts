@@ -209,9 +209,10 @@ adminDatabaseRouter.post('/restore', async (req, res) => {
     _payload: payload,
   });
   if (error) return res.status(500).json({ error: error.message });
-  const adjusted = (data as { adjusted?: Record<string, number> } | null)?.adjusted ?? {};
-  if (Object.keys(adjusted).length > 0) {
-    console.warn('[admin-database] restore: rows whose parent was not in the file, by foreign key:', JSON.stringify(adjusted));
+  // Rows the file holds twice, and rows whose parent it does not hold (331).
+  const { skipped = {}, adjusted = {} } = (data ?? {}) as { skipped?: Record<string, number>; adjusted?: Record<string, number> };
+  if (Object.keys({ ...skipped, ...adjusted }).length > 0) {
+    console.warn('[admin-database] restore: rows not loaded as they were:', JSON.stringify({ skipped, adjusted }));
   }
   res.json({ ok: true, result: data, schema: schemaResult, schemaKept });
 });

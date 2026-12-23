@@ -410,6 +410,8 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     // Life goes on after the backup, and the database is updated.
     const later = randomUUID();
     await pay(db, later, wsB, null);
+    await db.query(`INSERT INTO billing_account_cards (workspace_id, provider, subscription_id, currency, setup_payment_id, status)
+                    VALUES ($1, 'paddle', 'sub_2', 'USD', $2, 'active'), ($1, 'paddle', 'sub_3', 'USD', NULL, 'canceled')`, [wsB, later]);
     await db.query(`UPDATE workspaces SET name = 'Renamed' WHERE id = $1`, [wsA]);
     await db.query(`DELETE FROM conversations`);
     await db.query(`DELETE FROM knowledge_base_articles`);
@@ -424,7 +426,7 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     expect((await db.query(`SELECT to_regclass('public.older_structure') AS t`)).rows[0].t).toBeNull();
     expect(res.body.result).toMatchObject({ restored: { workspaces: 2, conversations: 1, conversation_messages: 1, workspace_domains: 1 }, skipped: {}, adjusted: {} });
 
-    const changed = ['_schema_migrations', 'backup_runs', 'billing_revenue_archive', 'billing_ledger_archive'];
+    const changed = ['_schema_migrations', 'backup_runs', 'billing_account_cards', 'billing_revenue_archive', 'billing_ledger_archive'];
     const after = await contents(db);
     expect(Object.fromEntries(Object.entries(after).filter(([t]) => !changed.includes(t))))
       .toEqual(Object.fromEntries(Object.entries(before).filter(([t]) => !changed.includes(t))));
@@ -432,6 +434,12 @@ suite('331, 331b — Super Admin → Database (the whole chain, the real routes)
     expect((await db.query(`SELECT backup_id FROM backup_runs ORDER BY 1`)).rows.map((r) => r.backup_id)).toEqual(['b1', 'b2']);
     // The payment made after the backup stays in the revenue report's archive.
     expect((await db.query(`SELECT count(*)::int AS n FROM billing_revenue_archive WHERE payment_id = $1`, [later])).rows[0].n).toBe(1);
+    // A card saved after it is still to be ended at the provider; the file's own card is as it was.
+    expect((await db.query(`SELECT subscription_id, status, cancel_reason, setup_payment_id, sync_version::int AS version, next_sync_at <= now() AS due
+                              FROM billing_account_cards ORDER BY 1`)).rows).toEqual([
+      { subscription_id: 'sub_1', status: 'active', cancel_reason: null, setup_payment_id: payment, version: 1, due: true },
+      { subscription_id: 'sub_2', status: 'canceling', cancel_reason: 'restored', setup_payment_id: null, version: 2, due: true },
+    ]);
     // The counters go on after the loaded rows, and foreign keys hold again.
     await db.query(`INSERT INTO visitor_page_views (workspace_id, visitor_session_id, url) SELECT workspace_id, visitor_session_id, 'https://shop.test/new' FROM visitor_page_views LIMIT 1`);
     await expect(db.query(`INSERT INTO contacts (workspace_id, name) VALUES ($1, 'x')`, [randomUUID()])).rejects.toThrow(/foreign key/);

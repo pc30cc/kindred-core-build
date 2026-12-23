@@ -52,7 +52,9 @@
 --   - The migration ledger is never touched: it describes this database's
 --     structure, which the file does not change. The other permanent tables
 --     are never emptied; the file only adds rows they lack. Saved cards are
---     replaced like the rest.
+--     replaced like the rest, but one the file does not know comes back as
+--     'canceling': its subscription would go on charging for an account that
+--     no longer has it, so the card job ends it at the provider.
 --   - Payments and ledger rows are deleted, not truncated, so 269 archives
 --     them: a payment made after the backup stays in the revenue reports.
 --   - Sequences owned by a loaded column move past the loaded values.
@@ -392,6 +394,7 @@ declare
                         public.admin_reset_permanent_tables(), '_schema_migrations'), 'billing_account_cards');
   _load     text[];
   _emptied  text[];
+  _cards    jsonb;
   _t        text;
   _rows     jsonb;
   _cols     text;
@@ -448,6 +451,14 @@ begin
   select array_agg(c.relname::text order by c.relname) into _emptied
     from wiped join pg_class c on c.oid = wiped.oid;
 
+  if 'billing_account_cards' = any (_emptied) then
+    select jsonb_agg(to_jsonb(c)) into _cards
+      from public.billing_account_cards c
+     where c.status <> 'canceled'
+       and not exists (
+         select 1 from jsonb_array_elements(coalesce(_tables -> 'billing_account_cards', '[]')) f
+          where f ->> 'id' = c.id::text);
+  end if;
   if 'billing_account_payments' = any (_emptied) then
     perform set_config('app.billing_purge', 'on', true);
     perform set_config('app.billing_purge_workspaces', coalesce((
@@ -493,6 +504,16 @@ begin
       _skipped := _skipped || jsonb_build_object(_t, jsonb_array_length(_rows) - _n);
     end if;
   end loop;
+
+  if _cards is not null then
+    insert into public.billing_account_cards
+    select r.*
+      from jsonb_array_elements(_cards) x
+      cross join lateral jsonb_populate_record(null::public.billing_account_cards, x || jsonb_build_object(
+        'status', 'canceling', 'cancel_reason', coalesce(x ->> 'cancel_reason', 'restored'), 'setup_payment_id', null,
+        'sync_version', (x ->> 'sync_version')::bigint + 1, 'next_sync_at', now(), 'updated_at', now())) r
+    on conflict do nothing;
+  end if;
 
   -- Rows whose parent is not in the file, by each key's own delete rule. A
   -- row that goes may leave rows of its own behind, hence the rounds.

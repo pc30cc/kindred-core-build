@@ -543,17 +543,16 @@ describe('callback slots: dashboard → bootstrap → widget → POST /callbacks
     m.click('[data-action="seg"][data-field="callback_when"][data-value="later"]');
     expect(m.qa('[data-screen="callback"] [data-action="slot"]')).toHaveLength(0);
     const picker = m.q<HTMLInputElement>('[data-screen="callback"] input[type="datetime-local"]')!;
-    // Tomorrow at 10:07 (off any 30-minute grid) in the page's own zone.
-    const local = new Date(NOW + 86_400_000);
-    const value = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}T10:07`;
-    picker.value = value;
+    // Tomorrow at 10:07 (off any 30-minute grid) on the widget's clock: Tehran's.
+    const at = '2026-10-20T10:07:00+03:30';
+    picker.value = at.slice(0, 16);
     picker.dispatchEvent(new m.win.Event('input', { bubbles: true }));
     submitStep2(m);
     await until(() => m.ctrl.state === 'ended' && !!m.ctrl.callbackId, 'the booking');
     const sentAt = String(relayLog(m).find((r) => r.path.endsWith('/callbacks/request'))!.body!.scheduled_for);
-    expect(new Date(sentAt).getTime()).toBe(new Date(value).getTime());
+    expect(Date.parse(sentAt)).toBe(Date.parse(at));
     expect(db.callback_requests).toHaveLength(1);
-    expect((m.ctrl.callbackBooking as Dict).scheduled_for).toBe(new Date(value).toISOString());
+    expect((m.ctrl.callbackBooking as Dict).scheduled_for).toBe(new Date(at).toISOString());
   });
 });
 

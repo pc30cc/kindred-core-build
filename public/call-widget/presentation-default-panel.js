@@ -721,6 +721,24 @@
       return f.callback_when === 'later' && f.callback_scheduled_for && !isNaN(Date.parse(f.callback_scheduled_for)) ? f.callback_scheduled_for : null;
     }
 
+    // Every time is on the widget's clock (D19): the bootstrap's zone, or the
+    // device's when it has none. So is the one the browser's picker takes.
+    /** `x` on the clock of `zone` (none: the device's), as a datetime-local writes it. */
+    function wall(x, zone) {
+      var p = {};
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).formatToParts(x).forEach(function (q) { p[q.type] = q.value; });
+      return ('000' + p.year).slice(-4) + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute;
+    }
+    /** The instant that clock shows `v` (twice: the first may land across a change of clocks); `v` itself while it is no date. */
+    function instant(v, zone) {
+      var want = Date.parse(v + 'Z');
+      var x = want;
+      for (var i = 0; i < 2 && !isNaN(x); i++) x += want - Date.parse(wall(x, zone) + 'Z');
+      return isNaN(x) ? v : new Date(x).toISOString();
+    }
+
     /** Step 1: channel, when (days and slots, or the browser's picker), priority. */
     function stepOne(fm) {
       if (caps().video) {
@@ -739,6 +757,15 @@
       sync(showLater);
       when.appendChild(later);
       var days = slotDays();
+      var zone = boot().time_zone || undefined;
+      var tz = null;
+      try {
+        // The device's clock is another one: the times' zone, by its name.
+        if (wall(Date.now(), zone) !== wall(Date.now())) {
+          tz = el('p', { class: 'note tz', id: id('d') }, [svg('clock', 14, 2), new Intl.DateTimeFormat(C.locale, { timeZone: zone, timeZoneName: 'long' })
+            .formatToParts(Date.now()).filter(function (q) { return q.type === 'timeZoneName'; })[0].value]);
+        }
+      } catch (_) { zone = undefined; /* a zone the browser does not know: the device's, as the texts (fmtIn) */ }
       if (days.length) {
         var slotBox = el('div');
         var shown = null;
@@ -780,19 +807,19 @@
         later.appendChild(slotBox);
       } else {
         // No slots offered: the browser's own picker, styled as a field.
-        var dt = el('input', { class: 'v ltrv', id: id('d'), type: 'datetime-local', dir: 'ltr', 'aria-label': t('schedule') });
-        var min = new Date(Date.now() + 5 * 60000);
-        dt.min = new Date(min.getTime() - min.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        var dt = el('input', { class: 'v ltrv', id: id('d'), type: 'datetime-local', dir: 'ltr', 'aria-label': t('schedule'), 'aria-describedby': tz && tz.id });
+        dt.min = wall(Date.now() + 5 * 60000, zone);
         var pull = function () {
-          var v = fd().callback_scheduled_for || '';
-          v = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v) ? v : '';
+          var at = Date.parse(fd().callback_scheduled_for);
+          var v = isNaN(at) ? '' : wall(at, zone);
           if (dt.value !== v && !focused(dt)) dt.value = v;
         };
         pull();
         sync(pull);
-        dt.addEventListener('input', function () { fd().callback_scheduled_for = dt.value; });
+        dt.addEventListener('input', function () { fd().callback_scheduled_for = instant(dt.value, zone); });
         later.appendChild(el('div', { class: 'inp dt' }, [dt]));
       }
+      if (tz) later.appendChild(tz);
       fm.appendChild(when);
       fm.appendChild(seg(t('priority'), [
         { value: 'normal', action: 'seg', field: 'callback_urgency', kids: [t('normal')] },

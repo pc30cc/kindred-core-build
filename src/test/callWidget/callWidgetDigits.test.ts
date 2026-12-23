@@ -4,13 +4,15 @@
  * days and times in the bootstrap's calendar and zone (Iran: Jalali in
  * Tehran; International: Gregorian in the visitor's zone); callback slots
  * grouped by the visitor-local day, the first four days that have one (D16).
+ * The browser's own picker (no slots) is read in the same zone, which is named
+ * beside the times when the device's clock is another one.
  *
  * The page's clock: Thursday 2026-10-22 11:00 in Tehran.
  *
  * @vitest-environment node
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { closeCallWidgets, mountCallWidget, type Mounted } from './mountCallWidget';
+import { closeCallWidgets, fakeApi, mountCallWidget, settle, type Mounted } from './mountCallWidget';
 
 afterEach(() => closeCallWidgets());
 
@@ -159,6 +161,94 @@ describe('callback slots (D16)', () => {
     m.click('[data-action="seg"][data-field="callback_when"][data-value="later"]');
     expect(m.q('.days')).toBeNull();
     expect(m.q('input[type="datetime-local"]')).not.toBeNull();
+  });
+});
+
+describe('the browser\'s own picker is on the widget\'s clock (D19)', () => {
+  const home = process.env.TZ;
+  const device = (zone: string) => { process.env.TZ = zone; };
+  afterEach(() => { if (home === undefined) delete process.env.TZ; else process.env.TZ = home; });
+
+  type Opts = Parameters<typeof mountCallWidget>[0];
+  /** Step 1 with a time to choose, and a server that takes the callback. */
+  function step1(opts: Opts = {}) {
+    const api = fakeApi((req) => (req.path.endsWith('/callbacks/request') ? { body: { ok: true, callback_id: 'a1b2c3d4-9999', scheduled_for: req.body!.scheduled_for } } : undefined));
+    const m = opened({ locale: 'en', fetch: api.fetch, ...opts });
+    m.click('[data-action="callback"]');
+    m.click('[data-action="seg"][data-field="callback_when"][data-value="later"]');
+    const dt = m.q<HTMLInputElement>('input[type="datetime-local"]');
+    return {
+      m, dt: dt!,
+      zone: () => m.q('.tz')?.textContent ?? null,
+      pick(v: string) { dt!.value = v; dt!.dispatchEvent(new m.win.Event('input', { bubbles: true })); },
+      async send() {
+        m.q('[data-screen="callback"] form')!.dispatchEvent(new m.win.Event('submit', { bubbles: true, cancelable: true }));
+        await settle();
+        return api.requests.find((r) => r.path.endsWith('/callbacks/request'))?.body?.scheduled_for;
+      },
+    };
+  }
+
+  it('Iran, a device in Berlin: Tehran\'s time is picked, named, sent and read back', async () => {
+    device('Europe/Berlin');
+    const { m, dt, zone, pick, send } = step1();
+    // Five minutes from now in Tehran, not 09:35 as in Berlin.
+    expect(dt.min).toBe('2026-10-22T11:05');
+    expect(zone()).toBe('Iran Standard Time');
+    pick('2026-10-23T10:00');
+    m.click('[data-action="continue"]');
+    expect(nb(m.q('.sumchip .tx')!.textContent!)).toBe('Phone · Tomorrow, 10:00 AM · Normal');
+    m.click('[data-action="change"]');
+    expect(m.q<HTMLInputElement>('input[type="datetime-local"]')!.value).toBe('2026-10-23T10:00');
+    m.click('[data-action="continue"]');
+    expect(await send()).toBe('2026-10-23T06:30:00.000Z');
+    expect(m.screenId()).toBe('scheduled');
+    expect(nb(m.screen()!.textContent!)).toContain('tomorrow at 10:00 AM');
+    m.click('[data-action="done"]');
+    m.ctrl.toggleOpen();
+    expect(nb(m.q('.sched .tx small')!.textContent!)).toBe('Tomorrow 10:00 AM');
+  });
+
+  it('the zone is named in the widget\'s language, beside the server\'s slots too', () => {
+    device('Europe/Berlin');
+    const slots = [{ at: '2026-10-23T10:00:00+03:30', available: true }];
+    expect(step1({ locale: 'fa', bootstrap: { callback_policy: { slots } } }).zone()).toBe('وقت عادی ایران');
+    expect(step1({ locale: 'tr' }).zone()).toBe('İran Standart Saati');
+  });
+
+  it('a device in Tehran: nothing to name, the same instant', async () => {
+    device('Asia/Tehran');
+    const { m, dt, zone, pick, send } = step1();
+    expect(dt.min).toBe('2026-10-22T11:05');
+    expect(zone()).toBeNull();
+    pick('2026-10-23T10:00');
+    m.click('[data-action="continue"]');
+    expect(await send()).toBe('2026-10-23T06:30:00.000Z');
+  });
+
+  it('International: the device\'s own zone, over a change of clocks too', async () => {
+    device('Europe/Berlin');
+    const { m, dt, zone, pick, send } = step1({ edition: 'international', bootstrap: { config: { widget_template_id: 'intl' } } });
+    expect(dt.min).toBe('2026-10-22T09:35');
+    expect(zone()).toBeNull();
+    // Berlin leaves summer time on 25 October at 03:00.
+    for (const [v, at] of [['2026-10-25T01:30', '2026-10-24T23:30:00.000Z'], ['2026-10-25T03:30', '2026-10-25T02:30:00.000Z']]) {
+      pick(v);
+      expect(m.ctrl.formData.callback_scheduled_for).toBe(at);
+    }
+    m.click('[data-action="continue"]');
+    expect(await send()).toBe('2026-10-25T02:30:00.000Z');
+  });
+
+  it('a date the clock cannot hold yet (a year half typed) breaks nothing, and none is no time', () => {
+    const { m, pick } = step1();
+    for (const v of ['0002-10-23T10:00', '']) {
+      pick(v);
+      m.ctrl.render();
+      m.click('[data-action="continue"]');
+      m.click('[data-action="change"]');
+    }
+    expect(m.ctrl.formData.callback_scheduled_for).toBe('');
   });
 });
 

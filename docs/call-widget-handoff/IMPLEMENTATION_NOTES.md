@@ -64,9 +64,9 @@ Each was final for the build; the ones the owner may revisit are repeated under 
 | D14 | Phones: the chat's media query `(max-width:640px),(max-height:500px) and (pointer:coarse)`; `round_label` is the 56px pill; `mobile_bar` only on phones; the sheet and the full screen are modal (`aria-modal`, Tab contained, scrim and Escape collapse) | Both widgets switch together |
 | D15 | `controller.callbackBooking` in localStorage until `scheduled_for` passes; ASAP makes none; Sh hides at its instant (one timer); clicking Sh shows screen 19 from the booking | "Stays on the button until its time" |
 | D16 | Callback slots computed by the server from `business_hours` only when the new `callback_slots_enabled` is on (default off); the client groups them by the visitor-local day and shows the first four days; without slots the styled native `datetime-local` | No legacy `business_hours` value can change a live widget at deploy |
-| D17 | `bootstrap.presence.any_available` (always) and `operators[]` (≤3, only for `card` / `operator_face`), memoised 30 s; online but unstaffed reads `no_operator_now` with grey dots (header, L4, and the home badge, which then drops its channel list: the sentence and the list do not fit its one line), the call tiles stay. **Changed 2026-10-21 (owner):** nobody available is offline (`runtime.js isOnline`), so the workspace's offline behaviour applies (hide, offline message, callback); the widget asks again each minute while offline for that reason (30 times at most, page shown) and comes online when an operator does. The Call Center header's "Set available" writes `call_center_agent_presence` (it used to write only `operator_call_availability`, which nothing visitor-facing reads) | Truthful status without a new query per page view |
+| D17 | `bootstrap.presence.any_available` (always) and `operators[]` (≤3, only for `card` / `operator_face`), memoised 30 s; online but unstaffed reads `no_operator_now` with grey dots (header, L4, and the home badge, which then drops its channel list: the sentence and the list do not fit its one line), the call tiles stay. **Changed 2026-10-21 (owner):** nobody available is offline (`runtime.js isOnline`), so the workspace's offline behaviour applies (hide, offline message, callback); the widget asks again each minute while offline for that reason (30 times at most, page and offline screen shown; the callback form or a hidden page only pauses it) and comes online when an operator does. The Call Center header's "Set available" writes `call_center_agent_presence` (it used to write only `operator_call_availability`, which nothing visitor-facing reads) | Truthful status without a new query per page view |
 | D18 | Respok's logo direction from the chat template options | Above |
-| D19 | Dates follow the bootstrap's `calendar` / `time_zone` (Iran: Jalali, Asia/Tehran; International: Gregorian, the visitor's zone), like the chat; Persian digits in fa in both brands | "Like the chat widget" (brief §6) |
+| D19 | Dates follow the bootstrap's `calendar` / `time_zone` (Iran: Jalali, Asia/Tehran; International: Gregorian, the visitor's zone), like the chat; Persian digits in fa in both brands. The browser's own picker (no slots, D16) takes its time in the same zone, and step 1 names the zone, in the widget's language, when the device's clock is another one (2026-12-23) | "Like the chat widget" (brief §6) |
 | D20 | WebYar footer: the designed mark + «قدرت گرفته از» + bold «وب‌یار»; Respok: "Powered by" + the Thread/Open lockup; every production variant (logo image, custom text, text only, empty row) still works | Exact design, nothing lost |
 | D21 | Summary chip keys `summary_phone` / `summary_video` | Pixel-exact 18 |
 | D22 | `rtc_v1_unsupported`: screen-12 layout, title `rtc_unsupported`, End call + Request callback | Above |
@@ -509,8 +509,18 @@ new setting; a widget file cached from before works with the new server, and the
   "Open the call / Your call is open in another tab" (`call_elsewhere`): pressed, the call goes on there and the page
   that held it lets go without a cancel, with the same offer. Without the channel, LiveKit's disconnect reason
   `DUPLICATE_IDENTITY` does the same.
+- **The sound of the wait**: a gesture starts it only while the browser holds it back (`needsGesture`), so typing or
+  scrolling never starts it again. Muted is the music element's own `muted` too (iOS takes no volume from a page). The
+  sound button does what it showed when it was pressed.
+- **The page**: `page_url` and `page_title` are read when the visitor calls (a single-page site changes them without a
+  load). Their length never refuses a call or a callback: the server keeps an address over 2,000 characters without
+  its query (none when the page alone is longer) and a title's first 500 characters.
+- **The rating**: the comment box takes the server's 1,000 characters, and an answer that comes after the visitor left
+  that call changes nothing of the next one's.
 
-Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs}.test.ts` and `src/test/calls/callStateGuards.test.ts`.
+Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs,WaitSound,Digits}.test.ts`,
+`src/test/callWidget/{ratingOnceAndTexts,visitorPageUrl,pagePrivacyAndCallbackFailure}.test.ts` and
+`src/test/calls/callStateGuards.test.ts`.
 
 ## Reported to the owner (decided here, reversible later)
 

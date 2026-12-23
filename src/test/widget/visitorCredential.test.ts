@@ -63,7 +63,7 @@ function buildApp() {
   // server/index.ts: the body parser, then cookies, then the widget mounts.
   app.use(jsonBodyParser());
   app.use(cookieParser());
-  app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), sec.widgetBootstrapGlobalCeiling, sec.widgetBootstrapRateLimiter);
+  app.use(['/api/widget/bootstrap', '/api/widget/boot'], widgetCorsMiddleware(), sec.widgetBootstrapRateLimiter, sec.widgetBootstrapGlobalCeiling);
   app.use('/api/widget', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.widgetWorkspaceRateLimiter, sec.widgetSessionRateLimiter, widgetRouter);
   return app;
 }

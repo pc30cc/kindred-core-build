@@ -3,7 +3,8 @@
  *
  * Production: run as a separate process/container (Dockerfile.worker).
  * Local dev: server/index.ts can also boot this loop in-process when
- * AI_KB_WORKER_INPROC=1 (default off) — same processor, no duplication.
+ * AI_KB_INTELLIGENCE_WORKER_INPROC=1 (or the deprecated
+ * AI_KB_WORKER_INPROC=1; both default off) — same processor, no duplication.
  *
  * The worker polls public.ai_kb_jobs for queued rows, claims one with a
  * conditional UPDATE (status='queued' -> 'running'), then runs the
@@ -245,7 +246,7 @@ export function startAiKbWorker(envOverride?: Partial<WorkerEnv>) {
   const sb = createWorkerClient(env);
   const queue: JobQueueProvider = new DbJobQueueProvider(sb);
   const standalone = process.env.AI_KB_WORKER_STANDALONE === '1';
-  const inproc = process.env.AI_KB_WORKER_INPROC === '1';
+  const inproc = process.env.AI_KB_INTELLIGENCE_WORKER_INPROC === '1' || process.env.AI_KB_WORKER_INPROC === '1';
   log('started', {
     workerId: env.workerId,
     interval: POLL_INTERVAL_MS,

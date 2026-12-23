@@ -64,11 +64,12 @@ function makeReqRes() {
     serverConfig: { supabaseUrl: "http://stub", supabaseServiceRoleKey: "key" },
   } as unknown as Request;
   let statusCode: number | undefined;
+  let jsonBody: unknown;
   const res = {
     status(code: number) { statusCode = code; return res; },
-    json() { return res; },
+    json(b: unknown) { jsonBody = b; return res; },
   } as unknown as Response;
-  return { req, res, getStatus: () => statusCode };
+  return { req, res, getStatus: () => statusCode, getBody: () => jsonBody };
 }
 
 describe("enforceMaxVisitorsLimitIfNewThisMonth — runtime behavior", () => {
@@ -117,12 +118,14 @@ describe("enforceMaxVisitorsLimitIfNewThisMonth — runtime behavior", () => {
       error: null,
     });
     const sb = makeSupabaseStub({ data: null, error: null });
-    const { req, res, getStatus } = makeReqRes();
+    const { req, res, getStatus, getBody } = makeReqRes();
     const ok = await enforceMaxVisitorsLimitIfNewThisMonth(
       req, res, sb, "ws-vis-3", "visitor-3",
     );
     expect(ok).toBe(false);
     expect(getStatus()).toBe(403);
+    // The caller is a visitor of the site: not told the workspace's plan.
+    expect(getBody()).toEqual({ error: "Limit reached: max_visitors", feature: "max_visitors", upgrade_required: true });
   });
 
   it("evaluates the workspace argument, ignoring a spoofed body workspaceId", async () => {

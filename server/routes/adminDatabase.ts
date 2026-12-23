@@ -11,10 +11,11 @@
  *
  * No edge functions — this is Express-only, per project architecture rules.
  */
-import { Router, type Request, type Response } from 'express';
+import { json, Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../config.js';
+import { LARGE_JSON_BODY_LIMIT } from '../middleware/bodyParsers.js';
 import { getServiceClient } from '../supabase.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -52,6 +53,11 @@ import {
 } from '../services/backup/databaseBackupSettings.js';
 
 export const adminDatabaseRouter = Router();
+
+// A JSON backup is rows, not one long string, so the app's parser would refuse
+// a large one: it leaves this path alone (OWN_BODY_PATHS), and the body is
+// read here, behind adminRouter's gate.
+adminDatabaseRouter.use('/restore', json({ limit: LARGE_JSON_BODY_LIMIT, inflate: false }));
 
 function serverConfigOf(req: Request): ServerConfig {
   return (req as Request & { serverConfig?: ServerConfig }).serverConfig as ServerConfig;

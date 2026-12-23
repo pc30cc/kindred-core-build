@@ -12,6 +12,8 @@
  *     grant found revoked is marked errored and left out.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import { createFakeDb, type FakeDb, type Row } from '../commerce/support/fakeSupabase';
@@ -265,6 +267,29 @@ describe('with both mailboxes connected', () => {
     const res = await request(app()).get(`/api/email-inbox/${WS}/changes?since=5&provider=yahoo`);
     expect(res.body).toEqual({ historyId: null, threadIds: [], contentThreadIds: [], reset: true });
     expect(gmail.calls).toEqual([]);
+  });
+
+  it('staging a file: who may is decided before its bytes are read', async () => {
+    connect('yahoo');
+    state.moduleAllowed = false;
+    const server = http.createServer(app()).listen(0);
+    try {
+      // 20 MB are announced and never sent: only an answer that does not wait
+      // for them can arrive.
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request({
+          port: (server.address() as AddressInfo).port, method: 'POST', path: `/api/email-inbox/${WS}/attachments?filename=a.bin&provider=yahoo`,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(20 * 1024 * 1024) },
+        }, (res) => { resolve(res.statusCode ?? 0); req.destroy(); });
+        req.on('error', reject);
+        req.setTimeout(3_000, () => { req.destroy(new Error('the route waited for the body')); });
+        req.flushHeaders();
+      });
+      expect(status).toBe(403);
+    } finally {
+      state.moduleAllowed = true;
+      server.close();
+    }
   });
 
   it('staging and sending go to the named mailbox', async () => {

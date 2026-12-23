@@ -112,13 +112,14 @@ vi.mock('../../../server/services/webAnalytics/pageViews.js', () => ({ recordVis
 
 const { verifyConversationOwnership } = await import('../../../server/services/widget/security.js');
 const attachments = await import('../../../server/routes/widgetAttachments.js');
+const { jsonBodyParser } = await import('../../../server/middleware/bodyParsers.js');
 const { widgetCallbacksRouter } = await import('../../../server/routes/widgetCallbacks.js');
 const { visitorRouter } = await import('../../../server/routes/visitors.js');
 
 const config = { supabaseUrl: 'https://x.test', supabaseServiceRoleKey: 'k' } as never;
 const app = express();
 app.use((req, _res, next) => { (req as unknown as Row).serverConfig = config; next(); });
-app.use(express.json());
+app.use(jsonBodyParser());
 app.use('/api/widget/attachments', attachments.widgetAttachmentsRouter);
 app.use('/api/widget/callback', widgetCallbacksRouter);
 app.use('/api/visitors', visitorRouter);
@@ -262,6 +263,40 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
     expect((await call('POST', `/api/widget/attachments/${row.id}/upload`, { data: 'AAAA' })).status).toBe(200);
     expect(state.uploads).toBe(1);
   });
+
+  it('the upload’s body is read after those checks, and only as much as the reserved file takes', async () => {
+    const parsed = vi.spyOn(JSON, 'parse');
+    const upload = async (row: Row, body: Row) => {
+      parsed.mockClear();
+      const answer = await call('POST', `/api/widget/attachments/${row.id}/upload`, body);
+      // This test's own reading of the answer is one of them; the body would be the large one.
+      return { status: answer.status, body: answer.body, read: Math.max(0, ...parsed.mock.calls.map(([t]) => String(t).length)) };
+    };
+    const bytes = 300_000;
+    const data = Buffer.alloc(bytes, 7).toString('base64');
+    state.visitor = OTHER_VISITOR;
+    expect(await upload(attachment({ status: 'uploading', size_bytes: bytes }), { data })).toMatchObject({ status: 403 });
+    state.visitor = VISITOR;
+    const taken = await upload(attachment({ status: 'uploaded', size_bytes: bytes }), { data });
+    expect(taken.status).toBe(409);
+    expect(taken.read).toBeLessThan(1000);
+    const small = await upload(attachment({ status: 'uploading', size_bytes: 1000 }), { data });
+    expect(small).toMatchObject({ status: 413, body: { error: 'Uploaded size exceeds declared size' } });
+    expect(small.read).toBeLessThan(1000);
+    // A file is one string: a list of values in its place is not read as JSON.
+    const list = await upload(attachment({ status: 'uploading', size_bytes: bytes }), { data: Array.from({ length: 50_000 }, () => ({})) as unknown as string });
+    expect(list.status).toBe(413);
+    expect(list.read).toBeLessThan(1000);
+    expect(state.uploads).toBe(0);
+    parsed.mockRestore();
+
+    // The exact size still fits, up to the widget's largest file (25 MB).
+    expect((await call('POST', `/api/widget/attachments/${attachment({ status: 'uploading', size_bytes: bytes }).id}/upload`, { data })).status).toBe(200);
+    const max = 25 * 1024 * 1024;
+    const largest = Buffer.alloc(max, 7).toString('base64');
+    expect((await call('POST', `/api/widget/attachments/${attachment({ status: 'uploading', size_bytes: max }).id}/upload`, { data: largest })).status).toBe(200);
+    expect(state.uploads).toBe(2);
+  }, 30_000);
 
   it('only the uploader downloads an unbound file; never an operator’s team-chat file', async () => {
     const mine = attachment();

@@ -6,15 +6,19 @@
  * broken launcher). The bootstrap says the widget is off, so the loader takes
  * the launcher away; every other widget path answers 403 IP_BLOCKED with CORS;
  * the preflight passes. Paths that are not the widget's keep the plain 403.
+ *
+ * And a listed address blocks its caller however it is spelled in the list.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const list = vi.hoisted(() => ({ rows: [] as Array<{ ip_address: string; blocked_until: string | null }> }));
 
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
     from: () => {
       const b: any = {
         select: () => b, or: () => b, order: () => b,
-        range: () => Promise.resolve({ data: [{ ip_address: '203.0.113.9', blocked_until: null }], error: null, count: 1 }),
+        range: () => Promise.resolve({ data: list.rows, error: null, count: list.rows.length }),
       };
       return b;
     },
@@ -47,7 +51,10 @@ async function run(path: string, opts: { method?: string; origin?: string; ip?: 
 }
 
 describe('V-37: a blocked visitor gets an answer, not a broken widget', () => {
-  beforeEach(() => { __resetIpBlocklistForTests(); });
+  beforeEach(() => {
+    __resetIpBlocklistForTests();
+    list.rows = [{ ip_address: '203.0.113.9', blocked_until: null }];
+  });
 
   it('the bootstrap (both paths) says the widget is off, readable by the page', async () => {
     for (const path of ['/api/widget/boot', '/api/widget/bootstrap']) {
@@ -82,5 +89,26 @@ describe('V-37: a blocked visitor gets an answer, not a broken widget', () => {
   it('an address that is not blocked passes', async () => {
     const r = await run('/api/widget/boot', { ip: '198.51.100.1', origin: 'https://shop.example' });
     expect(r.passed).toBe(true);
+  });
+});
+
+describe('a listed address, however it is spelled', () => {
+  beforeEach(() => { __resetIpBlocklistForTests(); });
+  const blocked = async (ip: string) => !(await run('/api/conversations', { ip })).passed;
+
+  it('blocks the caller the server sees under its one canonical form', async () => {
+    list.rows = ['2A01:04F8:0:0::1', '::FFFF:198.51.100.7', ' 198.51.100.8 '].map((ip_address) => ({ ip_address, blocked_until: null }));
+    expect(await blocked('2a01:4f8::1')).toBe(true);
+    expect(await blocked('198.51.100.7')).toBe(true);
+    expect(await blocked('198.51.100.8')).toBe(true);
+    expect(await blocked('2a01:4f8::2')).toBe(false);
+  });
+
+  it('two spellings of one address keep the block that lasts longest', async () => {
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    list.rows = [{ ip_address: '2a01:4f8::1', blocked_until: null }, { ip_address: '2A01:4F8:0::1', blocked_until: soon }];
+    expect(await blocked('2a01:4f8::1')).toBe(true);
+    vi.useFakeTimers({ now: Date.now() + 120_000, toFake: ['Date'] });
+    try { expect(await blocked('2a01:4f8::1')).toBe(true); } finally { vi.useRealTimers(); }
   });
 });

@@ -170,12 +170,13 @@ describe('widgetapi-4: only the signed visitor proves the conversation is theirs
 });
 
 describe('the plan\'s max_concurrent_calls (migration 302)', () => {
-  it('at the limit the accept is refused with the plan\'s numbers; nothing is made and the invitation stays open', async () => {
+  it('at the limit the accept is refused, the visitor not told the plan\'s numbers; nothing is made and the invitation stays open', async () => {
     plan.limit = 1;
     db.call_sessions = [{ id: 'other-call', workspace_id: WS, state: 'active' }];
     const r = await join(signedAs(VISITOR));
     expect(r.status).toBe(503);
-    expect(r.body).toMatchObject({ error: 'provider_not_ready', details: { kind: 'plan_limit_reached', limit: 1, used: 1 } });
+    expect(r.body).toMatchObject({ error: 'provider_not_ready' });
+    expect(r.body.details).toEqual({ kind: 'plan_limit_reached' });
     expect(db.call_sessions.map((s) => s.id)).toEqual(['other-call']);
     expect(db.call_invitations[0]).toMatchObject({ status: 'pending', call_session_id: null });
     // A call freed, and the same invitation joins.

@@ -2,8 +2,9 @@
  * Data Hub source-sync worker.
  *
  * Two execution modes (DB-backed jobs are the source of truth in BOTH):
- *   1. In-process polling (AI_KB_WORKER_INPROC=1) — convenient for dev/Coolify
- *      single-container setups. Started from server/index.ts.
+ *   1. In-process polling (AI_SOURCE_SYNC_WORKER_INPROC=1, or the deprecated
+ *      AI_KB_WORKER_INPROC=1) — convenient for dev/Coolify single-container
+ *      setups. Started from server/index.ts.
  *   2. Standalone (future) — same code can run from a worker container; no
  *      frontend or HTTP dependency.
  *
@@ -38,6 +39,16 @@ function clampInt(v: string | undefined, def: number, min: number, max: number):
 
 let started = false;
 let stopping = false;
+
+/**
+ * Whether this API process runs source-sync jobs itself: the flag of its own,
+ * or the deprecated one it shares with the intelligence worker. Read here and
+ * nowhere else, and never set by code: AI_KB_WORKER_INPROC also starts the
+ * intelligence worker (server/index.ts).
+ */
+export function sourceSyncRunsInProcess(): boolean {
+  return process.env.AI_SOURCE_SYNC_WORKER_INPROC === '1' || process.env.AI_KB_WORKER_INPROC === '1';
+}
 
 export function startInProcessSourceWorker(config: ServerConfig): void {
   if (started) return;
@@ -376,7 +387,7 @@ async function runFileIngestJobWrapper(config: ServerConfig, job: SourceSyncJob)
 export function getWorkerInfo() {
   return {
     workerId: WORKER_ID,
-    inProcess: process.env.AI_KB_WORKER_INPROC === '1',
+    inProcess: sourceSyncRunsInProcess(),
     pollIntervalMs: POLL_INTERVAL_MS,
     lockTtlSeconds: LOCK_TTL_SECONDS,
     started,

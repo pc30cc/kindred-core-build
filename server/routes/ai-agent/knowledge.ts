@@ -19,7 +19,7 @@ import { syncKnowledgeSource, rebuildWorkspaceIndex, getKnowledgeIndexStatus } f
 import { buildTrainOverview, listChunks, rebuildSingleSource } from '../../services/ai-agent/train.js';
 import { resolveAiAgentDataLimits, countSourceJobsThisMonth } from '../../services/ai-agent/limits.js';
 import { enqueueSourceSyncJob, cancelSourceSyncJob } from '../../services/ai-agent/sourceJobs.js';
-import { processOne as processOneSourceJob, getWorkerInfo } from '../../services/ai-agent/sourceWorker.js';
+import { processOne as processOneSourceJob, getWorkerInfo, sourceSyncRunsInProcess } from '../../services/ai-agent/sourceWorker.js';
 import { generatePendingCandidates } from '../../services/ai-agent/learning/generator.js';
 import { normalizeQuestion } from '../../services/ai-agent/learning/normalize.js';
 import {
@@ -387,7 +387,7 @@ knowledgeRouter.post('/knowledge-index/rebuild-source', async (req: Request, res
     const job = await enqueueSourceSyncJob(config, {
       workspaceId, sourceId: src.id, jobType: 'website_rebuild', createdBy: auth.userId,
     });
-    if (process.env.AI_KB_WORKER_INPROC === '1') {
+    if (sourceSyncRunsInProcess()) {
       setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
     }
     return res.json({ ok: true, jobId: job.id, status: 'queued' });
@@ -1083,7 +1083,7 @@ knowledgeRouter.delete('/data-sources/:id', async (req: Request, res: Response) 
 });
 
 // Manual sync trigger — enqueues a DB-backed sync job (ai_source_sync_jobs).
-// If AI_KB_WORKER_INPROC=1 the local server will pick it up immediately;
+// If this process runs them (sourceSyncRunsInProcess) the local server will pick it up immediately;
 // otherwise a standalone worker can claim it.
 knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -1134,7 +1134,7 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
     metadata: { job_id: job.id },
   }, sb);
   // In-process opportunistic kick.
-  if (process.env.AI_KB_WORKER_INPROC === '1') {
+  if (sourceSyncRunsInProcess()) {
     setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
   }
   return res.json({ ok: true, jobId: job.id, status: job.status, bypass: auth.isAdmin || undefined, worker: getWorkerInfo() });
@@ -1178,7 +1178,7 @@ knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, 
     message: auth.isAdmin ? 'Retry sync job queued (admin bypass)' : 'Retry sync job queued',
     metadata: { job_id: created.id, retry: true },
   }, sb);
-  if (process.env.AI_KB_WORKER_INPROC === '1') {
+  if (sourceSyncRunsInProcess()) {
     setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
   }
   return res.json({ ok: true, jobId: created.id, status: created.status, retried: true, bypass: auth.isAdmin || undefined, worker: getWorkerInfo() });

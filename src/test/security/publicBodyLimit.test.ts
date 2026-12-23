@@ -1,18 +1,18 @@
 // @vitest-environment node
 /**
- * Audit widgetapi-1: the JSON body parser runs before the IP block, the abuse
- * check, every rate limiter and every auth check, so its limit is what any
- * anonymous client may make the backend parse. body-parser counts `limit` on
- * the INFLATED bytes, so a small gzip body used to become a 50 MB parse.
+ * The JSON body parser itself (who may send more is middleware/bodyGate.ts,
+ * bodyGate.test.ts). body-parser counts `limit` on the INFLATED bytes, so a
+ * small gzip body used to become a 50 MB parse.
  *
+ * - 64 KB on every path unless the caller was identified first;
  * - an oversized body on a public route is a 413 before any handler runs,
  *   with or without a Content-Length;
  * - a compressed body (a gzip bomb) is refused, without inflating it, on every
  *   route but the provider webhooks;
- * - real widget payloads (a 5,000-character message, an attachment upload)
- *   still pass;
- * - server/index.ts mounts the parser before ipBlock and the abuse check, and
- *   skips the raw-body webhook routes.
+ * - real widget payloads (a 5,000-character message, a page journey) still
+ *   pass; the attachment upload and the raw-bytes routes read their own body;
+ * - server/index.ts mounts the parser behind the IP block, the abuse check and
+ *   the body gate, and skips the raw-body webhook routes.
  */
 import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
@@ -26,9 +26,9 @@ import type { AddressInfo } from 'node:net';
 import {
   jsonBodyParser,
   jsonBodyClassOf,
+  allowLargeJsonBody,
   PUBLIC_JSON_BODY_LIMIT,
-  WIDGET_ATTACHMENT_UPLOAD_BODY_LIMIT,
-  PANEL_JSON_BODY_LIMIT,
+  PUBLIC_JSON_BODY_BYTES,
 } from '../../../server/middleware/bodyParsers';
 
 const handler = vi.fn((req: express.Request, res: express.Response) => {
@@ -37,6 +37,8 @@ const handler = vi.fn((req: express.Request, res: express.Response) => {
 
 function buildApp() {
   const app = express();
+  // What middleware/bodyGate.ts does for a caller it has identified.
+  app.use((req, _res, next) => { if (req.headers['x-test-identified']) allowLargeJsonBody(req); next(); });
   app.use(jsonBodyParser());
   app.all('*', handler);
   // The same contract as server/index.ts's final error handler: a client
@@ -104,6 +106,13 @@ describe('which limit a path gets', () => {
     ['/API/widget/Attachments/abc/upload/', 'widget-attachment-upload'],
     ['/api/widget/attachments/init', 'public'],
     ['/webhooks/gmail/push', 'webhook'],
+    ['/internal/channels/telegram/inbound', 'internal'],
+    ['/internal/channels/media-ingest', 'own'],
+    ['/internal/channels/yahoo/attachment-ingest', 'own'],
+    ['/api/email-inbox/0b6b3c8e-0000-4000-8000-000000000000/attachments', 'own'],
+    ['/api/admin/database/restore', 'own'],
+    ['/api/admin/database/purge', 'panel'],
+    ['/api/email-inbox/0b6b3c8e-0000-4000-8000-000000000000/send', 'panel'],
     ['/api/widget-settings/ws/fab-image', 'panel'],
     ['/api/visitor-intel/network/batch', 'panel'],
     ['/api/realtime/operator-presence', 'panel'],
@@ -113,11 +122,8 @@ describe('which limit a path gets', () => {
     expect(jsonBodyClassOf(p)).toBe(cls);
   });
 
-  it('the attachment upload limit holds the widget\'s largest file (25 MB) as base64', () => {
-    const maxFile = 25 * 1024 * 1024; // widgetAttachments.ts HARD_MAX_BYTES
-    const body = Math.ceil(maxFile / 3) * 4 + '{"data":""}'.length;
-    expect(bytes.parse(WIDGET_ATTACHMENT_UPLOAD_BODY_LIMIT)).toBeGreaterThanOrEqual(body);
-    expect(bytes.parse(WIDGET_ATTACHMENT_UPLOAD_BODY_LIMIT)).toBeLessThan(bytes.parse(PANEL_JSON_BODY_LIMIT));
+  it('the public limit is the same number in both of its forms', () => {
+    expect(bytes.parse(PUBLIC_JSON_BODY_LIMIT)).toBe(PUBLIC_JSON_BODY_BYTES);
   });
 });
 
@@ -144,9 +150,11 @@ describe('oversized and compressed bodies on public routes', () => {
     const bomb = zlib.gzipSync(Buffer.from(zeros(50 * 1024 * 1024)), { level: 9 });
     expect(bomb.length).toBeLessThan(200 * 1024);
     const inflate = vi.spyOn(zlib, 'createGunzip');
-    for (const p of ['/api/widget/message', '/api/widget/attachments/abc/upload', '/api/conversations/x/send-message']) {
-      const status = await rawPost(p, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, bomb);
-      expect(status, p).toBe(415);
+    for (const p of ['/api/widget/message', '/api/conversations/x/send-message', '/internal/channels/telegram/inbound']) {
+      for (const identified of [{}, { 'X-Test-Identified': '1' }]) {
+        const status = await rawPost(p, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', ...identified }, bomb);
+        expect(status, p).toBe(415);
+      }
     }
     expect(inflate).not.toHaveBeenCalled();
     inflate.mockRestore();
@@ -195,16 +203,25 @@ describe('real payloads still pass', () => {
     expect(res.status).toBe(200);
   });
 
-  it('a widget attachment upload of several MB of base64', async () => {
+  it('a widget attachment upload is left for its route to read', async () => {
+    handler.mockClear();
     const data = Buffer.alloc(3 * 1024 * 1024, 7).toString('base64');
     const res = await request(app).post('/api/widget/attachments/abc/upload').send({ data });
     expect(res.status).toBe(200);
+    expect(handler.mock.calls[0][0].body).toBeUndefined();
   });
 
-  it('a panel upload above 64 KB is not held to the public limit', async () => {
+  it('a panel upload above 64 KB is read for an identified caller only', async () => {
     const data = Buffer.alloc(2 * 1024 * 1024, 7).toString('base64');
-    const res = await request(app).post('/api/conversation-attachments/upload').send({ workspace_id: 'w', data });
-    expect(res.status).toBe(200);
+    const upload = () => request(app).post('/api/conversation-attachments/upload');
+    expect((await upload().set('X-Test-Identified', '1').send({ workspace_id: 'w', data })).status).toBe(200);
+    expect((await upload().send({ workspace_id: 'w', data })).status).toBe(413);
+  });
+
+  it('a provider webhook of more than 64 KB is large because of its data, not a list of values', async () => {
+    const push = (message: unknown) => request(app).post('/webhooks/gmail/push').send({ message, subscription: 's' });
+    expect((await push({ data: 'A'.repeat(300_000), messageId: '1' })).status).toBe(200);
+    expect((await push(Array.from({ length: 50_000 }, () => ({})))).status).toBe(413);
   });
 
   it('a gzip body to a provider webhook is still inflated', async () => {
@@ -228,10 +245,14 @@ describe('server/index.ts mount order', () => {
     return i;
   };
 
-  it('parses bodies with jsonBodyParser before the IP block and the abuse check, and nowhere else', () => {
+  it('parses bodies with jsonBodyParser behind the IP block, the abuse check and the body gate, and nowhere else', () => {
     const parser = at('return parseJsonBody(req, res, next);');
-    expect(parser).toBeLessThan(at("app.use('/api/', ipBlockMiddleware());"));
-    expect(parser).toBeLessThan(at("app.use('/api/', abuseDetectionMiddleware());"));
+    // The gate reads the session cookie, and hands over to the parser.
+    expect(at('app.use(cookieParser());')).toBeLessThan(at("app.use('/api/', ipBlockMiddleware());"));
+    expect(at("app.use('/api/', ipBlockMiddleware());")).toBeLessThan(parser);
+    expect(at("app.use('/api/', abuseDetectionMiddleware());")).toBeLessThan(parser);
+    expect(at('return gateJsonBody(req, res, (err?: unknown) => {')).toBeLessThan(parser);
+    expect(at("app.use('/api/health', healthRouter);")).toBeLessThan(at("app.use('/api/', ipBlockMiddleware());"));
     expect(src).not.toMatch(/^\s*app\.use\([^\n]*express\.(json|urlencoded)\(/m);
   });
 

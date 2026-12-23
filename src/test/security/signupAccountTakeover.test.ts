@@ -229,6 +229,7 @@ vi.mock('../../../server/middleware/security.js', () => ({
   sessionActionRateLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
   checkBruteForce: async () => ({ blocked: false, failCount: 0 }),
   recordLoginAttempt: vi.fn(),
+  forgetLoginFailures: vi.fn(),
   verifyCaptcha: async () => ({ success: true }),
   logSecurityEvent: (...a: unknown[]) => (logSecurityEventMock as (...args: unknown[]) => Promise<void>)(...a),
 }));

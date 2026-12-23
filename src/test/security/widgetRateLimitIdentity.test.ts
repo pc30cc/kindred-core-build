@@ -16,9 +16,13 @@
  *     the CORS headers of a normal answer for an allowed origin (none for a
  *     refused one), with Retry-After exposed; the same for the call widget's
  *     pre-auth limiters;
- *   - the per-IP and per-process caps are read from the environment.
+ *   - the per-IP and per-process caps are read from the environment;
+ *   - a process ceiling counts only what the per-IP limiter admitted, so one
+ *     address can never use up the allowance of everybody else.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
@@ -61,10 +65,10 @@ function buildApp() {
   });
   app.use(jsonBodyParser());
   app.use(cookieParser());
-  app.use('/api/widget/bootstrap', widgetCorsMiddleware(), sec.widgetBootstrapGlobalCeiling, sec.widgetBootstrapRateLimiter);
+  app.use('/api/widget/bootstrap', widgetCorsMiddleware(), sec.widgetBootstrapRateLimiter, sec.widgetBootstrapGlobalCeiling);
   app.use('/api/widget', widgetCorsMiddleware(), sec.widgetRateLimiter, sec.widgetWorkspaceRateLimiter, sec.widgetSessionRateLimiter, widgetRouter);
   app.use('/api/call-widget', callWidgetCors);
-  app.use('/api/call-widget/bootstrap', sec.callWidgetBootstrapGlobalCeiling, sec.callWidgetBootstrapRateLimiter);
+  app.use('/api/call-widget/bootstrap', sec.callWidgetBootstrapRateLimiter, sec.callWidgetBootstrapGlobalCeiling);
   app.use('/api/call-widget', sec.widgetRateLimiter, sec.widgetWorkspaceRateLimiter, sec.callWidgetSessionRateLimiter, (_req, res) => {
     res.json({ status: 'ok' });
   });
@@ -351,6 +355,62 @@ describe('pre-auth and per-IP caps: environment, 429 body, CORS', () => {
     expect(busy.status).toBe(429);
     expect(busy.body.code).toBe('PREAUTH_GLOBAL_LIMIT');
     expect(busy.headers['access-control-allow-origin']).toBe('https://calls.example');
+  });
+});
+
+describe('a process ceiling counts only what the per-IP limiter admitted', () => {
+  // The mounts of server/index.ts, by the names they carry there, over the
+  // real limiters: the order under test is the shipped one.
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../server/index.ts'), 'utf8');
+  const mounts = src.split('\n').filter((line) => /^app\.use\(.*GlobalCeiling/.test(line));
+  const chain = (line: string): string[] => line.match(/\b\w+(?:RateLimiter|GlobalCeiling)\b/g) ?? [];
+
+  afterEach(() => {
+    delete process.env.WIDGET_BOOTSTRAP_PER_IP_PER_MIN;
+    delete process.env.WIDGET_BOOTSTRAP_GLOBAL_PER_MIN;
+    delete process.env.CALL_WIDGET_BOOTSTRAP_PER_IP_PER_MIN;
+    delete process.env.CALL_WIDGET_BOOTSTRAP_GLOBAL_PER_MIN;
+  });
+
+  it('every ceiling of server/index.ts runs after its own per-IP limiter', () => {
+    const order = Object.fromEntries(mounts.map((line) => {
+      const names = chain(line);
+      const ceiling = names.find((n) => n.endsWith('GlobalCeiling'))!;
+      return [ceiling, names.indexOf(ceiling) - names.indexOf(ceiling.replace('GlobalCeiling', 'RateLimiter'))];
+    }));
+    expect(order).toEqual({
+      widgetBootstrapGlobalCeiling: 1,
+      publicKbGlobalCeiling: 1,
+      visitorPreAuthGlobalCeiling: 1,
+      callWidgetBootstrapGlobalCeiling: 1,
+    });
+  });
+
+  it.each([
+    ['chat widget', 'widgetBootstrapGlobalCeiling', 'WIDGET_BOOTSTRAP'],
+    ['call widget', 'callWidgetBootstrapGlobalCeiling', 'CALL_WIDGET_BOOTSTRAP'],
+  ])('%s: requests refused for one address leave the other visitors served', async (_name, ceiling, env) => {
+    const names = chain(mounts.find((line) => line.includes(ceiling))!);
+    const limited = express();
+    limited.set('trust proxy', 'loopback, linklocal, uniquelocal');
+    limited.use('/', ...names.map((n) => (sec as unknown as Record<string, express.RequestHandler>)[n]), (_req, res) => { res.json({ ok: true }); });
+    const from = (ip: string) => request(limited).get('/').set('X-Forwarded-For', ip);
+
+    // A fresh window for the ceiling, whatever the tests before it counted.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 7_200_000 });
+    process.env[`${env}_PER_IP_PER_MIN`] = '3';
+    process.env[`${env}_GLOBAL_PER_MIN`] = '10';
+    const busy = freshIp();
+    const answers: number[] = [];
+    for (let i = 0; i < 30; i++) answers.push((await from(busy)).status);
+    expect(answers.filter((s) => s === 200)).toHaveLength(3);
+    expect((await from(freshIp())).status).toBe(200);
+
+    // The ceiling itself still holds over many addresses: 3 + 1 so far.
+    for (let i = 0; i < 6; i++) expect((await from(freshIp())).status).toBe(200);
+    const over = await from(freshIp());
+    expect(over.status).toBe(429);
+    expect(over.body.code).toBe('PREAUTH_GLOBAL_LIMIT');
   });
 });
 

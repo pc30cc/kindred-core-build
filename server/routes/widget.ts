@@ -2396,7 +2396,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // above) intentionally bypass the cap. workspace_id has already
       // been resolved via resolveWorkspaceId() + widget token checks.
       {
-        const ok = await enforceMaxConversationsLimit(req, res, workspaceId);
+        const ok = await enforceMaxConversationsLimit(req, res, workspaceId, { visitor: true });
         if (!ok) return;
       }
 
@@ -4559,7 +4559,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       overQuota = allowance.reason === 'limit_reached';
     }
     if (!overQuota) {
-      const ok = await enforceMaxConversationsLimit(req, res, workspace_id);
+      const ok = await enforceMaxConversationsLimit(req, res, workspace_id, { visitor: true });
       if (!ok) return;
     }
   }

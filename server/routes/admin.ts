@@ -10,6 +10,7 @@ import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { z } from 'zod';
 import { issueRecoveryEmail } from '../services/auth-email.js';
+import { forgetLoginFailures } from '../middleware/security.js';
 import { redactEmailLogRows } from '../services/email/redactLogMetadata.js';
 import { deleteFile, deleteForOwner } from '../services/storage/index.js';
 import { adminWidgetRouter } from './adminWidget.js';
@@ -298,6 +299,10 @@ adminRouter.post('/change-password', async (req, res) => {
     if (error) {
       return res.status(500).json({ error: error.message });
     }
+    // The person can use it at once. The password is saved already, so a
+    // failed look-up only leaves the lock to end by itself.
+    const person = await findIdentityById(config, userId).catch(() => null);
+    forgetLoginFailures(person?.email);
 
     res.json({ success: true });
   } catch (err: unknown) {

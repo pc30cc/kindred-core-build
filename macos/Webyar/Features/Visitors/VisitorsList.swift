@@ -205,7 +205,7 @@ struct VisitorRow: View {
     }
 
     private func whereLine(_ s: Strings) -> String {
-        let place = VisitorText.location(visitor.geo) ?? s["visitorsUnknownLocation"]
+        let place = VisitorText.location(visitor.geo, s) ?? s["visitorsUnknownLocation"]
         guard let at = visitor.lastActivityAt else { return place }
         return place + " · " + VisitorText.ago(at, now: now, s)
     }

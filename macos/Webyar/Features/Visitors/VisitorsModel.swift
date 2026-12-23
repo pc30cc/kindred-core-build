@@ -393,7 +393,7 @@ enum VisitorText {
     }
 
     /// City, the province for Iran, country.
-    static func location(_ g: VisitorGeoInfo?) -> String? {
+    static func location(_ g: VisitorGeoInfo?, _ s: Strings) -> String? {
         guard let g else { return nil }
         var region: String?
         if let r = g.region, r != g.city, g.countryCode == "IR" { region = r }
@@ -402,7 +402,7 @@ enum VisitorText {
             guard let p, !p.trimmingCharacters(in: .whitespaces).isEmpty, !parts.contains(p) else { continue }
             parts.append(p)
         }
-        return parts.isEmpty ? nil : parts.joined(separator: "، ")
+        return parts.isEmpty ? nil : parts.joined(separator: s.isRightToLeft ? "، " : ", ")
     }
 
     static func ago(_ at: Date, now: Date, _ s: Strings) -> String {

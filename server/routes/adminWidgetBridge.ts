@@ -415,9 +415,10 @@ adminWidgetBridgeRouter.delete('/contacts/:id', handle(async (req, res) => {
 
 // Replies are read on demand: opening a conversation asks the worker to visit
 // that site once and read its widget's message list. A request within 30 s of
-// the last finished check, or while one is pending, adds nothing.
+// the last finished check, or while one is pending, adds nothing. A site that
+// was turned off is not visited: its check waits until it is on again.
 const checkColumns = `check_requested_at,checked_at,
-  (check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at)) AS checking`;
+  (enabled AND check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at)) AS checking`;
 adminWidgetBridgeRouter.post('/contacts/:id/check', handle(async (req, res) => {
   const id = uuid.safeParse(req.params.id);
   if (!id.success) { res.status(400).json({ error: 'invalid_contact' }); return; }

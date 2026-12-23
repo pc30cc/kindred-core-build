@@ -945,6 +945,28 @@ describe('replies on demand', () => {
     expect(await checking(contact.id)).toBe(false);
     expect(await store().claim()).toBeNull();
   });
+  it('a check ended by a settings change stays asked for', async () => {
+    const contact = await connected();
+    await store().release(contact, null);
+    await request(app).post(api(`/contacts/${contact.id}/check`)).expect(200);
+    const visit = (await store().claim())!;
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    await store().release(visit, 'connection_stopped');
+    expect(await checking(contact.id)).toBe(true);
+    await store().release((await store().claim())!, null);
+    expect(await checking(contact.id)).toBe(false);
+  });
+  it('a site turned off is not shown as being checked; its check is made once it is on again', async () => {
+    const contact = await connected();
+    await request(app).post(api(`/contacts/${contact.id}/check`)).expect(200);
+    await store().release(contact, 'unsupported_widget');
+    expect(await checking(contact.id)).toBe(false);
+    expect(await store().claim()).toBeNull();
+    await request(app).patch(api(`/contacts/${contact.id}`)).send({ enabled: true }).expect(200);
+    expect(await checking(contact.id)).toBe(true);
+    await store().release((await store().claim())!, null);
+    expect(await checking(contact.id)).toBe(false);
+  });
   it('a failed check leaves the site its place in the campaign', async () => {
     await request(app).put(api('/settings')).send({ enabled: true, identity, intervalSeconds: 0 }).expect(200);
     const id = randomUUID();

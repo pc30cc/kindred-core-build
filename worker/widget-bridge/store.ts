@@ -214,7 +214,7 @@ export class BridgeStore {
    * Ends this worker's visit. Its reply check is done when the replies were
    * read or the site failed; `checkDone` false (the visit was cut short, no
    * fault of the site) keeps it asked for, as does a check asked for only
-   * after the visit had started.
+   * after the visit had started, or one whose visit a settings change ended.
    */
   async release(contact: LeasedContact, error: string | null, checkDone = true) {
     const needsAttention = error !== null && ['unsupported_widget','widget_not_found','ambiguous_widget',
@@ -228,7 +228,7 @@ export class BridgeStore {
       enabled=CASE WHEN generation=$4 AND $7 THEN false ELSE enabled END,
       next_poll_at=now()+CASE WHEN $6 IN ('unsupported_widget','identity_required','ambiguous_widget','widget_offline','widget_disabled','verification_required') THEN interval '5 minutes' ELSE interval '30 seconds' END,
       status=CASE WHEN generation=$4 THEN $5 ELSE status END,
-      checked_at=CASE WHEN $8 THEN now() ELSE checked_at END,
+      checked_at=CASE WHEN generation=$4 AND $8 THEN now() ELSE checked_at END,
       last_error=CASE WHEN generation=$4 THEN $6 ELSE last_error END
       WHERE id=$1 AND app_id=$2 AND lease_owner=$3 RETURNING id,generation
     ), failed AS (UPDATE widget_bridge_messages m SET delivery=CASE WHEN m.delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6

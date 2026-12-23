@@ -629,7 +629,8 @@ worker (43) has no Iran route.
   inbox too. A visit that took the browser down with it still fails its site.
 - A reply check is done when a visit read the replies or the site failed. One
   asked for while the worker is already on the site, or whose visit was cut
-  short, stays asked for and gets the next visit.
+  short (a stop, the Mac gone, a settings change), stays asked for and gets the
+  next visit. A site that was turned off is not shown as being checked.
 - A reply check that fails does not cost the site its place in a campaign: its
   message fails only in its own turn, or when the site was turned off
   (unsupported widget, missing details), since then it has none.

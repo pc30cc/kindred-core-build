@@ -16,7 +16,7 @@ import {
   validateSmartRuleForPublish,
   SMART_SNAPSHOT_CONFIG_KEYS,
 } from '../../src/lib/widget/smartRules.js';
-import { resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
+import { AI_NUDGE_SETTING_RANGES, resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
 import { accountCurrency } from '../services/billing/account/index.js';
 import { aiWalletRate } from '../services/billing/account/aiPacks.js';
 import { evaluateAiProactiveEligibility, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
@@ -276,6 +276,15 @@ function pickAiNudgeWritable(body: unknown): Record<string, unknown> {
   return out;
 }
 
+/** The first number the settings cannot hold, as its error code. The platform's own ceilings apply where a value is used. */
+function invalidAiNudgeNumber(patch: Record<string, unknown>): string | null {
+  for (const [key, { min, max }] of Object.entries(AI_NUDGE_SETTING_RANGES)) {
+    const value = patch[key];
+    if (key in patch && !(typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max)) return `invalid_${key}`;
+  }
+  return null;
+}
+
 // GET /api/workspaces/:workspaceId/ai-nudge-settings — raw row + platform-clamped effective policy.
 workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings', async (req, res) => {
   const { workspaceId } = req.params;
@@ -302,6 +311,8 @@ workspaceSmartRulesRouter.patch('/:workspaceId/ai-nudge-settings', async (req, r
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
     const patch = pickAiNudgeWritable(req.body);
+    const invalid = invalidAiNudgeNumber(patch);
+    if (invalid) return res.status(400).json({ error: invalid });
     const { data, error } = await sb
       .from('widget_ai_nudge_settings')
       .upsert({ workspace_id: workspaceId, ...patch }, { onConflict: 'workspace_id' })

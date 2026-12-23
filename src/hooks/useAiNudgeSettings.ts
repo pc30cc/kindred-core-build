@@ -29,6 +29,9 @@ export interface AiNudgeEffectivePolicy {
   mode: AiProactiveMode;
   maxPerSession: number;
   cooldownSeconds: number;
+  /** What the workspace may choose, within the platform's limits. */
+  maxPerSessionCeiling: number;
+  minCooldownSeconds: number;
   maxEvaluationsPerSession: number;
   maxMessageLength: number;
   minConfidenceFloor: number;

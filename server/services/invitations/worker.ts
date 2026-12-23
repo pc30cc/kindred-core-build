@@ -564,6 +564,8 @@ export async function drainInvitationJobs(
   if (opts.runMaintenance !== false) {
     await sb.rpc('reclaim_expired_invitation_jobs');
     await sb.rpc('expire_invitations_v2', { _limit: 200 });
+    // Results older than their day are not replayed any more (migration 318).
+    await sb.rpc('wi_purge_expired_idempotency', { _limit: 1000 });
   }
 
   const deadline = Date.now() + TICK_BUDGET_MS;

@@ -28,7 +28,7 @@ import {
   SESSION_COOKIE_NAME,
 } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
-import { hashPassword } from '../services/auth/password.js';
+import { hashPassword, verifyPassword } from '../services/auth/password.js';
 import { allowedOrigins } from '../services/platformOrigins.js';
 import { getClientIp, hashIp } from '../utils/clientIp.js';
 import {
@@ -49,7 +49,7 @@ import {
   PROOF_COOKIE_NAME,
   CONTEXT_COOKIE_NAME,
 } from '../services/invitations/tokens.js';
-import { isEmailVerified } from '../services/auth/identity.js';
+import { findIdentityById, isEmailVerified } from '../services/auth/identity.js';
 import { returnEmailQuota, takeEmailQuota, type EmailQuota, type EmailQuotaVerdict } from '../services/email/sendQuota.js';
 import {
   peekCommitted,
@@ -1097,6 +1097,9 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
       code_digest: otpDigest(String(field(probe, 'invitation_id')), parsed.data.code, verifyKeyVersion),
       proof_hash: sha256Hex(proof),
       proof_expires_at: new Date(Date.now() + PROOF_TTL_MS).toISOString(),
+      // A refused code is read from the answer, so its attempt stays counted
+      // (migration 318).
+      refusal_as_answer: true,
     },
   });
 
@@ -1130,20 +1133,37 @@ const acceptNewSchema = tokenBody.extend({
   requestId: z.string().trim().uuid(),
 });
 
-async function issueSessionFor(config: ServerConfig, req: Request, res: Response, userId: string): Promise<boolean> {
+/**
+ * The session an accepted invitation opens. Signing in decides who may have
+ * one (POST /api/auth/login) and this path keeps its rule: never a disabled
+ * account, and, when a request that was already accepted is sent again
+ * (`passwordToCheck`), only while its password is still the account's.
+ */
+async function issueSessionFor(
+  config: ServerConfig,
+  req: Request,
+  res: Response,
+  userId: string,
+  passwordToCheck: string | null,
+): Promise<'created' | 'disabled' | 'login_required'> {
   try {
-    const sb = getServiceClient(config);
-    const { data: profile } = await sb.from('profiles').select('email').eq('id', userId).maybeSingle();
+    const identity = await findIdentityById(config, userId);
+    if (!identity) return 'login_required';
+    if (identity.status !== 'active') return 'disabled';
+    if (passwordToCheck !== null
+      && !(identity.passwordHash && await verifyPassword(identity.passwordHash, passwordToCheck))) {
+      return 'login_required';
+    }
     const session = await createSession(config, {
       userId,
-      email: String(profile?.email || ''),
+      email: identity.email,
       ipAddress: getClientIp(req),
       userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
     });
     setSessionCookie(res, session.token, session.expiresAt);
-    return true;
+    return 'created';
   } catch {
-    return false;
+    return 'login_required';
   }
 }
 
@@ -1225,13 +1245,15 @@ workspaceInvitationsRouter.post('/accept-new', requireOrigin, rejectTokenInUrl, 
 
   // Replay of a committed acceptance: the membership/consent already exist, so
   // recover the logical result and mint a FRESH session for the same user
-  // instead of failing with INVITATION_NOT_FOUND.
+  // instead of failing with INVITATION_NOT_FOUND, if that user may still sign
+  // in with this password.
   const safe: RpcRecord = outcome.safeResult;
   const result = (outcome.replayed ? safe : outcome.result) as RpcRecord | null;
   const recoveredUserId = String(field(result, 'user_id') || field(safe, 'user_id') || userId);
 
-  const created = await issueSessionFor(config, req, res, recoveredUserId);
-  if (!created) {
+  const session = await issueSessionFor(config, req, res, recoveredUserId, outcome.replayed ? body.password : null);
+  if (session === 'disabled') return res.status(403).json({ error: 'ACCOUNT_DISABLED' });
+  if (session !== 'created') {
     return res.status(200).json({ ...result, replayed: outcome.replayed, session: 'SESSION_CREATE_FAILED_LOGIN_REQUIRED' });
   }
 

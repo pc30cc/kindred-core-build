@@ -18,7 +18,9 @@ final class TeamThreadViewModel {
     /// thing that can drift.
     private(set) var me: String?
     private(set) var isSending = false
-    private(set) var sendFailed = false
+    /// Why the last send did not go, for the alert that says so.
+    private(set) var sendFailure: SendFailure?
+    var sendFailed: Bool { sendFailure != nil }
     /// The photo waiting in the composer, if any.
     let photos = PhotoStager()
     /// Goes up each time the operator sends something, so the transcript
@@ -127,7 +129,7 @@ final class TeamThreadViewModel {
         let attachmentID = photo?.attachmentID
 
         isSending = true
-        sendFailed = false
+        sendFailure = nil
         defer { isSending = false }
         do {
             try await api.sendTeamMessage(
@@ -145,7 +147,7 @@ final class TeamThreadViewModel {
             await appState.handleUnauthorized()
         } catch {
             if let photo { photos.putBack(photo) }
-            sendFailed = true
+            sendFailure = SendFailure(error)
         }
     }
 
@@ -162,7 +164,7 @@ final class TeamThreadViewModel {
                 fileName: fileName, mimeType: mimeType, data: data, onProgress: onProgress
             )
         }
-        if !staged { sendFailed = true }
+        if !staged { sendFailure = .unreadablePhoto }
     }
 
     /// A photo, a document or a voice note.
@@ -196,7 +198,7 @@ final class TeamThreadViewModel {
         guard !isSending else { return }
         var pending = pending
         isSending = true
-        sendFailed = false
+        sendFailure = nil
         failedAttachment = nil
         defer { isSending = false }
         do {
@@ -222,7 +224,7 @@ final class TeamThreadViewModel {
             await appState.handleUnauthorized()
         } catch {
             failedAttachment = (pending, workspaceID, peerID)
-            sendFailed = true
+            sendFailure = SendFailure(error)
         }
     }
 
@@ -248,7 +250,7 @@ final class TeamThreadViewModel {
     }
 
     func dismissSendError() {
-        sendFailed = false
+        sendFailure = nil
         failedAttachment = nil
     }
 }
@@ -337,7 +339,7 @@ struct TeamThreadView: View {
                 }
             }
             .alert(
-                Str.offlineTitle(language),
+                model.sendFailure?.title(language) ?? "",
                 isPresented: Binding(
                     get: { model.sendFailed },
                     set: { if !$0 { model.dismissSendError() } }
@@ -348,7 +350,7 @@ struct TeamThreadView: View {
                 }
                 Button(Str.cancel(language), role: .cancel) { model.dismissSendError() }
             } message: {
-                Text(Str.offlineBody(language))
+                if let message = model.sendFailure?.message(language) { Text(message) }
             }
     }
 

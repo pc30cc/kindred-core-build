@@ -341,7 +341,7 @@ struct ChatView: View {
                 Button(Str.cancel(language), role: .cancel) {}
             }
             .alert(
-                Str.offlineTitle(language),
+                model.sendFailure?.title(language) ?? "",
                 isPresented: Binding(
                     get: { model.sendFailed },
                     set: { if !$0 { model.dismissSendError() } }
@@ -352,7 +352,7 @@ struct ChatView: View {
                 }
                 Button(Str.cancel(language), role: .cancel) { model.dismissSendError() }
             } message: {
-                Text(Str.offlineBody(language))
+                if let message = model.sendFailure?.message(language) { Text(message) }
             }
     }
 

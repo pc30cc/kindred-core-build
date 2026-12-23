@@ -41,7 +41,9 @@ final class ChatViewModel {
     /// with a notice instead of replacing it with an error.
     private(set) var syncStatus: SyncStatus = .idle
     private(set) var isSending = false
-    private(set) var sendFailed = false
+    /// Why the last send did not go, for the alert that says so.
+    private(set) var sendFailure: SendFailure?
+    var sendFailed: Bool { sendFailure != nil }
     /// Device and location behind this thread, for the header avatar.
     private(set) var visitor: VisitorProfile?
     /// The photo waiting in the composer, if any.
@@ -314,7 +316,7 @@ final class ChatViewModel {
                 photos.discard()
             }
             lastFailedSend = nil
-            sendFailed = false
+            sendFailure = nil
         }
         let me = appState?.session.user
         let pending = outbox.map { outgoing in
@@ -448,7 +450,7 @@ final class ChatViewModel {
         lastFailedSend = nil
 
         isSending = true
-        sendFailed = false
+        sendFailure = nil
 
         // Clear the field straight away — a composer that stays full while a
         // request is in flight invites a second tap and a duplicate message —
@@ -503,7 +505,7 @@ final class ChatViewModel {
                 draft = Self.handedBack(body, to: draft)
                 if let photo { photos.putBack(photo) }
                 lastFailedSend = (body, clientID, attachmentID)
-                sendFailed = true
+                sendFailure = SendFailure(error)
             }
         }
 
@@ -539,7 +541,7 @@ final class ChatViewModel {
                 fileName: fileName, mimeType: mimeType, data: data, onProgress: onProgress
             )
         }
-        if !staged { sendFailed = true }
+        if !staged { sendFailure = .unreadablePhoto }
     }
 
     /// Sends a file, with whatever is in the composer as its caption.
@@ -579,7 +581,7 @@ final class ChatViewModel {
         let clientID = pending.clientID
 
         isSending = true
-        sendFailed = false
+        sendFailure = nil
         failedAttachment = nil
 
         do {
@@ -611,7 +613,7 @@ final class ChatViewModel {
         } catch {
             draft = Self.handedBack(caption, to: draft)
             failedAttachment = pending
-            sendFailed = true
+            sendFailure = SendFailure(error)
         }
 
         isSending = false
@@ -625,9 +627,45 @@ final class ChatViewModel {
     }
 
     func dismissSendError() {
-        sendFailed = false
+        sendFailure = nil
         // Cancel on the alert lets the file go: the operator chose not to retry.
         failedAttachment = nil
+    }
+}
+
+/// Why something did not go from a composer, in the words its alert uses.
+///
+/// Shared by the visitor chat and the colleague chat. The connection is named
+/// only when it was the reason: said over a refusal, it sends the operator to
+/// check a connection that works, and to try again what cannot succeed.
+enum SendFailure: Equatable, Sendable {
+    /// Asked and failed.
+    case request(APIError)
+    /// The file picked as a photo could not be read as a picture: nothing was asked.
+    case unreadablePhoto
+
+    init(_ error: any Error) {
+        self = .request(error as? APIError ?? .transport)
+    }
+
+    func title(_ language: Language) -> String {
+        switch self {
+        case .request(.transport): Str.offlineTitle(language)
+        case .request: Str.sayNowFailed(language)
+        case .unreadablePhoto: Str.attachmentFailed(language)
+        }
+    }
+
+    func message(_ language: Language) -> String? {
+        switch self {
+        case .request(.server(413, _)): Str.fileTooLarge(language)
+        case .request(.server(415, _)): Str.fileTypeNotAllowed(language)
+        // By its status, never in the server's words: a plan's limit is
+        // written there for the web panel, where it can be changed.
+        case .request(.server(let status, _)): APIError.server(status: status, message: nil).text(language)
+        case .request(let error): error.text(language)
+        case .unreadablePhoto: nil
+        }
     }
 }
 

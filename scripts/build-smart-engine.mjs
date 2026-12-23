@@ -7,7 +7,7 @@
  * Smart Engagement's visitor side, src/lib/widget/smartClient.js (ES5, as
  * the loader it came from), is appended after the engine as it is: it
  * arrives with the engine, in the same request, and only on a site whose
- * workspace has active rules (public/widget/loader.js, startSmart).
+ * workspace has active rules or the AI nudge (public/widget/loader.js, startSmart).
  *
  * Run:  node scripts/build-smart-engine.mjs
  */

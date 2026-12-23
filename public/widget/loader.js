@@ -855,8 +855,8 @@
     // nudge can appear before the heavy runtime bundle is fetched: its
     // visitor side arrives with its engine (startSmart).
     try {
-      if (config.smart && config.smart.enabled &&
-          config.smart.rules && config.smart.rules.length) {
+      var smart = config.smart;
+      if (smart && smart.enabled && ((smart.rules && smart.rules.length) || (smart.aiProactive && smart.aiProactive.enabled))) {
         startSmart(config);
       }
     } catch (e) { warn("smart init failed", e); }
@@ -2623,7 +2623,7 @@
   // surfaces, the AI proactive nudge) arrives with its engine: it is
   // src/lib/widget/smartClient.js, appended to smart-engine.js by
   // scripts/build-smart-engine.mjs, so only a site whose workspace has
-  // active rules downloads it, in the request it makes for the engine. It
+  // active rules or the AI nudge downloads it, in the request it makes for the engine. It
   // reads the loader's state through `host`.
   function startSmart(config) {
     if (smartStarted) return;

@@ -221,6 +221,35 @@ describe('an event moves the call whose room it names', () => {
   });
 });
 
+describe('an operator is in the call they took last', () => {
+  const OLD = NEW_CALL;
+  const NEWER = OTHER_CALL;
+  const roomOfCall = (id: string) => ({ name: livekitRoomName(WS, id), metadata: JSON.stringify({ call_session_id: id }) });
+  const ends: Array<[string, (id: string) => Promise<unknown>]> = [
+    ['its room closes', (id) => applyEvent(CONFIG as never, { event: 'room_finished', id: `rf-${id}`, room: roomOfCall(id) } as never)],
+    ['the operator leaves its room', (id) => applyEvent(CONFIG as never, {
+      event: 'participant_left', id: `pl-${id}`, room: roomOfCall(id), participant: { identity: `operator:${A}` },
+    } as never)],
+    ['it is ended from the panel', (id) => api.post(`/api/calls/${id}/end`, {})],
+  ];
+  const marker = () => db.operator_call_availability[0];
+  beforeEach(() => {
+    db.call_sessions = [live(OLD, WS, { state: 'active' }), live(NEWER, WS, { state: 'active' })];
+    db.call_participants = [OLD, NEWER].map((call_session_id) => ({
+      call_session_id, participant_type: 'operator', participant_id: A, provider_participant_id: `operator:${A}`,
+    }));
+    db.operator_call_availability = [{ workspace_id: WS, user_id: A, status: 'busy', in_call: true, active_call_session_id: NEWER }];
+  });
+
+  it.each(ends)('an earlier call leaves their marker alone when %s; the call they are in takes it off', async (_name, end) => {
+    await end(OLD);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(marker()).toMatchObject({ in_call: true, active_call_session_id: NEWER });
+    await end(NEWER);
+    await vi.waitFor(() => expect(marker()).toMatchObject({ in_call: false, active_call_session_id: null }));
+  });
+});
+
 describe('one recording at a time (POST /api/calls/:id/recording/start)', () => {
   const start = (id = NEW_CALL) => api.post<Row>(`/api/calls/${id}/recording/start`, {});
   const stop = (recordingId: string) => api.post<Row>(`/api/calls/${NEW_CALL}/recording/stop`, { recording_id: recordingId });

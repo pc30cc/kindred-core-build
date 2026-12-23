@@ -75,6 +75,7 @@ vi.mock('../../../server/services/storage/index.js', () => ({
 vi.mock('../../../server/services/calls/availability.js', () => ({
   markInCall: async () => undefined,
   clearInCall: async () => undefined,
+  clearInCallOf: async () => undefined,
 }));
 
 function callRecordingRow(): Row {

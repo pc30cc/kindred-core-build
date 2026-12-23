@@ -57,7 +57,7 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { loadLiveKitConfig } from '../services/calls/livekitConfig.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
-import { markInCall, clearInCall } from '../services/calls/availability.js';
+import { markInCall, clearInCall, clearInCallOf } from '../services/calls/availability.js';
 import {
   resolveEffectiveRecordingRetentionDays,
   computeRetentionExpiresAt,
@@ -447,19 +447,8 @@ export async function applyEvent(
       if (cur?.assigned_agent_id) {
         await syncAgentActiveCallCount(config, session.workspace_id, cur.assigned_agent_id as string);
       }
-      // Phase 8D — release any operator availability locks tied to this session.
-      try {
-        const { data: parts } = await sb
-          .from('call_participants')
-          .select('participant_id, participant_type')
-          .eq('call_session_id', session.id);
-        for (const p of parts ?? []) {
-          const participant = p as { participant_type?: string; participant_id?: string };
-          if (participant.participant_type === 'operator' && participant.participant_id) {
-            void clearInCall(config, session.workspace_id, participant.participant_id).catch(() => {});
-          }
-        }
-      } catch {/* best effort */}
+      // Phase 8D — whoever is still marked as in this call is free.
+      void clearInCallOf(config, session.workspace_id, session.id);
       return { applied: true };
     }
     case 'participant_joined': {
@@ -551,7 +540,7 @@ export async function applyEvent(
       await recordEvent('participant_left', { identity, ...(memberId ? { user_id: memberId } : {}) });
       // Phase 8D — operator left media → release busy lock.
       if (ptype === 'operator' && memberId) {
-        void clearInCall(config, session.workspace_id, memberId).catch(() => {});
+        void clearInCall(config, session.workspace_id, memberId, session.id).catch(() => {});
       }
       // A member leaving an answered colleague call ends it for both.
       if (teamCall) {

@@ -49,7 +49,7 @@ import {
 import { CallProviderNotReadyError, type CallProviderId, type CreateRoomResult } from '../services/calls/providers/types.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { publishConversationEvent } from '../services/realtime/publish.js';
-import { markInCall, clearInCall } from '../services/calls/availability.js';
+import { markInCall } from '../services/calls/availability.js';
 import {
   CALL_ERROR_CODES,
   CALL_ERROR_HTTP_STATUS,

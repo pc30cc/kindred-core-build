@@ -266,10 +266,10 @@ describe('the rewrite', () => {
     expect(respokName('webyar-woocommerce-fa_IR.mo')).toBe('respok-woocommerce-fa_IR.mo');
   });
 
-  it('compiles a .po exactly as the committed .mo reads', () => {
+  it.each(['fa_IR', 'tr_TR'])('compiles a .po exactly as the committed .mo reads (%s)', (locale) => {
     const dir = join(root, 'plugins', 'webyar-woocommerce', 'languages');
-    const po = readFileSync(join(dir, 'webyar-woocommerce-fa_IR.po'), 'utf8');
-    const committed = readMo(readFileSync(join(dir, 'webyar-woocommerce-fa_IR.mo')));
+    const po = readFileSync(join(dir, `webyar-woocommerce-${locale}.po`), 'utf8');
+    const committed = readMo(readFileSync(join(dir, `webyar-woocommerce-${locale}.mo`)));
     expect(readMo(compileMo(po))).toEqual(committed);
     expect(parsePo(po).length).toBe(committed.size);
   });

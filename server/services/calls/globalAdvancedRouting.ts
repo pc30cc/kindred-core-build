@@ -5,10 +5,8 @@
  *   `app_runtime_config.key = 'global_advanced_routing'`
  *
  * This is the source of truth for owner-fallback behavior, for calls and
- * for chats alike (server/services/chatRouting.ts). The legacy
- * per-workspace `workspace_provider_settings.department_routing` record is
- * still readable (for diagnostics) but is no longer the active policy used
- * by either routing engine.
+ * for chats alike (server/services/chatRouting.ts), and what a workspace's
+ * own diagnostics show. A workspace has no policy of its own.
  *
  * Chat routing also reads `general_pool_enabled` (a chat whose department
  * has nobody available goes to the whole team only while it is on) and

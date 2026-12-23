@@ -41,7 +41,6 @@ interface CacheEntry<T> { value: T; ts: number }
 const deptCache = new Map<string, CacheEntry<DepartmentRow[]>>();
 const memberCache = new Map<string, CacheEntry<string[]>>(); // key = department_id
 const generalCache = new Map<string, CacheEntry<string[]>>(); // key = workspace_id
-const fallbackCache = new Map<string, CacheEntry<FallbackPolicy>>(); // key = workspace_id
 const memberRowsCache = new Map<string, CacheEntry<MemberRow[]>>(); // key = workspace_id
 
 interface MemberRow {
@@ -60,7 +59,6 @@ function fresh<T>(e: CacheEntry<T> | undefined): e is CacheEntry<T> {
 export function invalidateDepartmentCache(workspaceId: string): void {
   deptCache.delete(workspaceId);
   generalCache.delete(workspaceId);
-  fallbackCache.delete(workspaceId);
   memberRowsCache.delete(workspaceId);
   // Department-member cache keyed by department_id — clear pessimistically.
   for (const k of Array.from(memberCache.keys())) memberCache.delete(k);
@@ -293,6 +291,7 @@ export async function resolveChatRoutingMember(
 // Phase 8H Completion — Fallback policy, widget visibility, diagnostics.
 // ---------------------------------------------------------------------------
 
+/** The platform's: one policy for every workspace, set by the Super Admin (globalAdvancedRouting.ts). */
 export interface FallbackPolicy {
   owner_fallback_enabled: boolean;
   owner_fallback_for_chat: boolean;
@@ -308,52 +307,6 @@ export const DEFAULT_FALLBACK_POLICY: FallbackPolicy = {
   owner_fallback_for_video: true,
   general_pool_enabled: true,
 };
-
-/** Persisted on workspace_provider_settings keyed by ('department_routing'). */
-export async function loadFallbackPolicy(
-  config: ServerConfig,
-  workspaceId: string,
-): Promise<FallbackPolicy> {
-  const hit = fallbackCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('workspace_provider_settings')
-    .select('config')
-    .eq('workspace_id', workspaceId)
-    .eq('provider_type', 'department_routing')
-    .maybeSingle();
-  const cfg = (data?.config as Partial<FallbackPolicy>) || {};
-  const value: FallbackPolicy = { ...DEFAULT_FALLBACK_POLICY, ...cfg };
-  fallbackCache.set(workspaceId, { value, ts: Date.now() });
-  return value;
-}
-
-export async function saveFallbackPolicy(
-  config: ServerConfig,
-  workspaceId: string,
-  patch: Partial<FallbackPolicy>,
-): Promise<FallbackPolicy> {
-  const sb = getServiceClient(config);
-  const current = await loadFallbackPolicy(config, workspaceId);
-  const merged: FallbackPolicy = { ...current, ...patch };
-  const { error } = await sb
-    .from('workspace_provider_settings')
-    .upsert(
-      {
-        workspace_id: workspaceId,
-        provider_type: 'department_routing',
-        provider_name: 'department_routing',
-        enabled: true,
-        config: merged,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'workspace_id,provider_type' },
-    );
-  if (error) throw new Error(error.message);
-  fallbackCache.set(workspaceId, { value: merged, ts: Date.now() });
-  return merged;
-}
 
 export function ownerFallbackAllowed(
   policy: FallbackPolicy,
@@ -565,12 +518,13 @@ export async function buildDepartmentDiagnostics(
   config: ServerConfig,
   workspaceId: string,
   channel: DepartmentChannel,
+  /** The policy in force: the platform's (globalAdvancedRouting.ts). */
+  fallback: FallbackPolicy,
 ): Promise<DepartmentDiagnostics> {
-  const [departments, visible, generalPool, fallback, ownerId] = await Promise.all([
+  const [departments, visible, generalPool, ownerId] = await Promise.all([
     resolveDepartments(config, workspaceId),
     resolveWidgetVisibleDepartments(config, workspaceId, channel),
     resolveGeneralPool(config, workspaceId),
-    loadFallbackPolicy(config, workspaceId),
     resolveWorkspaceOwnerId(config, workspaceId),
   ]);
   const visibleIds = new Set(visible.map((v) => v.id));

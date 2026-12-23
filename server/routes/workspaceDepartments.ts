@@ -15,8 +15,6 @@ import {
   resolveGeneralPool,
   resolveWidgetVisibleDepartments,
   buildDepartmentDiagnostics,
-  loadFallbackPolicy,
-  saveFallbackPolicy,
 } from '../services/calls/departments.js';
 import { loadGlobalAdvancedRouting, ownerFallbackAllowedGlobal } from '../services/calls/globalAdvancedRouting.js';
 import { loadInactivityCloseSettings } from '../services/widget/platformSettings.js';
@@ -348,37 +346,15 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
 // Fallback policy
 // ---------------------------------------------------------------------------
 
-const fallbackSchema = z.object({
-  owner_fallback_enabled: z.boolean().optional(),
-  owner_fallback_for_chat: z.boolean().optional(),
-  owner_fallback_for_audio: z.boolean().optional(),
-  owner_fallback_for_video: z.boolean().optional(),
-  general_pool_enabled: z.boolean().optional(),
-});
-
 // GET /api/workspace-departments/:workspaceId/fallback
+// The platform's policy, which both routing engines follow, read only: a
+// workspace has none of its own (the Super Admin sets it, in
+// adminAdvancedRouting.ts).
 workspaceDepartmentsRouter.get('/:workspaceId/fallback', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await requireWorkspaceAdmin(req, res, workspaceId);
   if (!auth) return;
-  const config: ServerConfig = serverConfigOf(req);
-  const policy = await loadFallbackPolicy(config, workspaceId);
-  res.json({ policy });
-});
-
-// PUT /api/workspace-departments/:workspaceId/fallback
-workspaceDepartmentsRouter.put('/:workspaceId/fallback', async (req, res) => {
-  const { workspaceId } = req.params;
-  const auth = await requireWorkspaceAdmin(req, res, workspaceId);
-  if (!auth) return;
-  try {
-    const body = fallbackSchema.parse(req.body);
-    const config: ServerConfig = serverConfigOf(req);
-    const policy = await saveFallbackPolicy(config, workspaceId, body);
-    res.json({ policy });
-  } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
-  }
+  res.json({ policy: await loadGlobalAdvancedRouting(serverConfigOf(req)) });
 });
 
 // GET /api/workspace-departments/:workspaceId/routing-policy
@@ -389,8 +365,7 @@ workspaceDepartmentsRouter.put('/:workspaceId/fallback', async (req, res) => {
 // whether the owner is the last resort, and whether quiet conversations
 // (every chat channel since migration 286) close by themselves and after how
 // long by default (the inactivity close, migration 284: off and 24 h before
-// it or when unreadable). (The per-workspace /fallback record above is legacy: chat
-// routing does not read it.)
+// it or when unreadable).
 workspaceDepartmentsRouter.get('/:workspaceId/routing-policy', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await requireWorkspaceAdmin(req, res, workspaceId);
@@ -425,7 +400,7 @@ workspaceDepartmentsRouter.get('/:workspaceId/diagnostics', async (req, res) => 
     ? channelRaw
     : 'chat') as 'chat' | 'audio' | 'video';
   const config: ServerConfig = serverConfigOf(req);
-  const diag = await buildDepartmentDiagnostics(config, workspaceId, channel);
+  const diag = await buildDepartmentDiagnostics(config, workspaceId, channel, await loadGlobalAdvancedRouting(config));
   res.json({ diagnostics: diag });
 });
 

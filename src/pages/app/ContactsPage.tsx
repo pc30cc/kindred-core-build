@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
@@ -43,7 +43,7 @@ import {
   exportContactsToCSV,
 } from '@/features/contacts/utils';
 
-import { useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
+import { NETWORK_BATCH_MAX, useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
 
 type SortKey = 'name' | 'email' | 'company' | 'last_active' | 'score';
 
@@ -142,20 +142,28 @@ export default function ContactsPage() {
   // metadata.city is only written once a visitor self-identifies, so the list
   // showed no location for most rows while the detail page (which resolves
   // the session profile) did. Resolve the SAME network profile for every row
-  // on screen — one batched request, never one per row.
-  const visibleContactIds = useMemo(
-    () => filtered.slice(0, 500).filter((c) => !c.locked).map((c) => c.id),
-    [filtered],
-  );
-  const { data: networkByContact, isPending: networkPending } = useVisitorNetworkBatchByContact(
-    workspace?.id,
-    visibleContactIds,
-  );
+  // on screen — one batched request, never one per row. A list that fits in
+  // one request is asked for whole, so searching it asks for nothing; of a
+  // longer one, the first rows of the search once the typing rests.
+  const [rested, setRested] = useState(filtered);
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(filtered), 400);
+    return () => clearTimeout(timer);
+  }, [filtered]);
+  const visibleContactIds = useMemo(() => {
+    const open = (contacts ?? []).filter((c) => !c.locked);
+    if (open.length <= NETWORK_BATCH_MAX) return open.map((c) => c.id);
+    return (rested.length ? rested : filtered).filter((c) => !c.locked).slice(0, NETWORK_BATCH_MAX).map((c) => c.id);
+  }, [contacts, filtered, rested]);
+  const {
+    data: networkByContact, isPending: networkPending, isPlaceholderData: networkStale,
+  } = useVisitorNetworkBatchByContact(workspace?.id, visibleContactIds);
   // Identity (avatar + name + location) is derived from the geo/device profile.
   // Rendering rows before that batch resolves makes names and avatars visibly
   // swap on every load, so hold those cells in a skeleton until it settles.
-  const identityLoading = visibleContactIds.length > 0 && networkPending;
-
+  // While another batch is on its way, only the rows not known yet wait.
+  const identityLoading = (id: string) =>
+    visibleContactIds.length > 0 && (networkPending || (networkStale && !networkByContact?.[id]));
 
   const toggleSort = (key: SortKey) => {
     if (sortBy === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -513,7 +521,7 @@ export default function ContactsPage() {
                     )}
                     <td data-col="name" className="p-3">
                       <div className="flex items-center gap-2.5">
-                        {identityLoading ? (
+                        {identityLoading(c.id) ? (
                           <>
                             <Skeleton className="h-8 w-8 rounded-full shrink-0" />
                             <Skeleton className="h-4 w-32" />
@@ -540,7 +548,7 @@ export default function ContactsPage() {
                       <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
                     </td>
                     <td data-col="location" className="p-3 text-muted-foreground">
-                      {identityLoading ? (
+                      {identityLoading(c.id) ? (
                         <Skeleton className="h-4 w-24" />
                       ) : loc.label ? (
                         <div className="flex items-center gap-1.5">

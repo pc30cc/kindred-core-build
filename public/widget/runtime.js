@@ -2027,6 +2027,7 @@
     var consecutiveFailures = 0;
     var browserOnline = (typeof navigator !== 'undefined' && 'onLine' in navigator) ? navigator.onLine : true;
     var subscribedConversation = null;
+    var liveConversation = null; // the one this negotiation's driver has confirmed
     var historyLoaded = false;
     var manuallyClosed = false;
     var connectionGeneration = 0;
@@ -2268,6 +2269,7 @@
 
     function unsubscribeConversation(cid) {
       if (subscribedConversation === cid) subscribedConversation = null;
+      if (liveConversation === cid) liveConversation = null;
       if (fsm && fsm.getConversation() === cid) {
         fsm.setConversation(null);
         // Left while its subscription was on its way: no ack will come, and
@@ -2390,6 +2392,7 @@
     // ('polling_builtin', 'disabled') are handled inline.
     function resolveRealtimeAndStart(intent) {
       var generation = connectionGeneration;
+      liveConversation = null;
       // Every vendor's path below starts with the resolver script: fetch it
       // alongside the request instead of after it.
       ensureResolverModule(function () {});
@@ -2512,7 +2515,9 @@
                     // Live from here on. What was published between the
                     // thread's history and this ack is in neither: the UI
                     // reads it, unless a 'reconnect' has it read anyway.
-                    if (activeCid && !(e && e.reconnected) && before === waysBack) emit('subscribed', { conversationId: activeCid });
+                    if (!activeCid || activeCid === liveConversation) return;
+                    liveConversation = activeCid;
+                    if (!(e && e.reconnected) && before === waysBack) emit('subscribed', { conversationId: activeCid });
                   },
                   fallbackToPolling: fallback,
                 };
@@ -11572,9 +11577,11 @@
     // reply published before that (with polling off nothing else brings it).
     transport.on('subscribed', function (e) {
       if (isPastChat() || String(chatStore.get().conversationId) !== String(e.conversationId)) return;
+      function newest() { return chatStore.get().messages.slice(-1)[0] || {}; }
+      var had = newest().__id;
       chatUI.loadConversationHistory(e.conversationId, function () {
-        var rows = chatStore.get().messages;
-        if (rows.length && rows[rows.length - 1].sender !== 'visitor') hideThinkingIndicator();
+        // A reply that came with it ends "thinking", as a live one does.
+        if (newest().sender !== 'visitor' && newest().__id !== had) hideThinkingIndicator();
         repaintChat();
       });
     });

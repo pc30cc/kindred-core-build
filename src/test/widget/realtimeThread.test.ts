@@ -177,6 +177,34 @@ describe('a reply published before the conversation is live', () => {
     expect(t.reads()).toBe(2);
   });
 
+  it('is read for once, whatever the driver confirms again', async () => {
+    const t = start();
+    // One that answers every subscribe with an ack, a repeated one too.
+    win.__gs_mod_rt_centrifugo = {
+      create: (_ctx: unknown, _resolved: unknown, hooks: Record<string, (x: unknown) => void>) => ({
+        connect() { hooks.onConnectionState('online'); },
+        disconnect() {},
+        subscribeConversation(cid: string) { setTimeout(() => hooks.onSubscribed({ conversationId: cid }), 0); },
+        unsubscribeConversation() {},
+      }),
+    };
+    await tick(5_000);
+    expect(t.state()).toBe('online');
+    expect(sockets).toHaveLength(0);
+    expect(t.reads()).toBe(2);
+  });
+
+  it('an operator typing while it is read stays on screen', async () => {
+    const t = start({ boot: { asyncHistory: true } });
+    await tick(20);
+    const typing = () => !(t.h.panel.querySelector('[data-typing-row]') as HTMLElement).hidden;
+    while (t.reads() < 2) await tick(1);
+    sockets[0].onmessage?.({ data: JSON.stringify({ push: { channel: CHANNEL, pub: { data: { type: 'typing', payload: { actor: 'agent' } } } } }) });
+    expect(typing()).toBe(true);
+    await tick(500);
+    expect(typing()).toBe(true);
+  });
+
   it('is in the thread after the ack, when the socket dropped', async () => {
     const gate = held();
     gate.hold(false);

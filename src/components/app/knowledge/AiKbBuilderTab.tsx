@@ -48,8 +48,7 @@ export default function AiKbBuilderTab() {
   // (usePlatformRegion().allowedLocales; Iran: Persian only): the dashboard's
   // own when visitors have it (RESPOK: en and tr, as before), else the first.
   // The dashboard may be English or Turkish on WebYar while its visitors stay
-  // Persian (shared/panelLanguages.ts), and the worker's duplicate check is
-  // keyed on the job's language.
+  // Persian (shared/panelLanguages.ts).
   const { allowedLocales } = usePlatformRegion();
   const contentLocale = contentLocaleFor(locale, allowedLocales) as 'en' | 'fa' | 'tr';
   const { data: aiWallet } = useAiWalletSummary(workspace?.id);
@@ -74,6 +73,8 @@ export default function AiKbBuilderTab() {
   const [activeJob, setActiveJob] = useState<AiKbJobDto | null>(null);
   const [generated, setGenerated] = useState<AiKbGeneratedDto[]>([]);
   const [jobEvents, setJobEvents] = useState<AiKbJobEventDto[]>([]);
+  /** Pages of the latest scan an earlier scan had already made a draft of. */
+  const [skippedPages, setSkippedPages] = useState(0);
   const [busy, setBusy] = useState(false);
   const [stuckQueued, setStuckQueued] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);
@@ -136,7 +137,7 @@ export default function AiKbBuilderTab() {
 
     if ((planBlocked || source.upgrade_required === true) && !isAdmin) {
       setState({ kind: 'upgrade_required', source });
-      setActiveJob(null); setGenerated([]); setJobEvents([]);
+      setActiveJob(null); setGenerated([]); setJobEvents([]); setSkippedPages(0);
       return;
     }
 
@@ -150,8 +151,9 @@ export default function AiKbBuilderTab() {
         setActiveJob(detail.job);
         setGenerated(detail.generated || []);
         setJobEvents(detail.events || []);
+        setSkippedPages((detail.pages || []).filter((p) => p.status === 'skipped').length);
       } else {
-        setActiveJob(null); setGenerated([]); setJobEvents([]);
+        setActiveJob(null); setGenerated([]); setJobEvents([]); setSkippedPages(0);
       }
     } catch (e) {
       if (e instanceof AiKbApiError && e.retryable) {
@@ -475,6 +477,7 @@ export default function AiKbBuilderTab() {
             {tr('job.pagesCrawled', 'Pages crawled')}: {activeJob.processed_pages ?? 0}
             {typeof activeJob.total_pages === 'number' ? ` / ${activeJob.total_pages}` : ''}
             {' · '}{tr('job.draftsGenerated', 'Drafts generated')}: {activeJob.generated_articles ?? 0}
+            {skippedPages > 0 ? ` · ${tr('job.pagesSkipped', 'Pages drafted before')}: ${skippedPages}` : ''}
             {(activeJob.failed_pages ?? 0) > 0 ? ` · ${tr('job.pagesFailed', 'Pages failed')}: ${activeJob.failed_pages}` : ''}
           </div>
           {activeJob.error_code && (
@@ -492,9 +495,11 @@ export default function AiKbBuilderTab() {
           )}
           {activeJob.status === 'completed' && (activeJob.generated_articles || 0) === 0 && (
             <div className="text-xs text-warning">
-              {tr('job.noArticles', 'No articles were generated.')} {src?.plan.limits.maxArticles === 0
-                ? tr('job.noArticlesPlan', 'Your plan does not include AI-generated drafts.')
-                : tr('job.noArticlesSeeEvents', 'See the job events below for details.')}
+              {skippedPages > 0
+                ? tr('job.noNewPages', 'Earlier scans had already made drafts of these pages, so nothing new was written and nothing was charged.')
+                : <>{tr('job.noArticles', 'No articles were generated.')} {src?.plan.limits.maxArticles === 0
+                  ? tr('job.noArticlesPlan', 'Your plan does not include AI-generated drafts.')
+                  : tr('job.noArticlesSeeEvents', 'See the job events below for details.')}</>}
             </div>
           )}
           {stuckQueued && (

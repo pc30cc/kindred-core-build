@@ -1,14 +1,17 @@
 // @vitest-environment node
 /**
  * The AI knowledge builder against a database built by the whole chain
- * (migration 379 included), through the real data layer (postgres-only) and
- * the real routes:
+ * (migration 379 included), through the real data layer (postgres-only), the
+ * real routes and the real job processor:
  *
  *   - a draft that already has an article never writes over it: publishing
  *     changes the article's status only, accepting it again changes nothing;
- *   - "Publish all" leaves an article the team archived where it is.
+ *   - "Publish all" leaves an article the team archived where it is;
+ *   - a page an earlier scan made a draft of is not generated, and not paid
+ *     for, a second time, whatever language either scan was started in.
  *
- * Only authentication and the AI KB plan gate are stubbed. Driven by TEST_DATABASE_URL; skipped without it.
+ * Only authentication, the AI KB plan gate, the crawler's socket and the AI
+ * call are stubbed. Driven by TEST_DATABASE_URL; skipped without it.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +23,7 @@ const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
 
 const who = vi.hoisted(() => ({ userId: '' }));
+const site = vi.hoisted(() => ({ pages: {} as Record<string, string>, generated: [] as string[] }));
 
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
@@ -34,13 +38,34 @@ vi.mock('../../../server/services/ai-kb/access.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/ai-kb/access.js')>()),
   checkAiKbAccess: async () => ({ ok: true }),
 }));
+vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', () => ({
+  safeCrawlFetch: async (url: string) => (url in site.pages
+    ? { ok: true, status: 200, html: site.pages[url], finalUrl: url }
+    : { ok: false, status: 404, error: 'http_404', finalUrl: url }),
+}));
+vi.mock('../../../server/services/ai/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/ai/index.js')>()),
+  resolveAIConfig: async () => ({ provider: 'openai', model: 'test-model' }),
+  executeAICompletion: async (_config: unknown, req: { prompt: string }) => {
+    const url = /^Source URL: (\S+)/.exec(req.prompt)?.[1] ?? '';
+    site.generated.push(url);
+    return {
+      text: JSON.stringify({
+        title: `Draft of ${url}`, slug: `d-${site.generated.length}`, excerpt: 'x',
+        content_html: '<p>AI text</p>', confidence: 0.9, locale: 'fa',
+      }),
+      model: 'test-model', provider: 'openai',
+    };
+  },
+}));
 
 type Row = Record<string, unknown>;
 
-suite('AI knowledge builder: articles the team works on', () => {
+suite('AI knowledge builder: articles the team works on, pages already done', () => {
   let chain: FullChainDatabase;
   let config: never;
   let app: express.Express;
+  let sb: never;
   const q = async (sql: string, p: unknown[] = []) => (await chain.db.query(sql, p)).rows as Row[];
   const one = async (sql: string, p: unknown[] = []) => (await q(sql, p))[0];
   let ws = '';
@@ -61,6 +86,7 @@ suite('AI knowledge builder: articles the team works on', () => {
 
     const { loadConfig } = await import('../../../server/config.js');
     config = loadConfig() as never;
+    sb = (await import('../../../server/supabase.js')).getServiceClient(config) as never;
     const { aiKbRouter } = await import('../../../server/routes/aiKb.js');
     const { knowledgeBaseRouter } = await import('../../../server/routes/knowledgeBase.js');
     app = express();
@@ -79,6 +105,8 @@ suite('AI knowledge builder: articles the team works on', () => {
   beforeEach(async () => {
     ws = randomUUID();
     await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [ws, `acme-${ws.slice(0, 8)}`, who.userId]);
+    site.pages = {};
+    site.generated = [];
   });
 
   const newJob = async (locale = 'en', snapshot: Row = { maxPages: 10, maxDepth: 1, maxArticles: 10 }) => one(
@@ -181,6 +209,82 @@ suite('AI knowledge builder: articles the team works on', () => {
                 has_function_privilege('anon', oid, 'EXECUTE') AS anon
            FROM pg_proc WHERE proname = '_ai_kb_apply_generated' AND pronamespace = 'public'::regnamespace`);
       expect(f).toEqual({ prosecdef: true, config: '{search_path=public}', svc: true, auth: false, anon: false });
+    });
+  });
+
+  describe('a page an earlier scan made a draft of', () => {
+    const HOME = 'https://acme.test/';
+    const ABOUT = 'https://acme.test/about';
+    const page = (body: string) => `<html><head><title>t</title></head><body>${body}</body></html>`;
+    const scan = async (locale = 'en', snapshot?: Row) => {
+      const { processJob } = await import('../../../worker/intelligence/processor.js');
+      const job = await newJob(locale, snapshot);
+      await processJob(sb, {} as never, job as never);
+      return one(`SELECT * FROM public.ai_kb_jobs WHERE id = $1`, [job.id]);
+    };
+    const drafts = () => q(`SELECT id, job_id, status, source_urls FROM public.ai_kb_generated_articles WHERE workspace_id = $1 ORDER BY created_at, id`, [ws]);
+
+    beforeEach(() => {
+      site.pages = { [HOME]: page('<a href="/about">about</a> home'), [ABOUT]: page('about us') };
+    });
+
+    it('is not generated a second time, and the scan ends completed', async () => {
+      const first = await scan('en');
+      expect(first).toMatchObject({ status: 'completed', articles_generated: 2 });
+      expect(site.generated).toEqual([HOME, ABOUT]);
+
+      // The drafts are Persian although the scan was started in English: the
+      // page decides, so neither language is part of the check.
+      const second = await scan('tr');
+      expect(site.generated).toHaveLength(2);
+      expect(second).toMatchObject({ status: 'completed', articles_generated: 0, credits_used: 0, error_message: null });
+      expect(await drafts()).toHaveLength(2);
+      expect(await q(`SELECT url, status FROM public.ai_kb_job_pages WHERE job_id = $1 ORDER BY url`, [second.id]))
+        .toEqual([{ url: HOME, status: 'skipped' }, { url: ABOUT, status: 'skipped' }]);
+      const usage = await one(`SELECT event_type, metadata FROM public.ai_kb_usage WHERE job_id = $1 AND event_type LIKE 'job_%'`, [second.id]);
+      expect(usage).toMatchObject({ event_type: 'job_completed', metadata: { completion_reason: 'no_new_pages', duplicates_skipped: 2 } });
+    });
+
+    it('only a new page is generated, and that scan is complete, not partial', async () => {
+      await scan();
+      const TEAM = 'https://acme.test/team';
+      site.pages[HOME] = page('<a href="/about">about</a><a href="/team">team</a> home');
+      site.pages[TEAM] = page('the team');
+      const second = await scan();
+      expect(site.generated).toEqual([HOME, ABOUT, TEAM]);
+      expect(second).toMatchObject({ status: 'completed', articles_generated: 1 });
+    });
+
+    it('a draft still waiting for review is listed with the latest scan', async () => {
+      const first = await scan();
+      const [a, b] = await drafts();
+      expect((await request(app).post(`/api/ai-kb/generated/${a.id}/publish`).send({})).status).toBe(200);
+      const second = await scan();
+      const after = await drafts();
+      expect(after.find((d) => d.id === a.id)).toMatchObject({ status: 'published', job_id: first.id });
+      expect(after.find((d) => d.id === b.id)).toMatchObject({ status: 'pending', job_id: second.id });
+    });
+
+    it('a page whose article was deleted can be turned into one again; a rejected one is not', async () => {
+      await scan();
+      const [a, b] = await drafts();
+      const published = await request(app).post(`/api/ai-kb/generated/${a.id}/publish`).send({});
+      await q(`DELETE FROM public.knowledge_base_articles WHERE id = $1`, [published.body.kb_article_id]);
+      expect((await request(app).post(`/api/ai-kb/generated/${b.id}/reject`).send({})).status).toBe(200);
+      const [deleted] = a.source_urls as string[];
+      site.generated = [];
+      await scan();
+      expect(site.generated).toEqual([deleted]);
+    });
+
+    it('another workspace with the same page has drafts of its own', async () => {
+      await scan();
+      const mine = ws;
+      ws = randomUUID();
+      await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Other', $2, $3)`, [ws, `other-${ws.slice(0, 8)}`, who.userId]);
+      expect(await scan()).toMatchObject({ articles_generated: 2 });
+      expect(ws).not.toBe(mine);
+      expect(site.generated).toHaveLength(4);
     });
   });
 });

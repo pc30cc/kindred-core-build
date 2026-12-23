@@ -227,6 +227,16 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
         }
         return builder;
       },
+      // jsonb containment, the value given as an object or as JSON text.
+      contains: (col: string, val: any) => {
+        const want = typeof val === 'string' ? JSON.parse(val) : val;
+        filters.push((r) => (Array.isArray(want)
+          ? want.every((w) => (r?.[col] ?? []).includes(w))
+          : Object.entries(want).every(([k, v]) => r?.[col]?.[k] === v)));
+        return builder;
+      },
+      // Not evaluated: a caller that depends on it needs a real database test.
+      or: () => builder,
       insert: (payload: any) => {
         mode = 'insert';
         const row = { id: `${table}-${(store[table]?.length || 0) + 1}`, ...payload };

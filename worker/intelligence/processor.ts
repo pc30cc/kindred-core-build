@@ -364,6 +364,40 @@ If the source is thin, still produce a useful article from what is there — nev
   };
 }
 
+interface EarlierDraft { id: string; status: string; kb_article_id: string | null }
+
+/**
+ * The newest draft an earlier scan of this workspace made of the page, if any.
+ *
+ * The page's address alone decides. The article is written in the page's own
+ * language, so the language a scan was started in says nothing about it. A
+ * rejected draft counts too (the team said no to it); one whose article was
+ * deleted since does not, nothing is left of it.
+ */
+async function findEarlierDraft(
+  sb: SupabaseClient,
+  workspaceId: string,
+  pageUrl: string,
+): Promise<{ draft: EarlierDraft | null; error?: string }> {
+  try {
+    const { data, error } = await sb
+      .from('ai_kb_generated_articles')
+      .select('id, status, kb_article_id')
+      .eq('workspace_id', workspaceId)
+      // source_urls is jsonb, so the value goes as JSON text: the client turns
+      // an array argument into a PostgreSQL array literal, which jsonb refuses.
+      .contains('source_urls', JSON.stringify([pageUrl]))
+      .or('kb_article_id.not.is.null,status.in.(pending,rejected)')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) return { draft: null, error: error.message || error.code || 'read_failed' };
+    return { draft: (data as EarlierDraft | null) ?? null };
+  } catch (e) {
+    return { draft: null, error: (e as Error)?.message || 'read_failed' };
+  }
+}
+
 /** A claimed ai_kb_jobs row, plus admin-override columns some deployments carry. */
 type ProcessableJob = AiKbJobRow & {
   admin_override?: boolean;
@@ -412,6 +446,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   let pagesBlocked = 0;
   let articlesGenerated = 0;
   let generationFailed = 0;
+  let duplicatesSkipped = 0;
   let creditsUsed = 0;
   let lastGenerationError: string | null = null;
   let lastGenerationReason: string | null = null;
@@ -550,36 +585,41 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   for (const page of fetched) {
     if (articlesGenerated >= maxArticles) break;
 
-    // Dedup: if a generated article already exists for the same workspace +
-    // locale + source URL, skip re-generation. This prevents repeat scans
-    // from creating duplicate KB drafts/articles for unchanged pages.
-    const dedupLocale = job.locale || 'en';
-    try {
-      const { data: existingDup } = await sb
-        .from('ai_kb_generated_articles')
-        .select('id, status, kb_article_id')
-        .eq('workspace_id', job.workspace_id)
-        .eq('locale', dedupLocale)
-        .contains('source_urls', [page.url])
-        .limit(1)
-        .maybeSingle();
-      if (existingDup?.id) {
-        workerLog('draft skipped — duplicate source url', {
-          jobId: job.id, pageUrl: page.url, existingId: existingDup.id, status: existingDup.status,
-        });
-        await jobQueue.recordEvent(job.id, job.workspace_id, 'info',
-          'Skipped duplicate page', {
-            url: page.url, locale: dedupLocale,
-            existing_generated_id: existingDup.id,
-            existing_status: existingDup.status,
-            existing_kb_article_id: existingDup.kb_article_id,
-          });
-        continue;
-      }
-    } catch (e) {
-      workerLog('dedup check failed (continuing)', {
-        jobId: job.id, pageUrl: page.url, error: (e as Error)?.message,
+    // A page an earlier scan already made a draft of is not generated, and
+    // not charged, again (findEarlierDraft).
+    const earlier = await findEarlierDraft(sb, job.workspace_id, page.url);
+    if (earlier.error) {
+      // Not knowing is not "new": generating here could charge for a page
+      // that already has its draft.
+      generationFailed += 1;
+      lastGenerationReason = 'duplicate_check_failed';
+      lastGenerationError = 'Could not check for an earlier draft of the page';
+      workerLog('duplicate check failed, page skipped', { jobId: job.id, pageUrl: page.url, error: earlier.error });
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'warn',
+        'Duplicate check failed; page skipped', { url: page.url, error: earlier.error });
+      continue;
+    }
+    if (earlier.draft) {
+      duplicatesSkipped += 1;
+      workerLog('draft skipped — duplicate source url', {
+        jobId: job.id, pageUrl: page.url, existingId: earlier.draft.id, status: earlier.draft.status,
       });
+      await sb.from('ai_kb_job_pages').update({ status: 'skipped' })
+        .eq('job_id', job.id).eq('url_hash', hash(page.url));
+      if (earlier.draft.status === 'pending') {
+        // Nobody has reviewed it yet, and the panel lists the drafts of the
+        // latest scan only: it moves to this one instead of dropping out of sight.
+        await sb.from('ai_kb_generated_articles').update({ job_id: job.id })
+          .eq('id', earlier.draft.id).eq('workspace_id', job.workspace_id).eq('status', 'pending');
+      }
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'info',
+        'Skipped duplicate page', {
+          url: page.url,
+          existing_generated_id: earlier.draft.id,
+          existing_status: earlier.draft.status,
+          existing_kb_article_id: earlier.draft.kb_article_id,
+        });
+      continue;
     }
 
     workerLog('draft generation attempt', {
@@ -711,13 +751,18 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   let finalError: string | null = null;
   let completionReason: string;
 
-  if (articlesGenerated === 0) {
+  // Pages an earlier scan covered owed this one nothing.
+  const newPages = pagesFetched - duplicatesSkipped;
+  if (articlesGenerated === 0 && duplicatesSkipped > 0 && newPages === 0) {
+    finalStatus = 'completed';
+    completionReason = 'no_new_pages';
+  } else if (articlesGenerated === 0) {
     // No drafts produced — never report this as a successful completion.
     finalStatus = 'failed';
     finalError = lastGenerationError
       || (pagesFetched === 0 ? 'No pages were crawled successfully' : 'No AI drafts were generated');
     completionReason = lastGenerationReason || (pagesFetched === 0 ? 'no_pages_crawled' : 'no_drafts');
-  } else if (creditExhausted || articlesGenerated < Math.min(maxArticles, pagesFetched)) {
+  } else if (creditExhausted || articlesGenerated < Math.min(maxArticles, newPages)) {
     finalStatus = 'partial';
     completionReason = creditExhausted ? 'credits_exhausted' : 'partial_generation';
   } else {
@@ -744,6 +789,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       pages_crawled: pagesFetched,
       pages_blocked: pagesBlocked,
       generation_failed: generationFailed,
+      duplicates_skipped: duplicatesSkipped,
       credits_used: creditsUsed,
       status: finalStatus,
       completion_reason: completionReason,
@@ -758,6 +804,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     pagesBlocked,
     articlesGenerated,
     generationFailed,
+    duplicatesSkipped,
     creditsUsed,
     reason: completionReason,
     ...(finalError ? { error: finalError } : {}),

@@ -227,6 +227,16 @@ describe('AiKbBuilderTab — drafts and the articles made of them', () => {
     expect((await card('new')).textContent).toMatch(/Generated only · not in widget/);
     expect(screen.getByRole('button', { name: /Publish all to widget/i })).toBeTruthy();
   });
+
+  it('a scan that found only pages drafted before says so', async () => {
+    await show([], {
+      job: { generated_articles: 0 },
+      pages: [{ id: 'p1', status: 'skipped' }, { id: 'p2', status: 'skipped' }],
+    });
+    expect(await screen.findByText(/Pages drafted before: 2/)).toBeTruthy();
+    expect(screen.getByText(/nothing new was written and nothing was charged/)).toBeTruthy();
+    expect(screen.queryByText(/No articles were generated/)).toBeNull();
+  });
 });
 
 describe('AiKbBuilderTab — the language of the articles a scan writes', () => {

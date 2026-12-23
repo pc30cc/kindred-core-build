@@ -9615,6 +9615,8 @@ const en = {
         noArticles: 'No articles were generated.',
         noArticlesPlan: 'Your plan does not include AI-generated drafts.',
         noArticlesSeeEvents: 'See the job events below for details.',
+        pagesSkipped: 'Pages drafted before',
+        noNewPages: 'Earlier scans had already made drafts of these pages, so nothing new was written and nothing was charged.',
         stuckQueued: 'The worker has not picked up this job yet. Check the intelligence-worker service logs.',
         events: 'Job events ({{count}})',
         checkProvider: 'Check AI provider',

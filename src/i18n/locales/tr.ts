@@ -9598,6 +9598,8 @@ const tr: TranslationKeys = {
         noArticles: 'Hiç makale üretilmedi.',
         noArticlesPlan: 'Planınız AI ile üretilen taslakları içermiyor.',
         noArticlesSeeEvents: 'Ayrıntılar için aşağıdaki iş olaylarına bakın.',
+        pagesSkipped: 'Daha önce taslağı oluşturulan sayfalar',
+        noNewPages: 'Bu sayfaların taslakları önceki taramalarda zaten oluşturulmuştu; yeni bir şey yazılmadı ve ücret alınmadı.',
         stuckQueued: 'İşçi bu işi henüz almadı. intelligence-worker servis günlüklerini kontrol edin.',
         events: 'İş olayları ({{count}})',
         checkProvider: 'AI sağlayıcısını kontrol et',

@@ -11,6 +11,8 @@
  *   - colleague calls: neither can ring the other;
  *   - the team list (GET /api/workspace-members) and the team's presence
  *     (GET /api/availability/team/:workspaceId), for the two of them only;
+ *   - the operator activity report (GET /api/operator-activity/:id/stats),
+ *     when one of the two is an admin who opens it;
  *   - the app icon's badge (push/recipients.ts): a hidden colleague's unread
  *     lines are not counted, since the reader cannot open that thread.
  * Everyone else, the owner and admins included, still sees both. A pair

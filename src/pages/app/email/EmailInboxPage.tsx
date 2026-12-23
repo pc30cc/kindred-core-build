@@ -38,6 +38,7 @@ import {
 import { useAuth } from '@/features/auth/AuthContext';
 import { emailCacheScope, clearWorkspaceEmailCache } from '@/lib/emailCache';
 import { API_BASE } from '@/lib/apiBase';
+import { htmlToPlainText } from '@/lib/emailText';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   completeMailOAuth,
@@ -380,7 +381,7 @@ function ReplyComposer({
     return () => cancelAnimationFrame(frame);
   }, [isArt, open]);
 
-  const plainText = useMemo(() => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), [html]);
+  const plainText = useMemo(() => htmlToPlainText(html), [html]);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || !files.length) return;
@@ -904,7 +905,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
     if (open) requestIdRef.current = crypto.randomUUID();
   }, [open]);
 
-  const plainText = useMemo(() => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), [html]);
+  const plainText = useMemo(() => htmlToPlainText(html), [html]);
   const toList = useMemo(() => to.split(',').map((s) => s.trim()).filter(Boolean), [to]);
 
   const handleSend = async () => {

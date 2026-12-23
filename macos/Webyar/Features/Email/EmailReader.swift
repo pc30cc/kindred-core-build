@@ -24,10 +24,16 @@ enum EmailHTML {
         return String(url.path.dropFirst())
     }
 
-    /// The attachment's type when it is a picture: as sent, or by its name where the sender gave none.
+    /// What WebKit draws; any other picture (Outlook's EMF, a Photoshop file) stays a file to open.
+    private static let drawnTypes: Set<String> = [
+        "image/png", "image/jpeg", "image/jpg", "image/pjpeg", "image/gif", "image/webp", "image/bmp", "image/x-ms-bmp",
+        "image/tiff", "image/heic", "image/heif", "image/avif", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon",
+    ]
+
+    /// The attachment's type when the page can draw it: as sent, or by its name where the sender gave none.
     static func pictureType(_ a: EmailAttachmentView) -> String? {
         let type = (a.contentType ?? "").prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces).lowercased()
-        if type.hasPrefix("image/") { return type }
+        if drawnTypes.contains(type) { return type }
         guard type.isEmpty || type == "application/octet-stream" else { return nil }
         switch ((a.filename ?? "") as NSString).pathExtension.lowercased() {
         case "png": return "image/png"

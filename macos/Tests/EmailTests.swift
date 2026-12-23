@@ -91,6 +91,7 @@ final class EmailTests: XCTestCase {
         XCTAssertEqual(EmailHTML.pictureType(try file(#"{"id":"a","contentType":"Image/PNG; name=x.png"}"#)), "image/png")
         XCTAssertEqual(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.JPG","contentType":"application/octet-stream"}"#)), "image/jpeg")
         XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.png","contentType":"text/html"}"#)))
+        XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.emf","contentType":"image/x-emf"}"#)))
         XCTAssertNil(EmailHTML.pictureType(try file(#"{"id":"a","filename":"x.pdf"}"#)))
     }
 

@@ -29,6 +29,7 @@ import {
 } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { hashPassword } from '../services/auth/password.js';
+import { canonicalPassword } from '../../shared/latinKeyboard.js';
 import { allowedOrigins } from '../services/platformOrigins.js';
 import { getClientIp, hashIp } from '../utils/clientIp.js';
 import {
@@ -1122,7 +1123,8 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
 });
 
 const acceptNewSchema = tokenBody.extend({
-  password: z.string().min(10).max(200),
+  // The length counts for the form that is stored.
+  password: z.string().max(200).refine((v) => canonicalPassword(v).length >= 10),
   consent: z.literal(true),
   termsVersionId: z.string().uuid(),
   privacyVersionId: z.string().uuid(),

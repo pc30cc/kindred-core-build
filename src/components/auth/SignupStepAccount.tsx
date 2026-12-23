@@ -1,4 +1,4 @@
-import { toLatinKeyboard } from '@/lib/latinKeyboard';
+import { canonicalPassword, toLatinKeyboard } from '@/lib/latinKeyboard';
 import { useState, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { Label } from '@/components/ui/label';
@@ -231,7 +231,7 @@ export default function SignupStepAccount({
               type={showPassword ? 'text' : 'password'}
               placeholder={t('auth.passwordPlaceholder')}
               value={password}
-              onChange={(e) => setPassword(toLatinKeyboard(e.target.value))}
+              onChange={(e) => setPassword(canonicalPassword(e.target.value))}
               onFocus={() => setFocused('password')}
               onBlur={() => setFocused(null)}
               dir="ltr"

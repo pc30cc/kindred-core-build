@@ -25,6 +25,7 @@ import {
   removeAccountAvatar,
   changeAccountPassword,
 } from '@/lib/account-api';
+import { canonicalPassword } from '@/lib/latinKeyboard';
 import { resendMyVerificationEmail, ResendVerificationError } from '@/lib/api';
 import { AccountPhoneField } from '@/features/phone-verification/AccountPhoneField';
 import { Button } from '@/components/ui/button';
@@ -553,7 +554,7 @@ function ChangePasswordDialog({
             <Input
               type="password"
               value={next}
-              onChange={(e) => setNext(e.target.value)}
+              onChange={(e) => setNext(canonicalPassword(e.target.value))}
               autoComplete="new-password"
             />
           </div>
@@ -562,7 +563,7 @@ function ChangePasswordDialog({
             <Input
               type="password"
               value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
+              onChange={(e) => setConfirm(canonicalPassword(e.target.value))}
               autoComplete="new-password"
             />
           </div>

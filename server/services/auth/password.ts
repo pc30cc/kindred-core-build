@@ -10,6 +10,7 @@
  * predates a future parameter bump.
  */
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
+import { canonicalPassword, passwordForms } from '../../../shared/latinKeyboard.js';
 
 // @node-rs/argon2 exports `Algorithm` as a `const enum`, which this
 // project's `isolatedModules` tsconfig setting forbids importing across
@@ -42,10 +43,17 @@ function assertValidPassword(password: unknown): asserts password is string {
   }
 }
 
-/** Hash a plaintext password. Throws InvalidPasswordError for policy violations — never hashes an out-of-policy password. */
+/**
+ * Hash a plaintext password, in its canonical form (shared/latinKeyboard.ts):
+ * the one place that decides it, for every screen and app that sets one.
+ * Throws InvalidPasswordError for policy violations — never hashes an
+ * out-of-policy password.
+ */
 export async function hashPassword(password: string): Promise<string> {
   assertValidPassword(password);
-  return argon2Hash(password, { ...CURRENT_PARAMS });
+  const canonical = canonicalPassword(password);
+  assertValidPassword(canonical);
+  return argon2Hash(canonical, { ...CURRENT_PARAMS });
 }
 
 /**
@@ -53,13 +61,19 @@ export async function hashPassword(password: string): Promise<string> {
  * a wrong password — returns false. Only throws for genuinely malformed
  * input (not a policy check; login callers should treat any throw as a
  * verification failure, not surface it to the client).
+ *
+ * A password typed with characters outside ASCII is compared in each form it
+ * may have been stored in (passwordForms); a plain one is compared once.
  */
 export async function verifyPassword(hash: string, password: string): Promise<boolean> {
   if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
     return false;
   }
   try {
-    return await argon2Verify(hash, password);
+    for (const form of passwordForms(password)) {
+      if (await argon2Verify(hash, form)) return true;
+    }
+    return false;
   } catch {
     // Malformed/foreign hash format (e.g. a legacy non-argon2 value) —
     // treat as a verification failure, not a crash.

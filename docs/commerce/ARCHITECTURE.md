@@ -88,7 +88,7 @@ else decides it:
 
 | | WooCommerce (indexed) | OpenCart (direct) |
 |---|---|---|
-| Product search | canonical index in Postgres (`commerce_products`), revalidated live | live, on the store, per question |
+| Product search | canonical index in Postgres (`commerce_products`): every match of the shop ranked by how many of the shopper's words it holds, folded on both sides (`commerce_search_products`, migration 378b), revalidated live | live, on the store, per question |
 | Catalogue sync / events / reconcile | yes (`commerce-sync` worker) | **none**: the worker's reconcile only sweeps `catalogIndexedProviders()` |
 | Periodic health | yes | **none**: recorded from real calls (transitions only), plus a manual check rate-limited across replicas |
 | `catalog_ready` gate | yes | not applicable |

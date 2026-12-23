@@ -19,7 +19,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 type Row = Record<string, any>;
 
 let candidateRows: Row[] = [];
-const captured: { textSearch?: { query: string; opts: any }; limit?: number; filters: Array<[string, any, any]> } = { filters: [] };
+const captured: { textSearch?: { query: string; opts: any }; limit?: number; filters: Array<[string, any, any]>; rpc?: { fn: string; args: unknown } } = { filters: [] };
+/** What the database's ranked search answers; null is a database without it (before migration 378b). */
+let rankedRows: Row[] | null = null;
+let rankedError: { code?: string; message: string } | null = null;
 
 function fakeClient() {
   const builder: any = {
@@ -37,7 +40,16 @@ function fakeClient() {
     // order we return.
     then: (resolve: any) => resolve({ data: candidateRows, error: null, count: candidateRows.length }),
   };
-  return { from: () => builder };
+  return {
+    from: () => builder,
+    rpc: (fn: string, args: unknown) => {
+      captured.rpc = { fn, args };
+      const answer = rankedError
+        ? { data: null, error: rankedError }
+        : rankedRows ? { data: rankedRows, error: null } : { data: null, error: { code: 'PGRST202', message: 'not found' } };
+      return { select: async () => answer };
+    },
+  };
 }
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
@@ -61,12 +73,53 @@ beforeEach(() => {
   captured.textSearch = undefined;
   captured.limit = undefined;
   captured.filters.length = 0;
+  captured.rpc = undefined;
+  rankedRows = null;
+  rankedError = null;
+});
+
+describe('the ranked search of the whole shop (migration 378b)', () => {
+  it('hands the database the words, the compounds and the filters, and ranks what it answers', async () => {
+    rankedRows = [product('A', 'گوشی نوا'), product('B', 'پاوربانک ولت‌مکس')];
+    const { rows } = await searchIndexedProducts(CONFIG, CONN, {
+      text: 'پاور بانک دارید؟', limit: 1, maxPrice: { amountMinor: '5000', currency: 'IRT' }, inStockOnly: true,
+    });
+
+    expect(captured.rpc).toEqual({
+      fn: 'commerce_search_products',
+      args: {
+        p_connection_id: CONN, p_words: ['پاور', 'بانک'], p_compounds: ['پاوربانک'],
+        p_min_price_minor: null, p_max_price_minor: 5000, p_in_stock_only: true, p_category_slug: null, p_limit: 60,
+      },
+    });
+    expect(captured.textSearch).toBeUndefined();
+    expect(rows.map((r) => r.sku)).toEqual(['B']);
+  });
+
+  it('is not asked when there is no text to rank by', async () => {
+    candidateRows = [product('A', 'هدفون')];
+    await searchIndexedProducts(CONFIG, CONN, { limit: 5 });
+    expect(captured.rpc).toBeUndefined();
+  });
+
+  it('a failed search is a failure, not an empty shop', async () => {
+    rankedError = { code: '57014', message: 'canceling statement' };
+    await expect(searchIndexedProducts(CONFIG, CONN, { text: 'هدفون' })).rejects.toThrow('canceling statement');
+  });
+
+  it('without it the plain query searches the word as typed and folded', async () => {
+    candidateRows = [product('A', 'گوشی ۱۵')];
+    await searchIndexedProducts(CONFIG, CONN, { text: 'گوشي ۱۵' });
+    expect(captured.textSearch!.query.split(' | ')).toEqual(expect.arrayContaining(['گوشي', 'گوشی', '۱۵', '15']));
+  });
 });
 
 describe('what the search asks Postgres for', () => {
   it('drops the words that make a sentence a question', async () => {
     expect(buildSearchTerms('یه هدفون خوب معرفی کن')).toEqual(['هدفون']);
     expect(buildSearchTerms('do you have any headphones')).toEqual(['headphones']);
+    // Whatever keyboard they were typed on.
+    expect(buildSearchTerms('قيمت هدفون چنده')).toEqual(['هدفون']);
   });
 
   it('keeps both spellings of a word written with a نیم‌فاصله', () => {
@@ -151,14 +204,13 @@ describe('which product comes back first', () => {
     expect(rows[0].sku).toBe('WY-VMAX-20K'); // پاور + بانک + پاوربانک
   });
 
-  it('over-fetches a bounded window so there is something to rank', async () => {
+  it('reads one bounded window to rank, however few rows the caller wants', async () => {
     candidateRows = [product('A', 'هدفون')];
-    await searchIndexedProducts(CONFIG, CONN, { text: 'هدفون', limit: 5 } as any);
-    expect(captured.limit).toBe(20);
-
-    captured.limit = undefined;
-    await searchIndexedProducts(CONFIG, CONN, { text: 'هدفون', limit: 20 } as any);
-    expect(captured.limit).toBe(60); // capped, never limit × 4 without bound
+    for (const limit of [1, 5, 20]) {
+      captured.limit = undefined;
+      await searchIndexedProducts(CONFIG, CONN, { text: 'هدفون', limit });
+      expect(captured.limit).toBe(60);
+    }
   });
 
   it('does not over-fetch when there is no text to rank by', async () => {

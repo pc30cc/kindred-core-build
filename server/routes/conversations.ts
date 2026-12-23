@@ -978,8 +978,11 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // live one, so the widget makes it current). Not a 403: the web panel
     // and the apps open whatever id this answers, and a refusal would leave
     // the operator no way to reach a returning visitor at all.
-    const lockedAside = !!live && (await conversationLockedNow(config, parsed.data.workspace_id, { id: live.id, updated_at: live.updatedAt })).locked;
-    if (lockedAside) live = null;
+    let setAside: string | null = null;
+    if (live && (await conversationLockedNow(config, parsed.data.workspace_id, { id: live.id, updated_at: live.updatedAt })).locked) {
+      setAside = live.id;
+      live = null;
+    }
 
     // The operator reaching out is who the visitor's answer goes to (R-29):
     // a conversation they start is theirs, and so is the visitor's live one
@@ -1088,13 +1091,16 @@ conversationsRouter.post('/start-from-visitor', async (req, res) => {
     // or one while the visitor writes, the second continues the conversation
     // the first made. Matched by the session only: the contact also carries
     // other channels' threads. A chat set aside above is still the session's,
-    // so nothing is matched then.
+    // so what is matched then is the conversation made in its place.
+    const inPlaceOf = setAside ? `outreach_after:${setAside}` : null;
     const { data: ensured, error: createErr } = await sb.rpc('ensure_active_conversation', {
       p_workspace_id: parsed.data.workspace_id,
       p_lock_key: session.visitor_id ? `visitor:${session.visitor_id}` : `session:${session.id}`,
-      p_match_session_id: lockedAside ? null : session.id,
+      p_match_thread_key: inPlaceOf,
+      p_match_session_id: setAside ? null : session.id,
       p_contact_id: session.contact_id ?? null,
       p_visitor_session_id: session.id,
+      p_metadata: inPlaceOf ? { channel_thread_key: inPlaceOf } : {},
     });
     const made = (Array.isArray(ensured) ? ensured[0] : ensured) as { id?: string; created?: boolean } | null | undefined;
     if (createErr || !made?.id) {

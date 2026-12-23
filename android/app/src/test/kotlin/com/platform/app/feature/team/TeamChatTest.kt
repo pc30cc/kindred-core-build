@@ -29,6 +29,7 @@ import org.robolectric.annotation.Config
 import com.platform.app.core.model.ColleaguesResponse
 import com.platform.app.core.model.TeamMessage
 import com.platform.app.core.model.TeamThreadResponse
+import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.ServerApi
 import com.platform.app.core.sync.TeamSignal
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,6 +77,24 @@ class TeamChatTest {
         // The colleague with no name at all, findable only by address.
         colleagues.setQuery("NEWCOMER@")
         assertEquals(listOf("u-9"), ids(colleagues.state.value))
+    }
+
+    /** As for the contacts: a team never read is not an empty team. */
+    @Test
+    fun `a search or a badge over a team never read leaves the failure alone`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val colleagues = ColleaguesViewModel(
+            object : ServerApi by real {
+                override suspend fun colleagues(workspaceId: String): ColleaguesResponse = throw ApiError.Transport()
+            },
+        ) { Language.FA }
+        colleagues.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(colleagues.state.value is ColleaguesState.Failed)
+
+        colleagues.setQuery("")
+        colleagues.markRead("u-2")
+        assertTrue(colleagues.state.value is ColleaguesState.Failed)
     }
 
     /**

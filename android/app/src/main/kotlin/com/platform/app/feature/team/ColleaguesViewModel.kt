@@ -47,7 +47,9 @@ class ColleaguesViewModel(
     val total: StateFlow<Int> = _total.asStateFlow()
 
     private var workspaceId: String? = null
-    private var loaded: List<Colleague> = emptyList()
+
+    /** Null until a read has succeeded: "not known yet" is not "nobody". */
+    private var loaded: List<Colleague>? = null
 
     fun bind(workspaceId: String) {
         if (this.workspaceId == workspaceId) return
@@ -55,7 +57,8 @@ class ColleaguesViewModel(
         _query.value = ""
         // The last workspace's team is not this one's, not even for the
         // moment before the new list lands.
-        loaded = emptyList()
+        loaded = null
+        _total.value = 0
         load()
     }
 
@@ -100,7 +103,7 @@ class ColleaguesViewModel(
             result
                 .onSuccess { loaded = it; publish() }
                 .onFailure {
-                    if (showSkeleton || loaded.isEmpty()) {
+                    if (showSkeleton || loaded.isNullOrEmpty()) {
                         _state.value = ColleaguesState.Failed(it.displayText(language()))
                     }
                 }
@@ -116,20 +119,26 @@ class ColleaguesViewModel(
      * next pull.
      */
     fun markRead(userId: String) {
-        loaded = loaded.map { if (it.userId == userId) it.copy(unread = 0) else it }
+        loaded = loaded?.map { if (it.userId == userId) it.copy(unread = 0) else it }
         publish()
     }
 
-    fun colleague(userId: String): Colleague? = loaded.firstOrNull { it.userId == userId }
+    fun colleague(userId: String): Colleague? = loaded?.firstOrNull { it.userId == userId }
 
+    /**
+     * What the search leaves of the team held. Before it has been read there
+     * is nothing to say, and the loader or the failure (with its Retry)
+     * stays: the terms are kept, and apply when the team lands.
+     */
     private fun publish() {
-        _total.value = loaded.size
+        val team = loaded ?: return
+        _total.value = team.size
         val needle = _query.value.trim().lowercase()
         _state.value = ColleaguesState.Loaded(
             if (needle.isEmpty()) {
-                loaded
+                team
             } else {
-                loaded.filter { colleague ->
+                team.filter { colleague ->
                     listOfNotNull(colleague.fullName, colleague.email)
                         .any { it.lowercase().contains(needle) }
                 }

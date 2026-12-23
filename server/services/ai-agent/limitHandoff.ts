@@ -10,7 +10,7 @@
  *   - never call the LLM (0 credits)
  *   - a chat a person holds is left alone, and a handoff that already waits
  *     is not made or announced again (conversationHold.ts)
- *   - de-dupe per conversation per reason via metadata flags
+ *   - once per thread: the next thread's limit is a handoff of its own
  *   - respect fallback_behavior='silent' (no visitor message, but still
  *     route to needs_human + log)
  *   - skip visitor-facing message in suggest_only mode
@@ -112,8 +112,9 @@ export interface RunLimitHandoffResult {
 }
 
 /**
- * Execute the limit-handoff flow. Idempotent per (conversation, reason):
- * subsequent visitor messages will not re-send the template.
+ * Execute the limit-handoff flow. Idempotent while the chat waits for the
+ * team or a person has it: subsequent visitor messages will not re-send the
+ * template. A later thread that reaches a limit is handed over anew.
  *
  * COMMIT-FIRST contract: no dedupe marker, no visitor acknowledgement and no
  * routing may happen until `commitNeedsHuman()` durably persisted the
@@ -129,16 +130,12 @@ export async function runLimitHandoff(
   const hold = await readConversationHold(config, input);
   const meta = hold.metadata;
 
-  const reasonMatches = meta.ai_limit_handoff_reason === input.reason;
-  // Post-commit marker — written ONLY after a durable commit succeeded.
-  const committedMarker = reasonMatches && meta.ai_limit_handoff_committed === true;
-  // Legacy marker (pre commit-first implementations): ambiguous, it may have
-  // been written before a commit that never landed. Verify durable state.
-  const legacyMarker = reasonMatches && meta.ai_limit_handoff_sent === true && !committedMarker;
-  const durableNeedsHuman = meta.ai_state === 'needs_human';
-  const messageAlreadySent =
-    reasonMatches &&
-    (meta.ai_limit_handoff_message_sent === true || meta.ai_limit_handoff_sent === true);
+  // A legacy marker (pre commit-first implementations) is ambiguous: the
+  // visitor was told, but the commit may never have landed.
+  const legacyMarker =
+    meta.ai_limit_handoff_reason === input.reason &&
+    meta.ai_limit_handoff_sent === true &&
+    meta.ai_limit_handoff_committed !== true;
 
   const logHandoffRun = (opts: {
     status: 'handoff' | 'failed';
@@ -185,13 +182,10 @@ export async function runLimitHandoff(
     });
     return { committed: false, sentMessage: false, duplicate: false, held, runId, messageId: null };
   };
+  // The state is what says a handoff was made: it waits, or a person took it.
+  // Past this line nobody has the chat, so a marker of an earlier handoff
+  // (an ended thread's) proves nothing and the handoff is made.
   if (hold.holder) return leaveIt(hold.holder);
-
-  // ── Duplicate paths ────────────────────────────────────────────────────
-  if (committedMarker || (legacyMarker && durableNeedsHuman)) {
-    const runId = await logHandoffRun({ status: 'handoff', duplicate: true });
-    return { committed: true, sentMessage: false, duplicate: true, runId, messageId: null };
-  }
 
   if (legacyMarker) {
     // Ambiguous historical marker with no durable state — re-run the
@@ -230,7 +224,7 @@ export async function runLimitHandoff(
     return {
       committed: true,
       sentMessage: false,
-      duplicate: messageAlreadySent,
+      duplicate: true,
       runId,
       messageId: null,
     };

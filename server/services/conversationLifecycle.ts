@@ -83,6 +83,12 @@ export function threadEndPatch(now: string): Record<string, unknown> {
     ai_handoff_requested: false,
     ai_handoff_reason: null,
     ai_handoff_sent: false,
+    // A limit's handoff (ai-agent/limitHandoff.ts) was for this thread too.
+    ai_limit_handoff_reason: null,
+    ai_limit_handoff_committed: false,
+    ai_limit_handoff_sent: false,
+    ai_limit_handoff_message_sent: false,
+    ai_limit_handoff_at: null,
     human_takeover_at: null,
     human_takeover_by: null,
     human_takeover_reason: null,

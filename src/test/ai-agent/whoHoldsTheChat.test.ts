@@ -94,6 +94,7 @@ vi.mock('../../../server/services/ai-agent/coalescing.js', () => ({
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
 const { commitNeedsHuman, markAiManaged, markNeedsHuman } = await import('../../../server/services/ai-agent/handoffState.js');
+const { endConversationThread } = await import('../../../server/services/conversationLifecycle.js');
 
 const CONFIG = {} as never;
 const WS = 'ws-1';
@@ -237,6 +238,32 @@ describe('a turn that may not be opened goes to the team', () => {
     expect(res).toMatchObject({ ran: false, action: 'failed' });
     expect(meta().ai_state).toBe('ai_managed');
     expect(aiLines()).toEqual([]);
+  });
+});
+
+describe('a limit is handed over once in every thread', () => {
+  const handedOver = () => ({ lines: aiLines().filter((m) => (m.metadata as Row).limit_handoff).length, routed: h.routed.length, state: meta().ai_state });
+
+  it('the thread is resolved, the visitor comes back and reaches the limit again: the team gets it again', async () => {
+    h.settings.max_replies_per_conversation = 1;
+    for (let thread = 1; thread <= 3; thread++) {
+      expect(await visitor('Where is my order?'), `thread ${thread}`).toMatchObject({ action: 'replied' });
+      for (const text of ['And the invoice?', 'Hello?']) await visitor(text);
+      expect(handedOver(), `thread ${thread}`).toEqual({ lines: thread, routed: thread, state: 'needs_human' });
+
+      operatorSteps('Hi, Sara here.');
+      await endConversationThread(CONFIG, { workspaceId: WS, conversationId: 'conv-1' });
+      setMeta({ ai_thread_reset_at: h.db.now() }); // this test's clock
+      conv.assigned_to = null;
+      expect(Object.entries(meta()).filter(([key, value]) => key.startsWith('ai_limit_handoff') && value)).toEqual([]);
+    }
+  });
+
+  it('a mark left by an earlier thread does not stand for a handoff that is not there', async () => {
+    h.runError = new AiBillingError('ai_allowance_exhausted', 'refused', 403);
+    setMeta({ ai_limit_handoff_reason: 'no_credits', ai_limit_handoff_committed: true, ai_limit_handoff_sent: true, ai_limit_handoff_message_sent: true });
+    expect(await visitor('Where is my order?')).toMatchObject({ action: 'handoff', reason: 'no_credits' });
+    expect(handedOver()).toEqual({ lines: 1, routed: 1, state: 'needs_human' });
   });
 });
 

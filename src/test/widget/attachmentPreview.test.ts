@@ -106,7 +106,8 @@ describe('what the preview shows', () => {
   });
 
   it('stands down for a voice note, which owns the same pill differently', () => {
-    expect(RUNTIME).toContain("var visible = s.status !== 'idle' && !s.isVoice;");
+    // Only its failure is said here (the voice bar has no room for words).
+    expect(RUNTIME).toContain("var visible = s.status !== 'idle' && (!s.isVoice || s.status === 'error');");
   });
 
   it('updates fields in place instead of rebuilding its markup', () => {

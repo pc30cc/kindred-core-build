@@ -1026,7 +1026,8 @@
               (emojiEnabled
                 ? '<div class="emoji-picker epk" data-emoji-picker hidden role="dialog" aria-label="' + esc(t('emojiPicker')) + '">' + emojiPickerHtml() + '</div>'
                 : '') +
-              (attachCfg.enabled
+              // Voice notes say here what failed, so they draw it too.
+              (attachCfg.enabled || voice
                 ? '<div class="att-preview" data-attach-preview hidden>' +
                     '<div class="att-preview-thumb" data-attach-thumb><img class="att-preview-img" data-attach-thumb-img alt="" hidden>' +
                       '<span class="att-preview-doc" data-attach-thumb-doc aria-hidden="true">' + svg(D.doc, 16, 1.7) + '</span></div>' +

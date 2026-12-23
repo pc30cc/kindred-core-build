@@ -1090,7 +1090,8 @@
                 // note, an attachment usually wants a caption, so the
                 // textarea has to stay usable and the ordinary send button
                 // sends both together.
-                (attachCfg.enabled
+                // Voice notes say here what failed, so they draw it too.
+                (attachCfg.enabled || (voiceNotesEnabled && micSupported)
                   ? '<div class="att-preview" data-attach-preview hidden>' +
                       '<div class="att-preview-thumb" data-attach-thumb>' +
                         '<img class="att-preview-img" data-attach-thumb-img alt="" hidden />' +

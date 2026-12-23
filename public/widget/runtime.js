@@ -7718,7 +7718,12 @@
       isVoice: false,
       durationMs: 0,         // known locally from the recording clock
     });
+    // Each upload has its number. Removing the attachment, sending it or
+    // starting another takes the next one, and an answer of an older upload
+    // changes nothing any more.
+    var uploadSeq = 0;
     function resetAttachment() {
+      uploadSeq += 1;
       attachmentStore.set({
         file: null, fileName: '', mimeType: '', sizeBytes: 0,
         status: 'idle', progress: 0, error: '', attachmentId: null,
@@ -8366,8 +8371,9 @@
       if (!attPreview) return;
       var s = attachmentStore.get();
       // A voice note has its own surface in the same pill (renderVoicePreview)
-      // — showing both would put one pending attachment on screen twice.
-      var visible = s.status !== 'idle' && !s.isVoice;
+      // — showing both would put one pending attachment on screen twice. Its
+      // failure is said here, with the retry and the remove any file has.
+      var visible = s.status !== 'idle' && (!s.isVoice || s.status === 'error');
       if (!visible) {
         attPreview.hidden = true;
         if (inputBar) inputBar.classList.remove('has-attachment');
@@ -8409,7 +8415,7 @@
     if (attRetryBtn) {
       attRetryBtn.addEventListener('click', function () {
         var cur = attachmentStore.get();
-        if (cur.file) startUpload(cur.file);
+        if (cur.file) startUpload(cur.file, cur.isVoice ? cur.durationMs : null);
       });
     }
     // Phase 6b — small helper used by both the chip & in-message file cards.
@@ -8619,7 +8625,8 @@
       };
       return (serverMsg && map[serverMsg]) || (t('uploadFailed') || 'Upload failed');
     }
-    function startUpload(file) {
+    /** `voiceMs`: the length of a recorded voice note; none for a picked or pasted file. */
+    function startUpload(file, voiceMs) {
       // Bugfix: this read `attachCfg` with no binding anywhere in scope —
       // every call threw ReferenceError before reaching any of the
       // validation/upload logic below. `ctx.config.attachments` is the
@@ -8629,6 +8636,14 @@
       var attachCfg = (ctx.config && ctx.config.attachments) || {};
       // Nothing is attached to a past conversation (history, read-only).
       if (isPastChat()) return;
+      var up = ++uploadSeq;
+      /** The pending attachment is this file now, whatever was there before. */
+      function setFile(more) {
+        attachmentStore.set(Object.assign({
+          file: null, fileName: file.name, mimeType: file.type, sizeBytes: file.size, progress: 0,
+          attachmentId: null, isVoice: voiceMs != null, durationMs: voiceMs || 0,
+        }, more));
+      }
       var allowed = (attachCfg.allowedMimes || []);
       var maxBytes = (attachCfg.maxSizeMb || 10) * 1024 * 1024;
       // Voice notes go through this same upload function but are a SEPARATE
@@ -8637,14 +8652,14 @@
       // against attachCfg.allowedMimes, which only ever lists file types.
       var isVoiceNote = Object.prototype.hasOwnProperty.call(AUDIO_EXT_BY_MIME, file.type);
       if (!isVoiceNote && allowed.indexOf(file.type) < 0) {
-        attachmentStore.set({ file: null, fileName: file.name, mimeType: file.type, sizeBytes: file.size, status: 'error', error: typesAllowedText(allowed), attachmentId: null });
+        setFile({ status: 'error', error: typesAllowedText(allowed) });
         return;
       }
       if (file.size > maxBytes) {
-        attachmentStore.set({ file: null, fileName: file.name, mimeType: file.type, sizeBytes: file.size, status: 'error', error: tooLargeText(maxBytes), attachmentId: null });
+        setFile({ status: 'error', error: tooLargeText(maxBytes) });
         return;
       }
-      attachmentStore.set({ file: file, fileName: file.name, mimeType: file.type, sizeBytes: file.size, status: 'uploading', progress: 10, error: '', attachmentId: null });
+      setFile({ file: file, status: 'uploading', progress: 10, error: '' });
       // Use ctx.apiBase (canonical) — ctx.config.apiBase can be undefined
       // when bootstrap stamped only _apiBase. Token-aware wrapper handles
       // 401/403 refresh transparently for both /init and /upload.
@@ -8660,11 +8675,13 @@
         body: JSON.stringify({ file_name: file.name, mime_type: file.type, size_bytes: file.size, conversation_id: chatStore.get().conversationId || null }),
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); })
         .then(function (resp) {
+          if (up !== uploadSeq) return null;
           if (!resp.ok || !resp.data || !resp.data.attachment_id) throw new Error(localizeUploadError(resp.data && resp.data.error));
           attachmentStore.set({ attachmentId: resp.data.attachment_id, progress: 40 });
           return new Promise(function (resolve, reject) {
             var reader = new FileReader();
             reader.onload = function () {
+              if (up !== uploadSeq) { resolve(null); return; }
               var b64 = String(reader.result || '').split(',')[1] || '';
               ctx.fetchWith(apiBase + '/api/widget/attachments/' + resp.data.attachment_id + '/upload', {
                 method: 'POST', headers: jsonHeaders, body: JSON.stringify({ data: b64 }),
@@ -8675,10 +8692,12 @@
           });
         })
         .then(function (resp) {
+          if (up !== uploadSeq) return;
           if (!resp.ok) throw new Error(localizeUploadError(resp.data && resp.data.error));
           attachmentStore.set({ status: 'ready', progress: 100, error: '' });
         })
         .catch(function (err) {
+          if (up !== uploadSeq) return;
           // read_failed (FileReader) and any network-level rejection never
           // carry a localized message — fall back to the generic string.
           var msg = (err && err.message) || '';
@@ -8708,7 +8727,9 @@
     // found, so normal text paste is never touched.
     if (msgInput && attachBtn && attachInput) {
       msgInput.addEventListener('paste', function (ev) {
-        if (attachmentStore.get().status !== 'idle') return; // one pending attachment at a time
+        // One pending attachment at a time; one that failed gives way.
+        var pend = attachmentStore.get().status;
+        if (pend !== 'idle' && pend !== 'error') return;
         var cd = ev.clipboardData || (ev.originalEvent && ev.originalEvent.clipboardData);
         if (!cd) return;
         var file = null;
@@ -8797,6 +8818,7 @@
     var recordTimer = null;
     var recordStartedAt = 0;
     var recordingActive = false;
+    var recordPending = false; // the browser is asking for the microphone
     var recordCommitted = false;
 
     function fmtRecordTime(ms) {
@@ -8832,17 +8854,28 @@
     function tickRecordTimer() {
       if (recTimerEl) recTimerEl.textContent = fmtRecordTime(Date.now() - recordStartedAt);
     }
+    /** No recording: the device goes and the composer says why (never over a file picked meanwhile). */
+    function micFailed(key) {
+      stopMicStream();
+      if (attachmentStore.get().status === 'idle') attachmentStore.set({ status: 'error', error: t(key) });
+    }
     function startRecording() {
-      if (recordingActive || !micBtn || isPastChat()) return;
-      if (attachmentStore.get().status !== 'idle') return; // one pending attachment at a time
+      if (recordingActive || recordPending || !micBtn || isPastChat()) return;
+      // One pending attachment at a time; one that failed gives way.
+      var pend = attachmentStore.get().status;
+      if (pend === 'error') resetAttachment();
+      else if (pend !== 'idle') return;
       if (emojiPickerEl) emojiPickerEl.hidden = true;
+      recordPending = true;
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        recordPending = false;
         recordStream = stream;
+        // A file picked while the browser was asking has the place.
+        if (attachmentStore.get().status !== 'idle') { stopMicStream(); return; }
         recordedChunks = [];
         var mr;
         try { mr = new MediaRecorder(stream); } catch (e) {
-          stopMicStream();
-          attachmentStore.set({ status: 'error', error: t('micUnavailable') || 'Voice messages are not supported in this browser' });
+          micFailed('micUnavailable');
           return;
         }
         mediaRecorder = mr;
@@ -8870,9 +8903,9 @@
           // composer preview shows this length, and a fresh MediaRecorder
           // blob reports `duration: Infinity` until it has been seeked.
           var recordedMs = recordStartedAt ? (Date.now() - recordStartedAt) : 0;
-          startUpload(file);
-          attachmentStore.set({ isVoice: true, durationMs: recordedMs });
+          startUpload(file, recordedMs);
         });
+        mr.start();
         recordingActive = true;
         recordCommitted = false;
         micBtn.classList.add('recording');
@@ -8880,9 +8913,9 @@
         recordStartedAt = Date.now();
         setRecordingMode(true);
         recordTimer = setInterval(tickRecordTimer, 500);
-        mr.start();
       }).catch(function () {
-        attachmentStore.set({ status: 'error', error: t('micDenied') || 'Microphone access denied' });
+        recordPending = false;
+        micFailed('micDenied');
       });
     }
     function finishRecording(commit) {

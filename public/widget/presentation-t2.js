@@ -1297,7 +1297,8 @@
               '<div class="input-wrap" data-input-wrap>' +
                 // The emoji grid opens inside the box, above the text.
                 '<div class="emoji-picker" data-emoji-picker hidden></div>' +
-                (attachCfg.enabled
+                // Voice notes say here what failed, so they draw it too.
+                (attachCfg.enabled || voice
                   ? '<div class="att-preview" data-attach-preview hidden>' +
                       '<div class="att-preview-thumb" data-attach-thumb>' +
                         '<img class="att-preview-img" data-attach-thumb-img alt="" hidden />' +

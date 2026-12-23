@@ -560,8 +560,9 @@ public sealed partial class WebyarApi
             ["text_body"] = body,
         }, ct: ct);
 
-    public async Task<GmailConnection?> GmailConnectionAsync(string workspaceId, CancellationToken ct = default) =>
-        (await _client.GetAsync<GmailConnectionResponse>("/api/plugins/gmail/connection", [Q("workspace_id", workspaceId)], ct).ConfigureAwait(false))?.Connection;
+    /// <summary>The connected mailboxes; the first is the one the thread list, a thread and a send use when none is named.</summary>
+    public async Task<IReadOnlyList<EmailMailbox>> EmailMailboxesAsync(string workspaceId, CancellationToken ct = default) =>
+        (await _client.GetAsync<EmailMailboxesResponse>($"/api/email-inbox/{Uri.EscapeDataString(workspaceId)}/mailboxes", ct: ct).ConfigureAwait(false))?.Mailboxes ?? [];
 
     // Calls on a conversation
 
@@ -615,7 +616,7 @@ public sealed partial class WebyarApi
     private sealed record CallDepartmentsResponse(IReadOnlyList<CallDepartment>? Departments);
     private sealed record CannedResponsesResponse(IReadOnlyList<CannedResponse>? Items);
     private sealed record EmailThreadsResponse([property: System.Text.Json.Serialization.JsonPropertyName("threads")] IReadOnlyList<EmailThreadSummary>? Threads);
-    private sealed record GmailConnectionResponse([property: System.Text.Json.Serialization.JsonPropertyName("connection")] GmailConnection? Connection);
+    private sealed record EmailMailboxesResponse([property: System.Text.Json.Serialization.JsonPropertyName("mailboxes")] IReadOnlyList<EmailMailbox>? Mailboxes);
     private sealed record InvitationResponse(CallInvitation? Invitation);
     private sealed record SendMessageBody(string ConversationId, string WorkspaceId, string Body, string ClientMessageId, string? AttachmentId, string? ReplyToMessageId);
 }

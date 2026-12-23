@@ -61,6 +61,24 @@ public static class AnalyticsSections
         _ => "",
     };
 
+    /// <summary>The technology page's three reports.</summary>
+    public static readonly string[] TechDimensions = ["device", "os", "browser"];
+
+    /// <summary>The reports the page is made of ("report.dimension"), for the dimension picked on each page that has several.</summary>
+    public static IEnumerable<string> Reports(this AnalyticsSection section, string sources, string pages, string geo) => section switch
+    {
+        AnalyticsSection.Sources => ["sources." + sources],
+        AnalyticsSection.Pages => ["pages." + pages],
+        AnalyticsSection.Geography => ["geo." + geo],
+        AnalyticsSection.Technology => TechDimensions.Select(d => "tech." + d),
+        AnalyticsSection.Events => ["events"],
+        _ => ["overview"],
+    };
+
+    /// <summary>The page's own error, of the reports that failed; another page's never shows over it.</summary>
+    public static string? FirstError(this AnalyticsSection section, string sources, string pages, string geo, IReadOnlyDictionary<string, string> errors) =>
+        section.Reports(sources, pages, geo).Select(errors.GetValueOrDefault).FirstOrDefault(e => e is not null);
+
     public static string RangeKey(this AnalyticsRange range) => $"waRange{(int)range}";
 
     /// <summary>YYYY-MM-DD bounds, in UTC as the server counts days.</summary>

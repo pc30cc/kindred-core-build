@@ -40,6 +40,17 @@ public class MoreApiTests
     }
 
     [Fact]
+    public async Task Email_mailboxes_name_every_provider_not_only_Gmail()
+    {
+        var (api, http) = Make((_, _) => (HttpStatusCode.OK,
+            """{"mailboxes":[{"provider":"yahoo","address":"shop@yahoo.com","status":"connected","unread":null}]}"""));
+        var box = (await api.EmailMailboxesAsync("w1")).Single();
+        Assert.Equal("yahoo", box.Provider);
+        Assert.Equal("shop@yahoo.com", box.Address);
+        Assert.Equal("/api/email-inbox/w1/mailboxes", http.Requests[0].Request.RequestUri!.AbsolutePath);
+    }
+
+    [Fact]
     public async Task Members_notes_and_colleagues_decode()
     {
         var (api, http) = Make((req, _) => req.RequestUri!.AbsolutePath switch

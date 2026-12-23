@@ -155,4 +155,24 @@ public class AnalyticsTests
         Assert.Equal("Persian (Iran)", AnalyticsFormat.LanguageName("fa-IR", En));
         Assert.Equal("Farsça (İran)", AnalyticsFormat.LanguageName("fa-IR", Tr));
     }
+
+    [Fact]
+    public void A_failed_report_shows_on_its_own_page_only()
+    {
+        var errors = new Dictionary<string, string> { ["sources.channel"] = "sources failed", ["tech.os"] = "os failed" };
+        string? Shown(AnalyticsSection section, string sources = "channel") => section.FirstError(sources, "top", "country", errors);
+
+        Assert.Equal("sources failed", Shown(AnalyticsSection.Sources));
+        Assert.Null(Shown(AnalyticsSection.Sources, "campaign"));
+        Assert.Equal("os failed", Shown(AnalyticsSection.Technology));
+        foreach (var other in new[] { AnalyticsSection.Overview, AnalyticsSection.Pages, AnalyticsSection.Geography, AnalyticsSection.Events })
+            Assert.Null(Shown(other));
+    }
+
+    [Fact]
+    public void Every_page_names_its_own_reports()
+    {
+        var all = AnalyticsSections.All.SelectMany(s => s.Reports("channel", "top", "country")).ToList();
+        Assert.Equal(["overview", "sources.channel", "pages.top", "geo.country", "tech.device", "tech.os", "tech.browser", "events"], all);
+    }
 }

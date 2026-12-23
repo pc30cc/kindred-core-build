@@ -775,8 +775,8 @@ const httpServer = app.listen(config.port, () => {
   // workspace's own period. See server/services/privacy/visitorRetention.ts.
   startVisitorDataRetention(config);
   // Raw visitor IPs older than Super Admin → Map & Geo's retention period are
-  // removed (every six hours, leased; a no-op before migration 327). See
-  // server/services/geo/rawIpRetention.ts.
+  // removed (every six hours, leased; a no-op before migration 327), and so
+  // are the geo caches' expired rows. See server/services/geo/rawIpRetention.ts.
   startRawIpRetention(config);
   // GDPR — start privacy job worker (in-process loop).
   startPrivacyWorker(config);

@@ -113,6 +113,12 @@ the next pass. A pass that cannot read the setting, or finds no whole number
 of days in range there, removes nothing. An address removed cannot be brought
 back, so raise the period before it runs out, not after.
 
+The same rounds remove the rows of the two geo caches past their `expires_at`
+(`geo_ip_cache`, and `visitor_geo_cache`, which nothing writes any more): the
+place of an address is kept there for "Cache TTL (seconds)" (`geo.cache_ttl_seconds`, 30
+days unless changed), by the address's `ip_hash`. Super Admin → Map & Geo →
+"Purge expired cache rows" does it at once.
+
 ### Admin surface
 Super Admin → Data Retention (`/admin/retention`), served by
 `server/routes/adminRetention.ts` behind `requirePlatformAdmin`. Permanent and

@@ -80,12 +80,34 @@ export async function writeIpCache(
   );
 }
 
-/** Purge expired rows. Cheap to call hourly. */
+const PURGE_BATCH = 1000;
+/** Under a ticker lease's two minutes; what is left waits for the next call. */
+const MAX_PURGE_MS = 60 * 1000;
+
+/**
+ * Removes the rows past their expiry, which nothing reads any more, batch by
+ * batch: this cache's, and those earlier versions left in visitor_geo_cache.
+ * Answers how many went. ./rawIpRetention.ts calls it every six hours, Super
+ * Admin → Map & Geo → "Purge expired cache rows" on demand.
+ */
 export async function purgeExpiredIpCache(config: ServerConfig): Promise<number> {
   const sb = getServiceClient(config);
-  const { count } = await sb
-    .from('geo_ip_cache')
-    .delete({ count: 'exact' })
-    .lt('expires_at', new Date().toISOString());
-  return count ?? 0;
+  const before = new Date().toISOString();
+  const until = Date.now() + MAX_PURGE_MS;
+  let removed = 0;
+  for (const table of ['geo_ip_cache', 'visitor_geo_cache']) {
+    let batch = -1;
+    while (batch !== 0 && Date.now() < until) {
+      const { count, error } = await sb
+        .from(table)
+        .delete({ count: 'exact' })
+        .lt('expires_at', before)
+        .order('expires_at', { ascending: true })
+        .limit(PURGE_BATCH);
+      if (error) throw new Error(`Failed to purge ${table}: ${error.message}`);
+      batch = count ?? 0;
+      removed += batch;
+    }
+  }
+  return removed;
 }

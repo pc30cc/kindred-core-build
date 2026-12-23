@@ -260,6 +260,28 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
     });
   });
 
+  it('an install that runs without plan limits has none here either', async () => {
+    const ws = await workspace();
+    const visit = await session(ws, { ip_raw: '203.0.113.7', ip_hash: 'h1' });
+    const rows = Array.from({ length: 6 }, (_, i) => ({ name: `P${i}`, email: `p${i}@shop.com` }));
+    const add = () => request(app).post('/api/contacts/bulk').send({ workspace_id: ws, contacts: rows });
+    const ip = async () => (await request(app).get('/api/visitor-intel/network').query({ workspace_id: ws, session_id: visit })).body.profile.ip as Row;
+
+    expect((await add()).body).toMatchObject({ error: 'limit_exceeded', limit: 4 });
+    expect(await ip()).toMatchObject({ raw: null, locked: true });
+    const install = config as unknown as { selfHostBillingUnlimited: boolean };
+    install.selfHostBillingUnlimited = true;
+    try {
+      expect((await add()).body).toMatchObject({ ok: true, inserted: 6 });
+      expect((await one(`SELECT count(*)::int AS n FROM public.contacts WHERE workspace_id = $1`, [ws])).n).toBe(6);
+      expect(await ip()).toMatchObject({ raw: '203.0.113.7', locked: false });
+      who.role = 'agent';
+      expect(await ip()).toMatchObject({ raw: null, display: '203.0.xxx.xxx', locked: false });
+    } finally {
+      install.selfHostBillingUnlimited = false;
+    }
+  });
+
   describe('visitor presence', () => {
     it('is one row per session, whoever starts it first', async () => {
       const ws = await workspace();
@@ -450,6 +472,28 @@ suite('contacts the team writes, visitors it watches (326, 327)', () => {
       // "Re-resolve" on the Visitors page skips what this cache answers.
       const warm = await request(app).post('/api/visitor-intel/warm-geo').send({ workspace_id: ws });
       expect(warm.body).toMatchObject({ status: 'ok', processed: 2, skipped: 2 });
+    });
+
+    it('removes the places of addresses past their expiry, from both caches', async () => {
+      const { clearExpiredGeoCaches } = await import('../../../server/services/geo/rawIpRetention.js');
+      const places = async () => [
+        ...(await q(`SELECT ip_hash FROM public.geo_ip_cache WHERE ip_hash LIKE 'exp-%' ORDER BY 1`)),
+        ...(await q(`SELECT ip_hash FROM public.visitor_geo_cache WHERE ip_hash LIKE 'exp-%' ORDER BY 1`)),
+      ].map((r) => r.ip_hash);
+      await clearExpiredGeoCaches(config);
+      await q(`INSERT INTO public.geo_ip_cache (ip_hash, city, expires_at) SELECT 'exp-' || i, 'Berlin', now() - interval '1 day' FROM generate_series(1, 2300) i`);
+      await q(`INSERT INTO public.visitor_geo_cache (ip_hash, city, source, expires_at) SELECT 'exp-' || i, 'Berlin', 'maxmind_local', now() - interval '1 day' FROM generate_series(1, 3) i`);
+      for (const table of ['geo_ip_cache', 'visitor_geo_cache']) {
+        await q(`INSERT INTO public.${table} (ip_hash, city, source, expires_at) VALUES ('exp-kept', 'Berlin', 'maxmind_local', now() + interval '1 hour')`);
+      }
+      expect(await clearExpiredGeoCaches(config)).toBe(2303);
+      expect(await places()).toEqual(['exp-kept', 'exp-kept']);
+
+      // Super Admin's "Purge expired cache rows" is the same purge.
+      await q(`UPDATE public.visitor_geo_cache SET expires_at = now() - interval '1 minute' WHERE ip_hash = 'exp-kept'`);
+      const purge = await request(app).post('/api/admin/map-geo/cache/purge').send({});
+      expect(purge.body).toEqual({ ok: true, purged: 1 });
+      expect(await places()).toEqual(['exp-kept']);
     });
 
     it('goes on batch after batch, and removes nothing on a period it cannot read', async () => {

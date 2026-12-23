@@ -15,15 +15,20 @@
  * does nothing. Turning geo enrichment off does not stop it: the period is
  * about what was stored. The lease only spares duplicate work; two passes at
  * once clear each row once. Before migration 327 a pass is a no-op.
+ *
+ * The places of addresses past their expiry (geo_ip_cache and the older
+ * visitor_geo_cache) are removed in the same rounds.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
+import { purgeExpiredIpCache } from './ipCache.js';
 import { getMapGeoSettings } from './settings.js';
 
 export const RAW_IP_RETENTION_MAX_DAYS = 365;
 
 const LEASE_NAME = 'visitor_raw_ip_retention';
+const CACHE_LEASE_NAME = 'geo_cache_expiry';
 const RUN_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const BOOT_DELAY_MS = 15 * 60 * 1000;       // 15 minutes after boot
 const BATCH = 1000;
@@ -88,10 +93,29 @@ export async function clearExpiredRawIps(config: ServerConfig): Promise<RawIpRet
   }
 }
 
+/** The geo caches' expired rows: how many went, or null when another replica has the pass or it failed. Never throws. */
+export async function clearExpiredGeoCaches(config: ServerConfig): Promise<number | null> {
+  try {
+    if (!(await acquireTickerLease(config, CACHE_LEASE_NAME))) return null;
+  } catch {
+    return null;
+  }
+  try {
+    const removed = await purgeExpiredIpCache(config);
+    if (removed > 0) console.info(`[geo-cache] removed ${removed} expired rows`);
+    return removed;
+  } catch (err) {
+    console.warn('[geo-cache] pass failed:', err instanceof Error ? err.message : err);
+    return null;
+  } finally {
+    await releaseTickerLease(config, CACHE_LEASE_NAME);
+  }
+}
+
 export function startRawIpRetention(config: ServerConfig): void {
   if (started) return;
   started = true;
-  const run = () => { void clearExpiredRawIps(config); };
+  const run = () => { void clearExpiredRawIps(config).then(() => clearExpiredGeoCaches(config)); };
   const boot = setTimeout(() => {
     run();
     const id = setInterval(run, RUN_INTERVAL_MS);

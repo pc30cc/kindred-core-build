@@ -177,6 +177,11 @@ does not (migration 378).
   `commerce_sync_cursors` (stores last-seen `after` cursor + page), and
   version-aware on upsert (never overwrites a newer row with an older
   page's stale data — same `entity_version` comparison as events).
+- **Heavy pages**: the export has limits of its own, 4 MB and 30 s a page
+  (`bulk` in `httpClient.ts`; every other call keeps 512 KB and 8 s). A page
+  the store cannot deliver in one answer (too big, too slow, a 5xx other than
+  503) is read as five of `per_page=10`, and so are the pages after it in that
+  run. The cursor counts pages of 50 either way.
 - **Incremental sync / reconciliation**: bounded query by
   `modified_after=<last_cursor>`, not a full catalog re-read.
 - **Removal by a full sync**: a full sync ("Sync now", or a first sync)

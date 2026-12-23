@@ -15,9 +15,11 @@ import { takeBackDeletedProducts, upsertProductInIndex } from './productIndex.js
 import { commerceHttpRequest } from './httpClient.js';
 import { buildSignedHeaders } from './signing.js';
 import { dialectForProtocol } from './pluginDialect.js';
-import { catalogExportPaths } from './catalogPaths.js';
+import { catalogExportPaths, PAGE_SIZE, SMALL_PAGE_SIZE } from './catalogPaths.js';
 
 const MAX_PAGES_PER_RUN = 20; // bounds one worker tick to <= 1000 products
+/** A run hands the worker back after this long, between two pages: a slow store takes a turn, not the queue. */
+const MAX_RUN_MS = 120_000;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_DELAY_MS = 30_000;
 const RETRY_MAX_DELAY_MS = 15 * 60_000;
@@ -71,6 +73,11 @@ export async function claimNextSyncJob(config: ServerConfig, workerId: string): 
   return (row as SyncJobRow | null) ?? null;
 }
 
+interface CatalogPage {
+  products: unknown[];
+  hasMore: boolean;
+}
+
 async function fetchProductPage(
   config: ServerConfig,
   connectionId: string,
@@ -80,13 +87,16 @@ async function fetchProductPage(
   page: number,
   modifiedAfter: string | null,
   protocolVersion: string | null = null,
-): Promise<{ products: unknown[]; hasMore: boolean }> {
+  perPage: number = PAGE_SIZE,
+): Promise<CatalogPage> {
   // The plugin dialect the store speaks (pluginDialect.ts): REST namespace and header names.
   const dialect = dialectForProtocol(protocolVersion);
-  const { signedPath, requestPath } = catalogExportPaths(page, modifiedAfter, dialect);
+  const { signedPath, requestPath } = catalogExportPaths(page, modifiedAfter, dialect, perPage);
   const headers = buildSignedHeaders(secret, installationId, 'GET', signedPath, '', dialect);
-  const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true });
-  if (res.status >= 400) throw new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`);
+  const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true, bulk: true });
+  if (res.status >= 400) {
+    throw Object.assign(new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`), { status: res.status });
+  }
   const body = (res.json && typeof res.json === 'object' ? res.json : {}) as { products?: unknown; has_more?: unknown };
   // Every plugin build sends the list, empty or not. Anything else is not the
   // plugin's answer, and reading it as "no products" would end a full walk
@@ -96,9 +106,50 @@ async function fetchProductPage(
 }
 
 /**
- * Runs up to MAX_PAGES_PER_RUN pages of one sync job, persists the cursor
- * after every page (resumable — a crash mid-run loses at most one page of
- * work), and marks the job succeeded once the store reports no more pages.
+ * The store answered, but not with this page: too big for one answer, too
+ * slow to build, or an error half way through (a PHP limit, a proxy's own
+ * page). A store that is away, or says it is (503), is not this.
+ */
+function isPageTooHeavy(err: unknown): boolean {
+  if (!(err instanceof CommerceError)) return false;
+  if (err.code === 'commerce_timeout' || err.code === 'commerce_invalid_response') return true;
+  const status = (err as CommerceError & { status?: number }).status ?? 0;
+  return status >= 500 && status !== 503;
+}
+
+/**
+ * Reads the walk's pages of PAGE_SIZE through `fetchPart`. A page the store
+ * cannot deliver in one answer is read as the smaller pages it is made of, and
+ * so are the ones after it in this run. The caller's page number keeps meaning
+ * PAGE_SIZE products either way, so a stored cursor stays valid.
+ */
+function catalogPageReader(fetchPart: (page: number, perPage: number) => Promise<CatalogPage>): (page: number) => Promise<CatalogPage> {
+  const parts = PAGE_SIZE / SMALL_PAGE_SIZE;
+  let small = false;
+  return async (page) => {
+    if (!small) {
+      try {
+        return await fetchPart(page, PAGE_SIZE);
+      } catch (err) {
+        if (!isPageTooHeavy(err)) throw err;
+        small = true;
+      }
+    }
+    const whole: CatalogPage = { products: [], hasMore: true };
+    for (let part = (page - 1) * parts + 1; whole.hasMore && part <= page * parts; part += 1) {
+      const answer = await fetchPart(part, SMALL_PAGE_SIZE);
+      whole.products.push(...answer.products);
+      whole.hasMore = answer.hasMore;
+    }
+    return whole;
+  };
+}
+
+/**
+ * Runs up to MAX_PAGES_PER_RUN pages of one sync job, for about MAX_RUN_MS
+ * at most, persists the cursor after every page (resumable — a crash mid-run
+ * loses at most one page of work), and marks the job succeeded once the store
+ * reports no more pages.
  * Version-aware upserts mean a page landing after a newer live event is a
  * safe no-op, not a regression.
  */
@@ -293,18 +344,20 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
 
   let pagesThisRun = 0;
   let hasMore = true;
+  const runStartedAt = performance.now();
+  const readPage = catalogPageReader((n, perPage) => fetchProductPage(
+    config, job.connection_id, connection.installation_id, connection.approved_origin, secret, n, modifiedAfter,
+    (connection as { protocol_version?: string | null }).protocol_version ?? null, perPage,
+  ));
 
   try {
-    while (hasMore && pagesThisRun < MAX_PAGES_PER_RUN) {
+    while (hasMore && pagesThisRun < MAX_PAGES_PER_RUN && performance.now() - runStartedAt < MAX_RUN_MS) {
       if (lease.lost) {
         console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
         return;
       }
       const pageRequestedAt = new Date().toISOString();
-      const { products, hasMore: more } = await fetchProductPage(
-        config, job.connection_id, connection.installation_id, connection.approved_origin, secret, page, modifiedAfter,
-        (connection as { protocol_version?: string | null }).protocol_version ?? null,
-      );
+      const { products, hasMore: more } = await readPage(page);
 
       const listed = products.map(normalizeWooCommerceProduct).filter((product) => product !== null);
       const seen = listed.map((product) => product.externalId);
@@ -347,7 +400,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
     if (hasMore) {
       // Bounded run limit reached but more pages remain — re-queue rather
       // than blocking this worker tick indefinitely. A run that used its
-      // whole page budget made progress, so it is not a failed attempt: every
+      // whole budget made progress, so it is not a failed attempt: every
       // claim counts one, and without the reset a catalogue of more than
       // MAX_ATTEMPTS runs dead-lettered on its first transient error.
       await updateOwnJob(config, job, { status: 'queued', attempts: 0 });

@@ -9,6 +9,9 @@
 /** Products requested per catalog-export page. */
 export const PAGE_SIZE = 50;
 
+/** Products per request when a store cannot deliver PAGE_SIZE of them in one answer (sync.ts). Divides PAGE_SIZE. */
+export const SMALL_PAGE_SIZE = 10;
+
 import { LEGACY_DIALECT, type PluginDialect } from './pluginDialect.js';
 
 /** The catalog-export route under the plugin's REST base, per dialect (pluginDialect.ts). */
@@ -32,9 +35,10 @@ export function catalogExportPaths(
   page: number,
   modifiedAfter: string | null,
   dialect: Readonly<PluginDialect> = LEGACY_DIALECT,
+  perPage: number = PAGE_SIZE,
 ): { signedPath: string; requestPath: string } {
   const CATALOG_EXPORT_ROUTE = catalogExportRoute(dialect);
-  const query = new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE) });
+  const query = new URLSearchParams({ page: String(page), per_page: String(perPage) });
   if (modifiedAfter) query.set('modified_after', modifiedAfter);
   return { signedPath: CATALOG_EXPORT_ROUTE, requestPath: `${CATALOG_EXPORT_ROUTE}?${query.toString()}` };
 }

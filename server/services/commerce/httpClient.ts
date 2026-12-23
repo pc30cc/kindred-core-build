@@ -10,6 +10,9 @@ import { CommerceError } from '../../../shared/commerce/types.js';
 const CONNECT_TIMEOUT_MS = 4_000;
 const TOTAL_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+/** The ceilings of a `bulk` request. */
+const BULK_TIMEOUT_MS = 30_000;
+const BULK_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_RETRIES = 1; // idempotent GET-shaped reads only
 
 export interface CommerceHttpRequest {
@@ -27,6 +30,13 @@ export interface CommerceHttpRequest {
   timeoutMs?: number;
   /** Response size cap. Defaults to MAX_RESPONSE_BYTES. */
   maxResponseBytes?: number;
+  /**
+   * A read of the background sync, which nobody waits for: a page of the
+   * catalogue export carries fifty products with all their variants, more than
+   * the answer to a visitor's question may bring or take. Raises both limits
+   * to the BULK_* ceilings; without it no caller can pass the ordinary ones.
+   */
+  bulk?: boolean;
 }
 
 export interface CommerceHttpResponse {
@@ -44,8 +54,10 @@ async function fetchOnce(req: CommerceHttpRequest): Promise<CommerceHttpResponse
   if (check.ok === false) throw new CommerceError('commerce_invalid_response', `blocked outbound url: ${check.reason}`);
 
   const controller = new AbortController();
-  const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? TOTAL_TIMEOUT_MS, TOTAL_TIMEOUT_MS));
-  const maxBytes = Math.max(1, Math.min(req.maxResponseBytes ?? MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES));
+  const timeoutCeiling = req.bulk ? BULK_TIMEOUT_MS : TOTAL_TIMEOUT_MS;
+  const bytesCeiling = req.bulk ? BULK_MAX_RESPONSE_BYTES : MAX_RESPONSE_BYTES;
+  const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? timeoutCeiling, timeoutCeiling));
+  const maxBytes = Math.max(1, Math.min(req.maxResponseBytes ?? bytesCeiling, bytesCeiling));
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(req.url, {

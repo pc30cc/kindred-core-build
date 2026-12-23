@@ -98,7 +98,7 @@ vi.mock('../../../server/supabase.js', () => {
         }
         state.rpcCalls.push(name);
         if (state.rpcError) return { data: null, error: state.rpcError };
-        return { data: name === 'create_workspace_atomic' ? 'ws-new' : null, error: null };
+        return { data: name === 'create_workspace_within_limit' ? { verdict: 'created', workspace_id: 'ws-new' } : null, error: null };
       },
     }),
   };
@@ -569,7 +569,7 @@ describe('creating a workspace when the website was verified elsewhere meanwhile
     const res = await request(app).post('/api/workspaces').send({ accountId: ACCOUNT, name: 'Second' });
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('DOMAIN_TAKEN');
-    expect(state.rpcCalls).toEqual(['create_workspace_atomic']);
+    expect(state.rpcCalls).toEqual(['create_workspace_within_limit']);
   });
 
   it('provision-account: a signup\'s website the resolver hands to another account\'s workspace since is refused before the RPC, then replaced', async () => {
@@ -610,7 +610,7 @@ describe('creating a workspace when the website was verified elsewhere meanwhile
     expect(state.rpcCalls).toEqual([]);
     state.db.widget_settings = [{ workspace_id: 'ws-other', allow_subdomains: false }];
     expect((await request(app).post('/api/workspaces').send({ accountId: ACCOUNT, name: 'Second' })).status).toBe(200);
-    expect(state.rpcCalls).toEqual(['create_workspace_atomic']);
+    expect(state.rpcCalls).toEqual(['create_workspace_within_limit']);
   });
 
   it('other failures keep their answer', async () => {

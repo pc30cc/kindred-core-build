@@ -79,10 +79,10 @@ vi.mock('../../../server/supabase.js', () => ({
         );
         return { data: !!member, error: null };
       }
-      if (name === 'create_workspace_atomic') {
+      if (name === 'create_workspace_within_limit') {
         const id = crypto.randomUUID();
         (db.workspaces ||= []).push({ id, owner_id: args._user_id, name: args._name });
-        return { data: id, error: null };
+        return { data: { verdict: 'created', workspace_id: id }, error: null };
       }
       if (name === 'provision_account_on_signup') {
         (db.workspaces ||= []).push({ id: crypto.randomUUID(), owner_id: args._user_id, name: 'Provisioned WS' });
@@ -178,7 +178,7 @@ beforeEach(() => {
   ];
   // Every test user is a member of ACCOUNT, so a POST /api/workspaces into it
   // is refused (or allowed) purely on email verification — the route checks
-  // account membership (as create_workspace_atomic itself does) before the
+  // account membership (as create_workspace_within_limit itself does) before the
   // plan cap, and a non-member would be rejected for that reason instead.
   db.account_members = [
     { account_id: ACCOUNT, user_id: VERIFIED_USER, role: 'owner' },

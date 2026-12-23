@@ -85,9 +85,9 @@ vi.mock('../../../server/supabase.js', () => {
           state.triggerSaw.push(ownerWebsite(member?.account_id, args._user_id));
           return { data: null, error: null };
         }
-        if (name === 'create_workspace_atomic') {
+        if (name === 'create_workspace_within_limit') {
           state.triggerSaw.push(ownerWebsite(args._account_id, args._user_id));
-          return { data: 'ws-new', error: null };
+          return { data: { verdict: 'created', workspace_id: 'ws-new' }, error: null };
         }
         return { data: null, error: null };
       },

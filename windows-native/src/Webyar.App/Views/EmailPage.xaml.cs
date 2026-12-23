@@ -1090,18 +1090,6 @@ internal static partial class MailText
     [GeneratedRegex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")]
     private static partial Regex AddressShape();
 
-    [GeneratedRegex("<(script|style|head)[^>]*>.*?</\\1\\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
-    private static partial Regex HiddenBlocks();
-
-    [GeneratedRegex("<br\\s*/?>|</(p|div|tr|li|h[1-6]|blockquote)\\s*>", RegexOptions.IgnoreCase)]
-    private static partial Regex LineBreaks();
-
-    [GeneratedRegex("<[^>]+>")]
-    private static partial Regex Tags();
-
-    [GeneratedRegex("\\n{3,}")]
-    private static partial Regex BlankRuns();
-
     public static MailAddress Parse(string? raw)
     {
         var text = (raw ?? string.Empty).Trim();
@@ -1133,14 +1121,7 @@ internal static partial class MailText
     public static string PlainText(EmailMessageView m)
     {
         if (!string.IsNullOrWhiteSpace(m.TextBody)) return m.TextBody.Trim();
-        if (!string.IsNullOrWhiteSpace(m.HtmlBody))
-        {
-            var html = HiddenBlocks().Replace(m.HtmlBody, string.Empty);
-            html = LineBreaks().Replace(html, "\n");
-            var text = WebUtility.HtmlDecode(Tags().Replace(html, string.Empty)).Replace(" ", " ");
-            text = string.Join('\n', text.Replace("\r", string.Empty).Split('\n').Select(l => l.TrimEnd()));
-            return BlankRuns().Replace(text, "\n\n").Trim();
-        }
+        if (!string.IsNullOrWhiteSpace(m.HtmlBody)) return MailHtml.ToText(m.HtmlBody);
         return (m.Snippet ?? string.Empty).Trim();
     }
 }

@@ -410,6 +410,10 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     conversation" divider before it (`wyNewConversation`) and starts a new
     run there; a template that draws the closed line (`closedNotice`) may
     leave it out right under that line (default and t1 do);
+  - the microphone is on only while the composer that shows it is in front
+    of the visitor: closing the panel, another view, a hidden or locked
+    composer, or a full-size call stops the recording, and the note waits
+    in the composer, unsent;
   - the panel's `lang` (the widget's language) and its readable accent:
     `--gs-primary-aa` (the colour the loader put on the shell, the kit's in
     place of the uncustomised one, darkened until white on it reaches

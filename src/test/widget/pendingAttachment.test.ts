@@ -3,6 +3,9 @@
  * recorded voice note), driven through the shipped runtime.js:
  *  - what the visitor removed is gone, whatever its upload answers later;
  *  - one press on the microphone opens one device, and it is always let go;
+ *  - it records only while the composer that shows it is in front of the
+ *    visitor, and the note then waits there;
+ *  - text pasted with a picture of itself is pasted as text;
  *  - a voice note that failed, or a microphone refused, says so in every
  *    template and can be tried again.
  *
@@ -210,6 +213,161 @@ describe('the microphone', () => {
       expect(hidden(h, '[data-rec-bar]')).toBe(false);
     });
   }
+});
+
+describe('a recording the visitor turns away from', () => {
+  const noteWaits = (h: Harness) => !hidden(h, '[data-vn-bar]') && hidden(h, '[data-rec-bar]');
+  async function recording(opts: BootOptions = {}) {
+    const h = await openChat(opts);
+    if (opts.conversations) { h.runtime.__test.openConversation(opts.conversations[0].id); await flush(20); }
+    const mics = microphones();
+    click(h.q('[data-mic-btn]'));
+    mics[0].allow();
+    await flush();
+    expect(hidden(h, '[data-rec-bar]')).toBe(false);
+    expect(mics[0].stopped).toBe(false);
+    return { h, mic: mics[0] };
+  }
+
+  for (const renderer of RENDERERS) {
+    it(`stops with the chat, on another tab and with the panel closed, and the note waits in the composer (${renderer})`, async () => {
+      for (const leave of [(h: Harness) => h.runtime.setTab('home'), (h: Harness) => { h.runtime.close(); }]) {
+        resetWindow();
+        vi.restoreAllMocks();
+        const { h, mic } = await recording({ renderer });
+        leave(h);
+        expect(mic.stopped).toBe(true);
+        await settle();
+        expect(sent(h)).toEqual([]);
+        h.runtime.open();
+        h.runtime.setTab('chat');
+        await flush(20);
+        expect(noteWaits(h)).toBe(true);
+        expect(sent(h)).toEqual([]);
+        click(h.q('[data-vn-send]'));
+        await flush(20);
+        expect(sent(h)).toEqual([{ text: '', attachmentId: 'att-1' }]);
+      }
+    });
+  }
+
+  it('stops under a call that covers the chat, and goes on beside a small one', async () => {
+    const { h, mic } = await recording();
+    h.runtime.__test.callSurface({ phase: 'connecting', minimized: true });
+    await flush();
+    expect(mic.stopped).toBe(false);
+    h.runtime.__test.callSurface({ minimized: false });
+    await flush();
+    expect(mic.stopped).toBe(true);
+  });
+
+  for (const renderer of RENDERERS) {
+    it(`stops when the pre-chat card takes the composer (${renderer})`, async () => {
+      const { h, mic } = await recording({
+        renderer, realtime: true, conversations: [{ id: 'c1' }], history: { c1: [{ id: 'm1', sender_type: 'contact', role: 'visitor', text: 'hi' }] },
+        config: { aiAgent: { visitorFacing: true, providerReady: true, introCapable: true, suppressGreeting: true } },
+        identity: { identity_state: 'anonymous', contact: null, prechat: { ask_email: true, require_email: false, timing: 'after_handoff' } },
+      });
+      h.emitMessages([{ id: 'm2', sender_type: 'agent', role: 'agent', text: 'hello', conversation_id: 'c1', time: new Date().toISOString() }]);
+      await flush(20);
+      expect(h.q('[data-prechat="email"]')).not.toBeNull();
+      expect(mic.stopped).toBe(true);
+    });
+  }
+
+  it('goes on through what repaints the chat', async () => {
+    const { h, mic } = await recording({ realtime: true, conversations: [{ id: 'c1' }] });
+    h.emitMessages([{ id: 'm1', sender_type: 'agent', role: 'agent', text: 'hello', conversation_id: 'c1', time: new Date().toISOString() }]);
+    h.runtime.__test.setConnectionState('connecting');
+    h.runtime.setTab('chat');
+    await flush(20);
+    expect(mic.stopped).toBe(false);
+    expect(hidden(h, '[data-rec-bar]')).toBe(false);
+  });
+
+  it('does not begin when the browser\'s question is answered after the visitor left', async () => {
+    for (const leave of [(h: Harness) => h.runtime.setTab('help'), (h: Harness) => { h.runtime.close(); }]) {
+      resetWindow();
+      vi.restoreAllMocks();
+      const h = await openChat();
+      const mics = microphones();
+      click(h.q('[data-mic-btn]'));
+      leave(h);
+      mics[0].allow();
+      await flush();
+      expect(mics[0].stopped).toBe(true);
+      h.runtime.open();
+      h.runtime.setTab('chat');
+      await flush(20);
+      expect(hidden(h, '[data-rec-bar]')).toBe(true);
+      expect(hidden(h, '[data-attach-preview]')).toBe(true);
+      // The next press asks again.
+      click(h.q('[data-mic-btn]'));
+      expect(mics).toHaveLength(2);
+    }
+  });
+
+  it('one just dropped is not kept by leaving', async () => {
+    const h = await openChat();
+    // As browsers do: `state` changes at once, the events come later.
+    const Recorder = (window as unknown as { MediaRecorder: { prototype: { start: () => void; stop: () => void } } }).MediaRecorder;
+    const stop = Recorder.prototype.stop;
+    vi.spyOn(Recorder.prototype, 'start').mockImplementation(function (this: { state?: string }) { this.state = 'recording'; });
+    vi.spyOn(Recorder.prototype, 'stop').mockImplementation(function (this: { state?: string }) {
+      if (this.state !== 'recording') return;
+      this.state = 'inactive';
+      setTimeout(() => stop.call(this), 0);
+    });
+    click(h.q('[data-mic-btn]'));
+    await flush();
+    click(h.q('[data-rec-cancel]'));
+    h.runtime.close();
+    await settle();
+    h.runtime.open();
+    await flush(20);
+    expect(hidden(h, '[data-rec-bar]')).toBe(true);
+    expect(hidden(h, '[data-vn-bar]')).toBe(true);
+    expect(uploads(h)).toEqual([]);
+  });
+});
+
+describe('a paste that brings a picture', () => {
+  function paste(h: Harness, data: Record<string, string>, name = 'image.png') {
+    const ev = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), {
+      clipboardData: {
+        files: [new File(['x'], name, { type: 'image/png' })], items: [],
+        types: [...Object.keys(data), 'Files'], getData: (type: string) => data[type] || '',
+      },
+    });
+    h.q('[data-msg-input]')!.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  }
+
+  it('of the copied text itself (a spreadsheet, a document): the text is pasted', async () => {
+    const h = await openChat();
+    const cells = '<html><head><style>td{color:red}</style></head><body><!--StartFragment--><table><tr><td>1024</td><td>Ali</td></tr></table><!--EndFragment--></body></html>';
+    expect(paste(h, { 'text/plain': '1024\tAli', 'text/html': cells })).toBe(false);
+    await settle();
+    expect(hidden(h, '[data-attach-preview]')).toBe(true);
+    expect(uploads(h)).toEqual([]);
+  });
+
+  it('alone, with its address or as a file with its name: the picture is attached', async () => {
+    const pictures: Array<Record<string, string>> = [
+      {},
+      { 'text/html': '<meta charset="utf-8"><img src="https://shop.test/a.png" alt="A shoe">' },
+      { 'text/plain': 'https://shop.test/a.png', 'text/html': '<img src="https://shop.test/a.png">' },
+      { 'text/plain': 'shot.png' },
+    ];
+    for (const data of pictures) {
+      resetWindow();
+      vi.restoreAllMocks();
+      const h = await openChat();
+      expect(paste(h, data, 'shot.png'), JSON.stringify(data)).toBe(true);
+      await settle();
+      expect(text(h, '[data-attach-name]')).toBe('shot.png');
+    }
+  });
 });
 
 describe('a voice note whose upload failed', () => {

@@ -8812,13 +8812,25 @@
     // in it (the overwhelming common case: plain text) is left completely
     // alone — preventDefault() is only called once an actual file/image is
     // found, so normal text paste is never touched.
+    /**
+     * Text copied from a spreadsheet or a document brings a picture of itself
+     * along: it is pasted as the text. A copied picture may carry its address
+     * and a copied file its name as plain text, but neither has formatted text.
+     */
+    function pastesText(cd) {
+      try {
+        if (!String(cd.getData('text/plain') || '').trim()) return false;
+        var html = new DOMParser().parseFromString(cd.getData('text/html') || '', 'text/html');
+        return !!html.body.textContent.trim();
+      } catch (_) { return false; }
+    }
     if (msgInput && attachBtn && attachInput) {
       msgInput.addEventListener('paste', function (ev) {
         // One pending attachment at a time; one that failed gives way.
         var pend = attachmentStore.get().status;
         if (pend !== 'idle' && pend !== 'error') return;
         var cd = ev.clipboardData || (ev.originalEvent && ev.originalEvent.clipboardData);
-        if (!cd) return;
+        if (!cd || pastesText(cd)) return;
         var file = null;
         if (cd.files && cd.files.length) {
           file = cd.files[0];
@@ -8907,6 +8919,20 @@
     var recordingActive = false;
     var recordPending = false; // the browser is asking for the microphone
     var recordCommitted = false;
+    /** The composer, whose bar shows the recording and stops it, is in front of the visitor. */
+    function composerInView() {
+      var sh = shellStore.get();
+      return !!sh.isOpen && sh.activeTab === 'chat' && !!inputBar && inputBar.style.display !== 'none' &&
+        !ext('locked') && !(body && body.inert); // under a pre-chat card, under a full-size call
+    }
+    // The microphone is on only while the visitor sees it is. Closing the
+    // panel, leaving the chat, or a form or a call taking the composer's
+    // place stops the recording; the note waits in the composer, as typed
+    // text does, and is sent only by the visitor.
+    function stopUnseenRecording() {
+      if (recordingActive && !composerInView()) finishRecording(true);
+    }
+    shellStore.subscribe(stopUnseenRecording);
 
     function fmtRecordTime(ms) {
       var s = Math.max(0, Math.floor(ms / 1000));
@@ -8957,8 +8983,9 @@
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
         recordPending = false;
         recordStream = stream;
-        // A file picked while the browser was asking has the place.
-        if (attachmentStore.get().status !== 'idle') { stopMicStream(); return; }
+        // A file picked while the browser was asking has the place, and a
+        // visitor who left the chat meanwhile is not recorded.
+        if (attachmentStore.get().status !== 'idle' || !composerInView()) { stopMicStream(); return; }
         recordedChunks = [];
         var mr;
         try { mr = new MediaRecorder(stream); } catch (e) {
@@ -9006,7 +9033,8 @@
       });
     }
     function finishRecording(commit) {
-      if (!recordingActive || !mediaRecorder) return;
+      // Stopped once: what was chosen then (kept or dropped) stands.
+      if (!recordingActive || !mediaRecorder || mediaRecorder.state === 'inactive') return;
       recordCommitted = commit;
       try { mediaRecorder.stop(); } catch (_) {
         stopMicStream();
@@ -10982,6 +11010,7 @@
       __paintedSkeleton = false;
       renderBodyInner();
       ext('body');
+      stopUnseenRecording();
       // Every repaint can change the scroll geometry (a new bubble, a lazy
       // image finishing, a view swap), so the pill is re-evaluated after
       // layout rather than only on scroll.

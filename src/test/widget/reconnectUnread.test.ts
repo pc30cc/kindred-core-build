@@ -88,6 +88,34 @@ describe('what is not a missed reply', () => {
   });
 });
 
+it('a reply the thread list counted already is told, and counts once', async () => {
+  const conversations: NonNullable<BootOptions['conversations']> = [{ id: 'c1', status: 'open', hasVisitorMessage: true }];
+  const { h, history } = await thread({ closed: false, conversations });
+  h.runtime.setTab('home');
+  await flush(20);
+  const reply = row('m3', 'agent', 'it ships today');
+  history.c1 = [...history.c1, reply];
+  Object.assign(conversations[0], { unreadCount: 1, unreadReplies: 1, updatedAt: reply.time });
+  // Back on the page after a while: the list is read before the connection is up.
+  const real = Date.now;
+  vi.spyOn(Date, 'now').mockImplementation(() => real.call(Date) + 40_000);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush(20);
+  expect(badge(h)).toBe(1);
+  h.emitReconnect();
+  await flush(20);
+  expect(badge(h)).toBe(1);
+  expect(told(h)).toEqual(['it ships today']);
+  // The next one counts on, and what was read is over.
+  const later = (ms: number) => ({ conversation_id: 'c1', time: new Date(Date.parse(reply.time) + ms).toISOString() });
+  h.emitMessages([row('m4', 'agent', 'by noon', later(1000))]);
+  await flush(5);
+  expect(badge(h)).toBe(2);
+  h.runtime.setTab('chat');
+  await flush(20);
+  expect(badge(h)).toBe(0);
+}, 20_000);
+
 it('a reload that failed first: told when its retry brings the reply', async () => {
   const rows = [row('m1', 'contact', 'where is my parcel'), row('m2', 'agent', 'one moment')];
   let down = false;

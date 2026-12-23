@@ -11348,6 +11348,9 @@
       if (allIncoming.length) countIncoming(allIncoming);
     });
 
+    // Per conversation, the newest message in the thread list's last unread
+    // count of it (syncUnreadFromList), until the visitor has read it.
+    var listedAt = {};
     /** Steps 2 to 4 above, for a frame's rows and for those a reload brought instead of one (threadMissed). */
     function countIncoming(allIncoming) {
       var ns = notifyStore.get();
@@ -11404,7 +11407,8 @@
         if (isActiveVisible) { lastVisible = m; continue; }
         // Read on the visitor's return to the page (the visibilitychange below).
         if (pageHidden && panelOpen && activeTab === 'chat' && cid === activeCid) unreadWhileHiddenCid = cid;
-        per[cid] = (per[cid] || 0) + 1;
+        // (The thread list, read again before this row came, may have counted it.)
+        if (!(Date.parse(m.time) <= listedAt[cid])) per[cid] = (per[cid] || 0) + 1;
         newCount += 1;
         lastIncoming = m;
       }
@@ -11841,6 +11845,7 @@
         var n = c && c.id && !(viewing && c.id === activeCid) ? badgeOf(c) : 0;
         if (n <= 0) return;
         per[c.id] = Math.max(n, per[c.id] || 0);
+        listedAt[c.id] = Date.parse(c.lastMessageAt) || 0;
         if (!c.outbound && (!newest || String(c.lastMessageAt || '') > String(newest.lastMessageAt || ''))) newest = c;
       });
       var total = 0;
@@ -11863,6 +11868,7 @@
     function clearUnreadForActive() {
       if (threadWaits()) return; // its replies are not on screen yet
       var activeCid = chatStore.get().conversationId || '__default__';
+      delete listedAt[activeCid];
       var ns = notifyStore.get();
       if (!ns.perConversation || !ns.perConversation[activeCid]) {
         // Still re-publish to refresh badge/title if total is stale.

@@ -112,16 +112,22 @@
       // CORP/Access-Control headers (see Pass 1).
       s.crossOrigin = 'anonymous';
       s.setAttribute('data-gs-livekit-sdk', 'true');
+      // A load that failed is not kept: the next Join asks for the file again.
+      var failed = function (message) {
+        sdkPromise = null;
+        if (s.parentNode) s.parentNode.removeChild(s);
+        reject(makeErr('sdk_load_failed', message));
+      };
       s.onload = function () {
         if (window.LivekitClient) {
           dlog('sdk loaded');
           dlog('livekit-client version', getSdkVersion(window.LivekitClient));
           resolve(window.LivekitClient);
         } else {
-          reject(makeErr('sdk_load_failed', 'LiveKit SDK loaded but global missing.'));
+          failed('LiveKit SDK loaded but global missing.');
         }
       };
-      s.onerror = function () { reject(makeErr('sdk_load_failed', 'Failed to load LiveKit SDK.')); };
+      s.onerror = function () { failed('Failed to load LiveKit SDK.'); };
       document.head.appendChild(s);
     });
     return sdkPromise;
@@ -150,6 +156,11 @@
   // ───── Singleton engine state ─────
   var room = null;
   var connecting = false;
+  // One Join is one attempt; the next one, or a disconnect(), ends it. What
+  // an attempt was waiting for (the SDK, the browser's prompt, the handshake)
+  // may still arrive after that: it then opens nothing, closes its own room
+  // and devices, and leaves the state above to the attempt that runs.
+  var attemptSeq = 0;
   // Devices opened while the room connects (see precaptureMedia); stopped if never published.
   var precaptured = null;
   var emitter = createEmitter();
@@ -317,15 +328,36 @@
     };
   }
 
-  // Publishes what the early capture got, else runs `fallback` (the original call).
-  function publishEarlyOr(theRoom, pre, kind, source, fallback) {
-    if (!pre) return fallback();
+  // Every device a room opens (the early capture, LiveKit's own
+  // setMicrophoneEnabled / setCameraEnabled) comes through createTracks: one
+  // the visitor allows after the call is over is closed at once, not held
+  // while LiveKit waits to publish it.
+  function closeLateDevices(theRoom) {
+    var lp = theRoom.localParticipant;
+    var createTracks = lp && lp.createTracks;
+    if (typeof createTracks !== 'function') return;
+    lp.createTracks = function () {
+      return createTracks.apply(lp, arguments).then(function (tracks) {
+        if (room === theRoom) return tracks;
+        tracks.forEach(function (t) { try { t.stop(); } catch (_) {} });
+        throw makeErr('call_cancelled', 'The call is over.');
+      });
+    };
+  }
+
+  // Publishes what the early capture got, else runs `fallback` (the original
+  // call). Neither for a call that is over.
+  function publishEarlyOr(theRoom, pre, kind, source, cancelled, fallback) {
+    var orElse = function () {
+      if (cancelled()) throw makeErr('call_cancelled', 'The call is over.');
+      return fallback();
+    };
     return pre.ready.then(function () {
       var track = pre.take(kind);
-      if (!track) return fallback();
+      if (!track) return orElse();
       return theRoom.localParticipant.publishTrack(track, { source: source }).catch(function () {
         try { track.stop(); } catch (_) {}
-        return fallback();
+        return orElse();
       });
     });
   }
@@ -355,6 +387,8 @@
 
     var publishMic = opts.publishMic !== false;
     var publishCamera = !!opts.publishCamera;
+    var attempt = ++attemptSeq;
+    var cancelled = function () { return attempt !== attemptSeq; };
     explicitDisconnectRequested = false;
     roomConnectStarted = false;
     roomConnectSettled = false;
@@ -375,6 +409,7 @@
     });
 
     return loadSdk().then(function (LK) {
+      if (cancelled()) throw makeErr('call_cancelled', 'The call is over.');
       var iceServers = [];
       if (opts.turn && Array.isArray(opts.turn.urls) && opts.turn.urls.length) {
         iceServers.push({
@@ -392,6 +427,7 @@
 
       var nextRoom = new LK.Room(lkRoomOptions());
       room = nextRoom;
+      closeLateDevices(nextRoom);
       var camCapture = { facingMode: 'user', resolution: { width: 1280, height: 720, frameRate: 30 } };
       var pre = precaptureMedia(nextRoom, publishMic, publishCamera ? camCapture : null);
       precaptured = pre;
@@ -457,6 +493,7 @@
           emitRemote(LK);
         })
         .on(LK.RoomEvent.LocalTrackPublished, function (pub) {
+          if (room !== nextRoom) return;
           if (pub.kind === LK.Track.Kind.Audio) {
             micEnabled = true;
             emitter.emit('micEnabled', true);
@@ -468,6 +505,7 @@
           }
         })
         .on(LK.RoomEvent.LocalTrackUnpublished, function (pub) {
+          if (room !== nextRoom) return;
           if (pub.kind === LK.Track.Kind.Audio) {
             micEnabled = false;
             emitter.emit('micEnabled', false);
@@ -478,8 +516,9 @@
             emitLocalVideo(LK);
           }
         })
-        .on(LK.RoomEvent.Reconnecting, function () { setState('reconnecting'); })
+        .on(LK.RoomEvent.Reconnecting, function () { if (room === nextRoom) setState('reconnecting'); })
         .on(LK.RoomEvent.Reconnected, function () {
+          if (room !== nextRoom) return;
           setState('connected');
           emitRemote(LK);
         })
@@ -504,12 +543,10 @@
       dlog('room.connect start');
       roomConnectStarted = true;
       return nextRoom.connect(wsUrl, opts.token, connectOptions).then(function () {
+        if (cancelled()) throw makeErr('call_cancelled', 'The call is over.');
         roomConnectSucceeded = true;
         roomConnectSettled = true;
         dlog('room.connect success');
-        if (room !== nextRoom || explicitDisconnectRequested) {
-          throw makeErr('livekit_connect_failed', 'Connection cancelled before establishment.');
-        }
 
         // Mic and camera publish together (each has its own failure path).
         var micStep = Promise.resolve();
@@ -517,13 +554,15 @@
         if (publishMic) {
           micStep = Promise.resolve().then(function () {
             dlog('publish mic start');
-            return publishEarlyOr(nextRoom, pre, 'audio', LK.Track.Source.Microphone, function () {
+            return publishEarlyOr(nextRoom, pre, 'audio', LK.Track.Source.Microphone, cancelled, function () {
               return nextRoom.localParticipant.setMicrophoneEnabled(true);
             }).then(function () {
+              if (cancelled()) return;
               micEnabled = !!nextRoom.localParticipant.isMicrophoneEnabled;
               emitter.emit('micEnabled', micEnabled);
               dlog('publish mic success');
             }).catch(function (e) {
+              if (cancelled()) return;
               micEnabled = false;
               emitter.emit('micEnabled', false);
               dlog('publish mic fail', describeError(e));
@@ -538,9 +577,10 @@
             // exact) so desktops without a front camera still work, and
             // so we don't force portrait/landscape constraints that
             // would fight the device's natural capture orientation.
-            return publishEarlyOr(nextRoom, pre, 'video', LK.Track.Source.Camera, function () {
+            return publishEarlyOr(nextRoom, pre, 'video', LK.Track.Source.Camera, cancelled, function () {
               return nextRoom.localParticipant.setCameraEnabled(true, camCapture);
             }).then(function () {
+              if (cancelled()) return;
               cameraEnabled = !!nextRoom.localParticipant.isCameraEnabled;
               emitter.emit('cameraEnabled', cameraEnabled);
               dlog('publish camera success');
@@ -559,6 +599,7 @@
                 });
               } catch (_) {}
             }).catch(function (e) {
+              if (cancelled()) return;
               cameraEnabled = false;
               emitter.emit('cameraEnabled', false);
               emitter.emit('local', { video: null });
@@ -570,9 +611,7 @@
 
         return Promise.all([micStep, camStep]).then(function () {
           pre.dispose();
-          if (room !== nextRoom || explicitDisconnectRequested) {
-            throw makeErr('livekit_connect_failed', 'Connection cancelled during publish.');
-          }
+          if (cancelled()) throw makeErr('call_cancelled', 'The call is over.');
           connecting = false;
           connectedAt = Date.now();
           engineFullyConnected = true;
@@ -582,11 +621,12 @@
           emitLocalVideo(LK);
         });
       }).catch(function (err) {
-        roomConnectSettled = true;
-        if (explicitDisconnectRequested || alreadyTornDown) {
-          if (!alreadyTornDown) teardownInternal('disconnected');
+        if (cancelled()) {
+          pre.dispose();
+          try { nextRoom.disconnect(); } catch (_) { /* ignore */ }
           return undefined;
         }
+        roomConnectSettled = true;
         if (!roomConnectSucceeded) {
           roomConnectFinalRejectLogged = true;
           dlog('room.connect final reject', describeError(err));
@@ -598,12 +638,9 @@
         throw makeErr(code, message);
       });
     }).catch(function (err) {
+      if (cancelled()) return undefined; // disconnect() has cleaned up
       var code = (err && err.code) || 'livekit_connect_failed';
       var message = (err && err.message) || 'Failed to connect.';
-      if (explicitDisconnectRequested || code === 'call_cancelled') {
-        if (!alreadyTornDown) teardownInternal('disconnected');
-        return undefined;
-      }
       if (roomConnectStarted && !roomConnectSucceeded && !roomConnectFinalRejectLogged) {
         roomConnectFinalRejectLogged = true;
         dlog('room.connect final reject', describeError(err));
@@ -616,6 +653,7 @@
 
   function disconnect() {
     if (!room && !connecting) return Promise.resolve();
+    attemptSeq += 1;
     explicitDisconnectRequested = true;
     teardownInternal('disconnected');
     return Promise.resolve();
@@ -623,13 +661,16 @@
 
   function toggleMic() {
     if (!room || !engineFullyConnected) return Promise.resolve(micEnabled);
+    var theRoom = room;
     var lp = room.localParticipant;
     var next = !lp.isMicrophoneEnabled;
     return lp.setMicrophoneEnabled(next).then(function () {
+      if (room !== theRoom) return micEnabled; // hung up meanwhile
       micEnabled = next;
       emitter.emit('micEnabled', next);
       return next;
     }).catch(function (e) {
+      if (room !== theRoom) return micEnabled;
       emitter.emit('error', { code: 'permission_denied_microphone', message: (e && e.message) || 'Mic toggle failed.' });
       return micEnabled;
     });
@@ -637,9 +678,11 @@
 
   function toggleCamera() {
     if (!room || !engineFullyConnected) return Promise.resolve(cameraEnabled);
+    var theRoom = room;
     var lp = room.localParticipant;
     var next = !lp.isCameraEnabled;
     return lp.setCameraEnabled(next).then(function () {
+      if (room !== theRoom) return cameraEnabled; // hung up meanwhile
       cameraEnabled = next;
       emitter.emit('cameraEnabled', next);
       try {
@@ -648,6 +691,7 @@
       } catch (_) {}
       return next;
     }).catch(function (e) {
+      if (room !== theRoom) return cameraEnabled;
       emitter.emit('error', { code: 'permission_denied_camera', message: (e && e.message) || 'Camera toggle failed.' });
       return cameraEnabled;
     });

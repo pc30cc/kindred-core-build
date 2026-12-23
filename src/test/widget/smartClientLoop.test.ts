@@ -7,7 +7,8 @@
  *   - an AI nudge request that failed waits like an answered one, it is not
  *     sent again on the next pass;
  *   - a message meant for the panel is shown once, however long the runtime
- *     takes, and only on the page it was picked for.
+ *     takes, and only on the page it was picked for;
+ *   - a new page is a new address, not every history call.
  *
  * @vitest-environment jsdom
  */
@@ -203,5 +204,37 @@ describe('a message meant for the panel, while the runtime loads', () => {
     expect(page.bubbles()).toHaveLength(1);
     page.surfaces[0].onDismiss();
     expect(page.bubbles()).toHaveLength(0);
+  });
+});
+
+describe('a new page is a new address', () => {
+  it('history calls on the same address leave the message and the page\'s signals alone', async () => {
+    const page = visit({ rules: [rule('launcher_nudge')] });
+    expect(page.bubbles()).toHaveLength(1);
+    page.history('replaceState');
+    page.history('replaceState', '/shoes');
+    page.history('replaceState', '/shoes#sizes'); // a menu that follows the scroll
+    page.history('pushState', '/shoes#reviews');
+    page.popstate();
+    await page.advance(1_000);
+    expect(page.bubbles()).toHaveLength(1);
+    expect(page.session().pages).toBe(1);
+  });
+
+  it.each([
+    ['another path', '/cart'],
+    ['another query', '/shoes?color=red'],
+    ['a hash route', '/shoes#/cart'],
+    ['a hash-bang route', '/shoes#!cart'],
+  ])('%s is a new page', async (_name, address) => {
+    const page = visit({ rules: [rule('launcher_nudge')] });
+    page.history('pushState', address);
+    await page.advance(1_000);
+    expect(page.bubbles()).toHaveLength(0);
+    expect(page.session().pages).toBe(2);
+    // The same address again: still that page.
+    page.history('replaceState', address);
+    page.popstate();
+    expect(page.session().pages).toBe(2);
   });
 });

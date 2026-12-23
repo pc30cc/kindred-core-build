@@ -1417,8 +1417,19 @@ window.__gs_smart_start = function (host, config) {
 
     // SPA navigation — treat every route change as a fresh page. Uses the
     // shared history bus so pushState/replaceState are patched only once
-    // process-wide (shared with startTracking's page-view pings).
+    // process-wide (shared with startTracking's page-view pings). A route
+    // change is a new address: routers and page scripts also make history
+    // calls on the page the visitor is on (a saved scroll position, a menu
+    // following the scroll). A hash counts only when it is a route.
+    var pageAddress = function () {
+      var l = window.location;
+      return l.pathname + l.search + (/^#[\/!]/.test(l.hash) ? l.hash : "");
+    };
+    var lastAddress = pageAddress();
     var onNav = function () {
+      var address = pageAddress();
+      if (address === lastAddress) return;
+      lastAddress = address;
       pendingSurface = null;
       clearSurface();
       resetPageSignals();

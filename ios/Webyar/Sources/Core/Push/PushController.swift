@@ -62,9 +62,25 @@ final class PushController {
     private var voipToken: String?
     private var isSignedIn = false
     private var workspaceID: String?
-    /// The permission the server was last told about, so a change made in
-    /// iOS Settings is reported once rather than on every return to the app.
-    private var reportedPermission: String?
+    /// What the server knows about this phone once a registration landed.
+    private struct Registration: Equatable {
+        var deviceToken: String?
+        var voipToken: String?
+        var permission: String
+        var workspaceID: String?
+    }
+    /// The last registration that landed. While it is not what the phone
+    /// would say now — a request failed, a token rotated, the permission
+    /// changed in iOS Settings — the server is told again, and once it is,
+    /// a return to the app asks for nothing.
+    private var landed: Registration?
+    /// The registration on its way to the server.
+    private var inFlight: Registration?
+    /// The next try after a failed one, and how long it waits.
+    private var retry: Task<Void, Never>?
+    private var failures = 0
+    private let retryDelay: TimeInterval
+    private static let longestRetryDelay: TimeInterval = 900
 
     /// The workspace on screen has the mobile app off in its plan, and the
     /// app is drawn faded under the lock card (`AppState.isAppLocked`,
@@ -88,8 +104,9 @@ final class PushController {
 
     private let api: any WebyarAPI
 
-    init(api: any WebyarAPI = Backend.current) {
+    init(api: any WebyarAPI = Backend.current, retryDelay: TimeInterval = 30) {
         self.api = api
+        self.retryDelay = retryDelay
     }
 
     // MARK: - Identity of this install
@@ -132,6 +149,17 @@ final class PushController {
     /// screens that depend on the answer: the operator can change it in iOS
     /// Settings at any time and iOS never tells the app.
     func refreshAuthorization() async {
+        await readAuthorization()
+        // Turned off (or back on) in iOS Settings since the server last
+        // heard: it says so on the device row, which is what the platform's
+        // delivery status reads — a phone that silently stopped showing
+        // banners is otherwise indistinguishable from one that gets them.
+        // And a registration that never landed is sent again: until it does,
+        // this phone gets no banner and no ring.
+        await registerIfNeeded()
+    }
+
+    private func readAuthorization() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         authorization = settings.authorizationStatus
         // Permission granted outside the app — in iOS Settings — leaves us
@@ -139,15 +167,6 @@ final class PushController {
         // re-enabled app gets back on the air.
         if isAllowed && deviceToken == nil {
             UIApplication.shared.registerForRemoteNotifications()
-        }
-        // Turned off (or back on) in iOS Settings since the server last
-        // heard: it says so on the device row, which is what the platform's
-        // delivery status reads — a phone that silently stopped showing
-        // banners is otherwise indistinguishable from one that gets them.
-        // `reportedPermission` is set by any registration that landed, the
-        // VoIP-only one included: the row exists either way.
-        if let reported = reportedPermission, reported != permissionString {
-            await pushToServer()
         }
     }
 
@@ -229,35 +248,76 @@ final class PushController {
         // ends — `signOut()` and `sessionEnded()`.
         guard signedIn else { return }
         VoIPPushes.shared.listen(true)
-        await refreshAuthorization()
+        landed = nil
+        failures = 0
+        await readAuthorization()
         await pushToServer()
     }
 
-    private func pushToServer() async {
+    /// What the server should know about this phone now, or nil while there
+    /// is nobody signed in or no address to give.
+    private var currentRegistration: Registration? {
         // Not gated on permission: a token that exists was issued while it
         // was granted, and a revocation since is exactly what the row should
         // now say. Either address is enough for a row; each goes when it is
         // known, and one that is not yet is left as the server has it.
-        guard isSignedIn, deviceToken != nil || voipToken != nil else { return }
-        let permission = permissionString
-        let alertToken = deviceToken
+        guard isSignedIn, deviceToken != nil || voipToken != nil else { return nil }
+        return Registration(
+            deviceToken: deviceToken, voipToken: voipToken, permission: permissionString, workspaceID: workspaceID
+        )
+    }
+
+    private func registerIfNeeded() async {
+        guard let current = currentRegistration, current != landed, current != inFlight else { return }
+        await pushToServer()
+    }
+
+    private func pushToServer() async {
+        guard let registration = currentRegistration else { return }
+        retry?.cancel()
+        retry = nil
+        inFlight = registration
+        defer { if inFlight == registration { inFlight = nil } }
         do {
             let result = try await api.registerPushDevice(
-                token: alertToken,
-                voipToken: voipToken,
+                token: registration.deviceToken,
+                voipToken: registration.voipToken,
                 deviceID: deviceID,
                 deviceName: deviceName,
                 appVersion: appVersion,
-                permission: permission,
-                workspaceID: workspaceID
+                permission: registration.permission,
+                workspaceID: registration.workspaceID
             )
-            isRegistered = alertToken != nil
-            reportedPermission = permission
+            isRegistered = registration.deviceToken != nil
+            landed = registration
+            failures = 0
             platformCanSend = result.pushEnabled
             lastFailure = nil
         } catch {
+            // Overtaken: another registration landed for this phone, or there
+            // is something newer to say (or nobody to say it for), which is
+            // its own request's to report.
+            guard registration == currentRegistration, registration != landed else { return }
             isRegistered = false
             lastFailure = String(describing: error)
+            // A void session has nothing to register for; the next sign-in does.
+            if (error as? APIError) != .unauthorized { retryLater() }
+        }
+    }
+
+    /// Tries again on its own after a failure, later each time, for an
+    /// operator who stays in the app; one who leaves it is registered on the
+    /// next return (`refreshAuthorization`).
+    private func retryLater() {
+        let delay = min(retryDelay * pow(2, Double(min(failures, 10))), Self.longestRetryDelay)
+        failures += 1
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            // From here it is a request like any other, not the pending retry.
+            self.retry = nil
+            await self.registerIfNeeded()
         }
     }
 
@@ -310,7 +370,10 @@ final class PushController {
         isSignedIn = false
         isRegistered = false
         platformCanSend = nil
-        reportedPermission = nil
+        landed = nil
+        retry?.cancel()
+        retry = nil
+        failures = 0
         pendingOpen = nil
         viewing = nil
         viewingColleague = nil

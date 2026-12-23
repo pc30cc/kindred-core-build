@@ -140,7 +140,7 @@ const REQUEST_PATTERNS: RegExp[] = (() => {
   const gorus = '(?:g[oö]r[uü][sş]|konu[sş])';
 
   // English.
-  const role = '(?:(?:real|live|actual|human|support|customer|service|sales) )*(?:human|human being|agent|operator|representative|rep|person)';
+  const role = '(?:(?:real|live|actual|human|support|customer|service|sales) ){0,4}(?:human|human being|agent|operator|representative|rep|person)';
   const anyone = `(?:(?:an?|the|your|some|another|one of (?:your|the)) )?(?:${role}|agents|operators|representatives|humans|someone|somebody|(?:live |customer )?support)`;
   const others = '(?:visitors?|customers?|users?|clients?|people|they|he|she)';
 
@@ -185,7 +185,7 @@ function asksForPerson(norm: string): boolean {
 /**
  * Explicit rejection of the bot / AI. What is refused is the bot itself: «پلن
  * هوش مصنوعی نمی‌خوام», "I don't want to lose my AI credits" and "I don't want
- * the bot to …" are about the product.
+ * the bot to answer billing questions" are about the product.
  */
 const AI_REJECTION = (() => {
   const refuse = '(?:نمیخوا(?:م|یم|هم|هیم)|نمیخام)';
@@ -195,8 +195,8 @@ const AI_REJECTION = (() => {
   // "don't" reads "don t" here.
   const refuseEn = '(?:i|we) (?:do not|don t|dont) want';
   const withBot = '(?:(?:to )?(?:talk|speak|chat|deal)(?:ing)? (?:to|with)|to use|(?:\\S+ )?(?:answers?|repl(?:y|ies)|help|support) (?:from|by))';
-  const botEn = '(?:(?:an?|the|this|that|your|any|some|stupid|dumb|useless|automated|ai) )*(?:bots?|chatbots?|robots?|ai)';
-  const productEn = '(?:to|credit|plan|model|feature|token|setting|subscription|package|add ?on|agent|assistant|integration|function|option|widget)';
+  const botEn = '(?:(?:an?|the|this|that|your|any|some|stupid|dumb|useless|automated|ai) ){0,4}(?:bots?|chatbots?|robots?|ai)';
+  const productEn = '(?:to (?!(?:answer|help|(?:reply|respond|talk) to) (?:me|us)(?: |$))|credit|plan|model|feature|token|setting|subscription|package|add ?on|agent|assistant|integration|function|option|widget)';
 
   return new RegExp(`(?:^| )(?:${[
     `${refuse} (?:(?!${product} )\\S+ ){0,5}${bot}(?! (?:را |رو )?${product})`,

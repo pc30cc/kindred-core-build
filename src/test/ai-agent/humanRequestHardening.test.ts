@@ -108,6 +108,7 @@ describe('the verb and the person belong together', () => {
     'I don\'t want to lose my AI credits',
     'I don\'t want to pay for the AI plan',
     'I don\'t want to turn off the bot',
+    'I don\'t want the bot to help my customers',
     'We don\'t want our customers to talk to a bot',
     'I need help from someone who used it with Shopify',
     'Can my customers talk to an agent from the widget?',
@@ -155,6 +156,7 @@ describe('the verb and the person belong together', () => {
     'I don\'t want to talk to a bot',
     'I don\'t want to talk to a bot, I have a question about my plan',
     'I don\'t want answers from an AI',
+    'I don\'t want a bot to answer me',
     'no more bots',
     // fa
     'امکان صحبت با اپراتور هست؟',

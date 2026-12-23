@@ -1132,6 +1132,37 @@ internalChannelsRouter.post('/yahoo/poll-checkpoint', async (req: Request, res) 
   }
 });
 
+/**
+ * POST /yahoo/grant-revoked — Yahoo no longer honours the mailbox's grant (the
+ * member took it back, or changed the password). The mailbox is marked
+ * errored, as Gmail's is, so the panel asks for a reconnect, which seeds a new
+ * poll loop; the Worker ends the old one. Optional for the Worker: with a Core
+ * that does not have it, polling goes on.
+ */
+const yahooGrantRevokedSchema = z.object({ integration_id: z.string().uuid(), workspace_id: z.string().uuid() });
+internalChannelsRouter.post('/yahoo/grant-revoked', async (req: Request, res) => {
+  const parsed = yahooGrantRevokedSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
+  try {
+    const config = serverConfigOf(req);
+    const integration = await getIntegrationById(config, parsed.data.integration_id);
+    if (!integration || integration.workspace_id !== parsed.data.workspace_id || integration.provider !== 'yahoo') {
+      return res.status(404).json({ error: 'unknown_integration' });
+    }
+    if (integration.status !== 'disconnected') {
+      await updateIntegration(config, integration.id, {
+        status: 'error',
+        last_error_code: 'yahoo_token_revoked',
+        last_error_at: new Date().toISOString(),
+      });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[internal-channels] yahoo grant-revoked failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'yahoo_grant_revoked_failed' });
+  }
+});
+
 /** POST /yahoo/outbound-result — same shape as /gmail/outbound-result (no thread-id patch-up needed: Yahoo's thread id is derived from headers already present at compose time, never a provider-assigned id learned only after sending). */
 const yahooOutboundResultSchema = z.object({
   email_message_id: z.string().uuid(),

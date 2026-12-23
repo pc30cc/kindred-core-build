@@ -30,6 +30,7 @@ export const INTERNAL_CHANNEL_ROUTES = [
   'POST /yahoo/attachment-ingest',
   'POST /yahoo/poll-checkpoint',
   'POST /yahoo/outbound-result',
+  'POST /yahoo/grant-revoked',
   'POST /mail/outbound-attachment',
   'GET /health',
   'GET /ready',

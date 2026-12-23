@@ -46,6 +46,7 @@ import {
 } from '../../channels/mail/gmail/client.js';
 import { GMAIL_REFRESH_TOKEN_KEY } from '../../shared/channels/gmailKeys.js';
 import { GmailError } from '../../server/services/channels/gmail/types.js';
+import { YahooError } from '../../server/services/channels/yahoo/types.js';
 import {
   createYahooAdapter,
   pollYahooInbox,
@@ -1093,6 +1094,20 @@ async function handleJob(job: ChannelJob): Promise<void> {
         // the poll loop — log it and keep the chain alive with the same
         // checkpoint; the next tick retries.
         console.error('[channels-worker] yahoo poll failed:', (err as Error)?.message || err);
+        // Only a reconnect brings a revoked grant back, and it seeds a loop of
+        // its own: this one ends once Core has marked the mailbox. A newer
+        // credential than the refused one means that has already happened.
+        if (err instanceof YahooError && err.code === 'yahoo_token_revoked'
+          && (await resolveIntegrationToken(job.integration_id, YAHOO_REFRESH_TOKEN_KEY)) === refreshToken) {
+          const recorded = await coreCall('/internal/channels/yahoo/grant-revoked', {
+            integration_id: job.integration_id,
+            workspace_id: job.workspace_id,
+          }).then(() => true, (reportErr) => {
+            console.error('[channels-worker] yahoo revoked grant not recorded:', (reportErr as Error)?.message || reportErr);
+            return false;
+          });
+          if (recorded) return;
+        }
       }
 
       await scheduleNext(sinceUid, spamSinceUid);

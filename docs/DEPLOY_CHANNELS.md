@@ -129,6 +129,9 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   disconnected.
 - Uninstalling a plugin disconnects what it connected: a bot as above, a Gmail
   or Yahoo mailbox, every store of a commerce plugin.
+- A Gmail or Yahoo mailbox whose grant was taken back shows as disconnected
+  (`gmail_token_revoked`, `yahoo_token_revoked`) until a member connects it
+  again; the Worker stops polling that Yahoo mailbox.
 - Every number or account of a Meta app posts to the app's one callback URL.
   What is addressed to another one than the connected is left out, with one
   log line in Core per integration.

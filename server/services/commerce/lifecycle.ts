@@ -30,11 +30,14 @@ export async function disconnectConnection(
   if (!connection) return; // idempotent — nothing to disconnect
 
   const sb = getServiceClient(config);
-  await sb
+  const { error } = await sb
     .from('commerce_connections')
     .update({ revoked_at: new Date().toISOString(), health: 'disconnected', catalog_ready: false })
     .eq('id', connectionId)
     .eq('workspace_id', workspaceId);
+  // Nothing else ends before the connection has: a disconnect that did not
+  // land is told as one and can be asked for again.
+  if (error) throw new Error(`disconnect failed: ${error.message}`);
   // The widget's track-order row (configSnapshot.ts getStoreOrders) goes
   // with the store, on the next page view rather than within its TTL.
   publishCacheInvalidation([`widget:${workspaceId}`]);
@@ -43,8 +46,10 @@ export async function disconnectConnection(
   await setInstallationStatus(config, connection.installation_id, 'uninstalled');
 
   // Cancel any in-flight sync work for this connection so a disconnected
-  // store cannot keep writing to the catalog index.
-  await sb.from('commerce_sync_jobs').delete().eq('connection_id', connectionId).in('status', ['queued', 'running']);
+  // store cannot keep writing to the catalog index. The store is
+  // disconnected either way: a job left behind ends at its next step (sync.ts).
+  const { error: jobsError } = await sb.from('commerce_sync_jobs').delete().eq('connection_id', connectionId).in('status', ['queued', 'running']);
+  if (jobsError) console.error('[commerce] sync jobs of a disconnected store were not cancelled:', jobsError.message);
 
   await writeCommerceAudit(config, {
     workspaceId,

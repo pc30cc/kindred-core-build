@@ -82,7 +82,7 @@ describe('service worker', () => {
   it('is built with the core-only precache list and the build helpers', () => {
     const config = read('vite.config.ts');
     expect(config).toContain('pwaBuild(),');
-    expect(config).toContain('bootHints(),');
+    expect(config).toContain('bootHints(brand),');
     expect(config).toContain('precompress(),');
     expect(config).toMatch(/manualChunks: \(id, meta\) => .*vendorChunk\(id, meta\)/);
     // Page files are not downloaded at install: they are listed apart.

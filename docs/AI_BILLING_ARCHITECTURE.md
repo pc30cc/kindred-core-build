@@ -146,7 +146,11 @@ workspace's own multiplier replaced by the GLOBAL one when it cannot be read.
   with an estimate (`ESTIMATED`) or a missing price (`billing_config_missing`)
   keeps its label, since usage events never change.
 - `server/routes/aiBilling.ts` — workspace summary/history (final numbers only)
-  and super-admin pricing, runs, health, mode, credit and refund endpoints.
+  and super-admin pricing, runs, health, mode, credit and refund endpoints. A
+  typed amount, rate, price or multiplier that is not a positive number (a unit
+  price may be 0) answers 400 and writes nothing. Credit is only ever added by
+  hand (`ai_adjust_balance` raises `invalid_amount` for 0 or less, migration
+  381c); a deduction is not offered.
 
 ## Security
 

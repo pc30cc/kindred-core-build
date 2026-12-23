@@ -16,6 +16,7 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { readRowsByKey, keyPage } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
+import * as D from '../services/ai-billing/decimal.js';
 import * as ledger from '../services/ai-billing/ledger.js';
 import { billingCycleId } from '../services/ai-billing/runContext.js';
 import { getBillingMode, setBillingMode } from '../services/ai-billing/mode.js';
@@ -52,6 +53,29 @@ function cfg(req: object): ServerConfig {
 function adminIdOf(req: object): string | undefined {
   return (req as AdminRequestContext).adminId;
 }
+
+/**
+ * A typed amount, rate or multiplier as its column stores it: a positive
+ * number of at most `integerDigits` digits before the point. Null for anything
+ * else, a number that would be stored as 0 included.
+ */
+function positiveDecimal(value: string | number, integerDigits: number, store: (value: D.Dec) => string): string | null {
+  let stored: string;
+  try {
+    stored = store(D.fromString(value));
+  } catch {
+    return null; // not a number
+  }
+  return D.fromString(stored) > 0n && stored.split('.')[0].length <= integerDigits ? stored : null;
+}
+
+/** A typed unit price: a number from 0 up (a component may be free), never an empty field. */
+function unitPrice(value: string | number): string | null {
+  return String(value).trim() && Number(value) === 0 ? '0' : positiveDecimal(value, 12, D.toString);
+}
+
+/** An amount of credit: NUMERIC(24,6), like every amount of the wallet. */
+const positiveAmount = (value: string | number) => positiveDecimal(value, 18, D.toStoredIrr);
 
 /** The current UTC calendar month, the cycle the admin health counts read. */
 function cycleStart(): string {
@@ -347,12 +371,19 @@ const rateCardSchema = z.object({
 aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
   const parsed = rateCardSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  const components: Array<Record<string, string>> = [];
+  for (const c of parsed.data.components) {
+    const unit_amount = unitPrice(c.unit_amount);
+    const per_units = positiveDecimal(c.per_units, 18, D.toStoredIrr);
+    if (!unit_amount || !per_units) return res.status(400).json({ error: 'invalid_price' });
+    components.push({ ...c, unit_amount, per_units });
+  }
   const sb = getServiceClient(cfg(req));
   const { data, error } = await sb.rpc('ai_publish_rate_card', {
     p_provider: parsed.data.provider,
     p_model_key: parsed.data.modelKey,
     p_currency: parsed.data.currency,
-    p_components: parsed.data.components.map((c) => ({ ...c, unit_amount: String(c.unit_amount), per_units: String(c.per_units) })),
+    p_components: components,
     p_actor: adminIdOf(req),
     p_notes: parsed.data.notes ?? null,
   });
@@ -432,6 +463,8 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  const rate = positiveDecimal(parsed.data.rate, 12, D.toString); // NUMERIC(24,12)
+  if (!rate) return res.status(400).json({ error: 'invalid_rate' });
   try {
     const edition = await getPlatformEdition(cfg(req));
     if (!isCurrencyAllowedInEdition(parsed.data.from, edition) || !isCurrencyAllowedInEdition(parsed.data.to, edition)) {
@@ -445,7 +478,7 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
   const { data, error } = await sb.rpc('ai_publish_exchange_rate', {
     p_from: parsed.data.from,
     p_to: parsed.data.to,
-    p_rate: String(parsed.data.rate),
+    p_rate: rate,
     p_actor: adminIdOf(req),
   });
   if (error) return res.status(500).json({ error: error.message });
@@ -465,11 +498,13 @@ aiBillingRouter.post('/admin/pricing/sell-policies', async (req, res) => {
   if (parsed.data.scope === 'WORKSPACE' && !parsed.data.workspaceId) {
     return res.status(400).json({ error: 'workspaceId required for workspace scope' });
   }
+  const multiplier = positiveDecimal(parsed.data.multiplier, 6, D.toStoredIrr); // NUMERIC(12,6)
+  if (!multiplier) return res.status(400).json({ error: 'invalid_multiplier' });
   const sb = getServiceClient(cfg(req));
   const { data, error } = await sb.rpc('ai_publish_sell_policy', {
     p_scope: parsed.data.scope,
     p_workspace_id: parsed.data.scope === 'WORKSPACE' ? parsed.data.workspaceId : null,
-    p_multiplier: String(parsed.data.multiplier),
+    p_multiplier: multiplier,
     p_overage_policy: parsed.data.overagePolicy,
     p_actor: adminIdOf(req),
   });
@@ -589,7 +624,9 @@ aiBillingRouter.get('/admin/health', async (req, res) => {
   const { data: lots, error: lotsError } = await readRowsByKey<WalletLotRow & { id: string }>('id', (after, size) => keyPage(sb
     .from('workspace_ai_balance_lots')
     .select('id, workspace_id, remaining_amount, reserved_amount')
-    .eq('state', 'ACTIVE'), 'id', after, size));
+    // The lots a wallet is made of (ai_wallet_project): an expiring one still
+    // holds what a run has reserved on it.
+    .in('state', ['ACTIVE', 'EXPIRING']), 'id', after, size));
   // Totals and the drift check on a partial set would be wrong numbers (a
   // missing lot reads as a wallet mismatch): refuse rather than guess.
   if (settlements.error || wallets.error || lotsError) {
@@ -677,19 +714,22 @@ aiBillingRouter.post('/admin/workspaces/:workspaceId/credit', async (req, res) =
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  // Credit is only given here: there is no taking it back with a minus sign.
+  const amount = positiveAmount(parsed.data.amount);
+  if (!amount) return res.status(400).json({ error: 'invalid_amount' });
   const workspaceId = req.params.workspaceId;
   try {
     const id =
       parsed.data.kind === 'PURCHASE'
         ? await ledger.purchaseCredit(cfg(req), {
             workspaceId,
-            amount: String(parsed.data.amount),
+            amount,
             commandKey: parsed.data.commandKey,
             reason: parsed.data.reason,
           })
         : await ledger.adjustBalance(cfg(req), {
             workspaceId,
-            amount: String(parsed.data.amount),
+            amount,
             reason: parsed.data.reason,
             commandKey: parsed.data.commandKey,
             actorId: adminIdOf(req),
@@ -709,10 +749,13 @@ aiBillingRouter.post('/admin/runs/:runId/refund', async (req, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  const amount = positiveAmount(parsed.data.amount);
+  if (!amount) return res.status(400).json({ error: 'invalid_amount' });
   try {
+    // Never more than the run charged: ai_refund_run gives back what is left of it.
     const result = await ledger.refundRun(cfg(req), {
       runId: req.params.runId,
-      amount: String(parsed.data.amount),
+      amount,
       reason: parsed.data.reason,
       commandKey: parsed.data.commandKey,
       actorId: adminIdOf(req),

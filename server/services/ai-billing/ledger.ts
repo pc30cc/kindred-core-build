@@ -10,16 +10,18 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { AiBillingError } from './errors.js';
 
-function rpcError(err: any): never {
-  const msg = String(err?.message || err || 'billing_internal_error');
+function rpcError(err: { message?: string }): never {
+  const msg = String(err.message || 'billing_internal_error');
   if (msg.includes('idempotency_conflict')) throw new AiBillingError('idempotency_conflict', msg, 409);
   if (msg.includes('refund_cap_exceeded')) throw new AiBillingError('refund_cap_exceeded', msg, 400);
+  if (msg.includes('nothing_to_refund')) throw new AiBillingError('nothing_to_refund', msg, 400);
+  if (msg.includes('invalid_amount')) throw new AiBillingError('invalid_amount', msg, 400);
   throw new AiBillingError('billing_internal_error', msg, 500);
 }
 
 async function rpc<T>(config: ServerConfig, fn: string, args: Record<string, unknown>): Promise<T> {
   const sb = getServiceClient(config);
-  const { data, error } = await sb.rpc(fn, args as any);
+  const { data, error } = await sb.rpc(fn, args);
   if (error) rpcError(error);
   return data as T;
 }

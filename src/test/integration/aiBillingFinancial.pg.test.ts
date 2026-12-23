@@ -12,7 +12,8 @@
  *   - concurrent reservations never over-reserve a lot
  *   - top-up, insufficient balance, no negative balance
  *   - multi-lot ordering, expiration, refund routing and REFUND_COMPENSATION
- *   - duplicate commands/grants are idempotent
+ *   - duplicate commands/grants are idempotent; a manual credit is a positive
+ *     amount or an error, and the audit log tells what the ledger holds
  *   - rate card / FX / sell policy immutability (append-only)
  *   - ledger + usage events append-only
  *   - ACL: anon/authenticated cannot execute financial functions
@@ -51,6 +52,7 @@ const BILLING_MIGRATIONS = [
   'supabase/migrations/20260901094824_28a01e28-0db2-446d-9ca2-424187cd82dc.sql',
   'supabase/migrations/20260901103902_7a77e604-f85d-42c2-b0d9-94e51cff0dfb.sql',
   'supabase/migrations/20260901105630_5ba30ba4-19b7-4cc7-85fc-9aeb4a6bedc6.sql',
+  'database/migrations/381c_ai_adjust_balance_positive.sql',
 ];
 
 let client: import('pg').Client;
@@ -270,6 +272,24 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
     expect(p2.id).toBe(p1.id);
     const bal = await one(`SELECT public.ai_available_balance($1) b`, [ws]);
     expect(num(bal.b)).toBe(150000);
+  });
+
+  it('a manual credit is a positive amount, else an error and nothing is written', async () => {
+    const ws = wsId();
+    const adjust = (amount: unknown, key: string) => one(`SELECT public.ai_adjust_balance($1,$2,$3,$4,$5) id`, [ws, amount, 'correction', `${key}:${ws}`, null]);
+    for (const amount of [-400, 0, null, '0.0000001', 'NaN']) {
+      await expect(adjust(amount, `bad-${amount}`), String(amount)).rejects.toThrow(/invalid_amount/);
+    }
+    const trace = () => one(
+      `SELECT (SELECT count(*)::int FROM public.workspace_ai_balance_lots WHERE workspace_id = $1) AS lots,
+              (SELECT array_agg(amount::float8) FROM public.workspace_ai_ledger WHERE workspace_id = $1) AS ledger,
+              (SELECT array_agg((details->>'amount')::float8) FROM public.ai_billing_audit_log WHERE workspace_id = $1 AND action = 'adjust_balance') AS audit,
+              public.ai_available_balance($1)::float8 AS balance`, [ws]);
+    expect(await trace()).toEqual({ lots: 0, ledger: null, audit: null, balance: 0 });
+
+    const first = await adjust(1000.5, 'good');
+    expect((await adjust(1000.5, 'good')).id).toBe(first.id);
+    expect(await trace()).toEqual({ lots: 1, ledger: [1000.5], audit: [1000.5], balance: 1000.5 });
   });
 
   it('never over-reserves under concurrent reservations and never goes negative', async () => {

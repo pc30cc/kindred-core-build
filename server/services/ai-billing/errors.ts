@@ -13,6 +13,8 @@ export class AiBillingError extends Error {
       | 'idempotency_conflict'
       | 'ingestion_conflict'
       | 'refund_cap_exceeded'
+      | 'nothing_to_refund'
+      | 'invalid_amount'
       | 'billing_internal_error',
     message?: string,
     public readonly httpStatus: number = 403,

@@ -108,6 +108,11 @@ describe('pinnedFetch — any status line a site sends', () => {
     await expect(pinnedFetch(await answering(line))).rejects.toThrow(`http_${line.slice(0, 3)}`);
   });
 
+  it('an answer that asks for another protocol fails the request, and does not leave it waiting', async () => {
+    const url = await answering('101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c');
+    await expect(pinnedFetch(url)).rejects.toThrow('connection_closed');
+  });
+
   it('the worker container logs an error thrown in an event callback and goes on', () => {
     expect(readFileSync('worker/index.ts', 'utf8')).toMatch(/process\.on\('uncaughtException'/);
   });

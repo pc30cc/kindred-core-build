@@ -168,6 +168,9 @@ export function pinnedFetch(input: string | URL, init: RequestInit = {}): Promis
       signal?.removeEventListener('abort', onAbort);
       reject(signal?.aborted ? Object.assign(new Error('aborted'), { name: 'AbortError' }) : err);
     });
+    // A 101 with an Upgrade header closes the socket with neither an answer nor
+    // an error, and so could never be timed out. After an answer this is a no-op.
+    req.on('close', () => reject(new Error('connection_closed')));
     req.end();
   });
 }

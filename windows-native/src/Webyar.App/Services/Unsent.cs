@@ -21,6 +21,12 @@ public static class Unsent
     /// <summary>Messages to colleagues, by <see cref="TeamChat"/>.</summary>
     public static readonly SendBook<TeamMessageItem, OutgoingMessage> Team = new();
 
+    /// <summary>What is typed to a colleague and not sent, by <see cref="TeamChat"/>.</summary>
+    public static readonly Drafts TeamDrafts = new();
+
+    /// <summary>Internal notes written and not added yet, by conversation id.</summary>
+    public static readonly Drafts NoteDrafts = new();
+
     /// <summary>The same colleague in two workspaces is two chats.</summary>
     public static string TeamChat(string workspaceId, string peerId) => $"{workspaceId}:{peerId}";
 
@@ -29,6 +35,8 @@ public static class Unsent
     {
         Replies.Clear();
         Team.Clear();
+        TeamDrafts.Clear();
+        NoteDrafts.Clear();
     }
 
     /// <summary>A message that was not sent, for a notice shown while another chat is open.</summary>

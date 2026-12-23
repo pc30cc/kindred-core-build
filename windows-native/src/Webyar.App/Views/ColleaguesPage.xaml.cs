@@ -193,6 +193,9 @@ public sealed partial class ColleaguesPage : Page
         ThreadEmpty.Visibility = Visibility.Collapsed;
         ClearPendingFile();
         ClearReply();
+        // What was typed to the colleague before stays theirs; this one's own comes back.
+        Composer.Text = OpenChat is { } chat ? Unsent.TeamDrafts.Of(chat) : string.Empty;
+        Composer.SelectionStart = Composer.Text.Length;
         _ = StopRecordingAsync(keep: false);
         _threadPoller?.Dispose();
         var peer = item.Id;
@@ -327,7 +330,11 @@ public sealed partial class ColleaguesPage : Page
     private void OnComposerFocus(object sender, RoutedEventArgs e) =>
         ComposerCard.BorderBrush = Palette.Resource(Composer.FocusState != FocusState.Unfocused ? "ComposerFocusBrush" : "ComposerBorderBrush");
 
-    private void OnComposerChanged(object sender, TextChangedEventArgs e) => UpdateSendEnabled();
+    private void OnComposerChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateSendEnabled();
+        if (OpenChat is { } chat) Unsent.TeamDrafts.Keep(chat, Composer.Text);
+    }
 
     private void UpdateSendEnabled() => SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _pendingFile is not null;
 
@@ -432,6 +439,7 @@ public sealed partial class ColleaguesPage : Page
         if ((body.Length == 0 && file is null) || _peer is not { } peer || Host.Workspace is not { } ws) return;
         var s = Host.Strings;
         Composer.Text = string.Empty;
+        Unsent.TeamDrafts.Keep(Unsent.TeamChat(ws.Id, peer), string.Empty);
         ClearPendingFile();
         var replyTo = _replyTo;
         ClearReply();

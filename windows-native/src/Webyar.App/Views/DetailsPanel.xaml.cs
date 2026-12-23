@@ -33,6 +33,12 @@ public sealed partial class DetailsPanel : UserControl
 
     public void Show(Conversation c, bool reload)
     {
+        if (_conversation?.Id != c.Id)
+        {
+            // A note half written stays with the conversation it is about, a tag is just typed again.
+            NoteInput.Text = Unsent.NoteDrafts.Of(c.Id);
+            TagInput.Text = string.Empty;
+        }
         _conversation = c;
         var s = Host.Strings;
         var name = Display.ConversationName(c, s);
@@ -262,6 +268,11 @@ public sealed partial class DetailsPanel : UserControl
         NoNotes.Visibility = notes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void OnNoteChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_conversation is { } c) Unsent.NoteDrafts.Keep(c.Id, NoteInput.Text);
+    }
+
     private async void OnAddNote(object sender, RoutedEventArgs e)
     {
         var body = TypedText.Clean(NoteInput.Text);
@@ -270,7 +281,12 @@ public sealed partial class DetailsPanel : UserControl
         try
         {
             await Host.Api.AddNoteAsync(c.Id, ws.Id, body);
-            NoteInput.Text = string.Empty;
+            // Only the note that was added: what was typed meanwhile, here or about another conversation, stays.
+            if (TypedText.Clean(Unsent.NoteDrafts.Of(c.Id)) == body)
+            {
+                Unsent.NoteDrafts.Keep(c.Id, string.Empty);
+                if (_conversation?.Id == c.Id) NoteInput.Text = string.Empty;
+            }
             await LoadNotesAsync(c.Id);
         }
         catch (Exception ex)

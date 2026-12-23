@@ -343,7 +343,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
           <TableHeader>
             <TableRow>
               <TableHead>{t('seo.brandRadar.column.term' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.position' as any)}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition' as any)}</TableHead>
               <TableHead>{t('seo.brandRadar.column.rankingUrl' as any)}</TableHead>
               <TableHead className="text-end">{t('seo.brandRadar.column.checkedAt' as any)}</TableHead>
             </TableRow>
@@ -445,8 +445,8 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
             <TableRow>
               <TableHead>{t('seo.brandRadar.column.name' as any)}</TableHead>
               <TableHead className="text-end">{t('seo.brandRadar.column.aiMentionRate' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.position' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.clicks' as any)}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition' as any)}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourClicks' as any)}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

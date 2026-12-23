@@ -86,7 +86,9 @@ export interface CompetitorRow {
   name: string;
   isOwnBrand: boolean;
   aiMentionRate: number | null;
+  /** Where the workspace's own site ranks in a search for `name`: a competitor's own site is not known. */
   webPosition: number | null;
+  /** The clicks the workspace's own site got from searches naming `name`. */
   searchClicks: number | null;
 }
 

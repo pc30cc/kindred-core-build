@@ -20,6 +20,13 @@
 --   Nothing. The code running before it keeps working: it reads
 --   resolved_identity only while a job runs. Rows that code writes between
 --   this file and the deploy are cleared by running the file once more.
+--   An erasure done by the server before it did not cover calls, callbacks,
+--   AI texts, recordings and files from a channel, and the identity on its
+--   job is the only way left to find them. Before this file, count them:
+--     SELECT count(*) FROM public.privacy_jobs
+--      WHERE action = 'delete' AND status = 'completed' AND subject_type <> 'user'
+--        AND jsonb_array_length(COALESCE(resolved_identity->'contact_ids', '[]')) > 0;
+--   and when there are any, finish those erasures first.
 --
 -- Writes data: a handful of rows (one or two per privacy request). Safe to
 -- run twice: the second run matches nothing.

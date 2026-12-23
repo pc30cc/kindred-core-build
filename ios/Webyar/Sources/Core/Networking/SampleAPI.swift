@@ -689,7 +689,7 @@ actor SampleAPI: WebyarAPI {
     }
 
     func sendTeamMessage(
-        workspaceID: String, recipientID: String, body: String, attachmentID: String?
+        workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?
     ) async throws {}
 
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws {}

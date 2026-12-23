@@ -679,7 +679,7 @@ struct PendingAttachment {
     let fileName: String
     let mimeType: String
     let caption: String
-    /// The message key (visitor chat); the same on every try.
+    /// The message key; the same on every try.
     let clientID: String
     /// Set once the upload went through, so a retry only sends the message.
     var attachmentID: String?

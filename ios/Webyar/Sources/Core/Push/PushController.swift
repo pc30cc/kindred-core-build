@@ -471,7 +471,12 @@ final class PushController {
                     // To the colleague who wrote, in team chat — never to a
                     // customer.
                     try await api.sendTeamMessage(
-                        workspaceID: workspaceID, recipientID: peerID, body: typed, attachmentID: nil
+                        workspaceID: workspaceID, recipientID: peerID, body: typed,
+                        // As above: the same key when the action is replayed.
+                        clientMessageID: Self.replyKey(
+                            notification: response.notificationID, body: typed
+                        ),
+                        attachmentID: nil
                     )
                 case .email, .support:
                     // No reply from a banner for mail: it needs the thread.

@@ -75,7 +75,8 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     // Colleagues — operator-to-operator messages.
     func colleagues(workspaceID: String) async throws -> ColleaguesResponse
     func teamThread(workspaceID: String, peerID: String) async throws -> TeamThreadResponse
-    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, attachmentID: String?) async throws
+    /// `clientMessageID` names the message: sent again under it, it is still one.
+    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?) async throws
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws
     // Saved replies, shared across the workspace.
     func cannedResponses(workspaceID: String, locale: String, query: String) async throws -> [CannedResponse]

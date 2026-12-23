@@ -15,7 +15,7 @@ private actor RefusingAPI: TestAPIBase {
         throw error
     }
 
-    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, attachmentID: String?) async throws {
+    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?) async throws {
         throw error
     }
 

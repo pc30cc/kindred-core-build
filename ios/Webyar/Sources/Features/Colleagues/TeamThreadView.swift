@@ -38,6 +38,9 @@ final class TeamThreadViewModel {
     /// thread, so a timer poll that left before a send cannot land after the
     /// send's reload and take the message just sent off the screen.
     @ObservationIgnored private var readSeq = 0
+    /// The last message that failed, and the key it went out with: it may
+    /// have arrived with only its answer lost, and then it is not sent twice.
+    @ObservationIgnored private var lastFailedSend: (body: String, clientID: String, attachmentID: String?)?
 
     init(api: any WebyarAPI = Backend.current) {
         self.api = api
@@ -131,6 +134,16 @@ final class TeamThreadViewModel {
         let photo = photos.takeForSending()
         let attachmentID = photo?.attachmentID
 
+        // The same words (and photo) after a failure are the same message:
+        // same key.
+        let clientID: String
+        if let failed = lastFailedSend, failed.body == body, failed.attachmentID == attachmentID {
+            clientID = failed.clientID
+        } else {
+            clientID = UUID().uuidString
+        }
+        lastFailedSend = nil
+
         isSending = true
         sendFailure = nil
         // Cleared at once, as in the visitor chat: what is typed while this
@@ -139,7 +152,8 @@ final class TeamThreadViewModel {
         defer { isSending = false }
         do {
             try await api.sendTeamMessage(
-                workspaceID: workspaceID, recipientID: peerID, body: body, attachmentID: attachmentID
+                workspaceID: workspaceID, recipientID: peerID, body: body,
+                clientMessageID: clientID, attachmentID: attachmentID
             )
             if let photo, let attachmentID {
                 // Drawn from this phone's copy the moment the row arrives.
@@ -153,6 +167,7 @@ final class TeamThreadViewModel {
         } catch {
             draft = ChatViewModel.handedBack(body, to: draft)
             if let photo { photos.putBack(photo) }
+            lastFailedSend = (body, clientID, attachmentID)
             sendFailure = SendFailure(error)
         }
     }
@@ -222,7 +237,8 @@ final class TeamThreadViewModel {
                 pending.attachmentID = attachmentID
             }
             try await api.sendTeamMessage(
-                workspaceID: workspaceID, recipientID: peerID, body: "", attachmentID: attachmentID
+                workspaceID: workspaceID, recipientID: peerID, body: "",
+                clientMessageID: pending.clientID, attachmentID: attachmentID
             )
             await reload(workspaceID: workspaceID, peerID: peerID, appState: appState)
             sentCount += 1

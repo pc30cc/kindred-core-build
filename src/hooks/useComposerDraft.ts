@@ -27,14 +27,15 @@ function discard(workspaceId: string, attachment: Pick<ComposerAttachment, 'atta
   conversationsApi.deleteAttachment({ workspace_id: workspaceId, attachment_id: attachment.attachmentId }).catch(() => {});
 }
 
-export function useComposerDraft({ box, workspaceId, threadId, allowedMimes }: {
-  box: 'inbox' | 'team';
+interface DraftOf<Box extends string> {
+  box: Box;
   workspaceId: string | undefined;
   /** The open conversation, or the colleague; null while none is. */
   threadId: string | null;
-  allowedMimes: ReadonlySet<string>;
-}) {
-  const { t } = useTranslation();
+}
+
+/** The unsent text of a thread, for a box without files: its internal note (`note`), its guidance to the AI (`guide`). */
+export function useDraftText({ box, workspaceId, threadId }: DraftOf<'inbox' | 'team' | 'note' | 'guide'>) {
   const { user } = useAuth();
   const key = user?.id && workspaceId && threadId ? `${box}:${user.id}:${workspaceId}:${threadId}` : null;
   const { text, attachment } = useSyncExternalStore(subscribeComposerDrafts, () => composerDraft(key));
@@ -43,6 +44,17 @@ export function useComposerDraft({ box, workspaceId, threadId, allowedMimes }: {
     if (!key) return;
     updateComposerDraft(key, (d) => ({ ...d, text: typeof next === 'function' ? next(d.text) : next }));
   }, [key]);
+
+  /** Takes the text out to be sent, also an empty one. */
+  const take = (): TakenDraft | null => (key ? takeComposerDraft(key) : null);
+
+  return { key, text, attachment, setText, take };
+}
+
+export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'team'> & { allowedMimes: ReadonlySet<string> }) {
+  const { box, workspaceId, threadId } = of;
+  const { t } = useTranslation();
+  const { key, text, attachment, setText, take: takeDraft } = useDraftText(of);
 
   const removeAttachment = useCallback(() => {
     if (!key || !workspaceId) return;
@@ -120,7 +132,7 @@ export function useComposerDraft({ box, workspaceId, threadId, allowedMimes }: {
   }, [key, upload]);
 
   /** Takes the draft out to be sent; null while it cannot be (see `sendable`). */
-  const take = (): TakenDraft | null => (key && sendable(composerDraft(key)) ? takeComposerDraft(key) : null);
+  const take = (): TakenDraft | null => (sendable(composerDraft(key)) ? takeDraft() : null);
 
   return { text, setText, attachment, upload, retryUpload, removeAttachment, canSend: sendable({ text, attachment }), take };
 }
@@ -130,14 +142,19 @@ function sendable({ text, attachment }: Pick<ComposerDraft, 'text' | 'attachment
   return attachment.status === 'ready' || (attachment.status === 'idle' && !!text.trim());
 }
 
+/** Why the plan refused it, in words, when that is what the server answered. */
+export function lockedReason(t: Translate, err: unknown): string | undefined {
+  const code = (err as { message?: string } | null)?.message;
+  return code === 'plan_locked' || code === 'conversation_locked' ? t(`billing.locks.errors.${code}`) : undefined;
+}
+
 /**
  * Says that a message was not sent: why, when the server gave a reason people
  * can read, else what to do. `lostFile` is what `TakenDraft.restore` answered.
  */
 export function toastSendFailed(t: Translate, err: unknown, { kept = true, lostFile = null }: { kept?: boolean; lostFile?: string | null } = {}): void {
-  const code = (err as { message?: string } | null)?.message;
   const lines = [
-    code === 'plan_locked' || code === 'conversation_locked' ? t(`billing.locks.errors.${code}`) : null,
+    lockedReason(t, err),
     lostFile ? t('inbox.sendFailedFile', { name: lostFile }) : null,
   ].filter(Boolean);
   toast({

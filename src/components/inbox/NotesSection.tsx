@@ -1,6 +1,6 @@
 /**
  * Phase 4c — Notes section: composer + list.
- * Pure presentation; mutations come from the parent.
+ * The note being written is kept with its conversation until it is saved.
  */
 import { useState } from 'react';
 import { Loader2, Plus, FileText, AlertCircle } from 'lucide-react';
@@ -10,6 +10,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   useConversationNotes, useCreateNote, useDeleteNote, useUpdateNote,
 } from '@/hooks/useConversationNotes';
+import { useDraftText } from '@/hooks/useComposerDraft';
+import { toast } from '@/hooks/use-toast';
 import { NoteRow } from './NoteRow';
 
 interface Props {
@@ -20,7 +22,7 @@ interface Props {
 }
 
 export function NotesSection({ conversationId, workspaceId, currentUserId, t }: Props) {
-  const [draft, setDraft] = useState('');
+  const { text: draft, setText: setDraft, take } = useDraftText({ box: 'note', workspaceId, threadId: conversationId });
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const notesQ     = useConversationNotes(conversationId, workspaceId);
@@ -30,9 +32,15 @@ export function NotesSection({ conversationId, workspaceId, currentUserId, t }: 
 
   const submit = async () => {
     const body = draft.trim();
-    if (!body) return;
-    await createNote.mutateAsync(body);
-    setDraft('');
+    if (!body || createNote.isPending) return;
+    const taken = take();
+    try {
+      await createNote.mutateAsync(body);
+    } catch {
+      // Back in its own conversation, whichever is open by now.
+      taken?.restore();
+      toast({ title: t('inbox.noteCreateFailed'), variant: 'destructive' });
+    }
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -81,12 +89,6 @@ export function NotesSection({ conversationId, workspaceId, currentUserId, t }: 
             {t('inbox.addNote') || 'Add note'}
           </Button>
         </div>
-        {createNote.isError && (
-          <div className="flex items-center gap-1.5 text-[11px] text-destructive">
-            <AlertCircle className="w-3 h-3" />
-            {(createNote.error as Error)?.message || t('inbox.noteCreateFailed') || 'Failed to add note'}
-          </div>
-        )}
       </div>
 
       <div className="mt-2 space-y-2">

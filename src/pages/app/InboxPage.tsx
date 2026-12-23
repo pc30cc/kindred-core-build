@@ -2753,6 +2753,7 @@ export default function InboxPage() {
                   {workspace?.id && operatorAssistAllowed && (
                     <div className="[&>div]:mb-0">
                       <OperatorAssistPanel
+                        key={selectedId}
                         workspaceId={workspace.id}
                         conversationId={selectedId}
                         composerHasText={!!message.trim()}
@@ -2786,10 +2787,13 @@ export default function InboxPage() {
 
               {selectedId && aiManagedConversation ? (
                 <GuidanceComposer
+                  key={selectedId}
+                  workspaceId={workspace?.id ?? ''}
                   conversationId={selectedId}
                   dir={dir as 'ltr' | 'rtl'}
                   answeringRequestId={guidanceRequestId}
-                  onClearAnsweringRequest={() => setGuidanceRequestId(null)}
+                  // Only the question that was answered: another one may be chosen by then.
+                  onClearAnsweringRequest={() => setGuidanceRequestId((id) => (id === guidanceRequestId ? null : id))}
                   onChanged={() => setGuidanceRefresh((n) => n + 1)}
                 />
               ) : (
@@ -3344,6 +3348,7 @@ export default function InboxPage() {
                 {/* vNext — private operator guidance while the AI is handling this. */}
                 {selectedId && (
                   <AiGuidancePanel
+                    key={`guidance-${selectedId}`}
                     conversationId={selectedId}
                     aiManaged={aiManagedConversation}
                     dir={dir as 'ltr' | 'rtl'}
@@ -3357,6 +3362,7 @@ export default function InboxPage() {
 
                 {/* Phase 3 — Editable action panel */}
                 <ConversationActionPanel
+                  key={`actions-${selectedId}`}
                   conversationId={selectedId!}
                   workspaceId={workspace?.id ?? ''}
                   status={selected.status ?? 'open'}
@@ -3390,6 +3396,7 @@ export default function InboxPage() {
 
             {sidebarTab === 'activity' && selectedId && workspace?.id && (
               <ConversationActivityPanel
+                key={selectedId}
                 conversationId={selectedId}
                 workspaceId={workspace.id}
                 currentUserId={user?.id ?? null}

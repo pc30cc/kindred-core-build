@@ -29,7 +29,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,6 +52,8 @@ import com.platform.app.ui.components.ErrorState
 import com.platform.app.ui.components.LoadingIndicator
 import com.platform.app.ui.design.Space
 import java.io.ByteArrayInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** How a reply is addressed. */
 enum class EmailReplyMode { REPLY, REPLY_ALL, FORWARD }
@@ -90,24 +95,37 @@ fun EmailThreadScreen(
                 )
 
                 is EmailThreadState.Loaded -> {
-                    val document = remember(state.messages, thread?.subject, mailbox, language) {
-                        EmailReader.document(
-                            subject = thread?.subject,
-                            messages = state.messages,
-                            mailbox = mailbox,
-                            language = language,
-                            snippet = thread?.lastMessageSnippet,
-                        )
+                    // Built off the main thread, since a mail is as long as its
+                    // sender made it. Read again in place, the page on screen
+                    // stays until the new one is ready.
+                    val page by key(thread?.id) {
+                        produceState<String?>(null, state.messages, thread?.subject, mailbox, language) {
+                            value = withContext(Dispatchers.Default) {
+                                EmailReader.document(
+                                    subject = thread?.subject,
+                                    messages = state.messages,
+                                    mailbox = mailbox,
+                                    language = language,
+                                    snippet = thread?.lastMessageSnippet,
+                                )
+                            }
+                        }
                     }
                     val files = remember(state.messages) {
                         state.messages.flatMap { it.attachments.orEmpty() }.associateBy { it.id }
                     }
-                    EmailReaderView(
-                        document = document,
-                        onAttachment = { id -> files[id]?.let(onOpenAttachment) },
-                        loadInline = { id -> files[id]?.let(loadInline) },
-                        modifier = Modifier.fillMaxSize().testTag(A11y.EMAIL_THREAD),
-                    )
+                    val document = page
+                    if (document == null) {
+                        MailLoading(StrEmail.openingMail(language), Modifier.fillMaxSize())
+                    } else {
+                        EmailReaderView(
+                            document = document,
+                            language = language,
+                            onAttachment = { id -> files[id]?.let(onOpenAttachment) },
+                            loadInline = { id -> files[id]?.let(loadInline) },
+                            modifier = Modifier.fillMaxSize().testTag(A11y.EMAIL_THREAD),
+                        )
+                    }
                 }
             }
         }
@@ -124,10 +142,15 @@ fun EmailThreadScreen(
  * open, and nothing navigates inside it: a tapped link is handed to the
  * browser (or, for a file chip, to the app), and a navigation nobody tapped
  * — a mail trying to move the page by itself — goes nowhere.
+ *
+ * Android ends the page's renderer when it is short of memory, and the view
+ * it leaves can never draw again: a new one takes its place. A page that
+ * crashes its renderer is tried once more, and after that only when asked.
  */
 @Composable
 internal fun EmailReaderView(
     document: String,
+    language: Language,
     onAttachment: (String) -> Unit,
     loadInline: (String) -> Pair<String, ByteArray>?,
     modifier: Modifier = Modifier,
@@ -138,48 +161,69 @@ internal fun EmailReaderView(
     // stays until the page is drawn, not only until its data is here.
     var drawn by remember(document) { mutableStateOf(false) }
     val onDrawn by rememberUpdatedState { drawn = true }
-    Box(modifier) {
-        AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    // White before the first frame too, so a dark theme does not
-                    // flash black behind a mail that is about to be white.
-                    setBackgroundColor(Color.WHITE)
-                    settings.apply {
-                        javaScriptEnabled = false
-                        javaScriptCanOpenWindowsAutomatically = false
-                        setSupportMultipleWindows(false)
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        domStorageEnabled = false
-                        setGeolocationEnabled(false)
-                        mediaPlaybackRequiresUserGesture = true
-                        // Pinch to read a newsletter's small print closer.
-                        builtInZoomControls = true
-                        displayZoomControls = false
-                        cacheMode = WebSettings.LOAD_DEFAULT
-                    }
-                    webViewClient = ReaderClient(
-                        onAttachment = { attachment(it) },
-                        loadInline = { inline(it) },
-                        onDrawn = { onDrawn() },
-                    )
-                }
-            },
-            update = { view ->
-                // Only a new page is loaded: recomposing for anything else would
-                // throw away the reader's scroll and every card they opened.
-                if (view.tag != document) {
-                    view.tag = document
-                    view.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
-                }
-            },
-            onRelease = { view ->
-                view.stopLoading()
-                view.destroy()
-            },
-            modifier = Modifier.fillMaxSize(),
+    /** Counts the renderers lost: each new number is a new view. */
+    var renderer by remember { mutableIntStateOf(0) }
+    var crashes by remember(document) { mutableIntStateOf(0) }
+    val onGone by rememberUpdatedState { crashed: Boolean ->
+        drawn = false
+        if (crashed) crashes++
+        renderer++
+    }
+    if (crashes > RENDERER_CRASHES_MAX) {
+        ErrorState(
+            title = StrEmail.pageFailed(language),
+            body = null,
+            retryLabel = Str.retry(language),
+            onRetry = { crashes = 0 },
+            modifier = modifier,
         )
+        return
+    }
+    Box(modifier) {
+        key(renderer) {
+            AndroidView(
+                factory = { context ->
+                    WebView(context).apply {
+                        // White before the first frame too, so a dark theme does not
+                        // flash black behind a mail that is about to be white.
+                        setBackgroundColor(Color.WHITE)
+                        settings.apply {
+                            javaScriptEnabled = false
+                            javaScriptCanOpenWindowsAutomatically = false
+                            setSupportMultipleWindows(false)
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            domStorageEnabled = false
+                            setGeolocationEnabled(false)
+                            mediaPlaybackRequiresUserGesture = true
+                            // Pinch to read a newsletter's small print closer.
+                            builtInZoomControls = true
+                            displayZoomControls = false
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                        }
+                        webViewClient = ReaderClient(
+                            onAttachment = { attachment(it) },
+                            loadInline = { inline(it) },
+                            onDrawn = { onDrawn() },
+                            onGone = { crashed -> onGone(crashed) },
+                        )
+                    }
+                },
+                update = { view ->
+                    // Only a new page is loaded: recomposing for anything else would
+                    // throw away the reader's scroll and every card they opened.
+                    if (view.tag != document) {
+                        view.tag = document
+                        view.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
+                    }
+                },
+                onRelease = { view ->
+                    view.stopLoading()
+                    view.destroy()
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         if (!drawn) {
             // On the page's own white, so nothing flashes behind it.
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.White), Alignment.Center) {
@@ -189,10 +233,14 @@ internal fun EmailReaderView(
     }
 }
 
+/** How often a page may crash its renderer and still be drawn again by itself. */
+private const val RENDERER_CRASHES_MAX = 1
+
 private class ReaderClient(
     private val onAttachment: (String) -> Unit,
     private val loadInline: (String) -> Pair<String, ByteArray>?,
     private val onDrawn: () -> Unit,
+    private val onGone: (crashed: Boolean) -> Unit,
 ) : WebViewClient() {
 
     /** The page's first frame is on screen. */
@@ -232,7 +280,10 @@ private class ReaderClient(
     }
 
     /** A crashed renderer takes the page with it, not the app. */
-    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = true
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onGone(detail.didCrash())
+        return true
+    }
 
     private companion object {
         val EXTERNAL = setOf("http", "https", "mailto", "tel")

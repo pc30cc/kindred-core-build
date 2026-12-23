@@ -511,13 +511,14 @@ fun AppShell(
                 email = email,
                 language = language,
                 onBack = { navigator.back() },
-                onReply = { mode -> navigator.open(EmailComposeKey(key.threadId, mode.name, key.mailbox)) },
+                onReply = { mode -> navigator.open(EmailComposeKey(key.threadId, mode.name, key.mailbox, key.folder)) },
             )
         }
         entry<EmailComposeKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = EmailKey) + tabOf(AppTab.INBOX)) { key ->
             EmailComposeRoute(
                 sourceThreadId = key.sourceThreadId,
                 mailbox = key.mailbox,
+                folder = key.folder,
                 mode = key.mode?.let { raw -> EmailReplyMode.entries.firstOrNull { it.name == raw } },
                 appState = appState,
                 api = api,

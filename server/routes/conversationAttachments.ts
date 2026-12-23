@@ -35,7 +35,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
-import { uploadFile, downloadFileRange, resolveStorageConfig } from '../services/storage/index.js';
+import { uploadFile, deleteFile, downloadFileRange, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
@@ -334,13 +334,17 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
       return res.status(502).json({ error: result.error || 'Upload failed' });
     }
 
-    await sb.from('conversation_attachments')
+    const { data: kept, error: keepError } = await sb.from('conversation_attachments')
       .update({
         status: 'uploaded',
         finalized_at: new Date().toISOString(),
         ...(result.provider ? { storage_provider: result.provider } : {}),
       })
-      .eq('id', row.id);
+      .eq('id', row.id)
+      .select('id');
+    // Taken out of the composer (or its conversation deleted) while the file
+    // was on its way: with no row left, the file goes too.
+    if (!keepError && Array.isArray(kept) && kept.length === 0) await removeStoredFile(config, row);
 
     return res.json({ attachment_id: row.id, status: 'uploaded' });
   } catch (err: unknown) {
@@ -349,8 +353,19 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
   }
 });
 
+/**
+ * The stored file of a row that is gone. The row was the only thing that named
+ * it, and its size counts in the workspace's storage until it is deleted.
+ * Never throws: a file storage will not delete is logged.
+ */
+async function removeStoredFile(config: ServerConfig, row: { id: string; workspace_id: string; storage_path: string }): Promise<void> {
+  const result = await deleteFile(config, row.workspace_id, row.storage_path)
+    .catch((err: unknown) => ({ success: false, error: err instanceof Error ? err.message : 'delete failed' }));
+  if (!result.success) console.warn('[conversationAttachments] the file of deleted attachment', row.id, 'could not be deleted:', result.error);
+}
+
 // ═══════════════════════════════════════════════════════════════════
-// DELETE /:id  — soft-only DB delete by uploader (storage left to GC)
+// DELETE /:id  — the uploader takes a file back: its row, then the file
 // Query: ?workspace_id=...
 // ═══════════════════════════════════════════════════════════════════
 conversationAttachmentsRouter.delete('/:id', async (req, res) => {
@@ -365,7 +380,7 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
     const sb = getServiceClient(config);
     const { data: row } = await sb
       .from('conversation_attachments')
-      .select('id, workspace_id, conversation_id, uploaded_by_id, uploaded_by_type, status')
+      .select('id, workspace_id, conversation_id, storage_path, uploaded_by_id, uploaded_by_type, status')
       .eq('id', req.params.id)
       .maybeSingle();
     if (!row) return res.status(404).json({ error: 'Not found' });
@@ -376,7 +391,9 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    await sb.from('conversation_attachments').delete().eq('id', row.id);
+    const { error: deleteError } = await sb.from('conversation_attachments').delete().eq('id', row.id);
+    if (deleteError) return res.status(500).json({ error: deleteError.message });
+    await removeStoredFile(config, row);
     return res.json({ ok: true });
   } catch (err: unknown) {
     console.error('[conversationAttachments/delete]', err);

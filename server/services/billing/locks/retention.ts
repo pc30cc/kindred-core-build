@@ -394,7 +394,7 @@ const isStorageKey = (key: string | null | undefined): key is string =>
 const FILE_CONCURRENCY = 8;
 
 /** `fn` over `items`, at most FILE_CONCURRENCY at a time; a throw counts as a failure. */
-async function eachLimited<T>(items: T[], fn: (item: T) => Promise<{ success: boolean }>): Promise<Array<{ success: boolean }>> {
+export async function eachLimited<T>(items: T[], fn: (item: T) => Promise<{ success: boolean }>): Promise<Array<{ success: boolean }>> {
   const out: Array<{ success: boolean }> = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(FILE_CONCURRENCY, items.length) }, async () => {
@@ -410,9 +410,9 @@ async function eachLimited<T>(items: T[], fn: (item: T) => Promise<{ success: bo
 const READ_PAGE = 1000;
 
 /** The storage objects of chats, every page of them (a chat can hold many). */
-async function chatAttachmentPaths(sb: Client, workspaceId: string, ids: string[]): Promise<Map<string, string[]>> {
+export async function chatAttachmentPaths(sb: Client, workspaceId: string, ids: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
-  for (let from = 0; ; from += READ_PAGE) {
+  for (let from = 0; ;) {
     const { data, error } = await sb
       .from('conversation_attachments')
       .select('id, conversation_id, storage_path')
@@ -428,7 +428,9 @@ async function chatAttachmentPaths(sb: Client, workspaceId: string, ids: string[
       list.push(a.storage_path);
       out.set(a.conversation_id, list);
     }
-    if (rows.length < READ_PAGE) break;
+    // A read may return fewer rows than asked for (a lower DATABASE_MAX_ROWS).
+    if (!rows.length) break;
+    from += rows.length;
   }
   return out;
 }

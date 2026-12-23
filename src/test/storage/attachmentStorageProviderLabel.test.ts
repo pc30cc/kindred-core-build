@@ -52,9 +52,10 @@ function table(name: string) {
       return { select: () => ({ single: async () => ({ data: created, error: null }) }) };
     },
     update: (patch: Row) => ({
-      eq: async () => {
+      eq: () => {
         db.updates.push(patch);
-        return { data: null, error: null };
+        // The operator route reads back whether the row is still there.
+        return Object.assign(Promise.resolve({ data: null, error: null }), { select: async () => ({ data: [{ id: 'att-new' }], error: null }) });
       },
     }),
   };

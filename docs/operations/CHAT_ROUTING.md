@@ -87,6 +87,10 @@ only while unassigned).
   deleting a note stays allowed). "Delete all conversations" deletes every
   one in batches, with its notes and timeline, and cancels the channel
   replies still waiting to be sent (`channel_jobs`, `conversation_deleted`).
+  The stored files of each batch go once its rows are gone, which also frees
+  them from the workspace's storage; one that storage will not delete is
+  counted in the backend's log. A file taken out of the composer
+  (`DELETE /api/conversation-attachments/:id`) goes with its row too.
 - A suspended, seat-paused or removed member is never routed a chat. When a
   member is removed, suspended or moved to a role without the Inbox, their
   open chats are released (278b); those active in the last 24 hours are

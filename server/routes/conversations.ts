@@ -47,6 +47,8 @@ import { resolveWorkspaceAgentLogoUrl } from '../services/ai-agent/settings.js';
 import { maybeCreateLearningCandidateFromOperatorReply } from '../services/ai-agent/learning/candidates.js';
 import { markSpam, unmarkSpam } from '../services/spam/state.js';
 import { enforceMaxConversationsLimit } from '../services/billing/conversationLimit.js';
+import { chatAttachmentPaths, eachLimited } from '../services/billing/locks/retention.js';
+import { deleteFile } from '../services/storage/index.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { authorizeInboxAccess, holdsInboxSeat, supervisesInbox } from '../lib/inboxAccess.js';
 import { keyPage, readRows, readRowsByKey, ROWS_PAGE } from '../lib/pagedRows.js';
@@ -2838,7 +2840,10 @@ conversationsRouter.post('/:id/seen', async (req, res) => {
 //   - here: the channel replies still waiting to be sent (`channel_jobs`
 //     pending, cancelled with `conversation_deleted`), so no worker sends a
 //     message that no longer exists. One a worker already holds is left to
-//     finish.
+//     finish;
+//   - here: the stored files of those attachments' rows, once the rows are
+//     gone (they alone name them). They leave the workspace's storage number
+//     with them. One that storage will not delete is counted in the log.
 // Left as they are (logs and counters, nothing acts on them): the AI's run
 // and suggestion logs, push and inbound-event logs, usage counters, and a
 // pending digest's `conversation_ids` (it reads the conversations again
@@ -2865,6 +2870,7 @@ conversationsRouter.delete('/', async (req, res) => {
     await cancelWorkspaceChatReplies(sb, workspaceId);
 
     let deleted = 0;
+    let filesLeft = 0;
     for (;;) {
       const { data: batch, error: fetchErr } = await sb
         .from('conversations')
@@ -2880,6 +2886,7 @@ conversationsRouter.delete('/', async (req, res) => {
         const { error } = await sb.from(table).delete().eq('workspace_id', workspaceId).in('conversation_id', ids);
         if (error) return res.status(500).json({ error: error.message, deleted });
       }
+      const files = [...(await chatAttachmentPaths(sb, workspaceId, ids)).values()].flat();
       // Messages and the rest go by cascade.
       const { error: convErr, count } = await sb
         .from('conversations')
@@ -2890,7 +2897,10 @@ conversationsRouter.delete('/', async (req, res) => {
       // Never loop on a batch that will not go.
       if (count === 0) return res.status(500).json({ error: 'delete_made_no_progress', deleted });
       deleted += count ?? ids.length;
+      const cleared = await eachLimited(files, (path) => deleteFile(config, workspaceId, path));
+      filesLeft += cleared.filter((r) => !r.success).length;
     }
+    if (filesLeft) console.warn(`[conversations delete-all] ${filesLeft} file(s) of deleted conversations of ${workspaceId} could not be deleted`);
     return res.json({ deleted });
   } catch (err) {
     console.error('[conversations delete-all] error:', err);

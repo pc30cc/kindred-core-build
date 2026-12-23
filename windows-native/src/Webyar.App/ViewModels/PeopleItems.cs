@@ -74,8 +74,7 @@ public sealed class ContactItem(Contact c, VisitorProfile? profile, Strings s)
     public string Subtitle => Contact.Email ?? Contact.Phone ?? Contact.Company ?? string.Empty;
 
     /// <summary>"Tehran, Iran" — the web's location column.</summary>
-    public string Location { get; } = string.Join(s.IsRightToLeft ? "، " : ", ",
-        new[] { profile?.Geo?.City, profile?.Geo?.Country }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    public string Location { get; } = Display.Place(s, [profile?.Geo?.City, profile?.Geo?.Country]);
 
     public Visibility LocationVisibility => Location.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 

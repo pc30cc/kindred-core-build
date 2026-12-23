@@ -43,7 +43,7 @@ public sealed partial class VisitorItem : ObservableObject
         Os = v.Os;
         CountryCode = v.Geo?.CountryCode;
         Status = v.Status is "online" or "idle" ? v.Status : "offline";
-        Where = VisitorText.Location(v.Geo) ?? s["visitorsUnknownLocation"];
+        Where = VisitorText.Location(v.Geo, s) ?? s["visitorsUnknownLocation"];
         Ago = v.LastActivityAt is { } at ? VisitorText.Ago(at, now, s) : string.Empty;
         PagePath = VisitorText.ShortUrl(v.CurrentPage);
         ChatVisibility = v.Conversation is null ? Visibility.Collapsed : Visibility.Visible;
@@ -64,12 +64,12 @@ public static class VisitorText
     public static string Name(LiveVisitor v, Strings s) =>
         Display.VisitorName(v.Contact?.Name, v.Contact?.Code, v.Contact?.Id ?? v.Id, v.Geo?.City, v.Geo?.Region, v.Geo?.CountryCode, s);
 
-    public static string? Location(VisitorGeoInfo? g)
+    public static string? Location(VisitorGeoInfo? g, Strings s)
     {
         if (g is null) return null;
         var parts = new[] { g.City, g.Region is { } r && r != g.City && g.CountryCode == "IR" ? r : null, g.Country }
-            .Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
-        return parts.Count == 0 ? null : string.Join("، ", parts);
+            .Distinct();
+        return Display.Place(s, parts) is { Length: > 0 } place ? place : null;
     }
 
     public static string Ago(DateTimeOffset at, DateTimeOffset now, Strings s)

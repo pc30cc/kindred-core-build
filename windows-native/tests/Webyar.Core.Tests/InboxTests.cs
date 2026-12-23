@@ -97,6 +97,16 @@ public class InboxTests
         Assert.Equal("a b", Display.Preview(new MessagePreview("a\n b"), En));
     }
 
+    [Fact]
+    public void A_place_takes_the_comma_of_the_language()
+    {
+        Assert.Equal("Berlin, Germany", Display.Place(En, ["Berlin", null, "Germany"]));
+        Assert.Equal("Berlin, Almanya", Display.Place(new Strings(Language.Tr), ["Berlin", " ", "Almanya"]));
+        Assert.Equal("تهران، ایران", Display.Place(Fa, ["تهران", "ایران"]));
+        Assert.Equal("Germany", Display.Place(En, [null, "Germany"]));
+        Assert.Equal(string.Empty, Display.Place(En, [null, ""]));
+    }
+
     /// <summary>What a visitor pasted is always text a toast can hold.</summary>
     [Fact]
     public void Toast_text_is_valid_xml()

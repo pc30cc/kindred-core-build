@@ -243,7 +243,7 @@ public sealed partial class VisitorsPage : Page
 
         DetailRows.Children.Clear();
         Row("", s["visitorCurrentPage"], v.CurrentPage, ltr: true);
-        Row("", s["visitorLocation"], VisitorText.Location(v.Geo) ?? s["visitorsUnknownLocation"]);
+        Row("", s["visitorLocation"], VisitorText.Location(v.Geo, s) ?? s["visitorsUnknownLocation"]);
         if (v.IpDisplay is { Length: > 0 } ip) Row("", s["visitorIp"], ip, ltr: true);
         var browserOs = string.Join(" · ", new[] { v.Browser, v.Os }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (browserOs.Length > 0) Row("", s["visitorBrowserOs"], browserOs, ltr: true);

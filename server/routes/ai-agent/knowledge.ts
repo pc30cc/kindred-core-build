@@ -1395,7 +1395,7 @@ knowledgeRouter.post('/files/upload', async (req: Request, res: Response) => {
     // Pass E4-C: queue background ingestion job; do NOT parse/index in request.
     const result = await queueAiFileIngest(config, {
       workspaceId, userId: auth.userId, fileName, mimeType, buffer,
-    }, { withoutPlanLimits: !!auth.isAdmin });
+    }, { bypassPlanLimits: !!auth.isAdmin });
     return res.json({
       ok: true,
       source: result.source,

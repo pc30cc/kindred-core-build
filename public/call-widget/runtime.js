@@ -599,7 +599,7 @@
    */
   CallCenterWidgetCtor.prototype._forget = function () {
     this.callId = this.call = this.queueStartedAt = this.queuePosition = this.queueEta = this.connectStatus = this.joinInfo = this.error = this.errorKey
-      = this.operatorName = this.callStartedAt = this.endedCallId = this.callbackId = this._lastAgentId = null;
+      = this.operatorName = this.callStartedAt = this.endedCallId = this.callbackId = this.callbackSending = this._lastAgentId = null;
     this.micOn = this.camOn = this.cameraDenied = this.ratingSubmitted = this.ratingSending = false;
     this.endedDuration = this.ratingValue = 0;
     this.ratingComment = '';
@@ -1916,9 +1916,16 @@
   };
 
   CallCenterWidgetCtor.prototype.submitCallback = function () {
-    var self = this;
+    // Sent once: a second press while it is on its way sends nothing.
+    if (this.callbackSending) return;
+    var self = this, sent = null;
     // E15: the error's key travels with it (the form steps back to the time choice for err_future_time).
-    var fail = function (key, vars) { self.error = self.t(key, vars); self.errorKey = key; self.render(); };
+    var fail = function (key, vars) {
+      // The visitor has left this form (reset): its answer says nothing where they are now.
+      if (self.callbackSending !== sent) return;
+      self.callbackSending = null;
+      self.error = self.t(key, vars); self.errorKey = key; self.render();
+    };
     this.error = null; this.errorKey = null;
     var policy = this._of('callback_policy');
     // Client-side cooldown guard (server still enforces).
@@ -1952,6 +1959,8 @@
       hp_company: this.formData.hp_company || '',
       form_opened_at: this.callbackOpenedAt || null,
     };
+    sent = this.callbackSending = {};
+    this.render();
     this.api('/api/call-widget/callbacks/request', { method: 'POST', body: body }).then(function (r) {
       var a = r.body || {};
       if (!r.ok) {
@@ -1966,7 +1975,6 @@
         // `message` (English) or its code.
         return fail(own(CALLBACK_ERRORS, code) || 'err_failed');
       }
-      self.callbackId = a.callback_id;
       // E11: a time booked stays on the launcher until then (the server's
       // echo when it sends one); "as soon as possible" books nothing.
       if (scheduledIso && a.callback_id) {
@@ -1980,7 +1988,12 @@
       if (policy.cooldown_seconds) {
         self.callbackCooldownUntil = Date.now() + Number(policy.cooldown_seconds) * 1000;
       }
-      self.state = STATES.ENDED;
+      // Left meanwhile: only the booking and the wait before another one count.
+      if (self.callbackSending === sent) {
+        self.callbackSending = null;
+        self.callbackId = a.callback_id;
+        self.state = STATES.ENDED;
+      }
       self.render();
     }, function () {
       // A network error or an answer that is not JSON (a 503 page): the

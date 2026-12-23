@@ -11,6 +11,8 @@
  *    request; the server's own check (zod's) decides what is one. Another
  *    refusal of what was typed leads back to the form, not to a dead end.
  *  - The consent to a recording is given for one call: the next call asks again.
+ *  - A callback request is sent once, and its answer belongs to its own form:
+ *    a visitor who went on to something else stays there.
  *
  * @vitest-environment node
  */
@@ -22,7 +24,7 @@ afterEach(() => { closeCallWidgets(); });
 
 const QUEUED: ApiAnswer = { body: { status: 'queued', call_id: 'c1', session: 'S1', queue_position: 1 } };
 
-function page(bootstrap: Dict, opts: MountOptions & { answer?: (req: ApiRequest) => ApiAnswer | undefined } = {}) {
+function page(bootstrap: Dict, opts: MountOptions & { answer?: (req: ApiRequest) => ApiAnswer | Promise<ApiAnswer> | undefined } = {}) {
   const api = fakeApi((req) => {
     const own = opts.answer?.(req);
     if (own !== undefined) return own;
@@ -254,5 +256,72 @@ describe('the consent to a recording', () => {
     await p.submit();
     expect(p.c.error).toBe('Full name: Required');
     expect(box(p.m).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('a callback request on its way', () => {
+  const AT = new Date(Date.now() + 86_400_000).toISOString();
+  /** The form sent, its answer held back; `answer()` gives it. */
+  async function sending(times = 1) {
+    const waiting: Array<(a: ApiAnswer) => void> = [];
+    const p = page({ callback_policy: { cooldown_seconds: 60 } }, {
+      answer: (req) => (req.path.endsWith('/callbacks/request') ? new Promise<ApiAnswer>((r) => { waiting.push(r); }) : undefined),
+    });
+    p.c.openCallback();
+    p.m.click('[data-action="continue"]');
+    for (let i = 0; i < times; i++) await p.submit();
+    const send = () => p.m.q('[data-screen="callback"] [data-action="submit"]')!;
+    return { ...p, send, answer: async (a: ApiAnswer) => { for (const r of waiting.splice(0)) r(a); await settle(); } };
+  }
+
+  it('pressed again, it is sent once; the button shows it is on its way', async () => {
+    const p = await sending(3);
+    expect(p.sent('/callbacks/request')).toHaveLength(1);
+    expect(p.send().getAttribute('aria-disabled')).toBe('true');
+    await p.answer({ body: { ok: true, callback_id: 'cb-1' } });
+    expect(p.m.screenId()).toBe('scheduled');
+    expect(p.c.callbackId).toBe('cb-1');
+  });
+
+  it.each<[string, ApiAnswer]>([['refused', { status: 429, body: { error: 'too_fast' } }], ['no answer', 'network']])('%s: the form stays, and can be sent again', async (_name, failure) => {
+    const p = await sending();
+    await p.answer(failure);
+    expect(p.m.screenId()).toBe('callback');
+    expect(p.c.error).toBeTruthy();
+    expect(p.send().getAttribute('aria-disabled')).toBeNull();
+    await p.submit();
+    expect(p.sent('/callbacks/request')).toHaveLength(2);
+  });
+
+  it('answered after the visitor went home and called: the call stays, the booking is kept', async () => {
+    const p = await sending();
+    p.c.reset();
+    p.m.click('[data-action="voice"]');
+    await settle();
+    expect(p.c.state).toBe('queue_waiting');
+    await p.answer({ body: { ok: true, callback_id: 'cb-1', scheduled_for: AT } });
+    expect(p.c.state).toBe('queue_waiting');
+    expect(p.c.callId).toBe('c1');
+    expect(p.c.callbackId).toBeNull();
+    // The server's wait between two requests counts all the same.
+    expect(p.c.callbackCooldownUntil).toBeGreaterThan(Date.now());
+  });
+
+  it('a time booked stays on the launcher though its form was left', async () => {
+    const p = await sending(0);
+    Object.assign(p.c.formData, { callback_when: 'later', callback_scheduled_for: AT });
+    await p.submit();
+    p.c.reset();
+    await p.answer({ body: { ok: true, callback_id: 'cb-1', scheduled_for: AT } });
+    expect(p.c.state).toBe('online_available');
+    expect(p.c.callbackBooking).toMatchObject({ callbackId: 'cb-1', scheduled_for: AT });
+  });
+
+  it('refused after the visitor left the form: nothing said on the screen they are on', async () => {
+    const p = await sending();
+    p.c.reset();
+    await p.answer({ status: 500, body: { error: 'x' } });
+    expect(p.c.state).toBe('online_available');
+    expect(p.c.error).toBeNull();
   });
 });

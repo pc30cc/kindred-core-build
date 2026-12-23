@@ -189,7 +189,7 @@
 .btn:active { transform: scale(.97); }
 .btn.pri { flex: 1; background: var(--core); color: var(--core-ink); box-shadow: 0 10px 22px -12px color-mix(in oklab, var(--a) 85%, transparent), inset 0 1px 0 rgba(255,255,255,.2); }
 .btn.pri:hover { box-shadow: 0 14px 26px -12px color-mix(in oklab, var(--a) 90%, transparent), inset 0 1px 0 rgba(255,255,255,.2); }
-.btn.pri:disabled { opacity: .5; pointer-events: none; }
+.btn.pri:disabled, .btn.pri[aria-disabled] { opacity: .5; pointer-events: none; }
 .btn.sec { background: var(--panel); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
 .btn.gh { background: var(--paper); color: var(--ink-2); }
 .btn.gh:hover { background: var(--paper-2); }

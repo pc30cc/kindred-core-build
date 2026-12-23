@@ -876,6 +876,9 @@
       if (step === 1) stepOne(fm);
       else stepTwo(fm, fields, toStep);
       fm.appendChild(errSlot(ups, function (e, eid) { markInvalid(fields, e, eid); }));
+      // On its way: dimmed, not `disabled`, which would drop the keyboard's place.
+      var send = btn('pri', 'submit', [svg('check', 18, 2.4), t('send_request')], null, 'submit');
+      ups.push(function (c) { attr(send, 'aria-disabled', !!c.callbackSending); });
       var form = el('form', {
         class: 'frm', novalidate: true,
         on: { submit: function (e) { e.preventDefault(); if (ui.callbackStep === 2) C.submitCallback(); else toStep(2); } },
@@ -886,7 +889,7 @@
           btn('pri', 'continue', [t('continue'), svg('arrow-f', 18, 2.2, 'dirf')], function () { toStep(2); }),
         ] : [
           btn('gh', 'back', [t('back')], function () { toStep(1); }),
-          btn('pri', 'submit', [svg('check', 18, 2.4), t('send_request')], null, 'submit'),
+          send,
         ]),
       ]);
       S = null;

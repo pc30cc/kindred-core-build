@@ -156,18 +156,12 @@ export async function uploadWorkspaceIcon(workspaceId: string, file: File) {
   if (file.size > 5 * 1024 * 1024) {
     throw new Error('Icon must be smaller than 5 MB');
   }
-  const data = await fileToBase64(file);
+  // Loaded on the upload: this module is in the panel's first bundle.
+  const { prepareWorkspaceLogo } = await import('@/lib/brandRaster');
+  const image = await prepareWorkspaceLogo(file);
   return request<{ success: boolean; url: string; fileKey: string }>(
     '/api/account/workspace-icon',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        workspaceId,
-        data,
-        contentType: file.type || 'image/png',
-        fileName: file.name,
-      }),
-    },
+    { method: 'POST', body: JSON.stringify({ workspaceId, ...image }) },
   );
 }
 

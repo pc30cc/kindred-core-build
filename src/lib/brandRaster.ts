@@ -11,6 +11,9 @@
  *     notifications, the tab), and 180 px opaque on the given background
  *     (the iPhone home screen masks its own corners and shows no alpha).
  *
+ * A workspace's own SVG logo (Settings → General) is drawn here too, and only
+ * its PNG is uploaded (prepareWorkspaceLogo).
+ *
  * The file is drawn from a blob URL (same origin: the canvas is not tainted).
  * An SVG gets an explicit width and height from its viewBox first: Safari
  * draws an SVG without them at 150 x 150. Text in an SVG is drawn with this
@@ -147,4 +150,25 @@ export async function prepareSymbolUpload(
       png_512: drawPng(img, 512, 512),
     },
   };
+}
+
+/** The longest side of a workspace logo drawn from an SVG (shown at 60 px or less). */
+const WORKSPACE_LOGO_SIDE = 512;
+
+/**
+ * A workspace logo, ready for POST /api/account/workspace-icon. An SVG is
+ * drawn to a transparent PNG at its own proportions: the logo is shown in the
+ * chat widget, e-mails and the native apps, not all of which draw an SVG, and
+ * the route takes no SVG. Any other image goes as it is.
+ */
+export async function prepareWorkspaceLogo(file: File): Promise<{ contentType: string; data: string; fileName: string }> {
+  if (brandFileType(file) !== 'image/svg+xml') {
+    return { contentType: file.type || 'image/png', data: toBase64(await file.arrayBuffer()), fileName: file.name };
+  }
+  const typed = file.type === 'image/svg+xml' ? file : new File([file], file.name, { type: 'image/svg+xml' });
+  const img = await loadImage(typed);
+  const scale = WORKSPACE_LOGO_SIDE / Math.max(img.naturalWidth, img.naturalHeight);
+  const width = Math.max(1, Math.round(img.naturalWidth * scale));
+  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  return { contentType: 'image/png', data: drawPng(img, width, height), fileName: file.name.replace(/\.svg$/i, '.png') };
 }

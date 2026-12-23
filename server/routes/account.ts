@@ -863,7 +863,10 @@ accountRouter.get('/security/login-history', async (req, res) => {
 const workspaceIconSchema = z.object({
   workspaceId: z.string().uuid(),
   data: z.string().min(10),
-  contentType: z.string().regex(/^image\/(png|jpe?g|webp|gif|svg\+xml)$/i),
+  // No SVG: the logo is shown in the widget, e-mails and the native apps, and
+  // the CDN names the type by the key's extension. The panel draws an SVG to a
+  // PNG before it uploads (src/lib/brandRaster.ts, prepareWorkspaceLogo).
+  contentType: z.string().regex(/^image\/(png|jpe?g|webp|gif)$/i),
   fileName: z.string().max(160).optional(),
 });
 

@@ -33,11 +33,12 @@ import {
   createRealActionRunner, createConversationIdempotencyStore, readExecutedActionKeys,
   wantsBusinessHours, renderToolResults, businessHoursToolResult, BUSINESS_HOURS_DIRECTIVE, type GateContext,
 } from '../actions/index.js';
-import { resolveHandoffAckMessage, pickHandoffAck, ownerFallbackMessage } from './helpers.js';
+import { resolveHandoffAckMessage, pickActionNotDone, pickHandoffAck, ownerFallbackMessage } from './helpers.js';
 import { runCommerceToolStage } from '../commerce-tools/runner.js';
 import { runWhmcsToolStage, hasWhmcsData, intentForAccountData, type WhmcsStageResult } from '../commerce-tools/whmcsRunner.js';
 import { listWorkspaceConnections, selectConnection } from '../../commerce/connectionSelection.js';
-import { checkGenerationFreshness, freshnessMeta } from '../freshness.js';
+import { checkGenerationFreshness, freshnessMeta, type FreshnessCheckpoint } from '../freshness.js';
+import { chatHolder, heldReason } from '../conversationHold.js';
 import { parseAiControl, buildAiControlContract, type AiControl } from '../aiControl.js';
 import { createGuidanceRequest, hasPendingGuidanceRequest } from '../guidance.js';
 import { assistFirstMessage } from '../handoffPolicy.js';
@@ -113,9 +114,13 @@ export async function runGenerationStage(
   // ─── vNext §20-24 — freshness checkpoint #1 (pre-generation) ──────────
   // Never spend a provider call on a turn the visitor has already
   // superseded or a human has already taken over.
-  const freshPre = await checkGenerationFreshness(config, {
-    workspaceId, conversationId, visitorMessageId, checkpoint: 'pre_generation',
+  // A suggestion is for the operator, who may well have the chat.
+  const checkFresh = (checkpoint: FreshnessCheckpoint) => checkGenerationFreshness(config, {
+    workspaceId, conversationId, visitorMessageId, checkpoint,
+    audience: decision.canAutoReply ? 'visitor' : 'operator',
+    settings, assignedTo: state?.assignedTo,
   });
+  const freshPre = await checkFresh('pre_generation');
   if (!freshPre.fresh) {
     decisionTimeline.push(`stale_${freshPre.reason}`);
     return { terminal: { ran: false, action: 'skipped', reason: `stale_${freshPre.reason || 'superseded'}` } };
@@ -146,8 +151,9 @@ export async function runGenerationStage(
     // "AI cannot continue" reason uses (commit needs_human FIRST, only then
     // acknowledge, then route). Idempotent per conversation+reason, so a
     // second visitor message does not re-send the template.
-    // In suggest_only the AI is operator-facing, so no visitor message.
-    const fallback = await runLimitHandoff(config, {
+    // A suggestion turn is operator-facing: nobody waits for the AI there, so
+    // it keeps the failed run alone (as when every model failed, below).
+    const fallback = !decision.canAutoReply ? null : await runLimitHandoff(config, {
       workspaceId,
       conversationId,
       visitorMessageId,
@@ -155,7 +161,6 @@ export async function runGenerationStage(
       locale,
       reason: 'no_ai_provider',
       settings,
-      suppressVisitorMessage: settings.mode === 'suggest_only',
       extraMetadata: {
         language: languageMeta,
         retrieval: queryMeta,
@@ -322,9 +327,6 @@ export async function runGenerationStage(
     enabledActions: enabledActionNames,
     // vNext — private, non-visitor-visible context.
     operatorGuidanceBlock: operatorGuidance?.promptBlock || null,
-    // After a WHMCS subject change the stored memory describes the previous
-    // subject's conversation; it is left out of this account turn's prompt.
-    conversationMemoryBlock: historyCut ? null : memoryBlock,
     aiControlContract: buildAiControlContract({ allowGuidanceRequest: allowGuidanceRequest, allowAccountDataRequest: offerAccountData }),
   });
   // Phase 11 — real role-tagged history. Providers that accept a message
@@ -345,6 +347,9 @@ export async function runGenerationStage(
       // The rendered text fallback carries the SAME history; after a WHMCS
       // subject change it would reintroduce exactly what was cut above.
       conversationContext: messages.length || cut ? null : (built?.conversationContext || null),
+      // After a WHMCS subject change the stored memory describes the previous
+      // subject's conversation; it is left out of that account turn's prompt.
+      conversationMemory: cut ? null : memoryBlock,
       // Phase 2.7 — warn the model when sources materially disagree.
       conflictDetected: strategy.conflictDetected,
       toolResults: toolBlock,
@@ -415,19 +420,17 @@ export async function runGenerationStage(
     // Workspace credit / plan-limit errors (Core's own AiBillingError, never
     // a provider's "insufficient credits") → human-friendly limit handoff
     // (no LLM, 0 credits, route to Needs human).
-    const limitReason = detectLimitErrorReason(caught);
-    // The all-models-failed handoff speaks to the VISITOR, so it applies only
-    // to turns that would have answered them. A suggestion turn
-    // (operator-facing, e.g. operators online) keeps the plain failed run:
-    // no commit, no message, AI drafts continue.
+    // Both handoffs speak to the VISITOR, so they apply only to turns that
+    // would have answered them. A suggestion turn (operator-facing, e.g.
+    // operators online) keeps the plain failed run: no commit, no message, AI
+    // drafts continue.
+    const limitReason = decision.canAutoReply ? detectLimitErrorReason(caught) : null;
     const failoverHandoff = !!failover && decision.canAutoReply;
     if (limitReason || failoverHandoff) {
       // The attempts may have taken up to the whole deadline: an operator may
       // have taken over or replied, or the visitor written again. Same
       // checkpoint as a generated answer — a stale turn never hands off.
-      const freshAfter = await checkGenerationFreshness(config, {
-        workspaceId, conversationId, visitorMessageId, checkpoint: 'post_generation',
-      }).catch(() => null);
+      const freshAfter = await checkFresh('post_generation').catch(() => null);
       if (freshAfter && !freshAfter.fresh) {
         decisionTimeline.push(`stale_${freshAfter.reason}`);
         const runId = await logRun(config, {
@@ -458,7 +461,6 @@ export async function runGenerationStage(
         locale,
         reason: limitReason,
         settings,
-        suppressVisitorMessage: settings.mode === 'suggest_only',
         extraMetadata: {
           language: languageMeta,
           retrieval: queryMeta,
@@ -468,6 +470,9 @@ export async function runGenerationStage(
           original_error: redactSecrets(err?.message) || 'unknown_error',
         },
       });
+      if (result.held === 'person') {
+        return { terminal: { ran: false, action: 'skipped', reason: heldReason(result.held), runId: result.runId } };
+      }
       return {
         terminal: {
           ran: true,
@@ -514,7 +519,6 @@ export async function runGenerationStage(
         locale,
         reason: 'no_ai_provider',
         settings,
-        suppressVisitorMessage: settings.mode === 'suggest_only',
         extraMetadata: {
           language: languageMeta,
           retrieval: queryMeta,
@@ -677,14 +681,26 @@ export async function runGenerationStage(
   // ─── Phase 3 — plan → gate → execute → record, BEFORE delivery (3.8) ────
   let actionsMeta: Record<string, unknown> | null = null;
   let actionHandoffExecuted = false;
-  if (conversationId && (parseActionPlan(aiResult.text || '').blockPresent || enabledActionNames.length)) {
+  // The reply without its action block is the only one anything below may
+  // deliver or log, whatever becomes of the block itself.
+  const modelText = aiResult.text || '';
+  const actionPlan = parseActionPlan(modelText);
+  if (actionPlan.blockPresent) aiResult = { ...aiResult, text: actionPlan.text };
+  if (conversationId && (actionPlan.blockPresent || enabledActionNames.length)) {
     try {
       const { data: convData } = await sb
         .from('conversations')
-        .select('workspace_id,priority,tags,metadata')
+        .select('workspace_id,priority,tags,metadata,assigned_to')
         .eq('id', conversationId)
         .maybeSingle();
-      const convRow = convData as { workspace_id?: string | null; priority?: string | null; tags?: unknown; metadata?: unknown } | null;
+      const convRow = convData as { workspace_id?: string | null; priority?: string | null; tags?: unknown; metadata?: unknown; assigned_to?: string | null } | null;
+      // The row as it is now: an operator may have taken the chat while the
+      // model answered.
+      const heldByPerson = chatHolder({
+        assignedTo: convRow?.assigned_to ?? null,
+        metadata: (convRow?.metadata || {}) as Record<string, unknown>,
+        personHasWritten: !!state?.hasHumanAgentReplied,
+      }, settings) === 'person';
       const gate: GateContext = {
         workspaceId,
         conversationId,
@@ -696,7 +712,7 @@ export async function runGenerationStage(
         aiEnabled: settings.mode !== 'off',
         canAutoReply: !!decision.canAutoReply,
         canSuggest: !!decision.canSuggest,
-        humanTakeover: !!state?.humanTakeoverAt || !!state?.hasHumanAgentReplied,
+        humanTakeover: heldByPerson || !!state?.humanTakeoverAt || !!state?.hasHumanAgentReplied,
         aiManaged: state ? state.managedByAi !== false : true,
         strictKb: !!settings.answer_only_from_kb,
         handoffKeywords: (settings as { handoff_keywords?: string[] }).handoff_keywords || [],
@@ -716,7 +732,7 @@ export async function runGenerationStage(
         deterministicAuthorizedActions: [],
       };
       const pipeline = await runActionPipeline({
-        rawText: aiResult.text || '',
+        rawText: modelText,
         gate,
         runner: createRealActionRunner({
           config,
@@ -727,7 +743,11 @@ export async function runGenerationStage(
           locale,
         }),
         idempotency: createConversationIdempotencyStore(config, conversationId, gate.executedKeys || [], { workspaceId }),
-        fallbackText: aiResult.text || '',
+        // A reply that proposed nothing may only repeat this turn's facts
+        // («سفارش شما ثبت شد», from a tool or a source): it stays as it is.
+        fallbackText: !actionPlan.blockPresent && (readOnlyToolResults.length || strategy.groundingMode !== 'unverified')
+          ? actionPlan.text
+          : pickActionNotDone(locale),
       });
       aiResult = { ...aiResult, text: pipeline.text };
       actionHandoffExecuted = pipeline.handoffExecuted;
@@ -765,6 +785,25 @@ export async function runGenerationStage(
     decisionTimeline.push(`clarifying_question_${clarifyingVerdict.source}`);
   }
 
+  // ─── vNext — freshness checkpoint #2 (post-generation) ────────────────
+  // Before the text is judged: an answer that turns out unusable hands the
+  // chat off, and that is as wrong as a stale answer once an operator took it.
+  const freshPost = await checkFresh('post_generation');
+  if (!freshPost.fresh) {
+    decisionTimeline.push(`stale_${freshPost.reason}`);
+    const runId = await logRun(config, {
+      workspaceId, conversationId, visitorMessageId,
+      runType: decision.canAutoReply ? 'auto_reply' : 'suggestion', mode: settings.mode, status: 'skipped',
+      inputText: question, outputText: aiResult.text,
+      skipReason: `stale_${freshPost.reason || 'superseded'}`,
+      provider: aiResult.provider, model: aiResult.model,
+      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      confidence: strategy.confidence,
+      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), locale, language: languageMeta },
+    });
+    return { terminal: { ran: false, action: 'skipped', reason: `stale_${freshPost.reason || 'superseded'}`, runId } };
+  }
+
   // Clarifying questions can legitimately be short / "I'm not sure".
   // Only post-validate when we expected a confident answer.
   const valid =
@@ -785,20 +824,23 @@ export async function runGenerationStage(
         workspaceId,
         conversationId,
         reason: 'low_confidence',
+        settings,
       }).catch(() => ({ ok: false, routingDeferred: false } as HandoffCommit));
       decisionTimeline.push(commit.ok ? 'handoff_state_committed' : 'handoff_state_commit_failed');
     }
     const handoffDurable = !!commit?.ok;
+    // The team got the chat since the check above: nothing to hand off.
+    const held = commit?.held ? heldReason(commit.held) : null;
     const runId = await logRun(config, {
       workspaceId,
       conversationId,
       visitorMessageId,
       runType: handoffDurable ? 'handoff' : 'auto_reply',
       mode: settings.mode,
-      status: handoffDurable ? 'handoff' : 'failed',
+      status: handoffDurable ? 'handoff' : held ? 'skipped' : 'failed',
       inputText: question,
       outputText: aiResult.text,
-      skipReason: handoffDurable ? valid.reason : 'handoff_state_commit_failed',
+      skipReason: handoffDurable ? valid.reason : held || 'handoff_state_commit_failed',
       provider: aiResult.provider,
       model: aiResult.model,
       promptTokens: aiResult.promptTokens,
@@ -813,9 +855,10 @@ export async function runGenerationStage(
         // Only a committed transition may claim to be the final handoff source.
         ...(handoffDurable
           ? { final_handoff_source: 'post_validation_failed' }
-          : { handoff_failure: 'handoff_state_commit_failed' }),
+          : { handoff_failure: held || 'handoff_state_commit_failed' }),
       },
     });
+    if (held) return { terminal: { ran: false, action: 'skipped', reason: held, runId } };
     if (!handoffDurable) {
       if (commit && !commit.ok) decisionTimeline.push('handoff_ack_suppressed_commit_failed');
       return {
@@ -849,26 +892,6 @@ export async function runGenerationStage(
     });
     if (commit) await routeAfterHandoff(config, { workspaceId, conversationId, commit });
     return { terminal: { ran: true, action: 'handoff', reason: valid.reason, runId, messageId: inserted.id } };
-  }
-
-
-  // ─── vNext — freshness checkpoint #2 (post-generation) ────────────────
-  const freshPost = await checkGenerationFreshness(config, {
-    workspaceId, conversationId, visitorMessageId, checkpoint: 'post_generation',
-  });
-  if (!freshPost.fresh) {
-    decisionTimeline.push(`stale_${freshPost.reason}`);
-    const runId = await logRun(config, {
-      workspaceId, conversationId, visitorMessageId,
-      runType: 'auto_reply', mode: settings.mode, status: 'skipped',
-      inputText: question, outputText: aiResult.text,
-      skipReason: `stale_${freshPost.reason || 'superseded'}`,
-      provider: aiResult.provider, model: aiResult.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
-      confidence: strategy.confidence,
-      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), locale, language: languageMeta },
-    });
-    return { terminal: { ran: false, action: 'skipped', reason: `stale_${freshPost.reason || 'superseded'}`, runId } };
   }
 
   return { aiResult, actionsMeta, actionHandoffExecuted, aiControl, memoryPatch, vnextMeta, ...(orderCard ? { orderCard } : {}) };

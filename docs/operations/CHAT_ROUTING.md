@@ -216,6 +216,25 @@ arriving at the same moment spread out instead of all landing on one person.
   nobody holds; a thread its operator keeps (or reopens by hand) is a human
   takeover, and the AI, in either auto mode, never answers a conversation an
   operator holds.
+- **Who holds a chat** is one rule (`server/services/ai-agent/conversationHold.ts`),
+  read again right before the AI writes a message or a state. A person holds
+  it once it was taken over, or is assigned to somebody who has written in it:
+  the AI writes nothing to the visitor (no acknowledgement, no automation),
+  changes no state and hands nothing off; suggestions for the operator go on.
+  A handoff that already waits is not made or announced again. "Pause after a
+  human reply" off: a plain reply that left the chat unassigned and not taken
+  over does not hold it. "Stop on handoff" off: a handoff that already waited
+  when the visitor wrote does not stop the AI's answer, and the chat keeps its
+  place with the team. A file without a word never cancels the answer to the
+  question before it. Say Now follows the same rule: a chat the AI does not
+  have is answered 409 `not_ai_managed`, and nothing is sent.
+- **The AI's reply limits.** "Automatic replies per conversation" counts the
+  AI's own replies in this thread; its greeting and Say Now are not among
+  them. "Replies per hour (whole workspace)" counts the automatic replies of
+  the last hour over all the workspace's conversations (the run log), and does
+  not touch suggestions. A visitor who meets a limit is handed to the team,
+  once in every thread: the mark of that handoff ends with the thread
+  (`threadEndPatch`).
 - **Reaching out** (Visitors → Start chat, `POST
   /api/conversations/start-from-visitor`, R-29): the operator writes in the
   visitor's live conversation (open, pending or resolved), never a second

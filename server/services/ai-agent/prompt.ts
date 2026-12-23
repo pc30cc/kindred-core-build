@@ -79,8 +79,6 @@ export interface BuildSystemPromptOptions {
    * current business input, NOT a knowledge-base source, and never visible.
    */
   operatorGuidanceBlock?: string | null;
-  /** vNext — bounded conversation working memory (failed links/attempts). */
-  conversationMemoryBlock?: string | null;
   /** vNext — `<ai_control>` private status block contract. */
   aiControlContract?: string | null;
   /**
@@ -277,13 +275,6 @@ export function buildSystemPrompt(
   else lines.push('Keep answers concise: 1–4 sentences.');
   lines.push('Output plain text. Do not use markdown headings, bullet lists, or code fences unless absolutely needed.');
 
-  // ── vNext — conversation working memory (resolution awareness) ────────
-  const memoryBlock = (opts.conversationMemoryBlock || '').trim();
-  if (memoryBlock) {
-    lines.push(memoryBlock);
-    lines.push('The memory block above is factual state from earlier in THIS conversation. Never repeat a step or a link it lists as failed as if it were a new idea — acknowledge it did not work and move to the next option.');
-  }
-
   // ── vNext — private operator guidance (distinct trusted provenance) ────
   const guidanceBlock = (opts.operatorGuidanceBlock || '').trim();
   if (guidanceBlock) {
@@ -331,6 +322,12 @@ export function buildUserPrompt(
     /** Rendered "RECENT CONVERSATION:" block (only used when the provider
      *  cannot take a real role-tagged message array). */
     conversationContext?: string | null;
+    /**
+     * Bounded working memory of this conversation (workingMemory.ts, failed
+     * links and attempts). Its values are the visitor's and the model's own
+     * words, so it is data beside the message, never part of the rules.
+     */
+    conversationMemory?: string | null;
     /** Sources materially disagree on a business fact. */
     conflictDetected?: boolean;
     /** Rendered read-only tool results (DATA ONLY). */
@@ -355,6 +352,12 @@ export function buildUserPrompt(
   if (convo) {
     lines.push(convo);
     lines.push('(The conversation above is context only. Use it to resolve references such as "that" or "it". The visitor\'s current request is at the end of this message.)');
+    lines.push('');
+  }
+  const memory = (opts?.conversationMemory || '').trim();
+  if (memory) {
+    lines.push(memory);
+    lines.push('(The memory above is a note of what was said and tried earlier in THIS conversation. Never repeat a step or a link it lists as failed as if it were a new idea — acknowledge it did not work and move to the next option.)');
     lines.push('');
   }
   const nudge = opts?.nudgeContext || null;

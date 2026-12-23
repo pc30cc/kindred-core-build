@@ -184,7 +184,7 @@ describe('C15 — Workflows: executeMatchedWorkflows() (real IO, mocked at true 
   });
 
   it('a second handoff step for an already-handed-off conversation does not insert a duplicate ack', async () => {
-    fakeSb = makeFakeSupabase({ conversations: [{ id: 'conv-1', metadata: { ai_handoff_requested: true } }] });
+    fakeSb = makeFakeSupabase({ conversations: [{ id: 'conv-1', workspace_id: 'ws-1', metadata: { ai_handoff_requested: true } }] });
     const wf = workflow({ steps_json: [{ type: 'handoff' }] });
     const matchResult = evaluateWorkflows(evalCtx({ runtimeConfig: { workflows: [wf] } }), 'visitor_first_message');
     const exec = await executeMatchedWorkflows(execCtx(), matchResult, evalCtx({ runtimeConfig: { workflows: [wf] } }));

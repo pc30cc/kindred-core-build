@@ -7,6 +7,9 @@
  *   - mark_priority (conversation.priority update)
  *   - tool_executed for handoff_to_operator / mark_priority
  *
+ * While a person holds the chat (conversationHold.ts, read again before each
+ * action) none of them runs: the action is marked skipped, `human_takeover`.
+ *
  * Anything else is left untouched (planned). Engine still owns the high-level
  * decision flow (LLM, retrieval, etc.); this module just executes leaves.
  */
@@ -14,7 +17,8 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import type { RuntimeAction } from './types.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
-import { commitNeedsHuman, routeAfterHandoff, readAiConversationMeta } from '../handoffState.js';
+import { commitNeedsHuman, routeAfterHandoff } from '../handoffState.js';
+import { readConversationHold } from '../conversationHold.js';
 import { updateRuntimeFlags } from './conversationState.js';
 import { pickHandoffAckMessage } from './templates.js';
 import type { AgentSettings } from '../settings.js';
@@ -48,6 +52,13 @@ export async function executeRuntimeActions(
 
   for (const a of actions) {
     if (!a.executed) continue;
+
+    const { holder } = await readConversationHold(ctx.config, ctx);
+    if (holder === 'person') {
+      a.executed = false;
+      a.skippedReason = 'human_takeover';
+      continue;
+    }
 
     if (a.type === 'reply_template') {
       const body = (a.payload as any)?.body as string | undefined;
@@ -83,18 +94,9 @@ export async function executeRuntimeActions(
 
     if (a.type === 'handoff' || (a.type === 'tool_executed' && a.sourceName === 'handoff_to_operator')) {
       try {
-        // Idempotency: if a handoff/takeover is already recorded, do not insert
-        // another handoff message. We still mark dedup flag so downstream sees it.
-        const current = await readAiConversationMeta(ctx.config, ctx.conversationId).catch(() => null);
-        const alreadyHandoff =
-          !!current && (
-            current.state === 'needs_human' ||
-            current.state === 'human_active' ||
-            current.handoff_requested === true ||
-            !!current.human_takeover_at ||
-            (current.metadata as any)?.ai_handoff_sent === true
-          );
-        if (alreadyHandoff) {
+        // Idempotency: a handoff that already waits is not made or announced
+        // again. We still mark dedup flag so downstream sees it.
+        if (holder === 'waiting') {
           await updateRuntimeFlags(ctx.config, ctx.conversationId, { handoffSent: true }).catch(() => {});
           if (a.source === 'message_trigger' && a.sourceId) {
             await updateRuntimeFlags(ctx.config, ctx.conversationId, {
@@ -104,7 +106,7 @@ export async function executeRuntimeActions(
           }
           if (a.type === 'tool_executed') result.toolUsedNames.push('handoff_to_operator');
           result.handoffExecuted = true;
-          console.log('[ai-agent.runtime.executor] handoff skipped — already in handoff/takeover state', { conversationId: ctx.conversationId });
+          console.log('[ai-agent.runtime.executor] handoff skipped — one already waits', { conversationId: ctx.conversationId });
           continue;
         }
         // vNext blocker 1 — commit needs_human FIRST (truthfulness), then
@@ -115,7 +117,14 @@ export async function executeRuntimeActions(
           workspaceId: ctx.workspaceId,
           conversationId: ctx.conversationId,
           reason: 'human_request',
+          settings: ctx.settings,
         });
+        if (commit.held) {
+          // Taken (or handed off) between the read above and the write.
+          a.executed = false;
+          a.skippedReason = commit.held === 'person' ? 'human_takeover' : 'handoff_already_sent';
+          continue;
+        }
         if (!commit.ok) {
           console.warn('[ai-agent.runtime.executor] handoff state commit failed — ack suppressed', { conversationId: ctx.conversationId });
           continue;

@@ -13,6 +13,11 @@
  *     text), so tone/language/branding stay consistent with the assistant;
  *   - the model may reformulate and frame ("our specialists reviewed your
  *     case…") but must NEVER invent facts beyond the operator's dictation;
+ *   - it speaks only in a chat the AI has: one handed to the team, taken over,
+ *     assigned to a person or closed is refused (`not_ai_managed`), asked when
+ *     the request comes and again right before the message is written;
+ *   - a request sent twice (the same `clientMessageId`) is one message and one
+ *     charge: the repeat is answered with the message already delivered;
  *   - every call is billed through the canonical AI billing run context;
  *   - delivery reuses insertAiMessage, so channel fan-out and realtime are
  *     identical to any other AI reply.
@@ -23,6 +28,7 @@ import { getServiceClient } from '../../supabase.js';
 import { getOrCreateSettings } from './settings.js';
 import { insertAiMessage, deriveAgentDisplay } from './responder.js';
 import { markAiManaged } from './handoffState.js';
+import { markedAiManaged, readConversationHold, type ConversationHold } from './conversationHold.js';
 import { detectInputLanguage, languageDisplayName } from './language.js';
 import { baseLocale, visitorAllowList, workspaceDefaultReplyLocale } from './replyLanguage.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
@@ -35,7 +41,7 @@ import {
   type AiRunContext,
 } from '../ai-billing/runContext.js';
 import { AiBillingError } from '../ai-billing/errors.js';
-import { logRun } from './logs.js';
+import { finalizeRun, logRun } from './logs.js';
 
 // Matched against already-fetched rows in JS, so this never reaches SQL.
 // Transcript labelling was already correct because 'contact' is a real label;
@@ -49,7 +55,7 @@ export type SayNowAttribution = 'specialist' | 'assistant';
 
 export type SayNowBlockedReason =
   | 'conversation_not_found'
-  | 'conversation_closed'
+  | 'not_ai_managed'
   | 'empty_body'
   | 'ai_provider_not_configured'
   | 'empty_completion'
@@ -68,6 +74,8 @@ export interface SayNowInput {
   attribution?: SayNowAttribution;
   /** Optional UI locale hint; the visitor's language still wins. */
   locale?: string | null;
+  /** The client's id for this request: sent again, it is the same message. */
+  clientMessageId?: string | null;
 }
 
 export type SayNowResult =
@@ -90,6 +98,31 @@ function attributionLine(
   ].filter(Boolean).join('\n');
 }
 
+/** Does the AI have this chat? Strict: an assignee is a person who has it, whatever the settings. */
+function aiHasTheChat(hold: ConversationHold): boolean {
+  return hold.found && !hold.holder && !hold.assignedTo && !hold.closed && markedAiManaged(hold.metadata);
+}
+
+const NOT_AI_MANAGED = { ok: false, reason: 'not_ai_managed', httpStatus: 409 } as const;
+
+/** The message this very request delivered before, when it is a repeat. */
+async function deliveredBefore(config: ServerConfig, input: SayNowInput): Promise<SayNowResult | null> {
+  if (!input.clientMessageId) return null;
+  const { data } = await getServiceClient(config)
+    .from('conversation_messages')
+    .select('id,body,metadata')
+    .eq('conversation_id', input.conversationId)
+    .eq('sender_type', 'ai')
+    .filter('metadata->>client_message_id', 'eq', input.clientMessageId)
+    .limit(1)
+    .maybeSingle();
+  const row = data as { id?: string; body?: string | null; metadata?: { run_id?: string | null } | null } | null;
+  return row?.id ? { ok: true, messageId: row.id, text: row.body || '', runId: row.metadata?.run_id ?? null } : null;
+}
+
+/** Requests being written now, by conversation and client id: a repeat waits for the first. */
+const inFlight = new Map<string, Promise<SayNowResult>>();
+
 /**
  * Operator dictation → AI-authored visitor-facing message, delivered now.
  */
@@ -97,26 +130,33 @@ export async function operatorSayNow(
   config: ServerConfig,
   input: SayNowInput,
 ): Promise<SayNowResult> {
+  if (!input.clientMessageId) return writeAndDeliver(config, input);
+  const key = `${input.workspaceId}:${input.conversationId}:${input.clientMessageId}`;
+  const first = inFlight.get(key);
+  if (first) return first;
+  const mine = writeAndDeliver(config, input).finally(() => inFlight.delete(key));
+  inFlight.set(key, mine);
+  return mine;
+}
+
+async function writeAndDeliver(
+  config: ServerConfig,
+  input: SayNowInput,
+): Promise<SayNowResult> {
   const dictation = String(input.body || '').trim().slice(0, MAX_SAY_NOW_BODY);
   if (!dictation) return { ok: false, reason: 'empty_body', httpStatus: 400 };
 
-  const sb = getServiceClient(config);
-  const { data: conv, error: convError } = await sb
-    .from('conversations')
-    .select('id,status,metadata')
-    .eq('id', input.conversationId)
-    .eq('workspace_id', input.workspaceId)
-    .maybeSingle();
+  const ids = { workspaceId: input.workspaceId, conversationId: input.conversationId };
+  const hold = await readConversationHold(config, ids);
   // Without this, a read failure is indistinguishable from "no such
   // conversation" and the operator gets a misleading 404.
-  if (convError) {
-    return { ok: false, reason: 'context_read_failed', detail: convError.message, httpStatus: 500 };
-  }
-  if (!conv) return { ok: false, reason: 'conversation_not_found', httpStatus: 404 };
-  if (String((conv as { status?: unknown }).status || '') === 'closed') {
-    return { ok: false, reason: 'conversation_closed', httpStatus: 409 };
-  }
+  if (hold.checkFailed) return { ok: false, reason: 'context_read_failed', httpStatus: 500 };
+  if (!hold.found) return { ok: false, reason: 'conversation_not_found', httpStatus: 404 };
+  const before = await deliveredBefore(config, input);
+  if (before) return before;
+  if (!aiHasTheChat(hold)) return NOT_AI_MANAGED;
 
+  const sb = getServiceClient(config);
   // ── Context: recent turns, so the rewrite reads as part of the thread ──
   const { data: msgs, error: msgsError } = await sb
     .from('conversation_messages')
@@ -276,6 +316,10 @@ export async function operatorSayNow(
     return { ok: false, reason: 'empty_completion', httpStatus: 502 };
   }
 
+  // The model took its time: the visitor may have asked for a person, or a
+  // colleague taken the chat, meanwhile. It is theirs, and nothing is sent.
+  const now = await readConversationHold(config, ids);
+  const mayDeliver = aiHasTheChat(now);
   const display = deriveAgentDisplay(settings);
   const runId = await logRun(config, {
     workspaceId: input.workspaceId,
@@ -283,12 +327,13 @@ export async function operatorSayNow(
     visitorMessageId: lastVisitor?.id || null,
     runType: 'auto_reply',
     mode: 'operator_say_now',
-    status: 'replied',
+    status: mayDeliver ? 'replied' : 'skipped',
+    skipReason: mayDeliver ? null : 'not_ai_managed',
     inputText: dictation,
     outputText: text,
     provider,
     model,
-    creditsUsed: 1,
+    creditsUsed: mayDeliver ? 1 : 0,
     metadata: {
       source: 'operator_say_now',
       operator_id: input.operatorId,
@@ -297,6 +342,10 @@ export async function operatorSayNow(
       locale: responseLocale,
     },
   }).catch(() => null);
+  if (!mayDeliver) {
+    await closeRun('not_ai_managed');
+    return now.checkFailed ? { ok: false, reason: 'context_read_failed', httpStatus: 500 } : NOT_AI_MANAGED;
+  }
 
   const inserted = await insertAiMessage(config, {
     workspaceId: input.workspaceId,
@@ -311,13 +360,19 @@ export async function operatorSayNow(
     agentName: display.agentName,
     agentLogoUrl: display.agentLogoUrl,
     decisionType: 'operator_say_now',
+    clientMessageId: input.clientMessageId,
   });
   if (!inserted.id) {
     await closeRun(inserted.error || 'message_insert_failed');
+    await finalizeRun(config, runId, { status: 'failed', creditsUsed: 0, errorMessage: inserted.error || 'message_insert_failed' });
+    // Another process wrote the same request first (the unique
+    // client_message_id): its message is this one.
+    const theirs = await deliveredBefore(config, input);
+    if (theirs) return theirs;
     return { ok: false, reason: 'message_insert_failed', detail: inserted.error, httpStatus: 500 };
   }
 
-  // The AI is speaking on this conversation again — keep it in the AI lane.
+  // Keep the chat in the AI lane, unless somebody took it at this very moment.
   await markAiManaged(config, {
     workspaceId: input.workspaceId,
     conversationId: input.conversationId,

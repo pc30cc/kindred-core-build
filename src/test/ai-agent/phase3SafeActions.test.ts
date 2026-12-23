@@ -53,6 +53,17 @@ describe('Phase 3 — action planning (3.2)', () => {
     expect(p.actions).toHaveLength(0);
   });
 
+  it('a block the model never closed is a block: nothing of it is left in the reply', () => {
+    for (const rest of ['', '{"actions":[{"name":"mark_priority","arg', '{"actions":[]}</ai_action>', '\n{"actions":[]}\n\nBye.']) {
+      const p = parseActionPlan(`Hello.\n<ai_actions>${rest}`);
+      expect(p).toEqual({ text: 'Hello.', actions: [], blockPresent: true, parseError: 'unclosed_block', droppedForBound: 0 });
+    }
+    // A finished block still counts when a second one was cut short.
+    const both = parseActionPlan('Hi. <ai_actions>{"actions":[{"name":"handoff_to_operator"}]}</ai_actions> <ai_actions>{"act');
+    expect(both.text).toBe('Hi.');
+    expect(both.actions).toHaveLength(1);
+  });
+
   it('bounds actions per turn', () => {
     const acts = JSON.stringify({ actions: [
       { name: 'handoff_to_operator' }, { name: 'mark_priority', arguments: { priority: 'high' } },

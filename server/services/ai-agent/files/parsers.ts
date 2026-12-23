@@ -80,7 +80,7 @@ function capText(text: string, warnings: string[]): string {
 const BYTE_ORDER_MARKS: Array<[encoding: string, mark: number[]]> = [
   ['utf-8', [0xef, 0xbb, 0xbf]], ['utf-16le', [0xff, 0xfe]], ['utf-16be', [0xfe, 0xff]],
 ];
-const NOT_ASCII = /[^\x00-\x7f]/g;
+const NOT_ASCII = /[\u0080-\uffff]/g;
 const ARABIC_WORD = /[\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af]{2,}/g;
 const ARABIC_IN_LATIN_WORD = /[a-z][\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af]|[\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af][a-z]/gi;
 

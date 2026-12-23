@@ -13,7 +13,7 @@ import {
   resolveStorageConfig,
   type StorageConfig,
 } from '../services/storage/index.js';
-import { isFolderLikeKey } from '../services/storage/keys.js';
+import { assertWorkspaceScopedKey, StorageKeyError } from '../services/storage/keys.js';
 import { logSecurityEvent } from '../middleware/security.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
@@ -66,32 +66,17 @@ async function authorizeStorageAccess(
 }
 
 /**
- * Prevents IDOR across workspaces: membership alone is not enough when the
- * object key is client-supplied. Keys must live under the caller's workspace
- * prefix and must not escape it via traversal, absolute paths or URLs.
+ * Membership alone is not enough when the object key is client-supplied: it
+ * must name one file under the caller's own workspace prefix. The rule itself
+ * is the storage service's (services/storage/keys.ts), which checks it again.
  */
 function workspaceKeyError(workspaceId: string, fileKey: unknown): string | null {
-  if (typeof fileKey !== 'string' || fileKey.length === 0) return 'Invalid file key';
-  if (fileKey.length > 1024) return 'Invalid file key';
-  const lowered = fileKey.toLowerCase();
-  if (
-    fileKey.includes('..') ||
-    lowered.includes('%2e%2e') ||
-    lowered.includes('%2f') ||
-    lowered.includes('%5c') ||
-    fileKey.includes('\\') ||
-    fileKey.includes('\0') ||
-    fileKey.startsWith('/') ||
-    lowered.includes('://')
-  ) {
-    return 'Invalid file key';
+  try {
+    assertWorkspaceScopedKey(workspaceId, fileKey);
+    return null;
+  } catch (err) {
+    return err instanceof StorageKeyError ? err.message : 'Invalid file key';
   }
-  if (!fileKey.startsWith(`workspace/${workspaceId}/`)) {
-    return 'File key must be scoped to the workspace';
-  }
-  // One file, never a folder: Bunny deletes `workspace/<id>/` recursively.
-  if (isFolderLikeKey(fileKey)) return 'File key must name a file, not a folder';
-  return null;
 }
 
 /**

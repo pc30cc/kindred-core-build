@@ -54,7 +54,9 @@ const MAX_SAFE_NAME_LENGTH = 150;
 export function safeFileName(name: string, fallback = 'file'): string {
   const base = String(name || '').normalize('NFKC');
   const lastSegment = base.split(/[\\/]/).pop() || '';
-  const cleaned = lastSegment.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '_');
+  // A run of dots becomes one: assertSafeStorageKey refuses `..` anywhere in
+  // a key, so `report..pdf` could not be stored at all.
+  const cleaned = lastSegment.replace(/[^\w.-]+/g, '_').replace(/\.{2,}/g, '.').replace(/^\.+/, '_');
   const trimmed = cleaned.slice(0, MAX_SAFE_NAME_LENGTH);
   return trimmed || fallback;
 }
@@ -230,10 +232,14 @@ export function workspaceBrandingKey(opts: { workspaceId: string; fileName: stri
 const MAX_KEY_LENGTH = 1024;
 
 /**
- * Structural safety only: no traversal, no absolute paths, no URL scheme,
- * no percent-encoded traversal, no backslash, no null byte. Does NOT check
- * ownership scoping — pair with assertWorkspaceScopedKey / assertUserScopedKey
- * / assertPlatformScopedKey / assertOwnerScopedKey for that.
+ * Structural safety only: the key must name one place under the storage root,
+ * and the same place to this check, to a URL parser and to a file system. So
+ * it holds no absolute path, URL scheme, backslash or dot segment, no `%` (no
+ * builder above makes one, and decoding it would name another object), no `?`
+ * or `#` (they end a URL's path), and no control character or outer space (a
+ * URL parser drops them). Does NOT check ownership scoping: pair it with
+ * assertWorkspaceScopedKey / assertUserScopedKey / assertPlatformScopedKey /
+ * assertOwnerScopedKey for that.
  */
 export function assertSafeStorageKey(key: unknown): asserts key is string {
   if (typeof key !== 'string' || key.length === 0) {
@@ -242,17 +248,14 @@ export function assertSafeStorageKey(key: unknown): asserts key is string {
   if (key.length > MAX_KEY_LENGTH) {
     throw new StorageKeyError('Storage key too long');
   }
-  const lowered = key.toLowerCase();
   if (
-    key.includes('..') ||
-    lowered.includes('%2e%2e') ||
-    lowered.includes('%2f') ||
-    lowered.includes('%5c') ||
-    lowered.includes('%00') ||
-    key.includes('\\') ||
-    key.includes('\0') ||
     key.startsWith('/') ||
-    lowered.includes('://')
+    key.includes('..') ||
+    key.includes('://') ||
+    key.split('/').includes('.') ||
+    key !== key.trim() ||
+    // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+    /[\\%?#\u0000-\u001f\u007f]/.test(key)
   ) {
     throw new StorageKeyError('Storage key contains unsafe path segments');
   }

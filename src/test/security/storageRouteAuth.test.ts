@@ -333,6 +333,12 @@ describe("storage routes — path traversal", () => {
     "https://evil.example/x.png",
     `workspace\\${WS_A}\\x.png`,
     "uploads/no-prefix.png",
+    `workspace/${WS_A}/.%2e/${WS_B}/file.png`,
+    `workspace/${WS_A}/%2e./${WS_B}/file.png`,
+    `workspace/${WS_A}/.\t./${WS_B}/file.png`,
+    `workspace/${WS_A}/folder/.`,
+    `workspace/${WS_A}/folder/#x`,
+    `workspace/${WS_A}/`,
   ];
 
   it("6. traversal / unscoped keys are rejected with 400 and never reach storage", async () => {
@@ -345,6 +351,19 @@ describe("storage routes — path traversal", () => {
       expect(get().statusCode, key).toBe(400);
     }
     expect(uploadFileMock).not.toHaveBeenCalled();
+  });
+
+  it("6b. the same keys never reach a delete or a URL", async () => {
+    for (const key of traversals) {
+      const del = makeReqRes({ token: "valid.jwt", body: { workspaceId: WS_A, fileKey: key } });
+      await getHandler("post", "/delete")(del.req, del.res, () => {});
+      expect(del.get().statusCode, key).toBe(400);
+      const url = makeReqRes({ token: "valid.jwt", query: { workspaceId: WS_A, fileKey: key } });
+      await getHandler("get", "/url")(url.req, url.res, () => {});
+      expect(url.get().statusCode, key).toBe(400);
+    }
+    expect(deleteFileMock).not.toHaveBeenCalled();
+    expect(getFileUrlMock).not.toHaveBeenCalled();
   });
 
   it("non-UUID workspaceId is rejected with 400", async () => {

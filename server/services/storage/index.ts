@@ -311,13 +311,54 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
+/**
+ * The URL of one object (or, for a listing, one folder) at a provider: always
+ * `<base>/<key>`, with every character that means something else in a URL
+ * (or that a parser drops) escaped, so it stays part of the name. Dot segments
+ * cannot be escaped, a parser resolves them: the URL that will really be
+ * requested is checked, whoever the caller is, so that a request never reaches
+ * another object than the one whose key was checked.
+ */
+export function storageObjectUrl(base: string, key: string): string {
+  const root = new URL(`${base}/`);
+  const url = new URL(`${base}/${key.replace(/[^\w./~!$&'()*+,;=:@-]/gu, encodeURIComponent)}`);
+  if (url.host !== root.host || decodedPath(url.pathname) !== `${decodedPath(root.pathname)}${key}`) {
+    throw new StorageKeyError('Storage key does not name a single object');
+  }
+  return url.href;
+}
+
+function decodedPath(pathname: string): string {
+  return pathname
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join('/');
+}
+
+/** The same rule for the local provider: the file (or, for a listing, the folder) is `<base>/<key>`. */
+function localObjectPath(config: StorageConfig, key: string): string {
+  const base = path.resolve(config.localPath || '/tmp/storage');
+  const segments = key.split('/').filter((segment) => segment !== '');
+  const resolved = path.resolve(base, ...segments);
+  if (resolved !== [base, ...segments].join(path.sep)) {
+    throw new StorageKeyError('Storage key does not name a single object');
+  }
+  return resolved;
+}
+
 // ─── BunnyCDN Storage ────────────────────────────────────────────
 
 async function bunnyUpload(config: StorageConfig, req: ProviderUploadRequest): Promise<StorageResult> {
   const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
 
-  const res = await fetchWithTimeout(`${baseUrl}/${req.fileKey}`, {
+  const res = await fetchWithTimeout(storageObjectUrl(baseUrl, req.fileKey), {
     method: 'PUT',
     headers: {
       'AccessKey': config.apiKey!,
@@ -358,7 +399,7 @@ async function bunnyDelete(config: StorageConfig, fileKey: string): Promise<Stor
   const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
 
-  const res = await fetchWithTimeout(`${baseUrl}/${fileKey}`, {
+  const res = await fetchWithTimeout(storageObjectUrl(baseUrl, fileKey), {
     method: 'DELETE',
     headers: { 'AccessKey': config.apiKey! },
   }, PROVIDER_METADATA_TIMEOUT_MS);
@@ -408,7 +449,7 @@ async function bunnyList(config: StorageConfig, prefix: string): Promise<ListRes
     const dir = dirsToWalk.shift()!;
     let res: Response;
     try {
-      res = await fetchWithTimeout(`${baseUrl}/${dir}`, {
+      res = await fetchWithTimeout(storageObjectUrl(baseUrl, dir), {
         method: 'GET',
         headers: { AccessKey: config.apiKey!, Accept: 'application/json' },
       }, PROVIDER_METADATA_TIMEOUT_MS);
@@ -595,7 +636,7 @@ export function signS3Request(
 }
 
 async function s3Upload(config: StorageConfig, req: ProviderUploadRequest): Promise<StorageResult> {
-  const url = `${s3BucketBase(config)}/${req.fileKey}`;
+  const url = storageObjectUrl(s3BucketBase(config), req.fileKey);
   const headers = signS3Request('PUT', url, config, req.contentType, req.data);
 
   const res = await fetchWithTimeout(url, {
@@ -620,7 +661,7 @@ async function s3Upload(config: StorageConfig, req: ProviderUploadRequest): Prom
 }
 
 async function s3Delete(config: StorageConfig, fileKey: string): Promise<StorageResult> {
-  const url = `${s3BucketBase(config)}/${fileKey}`;
+  const url = storageObjectUrl(s3BucketBase(config), fileKey);
   const headers = signS3Request('DELETE', url, config);
 
   const res = await fetch(url, { method: 'DELETE', headers, ...s3RedirectPolicy(config) });
@@ -666,8 +707,7 @@ function ensureLocalDir(dir: string) {
 }
 
 async function localUpload(config: StorageConfig, req: ProviderUploadRequest): Promise<StorageResult> {
-  const basePath = config.localPath || '/tmp/storage';
-  const filePath = path.join(basePath, req.fileKey);
+  const filePath = localObjectPath(config, req.fileKey);
   ensureLocalDir(path.dirname(filePath));
   fs.writeFileSync(filePath, req.data);
   const base = (config.publicUrl || '').trim().replace(/\/+$/, '');
@@ -684,7 +724,7 @@ async function localUpload(config: StorageConfig, req: ProviderUploadRequest): P
 }
 
 async function localDelete(config: StorageConfig, fileKey: string): Promise<StorageResult> {
-  const filePath = path.join(config.localPath || '/tmp/storage', fileKey);
+  const filePath = localObjectPath(config, fileKey);
   try { fs.unlinkSync(filePath); } catch { /* file may already be gone */ }
   return { success: true };
 }
@@ -700,8 +740,7 @@ function localGetUrl(config: StorageConfig, fileKey: string): string {
 }
 
 async function localList(config: StorageConfig, prefix: string): Promise<ListResult> {
-  const basePath = config.localPath || '/tmp/storage';
-  const dirPath = path.join(basePath, prefix);
+  const dirPath = localObjectPath(config, prefix);
   const keys: string[] = [];
 
   function walk(dir: string, relPrefix: string) {
@@ -778,7 +817,7 @@ async function bunnyDownloadRange(
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
   const headers: Record<string, string> = { 'AccessKey': config.apiKey! };
   if (rangeHeader) headers['Range'] = rangeHeader;
-  const res = await fetch(`${baseUrl}/${fileKey}`, { method: 'GET', headers });
+  const res = await fetch(storageObjectUrl(baseUrl, fileKey), { method: 'GET', headers });
   if (!res.ok && res.status !== 206) {
     return { success: false, status: res.status, error: `BunnyCDN download failed: ${res.statusText}` };
   }
@@ -800,7 +839,7 @@ async function s3DownloadRange(
   fileKey: string,
   rangeHeader?: string,
 ): Promise<RangedDownloadResult> {
-  const url = `${s3BucketBase(config)}/${fileKey}`;
+  const url = storageObjectUrl(s3BucketBase(config), fileKey);
   const baseHeaders = signS3Request('GET', url, config);
   const headers: Record<string, string> = { ...baseHeaders };
   if (rangeHeader) headers['Range'] = rangeHeader;
@@ -827,7 +866,7 @@ async function localDownloadRange(
   rangeHeader?: string,
 ): Promise<RangedDownloadResult> {
   try {
-    const filePath = path.join(config.localPath || '/tmp/storage', fileKey);
+    const filePath = localObjectPath(config, fileKey);
     const stat = fs.statSync(filePath);
     const total = stat.size;
     if (!rangeHeader) {
@@ -911,7 +950,7 @@ export async function downloadFileRange(
 async function bunnyDownload(config: StorageConfig, fileKey: string): Promise<DownloadResult> {
   const regionPrefix = config.region && config.region !== 'de' ? `${config.region}.` : '';
   const baseUrl = `https://${regionPrefix}storage.bunnycdn.com/${config.storageZone}`;
-  const res = await fetch(`${baseUrl}/${fileKey}`, {
+  const res = await fetch(storageObjectUrl(baseUrl, fileKey), {
     method: 'GET',
     headers: { 'AccessKey': config.apiKey! },
   });
@@ -921,7 +960,7 @@ async function bunnyDownload(config: StorageConfig, fileKey: string): Promise<Do
 }
 
 async function s3Download(config: StorageConfig, fileKey: string): Promise<DownloadResult> {
-  const url = `${s3BucketBase(config)}/${fileKey}`;
+  const url = storageObjectUrl(s3BucketBase(config), fileKey);
   const headers = signS3Request('GET', url, config);
   const res = await fetch(url, { method: 'GET', headers, ...s3RedirectPolicy(config) });
   if (!res.ok) return { success: false, error: `S3 download failed: ${res.status}` };
@@ -931,7 +970,7 @@ async function s3Download(config: StorageConfig, fileKey: string): Promise<Downl
 
 async function localDownload(config: StorageConfig, fileKey: string): Promise<DownloadResult> {
   try {
-    const filePath = path.join(config.localPath || '/tmp/storage', fileKey);
+    const filePath = localObjectPath(config, fileKey);
     const data = fs.readFileSync(filePath);
     return { success: true, data };
   } catch (err: unknown) {

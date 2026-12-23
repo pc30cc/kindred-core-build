@@ -29,6 +29,8 @@ describe('a Persian name', () => {
     }
     expect(textMentionsName(`فروشگاه دیجی${ZWNJ}کالای ایران`, 'دیجی کالا')).toBe(true);
     expect(textMentionsName('کالایی خوب', 'کالا')).toBe(false);
+    expect(textMentionsName(`کافه${ZWNJ}ی ما`, 'کافه')).toBe(true);
+    expect(textMentionsName('ماهی تازه', 'ماه')).toBe(false);
   });
 
   it('is the same in the Arabic letters, and with a space, a half space or none inside', () => {

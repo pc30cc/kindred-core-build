@@ -42,8 +42,9 @@ export function nameFinder(name: string): (text: string) => number {
   const last = parts[parts.length - 1].slice(-1);
   const after = wordCharsBeside(last);
   if (before) pattern = `(?<!${before}${ARABIC_SCRIPT.test(parts[0][0]) ? `${HALF_SPACE}*` : ''})${pattern}`;
-  // After ا or و, the ی that joins the next word ("دیجی‌کالای ایران") is no part of another name.
-  if (/[او]/.test(last)) pattern += 'ی?';
+  // The ی that joins the next word ("دیجی‌کالای ایران", "کافه‌ی ما") is no part of another name.
+  if (/[او]/.test(last)) pattern += `(?:${HALF_SPACE}?ی)?`;
+  if (last === 'ه') pattern += `(?:${HALF_SPACE}ی)?`;
   if (after) pattern += `(?!${ARABIC_SCRIPT.test(last) ? `${HALF_SPACE}*` : ''}${after})`;
 
   const re = new RegExp(pattern, 'iu');

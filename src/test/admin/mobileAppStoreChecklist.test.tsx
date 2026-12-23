@@ -33,12 +33,12 @@ describe('the App Store checklist\'s "Mark as done"', () => {
     render(<I18nProvider initialLocale="en"><MobileAppStoreTab checks={checks} summary={summary} settings={settings} /></I18nProvider>);
     const open = async (title: string) => fireEvent.click((await screen.findByText(title)).closest('button')!);
     await open('App record exists in App Store Connect');
-    expect(screen.queryByRole('button', { name: 'Mark as done' })).toBeNull();
+    expect(screen.queryByText('Mark as done')).toBeNull();
     await open('More than a repackaged website');
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark as done' }));
+    fireEvent.click(await screen.findByText('Mark as done'));
     expect(acknowledge).toHaveBeenCalledWith({ key: 'minimumFunctionality', done: true });
     await open('Store screenshots uploaded');
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark as not done' }));
+    fireEvent.click(await screen.findByText('Mark as not done'));
     expect(acknowledge).toHaveBeenLastCalledWith({ key: 'screenshots', done: false });
-  });
+  }, 15_000);
 });

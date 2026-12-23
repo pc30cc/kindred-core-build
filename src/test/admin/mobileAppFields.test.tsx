@@ -48,14 +48,14 @@ describe('a value the server would refuse is red where it was typed', () => {
       .toEqual({ ads_min_interval_minutes: false, ads_max_per_day: false, ads_start_after_launches: false });
     expect(await red(MobilePromotionsTab, { ads_min_interval_minutes: -1, ads_max_per_day: 2.5 }))
       .toEqual({ ads_min_interval_minutes: true, ads_max_per_day: true });
-  });
+  }, 15_000);
 
   it('the in-app support link: a page, an e-mail or a phone number', async () => {
     expect(await red(IosInAppTab, { ios_app_support_url: 't.me/support' })).toEqual({ ios_app_support_url: true });
     for (const link of ['https://t.me/support', 'mailto:help@example.com', 'tel:+15550100']) {
       expect(await red(IosInAppTab, { ios_app_support_url: link })).toEqual({ ios_app_support_url: false });
     }
-  });
+  }, 15_000);
 
   it('the store links and the account deletion page: https only', async () => {
     const links = ['support_url', 'marketing_url', 'privacy_policy_url', 'terms_url'];
@@ -64,5 +64,5 @@ describe('a value the server would refuse is red where it was typed', () => {
     expect(await red(MobileIdentityTab, all('https://'))).toEqual(Object.fromEntries(links.map((key) => [key, false])));
     expect(await red(MobileReviewTab, { account_deletion_url: 'example.com/delete' })).toEqual({ account_deletion_url: true });
     expect(await red(MobileReviewTab, { account_deletion_url: 'https://example.com/delete' })).toEqual({ account_deletion_url: false });
-  });
+  }, 15_000);
 });

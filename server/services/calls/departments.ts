@@ -56,8 +56,8 @@ interface MemberRow {
   receives_chats: boolean;
 }
 
-function fresh<T>(e: CacheEntry<T> | undefined): e is CacheEntry<T> {
-  return !!e && Date.now() - e.ts < CACHE_TTL_MS;
+function fresh(e: CacheEntry<unknown>): boolean {
+  return Date.now() - e.ts < CACHE_TTL_MS;
 }
 
 /** Drop all cached lookups for a workspace. Call from mutation routes. */
@@ -79,7 +79,7 @@ export async function resolveDepartments(
   workspaceId: string,
 ): Promise<DepartmentRow[]> {
   const hit = deptCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -102,7 +102,7 @@ export async function resolveDepartmentMembers(
   departmentId: string,
 ): Promise<string[]> {
   const hit = memberCache.get(departmentId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -129,7 +129,7 @@ async function resolveMemberRows(config: ServerConfig, workspaceId: string): Pro
 /** The rows, and whether they are current: `read` is false when the read failed. */
 async function readMemberRows(config: ServerConfig, workspaceId: string): Promise<{ rows: MemberRow[]; read: boolean }> {
   const hit = memberRowsCache.get(workspaceId);
-  if (fresh(hit)) return { rows: hit.value, read: true };
+  if (hit && fresh(hit)) return { rows: hit.value, read: true };
   // Before migration 278 there is no receives_chats: everyone receives
   // (calls never needed it), rather than a pool read as empty.
   const sb = getServiceClient(config);
@@ -166,7 +166,7 @@ export async function resolveGeneralPool(
   workspaceId: string,
 ): Promise<string[]> {
   const hit = generalCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
   const [members, { data: assignments, error }] = await Promise.all([
@@ -327,7 +327,7 @@ export async function loadFallbackPolicy(
   workspaceId: string,
 ): Promise<FallbackPolicy> {
   const hit = fallbackCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
   const stored = await readFallbackPolicy(config, workspaceId);
   if (stored.error) return hit?.value ?? DEFAULT_FALLBACK_POLICY;
   fallbackCache.set(workspaceId, { value: stored.value, ts: Date.now() });

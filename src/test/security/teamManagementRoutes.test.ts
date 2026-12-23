@@ -80,6 +80,9 @@ function fakeClient() {
           return deleteBuilder;
         },
         async maybeSingle() {
+          if (db.__failingReads?.includes(table)) {
+            return { data: null, error: { message: `connection lost while reading ${table}` } };
+          }
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ?? null, error: null };
         },
@@ -487,6 +490,32 @@ describe('Owner/admin privilege boundary — ADMIN cannot touch ownership', () =
       { token: 'owner-token' },
     );
     expect(remove.status).toBe(200);
+  });
+});
+
+describe('the owner stays protected when the workspace cannot be read', () => {
+  // Without an answer nobody knows whether the member is the owner, so the
+  // change is not made: 500, never "not the owner".
+  const attempts = [
+    ['a role change', 'PATCH', () => `/api/workspace-members/${ownerMemberRowId}?workspaceId=${WS}`, { role: 'agent' }],
+    ['a suspension', 'PATCH', () => `/api/workspace-members/${ownerMemberRowId}/suspension?workspaceId=${WS}`, { suspended: true }],
+    ['a removal', 'DELETE', () => `/api/workspace-members/${ownerMemberRowId}?workspaceId=${WS}`, undefined],
+  ] as const;
+
+  it.each(attempts)('refuses %s', async (_what, method, path, body) => {
+    const before = structuredClone(db.workspace_members);
+    db.__failingReads = ['workspaces'];
+    const failed = await call(method, path(), { token: 'admin-token', body });
+    expect(failed.status).toBe(500);
+    expect(failed.json.error).toBe('workspace_unreadable');
+    expect(db.workspace_members).toEqual(before);
+
+    // The same when the row is not there at all.
+    db.__failingReads = [];
+    db.workspaces = db.workspaces.filter((w: Row) => w.id !== WS);
+    expect((await call(method, path(), { token: 'admin-token', body })).status).toBe(500);
+    expect(db.workspace_members).toEqual(before);
+    expect(db.__rpcCalls.some((c: any) => c.name === 'offboard_workspace_member')).toBe(false);
   });
 });
 

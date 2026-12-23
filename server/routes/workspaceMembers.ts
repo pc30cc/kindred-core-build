@@ -156,18 +156,27 @@ const OWNER_ROLE_ERROR = {
   message: 'The owner role cannot be granted through this endpoint. Ownership transfer is not currently supported.',
 };
 
-/** True when `userId` is the single canonical owner recorded on the workspace row. */
+/**
+ * True when `userId` is the single canonical owner recorded on the workspace
+ * row. null after answering 500: a workspace that could not be read says
+ * nothing about who owns it, so the change must not be made.
+ */
 async function isCanonicalOwner(
   sb: ReturnType<typeof getServiceClient>,
+  res,
   workspaceId: string,
   userId: string,
-): Promise<boolean> {
-  const { data: workspace } = await sb
+): Promise<boolean | null> {
+  const { data: workspace, error } = await sb
     .from('workspaces')
     .select('owner_id')
     .eq('id', workspaceId)
     .maybeSingle();
-  return !!workspace && (workspace as { owner_id: string }).owner_id === userId;
+  if (error || !workspace) {
+    res.status(500).json({ error: 'workspace_unreadable' });
+    return null;
+  }
+  return (workspace as { owner_id: string }).owner_id === userId;
 }
 
 /**
@@ -288,7 +297,9 @@ workspaceMembersRouter.patch('/:memberId', async (req, res) => {
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!member) return res.status(404).json({ error: 'member_not_found' });
-  if (await isCanonicalOwner(sb, workspaceId, (member as { user_id: string }).user_id)) {
+  const isOwner = await isCanonicalOwner(sb, res, workspaceId, (member as { user_id: string }).user_id);
+  if (isOwner === null) return;
+  if (isOwner) {
     return res.status(403).json({
       error: 'cannot_modify_owner',
       message: 'The workspace owner cannot be demoted through this endpoint.',
@@ -351,7 +362,9 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
   if (!member) return res.status(404).json({ error: 'member_not_found' });
   const targetUserId = (member as { user_id: string }).user_id;
 
-  if (await isCanonicalOwner(sb, workspaceId, targetUserId)) {
+  const isOwner = await isCanonicalOwner(sb, res, workspaceId, targetUserId);
+  if (isOwner === null) return;
+  if (isOwner) {
     return res.status(403).json({ error: 'cannot_modify_owner' });
   }
   if (targetUserId === auth.userId) {
@@ -479,7 +492,9 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!member) return res.status(404).json({ error: 'member_not_found' });
-  if (await isCanonicalOwner(sb, workspaceId, (member as { user_id: string }).user_id)) {
+  const isOwner = await isCanonicalOwner(sb, res, workspaceId, (member as { user_id: string }).user_id);
+  if (isOwner === null) return;
+  if (isOwner) {
     return res.status(403).json({
       error: 'cannot_remove_owner',
       message: 'The workspace owner cannot be removed through this endpoint.',

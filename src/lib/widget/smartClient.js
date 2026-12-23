@@ -667,8 +667,10 @@ window.__gs_smart_start = function (host, config) {
   // `home_card`, `chat_message` and `open_widget` are ALWAYS handed to
   // the runtime (inst.showSmart) so they render inside the real widget
   // chrome — the loader never paints a floating announcement itself.
-  function clearSurface() {
+  // With `id`, only while it is that rule's (or nudge's) own.
+  function clearSurface(id) {
     var surface = activeSurface;
+    if (id && surface && surface.ruleId !== id) return;
     activeSurface = null;
     if (!surface || !surface.el || !surface.el.parentNode) return;
     // Sink the bubble back into the launcher instead of yanking it out of
@@ -826,12 +828,12 @@ window.__gs_smart_start = function (host, config) {
             markRule(rule, "dismissed");
             report(rule, "dismissed");
             // With its preview beside the launcher, when that is still up.
-            clearSurface();
+            clearSurface(rule.id);
           },
           onCta: function () {
             markRule(rule, "cta");
             report(rule, "cta_clicked");
-            clearSurface();
+            clearSurface(rule.id);
             runAction(rule);
           },
         });
@@ -889,6 +891,9 @@ window.__gs_smart_start = function (host, config) {
   var ticking = null;
 
   function tick() {
+    // Shown in the open panel, a surface has no bubble and no timer: it holds
+    // the others back while the panel is open, and lets go once it closes.
+    if (activeSurface && !activeSurface.el && !interactionSnapshot().widgetOpen) activeSurface = null;
     if (!SmartEngineRef || activeSurface || pendingSurface || !tracks()) return;
     measureScroll();
     var ctx = buildContext();

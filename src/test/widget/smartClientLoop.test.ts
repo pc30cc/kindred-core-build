@@ -11,6 +11,7 @@
  *   - a new page is a new address, not every history call;
  *   - a page is scrolled by the visitor, or short once it has settled, not
  *     short while it still loads;
+ *   - a card in the open panel holds the others back while the panel is open;
  *   - a tablet is a tablet, whatever its browser calls itself;
  *   - a browser that keeps nothing of the site's still runs the messages.
  *
@@ -318,6 +319,34 @@ describe('how far the page was scrolled', () => {
     expect(page.bubbles()).toHaveLength(0);
     await page.advance(3_000);
     expect(page.bubbles()).toHaveLength(1);
+  });
+});
+
+describe('a card shown inside the open panel', () => {
+  const card = rule('home_card', { priority: 9 });
+  const nudge = rule('launcher_nudge', { id: 'r2' });
+
+  it('left untouched, it lets go once the panel closes', async () => {
+    const page = visit({ rules: [card, nudge], runtime: { widgetOpen: true } });
+    await page.advance(1_000);
+    expect(page.surfaces.map((s) => s.id)).toEqual(['r1']);
+    expect(page.bubbles()).toHaveLength(0);
+    page.reports({ widgetOpen: false });
+    // Behind the pause between two messages, as any other.
+    await page.advance(10_000);
+    expect(page.bubbles()).toHaveLength(0);
+    await page.advance(12_000);
+    expect(page.bubbles()).toHaveLength(1);
+    expect(page.session().rules).toEqual({ r1: 1, r2: 1 });
+    // The card's own X, on the next open, takes only the card.
+    page.surfaces[0].onDismiss();
+    expect(page.bubbles()).toHaveLength(1);
+  });
+
+  it('while the panel is open it stays the one, however long', async () => {
+    const page = visit({ rules: [rule('home_card', { frequency_config: { mode: 'always' } }), rule('home_card', { id: 'r2' })], runtime: { widgetOpen: true } });
+    await page.advance(120_000);
+    expect(page.surfaces).toHaveLength(1);
   });
 });
 

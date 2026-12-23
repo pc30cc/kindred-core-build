@@ -117,6 +117,15 @@ describe.each(['woocommerce', 'opencart'])('%s', (provider) => {
     expect(byId('left-behind')).toMatchObject({ name: null, metadata: { anonymous: true } });
   });
 
+  it('an e-mail that was only noted is the contact\'s own once the store confirms it', async () => {
+    filedBefore('typist', { email: 'nima@example.com', metadata: { visitor_id: 'typist', unverified_email: 'nima@example.com' } });
+    await signIn();
+    expect(contact()).toMatchObject({ email: null, metadata: { unverified_email: 'nima@example.com' } });
+    await signIn({ email_verified: true });
+    expect(contact()).toMatchObject({ email: 'nima@example.com', metadata: { unverified_email: null } });
+    expect(byId('typist')).toMatchObject({ email: null, metadata: { unverified_email: 'nima@example.com' } });
+  });
+
   it.each([
     ['another customer uses that browser now', { metadata: { visitor_id: 'old-visitor' } }, () => linkedBefore('old-visitor', '10', '2026-02-01T00:00:00Z')],
     ['the contact carries another customer', { metadata: { visitor_id: 'old-visitor', [KEY]: '10' } }, () => {}],

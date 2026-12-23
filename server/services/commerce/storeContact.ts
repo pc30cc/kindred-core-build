@@ -161,8 +161,11 @@ function isSettled(
   const holds = (column: IdentifierColumn): boolean => {
     const value = given[column];
     if (!value) return true;
-    if (sameIdentifier(column, contact[column], value)) return !(column === 'email' && emailVerified && isClaimOnly(contact, column));
-    return [unverifiedKey(column), otherKey(column)].some((k) => sameIdentifier(column, contact.metadata?.[k], value));
+    const inField = sameIdentifier(column, contact[column], value);
+    const noted = (key: string): boolean => sameIdentifier(column, contact.metadata?.[key], value);
+    // A proven address is only noted beside another proven one.
+    if (column === 'email' && emailVerified) return !isClaimOnly(contact, column) && (inField || (!!contact.email && noted(otherKey(column))));
+    return inField || noted(unverifiedKey(column)) || noted(otherKey(column));
   };
   return holds('email') && holds('phone');
 }

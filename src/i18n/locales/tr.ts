@@ -3344,6 +3344,8 @@ const tr: TranslationKeys = {
     missingRatesHint: '{{count}} faturalanabilir modelin fiyatı yok; kullanımları sıfır faturalanır. Zorunlu moddan önce fiyat kartı yayınlayın.',
     coverageComplete: 'Tüm modeller fiyatlandırılmış',
     coverageCompleteHint: 'Fiyat kartı eksik olan faturalanabilir yol yok.',
+    coverageUnread: 'Fiyat kapsamı okunamadı',
+    coverageUnreadHint: 'Tüm modellerin fiyatı olup olmadığı bilinmiyor. Birazdan yeniden denetlenir.',
     discoverySource: 'Keşif kaynağı',
     priced: 'Fiyat kartı',
     pricedYes: 'Var',

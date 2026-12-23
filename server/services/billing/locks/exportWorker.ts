@@ -14,7 +14,10 @@
 // `contact_export` says:
 //   kb_articles.json, kb/<locale>/<slug>.md   locked articles
 //   contacts.json, contacts.csv               locked contacts
-//   conversations.json                        chats past retention, with messages
+//   conversations.json, conversations-2.json  chats past retention, with
+//                                             messages, in parts of a bounded
+//                                             size (a large workspace has more
+//                                             than one string can hold)
 //   attachments/<chat>/<file>                 their files, up to 500 MB
 //   manifest.json, README.txt                 counts, what was left out
 //
@@ -29,7 +32,7 @@ import crypto from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { ZipBuilder } from '../../privacy/zip.js';
-import { PrivacyStorageNotConfigured, resolvePrivacyStoragePolicy } from '../../privacy/storageResolver.js';
+import { PrivacyStorageNotConfigured, PrivacyStorageRefused, resolvePrivacyStoragePolicy } from '../../privacy/storageResolver.js';
 import {
   deleteWithConfig,
   downloadFile,
@@ -39,6 +42,7 @@ import {
   type StorageConfig,
 } from '../../storage/index.js';
 import { workspaceRoot } from '../../storage/keys.js';
+import { keyPage, readRowsByKey } from '../../../lib/pagedRows.js';
 import { IdleBackoff } from '../../jobs/idleBackoff.js';
 import { readLockedIds } from './state.js';
 
@@ -50,12 +54,22 @@ export const LOCK_EXPORT_TTL_MS = 7 * 86_400_000;
 export const LOCK_EXPORT_ROW_CAP = 50_000;
 /** Attachment bytes in one ZIP; the rest is listed in the manifest only. */
 export const LOCK_EXPORT_ATTACHMENT_BUDGET = 500 * 1024 * 1024;
+/**
+ * The largest ZIP stored: what the format holds without ZIP64. A storage's
+ * max_file_size limits what people upload; an export is a system file, and the
+ * attachment budget keeps it in bounds.
+ */
+const MAX_ZIP_MB = 4096;
+/** Characters of one part of the chats at most, a single longer chat aside. */
+export const LOCK_EXPORT_PART_CHARS = 8 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
 const STUCK_AFTER_MS = 15 * 60_000;
 const RECOVER_EVERY_MS = 10 * 60_000;
 const POLL_MS = 5_000;
 const MAX_IDLE_POLL_MS = 60_000;
 const READ_CHUNK = 200;
+/** A failed deletion that took longer: the workspace's other files wait for the next sweep. */
+export const SLOW_STORAGE_MS = 5_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface LockExportRow {
@@ -88,13 +102,15 @@ export function lockExportKey(workspaceId: string, jobId: string): string {
  * private store, the same policy as the privacy exports), else the
  * workspace's own storage. The same answer is read again to download and
  * to delete; a provider changed since leaves the file to manual cleanup.
+ * An export storage the workspace chose and that is refused now is an error:
+ * its export goes there or nowhere.
  */
 export async function resolveLockExportStorage(config: ServerConfig, workspaceId: string): Promise<{ provider: string; config: StorageConfig }> {
   try {
     const policy = await resolvePrivacyStoragePolicy(config, workspaceId);
     return { provider: policy.provider, config: policy.config };
   } catch (e) {
-    if (!(e instanceof PrivacyStorageNotConfigured)) throw e;
+    if (!(e instanceof PrivacyStorageNotConfigured) || e instanceof PrivacyStorageRefused) throw e;
   }
   const own = await resolveStorageConfig(config, workspaceId);
   if (!own) throw new Error('No storage provider configured');
@@ -180,6 +196,48 @@ async function readByConversation(
 }
 
 /**
+ * Writes the chats with their messages, one per line, into conversations.json,
+ * conversations-2.json, ... Each part is a JSON list of its own. Only the
+ * messages of READ_CHUNK chats are held at a time, and the event loop gets
+ * its turn after every part (the worker lives in the API process).
+ */
+async function addChats(sb: Client, zip: ZipBuilder, workspaceId: string, ids: string[]): Promise<{ chats: number; messages: number }> {
+  let part: string[] = [];
+  let size = 0;
+  let parts = 0;
+  let chats = 0;
+  let messages = 0;
+  const flush = async () => {
+    parts += 1;
+    zip.add(parts === 1 ? 'conversations.json' : `conversations-${parts}.json`, `[${part.join(',\n')}]\n`);
+    part = [];
+    size = 0;
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  for (let i = 0; i < ids.length; i += READ_CHUNK) {
+    const chunk = ids.slice(i, i + READ_CHUNK);
+    const rows = await readRows(sb, 'conversations', workspaceId, chunk);
+    const byChat = new Map<string, Array<Record<string, unknown>>>();
+    for (const m of await readByConversation(sb, 'conversation_messages', chunk)) {
+      const key = String(m.conversation_id);
+      const list = byChat.get(key) ?? [];
+      list.push(m);
+      byChat.set(key, list);
+      messages += 1;
+    }
+    for (const chat of rows) {
+      const text = JSON.stringify({ ...chat, messages: byChat.get(String(chat.id)) ?? [] });
+      if (part.length && size + text.length > LOCK_EXPORT_PART_CHARS) await flush();
+      part.push(text);
+      size += text.length + 2;
+    }
+    chats += rows.length;
+  }
+  if (part.length || parts === 0) await flush();
+  return { chats, messages };
+}
+
+/**
  * Builds the ZIP of what is locked now in `kinds`. Reads only; the rows are
  * those billing_locked_ids names at this moment (nothing while the edition's
  * switch is off).
@@ -229,18 +287,9 @@ export async function buildLockedExportZip(
 
   if (kinds.has('conversation')) {
     const ids = await lockedIds('conversation');
-    const rows = await readRows(sb, 'conversations', ws, ids);
-    const messages = await readByConversation(sb, 'conversation_messages', ids);
-    const byChat = new Map<string, Array<Record<string, unknown>>>();
-    for (const m of messages) {
-      const key = String(m.conversation_id);
-      const list = byChat.get(key) ?? [];
-      list.push(m);
-      byChat.set(key, list);
-    }
-    zip.add('conversations.json', JSON.stringify(rows.map((c) => ({ ...c, messages: byChat.get(String(c.id)) ?? [] })), null, 2));
-    counts.conversation = rows.length;
-    counts.messages = messages.length;
+    const written = await addChats(sb, zip, ws, ids);
+    counts.conversation = written.chats;
+    counts.messages = written.messages;
 
     const attachments = await readByConversation(sb, 'conversation_attachments', ids, { workspaceId: ws, statuses: ['uploaded', 'attached'] });
     let budget = LOCK_EXPORT_ATTACHMENT_BUDGET;
@@ -292,6 +341,7 @@ export async function buildLockedExportZip(
     '  kb_articles.json, kb/<locale>/<slug>.md   locked articles',
     '  contacts.json, contacts.csv               locked contacts',
     '  conversations.json                        chats past the plan\'s retention, with their messages',
+    '                                            (many chats: conversations-2.json and so on)',
     '  attachments/<chat>/<file>                 their files (attachments_index.json lists every one)',
     '  manifest.json                             counts, and what was left out',
     '',
@@ -307,15 +357,16 @@ export async function buildLockedExportZip(
 /** Builds, stores and completes one claimed job. Throws on failure (the caller records it). */
 export async function processLockExportJob(config: ServerConfig, job: LockExportRow): Promise<void> {
   const sb = getServiceClient(config);
-  const { data: ws } = await sb.from('workspaces').select('status').eq('id', job.workspace_id).maybeSingle();
+  const { data: ws, error: wsError } = await sb.from('workspaces').select('status').eq('id', job.workspace_id).maybeSingle();
+  if (wsError) throw new Error(wsError.message);
   if ((ws as { status?: string } | null)?.status !== 'active') throw new Error('workspace_not_active');
 
-  const { buffer, counts } = await buildLockedExportZip(config, job);
   const storage = await resolveLockExportStorage(config, job.workspace_id);
+  const { buffer, counts } = await buildLockedExportZip(config, job);
   const key = lockExportKey(job.workspace_id, job.id);
   // The owner-scoped upload keeps the workspace-deletion write lock (as the
   // privacy exports do); no storage_usage_logs row: not an upload of theirs.
-  const upload = await uploadWithConfigForOwner(config, { kind: 'workspace', workspaceId: job.workspace_id }, storage.config, {
+  const upload = await uploadWithConfigForOwner(config, { kind: 'workspace', workspaceId: job.workspace_id }, { ...storage.config, maxFileSizeMB: MAX_ZIP_MB }, {
     fileKey: key,
     data: buffer,
     contentType: 'application/zip',
@@ -452,20 +503,32 @@ export async function readLockExportArtifact(config: ServerConfig, job: LockExpo
  * Deletes expired export files (the hourly sweep in privacy/expirySweep.ts).
  * A row is kept for its history with status 'expired'. A provider changed
  * since the export is skipped and logged (never deleted from the wrong one).
+ * Every expired row is looked at, so files that cannot be deleted never keep
+ * the others; a storage that keeps us waiting for nothing is asked once per
+ * run and workspace.
  */
 export async function purgeExpiredLockExports(config: ServerConfig, now = new Date()): Promise<{ purged: number; skipped: number }> {
   const sb = getServiceClient(config);
-  const { data, error } = await sb
+  const { data, error } = await readRowsByKey<LockExportRow>('id', (after, size) => keyPage(sb
     .from('billing_lock_exports')
     .select('*')
     .eq('status', 'completed')
-    .lt('expires_at', now.toISOString())
-    .limit(100);
+    .lt('expires_at', now.toISOString()), 'id', after, size));
   if (error) throw new Error(error.message);
   let purged = 0;
   let skipped = 0;
-  for (const job of (data ?? []) as LockExportRow[]) {
+  const slow = new Set<string>();
+  for (const job of data) {
+    if (slow.has(job.workspace_id)) {
+      skipped += 1;
+      continue;
+    }
     if (job.artifact_storage_key) {
+      const asked = Date.now();
+      const failed = () => {
+        if (Date.now() - asked > SLOW_STORAGE_MS) slow.add(job.workspace_id);
+        skipped += 1;
+      };
       try {
         const storage = await resolveLockExportStorage(config, job.workspace_id);
         if (storage.provider !== job.artifact_storage_provider) {
@@ -475,12 +538,12 @@ export async function purgeExpiredLockExports(config: ServerConfig, now = new Da
         }
         const r = await deleteWithConfig(storage.config, job.artifact_storage_key);
         if (!r.success) {
-          skipped += 1;
+          failed();
           continue;
         }
       } catch (e) {
         console.warn(`[billing-locks] expired export ${job.id} not deleted:`, e instanceof Error ? e.message : e);
-        skipped += 1;
+        failed();
         continue;
       }
     }

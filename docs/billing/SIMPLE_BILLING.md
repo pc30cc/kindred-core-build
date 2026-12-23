@@ -365,7 +365,7 @@ days) and the end of a trial, pruning of unfinished payments (30 days), and
 the `locks` step of phase 4 (below: a paused member's open chats back to the
 queue, the deletion clock, the 30/7-day notices and the deletion; it acts
 only while the edition's billing locks are on, at most 200 workspaces an
-hour). A
+hour, a quarter of them kept for workspaces without an open clock). A
 reminder is recorded in `billing_accounts.notices_sent` before it is sent
 and taken back if the mail fails, so it goes out once. `SIMPLE_BILLING_JOB=off`
 stops both on that process (renewals, the move to Free, AI credit and
@@ -663,12 +663,17 @@ at the next read, without writing anything to the locked rows.
 - **Export.** The owner (`workspaces.owner_id` only) can always export what
   is locked when the export runs, on every plan, whatever `contact_export`
   says: a ZIP (articles as JSON and Markdown, contacts as JSON and CSV,
-  chats with their messages and up to 500 MB of attachments; at most 50,000
-  rows per kind, the manifest says when more were left out), one at a time
+  chats with their messages, in parts of a bounded size, `conversations.json`,
+  `conversations-2.json` and so on, and up to 500 MB of attachments; at most
+  50,000 rows per kind, the manifest says when more were left out), one at a time
   per workspace (`billing_lock_exports`). It is stored in the privacy-export
   storage when one is set up, else the workspace's own (not counted against
-  its quota), and kept 7 days; each download link works once and for 15
-  minutes, and a new one can be asked for until then. Routes:
+  its quota nor held to its upload size limit), and kept 7 days; each
+  download link works once and for 15 minutes, and a new one can be asked for
+  until then. While the workspace's own export storage is refused (its address
+  is not public or does not resolve) an export fails and is tried again: it
+  never goes to another storage, and a download answers 503. The hourly sweep
+  looks at every expired file, whatever it could not delete before. Routes:
   `POST|GET /api/billing/account/:ws/locked-export`,
   `POST .../locked-export/:id/download-token`,
   `GET /api/billing/account/locked-export/download?token=`; a worker on
@@ -684,12 +689,20 @@ at the next read, without writing anything to the locked rows.
   minutes. It deletes only rows locked now and announced by the 30-day
   notice (`billing_locked_delete_targets`: created before it and past the
   cutoff it named, so a limit lowered later locks more rows that wait for
-  an episode, and notices, of their own), then the storage objects of the
-  rows that are gone. Chats go in monthly batches (the 1st, 00:00 UTC) with
-  the cutoff fixed when the 30-day notice goes out. Upgrading, deleting
-  rows or raising a limit removes the clock. Members are never deleted,
-  nor are modules or channels. Turning the switch off re-indexes the AI
-  knowledge of the workspaces whose articles were locked.
+  an episode, and notices, of their own; a contact that began to count
+  after the notice, `contacts.counted_since`, waits too), then the storage
+  objects of the rows that are gone. Chats go in monthly batches (the 1st,
+  00:00 UTC) with the cutoff fixed when the 30-day notice goes out, the
+  first batch no sooner than L days after chats were first seen locked (the
+  clock's row `start`). A clock runs on one plan (381): any change of plan
+  starts it again with new notices, an upgrade that still leaves rows over
+  the limit included, and a plan without L has none. Deleting rows or
+  raising a limit until nothing is locked removes it; rows a raised limit
+  unlocked are never deleted under a notice sent before. The report's
+  `first_deletion_not_before` is the earliest date the running clock
+  allows. Members are never deleted, nor are modules or channels. Turning
+  the switch off re-indexes the AI knowledge of the workspaces whose
+  articles were locked.
 - **Deploying.** On WebYar build the three indexes of 265's header with
   `CREATE INDEX CONCURRENTLY` first, then apply 265 by hand (after 264) as every
   migration. Nothing changes until the switch is turned on.

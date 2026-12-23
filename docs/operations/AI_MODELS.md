@@ -215,9 +215,10 @@ recorded at all: it says nothing about the platform's health.
   front) the reservation is topped up to that model's worst case
   (`ensureBudgetForAttempt`), and a denial ends the loop with
   `ai_allowance_exhausted` (the limit handoff), never a failover. Only an
-  ACTIVE reservation is topped up: a resumed run whose reservation is already
-  settled or released proceeds without a top-up, so no balance is locked
-  that nothing would release.
+  ACTIVE reservation is topped up: one that was closed during the run (it
+  expired) is not, so no balance is locked that nothing would release. A run
+  that is already finished, or has nothing reserved, is never resumed: the
+  work gets a run of its own (`docs/AI_BILLING_ARCHITECTURE.md`, invariant 1).
   When no model of the route is priced the call fails with
   `billing_rate_not_configured` before any provider call.
 

@@ -3340,6 +3340,8 @@ const fa: TranslationKeys = {
     missingRatesHint: '{{count}} مدل قابل‌محاسبه قیمت ندارد و مصرفشان صفر ثبت می‌شود. پیش از فعال‌کردن حالت اجباری برایشان کارت نرخ منتشر کنید.',
     coverageComplete: 'همه مدل‌ها قیمت دارند',
     coverageCompleteHint: 'هیچ مسیر قابل‌محاسبه‌ای بدون کارت نرخ نیست.',
+    coverageUnread: 'پوشش قیمت‌گذاری خوانده نشد',
+    coverageUnreadHint: 'معلوم نیست همه مدل‌ها قیمت دارند یا نه. چند لحظه دیگر دوباره بررسی می‌شود.',
     discoverySource: 'شناسایی از',
     priced: 'کارت نرخ',
     pricedYes: 'دارد',

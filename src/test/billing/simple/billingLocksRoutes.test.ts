@@ -303,7 +303,7 @@ describe('Super Admin: billing locks', () => {
     expect(h.writes).toHaveLength(1);
     const { row, opts } = h.writes[0] as { row: Record<string, unknown>; opts: unknown };
     expect(Object.keys(row).sort()).toEqual(['edition', 'locks_enabled', 'updated_at', 'updated_by']);
-    expect(row).toMatchObject({ edition: 'international', locks_enabled: false });
+    expect(row).toMatchObject({ edition: 'international', locks_enabled: false, updated_by: 'admin-1' });
     expect(opts).toEqual({ onConflict: 'edition' });
     expect(h.clearLockStateCache).toHaveBeenCalledWith();
     expect((await call('PUT', '/api/admin/billing/locks', { enabled: 'on' })).status).toBe(400);

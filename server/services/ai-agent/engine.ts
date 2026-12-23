@@ -23,6 +23,7 @@
  * stage produces a terminal MaybeRunResult (mirroring the original's early
  * `return` statements exactly). No behavior change.
  */
+import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import type { RetrievedSource } from './retrieval.js';
 import type { MaybeRunInput, MaybeRunResult } from './engine/types.js';
@@ -170,13 +171,17 @@ async function openTurnRun(
     /* fall through: billing decides how to treat a missing estimate */
   }
 
+  // Each press of "AI reply now" is a new answer, so a new billable operation;
+  // only a retry of the same press carries the same id.
+  const forcedRequest = input.operatorReplyNow ? input.operatorRequestId || randomUUID() : null;
+
   try {
     return await beginAiRunGuarded(config, {
       workspaceId: input.workspaceId,
-      // Stable business identity: the visitor message (or the operator-forced
-      // turn on that message). A retry of the same turn resumes the same Run.
+      // Stable business identity: the visitor message (or the operator's
+      // request on that message). A retry of the same turn resumes the same Run.
       operationKey: input.operatorReplyNow
-        ? `agent_turn_forced:${input.conversationId}:${input.visitorMessageId}`
+        ? `agent_turn_forced:${input.conversationId}:${input.visitorMessageId}:${forcedRequest}`
         : `agent_turn:${input.conversationId}:${input.visitorMessageId}`,
       payload: {
         workspaceId: input.workspaceId,
@@ -185,6 +190,7 @@ async function openTurnRun(
         question: input.question,
         locale: input.locale ?? null,
         operatorReplyNow: !!input.operatorReplyNow,
+        ...(forcedRequest ? { operatorRequest: forcedRequest } : {}),
       },
       entryPoint: input.operatorReplyNow ? 'agent_reply_now' : 'agent_turn',
       channel: 'widget',

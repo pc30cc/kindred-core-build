@@ -107,7 +107,7 @@ export async function findLatestVisitorMessage(
   // (checkReplyNowEligibility) turns this into its own blocked reason, so the
   // rejection never reaches the Express 4 route, which would hang on it.
   if (error) throw new Error(`findLatestVisitorMessage failed: ${error.message}`);
-  const row = (data || [])[0] as any;
+  const row = ((data || []) as Array<{ id: string; body: string | null }>)[0];
   if (!row?.id) return null;
   const body = String(row.body || '').trim();
   if (!body) return null;
@@ -179,11 +179,11 @@ export async function checkReplyNowEligibility(
     .eq('workspace_id', args.workspaceId)
     .maybeSingle();
   if (!conv) return { eligible: false, reason: 'conversation_not_found', visitorMessage: null };
-  if (String((conv as any).status || '') === 'closed') {
+  const { status, metadata } = conv as { status: string | null; metadata: Record<string, unknown> | null };
+  if (status === 'closed') {
     return { eligible: false, reason: 'conversation_closed', visitorMessage: null };
   }
-  const meta = (((conv as any).metadata || {}) as Record<string, unknown>);
-  const ownership = checkAiOwnership(meta);
+  const ownership = checkAiOwnership(metadata || {});
   if (!ownership.owned) {
     return { eligible: false, reason: ownership.reason, visitorMessage: null };
   }
@@ -330,6 +330,7 @@ async function runReplyNow(
     visitorMessageId: eligibility.visitorMessage.id,
     question: eligibility.visitorMessage.body,
     operatorReplyNow: true,
+    operatorRequestId: input.idempotencyKey ?? null,
     operatorId: input.operatorId,
   });
 

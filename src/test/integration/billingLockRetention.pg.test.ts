@@ -86,8 +86,9 @@ suite('billing locks: locked-data export and retention deletion against the real
     state.clearLockStateCache();
   }
 
+  /** The episodes ('start' only says since when chats are locked: 381). */
   const clocks = () => q(`SELECT kind, episode_key, since, cutoff_at, locked_count, notice_30_at, notice_7_at, deleted_at
-                            FROM public.billing_lock_clocks WHERE workspace_id = $1 ORDER BY kind, since`, [ws]);
+                            FROM public.billing_lock_clocks WHERE workspace_id = $1 AND episode_key <> 'start' ORDER BY kind, since`, [ws]);
   const open = async (kind: string) => (await clocks()).filter((c) => c.kind === kind && c.deleted_at === null);
   const shift = (kind: string, set: string) =>
     q(`UPDATE public.billing_lock_clocks SET ${set} WHERE workspace_id = $1 AND kind = $2 AND deleted_at IS NULL`, [ws, kind]);
@@ -182,7 +183,7 @@ suite('billing locks: locked-data export and retention deletion against the real
     app.use('/api/billing/account', billingLockExportRouter);
     for (const id of [owner, agent]) tokens[id] = (await createSession(config, { userId: id, email: `${id}@test.local` })).token;
     expect(await state.readLocksEnabled(config)).toBe(false);
-  });
+  }, 60_000);
 
   it('switch off: nothing is observed or sent, and an episode left open is removed', async () => {
     await q(`INSERT INTO public.billing_lock_clocks (workspace_id, kind, episode_key, since, notice_30_at)
@@ -284,7 +285,7 @@ suite('billing locks: locked-data export and retention deletion against the real
     const inFlight: Row[] = [];
     mail.inFlight = async () => {
       inFlight.push(...await q(`SELECT kind, notice_30_at, notice_30_claimed_at FROM public.billing_lock_clocks
-                                 WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY kind`, [ws]));
+                                 WHERE workspace_id = $1 AND deleted_at IS NULL AND episode_key <> 'start' ORDER BY kind`, [ws]));
     };
     let report: Awaited<ReturnType<typeof run>>;
     try {

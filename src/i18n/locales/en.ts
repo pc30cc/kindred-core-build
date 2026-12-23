@@ -3357,6 +3357,8 @@ const en = {
     missingRatesHint: '{{count}} billable model(s) have no price, so their usage is billed at zero. Publish a rate card before enabling enforced mode.',
     coverageComplete: 'All billable models are priced',
     coverageCompleteHint: 'No billable runtime path is missing a rate card.',
+    coverageUnread: 'Pricing coverage could not be read',
+    coverageUnreadHint: 'Whether every model has a price is not known. It is checked again in a moment.',
     discoverySource: 'Discovered via',
     priced: 'Rate card',
     pricedYes: 'Priced',

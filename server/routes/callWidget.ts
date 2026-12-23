@@ -10,6 +10,7 @@ import { WIDGET_CORS_EXPOSE_HEADERS, WIDGET_CORS_MAX_AGE_SECONDS } from '../midd
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
+  callbackMonthFull,
   findWorkspaceByPublicKey,
   findWorkspaceSettings,
   getOrCreateWorkspaceSettings,
@@ -1901,18 +1902,8 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
       return res.status(429).json({ error: 'rate_limited_ip' });
     }
   }
-  // The platform's ceiling of callback requests in one workspace and UTC
-  // month (Super Admin → Call Center).
-  if (typeof platform.max_callback_requests_per_month === 'number') {
-    const month = new Date(nowMs);
-    const { count } = await sb
-      .from('callback_requests')
-      .select('id', { count: 'exact', head: true })
-      .eq('workspace_id', ws.workspace_id)
-      .gte('created_at', new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1)).toISOString());
-    if ((count ?? 0) >= platform.max_callback_requests_per_month) {
-      return res.status(429).json({ error: 'limit_reached', kind: 'callbacks' });
-    }
+  if (await callbackMonthFull(config, platform, ws.workspace_id, nowMs)) {
+    return res.status(429).json({ error: 'limit_reached', kind: 'callbacks' });
   }
   // 6) Per-visitor cooldown.
   const cooldownSec = Math.max(0, platform.callback_min_seconds_between_requests || 0);

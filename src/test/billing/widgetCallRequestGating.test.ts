@@ -5,7 +5,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const state: { effective: Record<string, unknown> | null } = { effective: null };
+const state: { effective: Record<string, unknown> | null; tables: Record<string, Record<string, unknown> | null>; failing: string | null; callbacks: number } = {
+  effective: null, tables: {}, failing: null, callbacks: 0,
+};
 
 vi.mock("../../../server/services/calls/entitlementComposer.js", () => ({
   loadEffectiveCallEntitlements: async () => state.effective,
@@ -22,16 +24,24 @@ vi.mock("../../../server/services/calls/queue.js", () => ({
 }));
 vi.mock("../../../server/supabase.js", () => ({
   getServiceClient: () => ({
-    from() {
-      return {
-        select() { return this; },
-        eq() { return this; },
-        in() { return this; },
-        gte() { return this; },
-        order() { return this; },
-        limit() { return this; },
-        maybeSingle: async () => ({ data: null, error: null }),
+    from(table: string) {
+      const eq: Array<[string, unknown]> = [];
+      const row = () => {
+        const r = state.tables[table];
+        return r && eq.every(([k, v]) => r[k] === undefined || r[k] === v) ? r : null;
       };
+      const b = {
+        select() { return b; },
+        eq(k: string, v: unknown) { eq.push([k, v]); return b; },
+        in() { return b; },
+        gte() { return b; },
+        order() { return b; },
+        limit() { return b; },
+        maybeSingle: async () => (state.failing === table ? { data: null, error: new Error("unread") } : { data: row(), error: null }),
+        // The month's count of callback requests.
+        then: (done: (r: unknown) => unknown) => Promise.resolve({ count: state.callbacks, error: null }).then(done),
+      };
+      return b;
     },
   }),
 }));
@@ -46,6 +56,8 @@ vi.mock("../../../server/services/widget/crossWidgetIdentity.js", () => ({
 }));
 
 import { widgetCallbacksRouter } from "../../../server/routes/widgetCallbacks";
+import { createCallbackRequest } from "../../../server/services/calls/callbacks";
+import { invalidatePlatformCallCenterCache } from "../../../server/services/callCenter/settings";
 
 type Handler = (req: Record<string, unknown>, res: MockRes, next?: () => void) => unknown;
 interface MockRes { status(c: number): MockRes; json(b: unknown): MockRes }
@@ -84,8 +96,22 @@ const fullEff = {
   plan: {} as Record<string, unknown>, runtime: {} as Record<string, unknown>,
 };
 
+const WS = "11111111-1111-1111-1111-111111111111";
+const DEPT = "22222222-2222-4222-8222-222222222222";
+const platformOn = { singleton: true, call_center_enabled: true, callback_requests_enabled: true, max_callback_requests_per_month: null as number | null };
+const workspaceOn = { workspace_id: WS, enabled: true, callback_enabled: true };
+
+function reset() {
+  state.effective = { ...fullEff };
+  state.tables = { platform_call_center_settings: { ...platformOn }, call_center_settings: { ...workspaceOn } };
+  state.failing = null;
+  state.callbacks = 0;
+  invalidatePlatformCallCenterCache();
+  vi.mocked(createCallbackRequest).mockClear();
+}
+
 describe("widget callback request gating — deny-on-create / allow-on-status", () => {
-  beforeEach(() => { state.effective = { ...fullEff }; });
+  beforeEach(reset);
 
   it("POST /request: 403 plan_forbidden when callbacks_enabled=false", async () => {
     state.effective = { ...fullEff, callbacks_enabled: false };
@@ -113,5 +139,58 @@ describe("widget callback request gating — deny-on-create / allow-on-status", 
     await handler(req, res, () => {});
     expect(get().statusCode).not.toBe(403);
     expect(get().jsonBody?.has_open_callback).toBe(false);
+  });
+});
+
+describe("a callback asked from the chat widget keeps the call center's own switches", () => {
+  beforeEach(reset);
+  const ask = async (body: Record<string, unknown> = {}) => {
+    const { req, res, get } = makeReqRes(WS);
+    req.body = { channel: "audio", ...body };
+    await findHandler(widgetCallbacksRouter, "post", "/request")(req, res, () => {});
+    return get();
+  };
+  const refused = async (body: Record<string, unknown> = {}) => {
+    const answer = await ask(body);
+    expect(createCallbackRequest).not.toHaveBeenCalled();
+    return [answer.statusCode, answer.jsonBody];
+  };
+
+  it.each<[string, () => void]>([
+    ["the workspace switched callbacks off", () => { state.tables.call_center_settings = { ...workspaceOn, callback_enabled: false }; }],
+    ["the workspace switched its call center off", () => { state.tables.call_center_settings = { ...workspaceOn, enabled: false }; }],
+    ["the workspace never set a call center up", () => { state.tables.call_center_settings = null; }],
+    ["the platform switched callbacks off", () => { state.tables.platform_call_center_settings = { ...platformOn, callback_requests_enabled: false }; }],
+    ["the platform switched the call center off", () => { state.tables.platform_call_center_settings = { ...platformOn, call_center_enabled: false }; }],
+  ])("%s: 403 feature_not_available, nothing is created", async (_why, given) => {
+    given();
+    expect(await refused()).toEqual([403, { error: "feature_not_available" }]);
+  });
+
+  it.each(["call_center_settings", "platform_call_center_settings"])("%s cannot be read: nothing is created", async (table) => {
+    state.failing = table;
+    expect(await refused()).toEqual([503, { error: "settings_unavailable" }]);
+  });
+
+  it("the platform's ceiling of callback requests in a month counts here too", async () => {
+    state.tables.platform_call_center_settings = { ...platformOn, max_callback_requests_per_month: 3 };
+    state.callbacks = 3;
+    expect(await refused()).toEqual([429, { error: "limit_reached", kind: "callbacks" }]);
+    state.callbacks = 2;
+    expect((await ask()).statusCode).toBeUndefined();
+  });
+
+  it("a department must be the workspace's, switched on and taking callbacks", async () => {
+    expect(await refused({ department_id: DEPT })).toEqual([404, { error: "department_not_found" }]);
+    const dept = { id: DEPT, workspace_id: WS, enabled: true, cc_callback_enabled: true };
+    for (const row of [{ ...dept, enabled: false }, { ...dept, cc_callback_enabled: false }]) {
+      state.tables.workspace_departments = row;
+      expect(await refused({ department_id: DEPT })).toEqual([400, { error: "department_channel_disabled" }]);
+    }
+    state.tables.workspace_departments = { ...dept, workspace_id: "33333333-3333-4333-8333-333333333333" };
+    expect(await refused({ department_id: DEPT })).toEqual([404, { error: "department_not_found" }]);
+    state.tables.workspace_departments = dept;
+    expect((await ask({ department_id: DEPT })).statusCode).toBeUndefined();
+    expect(createCallbackRequest).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ metadata: { department_id: DEPT } }));
   });
 });

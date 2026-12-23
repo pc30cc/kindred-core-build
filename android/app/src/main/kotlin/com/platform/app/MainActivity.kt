@@ -191,6 +191,12 @@ class MainActivity : ComponentActivity() {
         runCatching { manager.setApplicationNightMode(mode) }
     }
 
+    /** Every touch and key, before the screen gets it: the operator is at work. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        appGraph.activity.noteInteraction()
+    }
+
     /**
      * A notification tapped while the app was already running. The activity
      * is `singleTop`, so this is the same instance and the same back stack —

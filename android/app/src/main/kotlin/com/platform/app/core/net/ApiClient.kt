@@ -1611,6 +1611,24 @@ class ApiClient(
             body = RealtimeWorkspaceBody(workspaceId),
         ).decode()
 
+    @Serializable
+    private data class HeartbeatBody(val workspace_id: String, val source_id: String, val interacted: Boolean)
+
+    @Serializable
+    private data class LeaveBody(val workspace_id: String, val source_id: String)
+
+    override suspend fun operatorHeartbeat(workspaceId: String, sourceId: String, interacted: Boolean) {
+        build(
+            HttpMethod.Post,
+            "/api/operator-activity/heartbeat",
+            body = HeartbeatBody(workspaceId, sourceId, interacted),
+        ).orThrow()
+    }
+
+    override suspend fun operatorLeave(workspaceId: String, sourceId: String) {
+        build(HttpMethod.Post, "/api/operator-activity/leave", body = LeaveBody(workspaceId, sourceId)).orThrow()
+    }
+
     // MARK: - Visitors
 
     override suspend fun liveVisitors(workspaceId: String, includeOffline: Boolean): List<LiveVisitor> {

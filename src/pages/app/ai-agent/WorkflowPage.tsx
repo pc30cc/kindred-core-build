@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
+import { LIVE_WORKFLOW_ACTIONS, LIVE_WORKFLOW_TRIGGERS, WORKFLOW_PRIORITIES } from '../../../../shared/aiWorkflows';
 import { Workflow, Plus, Pencil, Trash2, Loader2, Copy, Eye, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 // `value` is what the server stores and stays as it is; `label` is only what
@@ -47,6 +48,20 @@ const STATUS_LABELS: Record<WorkflowRecord['status'], TranslationKey> = {
   archived: 'aiAgent.workflow.status.archived',
 };
 
+/** Does the runtime run all of it? One that waits for something not built yet never runs, on or off. */
+function runs(w: WorkflowRecord): boolean {
+  const steps = (w.steps_json || []) as unknown as Step[];
+  return LIVE_WORKFLOW_TRIGGERS.includes(String(w.trigger_json?.event || w.trigger_json?.type || ''))
+    && steps.every((s) => !s.action || LIVE_WORKFLOW_ACTIONS.includes(editorAction(s.action.type)));
+}
+
+/** The editor's name of an action the runtime (and the API) calls otherwise. */
+function editorAction(type: string): string {
+  if (type === 'send_message') return 'send_ai_message';
+  if (type === 'ask_question') return 'ask_visitor_question';
+  return type;
+}
+
 /** The label of a known id; an id this page does not know is shown as it is. */
 function optionLabel(options: Option[], value: string, t: (key: TranslationKey) => string): string {
   const option = options.find((o) => o.value === value);
@@ -56,7 +71,9 @@ function optionLabel(options: Option[], value: string, t: (key: TranslationKey) 
 /** What was thrown, for a toast's description (undefined when it has no message). */
 const messageOf = (e: unknown) => (e as { message?: string } | null | undefined)?.message;
 
-type Step = { type: 'action'; action: { type: string; message?: string; team_id?: string } };
+type StepAction = { type: string; message?: string; team_id?: string; tag?: string; priority?: string };
+// A condition step comes from the API only: shown, kept, not edited here.
+type Step = { type: string; action?: StepAction; condition?: { type?: string; value?: unknown } };
 
 function statusBadge(s: WorkflowRecord['status']) {
   switch (s) {
@@ -150,6 +167,11 @@ export default function WorkflowBuilderPage() {
                     <span className="font-medium text-sm">{w.name}</span>
                     <Badge variant="outline" className={`text-[10px] ${statusBadge(w.status)}`}>{STATUS_LABELS[w.status] ? t(STATUS_LABELS[w.status]) : w.status}</Badge>
                     <Badge variant="outline" className="text-[10px]">{t('aiAgent.workflow.version', { version: w.version })}</Badge>
+                    {!runs(w) && (
+                      <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400 border-amber-600/40">
+                        {t('aiAgent.triggers.notRuntimeCapable')}
+                      </Badge>
+                    )}
                     {w.trigger_json?.type && <Badge variant="secondary" className="text-[10px]">{optionLabel(TRIGGERS, String(w.trigger_json.type), t)}</Badge>}
                     <span className="text-[11px] text-muted-foreground">{t('aiAgent.workflow.stepCount', { count: (w.steps_json || []).length })}</span>
                   </div>
@@ -195,7 +217,8 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
       setDescription(editing.description || '');
       setTriggerType(String(editing.trigger_json?.type || 'topic_detected'));
       setTriggerExtra(String(editing.trigger_json?.topic_slug || ''));
-      setSteps((editing.steps_json as unknown as Step[]) || []);
+      setSteps(((editing.steps_json as unknown as Step[]) || []).map((s) => (
+        s.action ? { ...s, action: { ...s.action, type: editorAction(s.action.type) } } : s)));
     } else {
       setName(''); setDescription(''); setTriggerType('topic_detected'); setTriggerExtra('');
       setSteps([{ type: 'action', action: { type: 'handoff' } }]);
@@ -235,8 +258,15 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
     finally { setSaving(false); }
   }
 
-  function updateStep(i: number, patch: Partial<Step['action']>) {
-    setSteps((s) => s.map((st, idx) => idx === i ? { ...st, action: { ...st.action, ...patch } } : st));
+  /** What does not run yet is listed, not offered. */
+  const options = (list: Option[], live: readonly string[]) => list.map((o) => (
+    <SelectItem key={o.value} value={o.value} disabled={!live.includes(o.value)}>
+      {live.includes(o.value) ? t(o.label) : t('aiAgent.triggers.dialog.comingSoonOption', { label: t(o.label) })}
+    </SelectItem>
+  ));
+
+  function updateStep(i: number, patch: Partial<StepAction>) {
+    setSteps((s) => s.map((st, idx) => idx === i && st.action ? { ...st, action: { ...st.action, ...patch } } : st));
   }
 
   return (
@@ -253,8 +283,11 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
               <Label>{t('aiAgent.workflow.dialog.trigger')}</Label>
               <Select value={triggerType} onValueChange={setTriggerType}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{TRIGGERS.map((o) => <SelectItem key={o.value} value={o.value}>{t(o.label)}</SelectItem>)}</SelectContent>
+                <SelectContent>{options(TRIGGERS, LIVE_WORKFLOW_TRIGGERS)}</SelectContent>
               </Select>
+              {!LIVE_WORKFLOW_TRIGGERS.includes(triggerType) && (
+                <p className="text-xs text-muted-foreground">{t('aiAgent.triggers.dialog.eventNotLive')}</p>
+              )}
             </div>
           </div>
           {triggerType === 'topic_detected' && (
@@ -281,20 +314,40 @@ function WorkflowDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
                 <CardContent className="p-3 space-y-2">
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-muted-foreground">{t('aiAgent.workflow.dialog.step', { number: i + 1 })}</span>
-                    <Select value={s.action.type} onValueChange={(v) => updateStep(i, { type: v })}>
-                      <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                      <SelectContent>{ACTIONS.map((a) => <SelectItem key={a.value} value={a.value}>{t(a.label)}</SelectItem>)}</SelectContent>
-                    </Select>
+                    {s.action ? (
+                      <Select value={s.action.type} onValueChange={(v) => updateStep(i, { type: v })}>
+                        <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>{options(ACTIONS, LIVE_WORKFLOW_ACTIONS)}</SelectContent>
+                      </Select>
+                    ) : (
+                      <span className="text-xs">
+                        {t('aiAgent.workflow.dialog.conditionStep', { condition: `${s.condition?.type ?? s.type} ${s.condition?.value ?? ''}`.trim() })}
+                      </span>
+                    )}
                     <Button size="icon" variant="ghost" className="ms-auto" title={t('aiAgent.workflow.dialog.removeStep')}
                       onClick={() => setSteps((arr) => arr.filter((_, idx) => idx !== i))}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </div>
-                  {s.action.type === 'send_ai_message' && (
-                    <Textarea rows={2} placeholder={t('aiAgent.workflow.dialog.messagePlaceholder')} value={s.action.message || ''}
+                  {s.action && !LIVE_WORKFLOW_ACTIONS.includes(s.action.type) && (
+                    <p className="text-xs text-muted-foreground">{t('aiAgent.triggers.dialog.actionNotLive')}</p>
+                  )}
+                  {(s.action?.type === 'send_ai_message' || s.action?.type === 'ask_visitor_question') && (
+                    <Textarea rows={2} value={s.action.message || ''}
+                      placeholder={t(s.action.type === 'send_ai_message' ? 'aiAgent.workflow.dialog.messagePlaceholder' : 'aiAgent.workflow.dialog.questionPlaceholder')}
                       onChange={(e) => updateStep(i, { message: e.target.value })} />
                   )}
-                  {s.action.type === 'assign_team' && (
+                  {s.action?.type === 'mark_priority' && (
+                    <Select value={s.action.priority || 'high'} onValueChange={(v) => updateStep(i, { priority: v })}>
+                      <SelectTrigger className="h-8 text-xs" aria-label={t('aiAgent.workflow.dialog.priority')}><SelectValue /></SelectTrigger>
+                      <SelectContent>{WORKFLOW_PRIORITIES.map((p) => <SelectItem key={p} value={p}>{t(`inbox.priority_${p}`)}</SelectItem>)}</SelectContent>
+                    </Select>
+                  )}
+                  {s.action?.type === 'add_tag' && (
+                    <Input placeholder={t('aiAgent.workflow.dialog.tagPlaceholder')} value={s.action.tag || ''}
+                      onChange={(e) => updateStep(i, { tag: e.target.value })} />
+                  )}
+                  {s.action?.type === 'assign_team' && (
                     <Input placeholder={t('aiAgent.workflow.dialog.teamIdPlaceholder')} value={s.action.team_id || ''}
                       onChange={(e) => updateStep(i, { team_id: e.target.value })} />
                   )}

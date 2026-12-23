@@ -383,6 +383,11 @@ automationRouter.post('/workflows', async (req: Request, res: Response) => {
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
   const { workspaceId, ...rest } = parsed.data;
+  // One that starts switched on is held to what enabling asks.
+  if (rest.enabled === true || rest.status === 'active') {
+    const v = validateWorkflow(rest as WorkflowDraft);
+    if (!v.valid) return res.status(400).json({ error: 'workflow_invalid', errors: v.errors });
+  }
   const { data, error } = await sb.from('ai_agent_workflows').insert({
     workspace_id: workspaceId,
     status: 'draft',

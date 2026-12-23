@@ -73,6 +73,7 @@ export const WORKFLOW_EXECUTION_BLOCKED_ACTIONS = new Set<string>([
 /** Known but not yet wired actions; logged as planned. */
 export const WORKFLOW_EXECUTION_PLANNED_ACTIONS = new Set<string>([
   'create_ticket',
+  'assign_main_inbox',
   'start_workflow',
   'wait',
   'condition_branch',
@@ -144,42 +145,40 @@ function workflowConditionsMatch(w: WorkflowRecord, ctx: RuntimeEvaluationContex
     if (top !== want && !any) return false;
   }
   const conds: any[] = Array.isArray(t.conditions) ? t.conditions : [];
-  for (const c of conds) {
-    const key = c?.key || c?.type;
-    const val = c?.value;
-    switch (key) {
-      case 'topic_equals': {
-        const want = String(val || '').toLowerCase();
-        if (ctx.topTopic?.slug?.toLowerCase() !== want) return false;
-        break;
-      }
-      case 'language_equals': {
-        const want = String(val || '').toLowerCase();
-        if (ctx.inputLanguage?.toLowerCase() !== want && ctx.responseLanguage?.toLowerCase() !== want) return false;
-        break;
-      }
-      case 'page_url_contains': {
-        const url = ctx.currentPageUrl || '';
-        if (!url.toLowerCase().includes(String(val || '').toLowerCase())) return false;
-        break;
-      }
-      case 'visitor_email_exists': {
-        const has = !!(ctx.prechat as any)?.email;
-        if (has !== !!val) return false;
-        break;
-      }
-      case 'ai_confidence_below': {
-        const th = Number(val);
-        const c = ctx.answerStrategy?.confidence;
-        if (!Number.isFinite(th) || typeof c !== 'number' || !(c < th)) return false;
-        break;
-      }
-      // business_hours_status / plan_feature_available: not wired in C2B.
-      default:
-        break;
+  return conds.every((c) => conditionMet(c, ctx) !== false);
+}
+
+/** Is one condition met? Null when the runtime cannot tell (an unknown or not yet supported one). */
+export function conditionMet(c: any, ctx: RuntimeEvaluationContext): boolean | null {
+  const val = c?.value;
+  switch (c?.key || c?.type) {
+    case 'topic_equals':
+      return ctx.topTopic?.slug?.toLowerCase() === String(val || '').toLowerCase();
+    case 'language_equals': {
+      const want = String(val || '').toLowerCase();
+      return ctx.inputLanguage?.toLowerCase() === want || ctx.responseLanguage?.toLowerCase() === want;
     }
+    case 'page_url_contains': {
+      const url = ctx.currentPageUrl || '';
+      return url.toLowerCase().includes(String(val || '').toLowerCase());
+    }
+    case 'visitor_email_exists':
+      // Named without a value, it asks for one that exists.
+      return !!(ctx.prechat as any)?.email === (val === undefined || val === null ? true : !!val);
+    case 'ai_confidence_below': {
+      const th = Number(val);
+      const confidence = ctx.answerStrategy?.confidence;
+      return Number.isFinite(th) && typeof confidence === 'number' && confidence < th;
+    }
+    // business_hours_status / plan_feature_available: not wired in C2B.
+    default:
+      return null;
   }
-  return true;
+}
+
+/** The condition of a condition step; null for a step that does something. */
+function stepCondition(step: NormalizedWorkflowStep): unknown {
+  return step.actionType === 'condition_branch' ? step.raw?.condition ?? {} : null;
 }
 
 function dedupKey(workflowId: string, event: string, ctx: RuntimeEvaluationContext): string {
@@ -227,7 +226,23 @@ export function evaluateWorkflows(
       continue;
     }
 
-    const normalized = normalizeWorkflowSteps(w.steps_json);
+    // A condition step holds for everything after it: the first one that is
+    // not met, or that the runtime cannot tell, ends the workflow there.
+    const all = normalizeWorkflowSteps(w.steps_json);
+    const unmet = all.findIndex((step) => {
+      const condition = stepCondition(step);
+      return condition !== null && conditionMet(condition, ctx) !== true;
+    });
+    const normalized = (unmet < 0 ? all : all.slice(0, unmet)).filter((step) => stepCondition(step) === null);
+    if (unmet >= 0) {
+      const sk: RuntimeAction = {
+        type: 'skip', source: 'workflow', sourceId: w.id, sourceName: w.name,
+        reason: eventType, payload: { step_index: all[unmet].stepIndex },
+        executed: false, skippedReason: 'condition_not_met',
+      };
+      out.actions.push(sk); out.skippedActions.push(sk);
+      if (!normalized.length) continue;
+    }
     out.matches.push({ workflow: w, eventType, dedupKey: key, normalizedSteps: normalized });
 
     if (!normalized.length) {

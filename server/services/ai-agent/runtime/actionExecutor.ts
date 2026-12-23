@@ -162,9 +162,10 @@ export async function executeRuntimeActions(
       const desired = ALLOWED.has(raw) ? raw : 'high';
       try {
         const sb = getServiceClient(ctx.config);
-        await sb.from('conversations').update({ priority: desired })
+        const { error } = await sb.from('conversations').update({ priority: desired })
           .eq('id', ctx.conversationId)
           .eq('workspace_id', ctx.workspaceId);
+        if (error) throw error;
         result.priorityUpdated = true;
         if (a.type === 'tool_executed') result.toolUsedNames.push('mark_priority');
         console.log('[ai-agent.runtime.executor] mark_priority', { conversationId: ctx.conversationId, priority: desired });

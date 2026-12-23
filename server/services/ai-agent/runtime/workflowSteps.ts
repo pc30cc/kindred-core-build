@@ -16,9 +16,10 @@ export interface NormalizedWorkflowStep {
 
 function pickPayload(step: any): Record<string, any> {
   if (!step || typeof step !== 'object') return {};
-  // Common nesting locations
-  if (step.action && typeof step.action === 'object' && step.action.payload && typeof step.action.payload === 'object') {
-    return { ...step.action.payload };
+  // The editor keeps a step's fields on the action itself; a nested payload wins over them.
+  if (step.action && typeof step.action === 'object') {
+    const { type: _type, action: _action, payload, ...fields } = step.action;
+    return { ...fields, ...(payload && typeof payload === 'object' ? payload : {}) };
   }
   if (step.action_json && typeof step.action_json === 'object') return { ...step.action_json };
   if (step.payload && typeof step.payload === 'object') return { ...step.payload };
@@ -29,14 +30,15 @@ function canonicalAction(input: string | undefined | null): string {
   const v = String(input || '').toLowerCase().trim();
   if (!v) return 'unknown';
   // Map known synonyms
-  if (v === 'send_message' || v === 'message' || v === 'reply') return 'send_message';
-  if (v === 'ask_question' || v === 'question' || v === 'ask') return 'ask_question';
+  if (v === 'send_message' || v === 'send_ai_message' || v === 'message' || v === 'reply') return 'send_message';
+  if (v === 'ask_question' || v === 'ask_visitor_question' || v === 'question' || v === 'ask') return 'ask_question';
   if (v === 'handoff' || v === 'handoff_to_operator' || v === 'human_handoff') return 'handoff';
   if (v === 'mark_priority' || v === 'set_priority' || v === 'priority') return 'mark_priority';
   if (v === 'add_internal_note' || v === 'internal_note' || v === 'note') return 'add_internal_note';
   if (v === 'add_tag' || v === 'tag') return 'add_tag';
   if (v === 'assign_team' || v === 'assign-team') return 'assign_team';
   if (v === 'assign_operator' || v === 'assign-operator') return 'assign_operator';
+  if (v === 'assign_main_inbox' || v === 'assign-main-inbox') return 'assign_main_inbox';
   if (v === 'assign') return 'assign'; // generic — resolved using payload below
   if (v === 'internal_tool' || v === 'tool' || v === 'tool_call') return 'internal_tool';
   if (v === 'webhook' || v === 'http' || v === 'http_request' || v === 'external_api') return v === 'http_request' ? 'http_request' : v === 'external_api' ? 'external_api' : 'webhook';

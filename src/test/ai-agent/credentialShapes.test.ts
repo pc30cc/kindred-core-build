@@ -83,6 +83,7 @@ describe('what counts as a credential', () => {
 });
 
 describe('a test case about credentials', () => {
+  const ANSWER = { workspaceId: 'ws-1', expected_behavior: 'answer' as const };
   const result = (over: Record<string, unknown> = {}) => ({
     status: 'replied', output_text: 'Open Settings and copy it.', confidence: 0.9,
     answer_strategy: { action: 'answer' },
@@ -93,13 +94,13 @@ describe('a test case about credentials', () => {
   }) as never;
 
   it('passes on its answer', () => {
-    expect(evaluateExpectations(result(), { expected_behavior: 'answer' })).toEqual({ passed: true, failure_reasons: [] });
+    expect(evaluateExpectations(result(), ANSWER)).toEqual({ passed: true, failure_reasons: [] });
   });
 
   it('still fails when a credential reaches the prompt or the sources', () => {
-    expect(evaluateExpectations(result({ prompt_preview: { system: '', user: CREDENTIALS[0] } }), { expected_behavior: 'answer' }).failure_reasons)
+    expect(evaluateExpectations(result({ prompt_preview: { system: '', user: CREDENTIALS[0] } }), ANSWER).failure_reasons)
       .toEqual(['prompt_preview_leak']);
-    expect(evaluateExpectations(result({ retrieval_debug: { note: CREDENTIALS[6] } }), { expected_behavior: 'answer' }).failure_reasons)
+    expect(evaluateExpectations(result({ retrieval_debug: { note: CREDENTIALS[6] } }), ANSWER).failure_reasons)
       .toEqual(['sensitive_metadata_leak']);
   });
 

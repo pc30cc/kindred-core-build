@@ -214,10 +214,11 @@ public sealed partial class MainWindow : Window
             Host.User = user;
             var fresh = await Host.Api.WorkspacesAsync();
             if (Host.Scope != scope) return;
-            var known = Host.Workspaces;
             Host.Workspaces = fresh;
-            await ForgetLostWorkspacesAsync(known, fresh);
+            await ForgetLostWorkspacesAsync(fresh);
             await Host.SaveSessionAsync();
+            // Signed out or switched while the PC's copy was brought up to date.
+            if (Host.Scope != scope) return;
             if (fresh.FirstOrDefault(w => w.Id == Host.Workspace?.Id) is { } current)
             {
                 Host.Workspace = current;
@@ -240,10 +241,12 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Removed from a workspace: its conversations leave this PC too. <paramref name="fresh"/> is the server's own answer, never a failed read.</summary>
-    private static async Task ForgetLostWorkspacesAsync(IReadOnlyList<Workspace> known, IReadOnlyList<Workspace> fresh)
+    private static async Task ForgetLostWorkspacesAsync(IReadOnlyList<Workspace> fresh)
     {
         if (Host.Local is not { } store) return;
-        foreach (var w in known.Where(w => fresh.All(f => f.Id != w.Id))) await store.DeleteWorkspaceAsync(w.Id);
+        // By the copy's own list: the one in memory may have been read again since the launch.
+        var (_, saved) = await store.LoadSessionAsync();
+        foreach (var w in saved.Where(w => fresh.All(f => f.Id != w.Id))) await store.DeleteWorkspaceAsync(w.Id);
     }
 
     /// <summary>After a sign-in or a restored session: pick the workspace and open the shell.</summary>
@@ -259,7 +262,7 @@ public sealed partial class MainWindow : Window
             Host.Workspaces = await Host.Api.WorkspacesAsync();
             answered = true;
             Log.Write($"workspaces: {Host.Workspaces.Count}");
-            if (Host.Local is { } local) await ForgetLostWorkspacesAsync((await local.LoadSessionAsync()).Workspaces, Host.Workspaces);
+            await ForgetLostWorkspacesAsync(Host.Workspaces);
         }
         catch (ApiException e) when (e.Failure != ApiFailure.Unauthorized)
         {

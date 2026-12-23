@@ -11,11 +11,14 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({}) }))
 
 import { jsonBodyClassOf } from '../../../server/middleware/bodyParsers.js';
 import { canonicalize, isPathAllowed } from '../../../server/services/ai-agent/crawler/urlRules.js';
+import { repairCommerceLinks } from '../../../server/services/ai-agent/commerce-tools/answerLinks.js';
 import { postValidateAnswer } from '../../../server/services/ai-agent/policy.js';
 import { redactToken as redactInClient } from '../../../channels/providers/telegram/client.js';
 import { normalizeTelegramUpdate } from '../../../server/services/channels/telegram/normalize.js';
 import { normalizeWooCommerceProduct } from '../../../server/services/commerce/connectors/woocommerce.js';
 import { scrubPii } from '../../../server/services/privacy/scrub.js';
+import { classifyProviderFailure } from '../../../shared/ai/failover.js';
+import { readProviderErrorMessage } from '../../../shared/ai/parse.js';
 import { redactToken } from '../../../shared/channels/redact.js';
 import { normalizeHostname } from '../../../shared/net/hostGuard.js';
 import { expectQuick, expectQuickUpTo, full } from './fixtures.js';
@@ -136,6 +139,23 @@ describe('an unsure answer', () => {
     for (const start of ['پاسخ', 'اطلاعات', 'مطمئن', 'yeterli bilgi', 'i', 'لا']) {
       await expectQuickUpTo(300_000, (size) => full(' \n', size, start, '.'), postValidateAnswer, start);
     }
+  }, 60_000);
+});
+
+describe('a shop link in an answer', () => {
+  it('keeps the punctuation after it, and a long run of that is read once', async () => {
+    const store = 'https://shop.example.ir/product/shoes';
+    expect(repairCommerceLinks(`ببینید: ${store}?!. و ${store}/x..y،`, [store])).toBe(`ببینید: ${store}?!. و ${store}،`);
+    await expectQuickUpTo(100_000, (size) => full('.', size, 'https://shop.example.ir/', 'x'), (text) => repairCommerceLinks(text, [store]), 'dots');
+  }, 60_000);
+});
+
+describe('what an AI provider says is wrong', () => {
+  it('is read from the start of its message, however long it is', async () => {
+    const failure = (message: string) => classifyProviderFailure({ status: 400, message: readProviderErrorMessage({ error: { message } }) });
+    expect(failure('The model `gpt-4-turbo` has been deprecated')).toBe('model_unavailable');
+    expect(readProviderErrorMessage({ error: {} })).toBeUndefined();
+    await expectQuickUpTo(400_000, (size) => full('model ', size), failure, 'a long message');
   }, 60_000);
 });
 

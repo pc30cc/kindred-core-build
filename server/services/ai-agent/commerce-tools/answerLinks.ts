@@ -25,7 +25,8 @@ import { resolveConversationConnection, type CommerceConnectionRow } from '../..
 import { isDirectProvider } from '../../commerce/providers.js';
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'`)\]]+/gi;
-const TRAILING_PUNCTUATION = /[.,;:!?؟،؛"'»]+$/;
+// From where a run of them begins only, so a long one is read once.
+const TRAILING_PUNCTUATION = /(?<![.,;:!?؟،؛"'»])[.,;:!?؟،؛"'»]+$/;
 /**
  * How much of a catalogue is loaded to check an answer's links. Only reached
  * when an answer carries a store link that is not already canonical.

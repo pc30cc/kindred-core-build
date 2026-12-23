@@ -23,12 +23,15 @@ function asArray(value: unknown): unknown[] | undefined {
   return Array.isArray(value) ? value : undefined;
 }
 
+/** A provider says what is wrong in the first lines; what follows is not read. */
+const MAX_ERROR_MESSAGE_CHARS = 4_000;
+
 /**
  * Error envelope shared in shape (not in type) by all three providers:
  * `{ error: { message: string } }`. Only `error.message` is consumed.
  */
 export function readProviderErrorMessage(value: unknown): string | undefined {
-  return asString(asRecord(asRecord(value)?.error)?.message);
+  return asString(asRecord(asRecord(value)?.error)?.message)?.slice(0, MAX_ERROR_MESSAGE_CHARS);
 }
 
 /**

@@ -65,6 +65,16 @@ describe('Core → AI Runtime client', () => {
     expect(seen.init.headers[AI_RUNTIME_CONTRACT_HEADER]).toBe(AI_RUNTIME_CONTRACT_VERSION);
   });
 
+  it('reads the first part of an answer far longer than any it asks for', async () => {
+    const answer = async (text: string) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true, response: { text, model: 'm' } }), { status: 200 }));
+      return runtimeComplete(baseConfig, { provider: 'openai', apiKey: 'k', model: 'm' }, { workspaceId: 'w', prompt: 'hi' });
+    };
+    const longest = 'سلام '.repeat(20_000);
+    expect(await answer(longest)).toEqual({ text: longest, model: 'm' });
+    expect(await answer(`${longest}${'x'.repeat(5_000_000)}`)).toEqual({ text: longest, model: 'm' });
+  });
+
   it('surfaces the runtime error code instead of a generic failure', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'provider_error', message: 'OpenAI error: bad key' }), { status: 502 }),

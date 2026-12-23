@@ -196,6 +196,12 @@ async function callRuntime<T>(
   return payload as T;
 }
 
+/**
+ * The longest answer Core reads, many times what it asks for (4,096 tokens by
+ * default): a workspace's own endpoint decides what it sends back.
+ */
+const MAX_ANSWER_CHARS = 100_000;
+
 /** Execute a completion on the remote runtime. */
 export async function runtimeComplete(
   config: ServerConfig,
@@ -209,7 +215,10 @@ export async function runtimeComplete(
     { config: toWireConfig(aiConfig), request },
     options,
   );
-  return payload.response;
+  const { response } = payload;
+  return typeof response?.text === 'string' && response.text.length > MAX_ANSWER_CHARS
+    ? { ...response, text: response.text.slice(0, MAX_ANSWER_CHARS) }
+    : response;
 }
 
 /** Operator-triggered provider connection test on the remote runtime. */

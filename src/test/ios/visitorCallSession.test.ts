@@ -1,0 +1,79 @@
+/**
+ * A visitor's call on the iPhone (`CallSession`,
+ * ios/Webyar/Sources/Features/Calls/CallSession.swift, and the screen that
+ * shows it), the rules that need a LiveKit room or a presented screen and so
+ * have no XCTest:
+ *
+ * - the call is connected, and its timer counts, only once the visitor is in
+ *   the room with the operator; a visitor who never arrives ends it;
+ *
+ * There is no Xcode here: the sources are read as text; CI's ios.yml builds
+ * them, and ios/Webyar/Tests/App/VisitorCallJoinTests.swift runs the joins
+ * that end before a room.
+ */
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const SOURCES = join(process.cwd(), 'ios', 'Webyar', 'Sources');
+
+/** Swift with its comments removed and its whitespace squashed. */
+function swift(path: string): string {
+  return readFileSync(join(SOURCES, path), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((line) => line.replace(/(^|\s)\/\/.*$/, ''))
+    .join('\n')
+    .replace(/\s+/g, ' ');
+}
+
+/** From `signature` to the brace that closes it. */
+function body(text: string, signature: string): string {
+  const start = text.indexOf(signature);
+  expect(start, signature).toBeGreaterThan(-1);
+  let depth = 0;
+  for (let i = text.indexOf('{', start + signature.length - 1); i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    if (text[i] === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  throw new Error(`unclosed ${signature}`);
+}
+
+const SESSION = swift('Features/Calls/CallSession.swift');
+const JOIN = body(SESSION, 'private func join(callSessionID: String) async {');
+const FINISH = body(SESSION, 'private func finish(_ outcome: CallOutcome) async {');
+
+describe('a visitor call on the iPhone is connected when both sides are in', () => {
+  it('goes live in one place, behind the visitor being in the room and our own join being done', () => {
+    expect(SESSION.match(/phase = \.connected/g)).toHaveLength(1);
+    expect(SESSION.match(/connectedAt = Date\(\)/g)).toHaveLength(1);
+    const goLive = body(SESSION, 'private func goLive() {');
+    expect(goLive).toContain('guard phase == .connecting, hasJoined, visitorPresent else { return }');
+    expect(goLive).toContain('phase = .connected');
+    expect(goLive).toContain('connectedAt = Date()');
+  });
+
+  it('asks again when the room says somebody came in, and when our own join is done', () => {
+    expect(body(SESSION, 'fileprivate func refreshVisitorPresence() {')).toContain('goLive()');
+    expect(body(SESSION, 'participantDidConnect participant: RemoteParticipant) {')).toContain('refreshVisitorPresence()');
+    // After the microphone and the camera: a visitor already there is
+    // connected to an operator they can hear.
+    const done = JOIN.indexOf('hasJoined = true');
+    expect(done).toBeGreaterThan(JOIN.indexOf('setCamera(enabled: true)'));
+    expect(JOIN.indexOf('refreshVisitorPresence()', done)).toBeGreaterThan(done);
+  });
+
+  it('ends a join nobody came to, and tells the server', () => {
+    expect(JOIN).toContain('startJoinTimer()');
+    const timer = body(SESSION, 'private func startJoinTimer() {');
+    expect(timer).toContain('Task.sleep(for: Self.joinTimeout)');
+    expect(timer).toContain('phase == .connecting');
+    expect(timer).toMatch(/await self\.finish\(/);
+    const seconds = Number(/static let joinTimeout: Duration = \.seconds\((\d+)\)/.exec(SESSION)?.[1]);
+    // Never shorter than a colleague call's: a visitor's browser may still be
+    // loading the call and connecting through the relay.
+    expect(seconds).toBeGreaterThanOrEqual(30);
+    expect(seconds).toBeLessThanOrEqual(60);
+    expect(FINISH).toContain('joinTimer?.cancel()');
+  });
+});

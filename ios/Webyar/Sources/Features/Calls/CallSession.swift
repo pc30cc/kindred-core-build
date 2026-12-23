@@ -11,7 +11,7 @@ import LiveKit
 enum CallPhase: Equatable, Sendable {
     /// The invitation is out; the visitor has not answered.
     case waiting
-    /// They answered; we are joining the room.
+    /// They answered; we are joining the room, or waiting in it for them.
     case connecting
     /// Both sides are in.
     case connected
@@ -80,6 +80,8 @@ final class CallSession {
     }
     /// The visitor, once they are actually in the room.
     private(set) var visitorPresent = false
+    /// This side is in the room, with what it could publish.
+    @ObservationIgnored private var hasJoined = false
     private(set) var isMuted = false
     private(set) var isCameraOn: Bool
     private(set) var isSpeakerOn = true
@@ -120,6 +122,12 @@ final class CallSession {
     private let api: any WebyarAPI
     private var callSessionID: String?
     private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var joinTimer: Task<Void, Never>?
+    /// An accepted call whose visitor is not in the room by then: they closed
+    /// the page, or their connection never got there. Longer than a colleague
+    /// call's 30 s (`CallManager`), because the visitor's browser may still be
+    /// loading the call and connecting through the relay.
+    private static let joinTimeout: Duration = .seconds(45)
     private var roomDelegate: RoomObserver?
     /// Whether a colleague call holds this phone's audio. A visitor who
     /// answered while the app was suspended is never joined beside one: the
@@ -214,6 +222,7 @@ final class CallSession {
 
     private func join(callSessionID: String) async {
         phase = .connecting
+        startJoinTimer()
         do {
             let credentials = try await api.callToken(
                 callSessionID: callSessionID,
@@ -290,10 +299,11 @@ final class CallSession {
                 guard await stillJoining(room) else { return }
             }
 
-            phase = .connected
-            connectedAt = Date()
-            refreshVisitorPresence()
+            // Connected only if the visitor is here too; otherwise the room
+            // says when they come in, or the join timer ends the wait.
+            hasJoined = true
             syncTracks()
+            refreshVisitorPresence()
         } catch {
             // Only a failure to reach the room itself gets here now — unless
             // the call was ended while connecting, in which case the throw is
@@ -302,6 +312,28 @@ final class CallSession {
             guard phase == .connecting else { return }
             await finish(.failed(Self.describe(error)))
         }
+    }
+
+    private func startJoinTimer() {
+        joinTimer?.cancel()
+        joinTimer = Task { [weak self] in
+            try? await Task.sleep(for: Self.joinTimeout)
+            guard !Task.isCancelled, let self, self.phase == .connecting else { return }
+            // In the room and nobody there: the visitor has gone. Not in it
+            // yet: the join itself never landed. In a task of its own, since
+            // `finish` cancels this one.
+            let outcome: CallOutcome = self.hasJoined ? .visitorLeft : .failed("join_timeout")
+            Task { await self.finish(outcome) }
+        }
+    }
+
+    /// Both sides are in: the call is on, and its timer starts. Asked again
+    /// whenever either half of that may have become true.
+    private func goLive() {
+        guard phase == .connecting, hasJoined, visitorPresent else { return }
+        joinTimer?.cancel()
+        phase = .connected
+        connectedAt = Date()
     }
 
     /// Whether `room` is still the call being joined.
@@ -405,6 +437,8 @@ final class CallSession {
         phase = .ended(outcome)
         pollTask?.cancel()
         pollTask = nil
+        joinTimer?.cancel()
+        joinTimer = nil
 
         // The server is told alongside the teardown, not before it: on a slow
         // or dead link the request can take a minute, and the microphone and
@@ -428,6 +462,7 @@ final class CallSession {
 
     fileprivate func refreshVisitorPresence() {
         visitorPresent = !(room?.remoteParticipants.isEmpty ?? true)
+        goLive()
     }
 
     /// Re-reads which cameras are actually sending. Cheap enough to call from

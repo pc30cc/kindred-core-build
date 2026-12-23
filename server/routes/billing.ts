@@ -188,6 +188,34 @@ async function resolveEventWorkspace(
 }
 
 /**
+ * A refund of a charge on one of our saved cards that is not on record yet:
+ * the notification of the charge itself is late or failed, and the charge may
+ * still be recorded (that notification again, or the card job that reads the
+ * card's transactions). Not so once the card's workspace is gone.
+ * Throws when a read fails.
+ */
+async function isRefundOfUnrecordedCardCharge(
+  cfg: ServerConfig,
+  providerName: string,
+  event: WebhookEvent,
+  workspaceId: string,
+): Promise<boolean> {
+  if (event.type !== 'refund_processed' || !event.providerSubscriptionId || !CARD_PROVIDERS.has(providerName)) return false;
+  const sb = getServiceClient(cfg);
+  const { data: card, error: cardError } = await sb
+    .from('billing_account_cards')
+    .select('workspace_id')
+    .eq('provider', providerName)
+    .eq('subscription_id', event.providerSubscriptionId)
+    .maybeSingle();
+  if (cardError) throw new Error(`card read failed: ${cardError.message}`);
+  if ((card as { workspace_id?: string | null } | null)?.workspace_id !== workspaceId) return false;
+  const { data: workspace, error: workspaceError } = await sb.from('workspaces').select('id').eq('id', workspaceId).maybeSingle();
+  if (workspaceError) throw new Error(`workspace read failed: ${workspaceError.message}`);
+  return Boolean(workspace);
+}
+
+/**
  * A verified event that names no account payment and no saved card: a
  * provider account shared with another installation (another copy of this
  * platform on the same Stripe / PayPal account) receives its events too, and
@@ -485,6 +513,14 @@ billingWebhookRouter.post('/:provider', raw({ type: '*/*', limit: '2mb' }), asyn
     if (event.intentId) accountPayment = await readAccountPayment(cfg, event.intentId);
     if (!accountPayment && event.type === 'refund_processed' && event.providerPaymentId) {
       accountPayment = await findAccountPaymentByProviderPayment(cfg, providerName, event.providerPaymentId);
+    }
+    if (!accountPayment && (await isRefundOfUnrecordedCardCharge(cfg, providerName, event, workspaceId))) {
+      // Not acknowledged: the gateway sends it again, and it is taken once
+      // the charge is recorded. Acknowledged, the charge would be credited
+      // later without it.
+      console.warn(`[billing-webhook] refund ${event.refundId ?? providerEventId} provider=${providerName} transaction=${event.providerPaymentId ?? '-'} subscription=${event.providerSubscriptionId}: its charge is not recorded yet`);
+      logWebhookRejection(providerName, 'refund_before_payment');
+      return res.status(500).json({ error: 'Webhook processing failed' });
     }
   } catch {
     logWebhookRejection(providerName, 'account_payment_read_failed');

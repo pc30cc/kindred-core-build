@@ -537,6 +537,8 @@ export const paddleWire: BillingProviderHandler = {
         type: 'refund_processed',
         refundId: adjustmentId,
         providerPaymentId: readString(data, 'transaction_id'),
+        // Set when a subscription (a saved card) made the transaction.
+        providerSubscriptionId: readString(data, 'subscription_id'),
         // The refund without the buyer's tax Paddle refunds with it (prices are
         // tax-exclusive): the part of the price the account is debited.
         amount: paddleAmountBeforeTax(asRecord(data?.totals)?.total, asRecord(data?.totals)?.tax, false),

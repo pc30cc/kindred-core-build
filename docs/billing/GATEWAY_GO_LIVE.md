@@ -180,7 +180,7 @@ These are refused on save, with a message saying why:
 3. The page returns to `…/billing?…&_ptxn=txn_…` and shows **succeeded** with a receipt.
 4. Server log (backend app 32 for RESPOK): `transaction.paid` arrives with no `[billing-webhook] rejected provider=paddle`.
 5. **Card renewal:** buy a plan with "Save my card" ticked. The account shows the saved card, and Paddle shows an active subscription.
-6. **Refund:** in Paddle, refund the top-up transaction. Once Paddle approves it, the `adjustment.updated` event records the refund once, and the balance goes down.
+6. **Refund:** in Paddle, refund the top-up transaction. Once Paddle approves it, the `adjustment.updated` event records the refund once, and the balance goes down. (A refund of a payment that is not settled here yet is answered 500, and Paddle sends it again until it is.)
 7. Optional: in Paddle, cancel the test subscription, or turn auto-renew off on the account. The card is cancelled at Paddle.
 
 ---

@@ -8,6 +8,7 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
+import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { recordSourceSyncLog } from '../../services/ai-agent/sourceSyncLog.js';
@@ -54,6 +55,32 @@ knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   return res.json({ items: data || [] });
 });
 
+type QnaQuestionRow = { id: string; question: string | null; locale: string | null };
+
+/**
+ * Every Q&A question of the workspace (of one language when given), read page
+ * by page past the data layer's rows per read. On an error the set is
+ * incomplete: a caller writes nothing on it.
+ */
+function readQnaQuestions(config: ServerConfig, workspaceId: string, locale?: string) {
+  const sb = getServiceClient(config);
+  return readRowsByKey<QnaQuestionRow>('id', (after, size) => {
+    const q = sb.from('ai_agent_qna').select('id, question, locale').eq('workspace_id', workspaceId);
+    return keyPage(locale === undefined ? q : q.eq('locale', locale), 'id', after, size);
+  });
+}
+
+/** The entry of that language that already asks a normalized question, `exceptId` aside. */
+async function findQnaByQuestion(
+  config: ServerConfig,
+  args: { workspaceId: string; locale: string; normalized: string; exceptId?: string },
+): Promise<{ id: string | null; error: string | null }> {
+  const { data, error } = await readQnaQuestions(config, args.workspaceId, args.locale);
+  if (error) return { id: null, error: error.message || 'qna_read_failed' };
+  const hit = data.find((r) => r.id !== args.exceptId && normalizeQuestion(r.question || '') === args.normalized);
+  return { id: hit?.id ?? null, error: null };
+}
+
 const qnaSchema = z.object({
   workspaceId: z.string().uuid(),
   question: z.string().min(1).max(500),
@@ -84,14 +111,9 @@ knowledgeRouter.post('/qna', async (req: Request, res: Response) => {
   // Dedupe by workspace + locale + normalized question.
   const normalized = normalizeQuestion(trimmedQuestion);
   if (!normalized) return res.status(400).json({ error: 'question_required' });
-  const { data: existingRows } = await sb
-    .from('ai_agent_qna')
-    .select('id, question, locale')
-    .eq('workspace_id', workspaceId)
-    .eq('locale', trimmedLocale)
-    .limit(2000);
-  const dup = (existingRows || []).find((r: { id: string; question: string | null }) => normalizeQuestion(r.question || '') === normalized);
-  if (dup) {
+  const dup = await findQnaByQuestion(config, { workspaceId, locale: trimmedLocale, normalized });
+  if (dup.error) return res.status(500).json({ error: dup.error });
+  if (dup.id) {
     return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
   }
   const { data, error } = await sb
@@ -118,7 +140,7 @@ knowledgeRouter.patch('/qna/:id', async (req: Request, res: Response) => {
   const sb = getServiceClient(config);
   const { data: existing } = await sb
     .from('ai_agent_qna')
-    .select('workspace_id, enabled, question, locale')
+    .select('id, workspace_id, enabled, question, locale')
     .eq('id', req.params.id)
     .maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
@@ -143,15 +165,11 @@ knowledgeRouter.patch('/qna/:id', async (req: Request, res: Response) => {
     const finalLocale = ('locale' in patch ? String(patch.locale) : ((existing as { locale?: string | null }).locale || 'en')) || 'en';
     const normalized = normalizeQuestion(finalQuestion);
     if (!normalized) return res.status(400).json({ error: 'question_required' });
-    const { data: siblings } = await sb
-      .from('ai_agent_qna')
-      .select('id, question, locale')
-      .eq('workspace_id', existing.workspace_id)
-      .eq('locale', finalLocale)
-      .neq('id', req.params.id)
-      .limit(2000);
-    const dup = (siblings || []).find((r: { id: string; question: string | null }) => normalizeQuestion(r.question || '') === normalized);
-    if (dup) return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
+    const dup = await findQnaByQuestion(config, {
+      workspaceId: existing.workspace_id, locale: finalLocale, normalized, exceptId: existing.id,
+    });
+    if (dup.error) return res.status(500).json({ error: dup.error });
+    if (dup.id) return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
   }
   const { data, error } = await sb.from('ai_agent_qna').update(patch).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
@@ -203,13 +221,10 @@ knowledgeRouter.post('/qna/bulk', async (req: Request, res: Response) => {
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
   // Pull existing normalized questions per locale to dedupe in-memory.
-  const { data: existingRows } = await sb
-    .from('ai_agent_qna')
-    .select('question, locale')
-    .eq('workspace_id', workspaceId)
-    .limit(5000);
+  const existing = await readQnaQuestions(config, workspaceId);
+  if (existing.error) return res.status(500).json({ error: existing.error.message || 'qna_read_failed' });
   const existingKeys = new Set(
-    (existingRows || []).map((r: { question: string | null; locale: string | null }) => `${(r.locale || 'en')}::${normalizeQuestion(r.question || '')}`)
+    existing.data.map((r) => `${(r.locale || 'en')}::${normalizeQuestion(r.question || '')}`)
   );
   const created: string[] = [];
   const skipped: { question: string; reason: string }[] = [];
@@ -745,14 +760,9 @@ async function convertCandidateToQna(
   let qnaId: string | null = null;
   let duplicate = false;
   if (normalized) {
-    const { data: existingRows } = await sb
-      .from('ai_agent_qna')
-      .select('id, question, locale')
-      .eq('workspace_id', cand.workspace_id)
-      .eq('locale', locale)
-      .limit(2000);
-    const hit = (existingRows || []).find((r: { id: string; question: string | null }) => normalizeQuestion(r.question || '') === normalized);
-    if (hit) { qnaId = hit.id; duplicate = true; }
+    const hit = await findQnaByQuestion(config, { workspaceId: cand.workspace_id, locale, normalized });
+    if (hit.error) return { status: 500, payload: { error: hit.error } };
+    if (hit.id) { qnaId = hit.id; duplicate = true; }
   }
   if (!qnaId) {
     const { data: qna, error: qErr } = await sb

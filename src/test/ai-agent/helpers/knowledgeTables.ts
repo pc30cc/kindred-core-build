@@ -14,6 +14,8 @@ type Answer = { data: unknown; error: { message: string } | null; count: number 
 export class KnowledgeTables {
   readonly rows: Record<string, Row[]>;
   readonly failOn = new Set<`${string}:${Op}`>();
+  /** Tables whose reads of a list fail while one row by itself is still read. */
+  readonly failReadsOfMany = new Set<string>();
 
   constructor(rows: Record<string, Row[]> = {}, readonly maxRows = 1000) {
     this.rows = rows;
@@ -104,6 +106,9 @@ class Query implements PromiseLike<Answer> {
     resolve?: ((answer: Answer) => A | PromiseLike<A>) | null,
     reject?: ((reason: unknown) => B | PromiseLike<B>) | null,
   ): PromiseLike<A | B> {
-    return Promise.resolve(this.run()).then(resolve, reject);
+    const answer = this.op === 'select' && this.db.failReadsOfMany.has(this.name)
+      ? { data: null, error: { message: 'connection reset' }, count: null }
+      : this.run();
+    return Promise.resolve(answer).then(resolve, reject);
   }
 }

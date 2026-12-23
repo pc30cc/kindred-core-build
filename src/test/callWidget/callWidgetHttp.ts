@@ -16,6 +16,8 @@ export interface TestServer {
   put<T = Record<string, unknown>>(path: string, body: unknown, headers?: Record<string, string>): Promise<HttpResult<T>>;
   /** Forget every cookie (a new browser). */
   clearCookies(): void;
+  /** Forget one cookie (its answer never arrived, or the browser let it go). */
+  dropCookie(name: string): void;
   close(): void;
 }
 
@@ -75,6 +77,7 @@ export function startTestServer(
     post: (path, body, headers) => send('POST', path, body, headers),
     put: (path, body, headers) => send('PUT', path, body, headers),
     clearCookies: () => { jar = {}; },
+    dropCookie: (name) => { delete jar[name]; },
     close: () => { server.close(); },
   };
 }

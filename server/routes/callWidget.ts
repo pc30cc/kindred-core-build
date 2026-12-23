@@ -28,7 +28,8 @@ import { callWidgetOriginAllowed } from '../services/callCenter/callWidgetDomain
 import { takeAnonymousCallBootstrap } from '../services/widget/security.js';
 import { resolveEffectiveCallProvider, resolveCallProvider } from '../services/calls/providerResolver.js';
 import { clearInCall } from '../services/calls/availability.js';
-import { LIVE_CALL_STATES, isLiveCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
+import { LIVE_CALL_STATES, isLiveCallState, isTerminalCallState, syncAgentActiveCallCount } from '../services/calls/callStateGuards.js';
+import { cancelEntry } from '../services/calls/queue.js';
 import { takeCallRequest, giveBackCallRequest, mayRingForVisitor } from '../services/calls/callRequestLimiter.js';
 import type { CallProviderId } from '../services/calls/providers/types.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
@@ -406,9 +407,6 @@ type CallSessionRow = {
   provider_room_id: string | null;
 };
 
-const ACTIVE_CALL_STATES = ['pending', 'queued', 'ringing', 'connecting', 'active'];
-const TERMINAL_CALL_STATES = ['cancelled', 'ended', 'missed', 'failed'];
-
 /**
  * Optional secrets: a deployment may set either, and falls back to the
  * service-role key when it sets neither. They are not on ServerConfig's
@@ -483,8 +481,12 @@ async function buildActiveCallPayload(
   ws: WorkspaceCallCenterSettings,
   origin: string | null,
   visitorId: string | null,
-  /** Look the visitor's calls up by visitor id when no header/cookie names one (default on). */
-  opts: { scanByVisitor?: boolean } = {},
+  /**
+   * `callId`: a call the server itself found to be this visitor's.
+   * `scanByVisitor`: look the visitor's calls up by visitor id when nothing
+   * names one (default on).
+   */
+  opts: { callId?: string; scanByVisitor?: boolean } = {},
 ): Promise<{ call_id: string; state: string; call_type: string; created_at: string | null; queue_position: number | null; session: string } | null> {
   const sbActive = getServiceClient(config);
   let mine = null;
@@ -493,7 +495,7 @@ async function buildActiveCallPayload(
     ? String(headerSession.call_id)
     : null;
   const cookieCall = readActiveCallCookie(config, req, ws.workspace_id, origin);
-  const preferredCallIds = [headerCallId, cookieCall?.callId].filter(Boolean) as string[];
+  const preferredCallIds = [opts.callId, headerCallId, cookieCall?.callId].filter(Boolean) as string[];
   for (const preferredCallId of preferredCallIds) {
     const { data } = await sbActive
       .from('call_sessions')
@@ -502,23 +504,26 @@ async function buildActiveCallPayload(
       .eq('entry_source', 'call_widget')
       .eq('id', preferredCallId)
       .maybeSingle();
-    if (data && ACTIVE_CALL_STATES.includes(String(data.state || ''))) {
+    if (data && isLiveCallState(data.state)) {
       mine = data;
       break;
-    } else if (data && TERMINAL_CALL_STATES.includes(String(data.state || ''))) {
+    } else if (data && isTerminalCallState(data.state)) {
       clearActiveCallCookie(res, req);
     }
   }
   if (!mine && visitorId && opts.scanByVisitor !== false) {
-    const { data: rows } = await sbActive
+    const { data, error } = await sbActive
       .from('call_sessions')
       .select('id,state,call_type,created_at,metadata')
       .eq('workspace_id', ws.workspace_id)
       .eq('entry_source', 'call_widget')
-      .in('state', ACTIVE_CALL_STATES)
+      .in('state', LIVE_CALL_STATES as unknown as string[])
+      .eq('metadata->>visitor_id', visitorId)
       .order('created_at', { ascending: false })
-      .limit(50);
-    mine = (rows || []).find((r) => r.metadata?.visitor_id === visitorId) || null;
+      .limit(1)
+      .maybeSingle();
+    if (error) console.error('[call-widget] the visitor\'s call in progress could not be looked up:', error.message);
+    mine = data || null;
   }
   if (!mine) return null;
 
@@ -562,6 +567,47 @@ async function buildActiveCallPayload(
     queue_position: position,
     session: resumedSession,
   };
+}
+
+/**
+ * Puts a new call in the line. A visitor waits once per channel
+ * (`uniq_active_queue_per_visitor_channel`), so the line may refuse it:
+ *
+ *   - the place is held by another call of theirs that is still on (the same
+ *     request reached two processes at once): `heldBy` names that call;
+ *   - the place was left behind by a call that is over, or by the chat
+ *     widget's line: the visitor is asking here now, so it is given up and
+ *     the new call takes it.
+ *
+ * Without a place in the line nobody can answer the call, so every other
+ * failure is the caller's to act on (`error`).
+ */
+async function joinCallQueue(
+  config: ServerConfig,
+  entry: { workspace_id: string; channel: 'audio' | 'video'; visitor_session_id: string | null } & Record<string, unknown>,
+): Promise<{ joined: true } | { joined: false; heldBy: string | null; error: string | null }> {
+  const sb = getServiceClient(config);
+  const { error } = await sb.from('call_queue_entries').insert(entry);
+  if (!error) return { joined: true };
+  if ((error as { code?: string }).code !== '23505' || !entry.visitor_session_id) {
+    return { joined: false, heldBy: null, error: error.message };
+  }
+  const { data: holder } = await sb.from('call_queue_entries')
+    .select('id, call_session_id')
+    .eq('workspace_id', entry.workspace_id)
+    .eq('visitor_session_id', entry.visitor_session_id)
+    .eq('channel', entry.channel)
+    .in('state', ['queued', 'offered'])
+    .maybeSingle();
+  if (holder?.call_session_id) {
+    const { data: held } = await sb.from('call_sessions').select('id, state')
+      .eq('id', holder.call_session_id).eq('workspace_id', entry.workspace_id).eq('entry_source', 'call_widget')
+      .maybeSingle();
+    if (held && isLiveCallState(held.state)) return { joined: false, heldBy: String(held.id), error: null };
+  }
+  if (holder) await cancelEntry(config, String(holder.id), 'superseded', { workspaceId: entry.workspace_id }).catch(() => null);
+  const { error: again } = await sb.from('call_queue_entries').insert(entry);
+  return again ? { joined: false, heldBy: null, error: again.message } : { joined: true };
 }
 
 // ── Bootstrap ─────────────────────────────────────────────────────────────
@@ -1237,18 +1283,17 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     },
   );
   const existingActiveCall = await buildActiveCallPayload(config, req, res, ws, getOrigin(req), identity.visitorId);
-  if (existingActiveCall) {
-    return res.json({
-      status: 'resumed',
-      call_id: existingActiveCall.call_id,
-      call_state: existingActiveCall.state,
-      call_type: existingActiveCall.call_type,
-      created_at: existingActiveCall.created_at,
-      queue_position: existingActiveCall.queue_position,
-      session: existingActiveCall.session,
-      contact: identity.contact,
-    });
-  }
+  const resume = (active: NonNullable<typeof existingActiveCall>) => res.json({
+    status: 'resumed',
+    call_id: active.call_id,
+    call_state: active.state,
+    call_type: active.call_type,
+    created_at: active.created_at,
+    queue_position: active.queue_position,
+    session: active.session,
+    contact: identity.contact,
+  });
+  if (existingActiveCall) return resume(existingActiveCall);
   // A new call rings the operators' phones: its own limits, per visitor and
   // per address (services/calls/callRequestLimiter.ts). A refusal further
   // down gives its share back, so only calls that were made count.
@@ -1387,8 +1432,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     return res.status(500).json({ error: 'call_create_failed', message: callErr?.message || 'insert_returned_no_row' });
   }
 
-  madeCall = true;
-  await sb.from('call_queue_entries').insert({
+  const place = await joinCallQueue(config, {
     workspace_id: ws.workspace_id,
     entry_source: 'call_widget',
     channel: dbCallType,
@@ -1400,6 +1444,20 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     visitor_session_id: identity.visitorSessionId,
     contact_id: identity.contactId,
   });
+  if (place.joined === false) {
+    // A call without a place in the line is one nobody can answer: it is
+    // closed at once, before anyone was told of it.
+    await sb.from('call_sessions').update({
+      state: 'cancelled', ended_at: new Date().toISOString(), ended_by: 'system', end_reason: 'system_ended',
+    }).eq('id', call!.id).eq('workspace_id', ws.workspace_id).in('state', LIVE_CALL_STATES as unknown as string[]);
+    const held = place.heldBy
+      ? await buildActiveCallPayload(config, req, res, ws, getOrigin(req), identity.visitorId, { callId: place.heldBy, scanByVisitor: false })
+      : null;
+    if (held) return resume(held);
+    console.error('[call-widget/calls/request] queue_join_failed:', place.error, { workspace_id: ws.workspace_id, call_type: dbCallType });
+    return res.status(500).json({ error: 'call_create_failed', message: 'queue_join_failed' });
+  }
+  madeCall = true;
 
   await sb.from('call_events').insert({
     call_session_id: call!.id,

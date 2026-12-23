@@ -153,6 +153,14 @@ code sends only a message, so message heuristics are the last resort.
   first (`ai_allowance_exhausted` → `no_credits`). A provider's own
   "insufficient credits" text is the platform's vendor account running dry
   (`provider_quota`), never the workspace's credit.
+- **A turn that is refused before it starts.** Under ENFORCED the credit and
+  the price are checked when the turn's Run is opened, before any AI work. A
+  refusal is never silence (`runTurnWithoutAi`, `ai-agent/engine.ts`): what
+  needs no AI still runs (the owner's automations, a request for a person, the
+  fixed reply to a declined topic), and a turn that would have answered goes to
+  the team once, `no_credits` for a used-up credit and `no_ai_provider` for a
+  missing provider or price. A suggestion turn only logs the failed run, and
+  "AI reply now" answers its operator with the refusal.
 
 ## Health memory
 

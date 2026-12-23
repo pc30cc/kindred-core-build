@@ -1,0 +1,304 @@
+// @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- the IMAP, database and Core test doubles are intentionally untyped. */
+/**
+ * The Yahoo poll (channels/mail/yahoo/client.ts, worker/channels/index.ts),
+ * against an IMAP mailbox held in memory:
+ *
+ *   - one poll reads at most `maxMessages` and a bounded number of bytes,
+ *     oldest first, and the next one goes on where it stopped: a backlog is
+ *     read whole, in turns;
+ *   - a connection lost half-way keeps what was read before it;
+ *   - replies filed as spam are found behind any number of spam mails;
+ *   - a mail's time is when Yahoo received it, not the sender's clock;
+ *   - while a backlog lasts the worker polls again soon.
+ */
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CORE_INTERNAL_SERVICE_NAME, INTERNAL_CHANNEL_ROUTES } from '../../../shared/channels/internalRoutes.js';
+
+interface FakeMail {
+  uid: number;
+  /** What the server says the mail weighs (RFC822.SIZE). */
+  size?: number;
+  internalDate?: Date;
+  date?: string;
+  inReplyTo?: string;
+  /** Reading its source breaks the connection. */
+  breaks?: boolean;
+}
+
+const imap = vi.hoisted(() => ({
+  folders: {} as Record<string, FakeMail[]>,
+  /** Every mail downloaded, as `folder:uid`. */
+  downloads: [] as string[],
+  logoutFails: false,
+}));
+
+function sourceOf(mail: FakeMail): Buffer {
+  return Buffer.from([
+    `Message-ID: <mail-${mail.uid}@example.test>`,
+    `Date: ${mail.date ?? 'Tue, 01 Dec 2026 10:00:00 +0000'}`,
+    'From: ali@example.test',
+    'To: support@acme.test',
+    `Subject: Mail ${mail.uid}`,
+    ...(mail.inReplyTo ? [`In-Reply-To: ${mail.inReplyTo}`] : []),
+    '',
+    `Body ${mail.uid}`,
+  ].join('\r\n'));
+}
+
+vi.mock('imapflow', () => ({
+  ImapFlow: class {
+    path = 'INBOX';
+    broken = false;
+    get mails() { return imap.folders[this.path] ?? []; }
+    get mailbox() { return { exists: this.mails.length }; }
+    async connect() {}
+    async getMailboxLock(path: string) { this.check(); this.path = path; return { release() {} }; }
+    async list() { this.check(); return Object.keys(imap.folders).map((path) => ({ path, name: path })); }
+    // Newest first, as a server may: the order is not the protocol's promise.
+    async search(query: { uid?: string; seq?: string }) {
+      this.check();
+      const uids = this.mails.map((m) => m.uid).sort((a, b) => a - b);
+      const from = Number((query.uid ?? query.seq)!.split(':')[0]);
+      if (query.seq) return uids.slice(from - 1).reverse();
+      const found = uids.filter((uid) => uid >= from);
+      return (found.length ? found : uids.slice(-1)).reverse();
+    }
+    async fetchAll(range: string) {
+      this.check();
+      const wanted = new Set(range.split(',').map(Number));
+      return this.mails.filter((m) => wanted.has(m.uid)).map((m) => ({
+        uid: m.uid, size: m.size ?? 1000, internalDate: m.internalDate, envelope: { inReplyTo: m.inReplyTo },
+      }));
+    }
+    async fetchOne(uid: string, query: { source?: boolean }) {
+      this.check();
+      const mail = this.mails.find((m) => m.uid === Number(uid));
+      if (!mail) return false;
+      if (!query.source) return { uid: mail.uid, size: mail.size ?? 1000, internalDate: mail.internalDate, envelope: { inReplyTo: mail.inReplyTo } };
+      if (mail.breaks) { this.broken = true; this.check(); }
+      imap.downloads.push(`${this.path}:${mail.uid}`);
+      return { uid: mail.uid, source: sourceOf(mail) };
+    }
+    check() { if (this.broken) throw new Error('Connection not available'); }
+    async logout() { this.check(); if (imap.logoutFails) throw new Error('Connection not available'); }
+    async close() {}
+  },
+}));
+vi.mock('../../../server/supabase.js', () => ({
+  getServiceClient: () => ({}),
+  getAnonClient: () => ({}),
+}));
+vi.mock('../../../server/lib/pluginCrypto.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  decryptPluginSecret: () => 'refresh-token',
+}));
+vi.mock('../../../channels/mail/yahoo/client.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  createYahooAdapter: () => ({ refreshAccessToken: async () => ({ accessToken: 'access', refreshToken: null, expiresInSeconds: 3600 }) }),
+}));
+
+const { pollYahooInbox, YAHOO_POLL_MAX_BYTES } = await import('../../../channels/mail/yahoo/client.js');
+const { __channelsWorkerTesting } = await import('../../../worker/channels/index.js');
+
+const mails = (first: number, last: number, extra: Partial<FakeMail> = {}): FakeMail[] =>
+  Array.from({ length: last - first + 1 }, (_, i) => ({ uid: first + i, ...extra }));
+const range = (first: number, last: number) => mails(first, last).map((m) => m.uid);
+const poll = (opts: Parameters<typeof pollYahooInbox>[2]) => pollYahooInbox('support@acme.test', 'token', opts);
+
+beforeEach(() => {
+  imap.folders = {};
+  imap.downloads = [];
+  imap.logoutFails = false;
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('one poll of the inbox', () => {
+  it('past a checkpoint, reads the oldest maxMessages and leaves the rest to the next poll', async () => {
+    imap.folders.INBOX = [...mails(990, 1000), ...mails(1001, 1060)];
+    const first = await poll({ sinceUid: 1000, maxMessages: 25 });
+    expect(first.messages.map((m) => m.uid)).toEqual(range(1001, 1025));
+    expect(first).toMatchObject({ lastUid: 1025, more: true });
+    expect(imap.downloads).toHaveLength(25);
+
+    const second = await poll({ sinceUid: first.lastUid, maxMessages: 25 });
+    const third = await poll({ sinceUid: second.lastUid, maxMessages: 25 });
+    expect([...second.messages, ...third.messages].map((m) => m.uid)).toEqual(range(1026, 1060));
+    expect(third).toMatchObject({ lastUid: 1060, more: false });
+
+    const idle = await poll({ sinceUid: third.lastUid, maxMessages: 25 });
+    expect(idle).toMatchObject({ messages: [], lastUid: 1060, more: false });
+  });
+
+  it('with no checkpoint, reads the newest maxMessages', async () => {
+    imap.folders.INBOX = mails(1, 40);
+    const first = await poll({ sinceUid: null, maxMessages: 25 });
+    expect(first.messages.map((m) => m.uid)).toEqual(range(16, 40));
+    expect(first).toMatchObject({ lastUid: 40, more: false });
+  });
+
+  it('stops before the mail that would pass the byte limit', async () => {
+    imap.folders.INBOX = mails(1, 6, { size: Math.floor(YAHOO_POLL_MAX_BYTES * 0.4) });
+    const first = await poll({ sinceUid: null, maxMessages: 25 });
+    const second = await poll({ sinceUid: 2, maxMessages: 25 });
+    expect(first.messages.map((m) => m.uid)).toEqual([1, 2]);
+    expect(first).toMatchObject({ lastUid: 2, more: true });
+    expect(second.messages.map((m) => m.uid)).toEqual([3, 4]);
+  });
+
+  it('reads a mail above the byte limit alone', async () => {
+    imap.folders.INBOX = [{ uid: 5 }, { uid: 6, size: YAHOO_POLL_MAX_BYTES * 2 }, { uid: 7 }];
+    const polls = [];
+    for (let since = 4; since < 7;) {
+      const result = await poll({ sinceUid: since, maxMessages: 25 });
+      polls.push(result.messages.map((m) => m.uid));
+      since = result.lastUid!;
+    }
+    expect(polls).toEqual([[5], [6], [7]]);
+  });
+
+  it('keeps what was read before the connection was lost', async () => {
+    imap.folders.INBOX = [...mails(1, 3), { uid: 4, breaks: true }, { uid: 5 }];
+    const result = await poll({ sinceUid: null, maxMessages: 25, spam: { sinceUid: null } });
+    expect(result.messages.map((m) => m.uid)).toEqual([1, 2, 3]);
+    expect(result).toMatchObject({ lastUid: 3, more: true, spam: null });
+    // With nothing read, it is a failed poll.
+    await expect(poll({ sinceUid: 3, maxMessages: 25 })).rejects.toMatchObject({ code: 'yahoo_imap_error' });
+  });
+
+  it('keeps what was read when only the goodbye fails', async () => {
+    imap.folders.INBOX = mails(1, 3);
+    imap.logoutFails = true;
+    await expect(poll({ sinceUid: null, maxMessages: 25 })).resolves.toMatchObject({ lastUid: 3, more: false });
+  });
+});
+
+describe('replies filed as spam', () => {
+  it('are found behind a flood of spam, and nothing else is downloaded', async () => {
+    imap.folders = {
+      INBOX: [],
+      Bulk: [...mails(90, 100), { uid: 101, inReplyTo: '<ours@acme.test>' }, ...mails(102, 500), { uid: 501, inReplyTo: '<ours@acme.test>' }],
+    };
+    const found: number[] = [];
+    let since: number | null = 100;
+    for (let i = 0; i < 5; i++) {
+      const { spam } = await poll({ sinceUid: null, maxMessages: 25, spam: { sinceUid: since } });
+      found.push(...spam!.messages.map((m) => m.uid));
+      since = spam!.lastUid;
+      if (!spam!.more) break;
+    }
+    expect(found).toEqual([101, 501]);
+    expect(since).toBe(501);
+    expect(imap.downloads).toEqual(['Bulk:101', 'Bulk:501']);
+  });
+});
+
+describe('the time of a mail', () => {
+  it('is when Yahoo received it, whatever its Date header says', async () => {
+    const internalDate = new Date('2026-12-20T09:30:00Z');
+    imap.folders.INBOX = [{ uid: 1, internalDate, date: 'Thu, 31 Dec 2099 23:59:00 +0000' }];
+    const result = await poll({ sinceUid: null });
+    expect(result.messages[0].date).toBe('2026-12-20T09:30:00.000Z');
+  });
+
+  it('is its Date header when the server gives no time', async () => {
+    imap.folders.INBOX = [{ uid: 1, date: 'Tue, 01 Dec 2026 10:00:00 +0000' }];
+    const result = await poll({ sinceUid: null });
+    expect(result.messages[0].date).toBe('2026-12-01T10:00:00.000Z');
+  });
+});
+
+describe('the worker with a backlog', () => {
+  const INTEGRATION_ID = '0d2c6f0e-8a4b-4c9d-9e1f-2a3b4c5d6e7f';
+  const calls: Array<{ path: string; body: any }> = [];
+  /** Message ids Core cannot store just now. */
+  const refused = new Set<string>();
+  let server: { url: string; close: () => Promise<void> };
+  let job: Record<string, any> | null;
+
+  const sb = {
+    rpc: async (fn: string) => {
+      const claimed = fn === 'claim_channel_jobs' && job ? [structuredClone(job)] : [];
+      job = null;
+      return { data: claimed, error: null };
+    },
+    from: (table: string) => {
+      const row = table === 'channel_integrations' ? { installation_id: 'inst', status: 'connected' }
+        : table === 'plugin_secrets' ? { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' } : null;
+      const b: any = new Proxy({}, {
+        get: (_t, prop) => {
+          if (prop === 'maybeSingle') return async () => ({ data: row, error: null });
+          if (prop === 'then') return (resolve: (v: unknown) => void) => resolve({ data: [{ id: 'job' }], error: null });
+          return () => b;
+        },
+      });
+      return b;
+    },
+  };
+
+  beforeAll(async () => {
+    Object.assign(process.env, {
+      YAHOO_OAUTH_CLIENT_ID: 'client',
+      YAHOO_OAUTH_CLIENT_SECRET: 'secret',
+      YAHOO_OAUTH_REDIRECT_URI: 'https://app.test/cb',
+    });
+    const app = express();
+    app.use(express.json());
+    app.get('/internal/channels/ready', (_req, res) => {
+      res.json({ ok: true, service: CORE_INTERNAL_SERVICE_NAME, build: 'test', routes: INTERNAL_CHANNEL_ROUTES });
+    });
+    app.post(/^\/internal\/channels\/.+/, (req, res) => {
+      calls.push({ path: req.path.replace('/internal/channels/yahoo/', ''), body: req.body });
+      if (refused.has(req.body?.message?.external_message_id)) return void res.status(500).json({ error: 'yahoo_upsert_failed' });
+      res.json({ ok: true, thread_id: 't', message_id: 'm', is_new_message: true });
+    });
+    server = await new Promise((resolve) => {
+      const s = app.listen(0, () => resolve({
+        url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`,
+        close: () => new Promise<void>((done) => s.close(() => done())),
+      }));
+    });
+  });
+  afterAll(() => server.close());
+  beforeEach(() => {
+    calls.length = 0;
+    refused.clear();
+    __channelsWorkerTesting.configure({ sb, coreBaseUrl: server.url, coreSecret: 'internal-secret-value' });
+  });
+
+  /** One run of the poll job; answers what it asked Core to schedule next. */
+  async function run(sinceUid: number) {
+    job = {
+      id: 'job', provider: 'yahoo', job_type: 'yahoo_poll_inbox', workspace_id: 'ws-1', integration_id: INTEGRATION_ID,
+      status: 'running', attempt_count: 1, max_attempts: 8, claim_token: 'token',
+      payload: { email_address: 'support@acme.test', since_uid: sinceUid },
+    };
+    await __channelsWorkerTesting.processBatch();
+    return calls.filter((c) => c.path === 'reschedule-poll').at(-1)!.body as { since_uid: number; delay_ms: number };
+  }
+
+  it('stores all of it in order, polling again soon until it is done', async () => {
+    imap.folders.INBOX = mails(1001, 1060);
+    const next = [];
+    let since = 1000;
+    for (let i = 0; i < 3; i++) {
+      next.push(await run(since));
+      since = next[i].since_uid;
+    }
+    expect(calls.filter((c) => c.path === 'upsert-thread-message').map((c) => c.body.message.external_message_id))
+      .toEqual(range(1001, 1060).map((uid) => `<mail-${uid}@example.test>`));
+    expect(next.map((n) => n.since_uid)).toEqual([1025, 1050, 1060]);
+    expect(next.map((n) => n.delay_ms)).toEqual([5_000, 5_000, 75_000]);
+  });
+
+  it('waits the usual time when the next mail is one Core could not store', async () => {
+    imap.folders.INBOX = mails(1001, 1060);
+    refused.add('<mail-1001@example.test>');
+    expect(await run(1000)).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
+  });
+});

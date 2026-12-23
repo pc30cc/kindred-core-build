@@ -90,6 +90,22 @@ Flow:
    thread id, `data.provider` = `gmail`, `dedupeKey` from the history cursor
    (no uuid row exists).
 
+## Yahoo — how it is read
+
+The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
+`channels/mail/yahoo/client.ts`) and Core stores what it finds
+(`/internal/channels/yahoo/upsert-thread-message`).
+
+- **A bounded poll.** One poll reads at most 25 new mails and 40 MB, oldest
+  first (a mail larger than that is read alone), and the checkpoint moves with
+  every mail read. When newer mail is still waiting, the next poll follows
+  after 5 s, so a backlog is worked off in turns with every other channel's
+  jobs. A connection lost half-way keeps what was read before it.
+- **The spam folder** has its own checkpoint. Only replies are read from it;
+  the headers of up to 250 mails are looked at in one poll.
+- **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
+  and never later than now. A thread's `last_message_at` only moves forward.
+
 ## More than one mailbox (Gmail and Yahoo connected together)
 
 A workspace may have a connected Gmail and a connected Yahoo at once.

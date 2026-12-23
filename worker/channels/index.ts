@@ -94,6 +94,9 @@ const X_POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_X_POLL_INTERVAL_MS || '
 // Worker polls IMAP on this cadence — the user chose 60-90s for this
 // feature; 75s splits the difference.
 const YAHOO_POLL_INTERVAL_MS = parseInt(process.env.CHANNELS_YAHOO_POLL_INTERVAL_MS || '75000', 10);
+// A poll that left newer mail waiting (one reads a bounded number) is
+// followed sooner, so a backlog is worked off in turns with other jobs.
+const YAHOO_BACKLOG_INTERVAL_MS = 5_000;
 const BATCH_SIZE = parseInt(process.env.CHANNELS_BATCH_SIZE || '10', 10);
 const LEASE_SECONDS = parseInt(process.env.CHANNELS_LEASE_SECONDS || '120', 10);
 // 45s (was 15s): the heartbeat row is a single UPSERT per worker, so a 15s
@@ -948,14 +951,14 @@ async function handleJob(job: ChannelJob): Promise<void> {
       const emailAddress = String(payload.email_address || '');
       if (!emailAddress) throw Object.assign(new Error('yahoo poll job without email_address'), { permanent: true });
 
-      const scheduleNext = (sinceUid: number | null, spamSinceUid: number | null) =>
+      const scheduleNext = (sinceUid: number | null, spamSinceUid: number | null, delayMs: number) =>
         coreCall('/internal/channels/yahoo/reschedule-poll', {
           integration_id: job.integration_id,
           workspace_id: job.workspace_id,
           email_address: emailAddress,
           since_uid: sinceUid,
           spam_since_uid: spamSinceUid,
-          delay_ms: YAHOO_POLL_INTERVAL_MS,
+          delay_ms: delayMs,
         });
 
       const yahooCfg = yahooOAuthConfigOrThrow();
@@ -968,6 +971,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
 
       let sinceUid: number | null = typeof payload.since_uid === 'number' ? payload.since_uid : null;
       let spamSinceUid: number | null = typeof payload.spam_since_uid === 'number' ? payload.spam_since_uid : null;
+      let nextPollMs = YAHOO_POLL_INTERVAL_MS;
 
       // `replyOnly`: a message from the spam folder, which Core keeps only
       // when it answers one of this mailbox's threads.
@@ -1016,7 +1020,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
 
       try {
         const { accessToken } = await ya.refreshAccessToken(refreshToken);
-        const { messages, lastUid, spam } = await pollYahooInbox(emailAddress, accessToken, {
+        const { messages, lastUid, more, spam } = await pollYahooInbox(emailAddress, accessToken, {
           sinceUid,
           maxMessages: 25,
           spam: { sinceUid: spamSinceUid },
@@ -1039,6 +1043,8 @@ async function handleJob(job: ChannelJob): Promise<void> {
         const spamMoved = spamLastUid !== null && spamLastUid !== spamSinceUid;
         if (spamMoved) spamSinceUid = spamLastUid;
         const inboxMoved = inboxCheckpoint !== null && inboxCheckpoint !== sinceUid;
+        // Sooner only while it gets on: a mail held back waits the usual time.
+        if ((more && inboxMoved) || (spam?.more && spamMoved)) nextPollMs = YAHOO_BACKLOG_INTERVAL_MS;
         if (inboxMoved || spamMoved) {
           if (inboxMoved) sinceUid = inboxCheckpoint;
           await coreCall('/internal/channels/yahoo/poll-checkpoint', {
@@ -1054,7 +1060,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
         console.error('[channels-worker] yahoo poll failed:', (err as Error)?.message || err);
       }
 
-      await scheduleNext(sinceUid, spamSinceUid);
+      await scheduleNext(sinceUid, spamSinceUid, nextPollMs);
       return;
     }
 

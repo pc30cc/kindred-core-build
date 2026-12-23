@@ -39,7 +39,8 @@ import { resolveClarificationPolicy } from '../../services/ai-agent/clarificatio
 import { logRun } from '../../services/ai-agent/logs.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
 
-import { authorizeMember, isOwnerOrAdmin, memberLimitKey, requireWorkspace } from './shared.js';
+import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { memberLimitKey } from '../../lib/workspaceId.js';
 
 export const operatorAssistRouter: Router = express.Router();
 

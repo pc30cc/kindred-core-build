@@ -49,7 +49,8 @@ import {
   getRegressionOverview as e11_getOverview,
   exportRegressionBatchCsv as e11_exportBatchCsv,
 } from '../../services/ai-agent/regressionRunner.js';
-import { authorizeMember, isOwnerOrAdmin, memberLimitKey, requireWorkspace, redactDeep } from './shared.js';
+import { authorizeMember, isOwnerOrAdmin, requireWorkspace, redactDeep } from './shared.js';
+import { memberLimitKey } from '../../lib/workspaceId.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 

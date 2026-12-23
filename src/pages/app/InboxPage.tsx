@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react';
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
@@ -672,13 +672,12 @@ export default function InboxPage() {
       const res = await deleteAll.mutateAsync(workspace.id);
       setSelectedId(null);
       toast({
-        title: 'Conversations deleted',
-        description: `${res.deleted} conversation(s) removed.`,
+        title: t('inbox.deleteAllDone', { count: res.deleted }),
       });
     } catch (e) {
       toast({
-        title: 'Error',
-        description: errorText(e) || 'Failed to delete conversations',
+        title: t('inbox.deleteAllFailed'),
+        description: errorText(e) || undefined,
         variant: 'destructive',
       });
     }
@@ -1563,7 +1562,7 @@ export default function InboxPage() {
                     data-inbox="list-action"
                     title={t('inbox.deleteAllTip') || 'Delete all conversations'}
                     aria-label={t('inbox.deleteAllTip') || 'Delete all conversations'}
-                    disabled={!conversations?.length || deleteAll.isPending}
+                    disabled={deleteAll.isPending}
                     className="p-2 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {deleteAll.isPending
@@ -1575,7 +1574,7 @@ export default function InboxPage() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>{t('inbox.deleteAllTitle') || 'Delete all conversations?'}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {(t('inbox.deleteAllDesc') || 'This will permanently delete all {{count}} conversation(s).').replace('{{count}}', String(conversations?.length || 0))}
+                      {t('inbox.deleteAllDesc') || 'This permanently deletes every conversation of this workspace, in every tab and of every operator, with its messages.'}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -2445,16 +2444,29 @@ export default function InboxPage() {
                 // pill, not as an operator/visitor bubble.
                 const meta = (msg as { metadata?: Record<string, unknown> | null }).metadata || {};
 
+                // Before the first row of a day, whatever kind of row it is.
+                const daySeparator = showDaySeparator && (
+                  <div data-inbox="day" className="flex items-center gap-3 my-3">
+                    <div className="h-px flex-1 bg-border/70" />
+                    <span className="text-[11px] font-medium text-muted-foreground px-2.5 py-0.5 rounded-full bg-muted/60 border border-border/50">
+                      {dayLabel}
+                    </span>
+                    <div className="h-px flex-1 bg-border/70" />
+                  </div>
+                );
+
                 if (isMenuEvent(msg)) {
-                  if (prev && isMenuEvent(prev)) return null;
+                  // One strip per day.
+                  if (prev && isMenuEvent(prev) && !showDaySeparator) return null;
                   const run: typeof rawMessages = [];
                   for (let i = idx; i < (rawMessages?.length || 0); i++) {
-                    if (!isMenuEvent(rawMessages[i])) break;
+                    if (!isMenuEvent(rawMessages[i]) || dayKey(rawMessages[i].created_at) !== dayKey(msg.created_at)) break;
                     run.push(rawMessages[i]);
                   }
                   return (
-                    <div key={msg.id} className="flex justify-center my-3">
-
+                    <Fragment key={msg.id}>
+                    {daySeparator}
+                    <div className="flex justify-center my-3">
                       <div className="max-w-full">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap px-1">
 
@@ -2475,6 +2487,7 @@ export default function InboxPage() {
                         </div>
                       </div>
                     </div>
+                    </Fragment>
                   );
                 }
 
@@ -2484,19 +2497,16 @@ export default function InboxPage() {
                 // centred notice — never an operator bubble with reply and
                 // copy, even for a kind this thread does not know yet.
                 if (msg.sender_type === 'system') {
-                  return <SystemNoticeRow key={msg.id} body={msg.body} meta={meta} t={t} />;
+                  return (
+                    <Fragment key={msg.id}>
+                      {daySeparator}
+                      <SystemNoticeRow body={msg.body} meta={meta} t={t} />
+                    </Fragment>
+                  );
                 }
                 return (
                   <div key={msg.id}>
-                  {showDaySeparator && (
-                    <div data-inbox="day" className="flex items-center gap-3 my-3">
-                      <div className="h-px flex-1 bg-border/70" />
-                      <span className="text-[11px] font-medium text-muted-foreground px-2.5 py-0.5 rounded-full bg-muted/60 border border-border/50">
-                        {dayLabel}
-                      </span>
-                      <div className="h-px flex-1 bg-border/70" />
-                    </div>
-                  )}
+                  {daySeparator}
                   <div
                     dir="ltr"
                     className={cn(

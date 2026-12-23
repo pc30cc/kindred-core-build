@@ -16,7 +16,7 @@
  * it on after reviewing the preview. While it is off nothing is locked; the
  * preview computes as if it were on.
  */
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { getServiceClient } from '../supabase.js';
@@ -31,8 +31,13 @@ import type { ServerConfig } from '../config.js';
 
 export const adminBillingLocksRouter = Router();
 
+type AdminRequest = Request & { adminUser?: { id: string } };
+
 adminBillingLocksRouter.use(async (req, res, next) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const userId = await requirePlatformAdmin(req, res);
+  if (!userId) return;
+  // This mount is not under adminRouter, whose gate sets it for the others.
+  (req as AdminRequest).adminUser = { id: userId };
   next();
 });
 
@@ -71,13 +76,14 @@ adminBillingLocksRouter.put('/', async (req, res) => {
     const cfg = serverConfigOf(req);
     const edition = await getPlatformEdition(cfg);
     const was = await readSwitch(cfg, edition);
+    const adminId = (req as AdminRequest).adminUser?.id ?? null;
     // Only this column: the seller, VAT and prefix of the row stay as they are.
     const { error } = await getServiceClient(cfg).from('billing_settings').upsert(
       {
         edition,
         locks_enabled: parsed.data.enabled,
         updated_at: new Date().toISOString(),
-        updated_by: (req as unknown as { adminUser?: { id?: string } }).adminUser?.id ?? null,
+        updated_by: adminId,
       },
       { onConflict: 'edition' },
     );
@@ -87,7 +93,7 @@ adminBillingLocksRouter.put('/', async (req, res) => {
     clearLockStateCache();
     clearPlanStopCache();
     publishCacheInvalidation(['all']);
-    console.info('[admin-billing-locks] billing locks', parsed.data.enabled ? 'on' : 'off', 'for', edition);
+    console.info('[admin-billing-locks] billing locks', parsed.data.enabled ? 'on' : 'off', 'for', edition, 'by', adminId);
     if (was && !parsed.data.enabled) {
       // While on, the AI index retired the chunks of locked articles; off,
       // they are served again only once re-indexed. In the background: the

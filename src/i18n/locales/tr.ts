@@ -9642,6 +9642,7 @@ const tr: TranslationKeys = {
           accepted: 'Bilgi tabanı taslağı · widget’ta değil',
           published: 'Yardım Merkezi’nde yayında',
           rejected: 'Reddedildi',
+          archived: 'Arşivlendi · widget’ta değil',
         },
       },
       error: {

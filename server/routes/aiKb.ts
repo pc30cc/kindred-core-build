@@ -581,6 +581,9 @@ aiKbRouter.post('/generated/:id/reject', async (req: Request, res: Response) => 
  * de-duplication and the back-link atomically, keyed on
  * (generated_id, workspace_id) so a cross-workspace write is impossible.
  *
+ * A draft that already has an article never writes over it (migration 379):
+ * the text is the team's from then on, and only the article's status changes.
+ *
  * HTML normalization stays in the application layer and is passed in.
  */
 interface ApplyGeneratedResult {
@@ -773,6 +776,25 @@ aiKbRouter.post('/jobs/:jobId/publish-all', async (req: Request, res: Response) 
     return res.status(503).json({ error: 'ai_kb_status_unavailable' });
   }
 
+  // What the team archived stays archived: a draft whose article is archived
+  // is left out of the bulk publish.
+  const draftRows = rowsAs<GeneratedDraftRow>(drafts);
+  const linkedIds = draftRows.map((g) => g.kb_article_id).filter((id): id is string => !!id);
+  const archivedIds = new Set<string>();
+  if (linkedIds.length) {
+    const { data: archived, error: archivedError } = await sb
+      .from('knowledge_base_articles')
+      .select('id')
+      .eq('workspace_id', job.workspace_id)
+      .eq('status', 'archived')
+      .in('id', linkedIds);
+    if (archivedError) {
+      console.error('[ai-kb] publish-all article lookup failed', JSON.stringify({ code: archivedError.code }));
+      return res.status(503).json({ error: 'ai_kb_status_unavailable' });
+    }
+    for (const a of rowsAs<{ id: string }>(archived)) archivedIds.add(a.id);
+  }
+
   // Plan cap is evaluated ONCE for the batch and then decremented locally,
   // so a bulk publish can never push the workspace past `max_kb_articles`.
   const quota = await resolveKbArticleQuota(config, job.workspace_id);
@@ -790,7 +812,8 @@ aiKbRouter.post('/jobs/:jobId/publish-all', async (req: Request, res: Response) 
   // Linked drafts of articles the plan has locked are skipped, not failed
   // anonymously (simple billing phase 4).
   const kbLock = await resolveKbLock(config, job.workspace_id);
-  for (const gen of rowsAs<GeneratedDraftRow>(drafts)) {
+  for (const gen of draftRows) {
+    if (gen.kb_article_id && archivedIds.has(gen.kb_article_id)) continue;
     const consumesCapacity = !gen.kb_article_id;
     if (consumesCapacity && remaining <= 0) {
       failed.push({ generated_id: gen.id, error: 'limit_reached' });

@@ -9640,6 +9640,7 @@ const fa: TranslationKeys = {
           accepted: 'پیش‌نویس پایگاه دانش · در ویجت نیست',
           published: 'منتشرشده در مرکز راهنما',
           rejected: 'رد شده',
+          archived: 'بایگانی‌شده · در ویجت نیست',
         },
       },
       error: {

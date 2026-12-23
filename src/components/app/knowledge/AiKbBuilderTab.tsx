@@ -266,9 +266,22 @@ export default function AiKbBuilderTab() {
     }
   };
 
+  /**
+   * Once a draft has an article, the article's status is the one that counts:
+   * it is edited, published, taken back or archived in the editor, and the
+   * draft's own row knows nothing of it.
+   */
+  const draftStatus = (g: AiKbGeneratedDto): string =>
+    g.kb_article_id && g.kb_article_status
+      ? (g.kb_article_status === 'draft' ? 'accepted' : g.kb_article_status)
+      : g.status;
+  /** What "Publish all" still has to put in the widget (the server's own rule: an archived article stays archived). */
+  const awaitsPublish = (g: AiKbGeneratedDto): boolean =>
+    [g.status, draftStatus(g)].every((s) => s === 'pending' || s === 'accepted');
+
   const publishAll = async () => {
     if (!activeJob?.id) return;
-    const eligible = generated.filter((g) => g.status === 'pending' || g.status === 'accepted').length;
+    const eligible = generated.filter(awaitsPublish).length;
     if (!eligible) { toast.info(tr('drafts.none', 'No drafts to publish')); return; }
     if (!window.confirm(tr('drafts.confirmPublishAll', `Publish ${eligible} draft(s)?`, { count: String(eligible) }))) return;
     try {
@@ -288,6 +301,7 @@ export default function AiKbBuilderTab() {
     if (status === 'accepted') return <Badge className="bg-amber-500/10 text-amber-600 border-amber-500/20 text-[10px]">{tr('drafts.status.accepted', 'Saved as KB draft · not in widget')}</Badge>;
     if (status === 'published') return <Badge className="bg-success/10 text-success border-success/20 text-[10px]">{tr('drafts.status.published', 'Published in Help Center')}</Badge>;
     if (status === 'rejected') return <Badge variant="outline" className="text-[10px]">{tr('drafts.status.rejected', 'Rejected')}</Badge>;
+    if (status === 'archived') return <Badge variant="outline" className="text-[10px]">{tr('drafts.status.archived', 'Archived · not in widget')}</Badge>;
     return <Badge variant="outline" className="text-[10px]">{tr(`drafts.status.${status}`, status)}</Badge>;
   };
 
@@ -524,7 +538,7 @@ export default function AiKbBuilderTab() {
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">{tr('drafts.title', 'Generated drafts')}</h3>
-            {generated.some((g) => g.status === 'pending' || g.status === 'accepted') && (
+            {generated.some(awaitsPublish) && (
               <Button size="sm" onClick={publishAll} className="gap-1">
                 <Rocket className="w-3.5 h-3.5" /> {tr('drafts.publishAll', 'Publish all to widget')}
               </Button>
@@ -546,7 +560,7 @@ export default function AiKbBuilderTab() {
                     <div className="flex items-center gap-2">
                       <FileText className="w-4 h-4 text-primary shrink-0" />
                       <div className="text-sm font-semibold text-foreground truncate">{g.title}</div>
-                      {statusBadge(g.status)}
+                      {statusBadge(draftStatus(g))}
                     </div>
                     {g.excerpt && <div className="text-xs text-muted-foreground mt-1 line-clamp-2">{g.excerpt}</div>}
                     {g.public_path && (
@@ -564,12 +578,12 @@ export default function AiKbBuilderTab() {
                         </Button>
                       </>
                     )}
-                    {g.status === 'accepted' && (
+                    {['accepted', 'archived'].includes(draftStatus(g)) && (
                       <Button size="sm" onClick={() => viewAndPublish(g)} disabled={viewingId === g.id} className="gap-1">
                         <Eye className="w-3.5 h-3.5" /> {viewingId === g.id ? tr('drafts.opening', 'Opening…') : tr('drafts.viewAndPublish', 'View and publish')}
                       </Button>
                     )}
-                    {g.status === 'published' && publicHelpUrl(g) && (
+                    {draftStatus(g) === 'published' && publicHelpUrl(g) && (
                       <a
                         href={publicHelpUrl(g)!}
                         target="_blank"

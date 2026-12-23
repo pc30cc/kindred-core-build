@@ -181,6 +181,54 @@ describe('AiKbBuilderTab — access states', () => {
   });
 });
 
+describe('AiKbBuilderTab — drafts and the articles made of them', () => {
+  const at = new Date().toISOString();
+  function draft(id: string, status: string, articleStatus: string | null) {
+    return {
+      id, job_id: 'job-1', title: `Draft ${id}`, slug: id, excerpt: null, locale: 'en',
+      status, kb_article_id: articleStatus ? `a-${id}` : null, suggested_category: null, confidence: null,
+      created_at: at, updated_at: at, kb_article_slug: null, kb_article_locale: 'en',
+      kb_article_status: articleStatus, public_path: articleStatus === 'published' ? `/help/en/a/${id}` : null,
+    };
+  }
+  async function show(generated: ReturnType<typeof draft>[], over: { job?: object; pages?: object[] } = {}) {
+    getSource.mockResolvedValue(makeSource());
+    const job = {
+      id: 'job-1', status: 'completed', progress: 100, created_at: at, processed_pages: 2, total_pages: 2,
+      generated_articles: generated.length, failed_pages: 0, error_code: null, ...over.job,
+    };
+    listJobs.mockResolvedValue({ jobs: [job] });
+    getJob.mockResolvedValue({ job, pages: over.pages ?? [], events: [], generated });
+    render(<AiKbBuilderTab />);
+    await waitFor(() => expect(getJob).toHaveBeenCalled());
+    await screen.findByText(/Latest job/);
+  }
+  const card = async (id: string) => (await screen.findByText(`Draft ${id}`)).closest('.card-elevated') as HTMLElement;
+
+  it('an article published in the editor reads published, and "Publish all" has nothing left to do', async () => {
+    await show([draft('one', 'accepted', 'published')]);
+    const c = await card('one');
+    expect(c.textContent).toMatch(/Published in Help Center/);
+    expect(c.textContent).toMatch(/Open in Help Center/);
+    expect(c.textContent).not.toMatch(/not in widget/);
+    expect(screen.queryByRole('button', { name: /Publish all to widget/i })).toBeNull();
+  });
+
+  it('one taken back in the editor, or archived there, reads so and still opens', async () => {
+    await show([draft('back', 'published', 'draft'), draft('old', 'accepted', 'archived')]);
+    expect((await card('back')).textContent).toMatch(/Saved as KB draft · not in widget.*View and publish/);
+    expect((await card('old')).textContent).toMatch(/Archived · not in widget.*View and publish/);
+    // The server publishes neither of them in bulk.
+    expect(screen.queryByRole('button', { name: /Publish all to widget/i })).toBeNull();
+  });
+
+  it('drafts not published yet can be published together', async () => {
+    await show([draft('new', 'pending', null), draft('edited', 'accepted', 'draft')]);
+    expect((await card('new')).textContent).toMatch(/Generated only · not in widget/);
+    expect(screen.getByRole('button', { name: /Publish all to widget/i })).toBeTruthy();
+  });
+});
+
 describe('AiKbBuilderTab — the language of the articles a scan writes', () => {
   async function startScan() {
     getSource.mockResolvedValue(makeSource());

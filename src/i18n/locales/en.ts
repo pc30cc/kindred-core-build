@@ -9659,6 +9659,7 @@ const en = {
           accepted: 'Saved as KB draft · not in widget',
           published: 'Published in Help Center',
           rejected: 'Rejected',
+          archived: 'Archived · not in widget',
         },
       },
       error: {

@@ -42,6 +42,8 @@ import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { publishTeamEvent } from '../services/realtime/publish.js';
 import { notifyTeamMessage } from '../services/push/index.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
+import { keyPage, readRowsByKey } from '../lib/pagedRows.js';
+import { errorMessage } from '../lib/errorMessage.js';
 import { teamCallChatViews } from '../services/calls/teamCallChat.js';
 import { hiddenMembersFor, areHiddenFromEachOther } from '../services/teamVisibility.js';
 
@@ -84,6 +86,9 @@ type TeamMessageRow = {
 /** The columns a message is read with, and the ones before migration 294 added `call_session_id`. */
 const MESSAGE_COLUMNS_BEFORE_294 = 'id, sender_id, recipient_id, body, attachment_id, reply_to_id, read_at, created_at';
 const MESSAGE_COLUMNS = `${MESSAGE_COLUMNS_BEFORE_294}, call_session_id`;
+
+/** The newest messages /colleagues takes its previews from, all colleagues together. */
+const RECENT_MESSAGES = 500;
 
 /** The visitor-safe attachment shape the team-chat surface renders. */
 type AttachmentSummary = {
@@ -147,7 +152,7 @@ teamChatRouter.get('/colleagues', async (req, res) => {
     const members = (memberRows ?? []).filter((m) => !hidden.has(m.user_id));
 
     const ids = members.map((m) => m.user_id).filter(Boolean);
-    const [{ data: profiles }, { data: msgRows }] = await Promise.all([
+    const [{ data: profiles }, { data: msgRows, error: msgError }, { data: unreadRows, error: unreadError }] = await Promise.all([
       ids.length
         ? sb.from('profiles').select('id, full_name, email, avatar_storage_key').in('id', ids)
         : Promise.resolve({ data: [] }),
@@ -157,12 +162,21 @@ teamChatRouter.get('/colleagues', async (req, res) => {
           .eq('workspace_id', workspaceId)
           .or(`sender_id.eq.${auth.userId},recipient_id.eq.${auth.userId}`)
           .order('created_at', { ascending: false })
-          .limit(500),
+          .limit(RECENT_MESSAGES),
         MESSAGE_COLUMNS,
         MESSAGE_COLUMNS_BEFORE_294,
         ['call_session_id'],
       ),
+      // Every unread message, however old: the window below only holds the
+      // newest messages of all their chats together.
+      readRowsByKey<{ id: string; sender_id: string }>('id', (after, size) => keyPage(sb
+        .from('team_messages')
+        .select('id, sender_id')
+        .eq('workspace_id', workspaceId)
+        .eq('recipient_id', auth.userId)
+        .is('read_at', null), 'id', after, size)),
     ]);
+    if (msgError || unreadError) return res.status(500).json({ error: errorMessage(msgError || unreadError) });
     const msgs = (msgRows ?? []) as TeamMessageRow[];
 
     await hydrateUserAvatars(config, (profiles ?? []));
@@ -173,9 +187,29 @@ teamChatRouter.get('/colleagues', async (req, res) => {
     for (const m of msgs) {
       const peer = m.sender_id === auth.userId ? m.recipient_id : m.sender_id;
       if (!lastByPeer.has(peer)) lastByPeer.set(peer, m);
-      if (m.recipient_id === auth.userId && !m.read_at) {
-        unreadByPeer.set(peer, (unreadByPeer.get(peer) ?? 0) + 1);
-      }
+    }
+    for (const m of unreadRows) unreadByPeer.set(m.sender_id, (unreadByPeer.get(m.sender_id) ?? 0) + 1);
+
+    // A full window may leave out a colleague written to longer ago: their
+    // last message is read on its own.
+    const older = msgs.length < RECENT_MESSAGES ? [] : ids.filter((id) => id !== auth.userId && !lastByPeer.has(id));
+    for (let i = 0; i < older.length; i += 10) {
+      await Promise.all(older.slice(i, i + 10).map(async (peer) => {
+        const { data, error } = await readWithColumnFallback(
+          (columns) => sb.from('team_messages')
+            .select(columns)
+            .eq('workspace_id', workspaceId)
+            .or(`and(sender_id.eq.${auth.userId},recipient_id.eq.${peer}),and(sender_id.eq.${peer},recipient_id.eq.${auth.userId})`)
+            .order('created_at', { ascending: false })
+            .limit(1),
+          MESSAGE_COLUMNS,
+          MESSAGE_COLUMNS_BEFORE_294,
+          ['call_session_id'],
+        );
+        if (error) throw error;
+        const last = ((data ?? []) as TeamMessageRow[])[0];
+        if (last) lastByPeer.set(peer, last);
+      }));
     }
 
     // Preview rows need to say "sent a photo/voice message" instead of an

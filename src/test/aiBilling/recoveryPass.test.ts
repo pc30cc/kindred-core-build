@@ -9,6 +9,8 @@
  *     only a run that is still RUNNING is touched;
  *   - RECONCILED is for a run whose usage the provider counted and that was
  *     priced: an estimate or a missing price keeps its label.
+ *
+ * And the top-up of a reservation: what was asked for and granted is enough.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -69,11 +71,14 @@ const rpc = vi.fn(async (fn: string, args: Row): Promise<{ data: any; error: any
     run.status = 'SETTLED';
     return { data: { settlement_id: `set-${run.id}`, charged: Number(args.p_customer_charge_irr), replayed: false }, error: null };
   }
+  // The column is NUMERIC(24,6): exactly what was asked for is added.
+  if (fn === 'ai_topup_reservation') return { data: Number(args.p_delta), error: null };
   return { data: fn === 'ai_expire_lots' ? 0 : null, error: null };
 });
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({ from: query, rpc }) }));
 
 const { runAiBillingRecovery, hasRecoveryWork } = await import('../../../server/services/ai-billing/recovery.js');
+const { ensureBudgetForNextStep } = await import('../../../server/services/ai-billing/runContext.js');
 
 const config = {} as any;
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
@@ -228,5 +233,26 @@ describe('RECONCILED', () => {
     expect(await hasRecoveryWork(config)).toBe(false);
     tables.ai_runs.push(settled('run-3', { unresolved_reason: 'INGESTION_CONFLICT' }));
     expect(await hasRecoveryWork(config)).toBe(true);
+  });
+});
+
+describe('the top-up before the next step', () => {
+  const ctx = (used: bigint) => ({
+    runId: 'run-1', workspaceId: 'ws-1', mode: 'ENFORCED', reservationId: 'r1', sellMultiplier: '1.37',
+    totals: { providerCostUsd: 0n, internalCostIrr: used },
+  }) as any;
+
+  it('granted in full is enough, whatever the need has beyond the six stored decimals', async () => {
+    tables.workspace_ai_reservations = [reservation('r1', { amount: '100' })];
+    for (let i = 1; i <= 40; i += 1) {
+      await ensureBudgetForNextStep(config, ctx(BigInt(i) * 123_456_789_123n), '1000.000001');
+    }
+    expect(rpc.mock.calls.filter(([fn]) => fn === 'ai_topup_reservation')).toHaveLength(40);
+  });
+
+  it('that comes short still refuses the step', async () => {
+    tables.workspace_ai_reservations = [reservation('r1', { amount: '100' })];
+    rpc.mockImplementationOnce(async (_fn, args) => ({ data: Number(args.p_delta) - 0.000001, error: null }));
+    await expect(ensureBudgetForNextStep(config, ctx(0n), '1000')).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
   });
 });

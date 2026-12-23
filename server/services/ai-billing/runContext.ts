@@ -582,9 +582,11 @@ export async function ensureBudgetForNextStep(
   const reserved = D.fromString(String(row.amount ?? '0'));
   const needed = D.add(applyMultiplier(ctx.totals.internalCostIrr, ctx), D.fromString(expectedIrr));
   if (needed <= reserved) return;
-  const delta = D.sub(needed, reserved);
-  const added = await ledger.topupReservation(config, ctx.runId, D.toStoredIrr(delta));
-  if (D.fromString(String(added ?? 0)) < delta) {
+  // Asked for and compared in the wallet's precision (six decimals): what was
+  // granted in full is enough.
+  const asked = D.toStoredIrr(D.sub(needed, reserved));
+  const added = await ledger.topupReservation(config, ctx.runId, asked);
+  if (D.fromString(String(added ?? 0)) < D.fromString(asked)) {
     throw new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted before the next billable step', 403);
   }
 }

@@ -178,9 +178,6 @@ export interface IndexedProductRow {
  * present in the row. Left in, one filler word is enough to match nothing:
  * "هدفون" finds two products, "هدفون & خوب" finds none.
  */
-/** Row window of the category count without its function (categoriesOfWindow). */
-const CATEGORY_SCAN_ROWS = 500;
-
 const QUESTION_WORDS = new Set([
   // Persian fillers, pronouns, particles and question words.
   'یه', 'یک', 'این', 'اون', 'آن', 'رو', 'را', 'از', 'با', 'به', 'در', 'که', 'تا', 'و', 'یا',
@@ -291,25 +288,18 @@ async function rankedCandidates(
   filters: ProductSearchFilters,
 ): Promise<IndexedProductRow[] | null> {
   const words = searchWords(filters.text);
-  let result: { data: unknown; error: { message: string; code?: string } | null };
-  try {
-    result = await getServiceClient(config)
-      .rpc('commerce_search_products', {
-        p_connection_id: connectionId,
-        p_words: words,
-        p_compounds: joinedPairs(words),
-        p_min_price_minor: filters.minPrice ? Number(filters.minPrice.amountMinor) : null,
-        p_max_price_minor: filters.maxPrice ? Number(filters.maxPrice.amountMinor) : null,
-        p_in_stock_only: !!filters.inStockOnly,
-        p_category_slug: filters.categorySlug || null,
-        p_limit: SEARCH_WINDOW,
-      })
-      .select(PRODUCT_COLUMNS);
-  } catch {
-    // A data layer that cannot call it at all: the plain query.
-    return null;
-  }
-  const { data, error } = result;
+  const { data, error } = await getServiceClient(config)
+    .rpc('commerce_search_products', {
+      p_connection_id: connectionId,
+      p_words: words,
+      p_compounds: joinedPairs(words),
+      p_min_price_minor: filters.minPrice ? Number(filters.minPrice.amountMinor) : null,
+      p_max_price_minor: filters.maxPrice ? Number(filters.maxPrice.amountMinor) : null,
+      p_in_stock_only: !!filters.inStockOnly,
+      p_category_slug: filters.categorySlug || null,
+      p_limit: SEARCH_WINDOW,
+    })
+    .select(PRODUCT_COLUMNS);
   if (error) {
     if (isMissingFunction(error)) return null;
     throw new Error(`product search failed: ${error.message}`);
@@ -349,7 +339,7 @@ export async function searchIndexedProducts(
     // `to_tsquery` syntax (no `type`), so `|` is the OR operator; the terms
     // are already stripped to letters and digits, so nothing here can inject
     // query syntax.
-    query = query.textSearch('search_text', [...new Set([...terms, ...terms.map(kbFold)])].join(' | '), { config: 'simple' });
+    query = query.textSearch('search_text', [...new Set([...terms, ...terms.map(kbFold)])].filter(Boolean).join(' | '), { config: 'simple' });
   }
   if (filters.minPrice) query = query.gte('effective_price_minor', Number(filters.minPrice.amountMinor));
   if (filters.maxPrice) query = query.lte('effective_price_minor', Number(filters.maxPrice.amountMinor));
@@ -417,6 +407,9 @@ export async function listIndexedCategories(
   return (data as Array<{ name: string; slug: string | null; product_count: number }>)
     .map((row) => ({ name: row.name, slug: row.slug, productCount: row.product_count }));
 }
+
+/** Row window of the category count without its function. */
+const CATEGORY_SCAN_ROWS = 500;
 
 /**
  * The same from a bounded window of rows, for a database without the function

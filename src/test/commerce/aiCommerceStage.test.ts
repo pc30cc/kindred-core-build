@@ -67,28 +67,30 @@ const gatewayDeadlines: Array<number | undefined> = [];
 // the ORing + re-ranking under test happen in searchIndexedProducts itself.
 type IndexRow = ReturnType<typeof row>;
 
-interface FakeQueryBuilder {
-  [method: string]: unknown;
-  _q: string | undefined;
-}
+type FakeQueryBuilder = Record<string, unknown>;
+
+const plain = (v: string) => v.replace(/\u200c/g, '');
+const holds = (r: IndexRow, term: string) => plain(`${r.title} ${r.short_description} ${r.sku}`).includes(plain(term));
 
 function fakeClient() {
   const builder: FakeQueryBuilder = {
     select: () => builder, eq: () => builder, is: () => builder, in: () => builder,
     gte: () => builder, lte: () => builder, contains: () => builder,
-    textSearch: (_c: string, q: string) => { builder._q = q; return builder; },
-    _q: undefined as string | undefined,
     order: () => builder, limit: () => builder,
     maybeSingle: async () => ({ data: null, error: null }),
-    then: (resolve: (result: { data: IndexRow[]; error: null; count: number }) => unknown) => {
-      const q: string = builder._q ?? '';
-      const terms = q.split('|').map((t) => t.trim()).filter(Boolean);
-      const hay = (r: IndexRow) => `${r.title} ${r.short_description} ${r.sku}`;
-      const data = terms.length ? INDEX_ROWS.filter((r) => terms.some((t) => hay(r).includes(t))) : INDEX_ROWS;
-      return resolve({ data, error: null, count: data.length });
-    },
+    then: (resolve: (result: { data: IndexRow[]; error: null; count: number }) => unknown) =>
+      resolve({ data: INDEX_ROWS, error: null, count: INDEX_ROWS.length }),
   };
-  return { from: () => builder, rpc: async () => ({ data: null, error: null }) };
+  return {
+    from: () => builder,
+    // commerce_search_products: the rows holding any of the words.
+    rpc: (_fn: string, args: { p_words: string[]; p_compounds: string[] }) => ({
+      select: async () => ({
+        data: INDEX_ROWS.filter((r) => [...args.p_words, ...args.p_compounds].some((term) => holds(r, term))),
+        error: null,
+      }),
+    }),
+  };
 }
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));

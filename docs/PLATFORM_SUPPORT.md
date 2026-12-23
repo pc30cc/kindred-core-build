@@ -91,10 +91,10 @@ own inbox, with the tools it already has.
     operator's language.
 - **The operator is the conversation's contact** in the support workspace:
   - Their name, email and photo come from their profile and follow it.
-  - A contact the team already keeps under the same email is adopted rather
-    than duplicated, unless somebody else holds it: a website visitor
-    (`metadata.visitor_id`), another channel's user or another operator. An
-    address a visitor only typed in the widget
+  - A contact the team already keeps under the same email (in capitals or
+    not) is adopted rather than duplicated, unless somebody else holds it: a
+    website visitor (`metadata.visitor_id`), another channel's user or another
+    operator. An address a visitor only typed in the widget
     (`metadata.unverified_email`) goes to the operator's contact; any other
     stays on the contact that has it, and the operator's is kept without one
     (the requester card always shows it).

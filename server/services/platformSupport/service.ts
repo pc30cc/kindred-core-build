@@ -393,10 +393,27 @@ async function ensureRequesterContact(sb: ServiceClient, supportWorkspaceId: str
       .contains('metadata', { channel_identity: identity })
       .limit(1)
       .maybeSingle()).data as ContactRow | null;
+  /**
+   * The address as the workspace's contact spells it: the team may have typed
+   * or imported it with capitals, and a contact is unique by the address, not
+   * by its spelling.
+   */
+  const asTheTeamSpellsIt = async (email: string): Promise<string> => {
+    const { data } = await sb
+      .from('contacts')
+      .select('email')
+      .eq('workspace_id', supportWorkspaceId)
+      // A pattern that matches this address only; `*`, which is always a
+      // wildcard in one, becomes any single character and is compared below.
+      .ilike('email', email.replace(/[\\%_]/g, '\\$&').replace(/\*/g, '_'))
+      .limit(5);
+    const rows = (data ?? []) as Array<{ email: string | null }>;
+    return rows.find((row) => row.email?.toLowerCase() === email)?.email ?? email;
+  };
   /** Who has their email on their contact, once a visitor's typed claim to it is given up. */
   const emailHolder = async (ownContactId: string | null) =>
     requester.email
-      ? findContactByProvenIdentifiers(sb, supportWorkspaceId, requester.email, null, ownContactId)
+      ? findContactByProvenIdentifiers(sb, supportWorkspaceId, await asTheTeamSpellsIt(requester.email), null, ownContactId)
       : null;
   const findByEmail = async () => {
     const holder = await emailHolder(null);

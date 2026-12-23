@@ -20,8 +20,11 @@ function field(value: unknown, key: string): unknown {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
 }
 
+/** An email as the contacts' unique index compares it: lower(btrim(email)). */
+const emailKey = (row: Row): string => String(row.email ?? '').trim().toLowerCase();
+
 const UNIQUE: Record<string, (a: Row, b: Row) => boolean> = {
-  contacts: (a, b) => a.workspace_id === b.workspace_id && !!a.email && a.email === b.email,
+  contacts: (a, b) => a.workspace_id === b.workspace_id && !!emailKey(a) && emailKey(a) === emailKey(b),
   conversation_messages: (a, b) =>
     a.conversation_id === b.conversation_id &&
     !!field(a.metadata, 'client_message_id') &&
@@ -128,8 +131,14 @@ class Query implements PromiseLike<Result> {
     return this.eq(column, value);
   }
   or(_expression: string) { return this; }
+  /** `%`, `*` (the data layer reads it as `%`) and `_` are wildcards; a backslash takes the next character literally. */
   ilike(column: string, pattern: string) {
-    const re = new RegExp(`^${pattern.replace(/%/g, '.*')}$`, 'i');
+    const source = pattern.replace(/\\([\s\S])|[%*_]|[^%*_\\]/g, (token, literal?: string) => {
+      if (literal === undefined && (token === '%' || token === '*')) return '[\\s\\S]*';
+      if (literal === undefined && token === '_') return '[\\s\\S]';
+      return (literal ?? token).replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+    });
+    const re = new RegExp(`^${source}$`, 'i');
     this.filters.push((r) => re.test(String(read(r, column) ?? '')));
     return this;
   }

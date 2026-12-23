@@ -448,6 +448,35 @@ describe('the operator as the team\'s contact', () => {
     expect(meta(contactOf(conversation.id))).toMatchObject({ platform_user_id: userId, city: 'Shiraz' });
   });
 
+  it('is that contact however the team spelled the address', async () => {
+    const { userId } = operator('Ali Karimi', 'ali.karimi@customer.example');
+    const kept = addContact({ name: 'A. Karimi', email: 'Ali.Karimi@Customer.example', metadata: { source: 'import' } });
+    const { conversation } = await say(userId, 'hello');
+    expect(contacts()).toHaveLength(1);
+    expect(contactOf(conversation.id)).toMatchObject({ id: kept.id, name: 'Ali Karimi', email: 'Ali.Karimi@Customer.example' });
+    expect(meta(contactOf(conversation.id))).toMatchObject({ platform_user_id: userId, source: 'platform_support' });
+    await say(userId, 'and one more', nextId(), { conversationId: conversation.id });
+    expect(contacts()).toHaveLength(1);
+    // Another address is another person, whatever characters it holds.
+    const other = operator('A. B.', 'a_b@customer.example');
+    const lookalike = addContact({ name: 'Somebody', email: 'AxB@customer.example' });
+    const second = await say(other.userId, 'hello');
+    expect(contactOf(second.conversation.id)).toMatchObject({ name: 'A. B.', email: other.email });
+    expect(lookalike).toMatchObject({ name: 'Somebody', email: 'AxB@customer.example', metadata: {} });
+  });
+
+  it('follows their profile while somebody else\'s contact holds the address in capitals', async () => {
+    const { userId } = operator('Sara Ahmadi', 'sara.a@customer.example');
+    const theirs = addContact({ name: 'Somebody', email: 'Sara.A@customer.example', metadata: { source: 'widget', visitor_id: 'visitor-3' } });
+    const { conversation } = await say(userId, 'hello');
+    expect(contactOf(conversation.id)).toMatchObject({ name: 'Sara Ahmadi', email: null });
+    db.table('profiles').find((p) => p.id === userId)!.full_name = 'Sara A.';
+    await say(userId, 'again', nextId(), { conversationId: conversation.id });
+    expect(contactOf(conversation.id)).toMatchObject({ name: 'Sara A.', email: null });
+    expect(theirs).toMatchObject({ name: 'Somebody', email: 'Sara.A@customer.example' });
+    expect(contacts()).toHaveLength(2);
+  });
+
   it('is never a website visitor\'s, who only typed that email: theirs is a new one, and the address goes to it', async () => {
     const { userId, email } = operator();
     const visitor = addContact({ name: 'Somebody', email, metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email } });

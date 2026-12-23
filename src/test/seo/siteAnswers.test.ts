@@ -1,0 +1,166 @@
+/**
+ * What a crawl says about a site by how its addresses answer. The worker's
+ * pipeline and its transports (redirects, scope, robots.txt) are the real
+ * ones; only the database, the DNS and the sockets are faked.
+ *
+ *   · an address that only redirects is kept as a redirect: the page it leads
+ *     to is audited once, under its own address, and never as a second page
+ *     with the same title.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
+
+process.env.WORKER_ID = 'worker-1';
+
+const WS = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const SITE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const USER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+type Row = Record<string, unknown>;
+interface Answer { status?: number; location?: string; body?: string; type?: string; headers?: Record<string, string>; error?: string }
+
+let tables: FakeTables;
+let fakeSb: ReturnType<typeof makeFakeSupabase>;
+/** The network: address → its answer. Anything else on a known host is a 404. */
+let network: Record<string, Answer>;
+let limits: Record<string, number>;
+const asked: string[] = [];
+
+/** Hosts the network knows have a public address, others have no DNS record. */
+const lookupImpl = async (host: string) => {
+  if (!Object.keys(network).some((url) => new URL(url).hostname === host)) throw new Error('ENOTFOUND');
+  return [{ address: '93.184.216.34', family: 4 }];
+};
+const fetchImpl = (async (input: string) => {
+  const url = String(input);
+  asked.push(url);
+  const host = new URL(url).origin;
+  const answer = network[url] ?? network[`${host}/*`] ?? { status: 404, body: '' };
+  if (answer.error) throw new Error(answer.error);
+  return new Response(answer.location ? null : answer.body ?? '', {
+    status: answer.status ?? (answer.location ? 301 : 200),
+    headers: { 'content-type': answer.type ?? 'text/html', ...(answer.location ? { location: answer.location } : {}), ...answer.headers },
+  });
+}) as unknown as typeof fetch;
+
+vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
+vi.mock('../../../server/middleware/featureGating.js', () => ({ getWorkspacePlanInfo: vi.fn(async () => null) }));
+vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', async (orig) => {
+  const real = await orig<typeof import('../../../server/services/ai-agent/crawler/safeCrawlFetch.js')>();
+  return { ...real, safeCrawlFetch: (url: string, opts: Parameters<typeof real.safeCrawlFetch>[1]) => real.safeCrawlFetch(url, { ...opts, lookupImpl, fetchImpl }) };
+});
+vi.mock('../../../server/services/seo/crawler/seoFetch.js', async (orig) => {
+  const real = await orig<typeof import('../../../server/services/seo/crawler/seoFetch.js')>();
+  return { ...real, seoFetch: (url: string, opts: Parameters<typeof real.seoFetch>[1]) => real.seoFetch(url, { ...opts, lookupImpl, fetchImpl }) };
+});
+
+const { createCrawl, listCrawlPages, listCrawlIssues, listCrawlLinks, getIssueAffectedUrls } = await import('../../../server/services/seo/crawlService.js');
+const { tick } = await import('../../../worker/seo-crawler/index.js');
+
+const config = {} as unknown as Parameters<typeof createCrawl>[0];
+
+const page = (title: string, ...links: string[]): Answer => ({
+  body: `<html><head><title>${title}</title><meta name="description" content="About ${title}"></head>`
+    + `<body><h1>${title}</h1>${links.map((to) => `<a href="${to}">x</a>`).join(' ')}</body></html>`,
+});
+const text = (body: string): Answer => ({ body, type: 'text/plain' });
+
+/** Each case has a domain of its own: robots.txt rules are kept for a while. */
+let domainCount = 0;
+let domain: string;
+
+/** One audit of the site, through the worker's own poll until its job is over. */
+async function audit() {
+  for (const row of tables.seo_crawls) row.created_at = new Date(Date.parse(String(row.created_at)) - 25 * 3_600_000).toISOString();
+  const { id } = await createCrawl(config, { workspaceId: WS, siteId: SITE, userId: USER });
+  const crawl = tables.seo_crawls.find((c) => c.id === id)!;
+  Object.assign(crawl.limits, limits);
+  while (await tick(config)) { /* until nothing is queued */ }
+  const { pages } = await listCrawlPages(config, WS, id, { limit: 200 });
+  const { issues } = await listCrawlIssues(config, WS, id, { limit: 200 });
+  const { links } = await listCrawlLinks(config, WS, id, { limit: 200 });
+  return {
+    id, crawl, links,
+    pages: Object.fromEntries((pages as Row[]).map((p) => [String(p.url), p])),
+    affected: async (type: string) => {
+      const issue = (issues as Row[]).find((i) => i.issue_type === type);
+      return issue ? (await getIssueAffectedUrls(config, WS, id, String(issue.id), { limit: 200 })).urls.map((u: Row) => String(u.url)).sort() : null;
+    },
+  };
+}
+
+beforeEach(() => {
+  domain = `site${++domainCount}.example`;
+  tables = {
+    workspace_domains: [{ id: SITE, workspace_id: WS, domain, verified: false, is_primary: true, created_at: new Date().toISOString() }],
+    background_jobs: [], seo_crawls: [], seo_sitemaps: [], seo_crawl_summaries: [],
+  };
+  fakeSb = makeFakeSupabase(tables);
+  network = {};
+  limits = { seo_crawl_delay_ms: 0 };
+  asked.length = 0;
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+
+describe('an address that redirects', () => {
+  it('is a redirect in the report, and its page is audited once', async () => {
+    const at = (path: string) => `https://${domain}${path}`;
+    network = {
+      [at('/')]: page('Home', '/a', '/old', '/older', `http://${domain}/b`),
+      [at('/a')]: page('Page A', '/'),
+      [at('/old')]: { location: '/a' },
+      [at('/older')]: { status: 302, location: '/only-here/' },
+      [at('/only-here/')]: page('Only here', '/deeper'),
+      [at('/deeper')]: page('Deeper'),
+      [`http://${domain}/b`]: { location: at('/b') },
+      [at('/b')]: page('Page B'),
+    };
+    const report = await audit();
+    for (const type of ['duplicate_title', 'duplicate_meta_description', 'duplicate_h1', 'not_https']) {
+      expect([type, await report.affected(type)]).toEqual([type, null]);
+    }
+    // One address, one row: the page has the content, the redirect its status.
+    expect(report.pages[at('/old')]).toMatchObject({ http_status: 301, final_url: at('/a'), redirect_chain: [{ url: at('/old'), status: 301 }] });
+    expect(report.pages[at('/old')].title).toBeUndefined();
+    expect(report.pages[at('/older')]).toMatchObject({ http_status: 302, final_url: at('/only-here/'), depth: 1 });
+    expect(report.pages[at('/only-here')]).toMatchObject({ http_status: 200, title: 'Only here', redirect_chain: [], depth: 1 });
+    expect(report.pages[at('/deeper')]).toMatchObject({ title: 'Deeper', depth: 2 });
+    // What a page must have is not asked of a redirect.
+    expect(await report.affected('missing_title')).toBeNull();
+    expect(await report.affected('missing_canonical')).toEqual(['/', '/a', '/b', '/deeper', '/only-here'].map(at).sort());
+    // Six addresses were read, five of them are pages: the plan counts pages.
+    expect(report.crawl).toMatchObject({ status: 'completed', pages_crawled: 5, pages_failed: 0 });
+    expect(asked.filter((url) => url === at('/only-here/'))).toHaveLength(1);
+    // A link to a redirect works.
+    expect(report.links.filter((l) => l.is_broken)).toEqual([]);
+  });
+
+  it('to an address that slash or tracking alone tells apart is the page itself', async () => {
+    const at = (path: string) => `https://${domain}${path}`;
+    network = { [at('/')]: page('Home', '/about'), [at('/about')]: { location: '/about/' }, [at('/about/')]: page('About', '/') };
+    const { pages, crawl } = await audit();
+    expect(Object.keys(pages).sort()).toEqual([at('/'), at('/about')]);
+    expect(pages[at('/about')]).toMatchObject({ http_status: 200, title: 'About' });
+    expect(crawl.pages_crawled).toBe(2);
+  });
+
+  it('that leads to an error is a broken link, as before', async () => {
+    const at = (path: string) => `https://${domain}${path}`;
+    network = { [at('/')]: page('Home', '/old'), [at('/old')]: { location: '/gone' } };
+    const report = await audit();
+    expect(await report.affected('http_4xx')).toEqual([at('/old')]);
+    expect(await report.affected('broken_internal_links')).toEqual([at('/')]);
+  });
+
+  it('to a page robots.txt closes leaves that page unread', async () => {
+    const at = (path: string) => `https://${domain}${path}`;
+    network = {
+      [at('/robots.txt')]: text('User-agent: *\nDisallow: /private\n'),
+      [at('/')]: page('Home', '/old'), [at('/old')]: { location: '/private' }, [at('/private')]: page('Private', '/secret'),
+    };
+    const report = await audit();
+    expect(await report.affected('robots_blocked')).toEqual([at('/private')]);
+    expect(report.pages[at('/private')].title).toBeUndefined();
+    expect(report.pages[at('/secret')]).toBeUndefined();
+  });
+});

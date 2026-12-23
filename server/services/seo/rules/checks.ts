@@ -13,9 +13,14 @@ function issue(partial: RawIssue): RawIssue[] {
   return partial.affectedUrls.length ? [partial] : [];
 }
 
-/** Pages that may rank: read, and not closed to search. What gave no page (a PDF, say) has no title to miss. */
+/** An address that only leads to another one of the site: the page is that one's, with all there is to say of it. */
+function isRedirect(p: SeoPageForRules): boolean {
+  return !p.fetchError && p.httpStatus !== null && p.httpStatus >= 300 && p.httpStatus < 400;
+}
+
+/** Pages that may rank: read, and not closed to search. What gave no page (a PDF, a redirect) has no title to miss. */
 function indexableCandidates(pages: SeoPageForRules[]): SeoPageForRules[] {
-  return pages.filter((p) => !p.fetchError && p.httpStatus !== null && p.httpStatus < 400 && p.isIndexable);
+  return pages.filter((p) => !p.fetchError && !isRedirect(p) && p.httpStatus !== null && p.httpStatus < 400 && p.isIndexable);
 }
 
 const serverErrors: Rule = ({ pages }) => {
@@ -353,8 +358,8 @@ const missingTwitterCard: Rule = ({ pages }) => {
  */
 function everyKnownPageVisited({ pages, links, sitemapUrls, sitemapUrlsNotCrawledCount }: RuleContext): boolean {
   // `sitemapUrls` is a sample on a very large site. The count is of the whole
-  // sitemap; pages that were visited but did not open are part of it.
-  if (sitemapUrlsNotCrawledCount > pages.filter((p) => p.fetchError).length) return false;
+  // sitemap; addresses that were visited but gave no page are part of it.
+  if (sitemapUrlsNotCrawledCount > pages.filter((p) => p.fetchError || isRedirect(p)).length) return false;
   const visited = new Set(pages.map((p) => p.normalizedUrl));
   return sitemapUrls.every((url) => visited.has(url))
     && links.every((l) => l.isExternal || !l.targetNormalizedUrl || visited.has(l.targetNormalizedUrl));

@@ -15,6 +15,11 @@
  *     DNS/IP on every redirect hop (SSRF + DNS-rebinding protection) — see
  *     seoFetch.ts's header comment for the full guarantee list.
  *
+ * One address, one page: an address that only redirects is kept as the
+ * redirect it is, and the page it leads to is audited once, under its own
+ * address, however many addresses lead there. `pagesCrawled` and the plan's
+ * page limit count pages, not redirects.
+ *
  * Limits (`SeoCrawlLimits`, plan-resolved, never trusted from the client)
  * bound pages, depth, wall-clock duration, per-response bytes, total bytes,
  * per-request timeout and inter-request delay — no single site can occupy a
@@ -71,6 +76,7 @@ export interface CrawlSiteResult {
   pagesDiscovered: number;
   pagesCrawled: number;
   pagesFailed: number;
+  /** Addresses that were not read as a page: closed by robots.txt, or only a redirect to one. */
   pagesSkipped: number;
   robotsSummary: RobotsInfo;
   sitemapSummary: SitemapCoverage;
@@ -134,10 +140,12 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const sitemapUrls = new Set(sitemapResults.flatMap((sm) => sm.urls));
 
   const seen = new Set<string>();
+  /** True for the one that comes first: every address is visited once. */
+  const claim = (url: string): boolean => !seen.has(url) && !!seen.add(url);
   const queue: QueueItem[] = [];
   const rootCanon = canonicalize(args.canonicalUrl);
   const rootUrl = rootCanon.ok && rootCanon.url ? rootCanon.url : args.canonicalUrl;
-  seen.add(rootUrl);
+  claim(rootUrl);
   queue.push({ url: rootUrl, level: 0, discoveredVia: 'start' });
 
   // Seed additional sitemap-declared URLs so pages with no internal inlink
@@ -146,8 +154,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   let seeded = 0;
   for (const u of sitemapUrls) {
     if (seeded >= sitemapSeedBudget) break;
-    if (seen.has(u)) continue;
-    seen.add(u);
+    if (!claim(u)) continue;
     queue.push({ url: u, level: 0, discoveredVia: 'sitemap' });
     seeded++;
   }
@@ -187,19 +194,22 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     const batchSize = Math.max(1, Math.min(limits.seo_crawl_concurrency, limits.seo_max_pages_per_crawl - pagesCrawled));
     const batch = queue.splice(0, batchSize);
 
-    const outcomes = await Promise.all(batch.map((item) => processPage(args, item, clicks.get(item.url) ?? null, canonicalHost, robotsRules, siteId)));
+    const outcomes = await Promise.all(batch.map((item) => processPage(args, item, clicks.get(item.url) ?? null, canonicalHost, robotsRules, siteId, claim)));
 
     for (let i = 0; i < outcomes.length; i++) {
       const outcome = outcomes[i];
       const item = batch[i];
       totalBytes += outcome.responseBytes;
+      const known = clicks.get(item.url);
+      // The page a redirect leads to is as far as the address redirecting.
+      if (known !== undefined && (clicks.get(outcome.normalizedUrl) ?? Infinity) > known) clicks.set(outcome.normalizedUrl, known);
       if (outcome.status === 'skipped') { pagesSkipped++; continue; }
       if (outcome.status === 'failed') { pagesFailed++; continue; }
 
       pagesCrawled++;
       crawledNormalizedUrls.add(outcome.normalizedUrl);
+      if (outcome.normalizedUrl !== item.url) pagesSkipped++;
 
-      const known = clicks.get(item.url);
       if (known !== undefined) {
         for (const link of outcome.internalLinks) {
           if ((clicks.get(link) ?? Infinity) > known + 1) clicks.set(link, known + 1);
@@ -210,7 +220,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
         for (const link of outcome.internalLinks) {
           if (seen.has(link)) continue;
           if (pagesCrawled + queue.length >= limits.seo_max_pages_per_crawl) break;
-          seen.add(link);
+          claim(link);
           queue.push({ url: link, level: level + 1, discoveredVia: 'link' });
         }
       }
@@ -253,6 +263,7 @@ function redirectsToAnotherSite(res: SeoFetchResult, canonicalHost: string): boo
 
 interface PageOutcome {
   status: 'crawled' | 'failed' | 'skipped';
+  /** The address asked for, or the page's own when that one only redirects to it. */
   normalizedUrl: string;
   responseBytes: number;
   internalLinks: string[];
@@ -266,6 +277,8 @@ async function processPage(
   canonicalHost: string,
   robotsRules: { allow: string[]; disallow: string[] },
   siteId: string | null,
+  /** Takes an address for this visit; false when it is another one's already. */
+  claim: (url: string) => boolean,
 ): Promise<PageOutcome> {
   const limits = args.limits;
   const normalizedForDefense = canonicalize(item.url);
@@ -277,13 +290,16 @@ async function processPage(
     return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
   }
 
-  // A robots.txt rule is a prefix of the path and its query (`Disallow: /?s=`).
-  let path = '/';
-  try { const u = new URL(url); path = u.pathname + u.search; } catch { /* keep default */ }
-  if (!isPathAllowedByRobots(path, robotsRules)) {
-    await persist(args, url, url, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
-    return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
-  }
+  /** Records an address robots.txt closes to crawlers; false when it is open. */
+  const closed = async (address: string): Promise<boolean> => {
+    // A robots.txt rule is a prefix of the path and its query (`Disallow: /?s=`).
+    let path = '/';
+    try { const u = new URL(address); path = u.pathname + u.search; } catch { /* keep default */ }
+    if (isPathAllowedByRobots(path, robotsRules)) return false;
+    await persist(args, address, address, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
+    return true;
+  };
+  if (await closed(url)) return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
 
   const res = await seoFetch(url, {
     userAgent: args.userAgent,
@@ -308,6 +324,22 @@ async function processPage(
     return { status: 'failed', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks: [] };
   }
 
+  // Where the redirects led, when that is another address of the site and not
+  // the same one written differently (a slash at the end, a tracking code).
+  const landing = res.redirectChain.length ? canonicalize(res.finalUrl).url ?? url : url;
+  if (landing !== url) {
+    await persist(args, url, res.finalUrl, {
+      discovered_via: item.discoveredVia,
+      depth,
+      http_status: res.redirectChain[0].status,
+      response_time_ms: res.responseTimeMs,
+      redirect_chain: res.redirectChain,
+    }, siteId, []);
+    if (!claim(landing) || await closed(landing)) {
+      return { status: 'skipped', normalizedUrl: landing, responseBytes: res.contentLength || 0, internalLinks: [] };
+    }
+  }
+
   const parsed = parseHtml(res.html, res.finalUrl || url);
   const isHttps = new URL(res.finalUrl || url).protocol === 'https:';
   const hasMixedContent = isHttps && /\s(?:src|href)\s*=\s*["']http:\/\//i.test(res.html);
@@ -319,7 +351,7 @@ async function processPage(
   if (parsed.canonicalUrl) {
     const canon = canonicalize(parsed.canonicalUrl);
     if (!canon.ok || !canon.url) canonicalStatus = 'invalid';
-    else canonicalStatus = canon.url === url ? 'self' : 'points_elsewhere';
+    else canonicalStatus = canon.url === landing ? 'self' : 'points_elsewhere';
   }
 
   const internalLinks: string[] = [];
@@ -342,14 +374,15 @@ async function processPage(
     });
   }
 
-  await persist(args, url, res.finalUrl || url, {
+  await persist(args, landing, res.finalUrl || url, {
     discovered_via: item.discoveredVia,
     depth,
     http_status: res.status ?? null,
     content_type: res.contentType || null,
-    response_time_ms: res.responseTimeMs,
+    // The redirects, and the time they took, are the other address's.
+    response_time_ms: landing === url ? res.responseTimeMs : res.lastHopMs ?? res.responseTimeMs,
     response_bytes: res.contentLength || null,
-    redirect_chain: res.redirectChain,
+    redirect_chain: landing === url ? res.redirectChain : [],
     title: parsed.title,
     title_length: parsed.title?.length ?? null,
     meta_description: parsed.metaDescription,
@@ -380,7 +413,7 @@ async function processPage(
     crawled_at: new Date().toISOString(),
   }, siteId, linkRows);
 
-  return { status: 'crawled', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks };
+  return { status: 'crawled', normalizedUrl: landing, responseBytes: res.contentLength || 0, internalLinks };
 }
 
 /**

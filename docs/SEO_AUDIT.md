@@ -70,6 +70,13 @@ the actual crawl happens in a separate worker process/container.
   (`redirect_external`), is not opened and is not broken. The verdict is this
   crawl's: a link whose target was not visited this time has none
   (`isBrokenTarget`, `finalizeCanonicalLinkGraph`).
+- **Redirects**: an address that only redirects to another one of the site is
+  stored as that redirect (its own status, `final_url`, `redirect_chain`), with
+  no title or content. The page it leads to is audited once, under its own
+  address, whatever leads there: `http://` and `https://`, or the bare domain
+  and www, are never two pages with one title. `pages_crawled` and the plan's
+  page limit count pages, not redirects. An address that differs only by a
+  slash at the end or a tracking code is the same address.
 - **Links to a page** (`incoming_internal_links_count`): the links other pages
   have to it, or to an address that redirects to it; its links to itself do not
   count. **Orphan pages** are the indexable pages of the sitemap with none, and

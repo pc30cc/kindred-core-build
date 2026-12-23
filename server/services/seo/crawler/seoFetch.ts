@@ -57,6 +57,8 @@ export interface SeoFetchResult {
   finalUrl: string;
   redirectChain: RedirectHop[];
   responseTimeMs: number;
+  /** Of a page that was read: the time its own address took, without the redirects before it. */
+  lastHopMs?: number;
   contentType?: string;
   /** Bytes of the body that were taken in (unpacked): all of it, or the cap when it was longer. */
   contentLength?: number;
@@ -104,6 +106,7 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
       return { ok: false, error: 'timeout', finalUrl: url, redirectChain, responseTimeMs: Date.now() - startedAt };
     }
 
+    const hopStartedAt = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), remaining);
     try {
@@ -192,7 +195,7 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
       }
       return {
         ok: true, html: bodyText(bytes), status: res.status, finalUrl: url, redirectChain,
-        responseTimeMs: Date.now() - startedAt, contentType, contentLength: bytes.byteLength, headers,
+        responseTimeMs: Date.now() - startedAt, lastHopMs: Date.now() - hopStartedAt, contentType, contentLength: bytes.byteLength, headers,
       };
     } finally {
       clearTimeout(timer);

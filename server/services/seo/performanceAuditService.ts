@@ -66,12 +66,12 @@ async function selectCandidatePages(
   const rows = pages
     .filter((p) => {
       const status = p.page.http_status as number | null;
-      return !p.page.fetch_error && p.page.is_indexable !== false && typeof status === 'number' && status >= 200 && status < 400;
+      return !p.page.fetch_error && p.page.is_indexable !== false && typeof status === 'number' && status >= 200 && status < 300;
     });
+  // The start page, or the page it redirects to when the crawl found that one first.
+  const home = rows.find((r) => r.page.discovered_via === 'start') ?? rows.find((r) => r.page.depth === 0);
   rows.sort((a, b) => {
-    const aStart = a.page.discovered_via === 'start' ? 1 : 0;
-    const bStart = b.page.discovered_via === 'start' ? 1 : 0;
-    if (aStart !== bStart) return bStart - aStart;
+    if (a === home || b === home) return a === home ? -1 : 1;
     return ((b.page.incoming_internal_links_count as number) || 0) - ((a.page.incoming_internal_links_count as number) || 0);
   });
   return rows.slice(0, maxPages).map((r) => ({ urlId: r.urlId || null, legacyPageId: r.legacyPageId, url: r.url }));

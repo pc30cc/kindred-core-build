@@ -204,7 +204,7 @@ describe('orphan pages', () => {
       '/': page('/a', '/old'),
       '/a': page('/'),
       // An address that redirects to a page leads to it.
-      '/old': { ...page(), finalUrl: `${ORIGIN}/new` },
+      '/old': { ...page(), finalUrl: `${ORIGIN}/new`, redirectChain: [{ url: `${ORIGIN}/old`, status: 301 }] },
       '/new': page(),
       '/lonely': page('/lonely', '/lonely#top'),
       '/sitemap.xml': sitemap('/', '/a', '/new', '/lonely'),

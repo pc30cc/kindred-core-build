@@ -19,7 +19,8 @@ const CODE = '123456';
 
 let book: RequestIdBook;
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+const navigate = vi.fn();
+vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
 // Resolve through the real English catalogue rather than echoing key paths.
 // The page was localized after this file was written, so `t: (k) => k` left
 // the buttons labelled "invite.sendCode" and the queries below — which look
@@ -132,5 +133,16 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
   it('keeps nothing in browser storage', () => {
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('goes on to the sign-in page from a reloaded invitation, whose token is spent', async () => {
+    navigate.mockClear();
+    window.history.replaceState(null, '', '/invite');
+    const fetchMock = vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, account_exists: true } }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<InvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/login?invited=1'));
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the preview, from the context cookie
   });
 });

@@ -290,7 +290,12 @@ export default function InvitePage() {
   };
 
   const goToLogin = async () => {
-    if (!tokenRef.current) return;
+    if (!tokenRef.current) {
+      // Exchanged already (the page was reloaded, or reached with Back): the
+      // context cookie holds the invitation.
+      navigate('/auth/login?invited=1');
+      return;
+    }
     // The token is exchanged for a short-lived HttpOnly context cookie; the
     // redirect URL below carries no invitation secret at all.
     const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/login-context', {

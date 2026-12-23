@@ -618,6 +618,17 @@ export function parseUserAgent(ua: string | null): { browser: string; os: string
   if (/^respok\/\S+ cfnetwork\//.test(lower)) {
     return { browser: 'RESPOK', os: 'iOS', device: 'Mobile' };
   }
+  // The Android apps name themselves too (`appUserAgent` in the app's
+  // ApiClient.kt): `<brand>/<versionCode> (Android 15)`.
+  if (/^webyar\/\S+ \(android\b/.test(lower)) {
+    return { browser: 'Webyar', os: 'Android', device: 'Mobile' };
+  }
+  if (/^respok\/\S+ \(android\b/.test(lower)) {
+    return { browser: 'RESPOK', os: 'Android', device: 'Mobile' };
+  }
+  // Their earlier versions sent only their HTTP library's default name, and
+  // those sessions live for months. Nothing else signs in under it.
+  if (lower === 'ktor-client') return { browser: 'Unknown', os: 'Android', device: 'Mobile' };
 
   let browser = 'Unknown';
   // The iOS builds first. Every browser on iOS is WebKit underneath and says

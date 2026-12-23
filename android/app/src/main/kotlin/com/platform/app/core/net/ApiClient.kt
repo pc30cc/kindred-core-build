@@ -1,5 +1,6 @@
 package com.platform.app.core.net
 
+import android.os.Build
 import com.platform.app.core.AppBrand
 import com.platform.app.BuildConfig
 import com.platform.app.core.model.SupportConversation
@@ -81,6 +82,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.UserAgent
 import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.logging.LogLevel
@@ -167,6 +169,10 @@ class ApiClient(
 
     private val http = HttpClient(engine) {
         expectSuccess = false
+        // The server keeps this with the session, and Settings → Security
+        // names the row by it: without a name of our own it would be the
+        // HTTP library's, which says neither the app nor the phone.
+        install(UserAgent) { agent = appUserAgent(Build.VERSION.RELEASE) }
         install(ContentNegotiation) { json(json) }
 
         /**
@@ -1804,6 +1810,17 @@ class ApiClient(
 
 }
 
+
+/**
+ * How the app names itself to the server: `<brand>/<versionCode> (Android 15)`.
+ * Only what a header may carry: OkHttp refuses the whole request over one
+ * character outside printable ASCII, and a system's own version text can
+ * hold one.
+ */
+internal fun appUserAgent(release: String?): String =
+    "${AppBrand.name}/${BuildConfig.VERSION_CODE} (Android ${release.orEmpty()})"
+        .filter { it in ' '..'~' }
+        .replace(" )", ")")
 
 private fun String.urlEncoded(): String = java.net.URLEncoder.encode(this, "UTF-8")
 

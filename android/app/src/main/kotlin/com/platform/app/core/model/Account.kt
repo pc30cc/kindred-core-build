@@ -57,6 +57,16 @@ data class AccountSession(
     @SerialName("created_at") @Serializable(InstantSerializer::class) val createdAt: Instant? = null,
     @SerialName("last_active_at") @Serializable(InstantSerializer::class) val lastActiveAt: Instant? = null,
 ) {
+    /**
+     * "Chrome · macOS", or whatever part of it the server could tell. It
+     * says `Unknown` for the rest, which is no name for a device.
+     */
+    val deviceLabel: String
+        get() = named(browser, os).ifEmpty { named(device) }.joinToString(" · ").ifEmpty { "—" }
+
+    private fun named(vararg parts: String?): List<String> =
+        parts.mapNotNull { it?.trim() }.filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+
     /** "Istanbul, Türkiye" when the server resolved it. */
     val locationLabel: String?
         get() = listOfNotNull(city, country).map { it.trim() }.filter { it.isNotEmpty() }

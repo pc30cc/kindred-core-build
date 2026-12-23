@@ -97,6 +97,22 @@ class SecurityScreenTest {
         )
     }
 
+    /** `Unknown` is the server saying it could not tell; it names no device. */
+    @Test
+    fun whatTheServerCouldNotTellIsNotShown() {
+        screen(
+            sessions = listOf(
+                AccountSession(id = "a", browser = "Unknown", os = "Android", device = "Mobile"),
+                AccountSession(id = "b", browser = "Unknown", os = "Unknown", device = "Unknown"),
+                AccountSession(id = "c", browser = "Safari", os = "macOS", device = "Desktop"),
+            ),
+        )
+
+        compose.onNodeWithText("Android").assertIsDisplayed()
+        compose.onNodeWithText("—").assertIsDisplayed()
+        compose.onNodeWithText("Safari · macOS").assertIsDisplayed()
+    }
+
     /**
      * `is_current` comes from the server and `current_session_id` comes from
      * the same response's envelope; either one alone has to be enough, because

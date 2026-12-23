@@ -238,9 +238,7 @@ private fun SessionRow(
         ) {
             Column(Modifier.weight(1f).padding(end = Space.md)) {
                 Text(
-                    listOfNotNull(session.browser, session.os).joinToString(" · ").ifEmpty {
-                        session.device ?: "—"
-                    },
+                    session.deviceLabel,
                     style = if (isCurrent) AppType.bodyLargeEmphasized else MaterialTheme.typography.bodyLarge,
                 )
                 val detail = listOfNotNull(

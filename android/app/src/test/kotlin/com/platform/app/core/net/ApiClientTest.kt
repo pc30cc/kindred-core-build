@@ -2,6 +2,7 @@ package com.platform.app.core.net
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.platform.app.BuildConfig
 import com.platform.app.core.AppBrand
 import com.platform.app.core.model.EmailDraft
 import com.platform.app.core.model.SayNowVoice
@@ -137,6 +138,30 @@ class ApiClientTest {
     }
 
     // MARK: - What a request says
+
+    /**
+     * The server stores this with the session and the list of signed-in
+     * devices names the row by it (`parseUserAgent`, server/routes/account.ts).
+     */
+    @Test
+    fun `every request names the app and the system`() = runBlocking {
+        val wire = Wire { "{}" }
+        client(wire).revokeSession("s-1")
+
+        assertEquals(
+            "${AppBrand.name}/${BuildConfig.VERSION_CODE} (Android 14)",
+            wire.sent.single().headers[HttpHeaders.UserAgent],
+        )
+    }
+
+    /** OkHttp refuses a whole request for one such character. */
+    @Test
+    fun `the app's name holds only what a header may carry`() {
+        val agent = appUserAgent("۱۵ — é\n")
+        assertTrue(agent, agent.all { it in ' '..'~' })
+        assertTrue(agent, agent.startsWith("${AppBrand.name}/"))
+        assertTrue(appUserAgent(null).endsWith("(Android)"))
+    }
 
     @Test
     fun `signing the others out names the phone to keep`() = runBlocking {

@@ -25,6 +25,10 @@ const UA = {
   iphoneAppBefore: 'WebyarNative/1 CFNetwork/3860.500.112 Darwin/25.6.0',
   /** RESPOK's build of the same app (the International edition's). */
   iphoneRespokApp: 'RESPOK/12 CFNetwork/3860.500.112 Darwin/25.6.0',
+  /** Both Android apps, as they name themselves; before that, by their HTTP library. */
+  androidApp: 'Webyar/33 (Android 15)',
+  androidRespokApp: 'RESPOK/9 (Android 14)',
+  androidAppBefore: 'ktor-client',
   iphoneSafari:
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Mobile/15E148 Safari/604.1',
   iphoneFirefox:
@@ -58,6 +62,15 @@ describe('session device labels', () => {
     expect(parseUserAgent(UA.iphoneRespokApp)).toEqual({ browser: 'RESPOK', os: 'iOS', device: 'Mobile' });
     // WebYar's is still WebYar's.
     expect(parseUserAgent(UA.iphoneApp).browser).toBe('Webyar');
+  });
+
+  it('names the Android apps as the phones they run on', () => {
+    expect(parseUserAgent(UA.androidApp)).toEqual({ browser: 'Webyar', os: 'Android', device: 'Mobile' });
+    expect(parseUserAgent(UA.androidRespokApp)).toEqual({ browser: 'RESPOK', os: 'Android', device: 'Mobile' });
+  });
+
+  it('an Android app from before it named itself is still a phone', () => {
+    expect(parseUserAgent(UA.androidAppBefore)).toEqual({ browser: 'Unknown', os: 'Android', device: 'Mobile' });
   });
 
   it('an iPhone is not a Mac, whatever its user agent says about Mac OS X', () => {

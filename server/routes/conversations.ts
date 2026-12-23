@@ -2957,7 +2957,7 @@ conversationsRouter.delete('/', async (req, res) => {
           conversation_id: null,
           actor_id: auth.userId,
           at: Date.now(),
-        }).catch(() => undefined);
+        }, { skipConversationChannel: true }).catch(() => undefined);
       }
     }
     if (filesLeft) console.warn(`[conversations delete-all] ${filesLeft} file(s) of deleted conversations of ${workspaceId} could not be deleted`);

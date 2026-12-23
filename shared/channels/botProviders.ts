@@ -12,6 +12,8 @@
  * provider id in feature code, read the capability flag instead.
  */
 
+import { replaceStartTags, stripTags } from '../markupScan.js';
+
 export const BOT_PROVIDER_IDS = ['telegram', 'bale', 'whatsapp', 'instagram', 'x'] as const;
 export type BotProviderId = (typeof BOT_PROVIDER_IDS)[number];
 
@@ -285,13 +287,10 @@ function decodeEntities(text: string): string {
 
 /** Bot-API HTML → readable plain text (line breaks and bullets preserved). */
 export function botHtmlToPlainText(html: string): string {
-  return decodeEntities(
-    html
-      .replace(/<br\s*\/?>(\s*<\/br>)?/gi, '\n')
-      .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
-      .replace(/<li[^>]*>/gi, '• ')
-      .replace(/<[^>]+>/g, ''),
-  )
+  const lines = html
+    .replace(/<br\s*\/?>(\s*<\/br>)?/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n');
+  return decodeEntities(stripTags(replaceStartTags(lines, 'li', '• '), ''))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

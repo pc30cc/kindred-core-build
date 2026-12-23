@@ -27,6 +27,7 @@
 import type { ServerConfig } from '../../config.js';
 import { MemoCache } from '../../lib/memoCache.js';
 import { getServiceClient } from '../../supabase.js';
+import { stripAngles } from '../../../shared/markupScan.js';
 import { kbFoldedSearch } from './foldedSearch.js';
 import { resolveKbLock } from './locks.js';
 import { publicArticles } from './publicArticles.js';
@@ -175,18 +176,19 @@ export function kbSuggestLocale(locale: unknown): 'fa' | 'en' | 'tr' | null {
 /**
  * Reading time of an article, in minutes: EXACTLY the formula the widget's
  * article view uses (public/widget/runtime-ext.js, `kbArticleMeta`): the
- * content with tags turned into spaces, words split on white space, 200 a
- * minute, rounded, at least 1. src/test/widget/kbSuggest.test.ts runs both
- * on one fixture set.
+ * content with tags turned into spaces (stripAngles answers what the
+ * widget's `<[^>]*>` does), words split on white space, 200 a minute,
+ * rounded, at least 1. src/test/widget/kbSuggest.test.ts runs both on one
+ * fixture set.
  */
 export function kbReadingMinutes(content: unknown): number {
-  const words = String(content || '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+  const words = stripAngles(String(content || ''), ' ').split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.round(words / 200));
 }
 
 /** Text without tags, white space collapsed. */
 function plain(text: unknown): string {
-  return String(text ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return stripAngles(String(text ?? ''), ' ').replace(/\s+/g, ' ').trim();
 }
 
 /**

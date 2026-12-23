@@ -4,16 +4,15 @@
  * favours a few well-sized chunks over many tiny ones.
  */
 
+import { removeElements, stripTags } from '../../../../shared/markupScan.js';
+
 const TARGET_CHARS = 4000;        // ~ 1k tokens
 const SOFT_OVERLAP = 200;          // a little overlap to preserve context across chunks
 const MIN_CHARS = 200;             // anything shorter stays as one chunk
 
 export function stripHtml(html: string): string {
   if (!html) return '';
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<\/?[^>]+>/g, ' ')
+  return stripTags(removeElements(html, ['script', 'style'], ' '), ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')

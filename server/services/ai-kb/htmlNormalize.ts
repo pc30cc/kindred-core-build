@@ -5,6 +5,8 @@
  * `**bold**`, or other markdown artifacts.
  */
 
+import { removeComments, removeElements, replaceMarkdownLinks, replaceTags } from '../../../shared/markupScan.js';
+
 const ALLOWED_TAGS = new Set([
   'p', 'h2', 'h3', 'ul', 'ol', 'li', 'strong', 'em', 'a', 'code', 'pre', 'blockquote', 'br',
 ]);
@@ -19,8 +21,11 @@ function inlineMd(s: string): string {
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^_])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
-  return s;
+  return replaceMarkdownLinks(
+    s,
+    (label, target) => (label && /^https?:\/\/./.test(target) ? `<a href="${target}">${label}</a>` : null),
+    { bare: true },
+  );
 }
 
 function markdownToHtml(src: string): string {
@@ -37,7 +42,7 @@ function markdownToHtml(src: string): string {
     const line = lines[i];
     const trimmed = line.trim();
     if (!trimmed) { flushPara(); i++; continue; }
-    const h = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+    const h = /^(#{1,6})\s+(\S.*)$/.exec(trimmed);
     if (h) {
       flushPara();
       const level = Math.min(Math.max(h[1].length, 2), 3);
@@ -83,25 +88,18 @@ function markdownToHtml(src: string): string {
 }
 
 function sanitizeWidgetHtml(html: string): string {
-  let s = html
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, '')
-    .replace(/<iframe\b[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
-  s = s.replace(/<(\/?)h1\b[^>]*>/gi, '<$1h2>');
-  s = s.replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (full, tag, attrs) => {
-    const t = String(tag).toLowerCase();
+  const s = replaceTags(removeComments(removeElements(html, ['script', 'style', 'iframe'], '')), ({ name, attrs, closing }) => {
+    const t = name === 'h1' ? 'h2' : name;
     if (!ALLOWED_TAGS.has(t)) return '';
-    if (t === 'a' && !full.startsWith('</')) {
+    if (t === 'a' && !closing) {
       const hrefMatch = /\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
       const href = (hrefMatch?.[2] || hrefMatch?.[3] || hrefMatch?.[4] || '').trim();
       if (!/^https?:\/\//i.test(href)) return '';
       return `<a href="${href.replace(/"/g, '&quot;')}" rel="nofollow noopener" target="_blank">`;
     }
-    return full.startsWith('</') ? `</${t}>` : `<${t}>`;
+    return closing ? `</${t}>` : `<${t}>`;
   });
-  s = s.replace(/>\s+</g, '><').trim();
-  return s;
+  return s.replace(/>\s+</g, '><').trim();
 }
 
 export function normalizeArticleHtml(input: string | null | undefined): string {

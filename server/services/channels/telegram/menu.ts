@@ -20,6 +20,7 @@
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../knowledge-base/locks.js';
+import { replaceMarkdownLinks, replaceStartTags, stripTags } from '../../../../shared/markupScan.js';
 import {
   TELEGRAM_COMMAND_ICONS,
   resolveLocalizedMessage,
@@ -363,13 +364,14 @@ function toArticle(row: MenuRow): HelpArticle {
 
 /** HTML/markdown article body → Telegram-safe, readable plain text. */
 export function articleToTelegramText(article: HelpArticle): string {
-  const body = article.content
+  const lines = article.content
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n');
+  const text = stripTags(replaceStartTags(lines, 'li', '• '), '');
+  const body = replaceMarkdownLinks(
+    replaceMarkdownLinks(text, () => '', { image: true }),
+    (label, target) => (label && target ? label : null),
+  )
     .replace(/[*_`#]{1,3}/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

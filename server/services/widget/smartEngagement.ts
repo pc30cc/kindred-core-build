@@ -13,16 +13,17 @@
 
 import type { ServerConfig } from '../../config.js';
 import type { ServiceClient } from '../../supabase.js';
+import { removeElements, stripAngles } from '../../../shared/markupScan.js';
 
 export const SMART_PUBLIC_RULE_LIMIT = 20;
 const MAX_BODY = 400;
 const MAX_TITLE = 80;
 const MAX_CTA = 40;
+const RISKY_ELEMENTS = ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta'];
 
 export function sanitizeSmartText(input: unknown, max = MAX_BODY): string {
-  return String(input == null ? '' : input)
-    .replace(/<\s*(script|style|iframe|object|embed|link|meta)[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-    .replace(/<[^>]*>/g, '')
+  const text = removeElements(String(input == null ? '' : input), RISKY_ELEMENTS, '', { spaced: true });
+  return stripAngles(text, '')
     .replace(/\son[a-z]+\s*=/gi, ' ')
     .replace(/javascript:/gi, '')
     .split('\u0000').join('')

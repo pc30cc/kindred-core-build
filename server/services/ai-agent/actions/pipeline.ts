@@ -34,23 +34,30 @@ export interface ActionPipelineResult {
 }
 
 const CLAIM_PATTERNS = [
-  /i(?:['’]ve| have) (?:marked|tagged|escalated|flagged|created|assigned|added)/i,
+  /\bi(?:['’]ve| have) (?:marked|tagged|escalated|flagged|created|assigned|added)/i,
   /(?:marked|escalated) (?:this|it) as (?:urgent|high)/i,
   /connecting you (?:now|to)/i,
   // What the assistant says it did itself («ارجاع دادم»), not a fact it repeats («سفارش شما ثبت شد»).
-  /(?:علامت|برچسب|ثبت|ارجاع|منتقل|وصل)(?:تان|تون)? (?:زدم|کردم|دادم|می[\s\u200c]?(?:زنم|کنم|دهم))/,
+  /(?:علامت|برچسب|ثبت|ارجاع|منتقل|وصل)(?:تان|تون)? (?:زدم|کردم|دادم|می[\s\u200c]?(?:زنم|کنم|دهم|دم))/,
+  // …or that this conversation was passed on («گفتگو به پشتیبانی ارجاع شد»).
+  /(?:گفتگو|گفت[\s\u200c]?و[\s\u200c]?گو|چت|مکالمه)[^.!?؟\n]{0,40}(?:ارجاع|منتقل|وصل)(?: داده)? شد/,
 ];
+/** «اگر بخواهید شما را وصل می‌کنم»: an offer, which stays true when nothing was done. */
+const OFFER = /(?:^|[\s،,])(?:اگر|اگه|در صورت|if)(?=\s)/i;
+
+const sentencesOf = (text: string) => text.split(/(?<=[.!?؟])(?=\s)|(?<=\n)/);
 
 export function containsCompletionClaim(text: string): boolean {
-  const t = String(text || '');
-  return CLAIM_PATTERNS.some((re) => re.test(t));
+  return sentencesOf(String(text || '')).some((s) => !OFFER.test(s) && CLAIM_PATTERNS.some((re) => re.test(s)));
 }
 
 export function stripUnverifiedClaims(text: string, fallback: string): string {
   // Line by line, so a list keeps its lines; only the claiming sentence goes.
   const lines = String(text || '').split('\n').map((line) => {
     if (!containsCompletionClaim(line)) return line;
-    return line.split(/(?<=[.!?؟])(?=\s)/).filter((s) => !containsCompletionClaim(s)).join('').trim() || null;
+    const kept = sentencesOf(line).filter((s) => !containsCompletionClaim(s)).join('').trim();
+    // «1.» or «- » alone is what was left of a list line.
+    return /\p{L}/u.test(kept) ? kept : null;
   });
   const out = lines.filter((line) => line !== null).join('\n').trim();
   return out || fallback;

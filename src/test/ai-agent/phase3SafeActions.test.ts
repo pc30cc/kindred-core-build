@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  stripUnverifiedClaims,
   parseActionPlan, evaluateActionPlan, runActionPipeline,
   buildIdempotencyKey, createMemoryIdempotencyStore,
   MAX_ACTIONS_PER_TURN, ACTION_CATALOG,
@@ -229,6 +230,22 @@ describe('Phase 3 — pipeline ordering, truthfulness, observability (3.8, 3.10,
     expect(res.anySideEffectExecuted).toBe(false);
     expect((res.metadata as any).human_takeover_blocked).toBe(true);
     expect(containsCompletionClaim(res.text)).toBe(false);
+  });
+});
+
+describe('which sentences say something was done', () => {
+  it.each([
+    'اگر بخواهید شما را به پشتیبانی وصل می‌کنم.',
+    'سفارش شما ثبت شد و مرسوله به پست ارجاع شد.',
+    'If you like, I can send the steps again.',
+    'Siparişiniz oluşturuldu, kargo yolda.',
+  ])('a fact or an offer stays: %s', (text) => {
+    expect(stripUnverifiedClaims(text, 'fallback')).toBe(text);
+  });
+
+  it('a conversation passed on is one, and an emptied list line goes with its number', () => {
+    expect(stripUnverifiedClaims('گفتگو به پشتیبانی ارجاع شد. سفارش شما ثبت شد.', 'fallback')).toBe('سفارش شما ثبت شد.');
+    expect(stripUnverifiedClaims("1. I've marked this as urgent.\n2. Your order is on its way.", 'fallback')).toBe('2. Your order is on its way.');
   });
 });
 

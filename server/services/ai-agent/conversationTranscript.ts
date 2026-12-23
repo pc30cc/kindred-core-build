@@ -20,9 +20,16 @@ export function isSpokenMessage(m: TranscriptMessage): boolean {
   return String(m.sender_type || '').toLowerCase() !== 'system' && !!String(m.body || '').trim();
 }
 
+/** A message on one line, without the fence's own words. */
+function lineOf(body: unknown): string {
+  return String(body).replace(/[\s\p{Cc}]+/gu, ' ').trim()
+    .replace(/\b(BEGIN|END)(?=[ _-]*CONVERSATION\b)/gi, '($1)')
+    .slice(0, MAX_LINE);
+}
+
 /** The fenced transcript, or '' when nothing was said. */
 export function renderTranscript<T extends TranscriptMessage>(messages: T[], labelOf: (m: T) => string): string {
   const lines = messages.filter(isSpokenMessage)
-    .map((m) => `${labelOf(m)}: ${String(m.body).replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)}`);
+    .map((m) => `${labelOf(m)}: ${lineOf(m.body)}`);
   return lines.length ? ['BEGIN CONVERSATION', ...lines, 'END CONVERSATION'].join('\n') : '';
 }

@@ -38,6 +38,18 @@ workspace_ai_wallets
    volatile fields (`requestId`, `attempt`, `timestamp`, `traceId`, …) removed,
    so a retry does not fork a new run and a different prompt cannot hide behind
    an old key.
+   **One press is one operation.** Everything a person asks for anew has a key
+   of its own: "AI reply now" carries the request's `idempotencyKey` (else a
+   random id) in the key and the payload, operator assist and Say-now a random
+   id, an indexing job a random id per job. A network retry of the same press
+   returns the stored answer (`ai_agent_reply_now_claims`) and is charged once.
+   **ENFORCED: a run pays for work only while it is open** (`RUNNING` or
+   `USAGE_RECORDED`) with an `ACTIVE` reservation above 0. `beginAiRun` checks
+   that on every run it gets back (`runFunding`): a finished run, a refused one
+   (nothing could be reserved) or one opened while billing was not enforced is
+   not resumed; the work gets a new run (`<key>#<uuid>`) with its own balance
+   check, reservation and settlement. A refused run is closed at once
+   (`FAILED`, `ai_allowance_exhausted`).
 2. **Usage events are immutable.** `ai_ingest_usage_event` takes an advisory lock
    on `(step, component, event key)`, then:
    - identical payload → `NOOP`;
@@ -49,6 +61,9 @@ workspace_ai_wallets
 3. **Atomic settlement.** `ai_settle_run` charges, allocates per lot, writes the
    ledger entry and closes the reservation in one transaction, keyed by
    `settle:<runId>` in `ai_billing_commands`; a replay returns the first result.
+   A `SETTLED` run stays `SETTLED`: later usage, a second settlement or a late
+   failure never reopen it, and a settlement that answers `replayed` puts the
+   status back.
 4. **Reservation → settlement, never a double charge.** In `ENFORCED` mode a run
    reserves an estimate before the first billable step (sized from the route's
    first priced model), tops it up before a failover attempt
@@ -117,7 +132,8 @@ inside the one Run of the operation:
 - `server/services/ai-billing/runContext.ts` — begin / record / budget-guard /
   settle / fail.
 - `server/services/ai-billing/recovery.ts` — bounded recovery worker: expires
-  stale reservations, settles stuck runs, closes orphans, expires lots, and
+  stale reservations, settles stuck runs (the longest waiting first; one that
+  cannot be settled goes to the back), closes orphans, expires lots, and
   promotes `ESTIMATED/UNRESOLVED` to `RECONCILED` **only** when authoritative
   provider usage exists and no ingestion conflict is open.
 - `server/routes/aiBilling.ts` — workspace summary/history (final numbers only)

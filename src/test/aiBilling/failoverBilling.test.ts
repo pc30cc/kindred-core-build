@@ -49,6 +49,7 @@ const fakeSb = {
         if (table === 'ai_usage_events') return Promise.resolve({ data: usageEvents, error: null });
         return b;
       },
+      neq: () => b,
       maybeSingle: async () =>
         table === 'workspace_ai_reservations'
           ? { data: { amount: reservationAmount, state: reservationState }, error: null }
@@ -223,7 +224,7 @@ describe('ENFORCED budget before a pricier attempt', () => {
     ).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
   });
 
-  it('never tops up a reservation that is no longer ACTIVE (a resumed, settled run)', async () => {
+  it('never tops up a reservation that is no longer ACTIVE (closed during the run)', async () => {
     for (const state of ['SETTLED', 'RELEASED', 'EXPIRED']) {
       reservationState = state;
       reservationAmount = '0';

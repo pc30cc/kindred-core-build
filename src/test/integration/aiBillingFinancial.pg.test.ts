@@ -19,6 +19,10 @@
  *   - wallet reconciliation and stale reservation release
  *   - the recovery pass, through the in-process engine, settles a run whose
  *     usage costs arrive in exponent notation once, and never charges twice
+ *   - the server's run boundary (beginAiRun / settleAiRun) under ENFORCED: a
+ *     finished run, or one with nothing reserved, never pays for more work
+ *   - a settlement that replays leaves the run SETTLED, and recovery reads the
+ *     longest waiting runs first
  *
  * CI-MANDATORY: the ai-billing-db job sets REQUIRE_BILLING_DB=1, and in that
  * mode a missing TEST_DATABASE_URL FAILS the job instead of skipping — money
@@ -28,6 +32,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { normalizeUsage } from '../../../server/services/ai-billing/normalize';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const REQUIRED = process.env.REQUIRE_BILLING_DB === '1';
@@ -670,5 +675,163 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
     });
   });
 
-});
+  // ── The run boundary of the server, ENFORCED ───────────────────────────
+  //
+  // Drives the real beginAiRun / recordStepUsage / settleAiRun / recovery
+  // through the in-process engine against this database.
+  describe('an operation repeated under ENFORCED', () => {
+    type RunContext = typeof import('../../../server/services/ai-billing/runContext');
+    type Recovery = typeof import('../../../server/services/ai-billing/recovery');
+    let runs: RunContext;
+    let recovery: Recovery;
+    let closeDataLayer: () => Promise<void>;
+    const config = {} as import('../../../server/config').ServerConfig;
 
+    beforeAll(async () => {
+      await q(`CREATE TABLE IF NOT EXISTS public.app_runtime_config (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now())`);
+      await q(`GRANT SELECT, INSERT, UPDATE ON public.app_runtime_config TO service_role`);
+      await q(`INSERT INTO public.app_runtime_config(key, value) VALUES ('ai_billing_mode', '{"mode":"ENFORCED"}')
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+      await q(`SELECT public.ai_publish_exchange_rate('USD', 'IRR', 1000000)`);
+      await q(`SELECT public.ai_publish_sell_policy('GLOBAL', NULL, 4, 'CAP_AND_ABSORB')`);
+      await q(`SELECT public.ai_publish_rate_card('openai', 'gpt-repeat', 'USD', $1::jsonb)`, [JSON.stringify([
+        { component_type: 'INPUT_TOKENS', unit_amount: 0.1, per_units: 1000000 },
+        { component_type: 'OUTPUT_TOKENS', unit_amount: 0.5, per_units: 1000000 },
+      ])]);
+      vi.stubEnv('DATABASE_URL', DSN!);
+      vi.stubEnv('DATABASE_MODE', 'postgres-only');
+      vi.stubEnv('DATABASE_POOL_MAX', '2');
+      vi.resetModules();
+      runs = await import('../../../server/services/ai-billing/runContext');
+      recovery = await import('../../../server/services/ai-billing/recovery');
+      ({ closeDataLayer } = await import('../../../server/db/index'));
+    });
+
+    afterAll(async () => {
+      await closeDataLayer?.();
+      vi.unstubAllEnvs();
+    });
+
+    const begin = (ws: string, key: string) => runs.beginAiRunGuarded(config, {
+      workspaceId: ws,
+      operationKey: key,
+      payload: { ws, key },
+      entryPoint: 'agent_turn',
+      estimate: { promptChars: 400, maxTokens: 200, provider: 'openai', model: 'gpt-repeat' },
+    });
+    /** 1000 in + 200 out = 0.0002 USD = 200 IRR, x4 = 800 IRR for the customer. */
+    const answer = (ctx: import('../../../server/services/ai-billing/runContext').AiRunContext, promptTokens = 1000) =>
+      runs.recordStepUsage(config, ctx, {
+        stepKind: 'COMPLETION',
+        usage: normalizeUsage({
+          provider: 'openai', requestedModel: 'gpt-repeat', actualModel: 'gpt-repeat',
+          promptTokens, completionTokens: 200, kind: 'completion',
+        }),
+      });
+    const balance = async (ws: string) => num((await one(`SELECT public.ai_available_balance($1) b`, [ws])).b);
+    const statusOf = async (id: string) => (await one(`SELECT status FROM public.ai_runs WHERE id = $1`, [id])).status;
+    const buy = (ws: string, amount: number) => q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, amount, `buy:${ws}`, 'x']);
+
+    it('charges the work done after the first run was settled, in a run of its own', async () => {
+      const ws = wsId();
+      await buy(ws, 10_000);
+      const first = (await begin(ws, `op:${ws}`))!;
+      await answer(first);
+      expect(await runs.settleAiRun(config, first)).toMatchObject({ charged: 800, replayed: false });
+      expect(await balance(ws)).toBe(9_200);
+
+      const second = (await begin(ws, `op:${ws}`))!;
+      expect(second.runId).not.toBe(first.runId);
+      expect(second.reservationId).toBeTruthy();
+      await answer(second);
+      expect(await runs.settleAiRun(config, second)).toMatchObject({ charged: 800, replayed: false });
+      expect(await balance(ws)).toBe(8_400);
+      expect([await statusOf(first.runId), await statusOf(second.runId)]).toEqual(['SETTLED', 'SETTLED']);
+    });
+
+    it('asks for credit again after a refusal: the empty reservation never pays', async () => {
+      const ws = wsId();
+      await expect(begin(ws, `op:${ws}`)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+      await expect(begin(ws, `op:${ws}`)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+      await expect(begin(ws, `op:${ws}`)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+      // A refused run is closed at once and holds nothing.
+      const left = await one(
+        `SELECT (SELECT count(*)::int FROM public.ai_runs WHERE workspace_id = $1 AND status <> 'FAILED') AS open_runs,
+                (SELECT count(*)::int FROM public.workspace_ai_reservations WHERE workspace_id = $1 AND state = 'ACTIVE') AS held`,
+        [ws],
+      );
+      expect(left).toEqual({ open_runs: 0, held: 0 });
+
+      // With credit the same operation is served, and paid.
+      await buy(ws, 5_000);
+      const ctx = (await begin(ws, `op:${ws}`))!;
+      await answer(ctx);
+      expect(await runs.settleAiRun(config, ctx)).toMatchObject({ charged: 800 });
+      expect(await balance(ws)).toBe(4_200);
+    });
+
+    it('a failed run is not reused either', async () => {
+      const ws = wsId();
+      await buy(ws, 5_000);
+      const first = (await begin(ws, `op:${ws}`))!;
+      await runs.failAiRun(config, first, 'provider down');
+      const second = (await begin(ws, `op:${ws}`))!;
+      expect(second.runId).not.toBe(first.runId);
+      await answer(second);
+      expect(await runs.settleAiRun(config, second)).toMatchObject({ charged: 800 });
+    });
+
+    it('a retry of an operation still in progress resumes the run and its reservation', async () => {
+      const ws = wsId();
+      await buy(ws, 5_000);
+      const first = (await begin(ws, `op:${ws}`))!;
+      const held = await balance(ws);
+      const again = (await begin(ws, `op:${ws}`))!;
+      expect(again).toMatchObject({ runId: first.runId, reservationId: first.reservationId, reused: true });
+      expect(await balance(ws)).toBe(held);
+    });
+
+    it('settling a settled run again charges nothing and leaves it SETTLED', async () => {
+      const ws = wsId();
+      await buy(ws, 5_000);
+      const ctx = (await begin(ws, `op:${ws}`))!;
+      await answer(ctx);
+      await runs.settleAiRun(config, ctx);
+      await answer(ctx, 900);
+      expect(await runs.settleAiRun(config, ctx)).toMatchObject({ replayed: true });
+      expect(await statusOf(ctx.runId)).toBe('SETTLED');
+      expect(await balance(ws)).toBe(4_200);
+      await runs.failAiRun(config, ctx, 'late failure');
+      expect(await statusOf(ctx.runId)).toBe('SETTLED');
+    });
+
+    it('recovery takes the longest waiting runs first and frees those that already have a settlement', async () => {
+      const ws = wsId();
+      await buy(ws, 100_000);
+      // More than a batch of settled runs still marked pending ...
+      await q(
+        `INSERT INTO public.ai_runs(workspace_id, operation_idempotency_key, operation_request_hash, mode, status, updated_at)
+         SELECT $1::uuid, 'stuck:' || $1::text || ':' || n, 'h', 'ENFORCED', 'SETTLEMENT_PENDING', now() - interval '1 hour'
+           FROM generate_series(1, 60) n`,
+        [ws],
+      );
+      await q(
+        `INSERT INTO public.ai_run_settlements(run_id, workspace_id, billing_cycle_id)
+         SELECT id, workspace_id, '2026-12' FROM public.ai_runs WHERE workspace_id = $1 AND status = 'SETTLEMENT_PENDING'`,
+        [ws],
+      );
+      // ... and one whose process died before it settled, waiting longest.
+      const lost = (await begin(ws, `lost:${ws}`))!;
+      await answer(lost);
+      await q(`UPDATE public.ai_runs SET updated_at = now() - interval '2 hours' WHERE id = $1`, [lost.runId]);
+
+      await recovery.runAiBillingRecovery(config);
+      expect(await statusOf(lost.runId)).toBe('SETTLED');
+      expect(await balance(ws)).toBe(99_200);
+      await recovery.runAiBillingRecovery(config);
+      const pending = await one(`SELECT count(*)::int c FROM public.ai_runs WHERE workspace_id = $1 AND status <> 'SETTLED'`, [ws]);
+      expect(pending.c).toBe(0);
+    });
+  });
+
+});

@@ -15,7 +15,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import * as ledger from './ledger.js';
 import * as D from './decimal.js';
-import { billingCycleId } from './runContext.js';
+import { billingCycleId, markRunSettled } from './runContext.js';
 
 const BATCH = 50;
 // A run that recorded usage but did not settle inline is a *financial* hole
@@ -166,29 +166,32 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
     report.releasedReservations += 1;
   }
 
-  // 2. Settle runs that recorded usage but never settled
+  // 2. Settle runs that recorded usage but never settled, the longest waiting
+  // first. A run that cannot be settled now goes to the back of the line
+  // (updated_at), so the same rows never keep the others out of the batch.
   const cutoff = new Date(Date.now() - STALE_RUN_MINUTES * 60_000).toISOString();
   const { data: pending } = await sb
     .from('ai_runs')
     .select('id, workspace_id, sell_multiplier, billing_fx_rate')
     .in('status', ['USAGE_RECORDED', 'SETTLEMENT_PENDING'])
     .lt('updated_at', cutoff)
+    .order('updated_at', { ascending: true })
     .limit(BATCH);
 
   for (const run of (pending || []) as PendingRunRow[]) {
-    const { data: events } = await sb
-      .from('ai_usage_events')
-      .select('provider_cost_usd, internal_cost_irr')
-      .eq('run_id', run.id);
-    let usd = 0n;
-    let irr = 0n;
-    for (const e of (events || []) as UsageCostRow[]) {
-      usd = D.add(usd, D.fromString(String(e.provider_cost_usd)));
-      irr = D.add(irr, D.fromString(String(e.internal_cost_irr)));
-    }
-    const charge = D.mul(irr, D.fromString(String(run.sell_multiplier ?? '1')));
     try {
-      await ledger.settleRun(config, {
+      const { data: events } = await sb
+        .from('ai_usage_events')
+        .select('provider_cost_usd, internal_cost_irr')
+        .eq('run_id', run.id);
+      let usd = 0n;
+      let irr = 0n;
+      for (const e of (events || []) as UsageCostRow[]) {
+        usd = D.add(usd, D.fromString(String(e.provider_cost_usd)));
+        irr = D.add(irr, D.fromString(String(e.internal_cost_irr)));
+      }
+      const charge = D.mul(irr, D.fromString(String(run.sell_multiplier ?? '1')));
+      const settled = await ledger.settleRun(config, {
         runId: run.id,
         commandKey: `settle:${run.id}`,
         providerCostUsd: D.toString(usd),
@@ -196,10 +199,13 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
         customerChargeIrr: D.toStoredIrr(charge),
         billingCycleId: billingCycleId(),
       });
+      // It had its settlement already: only its status was left behind.
+      if (settled?.replayed) await markRunSettled(config, run.id);
       report.settledRuns += 1;
     } catch (err) {
       // Leaving this silent hid unbilled runs indefinitely.
       console.error('[ai-billing] recovery settle failed:', run.id, err?.message || err);
+      await sb.from('ai_runs').update({ updated_at: new Date().toISOString() }).eq('id', run.id);
     }
   }
 

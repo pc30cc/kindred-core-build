@@ -567,7 +567,13 @@ export default function AiBillingPage() {
 
         {/* ───────── Coverage ───────── */}
         <TabsContent value="coverage" className="mt-0 space-y-4">
-          {coverage?.missingRates?.length ? (
+          {!coverage ? (
+            <Alert variant="destructive">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>{t('aiBilling.coverageUnread')}</AlertTitle>
+              <AlertDescription>{t('aiBilling.coverageUnreadHint')}</AlertDescription>
+            </Alert>
+          ) : coverage.missingRates?.length ? (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
               <AlertTitle>{t('aiBilling.missingRates')}</AlertTitle>

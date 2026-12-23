@@ -213,15 +213,11 @@ interface AiModelRow {
   selectable?: boolean | null;
 }
 
-interface UsageEventPathRow {
+/** ai_billing_used_models() (migration 381b): each pair that ran, once. */
+interface UsedModelRow {
   provider: string | null;
-  requested_model: string | null;
-  actual_model: string | null;
-}
-
-interface UsageLogPathRow {
-  provider_name: string | null;
   model: string | null;
+  source: string;
 }
 
 interface PlanAllowanceRow {
@@ -246,7 +242,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   const activeFilter = <Q extends EffectiveDatedQuery<Q>>(qb: Q): Q =>
     qb.lte('effective_from', nowIso).or(`effective_to.is.null,effective_to.gt.${nowIso}`);
 
-  const [cards, fx, policies, models, routingRow, seenUsage, seenLogs, plans] = await Promise.all([
+  const reads = await Promise.all([
     activeFilter(
       sb
         .from('ai_rate_cards')
@@ -256,12 +252,16 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     activeFilter(sb.from('ai_sell_policies').select('id, scope, workspace_id, multiplier, overage_policy, version, effective_from, effective_to')),
     sb.from('ai_models').select('*'),
     sb.from('app_runtime_config').select('value').eq('key', AI_MODEL_ROUTING_KEY).maybeSingle(),
-    // priced by the model that actually ran (runContext: actualModel, else
-    // requestedModel) — ai_usage_events has no `model` column
-    sb.from('ai_usage_events').select('provider, requested_model, actual_model').limit(5000),
-    sb.from('ai_usage_logs').select('provider_name, model').limit(5000),
+    // Every model that ran, whatever the number of usage rows, named as it is
+    // priced (runContext: actualModel, else requestedModel).
+    sb.rpc('ai_billing_used_models'),
     sb.from('billing_plans').select('id, name, limits, ai_allowance'),
   ]);
+  // "Everything is priced" is only said of what was read in full.
+  if (reads.some((r) => r.error)) {
+    return res.status(500).json({ error: 'billing_rows_read_failed' });
+  }
+  const [cards, fx, policies, models, routingRow, used, plans] = reads;
 
   const cardRows = (cards.data || []) as RateCardRow[];
   const priced = new Set(cardRows.map((c) => `${c.provider}/${c.model_key}`));
@@ -285,8 +285,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     if (m.selectable === false) continue;
     add(m.provider ?? m.provider_name, m.model ?? m.model_key ?? m.name, 'catalog');
   }
-  for (const u of (seenUsage.data || []) as UsageEventPathRow[]) add(u.provider, u.actual_model || u.requested_model, 'usage_event');
-  for (const l of (seenLogs.data || []) as UsageLogPathRow[]) add(l.provider_name, l.model, 'legacy_log');
+  for (const u of (used.data || []) as UsedModelRow[]) add(u.provider, u.model, u.source);
 
   const paths = [...runtimePaths.values()].map((p) => ({
     ...p,

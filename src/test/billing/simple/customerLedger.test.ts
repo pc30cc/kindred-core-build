@@ -11,9 +11,10 @@
  *   - the idempotency key is sent to nobody.
  *
  * The AI credit's history (routes/aiBilling.ts) keeps the same rule: an
- * admin's reason for a credit or a refund is not in it.
+ * admin's reason for a credit or a refund is not in it, and only who manages
+ * the workspace's billing reads it.
  */
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -42,9 +43,15 @@ const AI_ROW: Record<string, unknown> = {
   id: 'ai', workspace_id: WS, entry_type: 'ADJUSTMENT', amount: '50000', billing_cycle_id: null, reason: NOTE, run_id: null, created_at: base.created_at,
 };
 
+const h = vi.hoisted(() => ({ role: 'owner', fails: false }));
+
 vi.mock('../../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/lib/workspaceAuth.js')>()),
-  authorizeWorkspaceAccess: async () => ({ userId: BUYER, isAdmin: false, role: 'agent' }),
+  authorizeWorkspaceAccess: async (_req: unknown, res: express.Response, _ws: string, opts: { manage?: boolean } = {}) => {
+    if (!opts.manage || h.role === 'owner' || h.role === 'admin') return { userId: BUYER, isAdmin: false, role: h.role };
+    res.status(403).json({ error: 'forbidden' });
+    return null;
+  },
 }));
 vi.mock('../../../../server/supabase.js', () => ({
   getServiceClient: () => ({
@@ -59,7 +66,9 @@ vi.mock('../../../../server/supabase.js', () => ({
         select: (c: string) => { columns = c; return b; },
         eq: (k: string, v: unknown) => { filters[k] = v; return b; },
         maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
-        then: (resolve: (v: unknown) => unknown) => resolve({ data: rows(), error: null, count: rows().length }),
+        then: (resolve: (v: unknown) => unknown) => resolve(h.fails
+          ? { data: null, error: { message: 'connection terminated' }, count: null }
+          : { data: rows(), error: null, count: rows().length }),
       };
       for (const m of ['order', 'range', 'in']) b[m] = () => b;
       return b;
@@ -115,8 +124,24 @@ describe('the ledger the workspace reads', () => {
 });
 
 describe('the AI credit history the workspace reads', () => {
+  const history = () => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/ai-billing/workspaces/${WS}/history`);
+  afterEach(() => { h.role = 'owner'; h.fails = false; });
+
+  it('is for who manages billing', async () => {
+    h.role = 'agent';
+    expect((await history()).status).toBe(403);
+    h.role = 'admin';
+    expect((await history()).status).toBe(200);
+  });
+
+  it('that cannot be read is an error, not an empty history', async () => {
+    h.fails = true;
+    const res = await history();
+    expect([res.status, await res.json()]).toEqual([500, { error: 'history_unavailable' }]);
+  });
+
   it('has the amount and kind of every entry, not the reason an admin gave', async () => {
-    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/ai-billing/workspaces/${WS}/history`);
+    const res = await history();
     const body = await res.json() as { entries: Array<Record<string, unknown>>; total: number };
     expect(body).toMatchObject({ total: 1, entries: [{ id: 'ai', entry_type: 'ADJUSTMENT', amount: '50000' }] });
     expect(JSON.stringify(body)).not.toContain(NOTE);

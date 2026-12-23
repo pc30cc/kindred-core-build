@@ -67,19 +67,21 @@ function cycleEnd(): string {
 
 // ═══════════════════ Workspace surface ═══════════════════
 
+/** The AI credit's history: for who manages billing, like the account's (routes/billingAccount.ts). */
 aiBillingRouter.get('/workspaces/:workspaceId/history', async (req, res) => {
   const config = cfg(req);
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 200);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const { data, count } = await sb
+  const { data, count, error } = await sb
     .from('workspace_ai_ledger')
     .select('id, entry_type, amount, billing_cycle_id, created_at, run_id', { count: 'exact' })
     .eq('workspace_id', req.params.workspaceId)
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
+  if (error) return res.status(500).json({ error: 'history_unavailable' });
   res.json({ entries: data || [], total: count ?? 0, limit, offset });
 });
 

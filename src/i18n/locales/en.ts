@@ -9679,6 +9679,7 @@ const en = {
         entitlement_status_unavailable: 'Your plan entitlements could not be read.',
       },
       jobError: {
+        credits_exhausted: 'Your AI credit ran out, so the scan stopped. Add AI credit, then scan again.',
         crawl_failed: 'Your website could not be crawled. Check that it is reachable and allows crawling.',
         generation_failed: 'Article generation failed. Please try the scan again.',
         publish_failed: 'Publishing to the Help Center failed.',

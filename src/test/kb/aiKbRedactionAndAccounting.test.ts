@@ -10,7 +10,12 @@ import {
   toPublicAiKbJobEvent,
   toPublicErrorCode,
   AI_KB_JOB_COLUMNS,
+  AI_KB_PUBLIC_ERROR_CODES,
+  aiKbFailure,
 } from '../../../server/services/ai-kb/dto';
+import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
+import tr from '@/i18n/locales/tr';
 import { accountOwnedTransition } from '../../../server/services/ai-agent/knowledgeIndex/kbEvents';
 
 const root = resolve(__dirname, '../../..');
@@ -45,6 +50,34 @@ describe('AI KB public DTOs redact internal state', () => {
     expect(toPublicErrorCode({ status: 'completed', errorMessage: null })).toBeNull();
     expect(toPublicErrorCode({ status: 'failed', errorMessage: 'robots.txt blocked' }))
       .toBe('crawl_failed');
+  });
+
+  it('reads the code the worker stored, and guesses only for rows without one', () => {
+    const failed = (errorMessage: string) => toPublicErrorCode({ status: 'failed', errorMessage });
+    for (const code of AI_KB_PUBLIC_ERROR_CODES) {
+      expect(failed(aiKbFailure(code, 'model fetch http article provider'))).toBe(code);
+    }
+    // Rows from before the codes, and texts that only look like one.
+    expect(failed('No pages were crawled successfully')).toBe('crawl_failed');
+    expect(failed('AI provider is not configured')).toBe('provider_unavailable');
+    expect(failed('worker_lost: the job stopped making progress')).toBe('job_failed');
+    expect(failed('credits_exhausted_now')).toBe('job_failed');
+  });
+
+  it('every code has its text in the three languages', () => {
+    for (const [name, locale] of [['en', en], ['fa', fa], ['tr', tr]] as const) {
+      const texts: Record<string, string> = locale.aiAgent.kbBuilder.jobError;
+      for (const code of AI_KB_PUBLIC_ERROR_CODES) expect(texts[code], `${name} ${code}`).toBeTruthy();
+    }
+  });
+
+  it('a page that failed is a page that could not be crawled, whatever the reason', () => {
+    for (const reason of ['timeout: timeout', 'too_large: page_too_large', 'unsafe_host: blocked_host', 'non_html: unsupported_content_type']) {
+      expect(toPublicAiKbPage({
+        id: 'p1', job_id: 'j1', url: 'https://example.com/a', title: null, status: 'failed', depth: 1, http_status: null,
+        error_message: reason, fetched_at: null, created_at: 't',
+      }).error_code, reason).toBe('crawl_failed');
+    }
   });
 
   it('drops free-form job event messages entirely', () => {

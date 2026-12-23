@@ -9662,6 +9662,7 @@ const tr: TranslationKeys = {
         entitlement_status_unavailable: 'Plan haklarınız okunamadı.',
       },
       jobError: {
+        credits_exhausted: 'AI krediniz bittiği için tarama durdu. AI kredisi ekleyip yeniden tarayın.',
         crawl_failed: 'Web siteniz taranamadı. Erişilebilir olduğundan ve taramaya izin verdiğinden emin olun.',
         generation_failed: 'Makale üretimi başarısız oldu. Lütfen taramayı tekrar deneyin.',
         publish_failed: 'Yardım Merkezi’nde yayınlama başarısız oldu.',

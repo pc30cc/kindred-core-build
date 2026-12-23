@@ -30,6 +30,7 @@ import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
 import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
+import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
 import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.js';
 import { workerLog } from './index.js';
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/services/ai-agent/crawler/safeCrawlFetch.js';
@@ -209,6 +210,12 @@ type GenerateDraftFailure = Extract<GenerateDraftResult, { ok: false }>;
 
 function isDraftFailure(result: GenerateDraftResult): result is GenerateDraftFailure {
   return result.ok === false;
+}
+
+/** What the panel is told about a page that gave no draft. */
+function draftFailureCode(result: GenerateDraftFailure): AiKbPublicErrorCode {
+  if (result.allowanceExhausted) return 'credits_exhausted';
+  return result.reason === 'ai_call_failed' ? 'provider_unavailable' : 'generation_failed';
 }
 
 /** `value` is whatever JSON.parse produced; fields are read defensively. */
@@ -488,6 +495,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   let creditsUsed = 0;
   let lastGenerationError: string | null = null;
   let lastGenerationReason: string | null = null;
+  let lastGenerationCode: AiKbPublicErrorCode | null = null;
 
   await jobQueue.updateJob(job.id, { status: 'crawling', progress: 5 });
   await jobQueue.recordEvent(job.id, job.workspace_id, 'info', 'Crawl started', { domain: root });
@@ -610,7 +618,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   if (!aiCfg) {
     const msg = 'AI provider is not configured';
     await jobQueue.recordEvent(job.id, job.workspace_id, 'error', msg, {});
-    await jobQueue.failJob(job.id, msg);
+    await jobQueue.failJob(job.id, aiKbFailure('provider_unavailable', msg));
     await sb.from('ai_kb_usage').insert({
       workspace_id: job.workspace_id, job_id: job.id,
       event_type: 'job_failed', credits: 0,
@@ -654,6 +662,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       // that already has its draft.
       generationFailed += 1;
       lastGenerationReason = 'duplicate_check_failed';
+      lastGenerationCode = 'job_failed';
       lastGenerationError = 'Could not check for an earlier draft of the page';
       workerLog('duplicate check failed, page skipped', { jobId: job.id, pageUrl: page.url, error: earlier.error });
       await jobQueue.recordEvent(job.id, job.workspace_id, 'warn',
@@ -702,6 +711,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     if (isDraftFailure(result)) {
       generationFailed += 1;
       lastGenerationReason = result.reason;
+      lastGenerationCode = draftFailureCode(result);
       lastGenerationError = result.errorMessage || result.reason;
 
       if (result.allowanceExhausted) {
@@ -820,12 +830,16 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   } else if (articlesGenerated === 0) {
     // No drafts produced — never report this as a successful completion.
     finalStatus = 'failed';
-    finalError = lastGenerationError
-      || (pagesFetched === 0 ? 'No pages were crawled successfully' : 'No AI drafts were generated');
+    finalError = aiKbFailure(
+      lastGenerationCode || (pagesFetched === 0 ? 'crawl_failed' : 'generation_failed'),
+      lastGenerationError || (pagesFetched === 0 ? 'No pages were crawled successfully' : 'No AI drafts were generated'),
+    );
     completionReason = lastGenerationReason || (pagesFetched === 0 ? 'no_pages_crawled' : 'no_drafts');
   } else if (creditExhausted || articlesGenerated < Math.min(maxArticles, newPages)) {
     finalStatus = 'partial';
     completionReason = creditExhausted ? 'credits_exhausted' : 'partial_generation';
+    // The drafts made so far stay; the panel says why there are no more.
+    if (creditExhausted) finalError = aiKbFailure('credits_exhausted', lastGenerationError || 'AI credit exhausted');
   } else {
     finalStatus = 'completed';
     completionReason = 'completed';

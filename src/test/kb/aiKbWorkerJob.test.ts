@@ -15,6 +15,8 @@ const site = vi.hoisted(() => ({
   asked: [] as string[],
   answerMs: 0,
   generated: [] as string[],
+  /** What the AI call does for an address, instead of answering with a draft. */
+  ai: {} as Record<string, () => string>,
 }));
 
 vi.mock('../../../server/services/ai-agent/crawler/safeCrawlFetch.js', () => ({
@@ -31,6 +33,7 @@ vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => ({ provider: 'openai', model: 'test-model' }),
   executeAICompletion: async (_config: unknown, req: { prompt: string }) => {
     const url = /^Source URL: (\S+)/.exec(req.prompt)?.[1] ?? '';
+    if (site.ai[url]) return { text: site.ai[url](), model: 'test-model', provider: 'openai' };
     site.generated.push(url);
     return {
       text: JSON.stringify({ title: `Draft of ${url}`, slug: 'd', content_html: '<p>AI text</p>', locale: 'en' }),
@@ -40,6 +43,8 @@ vi.mock('../../../server/services/ai/index.js', () => ({
 }));
 
 const { processJob } = await import('../../../worker/intelligence/processor.js');
+const { toPublicAiKbJob } = await import('../../../server/services/ai-kb/dto.js');
+const { AiBillingError } = await import('../../../server/services/ai-billing/errors.js');
 
 const HOME = 'https://acme.test/';
 const ABOUT = 'https://acme.test/about';
@@ -81,6 +86,7 @@ beforeEach(() => {
   site.asked = [];
   site.answerMs = 0;
   site.generated = [];
+  site.ai = {};
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -183,5 +189,54 @@ describe('a page that redirects', () => {
     site.pages = { 'https://shop.acme.test/': '<a href="/about">a</a>', 'https://shop.acme.test/about': 'about us' };
     await runJob();
     expect(site.asked).toEqual([HOME, 'https://shop.acme.test/about']);
+  });
+});
+
+describe('why a scan stopped, as the panel is told it', () => {
+  const fail = (message: string) => () => { throw new Error(message); };
+  const outOfCredit = () => { throw new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted for this workspace'); };
+  const errorCode = (job: Row) => toPublicAiKbJob(job as never).error_code;
+
+  it('the AI credit ran out before the first draft', async () => {
+    site.ai = { [HOME]: outOfCredit };
+    const { job } = await runJob();
+    expect(job.status).toBe('failed');
+    expect(errorCode(job)).toBe('credits_exhausted');
+  });
+
+  it('the AI credit ran out half way: the drafts stay, and the reason is told', async () => {
+    site.ai = { [ABOUT]: outOfCredit };
+    const { job, drafts } = await runJob();
+    expect(drafts).toHaveLength(1);
+    expect(job.status).toBe('partial');
+    expect(errorCode(job)).toBe('credits_exhausted');
+  });
+
+  it.each([
+    'AI runtime unreachable: fetch failed',
+    'AI runtime returned HTTP 424',
+    'AI runtime timed out after 65000ms',
+  ])('the AI does not answer (%s): not the website\'s fault', async (message) => {
+    site.ai = { [HOME]: fail(message), [ABOUT]: fail(message) };
+    const { job } = await runJob();
+    expect(job.status).toBe('failed');
+    expect(errorCode(job)).toBe('provider_unavailable');
+  });
+
+  it.each([['', 'an empty answer'], ['{"title":"x"}', 'no text'], ['sorry', 'not JSON']])('the AI answers with no article (%s: %s)', async (text) => {
+    site.ai = { [HOME]: () => text, [ABOUT]: () => text };
+    const { job } = await runJob();
+    expect(errorCode(job)).toBe('generation_failed');
+  });
+
+  it('no page could be read', async () => {
+    site.pages = {};
+    const { job } = await runJob();
+    expect(job.status).toBe('failed');
+    expect(errorCode(job)).toBe('crawl_failed');
+  });
+
+  it('a scan that did its work has no error', async () => {
+    expect(errorCode((await runJob()).job)).toBeNull();
   });
 });

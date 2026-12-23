@@ -673,9 +673,9 @@ function s3GetUrl(config: StorageConfig, fileKey: string): string {
   return `${s3BucketBase(config)}/${fileKey}`;
 }
 
-/** Minimal ListObjectsV2 XML extraction — no XML parser dependency in this project, and the response shape is fixed/well-known enough for a targeted regex to be reliable. */
+/** Minimal ListObjectsV2 XML extraction — no XML parser dependency in this project, and the response shape is fixed/well-known enough for a targeted regex to be reliable. The values hold no "<" (XML writes it `&lt;`), so a tag that never closes is read once. */
 function extractXmlTags(xml: string, tag: string): string[] {
-  const re = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g');
+  const re = new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g');
   const out: string[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) out.push(m[1]);

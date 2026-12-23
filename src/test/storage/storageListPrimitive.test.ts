@@ -92,6 +92,19 @@ describe('listWithConfig — S3-compatible provider', () => {
     expect(result.nextCursor).toBeNull();
   });
 
+  it('reads an answer whose tags never close once', async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      text: async () => `<ListBucketResult><Key>a.pdf</Key>${'<Key>'.repeat(400_000)}`,
+    });
+
+    const started = performance.now();
+    const result = await listWithConfig(cfg, `workspace/${WS_A}`);
+
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(result.keys).toEqual(['a.pdf']);
+  }, 60_000);
+
   it('returns the continuation token when the listing is truncated', async () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       ok: true,

@@ -30,7 +30,7 @@ export interface ParseResult {
 
 // e.g. 203.0.113.5 - - [10/Sep/2026:14:32:01 +0000] "GET /pricing HTTP/1.1" 200 5321 "-" "Mozilla/5.0 (compatible; GPTBot/1.1; +https://openai.com/gptbot)"
 const COMBINED_LOG_RE =
-  /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+)\s+[^"]*"\s+(\d{3})\s+\S+\s+"[^"]*"\s+"([^"]*)"/;
+  /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+(\S+)\s[^"]*"\s+(\d{3})\s+\S+\s+"[^"]*"\s+"([^"]*)"/;
 
 const MONTHS: Record<string, string> = {
   Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06',

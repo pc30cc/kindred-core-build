@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff, X } from 'lucide-react'
 import { ConnectionState, LogLevel, Room, RoomEvent, setLogExtension, setLogLevel, Track, type RemoteTrack, type LocalTrack } from 'livekit-client'
-import { api } from '@/api/client'
-import type { CallChannel, CallToken } from '@/api/types'
+import { toast } from 'sonner'
+import { api, ApiError } from '@/api/client'
+import type { CallChannel, CallInvitation, CallToken } from '@/api/types'
 import { useApp, type ActiveCall } from '@/store/app'
 import { useT } from '@/hooks/useT'
+import { translate } from '@/i18n'
 import { duration } from '@/lib/format'
 import { Avatar } from '@/components/Avatar'
 import { cx } from '@/lib/cx'
@@ -24,6 +26,45 @@ type Phase =
   | { kind: 'ended'; outcome: 'hungUp' | 'visitorLeft' | 'declined' | 'expired' | 'failed'; detail?: string }
 
 /**
+ * One call window is one attempt. `over` is set the moment it ends, for
+ * whatever reason: anything it was still waiting for (a poll, the token, the
+ * handshake, a device) then changes nothing and lets go of what it opened.
+ */
+interface Attempt {
+  over: boolean
+  /** "End" while the invitation waits: the server is being asked to withdraw it. */
+  withdrawing: boolean
+}
+
+/** Leaves the room and stops every local track, a device that opened late included. */
+async function leave(r: Room): Promise<void> {
+  r.removeAllListeners()
+  for (const p of r.localParticipant.trackPublications.values()) p.track?.stop()
+  await r.disconnect().catch(() => undefined)
+}
+
+/**
+ * The operator has left but the withdrawal did not get through. Asked again a
+ * few times, so the visitor is not left with an offer nobody answers; a call
+ * they joined meanwhile is ended.
+ */
+async function withdrawLater(invitationId: string): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setTimeout(r, 3000))
+    try {
+      const inv = await api.cancelInvitation(invitationId)
+      if (inv?.status === 'joined' && inv.call_session_id) await api.hangUp(inv.call_session_id)
+      return
+    } catch (e) {
+      if (!isPassing(e)) return
+    }
+  }
+}
+
+/** A failure another try may get past: no connection, or the server's own trouble. */
+const isPassing = (e: unknown) => e instanceof ApiError && (e.kind === 'transport' || (e.kind === 'server' && (e.status ?? 0) >= 500))
+
+/**
  * An operator never dials a visitor directly: the invitation is the offer, the
  * widget accepts it, and only then does a room exist. So this waits on the
  * invitation, then joins the room with the token the console would get.
@@ -39,13 +80,14 @@ function useCallSession(call: ActiveCall | null) {
   const room = useRef<Room | null>(null)
   const sessionId = useRef<string | null>(null)
   const audioEls = useRef<HTMLMediaElement[]>([])
-  const live = useRef(true)
+  const attempt = useRef<Attempt>({ over: true, withdrawing: false })
 
   const channel: CallChannel = call?.invitation.channel === 'video' ? 'video' : 'audio'
 
   useEffect(() => {
     if (!call) return
-    live.current = true
+    const at: Attempt = { over: false, withdrawing: false }
+    attempt.current = at
     setPhase({ kind: 'waiting' })
     setMuted(false)
     setCameraOn(channel === 'video')
@@ -54,18 +96,19 @@ function useCallSession(call: ActiveCall | null) {
     setLocalVideo(null)
     sessionId.current = null
 
-    let cancelled = false
     const poll = async () => {
       // Two seconds for as long as the invitation lives — cheaper than a realtime channel for one wait.
-      while (!cancelled) {
+      while (!at.over && !sessionId.current) {
         try {
           const inv = await api.invitation(call.invitation.id)
+          if (at.over) return
           if (inv.call_session_id && inv.status === 'joined') {
-            sessionId.current = inv.call_session_id
-            await join(inv.call_session_id)
+            await join(at, inv.call_session_id)
             return
           }
-          if (inv.status === 'expired' || inv.status === 'cancelled' || inv.status === 'declined') {
+          // The answer to a withdrawal under way is the withdrawal's own (hangUp below).
+          if (!at.withdrawing && (inv.status === 'expired' || inv.status === 'cancelled' || inv.status === 'declined')) {
+            at.over = true
             setPhase({ kind: 'ended', outcome: inv.status === 'declined' ? 'declined' : 'expired' })
             return
           }
@@ -77,8 +120,7 @@ function useCallSession(call: ActiveCall | null) {
     }
     void poll()
     return () => {
-      cancelled = true
-      live.current = false
+      at.over = true
       void teardown()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -90,14 +132,18 @@ function useCallSession(call: ActiveCall | null) {
     return [{ urls, username: token.turn?.username ?? '', credential: token.turn?.credential ?? '' }]
   }
 
-  async function join(callSessionId: string) {
+  async function join(at: Attempt, callSessionId: string) {
+    // The poll and a withdrawal can both bring the news that the visitor joined.
+    if (at.over || sessionId.current) return
+    sessionId.current = callSessionId
     setPhase({ kind: 'connecting' })
     try {
       const token = await api.callToken(callSessionId, null)
+      if (at.over) return
       setRelayWarning(token.warnings?.includes('turn_missing') === true)
       const url = token.ws_url || token.rtc_url
       if (!url) {
-        setPhase({ kind: 'ended', outcome: 'failed', detail: 'no_server_url' })
+        await finish(at, 'failed', 'no_server_url')
         return
       }
       const r = new Room({
@@ -141,7 +187,7 @@ function useCallSession(call: ActiveCall | null) {
           leftTimer = null
           if (room.current === r && r.state === ConnectionState.Connected && r.remoteParticipants.size === 0) {
             console.warn('[call] visitor left', callSessionId)
-            void finish('visitorLeft')
+            void finish(at, 'visitorLeft')
           }
         }, 4000)
       }
@@ -153,7 +199,7 @@ function useCallSession(call: ActiveCall | null) {
       })
       r.on(RoomEvent.Disconnected, (reason) => {
         console.warn('[call] room disconnected', JSON.stringify({ callSessionId, reason }))
-        void finish('visitorLeft')
+        void finish(at, 'visitorLeft')
       })
 
       // Only hand LiveKit an rtcConfig when there is a TURN relay to add. The
@@ -167,13 +213,14 @@ function useCallSession(call: ActiveCall | null) {
         token.token,
         ice.length ? { rtcConfig: { iceServers: ice, iceTransportPolicy: token.ice_policy === 'relay' ? 'relay' : 'all' } } : {},
       )
-      if (!live.current) return
+      if (at.over) return void (await leave(r))
       try {
         await r.localParticipant.setMicrophoneEnabled(true)
       } catch {
         setMuted(true)
         setDegraded('noMicrophone')
       }
+      if (at.over) return void (await leave(r))
       if (channel === 'video') {
         try {
           await r.localParticipant.setCameraEnabled(true)
@@ -181,14 +228,16 @@ function useCallSession(call: ActiveCall | null) {
           setCameraOn(false)
           setDegraded((d) => d ?? 'noCamera')
         }
+        if (at.over) return void (await leave(r))
       }
       setPhase({ kind: 'connected', since: Date.now() })
       console.warn('[call] connected', JSON.stringify({ callSessionId, url }))
       sync()
     } catch (e) {
+      if (at.over) return
       const detail = e instanceof Error ? e.message : String(e)
       console.error('[call] join failed', JSON.stringify({ callSessionId, detail }))
-      await finish('failed', detail)
+      await finish(at, 'failed', detail)
     }
   }
 
@@ -197,18 +246,39 @@ function useCallSession(call: ActiveCall | null) {
     room.current = null
     audioEls.current.forEach((el) => el.remove())
     audioEls.current = []
-    if (r) {
-      r.removeAllListeners()
-      await r.disconnect().catch(() => undefined)
-    }
+    if (r) await leave(r)
   }
 
-  async function finish(outcome: Extract<Phase, { kind: 'ended' }>['outcome'], detail?: string) {
-    setPhase((p) => (p.kind === 'ended' ? p : { kind: 'ended', outcome, detail }))
-    // Ending is idempotent server-side, so a race with the visitor's own hang-up is harmless.
-    if (sessionId.current) await api.hangUp(sessionId.current).catch(() => undefined)
-    else if (call) await api.cancelInvitation(call.invitation.id).catch(() => undefined)
-    await teardown()
+  async function finish(at: Attempt, outcome: Extract<Phase, { kind: 'ended' }>['outcome'], detail?: string) {
+    if (at.over) return
+    at.over = true
+    setPhase({ kind: 'ended', outcome, detail })
+    // The microphone closes at once, whatever the server takes to answer. Ending is
+    // idempotent server-side, so a race with the visitor's own hang-up is harmless.
+    const ended = sessionId.current ? api.hangUp(sessionId.current).catch(() => undefined) : undefined
+    await Promise.all([teardown(), ended])
+  }
+
+  async function hangUp() {
+    const at = attempt.current
+    if (at.over || at.withdrawing) return
+    if (sessionId.current || !call) return finish(at, 'hungUp')
+    // Nobody has joined as far as this window knows, so the invitation is withdrawn. The visitor
+    // may have accepted a moment before: that call is live, so the window goes on to it instead.
+    const invitationId = call.invitation.id
+    at.withdrawing = true
+    let inv: CallInvitation | null = null
+    try {
+      inv = await api.cancelInvitation(invitationId)
+    } catch (e) {
+      if (!at.over && !sessionId.current && isPassing(e)) void withdrawLater(invitationId)
+    }
+    at.withdrawing = false
+    // Over, or the poll brought the news first and the window is already joining.
+    if (at.over || sessionId.current) return
+    if (inv?.status !== 'joined' || !inv.call_session_id) return finish(at, 'hungUp')
+    toast.info(translate(useApp.getState().language, 'callAlreadyJoined'))
+    await join(at, inv.call_session_id)
   }
 
   return {
@@ -220,7 +290,7 @@ function useCallSession(call: ActiveCall | null) {
     degraded,
     remoteVideo,
     localVideo,
-    hangUp: () => finish('hungUp'),
+    hangUp,
     toggleMute() {
       const next = !muted
       setMuted(next)

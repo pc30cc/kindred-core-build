@@ -202,7 +202,9 @@ export const api = {
   // Calls on a conversation
   inviteToCall: async (conversationId: string, workspaceId: string, channel: CallChannel) =>
     (await post<{ invitation: CallInvitation }>('/api/call-invitations', { workspace_id: workspaceId, conversation_id: conversationId, channel })).invitation,
-  cancelInvitation: (id: string) => send('POST', `/api/call-invitations/${id}/cancel`),
+  /** The invitation as it really is: `joined` when the visitor accepted before the withdrawal reached the server. */
+  cancelInvitation: async (id: string) =>
+    (await call<{ invitation?: CallInvitation | null } | null>({ method: 'POST', path: `/api/call-invitations/${id}/cancel`, timeoutMs: 8000 }))?.invitation ?? null,
   invitation: async (id: string) => (await get<{ invitation: CallInvitation }>(`/api/call-invitations/${id}`)).invitation,
   callToken: (callSessionId: string, displayName?: string | null) =>
     // `display_name` is optional but not nullable server-side: sending `null`

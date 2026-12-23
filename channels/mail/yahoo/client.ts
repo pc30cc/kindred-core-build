@@ -69,6 +69,9 @@ export function buildYahooAuthUrl(config: YahooOAuthConfig, state: string): stri
   return `${YAHOO_AUTH_URL}?${params.toString()}`;
 }
 
+/** The token endpoint's own words for a grant that is over (RFC 6749 §5.2, sent with a 400; and Yahoo's). */
+const GRANT_REFUSED = /^(invalid_grant|invalid_refresh_token)$/i;
+
 async function requestJson(
   url: string,
   init: RequestInit,
@@ -86,7 +89,7 @@ async function requestJson(
       const description = typeof body?.error_description === 'string' ? body.error_description : '';
       const detail = `Yahoo ${res.status} @ ${url.replace(/\?.*$/, '')} — ${[reason, description].filter(Boolean).join(': ') || '(no error detail)'}`;
       console.error(`[yahoo] ${url.replace(/\?.*$/, '')} returned ${res.status}: ${reason || description}`);
-      if (reason === 'invalid_grant') throw new YahooError('yahoo_token_revoked', undefined, detail);
+      if (GRANT_REFUSED.test(reason)) throw new YahooError('yahoo_token_revoked', undefined, detail);
       throw new YahooError('yahoo_auth_failed', undefined, detail);
     }
     if (!res.ok) {
@@ -94,7 +97,12 @@ async function requestJson(
       try { bodyText = (await res.text()).slice(0, 300); } catch { /* ignore */ }
       const endpoint = url.replace(/\?.*$/, '');
       console.error(`[yahoo] ${endpoint} returned ${res.status}: ${bodyText || '(empty body)'}`);
-      throw new YahooError('yahoo_provider_error', undefined, `Yahoo ${res.status} @ ${endpoint} — ${bodyText || '(empty body)'}`);
+      const reason = /"error"\s*:\s*"([^"]*)"/.exec(bodyText)?.[1] ?? '';
+      throw new YahooError(
+        GRANT_REFUSED.test(reason) ? 'yahoo_token_revoked' : 'yahoo_provider_error',
+        undefined,
+        `Yahoo ${res.status} @ ${endpoint} — ${bodyText || '(empty body)'}`,
+      );
     }
     try {
       return await res.json();

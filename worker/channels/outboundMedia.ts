@@ -32,8 +32,8 @@ const CAPTION_LIMITS: Record<BotApiDialect, number> = {
   'whatsapp-cloud': 1024,
   // Instagram's media message has no caption.
   'instagram-graph': 0,
-  // The text of a direct message: as long as a text reply (the worker cuts
-  // those at 4096), so the link an X file falls back to always fits.
+  // The text of a direct message, which holds 10,000: the link an X file
+  // falls back to always fits beside this much.
   'x-dm': 4096,
 };
 

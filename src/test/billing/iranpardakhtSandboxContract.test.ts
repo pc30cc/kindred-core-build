@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { getVendorSchema } from '@/features/providers/schemas';
 import { iranPardakhtSandboxProvider } from '../../../server/services/billing/providers/iranpardakht-sandbox';
 
 describe('IranDargah sandbox contract', () => {
@@ -11,14 +12,14 @@ describe('IranDargah sandbox contract', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const result = await iranPardakhtSandboxProvider.createCheckoutSession(
-      { provider: 'iranpardakht_sandbox', currency: 'IRT' },
+      { provider: 'iranpardakht_sandbox' },
       {
         workspaceId: '00000000-0000-4000-8000-000000000001',
         planId: 'pro',
         interval: 'monthly',
-        currency: 'IRT',
+        currency: 'IRR',
         callbackUrl: 'https://example.com/callback',
-        metadata: { amount: '5000', phone: '09120000000' },
+        metadata: { amount: '50000', phone: '09120000000' },
       },
     );
 
@@ -57,5 +58,24 @@ describe('IranDargah sandbox contract', () => {
     });
     expect(result).toMatchObject({ verified: true, providerRef: '1234567890', status: 'success' });
     vi.unstubAllGlobals();
+  });
+
+  it('asks for and verifies one and the same Rial amount, whatever unit an older setting names', async () => {
+    const fetchMock = vi.fn(async (url: string, _init: RequestInit) => new Response(JSON.stringify(
+      url.endsWith('/payment') ? { status: 200, authority: 'AUTH-2' } : { status: 100, refId: 'REF-2' },
+    ), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const config = { provider: 'iranpardakht_sandbox', currency: 'IRT' };
+    await iranPardakhtSandboxProvider.createCheckoutSession(config, {
+      workspaceId: 'ws-1', planId: 'topup', interval: 'monthly', currency: 'IRR',
+      callbackUrl: 'https://example.com/callback', metadata: { amount: '1000000' },
+    });
+    await iranPardakhtSandboxProvider.verifyPayment?.(config, { code: '100', authority: 'AUTH-2', amount: '1000000', orderId: 'ORDER-2' });
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)).amount)).toEqual([1_000_000, 1_000_000]);
+    vi.unstubAllGlobals();
+  });
+
+  it('has no unit to choose in Providers: the amount is always Rial', () => {
+    expect(getVendorSchema('billing', 'iranpardakht_sandbox')!.fields.map((f) => f.key)).not.toContain('currency');
   });
 });

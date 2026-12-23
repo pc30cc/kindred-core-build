@@ -739,14 +739,10 @@ const billingVendors: ProviderVendor[] = [
   },
   {
     name: 'iranpardakht_sandbox', label: 'ایران‌پرداخت — سندباکس (IranPardakht-Sandbox)',
-    description: 'اتصال مستقیم به محیط آزمایشی رسمی ایران‌درگاه با مرچنت TEST — بدون تراکنش واقعی',
+    description: 'اتصال مستقیم به محیط آزمایشی رسمی ایران‌درگاه با مرچنت TEST — بدون تراکنش واقعی. تنظیمی لازم ندارد',
     docsUrl: 'https://docs.irandargah.com/#8614460e98',
     locales: ['fa'], currency: 'IRR',
-    fields: [
-      { key: 'currency', label: 'واحد مبلغ‌ها در پلن‌ها', type: 'select', options: [
-        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
-      ], hint: 'مرچنت سندباکس طبق مستندات به‌صورت خودکار TEST است؛ مبلغ نهایی همیشه به واحد IRR درگاه فرستاده می‌شود' },
-    ],
+    fields: [],
   },
   {
     name: 'nextpay', label: 'نکست‌پی (NextPay)',

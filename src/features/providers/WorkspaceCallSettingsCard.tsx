@@ -21,7 +21,6 @@ import {
   type WorkspaceCallOverrides,
 } from '@/lib/workspace-calls-api';
 import { useToast } from '@/hooks/use-toast';
-import { WorkspaceRolePermissionsCard } from './WorkspaceRolePermissionsCard';
 
 interface CallToggleRow {
   key: keyof WorkspaceCallOverrides;
@@ -171,8 +170,6 @@ export function WorkspaceCallSettingsCard({ workspaceId }: { workspaceId: string
           </p>
         </CardContent>
       </Card>
-
-      <WorkspaceRolePermissionsCard workspaceId={workspaceId} />
     </div>
   );
 }

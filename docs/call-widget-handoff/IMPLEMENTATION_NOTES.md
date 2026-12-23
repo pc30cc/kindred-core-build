@@ -429,6 +429,16 @@ below are ones the shipped clients already handle):
   and a call that is over answers `409 call_not_active`. `/recording/stop` stops only an egress of that call.
 - `call_center_agent_presence.active_call_count` is set from the call-centre calls the operator holds (ringing,
   connecting, active) on every accept, end, reject, cancel, transfer and `room_finished`, instead of counted up and down.
+- `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
+  `409 call_already_accepted`. A declined call's room closes with it.
+- Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's
+  call center switch, the plan (`voice_video` and `call_recording`), and the Voice & Video recording switches (Super
+  Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.
+- Who answers calls is `services/callCenter/operators.ts`: an operator role, not suspended, seat not paused by the plan.
+  Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
+  it; suspending a member also sets their call center status to `offline`.
+- Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
+  neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 
 ## Sites the call widget runs on (owner, 2026-11-28)
 

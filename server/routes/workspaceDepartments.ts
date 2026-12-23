@@ -22,6 +22,7 @@ import { loadGlobalAdvancedRouting, ownerFallbackAllowedGlobal } from '../servic
 import { loadInactivityCloseSettings } from '../services/widget/platformSettings.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { hiddenMembersFor } from '../services/teamVisibility.js';
 import { canUseInbox } from '../../shared/chatRoles.js';
 
 export const workspaceDepartmentsRouter = Router();
@@ -182,7 +183,8 @@ workspaceDepartmentsRouter.delete('/:workspaceId/:id', async (req, res) => {
 // each. Read-only, for every member who has the Inbox (shared/chatRoles.ts):
 // an operator handing their own chat to Sales must be able to name Sales,
 // while the rest of this router is the owner's and admins' management API.
-// Names and member ids only, nothing the member list does not already show.
+// Names and member ids only, nothing the member list does not already show:
+// a member hidden from the reader (services/teamVisibility.ts) is left out.
 workspaceDepartmentsRouter.get('/:workspaceId/directory', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
@@ -205,8 +207,15 @@ workspaceDepartmentsRouter.get('/:workspaceId/directory', async (req, res) => {
       .eq('workspace_id', workspaceId),
   ]);
   if (error || linkErr) return res.status(500).json({ error: (error || linkErr)?.message });
+  let hidden: Set<string>;
+  try {
+    hidden = await hiddenMembersFor(config, workspaceId, auth.userId);
+  } catch (e) {
+    return res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
   const membersByDept = new Map<string, string[]>();
   for (const link of (links ?? []) as Array<{ department_id: string; user_id: string }>) {
+    if (hidden.has(link.user_id)) continue;
     const list = membersByDept.get(link.department_id) ?? [];
     list.push(link.user_id);
     membersByDept.set(link.department_id, list);

@@ -23,6 +23,7 @@ import type { WorkspaceCallCenterSettings, PlatformCallCenterSettings } from '..
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
 import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { areHiddenFromEachOther, hiddenMembersFor } from '../services/teamVisibility.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { memberParticipantIdentity, publicMemberName } from '../services/calls/operatorIdentity.js';
@@ -1976,6 +1977,12 @@ callCenterRouter.get('/agent-status', async (req, res) => {
   const wid = String(req.query.workspaceId || '');
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
+  let hidden: Set<string>;
+  try {
+    hidden = await hiddenMembersFor(ctx.config, wid, ctx.userId);
+  } catch (e) {
+    return res.status(500).json({ error: 'list_failed', message: e instanceof Error ? e.message : String(e) });
+  }
   const sb = getServiceClient(ctx.config);
   const { data } = await sb.from('operator_call_availability').select('*').eq('workspace_id', wid);
   // The status routing, the ring and the call widget read is the call
@@ -1987,6 +1994,7 @@ callCenterRouter.get('/agent-status', async (req, res) => {
   for (const row of (presence || []) as { user_id: string; status: string }[]) {
     byUser.set(String(row.user_id), { ...(byUser.get(String(row.user_id)) || { workspace_id: wid, user_id: row.user_id }), status: row.status });
   }
+  for (const id of hidden) byUser.delete(id);
   res.json({ agents: [...byUser.values()] });
 });
 
@@ -2010,7 +2018,9 @@ callCenterRouter.post('/agent-status', async (req, res) => {
     return res.status(500).json({ error: 'update_failed', message: e instanceof Error ? e.message : String(e) });
   }
   publishCacheInvalidation([`callpresence:${wid}`]);
-  await publishQueueEvent(ctx.config, wid, 'agent_status_changed', { user_id: ctx.userId, status });
+  // The desks read the list again; the event names nobody (the queue's
+  // channel is the whole team's, and a member may be hidden from another).
+  await publishQueueEvent(ctx.config, wid, 'agent_status_changed', {});
   res.json({ ok: true });
 });
 
@@ -2353,8 +2363,9 @@ callCenterRouter.get('/departments/:id/agents', async (req, res) => {
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
   try {
+    const hidden = await hiddenMembersFor(ctx.config, wid, ctx.userId);
     const agents = await listDepartmentAgents(ctx.config, wid, req.params.id);
-    res.json({ agents });
+    res.json({ agents: agents.filter((a) => !hidden.has(a.user_id)) });
   } catch (e) {
     if (handleDeptErr(e, res, 'list_failed')) return;
     res.status(500).json({ error: 'list_failed', message: e instanceof Error ? e.message : String(e) });
@@ -2424,7 +2435,8 @@ callCenterRouter.get('/agents/presence', async (req, res) => {
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
   try {
-    const presence = await getAgentPresence(ctx.config, wid);
+    const hidden = await hiddenMembersFor(ctx.config, wid, ctx.userId);
+    const presence = (await getAgentPresence(ctx.config, wid)).filter((p) => !hidden.has(p.user_id));
     // Operator surfaces (transfer picker, wallboard) need a human label for
     // each agent. Presence rows only carry user_id, so resolve display names
     // in ONE batched read — never one request per agent.
@@ -2914,6 +2926,9 @@ callCenterRouter.post('/calls/:id/assign', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   try {
     if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'assign'))) return;
+    if (parsed.data.agent_id && await areHiddenFromEachOther(ctx.config, wid, ctx.userId, parsed.data.agent_id)) {
+      return res.status(404).json({ error: 'agent_not_found' });
+    }
     const r = await assignCallToAgent(ctx.config, {
       workspaceId: wid,
       callSessionId: req.params.id,
@@ -2946,6 +2961,9 @@ callCenterRouter.post('/calls/:id/transfer', async (req, res) => {
   }
   try {
     if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'transfer'))) return;
+    if (parsed.data.to_agent_id && await areHiddenFromEachOther(ctx.config, wid, ctx.userId, parsed.data.to_agent_id)) {
+      return res.status(404).json({ error: 'agent_not_found' });
+    }
     const r = await transferCall(ctx.config, {
       workspaceId: wid,
       callSessionId: req.params.id,

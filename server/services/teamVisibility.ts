@@ -11,6 +11,9 @@
  *   - colleague calls: neither can ring the other;
  *   - the team list (GET /api/workspace-members) and the team's presence
  *     (GET /api/availability/team/:workspaceId), for the two of them only;
+ *   - the call center's desk (its presence, status and department lists) and
+ *     handing a call on (as if the other were not a member), and the Inbox's
+ *     department directory (who is in each);
  *   - the app icon's badge (push/recipients.ts): a hidden colleague's unread
  *     lines are not counted, since the reader cannot open that thread.
  * Everyone else, the owner and admins included, still sees both. A pair

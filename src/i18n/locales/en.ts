@@ -3566,6 +3566,8 @@ const en = {
         provider_client_not_ready: 'The call provider is not ready for this call.',
         microphone_permission_denied: 'Microphone access was denied.',
         camera_permission_denied: 'Camera access was denied.',
+        microphone_unavailable: 'The microphone could not be opened, so the visitor cannot hear you. Check it, then press Unmute.',
+        camera_unavailable: 'The camera could not be opened. The call goes on without it.',
         room_connect_failed: 'Could not join the call room.',
         room_disconnected: 'Disconnected from the call room.',
         token_expired: 'Your access to this call expired. Reconnect to continue.',

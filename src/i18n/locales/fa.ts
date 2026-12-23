@@ -3549,6 +3549,8 @@ const fa: TranslationKeys = {
         provider_client_not_ready: 'سرویس تماس برای این تماس آماده نیست.',
         microphone_permission_denied: 'دسترسی به میکروفون رد شد.',
         camera_permission_denied: 'دسترسی به دوربین رد شد.',
+        microphone_unavailable: 'میکروفون باز نشد و بازدیدکننده صدای شما را نمی‌شنود. میکروفون را بررسی کنید و «باصدا» را بزنید.',
+        camera_unavailable: 'دوربین باز نشد؛ تماس بدون تصویر شما ادامه دارد.',
         room_connect_failed: 'پیوستن به اتاق تماس ممکن نشد.',
         room_disconnected: 'ارتباط با اتاق تماس قطع شد.',
         token_expired: 'دسترسی شما به این تماس منقضی شد. برای ادامه دوباره متصل شوید.',

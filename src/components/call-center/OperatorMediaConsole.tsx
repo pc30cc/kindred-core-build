@@ -149,6 +149,11 @@ function thrown(e: unknown): { name?: string; message?: string } {
   return e && typeof e === 'object' ? (e as { name?: string; message?: string }) : {};
 }
 
+/** Why the camera did not open, as a `callCenter.console.error` code. */
+function cameraNotice(e: unknown): string {
+  return thrown(e).name === 'NotAllowedError' ? 'camera_permission_denied' : 'camera_unavailable';
+}
+
 export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const {
     callId, callType, connect, token, visitorName,
@@ -163,6 +168,9 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(wantVideo);
+  /** Why the microphone or the camera is off although it was asked for: the call goes on. */
+  const [micNotice, setMicNotice] = useState<string | null>(null);
+  const [camNotice, setCamNotice] = useState<string | null>(null);
   const [remoteIdentities, setRemoteIdentities] = useState<string[]>([]);
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -345,6 +353,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     } catch { /* noop */ }
   }, [stopMicAnalyser]);
 
+  const meterMic = useCallback((room: Room) => {
+    try {
+      const pubs = Array.from(room.localParticipant.audioTrackPublications?.values?.() || []);
+      const t = pubs[0]?.track || pubs[0]?.audioTrack;
+      const ms = t?.mediaStream || (t?.mediaStreamTrack ? new MediaStream([t.mediaStreamTrack]) : null);
+      if (ms) startMicAnalyser(ms);
+    } catch { /* noop */ }
+  }, [startMicAnalyser]);
+
   // ── Connect lifecycle ─────────────────────────────────────
   // NOTE: connectKey must NOT include the raw token. We use a counter that bumps on reconnect.
   const connectKey = `${callId}|${activeConnect?.server_url || ''}|${activeConnect?.room_id || ''}|${connectAttempt}`;
@@ -356,6 +373,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
     setPhase('loading_sdk');
     setErrorCode(null);
+    setMicNotice(null);
+    setCamNotice(null);
 
     (async () => {
       let LK: LiveKitModule;
@@ -513,15 +532,13 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           const pub = await publishPrecaptured(room, precaptured, 'audio', LK.Track.Source.Microphone);
           if (!pub) await room.localParticipant.setMicrophoneEnabled(true, selectedMic ? { deviceId: selectedMic } : undefined);
           setMicOn(true);
-          // Start analyser on local mic mediaStream
-          try {
-            const pubs = Array.from(room.localParticipant.audioTrackPublications?.values?.() || []);
-            const t = pubs[0]?.track || pubs[0]?.audioTrack;
-            const ms = t?.mediaStream || (t?.mediaStreamTrack ? new MediaStream([t.mediaStreamTrack]) : null);
-            if (ms) startMicAnalyser(ms);
-          } catch { /* noop */ }
+          meterMic(room);
         } catch (e: unknown) {
           if (thrown(e).name === 'NotAllowedError') return false;
+          // None on this computer, or in use elsewhere: the operator hears the
+          // visitor, and is told that the visitor does not hear them.
+          setMicOn(false);
+          setMicNotice('microphone_unavailable');
         }
         return true;
       };
@@ -534,7 +551,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           if (t && localVideoRef.current) t.attach(localVideoRef.current);
           setCamOn(true);
         } catch (e: unknown) {
-          if (thrown(e).name === 'NotAllowedError') setCamOn(false);
+          setCamOn(false);
+          setCamNotice(cameraNotice(e));
         }
       };
       const [micOk] = await Promise.all([micStep(), wantVideo ? camStep() : Promise.resolve()]);
@@ -575,8 +593,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     try {
       await room.localParticipant.setMicrophoneEnabled(next);
       setMicOn(next);
-    } catch { /* noop */ }
-  }, [micOn]);
+      setMicNotice(null);
+      if (next && !micAnalyserRef.current) meterMic(room);
+    } catch (e: unknown) {
+      if (next) setMicNotice(thrown(e).name === 'NotAllowedError' ? 'microphone_permission_denied' : 'microphone_unavailable');
+    }
+  }, [micOn, meterMic]);
 
   const toggleCam = useCallback(async () => {
     const room = roomRef.current; if (!room) return;
@@ -584,6 +606,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     try {
       await room.localParticipant.setCameraEnabled(next);
       setCamOn(next);
+      setCamNotice(null);
       if (next) {
         const pub = Array.from(room.localParticipant.videoTrackPublications?.values?.() || [])[0];
         const t = pub?.track || pub?.videoTrack;
@@ -592,9 +615,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         localVideoRef.current.srcObject = null;
       }
     } catch (e: unknown) {
-      if (thrown(e).name === 'NotAllowedError') fail('camera_permission_denied');
+      // The call goes on without the camera, as it does when it starts so.
+      if (next) setCamNotice(cameraNotice(e));
     }
-  }, [camOn, fail]);
+  }, [camOn]);
 
   const switchMic = useCallback(async (deviceId: string) => {
     setSelectedMic(deviceId);
@@ -929,6 +953,17 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           <span>{remoteSpeaking ? `🟢 ${t('callCenter.console.visitorSpeaking')}` : ''}</span>
         </div>
       </div>
+
+      {isLive && (micNotice || camNotice) && (
+        <div role="alert" className="space-y-1 bg-call-stage/60 px-4 pt-2 text-xs text-warning">
+          {[micNotice, camNotice].map((code) => code && (
+            <p key={code} className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {humanError(code)}
+            </p>
+          ))}
+        </div>
+      )}
 
       {/* Controls — ONE toolbar for the whole call: media, recording,
           transfer and hang-up, in the order an operator reaches for them. */}

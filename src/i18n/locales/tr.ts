@@ -3553,6 +3553,8 @@ const tr: TranslationKeys = {
         provider_client_not_ready: 'Çağrı sağlayıcısı bu çağrı için hazır değil.',
         microphone_permission_denied: 'Mikrofon erişimi reddedildi.',
         camera_permission_denied: 'Kamera erişimi reddedildi.',
+        microphone_unavailable: 'Mikrofon açılamadı, ziyaretçi sizi duyamıyor. Mikrofonu kontrol edip “Sesi aç” düğmesine basın.',
+        camera_unavailable: 'Kamera açılamadı. Çağrı kamerasız devam ediyor.',
         room_connect_failed: 'Çağrı odasına katılınamadı.',
         room_disconnected: 'Çağrı odasıyla bağlantı kesildi.',
         token_expired: 'Bu çağrıya erişiminizin süresi doldu. Devam etmek için yeniden bağlanın.',

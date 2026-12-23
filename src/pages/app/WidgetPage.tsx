@@ -86,12 +86,18 @@ function normalizeDomainInput(input: string): string {
   let raw = input.trim();
   raw = raw.replace(/^https?:\/\//i, '');
   raw = raw.replace(/^www\./i, '');
-  raw = raw.replace(/\/+$/, '');
-  return raw.toLowerCase();
+  raw = raw.replace(/\/+$/, '').toLowerCase();
+  // A name outside ASCII («فروشگاه.ایران») in the form a browser sends it.
+  if (/[\u0080-\uFFFF]/.test(raw) && !/[\s/?#:@]/.test(raw)) {
+    try {
+      raw = new URL(`http://${raw}`).hostname;
+    } catch { /* not a host name: refused by isValidDomain */ }
+  }
+  return raw;
 }
 
 function isValidDomain(d: string): boolean {
-  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d);
+  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
 
 /** The page's tabs, as `?tab=` may name them (the tab strip below lists them in order). */

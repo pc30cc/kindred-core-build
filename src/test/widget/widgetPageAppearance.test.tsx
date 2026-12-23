@@ -325,6 +325,25 @@ describe('Widget → Domains says which sites may show the widget (W-03)', () =>
     expect(verified.querySelector('a')!.getAttribute('href')).toBe('/acme/settings/domains');
     expect(listed.container.querySelector('[data-domains-any]')).toBeNull();
   });
+
+  // A name in another script is saved as the browser sends it, its punycode
+  // as it is; an address with a path is refused.
+  it.each([
+    ['https://www.فروشگاه.ایران/', new URL('http://فروشگاه.ایران').hostname],
+    ['xn--mgbaakc7dvf.xn--mgba3a4f16a', 'xn--mgbaakc7dvf.xn--mgba3a4f16a'],
+    ['Shop.example', 'shop.example'],
+    ['فروشگاه.ایران/خرید', null],
+    ['فروشگاه', null],
+  ])('adding %s saves %s', async (typed, saved) => {
+    mount();
+    tabOpen(en.widgetPage.tabs.domains);
+    fireEvent.change(screen.getByPlaceholderText('example.com'), { target: { value: typed } });
+    fireEvent.click(screen.getByText(en.widgetPage.domains.add));
+    await settle();
+    if (saved) expect(saved).toMatch(/^[a-z0-9.-]+$/);
+    expect(state.patches).toEqual(saved ? [{ allowed_domains: [saved] }] : []);
+    expect(!!screen.queryByText(en.widgetPage.domains.invalid)).toBe(!saved);
+  });
 });
 
 describe('the “Powered by” credit follows the Super Admin’s master switch (S-04)', () => {

@@ -151,6 +151,8 @@ class NotificationsViewModel(
                 // does not know about, and any value it decided to normalise.
                 .onSuccess { fresh ->
                     accept(mine, fresh)
+                    // The only change in play: its own answer has it already.
+                    if (answered == mine && changes.size == 1) changes.clear()
                     settle(saveError = null)
                 }
                 // Put it back. A switch left where the operator moved it,

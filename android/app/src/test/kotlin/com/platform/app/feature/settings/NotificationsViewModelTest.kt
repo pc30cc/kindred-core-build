@@ -257,6 +257,17 @@ class NotificationsViewModelTest {
         )
     }
 
+    @Test
+    fun `and over the value that was asked for`() = runTest(dispatcher) {
+        val api = StubPrefsApi(normalise = { it.copy(pushScope = "assigned") })
+        val model = model(api)
+
+        model.pick("mentions")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals("assigned", model.state.value.prefs?.pushScope)
+    }
+
     /**
      * The deployed server sends no `email_*` keys at all. A screen that
      * turned a missing key into `false` would show six switches the

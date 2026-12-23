@@ -56,11 +56,12 @@ import androidx.compose.ui.semantics.Role
 /**
  * How an operator wants to be told that something happened.
  *
- * Same fifteen switches as the console's notifications page, in the same
- * three groups and the same order, worded identically — see the note over
- * the strings. What is different is the banner at the top: a phone can
- * refuse notifications outright, and a screen of switches that are all on
- * above a phone that stays silent is the worst thing this screen could be.
+ * The console's notifications page, in the same groups and the same order,
+ * worded identically — see the note over the strings — with the iPhone's
+ * group for colleagues, assignments and email. What is different is the
+ * banner at the top: a phone can refuse notifications outright, and a screen
+ * of switches that are all on above a phone that stays silent is the worst
+ * thing this screen could be.
  *
  * No Save button, which is the console's choice too: a screen of switches
  * with a Save button is a screen people leave without saving. The switch

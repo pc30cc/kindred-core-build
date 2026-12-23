@@ -141,6 +141,8 @@ vi.mock('../../../server/middleware/featureGating.js', () => ({
 vi.mock('../../../server/middleware/adminBypass.js', () => ({
   isGlobalAdmin: async () => false,
 }));
+const syncKnowledgeSource = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
+vi.mock('../../../server/services/ai-agent/knowledgeIndex/sync.js', () => ({ syncKnowledgeSource }));
 // GET /overview: the row as buildOverview reads it (raw, every column).
 vi.mock('../../../server/services/ai-agent/overview.js', () => ({
   buildOverview: async () => ({ settings: structuredClone(db.row), counts: { qna: 2 }, warnings: [] }),
@@ -437,6 +439,26 @@ describe('PUT /api/ai-agent/settings — `instructions` merges key by key', () =
 
     expect(res.status).toBe(200);
     expect(db.row.instructions).toEqual({ ...LEGACY, ...whole });
+  });
+});
+
+describe('PUT /api/ai-agent/settings — the business profile in the knowledge index', () => {
+  beforeEach(() => { syncKnowledgeSource.mockClear(); });
+
+  it.each([
+    ['business_description', { business_description: 'We rent boats.' }],
+    ['a cleared business_description', { business_description: '' }],
+    ['instructions', { instructions: { tone: 'formal' } }],
+  ])('a write of %s indexes it again, for this workspace', async (_name, patch) => {
+    expect((await put(patch)).status).toBe(200);
+    expect(syncKnowledgeSource.mock.calls.map((c) => c[1])).toEqual([
+      { workspaceId: WS, sourceType: 'business_profile', sourceId: WS },
+    ]);
+  });
+
+  it('a write of anything else does not', async () => {
+    expect((await put({ escalation_style: 'balanced' })).status).toBe(200);
+    expect(syncKnowledgeSource).not.toHaveBeenCalled();
   });
 });
 

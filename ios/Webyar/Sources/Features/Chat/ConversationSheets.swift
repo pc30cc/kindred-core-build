@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Hands the conversation to somebody else, or back to the queue.
 ///
-/// Suspended members are left out rather than shown greyed: the server
-/// refuses them, and a row that cannot be tapped only invites the question of
+/// Staff, suspended members and paused seats are left out rather than shown
+/// greyed: the server refuses them, and a row that cannot be tapped only invites the question of
 /// why not.
 struct TransferSheet: View {
     @Bindable var model: ConversationActionsModel
@@ -35,7 +35,7 @@ struct TransferSheet: View {
                 }
 
                 Section {
-                    ForEach(model.transferCandidates) { member in
+                    ForEach(model.transferCandidates(me: currentUserID)) { member in
                         Button {
                             Task {
                                 await model.assign(to: member.userId, appState: appState)

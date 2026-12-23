@@ -76,10 +76,11 @@ final class ConversationActionsModel {
         return members.first { $0.userId == assignedTo }?.displayName
     }
 
-    /// Members who may actually be handed a conversation.
-    var transferCandidates: [WorkspaceMember] {
+    /// Members who may actually be handed a conversation; `me` is the
+    /// signed-in operator.
+    func transferCandidates(me: String?) -> [WorkspaceMember] {
         members
-            .filter(\.canReceiveWork)
+            .filter { $0.takesConversations(me: me) }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 

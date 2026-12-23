@@ -33,6 +33,7 @@ import { useWidgetSettingsDraft } from '@/hooks/useWidgetSettingsDraft';
 import { cn } from '@/lib/utils';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
+import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
 import { PrechatSection } from '@/components/app/widget/PrechatSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
 import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
@@ -572,17 +573,7 @@ function WidgetPageContent() {
   // Settings that could not be read are not empty settings: nothing here may
   // be edited from the defaults.
   if (!widget) {
-    return (
-      <Card className="card-elevated" dir={dir}>
-        <CardContent className="flex flex-col items-center gap-3 p-10 text-center" role="alert">
-          <p className="text-sm font-medium">{t('widgetPage.loadFailed.title')}</p>
-          <p className="text-xs text-muted-foreground">{t('widgetPage.loadFailed.body')}</p>
-          <Button variant="outline" size="sm" disabled={settingsFetching} onClick={() => void refetchSettings()}>
-            {t('widgetPage.loadFailed.retry')}
-          </Button>
-        </CardContent>
-      </Card>
-    );
+    return <WidgetLoadFailed busy={settingsFetching} onRetry={() => void refetchSettings()} />;
   }
 
   return (

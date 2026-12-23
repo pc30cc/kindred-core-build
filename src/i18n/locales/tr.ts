@@ -11960,6 +11960,7 @@ const tr: TranslationKeys = {
       timing_never: 'Hiçbir zaman gösterme',
       timing_never_hint: 'Ziyaretçi zaten tanınmıyorsa bile iletişim bilgileri hiçbir zaman istenmez.',
       timingNoFields: 'Hiçbir alan etkin değil, bu yüzden form görünmez. Aşağıdan en az bir alanı etkinleştirin.',
+      timingForced: 'Platform yöneticiniz aşağıdaki bir alanı zorunlu kıldığı için form, operatöre devredildikten sonra yine de gösterilir.',
 
       name: 'Ad',
       email: 'E-posta',

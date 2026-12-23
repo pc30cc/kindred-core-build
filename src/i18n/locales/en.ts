@@ -11979,6 +11979,7 @@ const en = {
       timing_never: 'Never show it',
       timing_never_hint: 'Contact details are never requested, unless the visitor is already identified.',
       timingNoFields: 'No field is enabled, so the form will never appear. Enable at least one field below.',
+      timingForced: 'Your platform admin requires a field below, so the form is still shown after handoff to an operator.',
 
       name: 'Name',
       email: 'Email',

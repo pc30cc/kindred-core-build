@@ -378,6 +378,22 @@ describe('an address WHMCS has not confirmed', () => {
     expect(contactOfVisitor(VISITOR_B)).toBe(contactOfVisitor(VISITOR_A));
   });
 
+  it.each([
+    ['is found through the user’s earlier link', '1', {}, true],
+    ['is not when another user’s link is on that browser', '2', {}, false],
+    ['is not when it carries another user', '1', { whmcs_user_id: '2', whmcs_installation_id: INSTALL }, false],
+  ])('a contact that does not carry the user id %s', async (_how, linkedUser, metadata, found) => {
+    known({ metadata: { visitor_id: VISITOR_B, ...metadata } });
+    db.tables.commerce_customer_links = [{
+      id: 'earlier', workspace_id: WS, connection_id: 'conn-whmcs', visitor_id: VISITOR_B, external_customer_id: '10', external_user_id: linkedUser,
+      grant_ref: GRANT_2, revoked_at: new Date().toISOString(), verified_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-01T00:00:00Z',
+    }];
+    await verifyAndBindWhmcsIdentity(CONFIG, WS, VISITOR_A, assertion());
+    expect(contactOfVisitor(VISITOR_A) === 'known').toBe(found);
+    const row = db.tables.contacts.find((c) => c.id === contactOfVisitor(VISITOR_A));
+    expect(row).toMatchObject({ metadata: { whmcs_user_id: '1', whmcs_installation_id: INSTALL } });
+  });
+
   it('a user id counts only with its own installation', async () => {
     known({ metadata: { whmcs_user_id: '1', whmcs_installation_id: WOO_INSTALL } });
     await verifyAndBindWhmcsIdentity(CONFIG, WS, VISITOR_A, assertion());

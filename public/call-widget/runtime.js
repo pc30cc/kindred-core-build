@@ -71,7 +71,7 @@
       rate_skip: 'Skip',
       rate_thanks: 'Thank you for your feedback!',
       open_widget: 'Open the call widget', close: 'Close', launcher_pill: 'Call support', launcher_tab: 'Call us', queue_place_short: '#{n} in line', queue_next_short: 'Next',
-      restore_call: 'Open the call', end_call: 'End call', video_minimized: 'Video call, minimized', minimize: 'Minimize', widget_language: 'Widget language', channel_voice: 'Voice',
+      restore_call: 'Open the call', call_elsewhere: 'Your call is open in another tab', end_call: 'End call', video_minimized: 'Video call, minimized', minimize: 'Minimize', widget_language: 'Widget language', channel_voice: 'Voice',
       voice_tile_sub: 'Uses your microphone', video_tile_sub: 'Camera and microphone', edit: 'Edit', permission_note: 'Your browser will ask to use the camera and microphone.', you: 'You', eta_value_minutes: '~{n} minutes',
       eta_value_under_min: 'Under 1 minute', recording_short: 'Rec', quality_excellent: 'Excellent connection', quality_good: 'Good connection', quality_poor: 'Poor connection', quality_lost: 'Connection lost',
       transfer_hold: 'Please stay on the line.', mic_denied_title: 'Microphone permission denied', mic_denied_body: 'Please allow access and try again.', mic_denied_how: 'Click the lock next to the site address and turn the microphone on.', microphone: 'Microphone', retry: 'Try again',
@@ -108,7 +108,7 @@
       rate_skip: 'رد کردن',
       rate_thanks: 'از بازخورد شما متشکریم!',
       open_widget: 'باز کردن ویجت تماس', close: 'بستن', launcher_pill: 'تماس با پشتیبانی', launcher_tab: 'تماس با ما', queue_place_short: 'نفر {n} صف', queue_next_short: 'نفر بعدی',
-      restore_call: 'باز کردن تماس', end_call: 'پایان تماس', video_minimized: 'تماس تصویری کوچک‌شده', minimize: 'کوچک کردن', widget_language: 'زبان ویجت', channel_voice: 'صوتی',
+      restore_call: 'باز کردن تماس', call_elsewhere: 'تماس شما در زبانه‌ای دیگر باز است', end_call: 'پایان تماس', video_minimized: 'تماس تصویری کوچک‌شده', minimize: 'کوچک کردن', widget_language: 'زبان ویجت', channel_voice: 'صوتی',
       voice_tile_sub: 'با میکروفون مرورگر', video_tile_sub: 'با دوربین و میکروفون', edit: 'ویرایش', permission_note: 'مرورگر برای دوربین و میکروفون از شما اجازه می‌خواهد.', you: 'شما', eta_value_minutes: 'حدود {n} دقیقه',
       eta_value_under_min: 'کمتر از ۱ دقیقه', recording_short: 'ضبط', quality_excellent: 'کیفیت اتصال عالی است', quality_good: 'کیفیت اتصال خوب است', quality_poor: 'کیفیت اتصال ضعیف است', quality_lost: 'اتصال قطع شده است',
       transfer_hold: 'لطفاً پشت خط بمانید.', mic_denied_title: 'دسترسی میکروفون رد شد', mic_denied_body: 'لطفاً اجازه دسترسی بدهید و دوباره تلاش کنید.', mic_denied_how: 'روی نماد قفل کنار آدرس سایت بزنید و میکروفون را روشن کنید.', microphone: 'میکروفون', retry: 'تلاش دوباره',
@@ -145,7 +145,7 @@
       rate_skip: 'Atla',
       rate_thanks: 'Geri bildiriminiz için teşekkürler!',
       open_widget: 'Arama widget\'ını aç', close: 'Kapat', launcher_pill: 'Desteği ara', launcher_tab: 'Bizi arayın', queue_place_short: 'Sırada #{n}', queue_next_short: 'Sıradaki',
-      restore_call: 'Aramayı aç', end_call: 'Aramayı bitir', video_minimized: 'Görüntülü arama, küçültüldü', minimize: 'Küçült', widget_language: 'Widget dili', channel_voice: 'Sesli',
+      restore_call: 'Aramayı aç', call_elsewhere: 'Aramanız başka bir sekmede açık', end_call: 'Aramayı bitir', video_minimized: 'Görüntülü arama, küçültüldü', minimize: 'Küçült', widget_language: 'Widget dili', channel_voice: 'Sesli',
       voice_tile_sub: 'Mikrofonunuzu kullanır', video_tile_sub: 'Kamera ve mikrofon', edit: 'Düzenle', permission_note: 'Tarayıcınız kamera ve mikrofonu kullanmak için izin isteyecek.', you: 'Siz', eta_value_minutes: '~{n} dakika',
       eta_value_under_min: '1 dakikadan az', recording_short: 'Kayıt', quality_excellent: 'Bağlantı mükemmel', quality_good: 'Bağlantı iyi', quality_poor: 'Bağlantı zayıf', quality_lost: 'Bağlantı koptu',
       transfer_hold: 'Lütfen hatta kalın.', mic_denied_title: 'Mikrofon izni reddedildi', mic_denied_body: 'Lütfen izin verip tekrar deneyin.', mic_denied_how: 'Site adresinin yanındaki kilide tıklayın ve mikrofonu açın.', microphone: 'Mikrofon', retry: 'Tekrar dene',
@@ -866,6 +866,8 @@
   // offline, so the workspace's offline behaviour applies (hide, the offline
   // message, a callback). A server without presence keeps the channels' rule.
   CallCenterWidgetCtor.prototype.isOnline = function () {
+    // The visitor's call is open in another page: the home screen, which offers to continue it here.
+    if (this.heldCall) return true;
     var caps = this.bootstrap && this.bootstrap.capabilities;
     var pr = this.bootstrap && this.bootstrap.presence;
     return !!caps && !!(caps.voice || caps.video) && !(pr && pr.any_available === false);
@@ -890,6 +892,12 @@
   };
 
   CallCenterWidgetCtor.prototype.clearActiveSession = function () {
+    // The call is over for the site's other pages too.
+    if (this._bc && !this.heldCall) {
+      this._bc.postMessage('free');
+      this._bc.close();
+      this._bc = null;
+    }
     if (!this.activeSessionKey) return;
     try { window.sessionStorage.removeItem(this.activeSessionKey); } catch (_) {}
   };
@@ -1037,7 +1045,8 @@
         // The visitor cancelled meanwhile: cancel the call this made, with
         // the session its answer is bound to; no queue, no ring.
         var made = r.ok && r.body;
-        if (made && made.call_id) self._sendCancel(made.call_id, made.session || self.session);
+        // (A call another page holds is not this one's to cancel.)
+        if (made && made.call_id && !self.heldCall) self._sendCancel(made.call_id, made.session || self.session);
         return;
       }
       if (!r.ok) {
@@ -1053,7 +1062,7 @@
         self.render(); return;
       }
       if (r.body.contact && r.body.contact.id) self._know(r.body.contact);
-      self._enter(r.body, r.body.call_state);
+      self._enter(r.body);
     }).catch(function () {
       if (gen !== self._reqGen) return;
       // A network or script error: the widget's own sentence, never the
@@ -1069,7 +1078,14 @@
    * or the server's answer resumed): its session, its place in the line, its
    * screen, its sound and its polling.
    */
-  CallCenterWidgetCtor.prototype._enter = function (a, state, restored) {
+  CallCenterWidgetCtor.prototype._enter = function (a, restored) {
+    var self = this, bc = this._tabs(a.call_id, function (said) {
+      if (said === 'ask') bc.postMessage('held');
+      else if (said === 'take') self._elsewhere(a);
+    });
+    if (bc) bc.postMessage('take');
+    this.heldCall = null;
+    this._entered = a;
     this.session = a.session || this.session;
     this.callId = a.call_id;
     this.persistActiveSession();
@@ -1077,7 +1093,7 @@
     this.queuePosition = typeof a.queue_position === 'number' ? a.queue_position : null;
     this.queueEta = null;
     if (a.call_type) this.formData.call_type = a.call_type === 'video' ? 'video' : 'voice';
-    var live = isLive(state);
+    var live = isLive(a.call_state || a.state);
     this.state = live ? STATES.IN_CALL : STATES.QUEUE;
     this.render();
     if (live) {
@@ -1463,6 +1479,8 @@
         self.pollOnce().then(show, show);
       };
       on('Disconnected', 'disconnected', function (reason) {
+        // The visitor's identity joined again: the call goes on in another page.
+        if (reason === 2 || reason === 'DUPLICATE_IDENTITY') { self._elsewhere(self._entered); return; }
         // The operator's hang-up closes the room (state first, room next).
         ask(/expired|token/i.test(reason) ? 'token_expired' : 'media_disconnected');
       });
@@ -1768,10 +1786,54 @@
   };
 
   CallCenterWidgetCtor.prototype.resumeActiveCall = function () {
-    var ac = this.bootstrap && this.bootstrap.active_call;
+    var self = this, ac = this.bootstrap && this.bootstrap.active_call;
     if (!ac || !ac.call_id) return;
-    this.open = true;
-    this._enter(ac, ac.state, true);
+    // Not once the visitor has started something else meanwhile.
+    var idle = function () { return !self.callId && (self.state === STATES.ONLINE || self.state === STATES.OFFLINE); };
+    var go = function () {
+      if (!idle()) return;
+      self.open = true;
+      self._enter(ac, true);
+    };
+    var wait, bc = this._tabs(ac.call_id, function (said) {
+      if (said !== 'held' || !idle()) return;
+      clearTimeout(wait);
+      self._elsewhere(ac);
+    });
+    if (!bc) { go(); return; }
+    wait = setTimeout(go, 250);
+    bc.postMessage('ask');
+  };
+
+  // One call, several pages of the site open: LiveKit knows the visitor by
+  // one identity per call, so one page holds it, the last that entered it.
+  // The pages speak over a BroadcastChannel named by the call (`ask`: does a
+  // page hold it? `held`; `take`: it goes on here; `free`: it is over), open
+  // only while there is such a call. A browser without one resumes at once.
+  CallCenterWidgetCtor.prototype._tabs = function (id, heard) {
+    var bc = null;
+    if (this._bc) this._bc.close();
+    try { bc = new window.BroadcastChannel('ccw_call:' + id); } catch (_) {}
+    if (bc) bc.onmessage = function (e) { heard(e.data); };
+    return (this._bc = bc);
+  };
+
+  /** Call `a` goes on in another page: this one lets go of it, sends no cancel, and offers to continue it here (takeCall). */
+  CallCenterWidgetCtor.prototype._elsewhere = function (a) {
+    var self = this;
+    this.heldCall = a;
+    this.reset();
+    this._tabs(a.call_id, function (said) {
+      if (said !== 'free') return;
+      self.heldCall = null;
+      self.clearActiveSession();
+      if (self.state === STATES.ONLINE && !self.isOnline()) self.state = STATES.OFFLINE;
+      self.render();
+      self.watchPresence();
+    });
+  };
+  CallCenterWidgetCtor.prototype.takeCall = function () {
+    if (this.heldCall) this._enter(this.heldCall, true);
   };
 
   /**

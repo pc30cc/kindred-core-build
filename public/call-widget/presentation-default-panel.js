@@ -372,18 +372,22 @@
         return btn;
       }
       var tiles = [cp.voice ? tile('voice') : null, cp.video ? tile('video') : null].filter(Boolean);
-      var cbr = cp.callback && pol().show_when_online !== false ? el('button', {
-        class: 'cbr cz', type: 'button', 'data-action': 'callback', style: { '--i': '4' },
-        on: { click: function () { C.openCallback(); } },
-      }, [
-        el('span', { class: 'it' }, [svg('phone-in', 20, 1.8)]),
-        el('span', { class: 'tx' }, [el('b', {}, [t('request_callback_instead')]), el('small', {}, [t('callback_intro')])]),
-        svg('chevron-forward', 18, 2, 'ch dirf'),
-      ]) : null;
+      function row(action, icon, title, sub, i, onClick) {
+        return el('button', { class: 'cbr cz', type: 'button', 'data-action': action, style: { '--i': i }, on: { click: onClick } }, [
+          el('span', { class: 'it' }, [svg(icon, 20, 1.8)]),
+          el('span', { class: 'tx' }, [el('b', {}, [t(title)]), el('small', {}, [t(sub)])]),
+          svg('chevron-forward', 18, 2, 'ch dirf'),
+        ]);
+      }
+      var cbr = cp.callback && pol().show_when_online !== false
+        ? row('callback', 'phone-in', 'request_callback_instead', 'callback_intro', '4', function () { C.openCallback(); }) : null;
+      // The visitor's call, open in another page of the site: continued here on a press.
+      var held = ctrl.heldCall ? row('take-call', 'phone', 'restore_call', 'call_elsewhere', '3', function () { H.stageOrigin(held); C.takeCall(); }) : null;
       var bd = el('div', { class: 'bd' }, [
         el('span', { class: 'badge cz', style: { '--i': '0' } }, [badgeDot, badgeTx].concat(badgeChn)),
         el('h2', { class: 'hh cz', style: { '--i': '1' } }, [t('talk_to_team')]),
         el('p', { class: 'hs cz', style: { '--i': '2' } }, [t('online_copy')]),
+        held,
         tiles.length ? el('div', { class: 'opts cz' + (tiles.length === 1 ? ' one' : ''), style: { '--i': '3' } }, tiles) : null,
         cbr,
         errSlot(ups),
@@ -1481,7 +1485,7 @@
     }
 
     var SCREENS = {
-      home: [home, function () { return ''; }],
+      home: [home, function (c) { return c.heldCall ? 'held' : ''; }],
       precall: [precall, function (c) {
         var x = cfg();
         return [c.formData && c.formData.call_type, JSON.stringify(contact()), ui.editingContact, JSON.stringify(x.pre_call_form_schema || []),

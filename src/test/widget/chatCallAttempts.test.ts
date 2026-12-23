@@ -247,6 +247,23 @@ describe('a hang-up ends the attempt', () => {
     expect(h.seen.filter((s) => s.startsWith('error'))).toEqual([]);
   });
 
+  it('the other side ends the call while the browser still asks: it is over, never connected afterwards', async () => {
+    const prompt = gate();
+    const h = boot({ prompt: [prompt.promise] });
+    const first = outcome(h.engine.connect(JOIN));
+    h.sdkIn();
+    await flush();
+    h.rooms[0].emit('Disconnected');
+    expect(h.engine.getState().state).toBe('disconnected');
+    prompt.open();
+    expect(await first).toBe('resolved');
+    await flush();
+    expect(h.rooms[0].published).toEqual([]);
+    expect(openDevices(h.rooms[0])).toEqual([]);
+    expect(h.seen).toEqual(['connecting', 'disconnected']);
+    expect(await outcome(h.engine.connect(JOIN))).toBe('resolved');
+  });
+
   it('a room that is over says nothing about the next one', async () => {
     const h = boot();
     h.engine.connect(JOIN);

@@ -156,10 +156,11 @@
   // ───── Singleton engine state ─────
   var room = null;
   var connecting = false;
-  // One Join is one attempt; the next one, or a disconnect(), ends it. What
-  // an attempt was waiting for (the SDK, the browser's prompt, the handshake)
-  // may still arrive after that: it then opens nothing, closes its own room
-  // and devices, and leaves the state above to the attempt that runs.
+  // One Join is one attempt; the next one, a disconnect(), or its room closed
+  // by the other side ends it. What an attempt was waiting for (the SDK, the
+  // browser's prompt, the handshake) may still arrive after that: it then
+  // opens nothing, closes its own room and devices, and leaves the state
+  // above to the attempt that runs.
   var attemptSeq = 0;
   // Devices opened while the room connects (see precaptureMedia); stopped if never published.
   var precaptured = null;
@@ -535,7 +536,8 @@
             engineFullyConnected: engineFullyConnected,
             state: state,
           });
-          if (explicitDisconnectRequested || engineFullyConnected) {
+          if (explicitDisconnectRequested || roomConnectSucceeded) {
+            attemptSeq += 1;
             teardownInternal('disconnected');
           } else {
             setState('connecting');

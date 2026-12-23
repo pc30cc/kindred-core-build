@@ -58,6 +58,7 @@ import { YAHOO_REFRESH_TOKEN_KEY } from '../../shared/channels/yahooKeys.js';
 import { botApiFor } from './botApi.js';
 import {
   OUTBOUND_MEDIA_MAX_BYTES,
+  captionFitsMedia,
   fetchOutboundMediaCandidate,
   internalBaseList,
   outboundMediaCandidates,
@@ -556,6 +557,8 @@ async function reportOutbound(
  *     provider's id of it.
  *   - OUTBOUND_MEDIA_NEXT: for a media reply, how many of its attachments
  *     went out, so a retry after the second one failed starts at the second.
+ *     A text the files' message could not carry goes last, before
+ *     OUTBOUND_SENT, so a retry sends it alone.
  * A crash in the instant between the provider's answer and the mark can still
  * repeat one message; nothing short of the provider's own idempotency closes
  * that, and none of these providers offers one.
@@ -1178,6 +1181,8 @@ async function handleJob(job: ChannelJob): Promise<void> {
       const token = await credential(job.integration_id);
       // Attachments an earlier run already sent are not sent again.
       const firstUnsent = Math.max(0, Math.min(attachments.length, Number(payload.outbound_media_next) || 0));
+      const replyText = String(payload.text ?? '');
+      const textAsCaption = captionFitsMedia(bot?.dialect, String(attachments[0]?.kind ?? 'document'), replyText);
       try {
         // WhatsApp returns an opaque `wamid` string; Telegram a numeric id.
         let last: { message_id: number | string } | null = firstUnsent > 0
@@ -1201,7 +1206,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
           const trustedOrigins = trustedCoreOrigins(coreBases);
 
           const kind = String(attachment?.kind ?? 'document');
-          const caption = index === 0 ? String(payload.text ?? '') || null : null;
+          const caption = index === 0 && textAsCaption ? replyText || null : null;
 
           // Preferred path (Telegram / Bale): WE fetch the signed URL and
           // upload the bytes. Providers that fetch the URL themselves fail on
@@ -1257,6 +1262,9 @@ async function handleJob(job: ChannelJob): Promise<void> {
             [OUTBOUND_MEDIA_NEXT]: index + 1,
             [OUTBOUND_EXTERNAL_ID]: last?.message_id ?? null,
           });
+        }
+        if (!textAsCaption && replyText.trim()) {
+          await api.sendMessage(token, { chatId, text: replyText.slice(0, 4096) });
         }
         await markOutboundProgress(job, { [OUTBOUND_SENT]: new Date().toISOString() });
       } catch (err) {

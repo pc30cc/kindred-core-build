@@ -10,6 +10,8 @@
  *   - a message Core no longer has (its conversation was deleted) ends the
  *     job: it is not requeued for free every 30 s, resending each time;
  *   - a media reply whose second file failed resumes at that file;
+ *   - a caption the provider's media message cannot hold whole goes out as a
+ *     text message of its own after the file, once;
  *   - a provider operation that no longer exists fails, it is not requeued;
  *   - a deployment problem hands the rest of the claimed batch back at once.
  */
@@ -31,12 +33,14 @@ const provider = vi.hoisted(() => ({
   texts: [] as Array<Record<string, any>>,
   media: [] as Array<Record<string, any>>,
   mediaFailures: [] as Array<boolean>,
+  textFailures: [] as Array<boolean>,
   nextId: 100,
 }));
 vi.mock('../../../worker/channels/botApi.js', () => ({
   botApiFor: () => ({
     sendChatAction: async () => undefined,
     sendMessage: async (_token: unknown, input: Record<string, any>) => {
+      if (provider.textFailures.shift()) throw new Error('provider hiccup');
       provider.texts.push(input);
       return { message_id: ++provider.nextId };
     },
@@ -188,6 +192,7 @@ describe('chat replies reach the customer once', () => {
     provider.texts = [];
     provider.media = [];
     provider.mediaFailures = [];
+    provider.textFailures = [];
     provider.nextId = 100;
     __channelsWorkerTesting.configure({ sb: db.client, coreBaseUrl: server.url, coreSecret: SECRET });
   });
@@ -266,6 +271,52 @@ describe('chat replies reach the customer once', () => {
     expect(provider.media.filter((m) => m.caption)).toHaveLength(1);
     expect(reports()).toEqual([expect.objectContaining({ outcome: 'sent', external_message_id: provider.nextId })]);
     expect(db.jobs.get('job-6')).toMatchObject({ status: 'succeeded' });
+  });
+
+  it.each([
+    ['whatsapp', 'document', 'x'.repeat(1025)],
+    ['telegram', 'photo', 'x'.repeat(3000)],
+    ['whatsapp', 'audio', 'Listen to this'],
+    ['instagram', 'photo', 'Photos of your order'],
+  ])('%s %s: a caption the media message cannot hold follows the file whole, and a retry sends neither twice', async (channel, kind, text) => {
+    const job = mediaJob('job-10');
+    db.add({
+      ...job,
+      provider: channel,
+      job_type: `${channel}_outbound_media`,
+      payload: { ...job.payload, text, attachments: [{ url: 'https://cdn.example.test/a', kind }] },
+    });
+    provider.textFailures = [true];
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.media.map((m) => m.caption ?? null)).toEqual([null]);
+    expect(provider.texts).toEqual([]);
+    expect(db.jobs.get('job-10')).toMatchObject({ status: 'pending' });
+
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.media).toHaveLength(1);
+    expect(provider.texts.map((m) => m.text)).toEqual([text]);
+    // The reply's provider id stays the file's.
+    expect(reports()).toEqual([expect.objectContaining({ outcome: 'sent', external_message_id: 101 })]);
+    expect(db.jobs.get('job-10')).toMatchObject({ status: 'succeeded' });
+  });
+
+  it.each([
+    ['whatsapp', 'document', 'x'.repeat(1024)],
+    ['telegram', 'audio', 'Listen to this'],
+    ['bale', 'photo', 'Photos of your order'],
+    ['x', 'photo', 'x'.repeat(3000)],
+  ])('%s %s: a caption that fits goes with the file, in one message', async (channel, kind, text) => {
+    const job = mediaJob('job-11');
+    db.add({
+      ...job,
+      provider: channel,
+      job_type: `${channel}_outbound_media`,
+      payload: { ...job.payload, text, attachments: [{ url: 'https://cdn.example.test/a', kind }] },
+    });
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.media.map((m) => m.caption)).toEqual([text]);
+    expect(provider.texts).toEqual([]);
+    expect(db.jobs.get('job-11')).toMatchObject({ status: 'succeeded' });
   });
 
   it('a provider operation that no longer exists fails instead of looping', async () => {

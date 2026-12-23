@@ -689,15 +689,15 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // durable. No-op for widget conversations. AWAITED, because Split Send may
     // only change the status once the transport accepted the reply.
     //
-    // An attachment reply takes the MEDIA path: the DB trigger only enqueues
-    // text, so a file-only (or file+caption) reply would otherwise never leave
-    // the platform.
+    // A reply with a file takes the MEDIA path, its text as the caption: the DB
+    // trigger queues text replies only (migration 324).
     let dispatch: { accepted: boolean; result: string };
     if (duplicate) {
       dispatch = { accepted: true, result: 'already_enqueued' };
     } else if (attachmentBound && parsed.data.attachment_id) {
+      let mediaResult: string;
       try {
-        const mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {
+        mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {
           workspaceId: parsed.data.workspace_id,
           conversationId: parsed.data.conversation_id,
           messageId: inserted.id,
@@ -705,11 +705,22 @@ conversationsRouter.post('/send-message', async (req, res) => {
           caption: messageBody,
           req,
         });
-        dispatch = { accepted: true, result: mediaResult };
       } catch (err) {
         console.warn('[conversations/send-message] outbound media enqueue failed:', err?.message);
-        dispatch = { accepted: false, result: 'failed' };
+        mediaResult = 'failed';
       }
+      const fileQueued = !['attachment_unavailable', 'base_url_unresolved', 'failed'].includes(mediaResult);
+      if (!fileQueued) {
+        // The file cannot leave. Its text still does; the send is not
+        // reported as delivered, so "Send & resolve" keeps the chat open.
+        await dispatchOutboundIfChannelConversation(config, {
+          workspaceId: parsed.data.workspace_id,
+          conversationId: parsed.data.conversation_id,
+          messageId: inserted.id,
+          body: messageBody,
+        });
+      }
+      dispatch = { accepted: fileQueued, result: mediaResult };
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,

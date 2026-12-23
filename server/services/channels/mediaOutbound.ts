@@ -1,12 +1,13 @@
 /**
  * Operator → channel media delivery.
  *
- * The DB trigger only enqueues an outbound job when the message carries text
- * (or a pre-built `metadata.attachments` array). An operator reply that is
- * ONLY a file/image/voice note therefore never reached Telegram / Bale /
- * WhatsApp / Instagram.
+ * The DB trigger enqueues text replies (and a pre-built
+ * `metadata.attachments` array). An operator reply that names a file
+ * (`metadata.attachment_id`), with a caption or without one, is this module's
+ * alone (migration 324): the message has ONE delivery job, the file with the
+ * text as its caption.
  *
- * This module closes that gap on the request path:
+ * On the request path:
  *   1. resolve the channel routing metadata of the conversation,
  *   2. mint a short-lived, signed, PUBLIC download URL for the attachment
  *      (providers fetch media by URL — they cannot present our session

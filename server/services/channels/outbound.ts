@@ -8,6 +8,8 @@
  * migration 049). That is the crash-safe boundary: if the canonical message
  * exists, the `channel_jobs` row exists too. Node can die at any instant
  * without losing a reply, and the operator's request never waits on Telegram.
+ * A reply that carries a file is the exception: Core queues it on the request
+ * path, with its text as the caption (mediaOutbound.ts, migration 324).
  *
  * This module therefore performs NO enqueue on the request path. It only
  * offers a reconciliation backstop used by tests and by the Super Admin

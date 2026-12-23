@@ -25,6 +25,13 @@ export interface CreateContactInput {
 export interface BulkCreateResult {
   ok: boolean;
   inserted: number;
+  /** Rows left out because the workspace (or an earlier row) already has that email or phone. */
+  skipped_duplicates: number;
+}
+
+/** True for the 409 `contact_exists`: another contact already has this email or phone. */
+export function isContactExistsError(err: unknown): boolean {
+  return err instanceof Error && err.message === 'contact_exists';
 }
 
 /**
@@ -98,7 +105,7 @@ export const contactsApi = {
   },
 
   async bulkCreate(workspace_id: string, contacts: Array<Omit<CreateContactInput, 'workspace_id'>>): Promise<BulkCreateResult> {
-    if (!contacts.length) return { ok: true, inserted: 0 };
+    if (!contacts.length) return { ok: true, inserted: 0, skipped_duplicates: 0 };
     const res = await fetch(`${API_BASE}/api/contacts/bulk`, {
       credentials: 'include',
       method: 'POST',
@@ -112,7 +119,7 @@ export const contactsApi = {
       err.body = json;
       throw err;
     }
-    return { ok: true, inserted: Number(json.inserted ?? 0) };
+    return { ok: true, inserted: Number(json.inserted ?? 0), skipped_duplicates: Number(json.skipped_duplicates ?? 0) };
   },
 
   // ─── List / read / update / delete ──────────────────────────

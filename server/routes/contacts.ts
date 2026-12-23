@@ -9,9 +9,10 @@
  *      + `usageFnForLimit('max_contacts')`). No SQL-side composer.
  *   4. Insert via the service-role client.
  *
- * Bulk import is all-or-nothing: if the post-insert count would exceed
- * the effective limit, the entire batch is rejected with a structured
- * 403 and zero rows are inserted.
+ * Bulk import is all-or-nothing on the limit: if the post-insert count
+ * would exceed the effective limit, the entire batch is rejected with a
+ * structured 403 and zero rows are inserted. People the workspace already
+ * has (the same email or phone) are left out first and only reported.
  *
  * Update / delete / tags / notes are intentionally NOT exposed here —
  * they remain direct PostgREST operations and are out of scope for
@@ -37,6 +38,8 @@ import {
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
+import { storedEmail, storedPhone, withoutKnownContacts } from '../services/contactIdentifiers.js';
+import { isContactIdentityConflict } from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { withOperatorSystemBody } from '../services/operatorSystemText.js';
@@ -115,11 +118,20 @@ type ContactRow = Record<string, unknown> & {
  *
  * `.strict()` so the removal is visible: a client still sending
  * `avatar_url` gets a 400 naming the field, not a silent drop.
+ *
+ * Email and phone are read in the spelling they are stored in
+ * (services/contactIdentifiers.ts); a blank one is none.
  */
 const contactSchema = z.object({
-  email: z.string().email().max(320).nullable().optional(),
+  email: z.preprocess(
+    (v) => (typeof v === 'string' ? storedEmail(v) : v),
+    z.string().email().max(320).nullable().optional(),
+  ),
   name: z.string().max(200).nullable().optional(),
-  phone: z.string().max(64).nullable().optional(),
+  phone: z.preprocess(
+    (v) => (typeof v === 'string' ? storedPhone(v) : v),
+    z.string().max(64).nullable().optional(),
+  ),
   tags: z.array(z.string().max(64)).max(64).optional(),
   notes: z.string().max(10_000).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
@@ -162,6 +174,17 @@ function normalizeContactRow(c: z.infer<typeof contactSchema>, workspaceId: stri
   };
 }
 
+/**
+ * 409 when the write was refused because another contact of the workspace has
+ * this email or phone. True when the caller must stop.
+ */
+function refuseTakenIdentity(res, error: unknown): boolean {
+  if (!isContactIdentityConflict(error)) return false;
+  const field = String((error as { message?: string }).message).includes('_email_') ? 'email' : 'phone';
+  res.status(409).json({ error: 'contact_exists', field });
+  return true;
+}
+
 contactsRouter.post('/', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
@@ -197,6 +220,7 @@ contactsRouter.post('/', async (req, res) => {
       .insert(normalizeContactRow(parsed.data, parsed.data.workspace_id))
       .select()
       .single();
+    if (refuseTakenIdentity(res, error)) return;
     if (error) {
       return res.status(500).json({ error: error.message });
     }
@@ -233,25 +257,29 @@ contactsRouter.post('/bulk', async (req, res) => {
       ...contactExtrasFeatures(parsed.data.contacts),
     ]))) return;
 
-    // All-or-nothing pre-check.
-    const fits = await assertContactsBatchFits(
-      req,
-      res,
-      parsed.data.workspace_id,
-      parsed.data.contacts.length,
-    );
-    if (!fits) return;
-
-    const rows = parsed.data.contacts.map((c) =>
-      normalizeContactRow(c, parsed.data.workspace_id),
-    );
+    const workspaceId = parsed.data.workspace_id;
+    const rows = parsed.data.contacts.map((c) => normalizeContactRow(c, workspaceId));
     const sb = getServiceClient(config);
-    const { data, error } = await sb.from('contacts').insert(rows).select('id');
-    if (error) {
-      return res.status(500).json({ error: error.message, inserted: 0 });
+    // One statement: a person who is already a contact would refuse the whole
+    // file. A second round only when a contact was added in between.
+    let inserted = 0;
+    for (let round = 1; ; round++) {
+      const { fresh, error: readError } = await withoutKnownContacts(sb, workspaceId, rows);
+      if (readError) return res.status(500).json({ error: readError.message || 'read_failed', inserted: 0 });
+
+      // All-or-nothing pre-check, on the contacts the import would add.
+      if (!(await assertContactsBatchFits(req, res, workspaceId, fresh.length))) return;
+      if (fresh.length === 0) break;
+
+      const { error } = await sb.from('contacts').insert(fresh).select('id');
+      if (error && round < 3 && isContactIdentityConflict(error)) continue;
+      if (refuseTakenIdentity(res, error)) return;
+      if (error) return res.status(500).json({ error: error.message, inserted: 0 });
+      inserted = fresh.length;
+      break;
     }
-    clearEntitlementCache(parsed.data.workspace_id);
-    return res.json({ ok: true, inserted: data?.length ?? 0 });
+    clearEntitlementCache(workspaceId);
+    return res.json({ ok: true, inserted, skipped_duplicates: rows.length - inserted });
   } catch (err) {
     console.error('[contacts/bulk] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -514,6 +542,7 @@ contactsRouter.patch('/:id', async (req, res) => {
       .eq('id', req.params.id)
       .select()
       .single();
+    if (refuseTakenIdentity(res, error)) return;
     if (error) return res.status(500).json({ error: error.message });
     await hydrateContactAvatars(config, loaded.contact.workspace_id, data ? [data] : []);
     return res.json({ ok: true, contact: data });

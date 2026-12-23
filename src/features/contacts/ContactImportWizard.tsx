@@ -11,7 +11,8 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Upload, FileText, ChevronRight, ChevronLeft, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
-import { parseCSV, CONTACT_FIELDS } from './utils';
+import { useTranslation } from '@/i18n';
+import { contactSaveError, parseCSV, CONTACT_FIELDS } from './utils';
 import { useBulkCreateContacts } from '@/hooks/useContacts';
 
 interface Props {
@@ -23,13 +24,14 @@ interface Props {
 type Step = 'upload' | 'map' | 'preview' | 'done';
 
 export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) {
+  const { t } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
   const [file, setFile] = useState<File | null>(null);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ inserted: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; duplicates: number; skipped: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bulkCreate = useBulkCreateContacts(workspaceId);
 
@@ -107,10 +109,10 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
     try {
       const { contacts, skipped } = buildContacts();
       const res = await bulkCreate.mutateAsync(contacts);
-      setResult({ inserted: res.inserted, skipped });
+      setResult({ inserted: res.inserted, duplicates: res.duplicates, skipped });
       setStep('done');
-    } catch (e: any) {
-      toast({ title: 'Import failed', description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('contacts.importFailed'), description: contactSaveError(e, t), variant: 'destructive' });
     } finally {
       setImporting(false);
     }
@@ -255,11 +257,20 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
             <div className="w-16 h-16 rounded-full bg-success/15 flex items-center justify-center mx-auto mb-3">
               <CheckCircle2 className="w-8 h-8 text-success" />
             </div>
-            <p className="text-base font-semibold text-foreground">Import complete</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              <strong className="text-success">{result.inserted}</strong> contacts imported
-              {result.skipped > 0 && (<>, <strong className="text-warning">{result.skipped}</strong> skipped</>)}
+            <p className="text-base font-semibold text-foreground">{t('contacts.importDoneTitle')}</p>
+            <p className="text-sm font-medium text-success mt-1">
+              {t('contacts.importDoneCount', { count: String(result.inserted) })}
             </p>
+            {result.duplicates > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importDoneDuplicates', { count: String(result.duplicates) })}
+              </p>
+            )}
+            {result.skipped > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importDoneBlank', { count: String(result.skipped) })}
+              </p>
+            )}
           </div>
         )}
 

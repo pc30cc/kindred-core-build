@@ -101,6 +101,15 @@ class TeamThreadViewModel(
     private var workspaceId: String? = null
     private var peerId: String? = null
 
+    /**
+     * Reads of the thread, numbered as they are asked for, and the newest one
+     * on screen. Several can be on their way at once — the poll's, and the one
+     * after a send — and an older one answered last must not put back a
+     * transcript without the message just sent.
+     */
+    private var asked = 0
+    private var shown = 0
+
     /** Whether [pollWhileVisible] has run before: the next run is a return. */
     private var visibleBefore = false
 
@@ -155,15 +164,17 @@ class TeamThreadViewModel(
     private fun load() {
         val workspace = workspaceId ?: return
         val peer = peerId ?: return
+        val read = ++asked
         viewModelScope.launch {
             val result = runCatching { api.teamThread(workspace, peer) }
             // Opened again under another workspace while this was on its
             // way — a notification tap that switches workspace keeps the
             // same colleague's screen, and this model with it. The answer is
             // the old workspace's thread, and the new one's own load has the say.
-            if (workspace != workspaceId || peer != peerId) return@launch
+            if (workspace != workspaceId || peer != peerId || read < shown) return@launch
             result
                 .onSuccess {
+                    shown = read
                     _me.value = it.me
                     _state.value = TeamThreadState.Loaded(it.messages)
                     // Tell the server after the thread is on screen, not
@@ -190,9 +201,11 @@ class TeamThreadViewModel(
     private suspend fun reload() {
         val workspace = workspaceId ?: return
         val peer = peerId ?: return
+        val read = ++asked
         runCatching { api.teamThread(workspace, peer) }.onSuccess {
             // As in [load]: an answer for the workspace this was, not the one it is.
-            if (workspace != workspaceId || peer != peerId) return
+            if (workspace != workspaceId || peer != peerId || read < shown) return
+            shown = read
             _me.value = it.me
             _state.value = TeamThreadState.Loaded(it.messages)
             // New from them, and on screen: read. Otherwise the colleagues'

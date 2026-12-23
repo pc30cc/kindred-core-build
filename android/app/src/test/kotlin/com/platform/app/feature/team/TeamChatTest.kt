@@ -33,6 +33,7 @@ import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.ServerApi
 import com.platform.app.core.sync.UnsentStore
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -430,6 +431,44 @@ class TeamChatTest {
         assertEquals("کجایی؟", (team.state.value as TeamThreadState.Loaded).messages.last().body)
         assertTrue("what the notification announced was left unread", api.readMarks > marksBefore)
         again.cancel()
+    }
+
+    /**
+     * A poll asked for before a send, and answered after the send's own read:
+     * what it holds is older, and the message just sent stays on screen.
+     */
+    @Test
+    fun `an older read answered last does not take back the message just sent`() = runTest(dispatcher) {
+        val real = SampleApi()
+        var held: CompletableDeferred<Unit>? = null
+        val team = TeamThreadViewModel(
+            object : ServerApi by real {
+                override suspend fun teamThread(workspaceId: String, peerId: String): TeamThreadResponse {
+                    val then = real.teamThread(workspaceId, peerId)
+                    held?.also { held = null }?.await()
+                    return then
+                }
+            },
+        ) { Language.FA }
+        fun bodies() = (team.state.value as TeamThreadState.Loaded).messages.map { it.body }
+        team.open("ws-1", "u-2")
+        testScheduler.advanceUntilIdle()
+
+        // Back on screen: that is a read at once.
+        backgroundScope.launch { team.pollWhileVisible() }.also { testScheduler.runCurrent() }.cancel()
+        val slow = CompletableDeferred<Unit>()
+        held = slow
+        val poll = backgroundScope.launch { team.pollWhileVisible() }
+        testScheduler.runCurrent()
+        team.setDraft("رسید")
+        team.send()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("رسید", bodies().last())
+
+        slow.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("رسید", bodies().last())
+        poll.cancel()
     }
 
     @Test

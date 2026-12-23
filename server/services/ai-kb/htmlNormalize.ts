@@ -8,6 +8,8 @@
 const ALLOWED_TAGS = new Set([
   'p', 'h2', 'h3', 'ul', 'ol', 'li', 'strong', 'em', 'a', 'code', 'pre', 'blockquote', 'br',
 ]);
+/** The allowed tags that run inside a sentence; every other one starts or ends a line. */
+const INLINE_TAG = /^<\/?(?:strong|em|a|code)\b/;
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -100,8 +102,14 @@ function sanitizeWidgetHtml(html: string): string {
     }
     return full.startsWith('</') ? `</${t}>` : `<${t}>`;
   });
-  s = s.replace(/>\s+</g, '><').trim();
-  return s;
+  // Between two inline tags white space is the space between two words; next to
+  // a block tag it is only layout; inside <pre> it is the text.
+  return s
+    .replace(/<pre>[\s\S]*?<\/pre>|(?<=(<[^<>]*>))\s+(?=(<[^<>]*>))/g, (full, before?: string, after?: string) => {
+      if (!before || !after) return full;
+      return INLINE_TAG.test(before) && INLINE_TAG.test(after) ? ' ' : '';
+    })
+    .trim();
 }
 
 export function normalizeArticleHtml(input: string | null | undefined): string {

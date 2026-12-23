@@ -11,7 +11,8 @@
  *     /track then says the consent was given;
  *   - a ['consent', false] queued before the loader ran holds tracking;
  *   - ['consent', false] after tracking started stops the heartbeat and the
- *     presence socket.
+ *     presence socket, and while the page view is on its way none is opened;
+ *     a consent given again opens it again.
  *
  * @vitest-environment jsdom
  */
@@ -51,6 +52,8 @@ function patchAppendChild(target: HTMLElement) {
 const SMART = { enabled: true, engineUrl: 'https://cdn.test/widget/smart-engine.js', rules: [{ id: 'r1', version: 1, mode: 'bubble', trigger: { type: 'time_on_page', seconds: 999 } }] };
 type Init = { method?: string; headers?: Record<string, string>; body?: string };
 let fetchMock: ReturnType<typeof vi.fn>;
+/** What /track waits for before it answers (null: nothing). */
+let trackHeld: Promise<void> | null = null;
 
 async function boot(config: Record<string, unknown> = {}, queued: unknown[][] = []) {
   document.head.innerHTML = '';
@@ -69,7 +72,7 @@ async function boot(config: Record<string, unknown> = {}, queued: unknown[][] = 
     if (u.includes('/api/widget/boot')) {
       return Promise.resolve(response({ session_token: 'tok-1', workspace_id: 'ws-test', availability: { state: 'online' }, protocol: 3, config: full }));
     }
-    if (u.includes('/api/widget/track')) return Promise.resolve(response({ ok: true, session_id: 'sess-1' }));
+    if (u.includes('/api/widget/track')) return Promise.resolve(trackHeld).then(() => response({ ok: true, session_id: 'sess-1' }));
     if (u.includes('/api/realtime/visitor-presence')) return Promise.resolve(response({ vendor: 'database', presence: false }));
     return Promise.resolve(response({}));
   });
@@ -84,6 +87,7 @@ const bodyOf = (part: string, i = 0) => JSON.parse(String((calls(part)[i][1] as 
 const push = (...cmd: unknown[]) => (win().__gs as { push: (c: unknown[]) => void }).push(cmd);
 
 beforeEach(() => {
+  trackHeld = null;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   window.localStorage.clear();
   window.sessionStorage.clear();
@@ -187,5 +191,45 @@ describe('loader: waiting for consent', () => {
     expect(stop).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(180_000);
     expect(calls('/api/widget/action')).toHaveLength(beats);
+  });
+
+  it('a consent taken back while the page view is on its way: no live presence; given again, it starts', async () => {
+    let release = () => {};
+    trackHeld = new Promise((r) => { release = r; });
+    await boot();
+    expect(calls('/api/widget/track')).toHaveLength(1);
+    push('consent', false);
+    release();
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(calls('/visitor-presence')).toHaveLength(0);
+    expect(calls('/api/widget/action')).toHaveLength(0);
+
+    push('consent', true);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(calls('/visitor-presence')).toHaveLength(1);
+    // The page view is not recorded a second time.
+    expect(calls('/api/widget/track')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(calls('/api/widget/action')).toHaveLength(1);
+  });
+
+  it('a consent long after the bootstrap: the page view goes with the session token in use now', async () => {
+    await boot({ privacy: { consent: true } });
+    const bus = win().__gs_token as { set: (t: string) => void; get: () => string };
+    bus.set('tok-2');
+    push('consent', true);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(bodyOf('/api/widget/track').widget_token).toBe('tok-2');
+    expect(bus.get()).toBe('tok-2');
+  });
+
+  it('a live presence stopped by a withdrawal is opened again by a later consent, once', async () => {
+    await boot();
+    expect(calls('/visitor-presence')).toHaveLength(1);
+    push('consent', false);
+    push('consent', true);
+    push('consent', true);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(calls('/visitor-presence')).toHaveLength(2);
   });
 });

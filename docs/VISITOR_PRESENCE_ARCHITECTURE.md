@@ -132,6 +132,20 @@ the renewal, or when realtime stops being authoritative for the workspace. A
 healthy visitor therefore keeps one connection for the whole visit instead of
 reconnecting once per token TTL.
 
+- The renewal is asked with the widget's session token (15 minutes): when that
+  one ends within two minutes it is renewed first, through the page's session
+  manager (`window.__gs_token.refresh()`), so every renewal moves the next one
+  on.
+- Expiries are the server's. The page reads them on the server's clock
+  (`window.__gs_token.now()`, set from the `iat` of each session token as it
+  arrives), so a device whose own clock is wrong renews at the same moments.
+- No answer to a presence request (the network, a 5xx, a 429) is asked again
+  with the same jittered backoff: a renewal keeps its socket meanwhile, and a
+  lease that ends brings the heartbeat's writes back. A server that says no
+  (a refusal, or `presence: false`) is not asked again on that page.
+- None of it runs while the visitor's consent is withdrawn; a consent given
+  again opens the presence again.
+
 ## Candidate discovery (why an idle visitor does not vanish)
 
 The operator list is the union of two disjoint candidate sources, resolved by

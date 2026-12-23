@@ -500,7 +500,9 @@
       if (disabled || !token || !apiBase) return;
       var read = readExpiry(token);
       if (!read.exp) return; // unknown TTL — rely on reactive refresh only
-      var left = read.exp - Date.now();
+      // On the server's clock, which the bus keeps: a device's own may be wrong.
+      var bus = sessionBus();
+      var left = read.exp - (bus && bus.now ? bus.now() : Date.now());
       if (read.life) left = justCame ? read.life : Math.min(left, read.life);
       var delay = Math.max(justCame ? 30_000 : 5_000, left - 60_000);
       refreshTimer = setTimeout(function () { refresh().catch(function () {}); }, delay);

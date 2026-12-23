@@ -108,7 +108,7 @@ is not tracking: it works whatever the visitor answered.
   (they run on those counters and pages). `['consent', false]` holds
   tracking even where the workspace does not ask for consent, and stops it
   on the page where it is running (the visitor leaves the live visitors
-  list).
+  list; `['consent', true]` brings them back).
 - **Global Privacy Control.** A browser that sends GPC
   (`navigator.globalPrivacyControl`, the `Sec-GPC: 1` header) is treated as
   "waiting for consent" whatever the workspace's setting: only an explicit

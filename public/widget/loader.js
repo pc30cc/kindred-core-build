@@ -212,8 +212,19 @@
     };
     bus.config = function () { return { apiBase: cfg.apiBase, workspaceId: cfg.workspaceId }; };
 
+    // The server's clock. Every expiry the page is told is on it, and a
+    // device's own may be wrong by hours: a session token says when it was
+    // signed (`iat`), and an answer brings one signed just now.
+    var clockAhead = 0;
+    bus.now = function () { return Date.now() + clockAhead; };
+    bus.signedNow = function (t) {
+      var iat = Number(sessionTokenClaims(t).iat);
+      clockAhead = iat > 0 ? iat * 1000 - Date.now() : 0;
+    };
+
     function adopt(data) {
       if (!data || !data.session_token) return null;
+      bus.signedNow(data.session_token);
       try { bus.set(data.session_token); } catch (_) {}
       try { if (data.effective_policy) window.__gs_policy = data.effective_policy; } catch (_) {}
       return data.session_token;
@@ -815,6 +826,10 @@
   // sends Global Privacy Control; `consent` false holds or stops it. Never
   // stored: the page says it on each load (docs/WIDGET_PUBLIC_API.md).
   var consent = null;
+  // Opens the visitor's live presence, once the page view is recorded
+  // (startTracking): not while consent is withdrawn, and again when it is
+  // given back.
+  var resumePresence = null;
   function tracks() {
     return consent != null ? consent : !(navigator.globalPrivacyControl || (configData.privacy || {}).consent);
   }
@@ -827,11 +842,13 @@
   function beginTracking() {
     var config = configData;
     if (!tracks()) return;
+    if (resumePresence) resumePresence();
     if (config.features && config.features.visitorTracking) {
       scheduleDeferred(function () {
         if (trackingStarted || !tracks()) return;
         trackingStarted = true;
-        startTracking(config._apiBase, WORKSPACE_ID, config._sessionToken);
+        // The token in use now: a consent may come long after the bootstrap.
+        startTracking(config._apiBase, WORKSPACE_ID, window.__gs_token.get() || config._sessionToken);
       });
     }
     // Smart Engagement — proactive rules. Runs without the runtime, so a
@@ -1606,6 +1623,7 @@
         // refresh / bounded re-bootstrap on behalf of every layer.
         try {
           if (window.__gs_token.configure) {
+            window.__gs_token.signedNow(sessionToken);
             window.__gs_token.configure({ apiBase: apiBase, workspaceId: WORKSPACE_ID, token: sessionToken, protocol: Number(data.protocol) || 0 });
           } else {
             window.__gs_token.set(sessionToken);
@@ -2189,6 +2207,8 @@
       runtimeLoading = false;
       if (window.__gs_runtime && window.__gs_runtime.init) {
         try {
+          // The token in use now: the bootstrap's may have been renewed since.
+          configData._sessionToken = window.__gs_token.get() || sessionToken;
           var instance = window.__gs_runtime.init(configData, {
             shadowRoot: shadowRoot,
             shellEl: shellEl,
@@ -2656,26 +2676,29 @@
 
 
   /**
-   * Decode the exp claim from an HMAC widget session token (same format
-   * read by runtime.js's TokenManager). Used so presence's own refresh
-   * schedule can be bounded by this token's TTL too — it is issued
-   * independently of, and is typically shorter-lived than, the realtime
-   * connection/subscription tokens, so scheduling refresh purely off the
-   * realtime TTL leaves a window where every refresh attempt starts with
-   * an already-expired session token.
+   * The claims of an HMAC widget session token (same format read by
+   * runtime.js's TokenManager): when it was signed (`iat`) and when it ends
+   * (`exp`), in seconds. {} for anything else.
    */
-  function readSessionTokenExpiry(t) {
+  function sessionTokenClaims(t) {
     try {
-      if (!t || typeof t !== 'string' || t.indexOf('wss_') !== 0) return 0;
+      if (!t || typeof t !== 'string' || t.indexOf('wss_') !== 0) return {};
       var raw = t.slice(4);
       var dot = raw.lastIndexOf('.');
-      if (dot < 1) return 0;
+      if (dot < 1) return {};
       var b64 = raw.slice(0, dot).replace(/-/g, '+').replace(/_/g, '/');
       while (b64.length % 4) b64 += '=';
-      var json = JSON.parse(atob(b64));
-      return (json && typeof json.exp === 'number') ? json.exp * 1000 : 0;
-    } catch (_) { return 0; }
+      return JSON.parse(atob(b64)) || {};
+    } catch (_) { return {}; }
   }
+  /**
+   * When it ends (ms, 0 unknown). Presence's own refresh schedule is bounded
+   * by it too: it is issued independently of, and is typically shorter-lived
+   * than, the realtime connection/subscription tokens, so scheduling refresh
+   * purely off the realtime TTL leaves a window where every refresh attempt
+   * starts with an already-expired session token.
+   */
+  function readSessionTokenExpiry(t) { return Number(sessionTokenClaims(t).exp) * 1000 || 0; }
 
   // ─── Visitor live presence (realtime-first) ──────────────────────────
   //
@@ -2691,6 +2714,7 @@
   // heartbeat, so a visitor is never shown as offline just because realtime
   // failed.
   function startVisitorPresence(apiBase, workspaceId, sessionId, tokenNow, onOwnershipChange) {
+    var bus = window.__gs_token;
     var ws = null;
     var closed = false;
     var owns = false;
@@ -2740,28 +2764,40 @@
       // while presence owns liveness (the heartbeat is suppressed in that
       // state — see doPing below). Without this bound, refresh was scheduled
       // purely off the realtime TTL and every refresh attempt predictably
-      // opened with an already-expired session token.
+      // opened with an already-expired session token. The renewal renews
+      // that one first (freshSession), so each of them moves on.
       var soonest = Math.min(
         cfg.expires_at || Infinity,
         cfg.lease_expires_at || Infinity,
         readSessionTokenExpiry(tokenNow()) || Infinity
       );
       if (!isFinite(soonest)) return;
-      var delay = Math.max(15000, soonest - Date.now() - 60000);
+      renewIn(Math.max(15000, soonest - serverNow() - 60000));
+    }
+
+    function renewIn(ms) {
+      clearRefresh();
       refreshTimer = setTimeout(function () {
         refreshTimer = null;
         refreshNow();
-      }, delay);
+      }, ms);
+    }
+
+    /** Every expiry here is the server's, so it is read on the server's clock. */
+    function serverNow() { return bus.now(); }
+
+    // Bounded, jittered backoff — a broken realtime deployment must not turn
+    // into a reconnect storm across every embedded page.
+    function backoff() {
+      attempt = Math.min(attempt + 1, 6);
+      var base = Math.min(30000, 1000 * Math.pow(2, attempt));
+      return base / 2 + Math.random() * (base / 2);
     }
 
     function scheduleRetry(reason) {
       if (closed) return;
       if (retryTimer) return;
-      // Bounded, jittered backoff — a broken realtime deployment must not turn
-      // into a reconnect storm across every embedded page.
-      attempt = Math.min(attempt + 1, 6);
-      var base = Math.min(30000, 1000 * Math.pow(2, attempt));
-      var delay = base / 2 + Math.random() * (base / 2);
+      var delay = backoff();
       log('presence retry in', Math.round(delay), reason || '');
       retryTimer = setTimeout(function () {
         retryTimer = null;
@@ -2879,7 +2915,11 @@
       sock.onerror = function () { if (sock === ws) setOwns(false); };
     }
 
-    /** Fetch a fresh presence config (tokens + lease). Resolves null on failure. */
+    /**
+     * Fetch a fresh presence config (tokens + lease). Resolves null when the
+     * server says no (it refused, or has no such route); rejects when it gave
+     * no answer (the network, a 5xx, a 429), which the caller asks again.
+     */
     function fetchConfig(isRetry) {
       // CORS-simple when the backend takes the token in the body (tokenPost).
       return tokenPost(apiBase + '/api/realtime/visitor-presence', {
@@ -2888,21 +2928,34 @@
       }, tokenNow())
         .then(function (r) {
           if (r.ok) return r.json();
+          if (r.status >= 500 || r.status === 429) throw new Error('presence_http_' + r.status);
           // The widget session died while the page sat open (tab left open
           // overnight). Rebuild the session ONCE instead of hammering the
           // endpoint with a credential the server will never accept again.
           if ((r.status === 401 || r.status === 403) && !isRetry) {
             var mgr = window.__gs_token;
             if (mgr && typeof mgr.recover === 'function') {
-              return mgr.recover({ discardToken: r.status === 403 })
-                .then(function (t) { return t ? fetchConfig(true) : null; });
+              return mgr.recover({ discardToken: r.status === 403 }).then(function (t) {
+                if (t) return fetchConfig(true);
+                // Refused, or no answer either: a few more tries, no more.
+                if (attempt < 5) throw new Error('presence_session');
+                return null;
+              });
             }
           }
           return null;
-        })
-        .catch(function () { return null; });
+        });
     }
 
+    /**
+     * The renewal is asked with the session token and renews every other one:
+     * when that one is about to end it is renewed first, by the page's session
+     * manager (one request, whoever else asks).
+     */
+    function freshSession() {
+      var ends = readSessionTokenExpiry(tokenNow());
+      return ends && ends - serverNow() < 120000 ? bus.refresh() : Promise.resolve();
+    }
 
     function usable(cfg) {
       return !!(cfg && cfg.vendor === 'centrifugo' && cfg.presence && cfg.ws_url && cfg.token);
@@ -2911,13 +2964,15 @@
     /**
      * In-place renewal over the live socket. Only falls back to a reconnect
      * when the cluster hands us a different node, or when Centrifugo rejects
-     * the renewal.
+     * the renewal. With no answer the socket stays and the renewal is asked
+     * again; a lease that ends meanwhile brings the heartbeat back (lease()).
      */
     function refreshNow() {
       if (closed || refreshing) return;
       if (!ws || ws.readyState !== 1) return;
       refreshing = true;
-      fetchConfig().then(function (cfg) {
+      var sock = ws;
+      freshSession().then(function () { return fetchConfig(); }).then(function (cfg) {
         refreshing = false;
         if (closed || !ws || ws.readyState !== 1) return;
         if (!usable(cfg)) {
@@ -2939,6 +2994,7 @@
           if (settled) return;
           if (!connOk || !subOk) return;
           settled = true;
+          attempt = 0;
           lease = cfg.presence_lease || null;
           leaseExpiresAt = cfg.lease_expires_at || 0;
           setOwns(true);
@@ -2960,6 +3016,9 @@
           subOk = true;
           done();
         });
+      }, function () {
+        refreshing = false;
+        if (!closed && ws === sock) renewIn(backoff());
       });
     }
 
@@ -2990,7 +3049,7 @@
     // and only reconnect when there is nothing left to renew.
     function onVisible() {
       if (closed || document.visibilityState !== 'visible') return;
-      var leaseStale = !lease || leaseExpiresAt - Date.now() < 15000;
+      var leaseStale = !lease || leaseExpiresAt - serverNow() < 15000;
       if (ws && ws.readyState === 1) {
         if (leaseStale) refreshNow();
         return;
@@ -3009,9 +3068,10 @@
       owns: function () { return owns; },
       /** Valid only while connected; null makes the server write liveness. */
       lease: function () {
-        if (!owns || !lease || Date.now() >= leaseExpiresAt) return null;
+        if (!owns || !lease || serverNow() >= leaseExpiresAt) return null;
         return lease;
       },
+      stopped: function () { return closed; },
       stop: function () {
         closed = true;
         setOwns(false);
@@ -3142,17 +3202,23 @@
         // periodic heartbeat is then suppressed entirely (navigation still
         // reports, because that is durable business data, not liveness).
         var presenceOwnsLiveness = false;
-        var presence = startVisitorPresence(apiBase, workspaceId, sessionId, tokenNow, function (owns) {
-          presenceOwnsLiveness = owns;
-          log('presence owns liveness:', owns);
-        });
-        try { window.__gs_visitor_presence = presence; } catch (_) {}
+        var presence = null;
+        resumePresence = function () {
+          if (presence && !presence.stopped()) return;
+          presence = startVisitorPresence(apiBase, workspaceId, sessionId, tokenNow, function (owns) {
+            presenceOwnsLiveness = owns;
+            log('presence owns liveness:', owns);
+          });
+          try { window.__gs_visitor_presence = presence; } catch (_) {}
+        };
+        // Consent may have been withdrawn while the page view was on its way.
+        if (tracks()) resumePresence();
         function doPing(tokenToUse, isRetry, force) {
           if (STOPPED || !tracks()) return;
           // Liveness is suppressed only while we hold a VALID lease — an open
           // socket whose lease lapsed must resume heartbeating, otherwise the
           // visitor would silently age out of the operator's list.
-          var lease = presence.lease();
+          var lease = presence && presence.lease();
           if (presenceOwnsLiveness && lease && !force) return;
           // Skip when the page is hidden — saves battery and avoids
           // burning rate-limit budget on backgrounded tabs.

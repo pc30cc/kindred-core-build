@@ -19,8 +19,9 @@ Chromium ─▶ worker egress ─TLS─▶ hub 10.0.1.1:8792 ─(Mac's idle conn
 Panel → Widget bridge → "Send and live view" → "Send from": this server (the
 default: direct, Iran as a fallback, as before), the Iran server (every site
 through Iran) or the Mac. The Mac route sends only the hosts that refuse the
-servers through the Mac (`MAC_ROUTE_DOMAINS` in `worker/widget-bridge/egress.ts`:
-`goftino.com` and its subdomains); the sites themselves and everything else go
+servers through the Mac (`MAC_ROUTE_HOSTS` in `worker/widget-bridge/egress.ts`:
+`goftino.com` and `www.goftino.com`, not Goftino's script and socket hosts, which
+answer the servers); the sites themselves and everything else go
 as with "this server" (direct, Iran as a fallback), so pages load at the
 server's speed and a site that does not answer the Mac still opens. It is
 `widget_bridge_settings.egress_route`; saving it stops nothing, so a running

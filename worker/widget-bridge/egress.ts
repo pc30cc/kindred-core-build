@@ -93,11 +93,13 @@ export function openIranTunnel(route: IranRoute, host: string, timeoutMs = 15_00
 /**
  * Hosts that refuse the bridge's servers and answer the owner's Mac
  * (Goftino's firewall, 2026-12-21): the Mac route sends only these through
- * the Mac.
+ * the Mac. Exact names, not subdomains: Goftino's chat script and its sockets
+ * (cdn2.goftino.com, ws5.goftino.com) answer the servers in under a second,
+ * and through the Mac the script alone took 11 s, so the launcher showed but
+ * the chat never opened in time (2026-12-23, inachand.com).
  */
-export const MAC_ROUTE_DOMAINS = ['goftino.com'];
-export const viaMacHost = (host: string) =>
-  MAC_ROUTE_DOMAINS.some(domain => host === domain || host.endsWith(`.${domain}`));
+export const MAC_ROUTE_HOSTS = ['goftino.com', 'www.goftino.com'];
+export const viaMacHost = (host: string) => MAC_ROUTE_HOSTS.includes(host);
 
 /**
  * How many of the Mac's connections wait at the hub (`GET /status`, same pin

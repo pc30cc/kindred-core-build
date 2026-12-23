@@ -50,6 +50,9 @@ describe('widget bridge Mac route: only the hosts that refuse the servers', () =
   it('sends Goftino through the Mac and the site itself as usual', async () => {
     expect(viaMacHost('goftino.com')).toBe(true);
     expect(viaMacHost('www.goftino.com')).toBe(true);
+    // Goftino's script and socket hosts answer the servers: never slowed by the Mac.
+    expect(viaMacHost('cdn2.goftino.com')).toBe(false);
+    expect(viaMacHost('ws5.goftino.com')).toBe(false);
     expect(viaMacHost('notgoftino.com')).toBe(false);
     expect(viaMacHost('shop.example.ir')).toBe(false);
     const route: RelayRoute = { host: '10.0.1.1', port: 8792, token: 't'.repeat(48), sha256: 'cd'.repeat(32) };

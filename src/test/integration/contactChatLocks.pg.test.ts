@@ -246,7 +246,7 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     await q(`INSERT INTO public.visitor_sessions (workspace_id, visitor_id, contact_id, ip_hash, geo_country_code, geo_city)
              SELECT $1, 'net-' || c, c, 'hash-' || c, 'NL', 'Amsterdam' FROM unnest($2::uuid[]) c`, [ws, [ct.c1, ct.c3]]);
     const single = (id: string) => request(app).get('/api/visitor-intel/network').query({ workspace_id: ws, contact_id: id });
-    const batch = async (ids = [ct.c1, ct.c3]) => Object.keys((await request(app).post('/api/visitor-intel/network/batch')
+    const batch = async (ids: string[] = [ct.c1, ct.c3]) => Object.keys((await request(app).post('/api/visitor-intel/network/batch')
       .send({ workspace_id: ws, contact_ids: ids })).body.by_contact);
     // However the id is written.
     expect((await single(ct.c3.toUpperCase())).status).toBe(403);

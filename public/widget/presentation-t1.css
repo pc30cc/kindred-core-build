@@ -1023,10 +1023,13 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
 .kb-article-body h1, .kb-article-body h2, .kb-article-body h3 { margin: 16px 0 8px; font-size: 16px; font-weight: 700; line-height: 1.7; color: var(--ink); }
 .kb-article-body a { font-weight: 600; color: var(--a-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .kb-article-body ul { margin: 0 0 12px; padding-inline-start: 20px; }
-.kb-article-body ol { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: st; }
-.kb-article-body ol > li { display: flex; gap: 10px; line-height: 1.85; counter-increment: st; }
+.kb-article-body ol { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: st var(--wy-ol, 0); }
+/* The number stands beside the step; what the step holds (paragraphs, a list) stacks.
+   `--wy-ol` is Core's, on a list that does not start at 1; a list inside a step has its own. */
+.kb-article-body ol > li { position: relative; min-height: 27px; padding-inline-start: 34px; line-height: 1.85; counter-increment: st; --wy-ol: initial; }
+.kb-article-body ol[reversed] > li { counter-increment: st -1; }
 .kb-article-body ol > li::before {
-  content: counter(st); display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-top: 3px;
+  content: counter(st); position: absolute; top: 3px; inset-inline-start: 0; display: grid; place-items: center; width: 24px; height: 24px;
   border-radius: 8px; background: var(--a-2); color: var(--a-ink); font-size: 12px; font-weight: 700; line-height: 1;
 }
 [dir='rtl'] .kb-article-body ol > li::before { content: counter(st, persian); }

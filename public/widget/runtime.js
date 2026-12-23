@@ -5916,6 +5916,9 @@
     var KB_ALLOWED_ATTRS = {
       A: ['href', 'title'],
       IMG: ['src', 'alt', 'title', 'width', 'height'],
+      OL: ['start', 'reversed', 'type'],
+      TD: ['colspan', 'rowspan'],
+      TH: ['colspan', 'rowspan', 'scope'],
     };
     function isSafeKbUrl(v) {
       if (!v) return false;
@@ -5951,6 +5954,15 @@
           if (tag === 'A') {
             child.setAttribute('target', '_blank');
             child.setAttribute('rel', 'noopener noreferrer nofollow');
+          } else if (tag === 'OL') {
+            // For a template that numbers the steps itself: the number before
+            // the list's first (a CSS counter does not read `start`).
+            var down = child.hasAttribute('reversed');
+            var first = parseInt(child.getAttribute('start'), 10);
+            if (!(Math.abs(first) < 1e6)) {
+              first = down ? Array.prototype.filter.call(child.children, function (c) { return c.tagName === 'LI'; }).length : 1;
+            }
+            if (down || first !== 1) child.setAttribute('style', '--wy-ol:' + (down ? first + 1 : first - 1));
           }
         } else if (child.nodeType !== 3) {
           // Drop comments, processing instructions, etc. Text nodes (3) are kept as-is.

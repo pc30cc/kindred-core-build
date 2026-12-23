@@ -8,7 +8,9 @@
  *   - a button filled with the accent has the accent's ink, so a light brand
  *     colour stays readable;
  *   - lengths are px: `rem` is the customer's <html> font size, also inside
- *     a shadow root.
+ *     a shadow root;
+ *   - a numbered step's paragraphs and lists stand under each other, and the
+ *     numbers start where the article says.
  * The same in Chromium, on a page with such CSS: e2e/widgetHostPage.spec.ts.
  *
  * @vitest-environment node
@@ -50,6 +52,33 @@ describe('a help article wider than the panel', () => {
       const table = declared(t.sheets, '.kb-article-body table');
       // overflow applies to a block, not to a table box.
       expect(table).toMatchObject({ display: 'block', 'overflow-x': 'auto', 'max-width': '100%' });
+    });
+  }
+});
+
+describe('a numbered list in a help article', () => {
+  for (const t of templates) {
+    it(`${t.id}: a step stacks what it holds, its number beside it`, () => {
+      const li = declared(t.sheets, '.kb-article-body ol > li');
+      const badge = declared(t.sheets, '.kb-article-body ol > li::before');
+      // A row would put a second paragraph or a list beside the first one.
+      expect(li.display).toBeUndefined();
+      if (badge.content) {
+        expect(li.position).toBe('relative');
+        expect(badge).toMatchObject({ position: 'absolute', 'inset-inline-start': '0' });
+      }
+    });
+
+    it(`${t.id}: a template's own numbers start and count as the article's list does`, () => {
+      const counter = /^counter\((\w+)\)$/.exec(declared(t.sheets, '.kb-article-body ol > li::before').content ?? '')?.[1];
+      if (!counter) return; // the browser's own numbers
+      // `--wy-ol`: Core's sanitizer, on a list with a start of its own (runtime.js).
+      expect(declared(t.sheets, '.kb-article-body ol')['counter-reset']).toBe(`${counter} var(--wy-ol, 0)`);
+      const li = declared(t.sheets, '.kb-article-body ol > li');
+      expect(li['counter-increment']).toBe(counter);
+      // A list inside a step starts at its own 1.
+      expect(li['--wy-ol']).toBe('initial');
+      expect(declared(t.sheets, '.kb-article-body ol[reversed] > li')['counter-increment']).toBe(`${counter} -1`);
     });
   }
 });

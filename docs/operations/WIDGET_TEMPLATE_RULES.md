@@ -361,6 +361,12 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   code block and table, wider than the panel, scroll in their own box: the
   panel's scroller hides what is past its edge
   (`templateSheets.test.ts`, `e2e/widgetHostPage.spec.ts`).
+- A help article's numbered step stacks its paragraphs and lists (the `li` is
+  never a flex or grid row). A template that draws the numbers itself starts
+  its counter at `var(--wy-ol, 0)`: Core's sanitizer writes that on a list
+  with a `start` of its own or a `reversed` one, the step sets it back to
+  `initial` for a list inside it, and `ol[reversed]` counts down
+  (`templateSheets.test.ts`, `e2e/widgetHostPage.spec.ts`).
 - Avatars (owner, 2026-10-24): a person without a photo (an operator, a
   team member, an article's author) is the platform's person silhouette and
   the workspace without a logo its storefront (`shared/avatarGlyphs.ts`),

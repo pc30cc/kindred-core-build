@@ -10,6 +10,8 @@
  *     the panel;
  *   - a code block and a table wider than the panel can be scrolled to their
  *     end in a help article, in every template;
+ *   - a step of a numbered list stacks its paragraphs and its own list, and
+ *     a list goes on from the number the article gives it;
  *   - on a light brand colour, a Smart Engagement button reads, beside the
  *     launcher before the panel's files are there, and in the panel.
  */
@@ -99,6 +101,17 @@ async function openPanel(page: Page) {
   await page.locator('gs-widget .panel.visible .wy-view:not(.wy-skeleton)').first().waitFor();
 }
 const inWidget = (page: Page, sel: string) => page.locator(`gs-widget ${sel}`).first();
+async function openArticle(page: Page, part: string) {
+  await openPanel(page);
+  const link = inWidget(page, '[data-kb-slug="setup"]');
+  if (!(await link.isVisible().catch(() => false))) {
+    await inWidget(page, '[data-view="help"], [data-home-action="help"], [data-home-action="kb"]').click();
+    await page.waitForTimeout(600);
+    if (!(await link.isVisible().catch(() => false))) await inWidget(page, '[data-kb-action="category"], [data-kb-category]').click();
+  }
+  await link.click();
+  await inWidget(page, `.kb-article-body ${part}`).waitFor();
+}
 
 test.describe('the page keeps its own font', () => {
   // A stand-in with other glyph widths for the site's own IRANSans file.
@@ -156,15 +169,7 @@ test.describe('a help article wider than the panel', () => {
   for (const { id } of Object.values(CHAT_WIDGET_TEMPLATES)) {
     test(`${id}: the end of a code line and of a table row can be scrolled to`, async ({ page }) => {
       await visit(page, { template: id, article });
-      await openPanel(page);
-      const link = inWidget(page, '[data-kb-slug="setup"]');
-      if (!(await link.isVisible().catch(() => false))) {
-        await inWidget(page, '[data-view="help"], [data-home-action="help"], [data-home-action="kb"]').click();
-        await page.waitForTimeout(600);
-        if (!(await link.isVisible().catch(() => false))) await inWidget(page, '[data-kb-action="category"], [data-kb-category]').click();
-      }
-      await link.click();
-      await inWidget(page, '.kb-article-body pre').waitFor();
+      await openArticle(page, 'pre');
       const ends = await page.evaluate(() => {
         const shadow = document.querySelector('gs-widget')!.shadowRoot!;
         const panel = shadow.querySelector('.panel')!.getBoundingClientRect();
@@ -184,6 +189,31 @@ test.describe('a help article wider than the panel', () => {
         });
       });
       for (const e of ends) expect(e, e.tag).toEqual({ tag: e.tag, startsInside: true, boxInPanel: true, endInPanel: true });
+    });
+  }
+});
+
+test.describe('a numbered list in a help article', () => {
+  const article = '<ol><li><p>Open the settings.</p><ul><li>On a phone, in the menu.</li></ul></li><li><p>Choose Shipping.</p><p>It is the second tab.</p></li></ol>'
+    + '<pre><code>npm run setup</code></pre>'
+    + '<ol start="3"><li><p>Save it.</p><ol><li>Press Save.</li></ol></li><li><p>Reload the page.</p></li></ol>';
+  for (const { id } of Object.values(CHAT_WIDGET_TEMPLATES)) {
+    test(`${id}: a step stacks what it holds; the second list goes on from 3`, async ({ page }) => {
+      await visit(page, { template: id, article });
+      await openArticle(page, 'pre');
+      const seen = await page.evaluate(() => {
+        const body = document.querySelector('gs-widget')!.shadowRoot!.querySelector('.kb-article-body')!;
+        const stacked = [...body.querySelectorAll('li')].filter((li) => li.children.length > 1).map((li) => {
+          const [first, second] = [...li.children].map((el) => el.getBoundingClientRect());
+          return second.top >= first.bottom && Math.abs(second.left - first.left) < 1;
+        });
+        const lists = [...body.querySelectorAll('ol')];
+        return { stacked, starts: lists.map((ol) => ol.start), counters: lists.map((ol) => getComputedStyle(ol).counterReset.replace(/^\w+ /, '')) };
+      });
+      expect(seen.stacked).toEqual([true, true, true]);
+      expect(seen.starts).toEqual([1, 3, 1]);
+      // t1 and t2 draw the numbers themselves: the one before the list's first.
+      if (!['default', 'intl'].includes(id)) expect(seen.counters).toEqual(['0', '2', '0']);
     });
   }
 });

@@ -116,7 +116,6 @@ import com.platform.app.ui.design.ExpressiveShapes
 import com.platform.app.ui.design.Motion
 import com.platform.app.ui.design.Space
 import com.platform.app.feature.email.EmailReplyMode
-import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import com.platform.app.MainActivity
 
@@ -385,16 +384,6 @@ fun AppShell(
                 )
             }
         )
-    }
-
-    // A sign-out the server did not confirm leaves the operator signed in —
-    // and says so, from whichever tab they are on by the time it fails,
-    // rather than leaving a confirmed Sign out to look like a dead button.
-    val signOutFailed by appState.signOutFailed.collectAsStateWithLifecycle()
-    LaunchedEffect(signOutFailed) {
-        if (!signOutFailed) return@LaunchedEffect
-        Toast.makeText(context.applicationContext, Str.signOutFailed(language), Toast.LENGTH_LONG).show()
-        appState.signOutFailureShown()
     }
 
     val entryProvider = entryProvider<NavKey> {

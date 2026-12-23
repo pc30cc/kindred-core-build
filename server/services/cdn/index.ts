@@ -42,6 +42,8 @@ export interface CDNPurgeResult {
   error?: string;
   /** The request itself was refused (bad paths), not the provider: answer 400. */
   invalidRequest?: boolean;
+  /** Neither the workspace nor the platform has a CDN: answer 409. */
+  noProvider?: boolean;
 }
 
 export interface CDNTestResult {
@@ -780,7 +782,7 @@ export async function purgeCDN(
   paths: string[]
 ): Promise<CDNPurgeResult> {
   const resolved = await resolveCDNConfigWithSource(serverConfig, workspaceId);
-  if (!resolved) return { success: false, error: 'No CDN provider configured' };
+  if (!resolved) return { success: false, error: 'No CDN provider configured', noProvider: true };
   const { config, source } = resolved;
 
   const pathError = purgePathsError(workspaceId, source, paths);

@@ -176,6 +176,7 @@ adminManagementRouter.post('/users/:userId/roles', async (req, res) => {
 
 adminManagementRouter.delete('/users/:userId/roles/:role', async (req, res) => {
   if (!(await requirePlatformAdmin(req, res))) return;
+  if (!roleSchema.safeParse({ role: req.params.role }).success) return res.status(400).json({ error: 'invalid_role' });
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
   const { error } = await sb

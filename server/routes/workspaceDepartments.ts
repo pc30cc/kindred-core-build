@@ -137,14 +137,19 @@ workspaceDepartmentsRouter.patch('/:workspaceId/:id', async (req, res) => {
     if (body.cc_callback_enabled !== undefined) patch.cc_callback_enabled = body.cc_callback_enabled;
     if (body.cc_routing_mode !== undefined) patch.cc_routing_mode = body.cc_routing_mode;
     if (body.cc_fallback_department_id !== undefined) patch.cc_fallback_department_id = body.cc_fallback_department_id;
-    const { data, error } = await sb
-      .from('workspace_departments')
-      .update(patch)
-      .eq('id', id)
-      .eq('workspace_id', workspaceId)
-      .select()
-      .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (!(await requireOwnDepartment(config, res, workspaceId, id))) return;
+    // With nothing to change (which an update matches no row for): the department as it is.
+    const { data, error } = Object.keys(patch).length > 0
+      ? await sb.from('workspace_departments').update(patch).eq('id', id).eq('workspace_id', workspaceId).select().maybeSingle()
+      : await sb.from('workspace_departments').select().eq('id', id).eq('workspace_id', workspaceId).maybeSingle();
+    // The fallback department named does not exist.
+    if (error?.code === '23503') return res.status(400).json({ error: 'fallback_department_not_found' });
+    if (error) {
+      console.error('[workspace-departments] update failed:', error.message);
+      return res.status(500).json({ error: 'department_update_failed' });
+    }
+    // Deleted since the check above.
+    if (!data) return res.status(404).json({ error: 'department_not_found' });
     invalidateDepartmentCache(workspaceId);
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ department: data });

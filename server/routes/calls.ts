@@ -210,6 +210,8 @@ function handleProviderError(res: Response, err: unknown) {
       ),
     );
   }
+  // The body did not parse: the caller's, not the provider's.
+  if (err instanceof z.ZodError) return res.status(400).json({ error: 'invalid_body' });
   console.error('[calls] provider error:', err instanceof Error ? err.message : err);
   return res.status(500).json({ error: 'internal_error' });
 }

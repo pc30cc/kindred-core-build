@@ -279,6 +279,23 @@ final class SyncCoordinator {
         await AttachmentDiskCache.shared.removeUser(userID)
     }
 
+    /// The operator is no longer in these workspaces: what this phone saved
+    /// of them — messages, lists, files — goes, as it does for the whole
+    /// account on a sign-out. Called once the server's own list says so, never
+    /// after a failed read.
+    func forgetWorkspaces(_ workspaceIDs: [String], userID: String) async {
+        guard persistent, !workspaceIDs.isEmpty else { return }
+        await closing?.value
+        for workspaceID in workspaceIDs {
+            let gone = LocalStore.Scope(userID: userID, workspaceID: workspaceID)
+            guard gone != scope else { continue }
+            // The open store when there is one, so nothing writes to it after.
+            let store = stores.removeValue(forKey: gone) ?? LocalStore(scope: gone, root: storeRoot)
+            await store.destroy()
+            await AttachmentDiskCache.shared.removeWorkspace(gone)
+        }
+    }
+
     // MARK: - The mobile app off in the plan
 
     /// Set by `AppState` as the plan's mobile app switch locks or unlocks the

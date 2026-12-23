@@ -12,9 +12,28 @@ final class LaunchResumeTests: XCTestCase {
         var answer: Answer = .offline
         var token = true
         private(set) var currentUserCalls = 0
+        /// Nil: the read fails, as offline.
+        private var list: [Workspace]?
+        private var profile: AccountProfile?
 
         func set(_ answer: Answer) { self.answer = answer }
         func setToken(_ value: Bool) { token = value }
+        func setList(_ ids: [String]?) {
+            list = ids?.map { Workspace(id: $0, name: "Acme \($0)", slug: $0, logoURL: nil) }
+        }
+        func setProfile(_ value: AccountProfile?) { profile = value }
+
+        func workspaces() async throws -> [Workspace] {
+            guard let list else { throw APIError.transport }
+            return list
+        }
+
+        func account() async throws -> Account {
+            guard let profile else { throw APIError.transport }
+            return Account(
+                id: "u1", email: nil, phone: nil, emailConfirmedAt: nil, createdAt: nil, profile: profile
+            )
+        }
 
         var hasToken: Bool { get async { token } }
 
@@ -118,6 +137,57 @@ final class LaunchResumeTests: XCTestCase {
         XCTAssertEqual(appState.session, .restoring)
         await appState.restore()
         XCTAssertEqual(appState.session, .signedOut)
+    }
+
+    // MARK: - What a later read may take away
+
+    /// Removed from their only workspace: the next launch, connected or not,
+    /// must not open on it.
+    func testAWorkspaceTheOperatorLeftIsNotOfferedAtTheNextLaunch() async throws {
+        let member = User(id: "u-left-\(UUID().uuidString)", email: "sara@example.com", fullName: "Sara", emailVerified: true)
+        defer { LocalStore.removeUser(member.id) }
+        let api = LaunchAPI()
+        let appState = AppState(api: api)
+        await api.setList(["w-left"])
+        await appState.signedIn(member)
+        XCTAssertEqual(appState.selectedWorkspace?.id, "w-left")
+        try await waitForSnapshot(of: member.id) { $0 == ["w-left"] }
+
+        // A read that fails takes nothing away.
+        await api.setList(nil)
+        await appState.loadWorkspaces()
+        XCTAssertEqual(appState.workspaces.map(\.id), ["w-left"])
+
+        await api.setList([])
+        await appState.loadWorkspaces()
+        XCTAssertNil(appState.selectedWorkspace)
+        try await waitForSnapshot(of: member.id) { $0.isEmpty }
+
+        let next = AppState(api: api)
+        await api.setList(nil)
+        await next.resumeSavedSession()
+        XCTAssertTrue(next.workspaces.isEmpty)
+        XCTAssertNil(next.selectedWorkspace)
+    }
+
+    /// The snapshot is written off the main actor.
+    private func waitForSnapshot(of userID: String, _ matches: ([String]) -> Bool) async throws {
+        for _ in 0..<100 {
+            if let saved = AccountSnapshot.read(userID: userID), matches(saved.workspaces.map(\.id)) { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("the snapshot was not written")
+    }
+
+    func testAProfileReadThatFailsKeepsTheOneOnScreen() async {
+        let api = LaunchAPI()
+        let appState = AppState(api: api)
+        await api.setProfile(AccountProfile(id: "u1", fullName: "Sara", avatarURL: "https://example.com/a.jpg", preferredLocale: nil))
+        await appState.signedIn(saved)
+        XCTAssertEqual(appState.myAvatarURL, "https://example.com/a.jpg")
+        await api.setProfile(nil)
+        await appState.loadProfile()
+        XCTAssertEqual(appState.myAvatarURL, "https://example.com/a.jpg")
     }
 
     /// Signing out happens on Settings, so the tab it leaves behind is

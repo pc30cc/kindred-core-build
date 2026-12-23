@@ -146,6 +146,33 @@ final class ListsAndCoordinatorTests: XCTestCase {
         XCTAssertEqual(again?.messages.map(\.id), ["a"])
     }
 
+    func testAWorkspaceTheOperatorLeftTakesItsSavedCopyOffThePhone() async throws {
+        let sync = coordinator()
+        sync.sessionChanged(userID: "alice", workspaceID: "left")
+        let open = sync.store(for: "left")
+        await open?.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
+        sync.sessionChanged(userID: "alice", workspaceID: "kept")
+        await sync.store(for: "kept")?.saveThread("c2", .replace([msg("b", at: 1, conversation: "c2")]), cursor: nil, fullAt: nil)
+        // One of an earlier launch, never opened in this one.
+        let earlier = LocalStore(scope: .init(userID: "alice", workspaceID: "earlier"), root: root)
+        await earlier.saveThread("c3", .replace([msg("c", at: 1, conversation: "c3")]), cursor: nil, fullAt: nil)
+        await earlier.close()
+
+        // Never the workspace on screen, whatever the list said.
+        await sync.forgetWorkspaces(["left", "earlier", "kept"], userID: "alice")
+        for gone in ["left", "earlier"] {
+            let file = LocalStore.file(for: .init(userID: "alice", workspaceID: gone), root: root)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), gone)
+        }
+        let kept = await sync.store(for: "kept")?.thread("c2")
+        XCTAssertEqual(kept?.messages.map(\.id), ["b"])
+
+        // A screen still open on it writes nothing back.
+        await open?.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
+        let file = LocalStore.file(for: .init(userID: "alice", workspaceID: "left"), root: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     // 18. Foreground reconciliation / 19. background transition
 
     func testComingBackToTheForegroundAsksForACatchUpAndBackgroundStopsEverything() async {

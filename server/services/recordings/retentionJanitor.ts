@@ -29,7 +29,9 @@
  *     storage delete, so an orphan storage object cannot result
  *     from a janitor crash mid-pair.
  *   - DB delete failure → logged, sweep continues with next row.
- *   - Legal hold rows are never selected, ever.
+ *   - Legal hold rows are never selected, ever. A batch takes as long as
+ *     its storage deletes do, so each row is looked at again just before
+ *     its file goes: one held or given more time meanwhile is left alone.
  *
  * Run cadence: best-effort, in-process. Cheap, indexed query.
  * Never throws.
@@ -110,6 +112,25 @@ export async function stampPendingRetention(config: ServerConfig): Promise<numbe
   return stamped;
 }
 
+/**
+ * Whether the row is still expired and not held now; null when that cannot be
+ * read (nothing is deleted then).
+ */
+async function stillExpired(config: ServerConfig, id: string): Promise<boolean | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('call_recordings')
+    .select('id')
+    .eq('id', id)
+    .eq('legal_hold', false)
+    .lte('retention_expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) {
+    console.warn('[recordingRetentionJanitor] recheck failed:', id, error.message);
+    return null;
+  }
+  return !!data;
+}
+
 export async function sweepRecordingRetention(config: ServerConfig): Promise<{
   scanned: number;
   storage_deleted: number;
@@ -145,6 +166,10 @@ export async function sweepRecordingRetention(config: ServerConfig): Promise<{
   }
 
   for (const row of rows) {
+    const expired = await stillExpired(config, row.id);
+    if (expired === null) failures += 1;
+    if (!expired) continue;
+
     // Storage delete first — best-effort but required before row delete
     // so we never produce orphan storage objects.
     let storageOk = true;
@@ -178,13 +203,20 @@ export async function sweepRecordingRetention(config: ServerConfig): Promise<{
 
     if (!storageOk) continue;
 
-    const { error: delErr } = await sb
+    // The same two conditions: a row held in that moment stays.
+    const { data: gone, error: delErr } = await sb
       .from('call_recordings')
       .delete()
-      .eq('id', row.id);
+      .eq('id', row.id)
+      .eq('legal_hold', false)
+      .lte('retention_expires_at', new Date().toISOString())
+      .select('id');
     if (delErr) {
       failures += 1;
       console.warn('[recordingRetentionJanitor] row delete failed:', row.id, delErr.message);
+    } else if (!gone?.length) {
+      failures += 1;
+      console.warn('[recordingRetentionJanitor] row not deleted (held, extended or gone while its file was being deleted):', row.id);
     } else {
       rowsDeleted += 1;
     }

@@ -721,11 +721,14 @@ adminCallsRouter.post('/recordings/:id/legal-hold', async (req, res) => {
 
   // Toggle ONLY `legal_hold`. retention_expires_at is never touched
   // here — this surface cannot delete or shorten retention.
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({ legal_hold: parsed.data.enabled })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  // Deleted by the janitor since it was read: no hold to report.
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
   await insertAuditLogRows(config, sb, {
@@ -1004,14 +1007,17 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
     nextPolicy = `override:${parsed.data.days}d`;
   }
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  // Deleted by the janitor since it was read: nothing was extended.
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
   const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
   await sb

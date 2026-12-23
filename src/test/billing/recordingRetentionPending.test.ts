@@ -120,3 +120,32 @@ describe('adopting a recording made before retention was stamped', () => {
     }
   });
 });
+
+describe('protecting a recording the janitor deleted a moment before', () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['legal-hold', { enabled: true }],
+    ['retention-override', { mode: 'unlimited' }],
+  ])('%s answers that it is gone, not that it is protected', async (action, body) => {
+    const base = { id: REC, call_session_id: CALL, workspace_id: WS, legal_hold: false, retention_policy: '30d', retention_expires_at: '2026-01-31T10:00:00.000Z', created_at: '2026-01-01T10:00:00.000Z', call_sessions: { workspace_id: WS } };
+    db.call_recordings = [{ ...base }];
+    const path = `/api/admin/calls/recordings/${REC}/${action}`;
+    expect((await admin.post(path, body)).status).toBe(200);
+    expect(db.audit_logs).toHaveLength(1);
+
+    db.call_recordings = [{ ...base }];
+    db.audit_logs = [];
+    const from = fakeClient.from;
+    const spy = vi.spyOn(fakeClient, 'from').mockImplementation((table: string) => {
+      const b = from(table);
+      const read = b.maybeSingle;
+      b.maybeSingle = async () => { const r = await read(); db.call_recordings = []; return r; };
+      return b;
+    });
+    try {
+      const res = await admin.post(path, body);
+      expect(res.status, res.text).toBe(404);
+      expect(res.body).toEqual({ error: 'not_found' });
+      expect(db.audit_logs).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
+});

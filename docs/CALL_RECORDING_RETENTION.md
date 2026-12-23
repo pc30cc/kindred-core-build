@@ -67,6 +67,12 @@ the partial index and the janitor query both treat NULL as
   2. On success (or "not found"), hard-delete the row.
   3. On other storage failure: leave the row; next sweep retries.
 - Legal holds are **never** selected. There is no other delete path.
+- A batch takes as long as its storage deletes do. Just before each file is
+  deleted the row is read again, and one put on legal hold or given a longer
+  retention meanwhile is left alone, file and row; when it cannot be read,
+  nothing is deleted. The row delete asks the same two conditions. A hold
+  set during the one storage request that is deleting the file comes too
+  late for the file; its row is kept and logged.
 
 ## Backward compatibility
 

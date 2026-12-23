@@ -32,7 +32,8 @@ const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 
 let idle = 0;
 let open = 0;
-let failures = 0;
+let failures = 0; // rounds in a row, not connections: one short drop ends all of them at once
+let failed = false;
 
 /**
  * The browser on this Mac (browser.mjs), under a name no site can have. The
@@ -51,12 +52,14 @@ function connect() {
   idle++;
   let used = false;
   let lastPing = Date.now();
+  let ready = false;
   const socket = tls.connect({ host: hub.hostname, port: Number(hub.port || 443), rejectUnauthorized: false });
   const release = () => { if (!used) { used = true; idle--; refill(); } };
-  const watchdog = setInterval(() => { if (Date.now() - lastPing > 75_000) socket.destroy(); }, 15_000);
+  // The hub pings every 20 s; one that is not READY within 10 s is given up.
+  const watchdog = setInterval(() => { if (Date.now() - lastPing > (ready ? 50_000 : 10_000)) socket.destroy(); }, 5_000);
   socket.setKeepAlive(true, 15_000);
   socket.on('error', () => {});
-  socket.once('close', () => { clearInterval(watchdog); if (!used) { failures++; release(); } });
+  socket.once('close', () => { clearInterval(watchdog); if (!used) { failed = true; release(); } });
   socket.once('secureConnect', () => {
     const seen = socket.getPeerCertificate().fingerprint256?.replace(/:/g, '').toLowerCase();
     if (seen !== pin) { log('hub certificate does not match; not sending the token'); return socket.destroy(); }
@@ -69,7 +72,7 @@ function connect() {
     while ((end = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, end).replace(/\r$/, '');
       buffer = buffer.slice(end + 1);
-      if (line === 'READY') { failures = 0; lastPing = Date.now(); continue; }
+      if (line === 'READY') { ready = true; failed = false; failures = 0; lastPing = Date.now(); continue; }
       if (line === 'PING') { lastPing = Date.now(); socket.write('PONG\n'); continue; }
       const match = /^CONNECT (\S{1,253})$/.exec(line);
       if (!match) return socket.destroy();
@@ -101,7 +104,8 @@ function connect() {
 let refillTimer = null;
 function refill() {
   if (refillTimer) return;
-  const delay = failures ? Math.min(60_000, 1000 * 2 ** Math.min(failures, 6)) : 0;
+  if (failed) { failures++; failed = false; }
+  const delay = failures ? Math.min(10_000, 1000 * 2 ** Math.min(failures - 1, 4)) : 0;
   refillTimer = setTimeout(() => {
     refillTimer = null;
     while (idle < idleTarget) connect();

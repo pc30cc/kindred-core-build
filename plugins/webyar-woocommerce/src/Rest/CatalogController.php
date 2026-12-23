@@ -10,6 +10,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Paginated, bounded catalog export for initial/incremental sync
  * (docs/commerce/CONNECTOR_PROTOCOL.md §Sync). Never a full unbounded dump.
+ * A page can hold fewer products than `per_page`, or none, with more to come:
+ * it is cut from the published ones, and those a visitor cannot find in the
+ * shop (ProductReader::is_public()) are left out of it.
  */
 final class CatalogController {
 
@@ -58,7 +61,7 @@ final class CatalogController {
 		$products = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( $id );
-			if ( $product instanceof \WC_Product ) {
+			if ( $product instanceof \WC_Product && ProductReader::is_public( $product ) ) {
 				$products[] = ProductReader::to_canonical( $product );
 			}
 		}

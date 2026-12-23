@@ -17,6 +17,23 @@ final class ProductReader {
 	private const MAX_VARIANTS      = 50;
 	private const SHORT_DESC_LENGTH = 500;
 
+	/**
+	 * May this product be told to a visitor? Only what the shop itself shows
+	 * everyone: published, listed in the catalogue and open without a
+	 * password; for a variation, an enabled one of such a product. Everything
+	 * that leaves the shop about a product asks this first.
+	 */
+	public static function is_public( \WC_Product $product ): bool {
+		if ( 'publish' !== $product->get_status() ) {
+			return false;
+		}
+		if ( $product->is_type( 'variation' ) ) {
+			$parent = wc_get_product( $product->get_parent_id() );
+			return $parent instanceof \WC_Product && ! $parent->is_type( 'variation' ) && self::is_public( $parent );
+		}
+		return 'hidden' !== $product->get_catalog_visibility() && '' === (string) $product->get_post_password();
+	}
+
 	public static function to_canonical( \WC_Product $product ): array {
 		$currency = get_woocommerce_currency();
 
@@ -47,7 +64,8 @@ final class ProductReader {
 			$variation_ids = $product->get_children();
 			foreach ( array_slice( $variation_ids, 0, self::MAX_VARIANTS ) as $variation_id ) {
 				$variation = wc_get_product( $variation_id );
-				if ( $variation instanceof \WC_Product_Variation ) {
+				// A variation switched off in the product is not for sale.
+				if ( $variation instanceof \WC_Product_Variation && 'publish' === $variation->get_status() ) {
 					$data['variants'][] = self::variant_to_canonical( $variation, $currency );
 				}
 			}

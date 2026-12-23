@@ -45,6 +45,22 @@ dependencies beyond the autoloader — native PHP crypto
 fallback), WordPress APIs, WooCommerce CRUD, and Action Scheduler (already
 a WooCommerce dependency, not a new one).
 
+## Which products leave the store
+
+Only what the shop shows every visitor: published, listed in the catalogue
+(catalogue visibility other than "Hidden") and open without a password; of a
+variable product, the enabled variations. `ProductReader::is_public()` is the
+one rule. The catalogue export, search, `products/resolve`, availability and
+reviews leave everything else out or answer as for a missing product (1.2.7+).
+
+A product that stops being public (draft, private, pending, scheduled, hidden,
+password) is reported as `product.deleted` when it is saved, and comes back
+with its next save as a public one. A product is also reported when only its
+post status changes (the cron that publishes a scheduled product, `wp post
+update`, other plugins): once, at the end of that request, with that moment as
+its version. Rows an older build of the plugin left in the index for such
+products go with the next full sync ("Sync products").
+
 ## Tracking abstraction
 
 `TrackingResolver` checks known common tracking meta keys first (the

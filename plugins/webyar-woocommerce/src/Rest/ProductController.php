@@ -10,7 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Product search/resolve/availability. Structured filters are plain
  * WooCommerce product-query args — price/stock are NEVER inferred
- * semantically (spec §23).
+ * semantically (spec §23). A product a visitor cannot find in the shop
+ * (ProductReader::is_public()) is answered as a missing one on every route.
  */
 final class ProductController {
 
@@ -130,6 +131,7 @@ final class ProductController {
 		}
 
 		$products = wc_get_products( $args );
+		$products = array_values( array_filter( $products, array( ProductReader::class, 'is_public' ) ) );
 		$payload  = array_map( array( ProductReader::class, 'to_canonical' ), $products );
 
 		return new \WP_REST_Response(
@@ -148,7 +150,7 @@ final class ProductController {
 		$products = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( (int) $id );
-			if ( $product instanceof \WC_Product ) {
+			if ( $product instanceof \WC_Product && ProductReader::is_public( $product ) ) {
 				$products[] = ProductReader::to_canonical( $product );
 			}
 		}
@@ -180,7 +182,7 @@ final class ProductController {
 		$limit      = min( max( (int) $request->get_param( 'limit' ) ?: 5, 1 ), self::MAX_REVIEWS );
 
 		$product = wc_get_product( $product_id );
-		if ( ! $product instanceof \WC_Product ) {
+		if ( ! $product instanceof \WC_Product || ! ProductReader::is_public( $product ) ) {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}
 
@@ -223,7 +225,7 @@ final class ProductController {
 		$variant_id = $request->get_param( 'variant_id' );
 
 		$target = $variant_id ? wc_get_product( (int) $variant_id ) : wc_get_product( $product_id );
-		if ( ! $target instanceof \WC_Product ) {
+		if ( ! $target instanceof \WC_Product || ! ProductReader::is_public( $target ) ) {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}
 

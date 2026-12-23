@@ -1,0 +1,111 @@
+<?php
+/**
+ * Just enough of WooCommerce's product API to run the real ProductReader,
+ * WooEventSubscriber and product/catalog REST controllers without a shop.
+ * Products live in `$GLOBALS['__webyar_test_products']` by id; events the
+ * plugin queues land in `$GLOBALS['__webyar_test_queue']`.
+ */
+require_once __DIR__ . '/RestStubs.php';
+
+if ( ! class_exists( 'WC_DateTime' ) ) {
+	class WC_DateTime extends DateTime {}
+}
+
+if ( ! class_exists( 'WC_Product' ) ) {
+	class WC_Product {
+		/** @var array<string,mixed> */
+		protected $props;
+
+		public function __construct( array $props = array() ) {
+			$this->props = array_merge( array(
+				'id'                 => 1,
+				'type'               => 'simple',
+				'name'               => 'Product',
+				'status'             => 'publish',
+				'catalog_visibility' => 'visible',
+				'post_password'      => '',
+				'price'              => '100',
+				'regular_price'      => '100',
+				'sale_price'         => '',
+				'taxable'            => false,
+				'date_modified'      => '2026-01-01T00:00:00+00:00',
+				'parent_id'          => 0,
+				'children'           => array(),
+			), $props );
+			$GLOBALS['__webyar_test_products'][ $this->props['id'] ] = $this;
+		}
+		/** Test helper: change a property of the stored product. */
+		public function set( string $key, $value ): void { $this->props[ $key ] = $value; }
+
+		public function get_id(): int { return (int) $this->props['id']; }
+		public function get_type(): string { return $this->props['type']; }
+		public function is_type( $type ): bool { return in_array( $this->props['type'], (array) $type, true ); }
+		public function get_name(): string { return $this->props['name']; }
+		public function get_status(): string { return $this->props['status']; }
+		public function get_catalog_visibility(): string { return $this->props['catalog_visibility']; }
+		public function get_post_password(): string { return $this->props['post_password']; }
+		public function get_parent_id(): int { return (int) $this->props['parent_id']; }
+		public function get_children(): array { return $this->props['children']; }
+		public function get_sku(): string { return ''; }
+		public function get_short_description(): string { return ''; }
+		public function get_description(): string { return ''; }
+		public function get_regular_price(): string { return $this->props['regular_price']; }
+		public function get_sale_price(): string { return $this->props['sale_price']; }
+		public function get_price(): string { return $this->props['price']; }
+		public function is_on_sale(): bool { return '' !== $this->props['sale_price']; }
+		public function is_taxable(): bool { return (bool) $this->props['taxable']; }
+		public function is_on_backorder(): bool { return false; }
+		public function is_in_stock(): bool { return true; }
+		public function managing_stock(): bool { return false; }
+		public function get_stock_quantity() { return null; }
+		public function get_attributes(): array { return array(); }
+		public function get_image_id(): int { return 0; }
+		public function is_virtual(): bool { return false; }
+		public function is_downloadable(): bool { return false; }
+		public function get_average_rating(): string { return '0'; }
+		public function get_review_count(): int { return 0; }
+		public function get_date_modified() { return new WC_DateTime( $this->props['date_modified'] ); }
+	}
+	class WC_Product_Variable extends WC_Product {
+		public function __construct( array $props = array() ) { parent::__construct( array_merge( array( 'type' => 'variable' ), $props ) ); }
+	}
+	class WC_Product_Variation extends WC_Product {
+		public function __construct( array $props = array() ) { parent::__construct( array_merge( array( 'type' => 'variation' ), $props ) ); }
+		public function get_variation_attributes( $with_prefix = true ): array { return array(); }
+	}
+}
+
+if ( ! function_exists( 'wc_get_product' ) ) {
+	function wc_get_product( $id = false ) { return $GLOBALS['__webyar_test_products'][ (int) $id ] ?? false; }
+	/** Only what the readers ask for: every product of one status, as ids or objects. */
+	function wc_get_products( array $args ) {
+		$found = array_values( array_filter(
+			$GLOBALS['__webyar_test_products'] ?? array(),
+			static function ( $p ) use ( $args ) { return ! $p->is_type( 'variation' ) && $p->get_status() === $args['status']; }
+		) );
+		$ids = 'ids' === ( $args['return'] ?? '' );
+		$out = $ids ? array_map( static function ( $p ) { return $p->get_id(); }, $found ) : $found;
+		return empty( $args['paginate'] ) ? $out : (object) array( 'products' => $out, 'max_num_pages' => 1 );
+	}
+	function wc_attribute_label( $name ) { return $name; }
+	function get_woocommerce_currency(): string { return 'EUR'; }
+	function get_permalink( $id ) { return 'https://shop.example.com/?p=' . $id; }
+	function get_the_terms( $id, $taxonomy ) { return false; }
+	function wp_strip_all_tags( string $text ): string { return trim( strip_tags( $text ) ); }
+	function get_comments( array $args ): array { return array(); }
+	function get_post_type( $id ) { return isset( $GLOBALS['__webyar_test_products'][ (int) $id ] ) ? 'product' : false; }
+}
+
+if ( ! function_exists( 'as_schedule_single_action' ) ) {
+	function as_schedule_single_action( $time, string $hook, array $args = array(), string $group = '' ) {
+		$GLOBALS['__webyar_test_queue'][] = $args['event'];
+		return count( $GLOBALS['__webyar_test_queue'] );
+	}
+	function wp_generate_uuid4(): string { return bin2hex( random_bytes( 16 ) ); }
+}
+
+require_once __DIR__ . '/../../src/Commerce/ProductReader.php';
+require_once __DIR__ . '/../../src/Events/EventQueue.php';
+require_once __DIR__ . '/../../src/Events/WooEventSubscriber.php';
+require_once __DIR__ . '/../../src/Rest/CatalogController.php';
+require_once __DIR__ . '/../../src/Rest/ProductController.php';

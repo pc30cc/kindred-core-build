@@ -6,12 +6,17 @@ import XCTest
 /// a request whose task is cancelled ends at once, as one that never arrived.
 private actor SlowThreadAPI: TestAPIBase {
     private(set) var reads = 0
+    /// Reads that ended before their answer.
+    private(set) var cut = 0
     private var delay: UInt64 = 0
     func setDelay(_ nanoseconds: UInt64) { delay = nanoseconds }
 
     func messagePage(conversationID: String, request: ThreadSync.Request) async throws -> ThreadPage {
         reads += 1
-        do { try await Task.sleep(nanoseconds: delay) } catch { throw APIError.transport }
+        do { try await Task.sleep(nanoseconds: delay) } catch {
+            cut += 1
+            throw APIError.transport
+        }
         return ThreadPage(messages: [], delta: request.since != nil, cursor: "2026-09-25T10:00:00.000Z")
     }
 }
@@ -300,6 +305,8 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertFalse(lost, "the connection was never gone")
         let followed = await eventually { await slow.reads == 3 }
         XCTAssertTrue(followed, "and what the second event was about is read after")
+        let cut = await slow.cut
+        XCTAssertEqual(cut, 0, "the read on its way was left to finish")
     }
 
     func testAReadThatLeavesWithItsScreenIsNotALostConnection() async throws {

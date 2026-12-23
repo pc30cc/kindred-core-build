@@ -883,7 +883,7 @@ const tr: TranslationKeys = {
     acceptTerms: 'Şartları ve koşulları kabul ediyorum',
     mustAcceptTerms: 'Şartları ve koşulları kabul etmelisiniz',
     otpTitle: 'E-postanızı doğrulayın',
-    otpDesc: 'E-postanıza gönderdiğimiz 6 haneli kodu girin.',
+    otpDesc: 'E-postanıza gönderdiğimiz kodu girin.',
     otpVerifyButton: 'Kodu doğrula',
     otpVerifyNow: 'Kodla doğrula',
     otpResend: 'Kodu yeniden gönder',

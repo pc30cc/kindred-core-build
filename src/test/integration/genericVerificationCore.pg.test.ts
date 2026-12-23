@@ -2338,6 +2338,8 @@ suite('Generic Verification Core v1 — real PostgreSQL acceptance', () => {
                 resend_cooldown_seconds AS cooldown, max_attempts
            FROM public.verification_challenges WHERE handle = $1`, [req.handle]);
       expect(row.rows[0]).toEqual({ ttl: 120, cooldown: 90, max_attempts: 2 });
+      // The screens draw their field from this.
+      expect(req.codeLength).toBe(8);
       expect(extractCode(String(platformEmailSendMock.mock.calls.at(-1)?.[1]?.text ?? ''))).toHaveLength(8);
     } finally {
       await save('otp_length = 6, otp_ttl_seconds = 600, resend_cooldown_seconds = 60, max_verification_attempts = 5');

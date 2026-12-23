@@ -279,12 +279,13 @@ async function sendOtpDirect(
   }
 }
 
-function shapeRequestResult(result: Record<string, unknown>): RequestChallengeResult {
+function shapeRequestResult(result: Record<string, unknown>, policy: PurposePolicy): RequestChallengeResult {
   return {
     handle: String(result.handle),
     generation: Number(result.generation),
     expiresAt: String(result.expiresAt),
     resendAvailableAt: String(result.resendAvailableAt),
+    codeLength: policy.otpLength,
     // Absent on a soft `stale_attempt_token` finalize rejection (this
     // attempt was superseded before it could record what actually
     // happened) and, defensively, on any other shape that omits it —
@@ -464,7 +465,7 @@ async function runDelivery(
   if (prep.status === 'replayed') {
     // This exact request already finished (committed) — never contact the
     // provider again for it. Return the cached result as-is.
-    return shapeRequestResult(prep.result!);
+    return shapeRequestResult(prep.result!, policy);
   }
 
   // 'fresh' (the ordinary path) or 'resume' (a PRIOR attempt with this
@@ -532,7 +533,7 @@ async function runDelivery(
   // did not go out. Applied or not, returning `fin.result` as-is is
   // correct either way.
   const fin = finData as { applied: boolean; alreadyFinalized: boolean; reason?: string; result: Record<string, unknown> };
-  return shapeRequestResult(fin.result);
+  return shapeRequestResult(fin.result, policy);
 }
 
 /**

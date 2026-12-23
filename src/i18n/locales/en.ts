@@ -881,7 +881,7 @@ const en = {
     acceptTerms: 'I accept the terms and conditions',
     mustAcceptTerms: 'You must accept the terms and conditions',
     otpTitle: 'Verify your email',
-    otpDesc: 'Enter the 6-digit code we sent to your email.',
+    otpDesc: 'Enter the code we sent to your email.',
     otpVerifyButton: 'Verify code',
     otpVerifyNow: 'Verify with code',
     otpResend: 'Resend code',

@@ -684,6 +684,8 @@ export interface RequestChallengeResult {
   generation: number;
   expiresAt: string;
   resendAvailableAt: string;
+  /** How many digits the code has (the Super Admin may ask for more than the shipped 6). */
+  codeLength: number;
   /**
    * What actually happened when Express called the provider, in THIS
    * request/resend call — never populated by a background process, because

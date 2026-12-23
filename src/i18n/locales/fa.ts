@@ -883,7 +883,7 @@ const fa: TranslationKeys = {
     acceptTerms: 'قوانین و شرایط استفاده را می‌پذیرم',
     mustAcceptTerms: 'باید قوانین و شرایط استفاده را بپذیرید',
     otpTitle: 'کد تأیید ایمیل',
-    otpDesc: 'کد شش‌رقمی ارسال‌شده به ایمیل خود را وارد کنید.',
+    otpDesc: 'کد ارسال‌شده به ایمیل خود را وارد کنید.',
     otpVerifyButton: 'تأیید کد',
     otpVerifyNow: 'تأیید با کد',
     otpResend: 'ارسال دوباره کد',

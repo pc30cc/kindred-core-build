@@ -56,6 +56,7 @@ export interface EmailOtpChallenge {
   handle: string;
   expiresAt: string;
   resendAvailableAt: string;
+  codeLength: number;
   delivered: boolean;
 }
 
@@ -108,6 +109,7 @@ export async function startEmailVerificationOtp(
       handle: result.handle,
       expiresAt: result.expiresAt,
       resendAvailableAt: result.resendAvailableAt,
+      codeLength: result.codeLength,
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {
@@ -142,6 +144,7 @@ export async function resendEmailVerificationOtp(
       handle: result.handle,
       expiresAt: result.expiresAt,
       resendAvailableAt: result.resendAvailableAt,
+      codeLength: result.codeLength,
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {

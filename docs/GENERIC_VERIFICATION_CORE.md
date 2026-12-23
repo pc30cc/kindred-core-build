@@ -10,8 +10,8 @@ the database's own `gv_is_purpose_enabled` function (see §Dormancy) — so a bu
 in either layer alone cannot enable a purpose.
 
 **Super Admin → Verification & OTP** decides what a live purpose does. Its
-switch stops sending and resending (`/api/auth` answers 503 `otp_unavailable`
-for sign-up; a code already sent can still be entered), and the saved numbers
+switch stops sending and resending (`/api/auth-email/otp` answers 503
+`otp_unavailable` for sign-up; a code already sent can still be entered), and the saved numbers
 replace the shipped policy's, within the platform maximums. "Reset" switches
 the purpose off too. A settings row nobody has saved (revision 1) says
 nothing; migration 411c switched `signup_email` on, which is what was live.

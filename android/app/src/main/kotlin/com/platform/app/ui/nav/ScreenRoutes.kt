@@ -2062,6 +2062,7 @@ private fun rememberCallSessionPresence(
         room = room,
         toggleMute = session::toggleMute,
         hangUp = session::hangUp,
+        incoming = key is IncomingCallKey,
     )
 }
 

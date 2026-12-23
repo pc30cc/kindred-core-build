@@ -166,9 +166,11 @@ fun AppShell(
     val tabs by appState.tabs.collectAsStateWithLifecycle()
     val selectedTab by appState.selectedTab.collectAsStateWithLifecycle()
     val appConfig by appState.appConfig.collectAsStateWithLifecycle()
+    val graph = LocalAppGraph.current
     val navigator = rememberNavigator(
         currentTab = { appState.selectedTab.value },
         selectTab = appState::selectTab,
+        callStage = { screen -> graph?.activeCalls?.stageOf(screen) },
     )
 
     // Back in the foreground: Super Admin may have changed the plan meanwhile,
@@ -186,7 +188,6 @@ fun AppShell(
     // The calls on this phone, as their sessions publish them: the bubble of a
     // minimised one, its end, and the picture-in-picture window coming back
     // full size (MainActivity), which brings the call's own screen back.
-    val graph = LocalAppGraph.current
     val callsFlow = remember(graph) {
         graph?.activeCalls?.calls ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList<ActiveCall>())
     }
@@ -197,7 +198,7 @@ fun AppShell(
         // Ended while minimised — the colleague hung up, the visitor left:
         // nothing to come back to, and nothing left to show.
         call.state.first { it.stage == ActiveCallStage.OVER }
-        if (navigator.minimised == call.screen) navigator.dropMinimised()
+        (call.screen as? Screen)?.takeIf(navigator::isMinimised)?.let(navigator::close)
     }
     LaunchedEffect(graph, navigator) {
         graph?.activeCalls?.showRequests?.collect { screen ->
@@ -353,9 +354,9 @@ fun AppShell(
         enterWorkspace(appState.selectedWorkspace.value?.id)
         // This call's screen is already open — its ring tapped, then Answer
         // pressed on the notification: that screen is brought up and, for an
-        // Answer, answers. A second screen for the same call would replace
-        // it, the same kind of screen on top, and the one replaced would
-        // decline the call as it went.
+        // Answer, answers. A second screen for the same call would be a
+        // second session of it, ringing on under the one that answered. (A
+        // call-centre ring's own Answer is [Navigator.open]'s to place.)
         val open = navigator.stack(AppTab.INBOX).filterIsInstance<TeamCallKey>().firstOrNull { it.callId == call.callId }
         if (open != null) {
             navigator.raise(open)
@@ -453,7 +454,8 @@ fun AppShell(
                 api = api,
                 language = language,
                 ringInFront = ringInFront,
-                onDone = { leaveCall { navigator.back() } },
+                // This screen, not whatever is on top: another ring may be over it.
+                onDone = { leaveCall { navigator.close(key) } },
                 onMinimise = { leaveCall { navigator.minimise(key) } },
             )
         }
@@ -466,7 +468,7 @@ fun AppShell(
                 api = api,
                 conversations = conversations,
                 language = language,
-                onDone = { leaveCall { navigator.back() } },
+                onDone = { leaveCall { navigator.close(key) } },
                 onMinimise = { leaveCall { navigator.minimise(key) } },
             )
         }
@@ -704,7 +706,7 @@ fun AppShell(
     val minimised = navigator.minimised
     fun shown(tab: AppTab) = decorated.getValue(tab).let { list ->
         val stack = navigator.stack(tab)
-        if (minimised == null) list else list.filterIndexed { i, _ -> stack.getOrNull(i) != minimised }
+        if (minimised == null) list else list.filterIndexed { i, _ -> !navigator.isMinimised(stack.getOrNull(i)) }
     }
     val entries = if (selectedTab == AppTab.INBOX) {
         shown(AppTab.INBOX)

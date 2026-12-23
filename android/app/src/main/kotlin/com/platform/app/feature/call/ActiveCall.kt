@@ -8,6 +8,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.time.Instant
@@ -77,6 +82,8 @@ class ActiveCall(
     val room: LiveKitRoom?,
     val toggleMute: () -> Unit,
     val hangUp: () -> Unit,
+    /** It rang this phone, rather than being placed from it. */
+    val incoming: Boolean = false,
 ) {
     /** Kept up to date by the call's screen while it is composed; the last name it showed stays. */
     val identity: MutableStateFlow<ActiveCallIdentity> = MutableStateFlow(ActiveCallIdentity())
@@ -121,6 +128,38 @@ class ActiveCalls {
         _calls.update { it + call }
         call.owner.addCloseable(AutoCloseable { withdraw(call.owner) })
         return call
+    }
+
+    /** Where the call of [screen] stands now; null while its session has not published it. */
+    fun stageOf(screen: NavKey): ActiveCallStage? =
+        _calls.value.lastOrNull { it.screen == screen }?.state?.value?.stage
+
+    /**
+     * One open microphone at a time. A ring answered during a call leaves
+     * the first call on, and its caller must not hear what is said to the
+     * second. The call the member turned to last — answered here, or unmuted
+     * — keeps its microphone and the others are muted; a call placed from
+     * here that is taken while another is spoken on joins muted. Each says so
+     * on its own screen, and is unmuted there. Runs for as long as the app
+     * does ([com.platform.app.AppGraph]).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun keepOneMicrophone() {
+        var on = emptySet<ActiveCall>()
+        var open = emptySet<ActiveCall>()
+        var spokenOn: ActiveCall? = null
+        calls.flatMapLatest { list ->
+            if (list.isEmpty()) flowOf(emptyList()) else combine(list.map { call -> call.state.map { call to it } }) { it.toList() }
+        }.collect { states ->
+            val joined = states.filter { it.second.stage == ActiveCallStage.CONNECTING || it.second.stage == ActiveCallStage.LIVE }
+            val unmuted = joined.filterNot { it.second.muted }.map { it.first }
+            spokenOn = unmuted.lastOrNull { it !in open && (it.incoming || it in on) }
+                ?: spokenOn?.takeIf { it in unmuted }
+                ?: unmuted.lastOrNull()
+            on = joined.map { it.first }.toSet()
+            open = unmuted.toSet()
+            unmuted.filter { it !== spokenOn && !it.state.value.muted }.forEach { it.toggleMute() }
+        }
     }
 
     fun withdraw(owner: ViewModel) {

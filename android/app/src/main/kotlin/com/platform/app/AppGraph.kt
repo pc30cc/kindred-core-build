@@ -421,6 +421,7 @@ class AppGraph(private val app: Application) {
             override fun onStop(owner: LifecycleOwner) = setForeground(false)
         })
         watchNetwork()
+        appScope.launch { activeCalls.keepOneMicrophone() }
         CacheMaintenanceWorker.schedule(app)
     }
 

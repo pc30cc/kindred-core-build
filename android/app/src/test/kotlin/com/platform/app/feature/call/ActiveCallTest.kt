@@ -1,5 +1,12 @@
 package com.platform.app.feature.call
 
+import androidx.lifecycle.ViewModel
+import androidx.navigation3.runtime.NavKey
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +20,7 @@ import java.time.Instant
  * Which calls a small window (picture-in-picture, the in-app bubble) is for,
  * and the window's shape.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ActiveCallTest {
@@ -57,5 +65,72 @@ class ActiveCallTest {
         assertTrue(pipAspect(100, 4000).toDouble() >= 1 / 2.39)
         // No picture yet: a voice call's shape.
         assertEquals(VOICE_PIP_ASPECT, pipAspect(0, 0))
+    }
+
+    private class Owner : ViewModel()
+
+    /** A call as its session publishes it, its Mute the session's own. */
+    private fun ActiveCalls.publish(incoming: Boolean, state: MutableStateFlow<ActiveCallState>): MutableStateFlow<ActiveCallState> {
+        publish(
+            ActiveCall(
+                owner = Owner(),
+                screen = object : NavKey {},
+                colleague = false,
+                state = state,
+                room = null,
+                toggleMute = { state.value = state.value.copy(muted = !state.value.muted) },
+                hangUp = {},
+                incoming = incoming,
+            ),
+        )
+        return state
+    }
+
+    private fun at(stage: ActiveCallStage) = MutableStateFlow(ActiveCallState(stage))
+
+    @Test
+    fun `a ring answered during a call mutes that call, and a ring alone does not`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = ActiveCalls()
+        backgroundScope.launch { calls.keepOneMicrophone() }
+        val first = calls.publish(incoming = true, at(ActiveCallStage.LIVE))
+        val second = calls.publish(incoming = true, at(ActiveCallStage.RINGING_HERE))
+        assertFalse(first.value.muted)
+
+        second.value = ActiveCallState(ActiveCallStage.CONNECTING)
+        assertTrue(first.value.muted)
+        assertFalse(second.value.muted)
+
+        // Back to the first caller: unmuted there, muted here.
+        first.value = first.value.copy(muted = false)
+        assertFalse(first.value.muted)
+        assertTrue(second.value.muted)
+
+        // The other over, nothing is unmuted by itself.
+        first.value = first.value.copy(stage = ActiveCallStage.OVER)
+        assertTrue(second.value.muted)
+    }
+
+    @Test
+    fun `a call placed earlier and taken during another joins muted`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = ActiveCalls()
+        backgroundScope.launch { calls.keepOneMicrophone() }
+        val placed = calls.publish(incoming = false, at(ActiveCallStage.OUTGOING))
+        val answered = calls.publish(incoming = true, at(ActiveCallStage.LIVE))
+        assertFalse(placed.value.muted)
+
+        placed.value = ActiveCallState(ActiveCallStage.CONNECTING)
+        assertTrue(placed.value.muted)
+        assertFalse(answered.value.muted)
+    }
+
+    @Test
+    fun `one call alone keeps its microphone as the member left it`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = ActiveCalls()
+        backgroundScope.launch { calls.keepOneMicrophone() }
+        val only = calls.publish(incoming = false, at(ActiveCallStage.LIVE))
+        only.value = only.value.copy(muted = true)
+        assertTrue(only.value.muted)
+        only.value = only.value.copy(muted = false)
+        assertFalse(only.value.muted)
     }
 }

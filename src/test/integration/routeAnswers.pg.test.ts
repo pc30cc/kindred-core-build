@@ -85,6 +85,7 @@ suite('what the routes answer to a request they cannot carry out', () => {
     app.use('/api/call-center', (await import('../../../server/routes/callCenter.js')).callCenterRouter);
     app.use('/api/calls', (await import('../../../server/routes/calls.js')).callsRouter);
     app.use('/api/cdn', (await import('../../../server/routes/cdn.js')).cdnRouter);
+    app.use('/api/conversations', (await import('../../../server/routes/conversations.js')).conversationsRouter);
     app.use('/api/knowledge-base', (await import('../../../server/routes/knowledgeBase.js')).knowledgeBaseRouter);
     app.use('/api/notifications', (await import('../../../server/routes/notifications.js')).notificationsRouter);
     app.use('/api/plans', (await import('../../../server/routes/plans.js')).plansRouter);
@@ -416,6 +417,11 @@ suite('what the routes answer to a request they cannot carry out', () => {
       for (const status of ['all', 'draft', 'published', 'archived']) {
         expectAnswer(await send('get', `/api/knowledge-base/articles?workspaceId=${ws}&status=${status}`), 200);
       }
+    });
+    it("the inbox's status is `all` or statuses the database knows", async () => {
+      const list = (status: string) => send('get', `/api/conversations?workspace_id=${ws}&status=${encodeURIComponent(status)}`);
+      for (const status of ["'", 'open,live', ',', 'all,open']) expectAnswer(await list(status), 400, 'Invalid query');
+      for (const status of ['', 'all', 'open', 'resolved', 'resolved,closed', 'open, pending,resolved', 'open,']) expectAnswer(await list(status), 200);
     });
     it('the two fixed sets are the database\'s', async () => {
       const { LIVE_CALL_STATES, TERMINAL_CALL_STATES } = await import('../../../server/services/calls/callStateGuards.js');

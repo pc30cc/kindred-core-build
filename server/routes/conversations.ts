@@ -1719,7 +1719,11 @@ conversationsRouter.post('/spam', async (req, res) => {
 const listQuerySchema = z.object({
   workspace_id: z.string().uuid(),
   queue: z.enum(['main', 'automated', 'spam']).optional().default('main'),
-  status: z.string().max(200).optional(),
+  // `all`, or statuses separated by commas.
+  status: z.string().max(200).refine((v) => {
+    const parts = v.split(',').map((x) => x.trim()).filter(Boolean);
+    return v === '' || v === 'all' || (parts.length > 0 && parts.every((x) => (ALLOWED_STATUSES as readonly string[]).includes(x)));
+  }, 'Unknown status').optional(),
   needs_human: z.enum(['true', 'false']).optional(),
   assigned_to_me: z.string().uuid().optional(),
   // Assignment scope. Default 'mine': every operator — owners and admins

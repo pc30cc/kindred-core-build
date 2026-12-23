@@ -17,7 +17,7 @@ import { canonicalize, isPathAllowed, isSameDomain, normalizeHost, urlHash, type
 import { safeCrawlFetch } from './safeCrawlFetch.js';
 import { extractFromHtml, sha256Hex } from './extractText.js';
 import { getRobotsRules, isPathAllowedByRobots } from './robots.js';
-import { chunkText } from '../knowledgeIndex/chunker.js';
+import { chunkText, storableText } from '../knowledgeIndex/chunker.js';
 import { readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
 import { indexSource, getEmbedderForWorkspace } from '../knowledgeIndex/indexer.js';
 
@@ -118,8 +118,10 @@ export async function crawlWebsiteSource(
   // page cap: then what it did not see is unknown, not gone.
   let incomplete: string | null = null;
   let billingDenied = false;
+  // The pages of the plan's cap: those that loaded, kept in the index or not.
+  let pagesRead = 0;
 
-  while (queue.length && summary.pages_fetched < opts.maxPages) {
+  while (queue.length && pagesRead < opts.maxPages) {
     if (summary.pages_seen >= attemptCap) { incomplete = 'crawl_attempt_limit'; break; }
     if (Date.now() >= deadline) { incomplete = 'crawl_time_limit'; break; }
     const { url, depth } = queue.shift()!;
@@ -165,7 +167,7 @@ export async function crawlWebsiteSource(
       continue;
     }
 
-    summary.pages_fetched += 1;
+    pagesRead += 1;
     const ex = extractFromHtml(fetched.html, url);
     const contentHash = sha256Hex(ex.text);
     const lowText = ex.textLength < MIN_TEXT_LEN;
@@ -176,6 +178,8 @@ export async function crawlWebsiteSource(
     seenSourceIds.push(pageSourceId);
 
     let pageChunks = 0; let pageEmbeds = 0;
+    // Why the page's text is not in the index: its chunks could not be written.
+    let indexError: string | null = null;
     if (!lowText && ex.text.length > 0) {
       const chunks = chunkText(ex.text);
       try {
@@ -197,6 +201,7 @@ export async function crawlWebsiteSource(
         pageEmbeds = r.embeddingsGenerated;
         summary.chunks_created += r.chunksCreated;
         summary.embeddings_generated += r.embeddingsGenerated;
+        if (!r.ok) indexError = r.errorCode || 'index_failed';
       } catch (err: unknown) {
         // ENFORCED billing denial (exhausted wallet, missing rate card) —
         // every remaining page would fail identically, so stop crawling
@@ -214,19 +219,29 @@ export async function crawlWebsiteSource(
     } else if (lowText) {
       summary.warnings.push(`low_text_content: ${url}`);
     }
-    if (billingDenied) break;
+    if (billingDenied) {
+      summary.pages_fetched += 1;
+      break;
+    }
 
-    await recordPage(url, {
-      status: 'fetched',
-      http_status: fetched.status,
-      title: ex.title || null,
-      locale: ex.locale,
-      text_length: ex.textLength,
-      content_hash: contentHash,
-      chunks_created: pageChunks,
-      embedding_status: pageEmbeds > 0 ? 'embedded' : (embedder ? 'pending' : 'no_embedder'),
-      warning,
-    });
+    if (indexError) {
+      summary.pages_failed += 1;
+      summary.errors.push(`${indexError}: ${url}`);
+      await recordPage(url, { status: 'failed', http_status: fetched.status, warning: indexError });
+    } else {
+      summary.pages_fetched += 1;
+      await recordPage(url, {
+        status: 'fetched',
+        http_status: fetched.status,
+        title: storableText(ex.title) || null,
+        locale: ex.locale,
+        text_length: ex.textLength,
+        content_hash: contentHash,
+        chunks_created: pageChunks,
+        embedding_status: pageEmbeds > 0 ? 'embedded' : (embedder ? 'pending' : 'no_embedder'),
+        warning,
+      });
+    }
 
     // Expand queue if depth allows.
     if (depth < opts.maxDepth) {

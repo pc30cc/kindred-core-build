@@ -17,7 +17,7 @@ import {
 } from '../../storage/index.js';
 import { aiAgentFileKey } from '../../storage/keys.js';
 import { chunkText } from '../knowledgeIndex/chunker.js';
-import { indexSource, getEmbedderForWorkspace } from '../knowledgeIndex/indexer.js';
+import { indexSource, getEmbedderForWorkspace, type IndexSourceResult } from '../knowledgeIndex/indexer.js';
 import { resolveAiAgentDataLimits } from '../limits.js';
 import { checkStorageUpload } from '../../billing/planStops.js';
 import {
@@ -79,6 +79,8 @@ export class IngestError extends Error {
   code: string;
   status: number;
   details?: unknown;
+  /** The same work may succeed when it is done again: its job is queued again. */
+  retryable = false;
   constructor(code: string, status = 400, message?: string, details?: unknown) {
     super(message || code);
     this.code = code;
@@ -642,8 +644,9 @@ async function finalizeIndex(
   // Chunk + index.
   const chunks = chunkText(parsed.text);
   const embedder = await getEmbedderForWorkspace(config, workspaceId);
+  let indexed: IndexSourceResult | null = null;
   try {
-    await indexSource(config, {
+    indexed = await indexSource(config, {
       workspaceId,
       sourceType: 'file',
       sourceId,
@@ -660,6 +663,8 @@ async function finalizeIndex(
         parser: parsed.parser,
       },
     }, embedder);
+    // A chunk that could not be read, written or retired is answered, not thrown.
+    if (!indexed.ok) throw new Error(indexed.errorCode || 'index_failed');
   } catch (e) {
     // Race-safe: only mark failed if still 'syncing'.
     await markFileSourceFailedIfStillSyncing(config, {
@@ -667,7 +672,9 @@ async function finalizeIndex(
       metadataPatch: { ...baseMeta, index_error: errorMessage(e) || 'unknown' },
       chunkStatusOnFailure: 'deleted',
     });
-    throw new IngestError('index_failed', 500, errorMessage(e));
+    const failed = new IngestError('index_failed', 500, errorMessage(e));
+    failed.retryable = !!indexed?.retryable;
+    throw failed;
   }
 
   // Race-safe: final guard before flipping source/chunks active.

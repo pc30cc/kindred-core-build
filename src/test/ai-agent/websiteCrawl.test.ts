@@ -87,3 +87,32 @@ describe('a page of a website source has knowledge of its own', () => {
     expect(db.table('ai_knowledge_chunks')).toHaveLength(0);
   });
 });
+
+describe('a page is read once its text is in the index', () => {
+  const PAGE = `${ROOT}prices`;
+  const indexed = (url: string) => db.table('ai_knowledge_chunks')
+    .filter((c) => c.source_url === url && c.status === 'active').map((c) => String(c.content));
+
+  it('a long page with an emoji where its text is cut is indexed whole', async () => {
+    const title = `Prices ${'p'.repeat(232)}\u{1F600}`; // the page's title is cut at 240 too
+    const long = `${'a'.repeat(3999 - `${title} `.length)}\u{1F600}${'b'.repeat(4000)}`;
+    site = { [ROOT]: html('Home', [PAGE]), [PAGE]: `<title>${title}</title><p>${long}</p>` };
+    const summary = await crawl();
+    expect(summary).toMatchObject({ pages_fetched: 2, pages_failed: 0, errors: [] });
+    expect(indexed(PAGE).join('')).toContain(long);
+    expect(pageRow(PAGE)).toMatchObject({ status: 'fetched', title: title.slice(0, 239) });
+  });
+
+  it('its text cannot be written: the page failed, and what was known of it stays', async () => {
+    site = { [ROOT]: html('Home', [PAGE]), [PAGE]: html('Old prices') };
+    await crawl();
+    site[PAGE] = html('New prices');
+    site[ROOT] = html('New home', [PAGE]);
+    db.failOn.add('ai_knowledge_chunks:upsert');
+    const summary = await crawl();
+    expect(summary).toMatchObject({ pages_seen: 2, pages_fetched: 0, pages_failed: 2, chunks_created: 0 });
+    expect(summary.errors).toEqual([`chunk_write_failed: ${ROOT}`, `chunk_write_failed: ${PAGE}`]);
+    expect(pageRow(PAGE)).toMatchObject({ status: 'failed', http_status: 200, warning: 'chunk_write_failed' });
+    expect(known()).toEqual({ [ROOT]: 'Home', [PAGE]: 'Old prices' });
+  });
+});

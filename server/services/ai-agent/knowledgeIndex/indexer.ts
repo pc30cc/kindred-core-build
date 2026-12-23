@@ -6,7 +6,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import type { Chunk } from './chunker.js';
+import { storableText, type Chunk } from './chunker.js';
 import { chunkHash } from './hash.js';
 import { readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
 import { resolveEmbeddingProvider, isUsableEmbeddingProvider, type EmbeddingProvider } from '../embeddings/index.js';
@@ -167,7 +167,7 @@ export async function indexSource(
       source_type: input.sourceType,
       source_id: input.sourceId,
       source_url: input.sourceUrl ?? null,
-      title: input.title ?? null,
+      title: input.title ? storableText(input.title) : null,
       content: c.content,
       locale: input.locale ?? null,
       chunk_index: c.index,

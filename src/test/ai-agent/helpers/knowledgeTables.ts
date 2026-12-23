@@ -3,7 +3,8 @@
  * and services use, with the data layer's rule that decides these tests: a
  * read returns at most `maxRows` rows (DATABASE_MAX_ROWS, 1000), an explicit
  * larger `.limit()` included. `failOn` makes one table and operation answer an
- * error, as a dropped connection does.
+ * error, as a dropped connection does. A text PostgreSQL cannot store (a NUL,
+ * half of a surrogate pair) refuses the write it is in, all its rows.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -83,6 +84,10 @@ class Query implements PromiseLike<Answer> {
       return { data: null, error: { message: 'connection reset' }, count: null };
     }
     const table = this.db.table(this.name);
+    // JSON writes both as an escape; an emoji's two halves together stay as they are.
+    if (this.values.some((v) => /\\u0000|\\ud[89a-f]/.test(JSON.stringify(v)))) {
+      return { data: null, error: { message: 'invalid input syntax for type json' }, count: null };
+    }
     if (this.op === 'insert' || this.op === 'upsert') {
       const now = new Date().toISOString();
       const written = this.values.map((v) => {

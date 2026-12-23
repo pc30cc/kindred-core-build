@@ -18,7 +18,6 @@
  */
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
@@ -29,6 +28,7 @@ import { RAW_IP_RETENTION_MAX_DAYS } from '../services/geo/rawIpRetention.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { runMaxmindUpdateNow, MIN_INTERVAL_HOURS } from '../services/geo/maxmindUpdater.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
+import { hashIp } from '../utils/clientIp.js';
 
 export const mapGeoRouter = Router();
 
@@ -217,11 +217,11 @@ mapGeoRouter.post('/test-resolve', async (req, res) => {
       autoReload: settings.maxmind_local.auto_reload,
       fresh: true,
     });
-    if (!result) return res.json({ ok: false, error: 'No data for this IP', ip_hash: createHash('sha256').update(ip).digest('hex').slice(0, 16) });
+    if (!result) return res.json({ ok: false, error: 'No data for this IP', ip_hash: hashIp(ip) });
     res.json({
       ok: true,
       provider: 'maxmind_local',
-      ip_hash: createHash('sha256').update(ip).digest('hex').slice(0, 16) + '…',
+      ip_hash: hashIp(ip),
       ...result,
     });
   } catch (err) {

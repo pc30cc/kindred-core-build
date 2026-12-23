@@ -313,6 +313,8 @@ privacyRouter.post('/jobs/:id/cancel', async (req, res) => {
     .select('*')
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
+  // It started between the read and the update: nothing was cancelled.
+  if (!updated) return res.status(409).json({ error: 'Only pending jobs can be cancelled' });
 
   await writePrivacyAudit(config, {
     workspaceId: job.workspace_id,

@@ -88,6 +88,7 @@ import { emitMetric } from '../services/observability/metrics.js';
 import { getMonitoringCollector } from '../services/observability/collector/index.js';
 import { realtimeControlRouter } from './realtimeControl.js';
 import { resolveEffectivePolicy } from '../services/realtime/effectivePolicy.js';
+import { resolveActiveTransport } from '../services/realtime/activeTransport.js';
 import { recordRealtimeProviderAudit } from '../services/realtime/providerAudit.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
@@ -248,7 +249,7 @@ realtimeRouter.post('/connect', async (req, res) => {
     }
 
     const [resolved, effective_policy] = await Promise.all([
-      resolveRealtimeProvider(config),
+      resolveActiveTransport(config),
       resolveEffectivePolicy(config),
     ]);
 
@@ -821,7 +822,7 @@ realtimeRouter.post('/operator-connect', perfHttpMiddleware('realtime.operator_c
     // operator client can honor failover/degradation decisions on every
     // (re)connect without a separate round-trip.
     const [resolved, effective_policy] = await Promise.all([
-      resolveRealtimeProvider(config),
+      resolveActiveTransport(config),
       resolveEffectivePolicy(config),
     ]);
 

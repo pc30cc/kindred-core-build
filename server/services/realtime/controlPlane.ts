@@ -76,6 +76,11 @@ let cache: { value: RealtimeControlPlaneConfig; loadedAt: number } | null = null
 
 export function invalidateControlPlaneCache(): void {
   cache = null;
+  // A lock changes the transport: publishers follow at once, not 30 s later.
+  // Lazy import: resolvePublisher reads this module.
+  void import('./resolvePublisher.js')
+    .then((m) => m.invalidatePublisherCache())
+    .catch(() => undefined);
 }
 
 function clampNumber(v: unknown, min: number, max: number, fallback: number): number {

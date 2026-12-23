@@ -64,8 +64,10 @@ const autoBatch = (b: string) => `${b}.auto`;
 
 // The inbox asked for this site's replies and the worker has not been there since.
 const checkPending = `(c.check_requested_at IS NOT NULL AND (c.checked_at IS NULL OR c.checked_at<c.check_requested_at))`;
-// A message the admin wrote in the inbox, waiting to be sent.
-const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.batch_id IS NULL AND m.delivery='queued')`;
+// A message the admin wrote in the inbox, waiting to be sent or left half way
+// by a visit that never ended (recover() settles it on the next one).
+const manualQueued = `EXISTS(SELECT 1 FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.batch_id IS NULL
+  AND m.delivery IN ('queued','preparing','dispatching'))`;
 /**
  * A site is visited only for work: a campaign message that is due, a message
  * written in the inbox, a reply check the inbox asked for, or a site just
@@ -208,27 +210,38 @@ export class BridgeStore {
       [JSON.stringify(envelope), contact.id, this.appId, this.workerId, contact.generation]);
     if (!rows.length) throw new Error('connection_stopped');
   }
-  async release(contact: LeasedContact, error: string | null) {
+  /**
+   * Ends this worker's visit. Its reply check is done when the replies were
+   * read or the site failed; `checkDone` false (the visit was cut short, no
+   * fault of the site) keeps it asked for, as does a check asked for only
+   * after the visit had started.
+   */
+  async release(contact: LeasedContact, error: string | null, checkDone = true) {
     const needsAttention = error !== null && ['unsupported_widget','widget_not_found','ambiguous_widget',
       'identity_required','composer_unavailable','provider_not_allowed','provider_site_blocked'].includes(error);
     // Even if configuration changed, release OUR lease. Never erase a newer
     // worker's lease or revive a deleted/disabled session.
+    // A campaign message fails with the visit only in its turn (or when the
+    // site is turned off, so it never gets one): a reply check that failed
+    // leaves it queued. An inbox message waits for the next visit.
     await this.db.query(`WITH released AS (UPDATE widget_bridge_contacts SET lease_owner=NULL,lease_until=NULL,
       enabled=CASE WHEN generation=$4 AND $7 THEN false ELSE enabled END,
       next_poll_at=now()+CASE WHEN $6 IN ('unsupported_widget','identity_required','ambiguous_widget','widget_offline','widget_disabled','verification_required') THEN interval '5 minutes' ELSE interval '30 seconds' END,
       status=CASE WHEN generation=$4 THEN $5 ELSE status END,
-      checked_at=CASE WHEN check_requested_at IS NOT NULL AND (checked_at IS NULL OR checked_at<check_requested_at) THEN now() ELSE checked_at END,
+      checked_at=CASE WHEN $8 THEN now() ELSE checked_at END,
       last_error=CASE WHEN generation=$4 THEN $6 ELSE last_error END
       WHERE id=$1 AND app_id=$2 AND lease_owner=$3 RETURNING id,generation
-    ), failed AS (UPDATE widget_bridge_messages SET delivery=CASE WHEN delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6
-      WHERE contact_id IN (SELECT id FROM released WHERE generation=$4) AND batch_id IS NOT NULL AND $6::text IS NOT NULL
-      AND delivery IN ('queued','preparing','dispatching') RETURNING batch_id,delivery
+    ), failed AS (UPDATE widget_bridge_messages m SET delivery=CASE WHEN m.delivery='dispatching' THEN 'uncertain' ELSE 'failed' END,error=$6
+      WHERE m.contact_id IN (SELECT id FROM released WHERE generation=$4) AND $6::text IS NOT NULL
+      AND (m.delivery='dispatching' OR (m.batch_id IS NOT NULL AND (m.delivery='preparing' OR (m.delivery='queued' AND ($7 OR ${batchEligible})))))
+      RETURNING m.batch_id,m.delivery
     ) UPDATE widget_bridge_batches SET
       status=CASE WHEN id IN (SELECT batch_id FROM failed WHERE delivery='uncertain') AND NOT ${autoBatch('widget_bridge_batches')} THEN 'paused' ELSE status END,
       review_version=review_version+CASE WHEN id IN (SELECT batch_id FROM failed WHERE delivery='uncertain') AND NOT ${autoBatch('widget_bridge_batches')} THEN 1 ELSE 0 END,
       next_send_at=now()+interval_seconds*interval '1 second'
       WHERE status='running' AND id IN (SELECT batch_id FROM failed)`,
-      [contact.id, this.appId, this.workerId, contact.generation, error ? 'error' : 'idle', error, needsAttention]);
+      [contact.id, this.appId, this.workerId, contact.generation, error ? 'error' : 'idle', error, needsAttention,
+        checkDone && replyCheckPending(contact)]);
     if (error) await this.brakeFailingBatches();
   }
   /**

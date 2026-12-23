@@ -266,7 +266,9 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     step: row?.step ?? null, capturedAt: row?.captured_at ?? null,
     image: row?.frame ? `data:image/jpeg;base64,${Buffer.from(row.frame).toString('base64')}` : null,
   };
-  // The active campaign and why it is, or is not, moving on.
+  // The active campaign and why it is, or is not, moving on. Its last result is
+  // the site before the next one: a later site that was turned off meanwhile
+  // has its result early.
   const campaign = await bridgePool().query<BridgeLiveCampaign>(`SELECT b.id,b.status,b.review_version,b.next_send_at,
     jsonb_array_length(b.sites) AS total,
     (SELECT count(*)::int FROM widget_bridge_messages m WHERE m.batch_id=b.id AND m.delivery NOT IN ('queued','preparing','dispatching')) AS done,
@@ -283,7 +285,8 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     LEFT JOIN LATERAL (SELECT m.batch_position,c.url FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
       WHERE m.batch_id=b.id AND m.delivery IN ('queued','preparing','dispatching') ORDER BY m.batch_position LIMIT 1) n ON true
     LEFT JOIN LATERAL (SELECT m.delivery,m.error,c.url FROM widget_bridge_messages m JOIN widget_bridge_contacts c ON c.id=m.contact_id
-      WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') ORDER BY m.batch_position DESC LIMIT 1) l ON true
+      WHERE m.batch_id=b.id AND m.delivery IN ('sent','uncertain','failed') AND (n.batch_position IS NULL OR m.batch_position<n.batch_position)
+      ORDER BY m.batch_position DESC LIMIT 1) l ON true
     WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.status IN ('running','paused')
     ORDER BY b.created_at DESC LIMIT 1`, params(res));
   res.setHeader('Cache-Control', 'no-store');

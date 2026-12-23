@@ -211,6 +211,34 @@ describe('standalone bridge database and API', () => {
     const { rows } = await db.query<{ body: string; delivery: string }>('SELECT body,delivery FROM widget_bridge_messages ORDER BY body');
     expect(rows).toEqual([{ body: 'Dispatched', delivery: 'uncertain' }, { body: 'Prepared', delivery: 'queued' }]);
   });
+  it('visits a site again for an inbox message a stopped worker left half way', async () => {
+    const contact = await connected();
+    await queue(contact, 'Prepared').expect(202);
+    expect((await store().next(contact))!.body).toBe('Prepared');
+    // The worker died here: its lease runs out and nobody asks for a reply check.
+    await db.query("UPDATE widget_bridge_contacts SET lease_until=now()-interval '1 second'");
+    await store().reap();
+    const restarted = new BridgeStore(gate.pool, 'webyar', randomUUID());
+    const again = (await restarted.claim())!; expect(again?.id).toBe(contact.id);
+    await restarted.recover(again);
+    const message = (await restarted.next(again))!; expect(message.body).toBe('Prepared');
+    await restarted.dispatch(again, message);
+    await db.query("UPDATE widget_bridge_contacts SET lease_until=now()-interval '1 second'");
+    const last = (await store().claim())!; expect(last?.id).toBe(contact.id);
+    await store().recover(last);
+    expect((await db.query('SELECT delivery,error FROM widget_bridge_messages')).rows).toEqual([{ delivery: 'uncertain', error: 'worker_interrupted' }]);
+  });
+  it('a visit cut short while an inbox message was leaving states the unknown result at once', async () => {
+    const contact = await connected(); await queue(contact).expect(202);
+    const message = (await store().next(contact))!; await store().dispatch(contact, message);
+    await store().release(contact, 'widget_connection_failed');
+    expect((await db.query('SELECT delivery,error FROM widget_bridge_messages')).rows).toEqual([{ delivery: 'uncertain', error: 'widget_connection_failed' }]);
+    // One whose visit failed before that keeps waiting for the next try.
+    await db.query("UPDATE widget_bridge_contacts SET lease_owner=$1,lease_until=now()+interval '45 seconds'", [worker]);
+    await queue(contact, 'Next').expect(202);
+    await store().release(contact, 'widget_offline');
+    expect((await db.query("SELECT delivery FROM widget_bridge_messages WHERE body='Next'")).rows).toEqual([{ delivery: 'queued' }]);
+  });
   it('disable during form preparation fences the send and keeps history', async () => {
     const contact = await connected(); await queue(contact).expect(202); const remote = adapter();
     remote.prepare = vi.fn(async () => { await request(app).put(api('/settings')).send({ enabled: false, identity }).expect(200); });
@@ -857,6 +885,56 @@ describe('replies on demand', () => {
     const thread = (await request(app).get(api(`/contacts/${contact.id}/messages`)).expect(200)).body.messages;
     expect(thread.map((m: { direction: string }) => m.direction)).toEqual(['outbound', 'inbound']);
     await request(app).post(api(`/contacts/${randomUUID()}/check`)).expect(404);
+  });
+  const checking = async (id: string) => (await request(app).get(api(`/contacts/${id}/check`)).expect(200)).body.check.checking;
+  it('a check asked for during another visit waits for a visit of its own', async () => {
+    const contact = await connected();
+    await store().release(contact, null);
+    await queue(contact).expect(202);
+    const sending = (await store().claim())!;
+    await request(app).post(api(`/contacts/${contact.id}/check`)).expect(200);
+    await sendNext(store(), sending, adapter(), async () => {});
+    await store().release(sending, null);
+    expect(await checking(contact.id)).toBe(true);
+    const reading = (await store().claim())!; expect(reading.id).toBe(contact.id);
+    await store().release(reading, null);
+    expect(await checking(contact.id)).toBe(false);
+    expect(await store().claim()).toBeNull();
+  });
+  it('a check cut short before the replies were read stays asked for, one that failed does not', async () => {
+    const contact = await connected();
+    await store().release(contact, null);
+    await request(app).post(api(`/contacts/${contact.id}/check`)).expect(200);
+    await store().release((await store().claim())!, null, false);
+    expect(await checking(contact.id)).toBe(true);
+    await store().release((await store().claim())!, 'widget_offline');
+    expect(await checking(contact.id)).toBe(false);
+    expect(await store().claim()).toBeNull();
+  });
+  it('a failed check leaves the site its place in the campaign', async () => {
+    await request(app).put(api('/settings')).send({ enabled: true, identity, intervalSeconds: 0 }).expect(200);
+    const id = randomUUID();
+    await request(app).post(api('/batches')).send({ clientBatchId: id, body: 'Follow-up', auto: true, urls: [1, 2, 3, 4].map(n => `https://f${n}.example.com`) }).expect(202);
+    const items = async () => (await request(app).get(api(`/batches/${id}`)).expect(200)).body.items as Array<{ contact_id: string; delivery: string; error: string | null }>;
+    const [, , third, fourth] = await items();
+    await request(app).post(api(`/contacts/${fourth.contact_id}/check`)).expect(200);
+    const visit = (await store().claim())!; expect(visit.id).toBe(fourth.contact_id);
+    expect(await store().next(visit)).toBeNull();
+    await store().release(visit, 'widget_offline');
+    expect((await items()).map(item => item.delivery)).toEqual(['queued', 'queued', 'queued', 'queued']);
+    // A site that cannot be written to at all is turned off, and says why.
+    await request(app).post(api(`/contacts/${third.contact_id}/check`)).expect(200);
+    await store().release((await store().claim())!, 'unsupported_widget'); await store().reap();
+    expect((await items())[2]).toMatchObject({ delivery: 'failed', error: 'unsupported_widget' });
+    // Its early result is not the campaign's last one.
+    const first = (await store().claim())!; await sendNext(store(), first, adapter(), async () => {}); await store().release(first, null);
+    expect((await request(app).get(api('/live')).expect(200)).body.campaign).toMatchObject({ state: 'next', next_position: 2, last_url: 'https://f1.example.com/' });
+    await db.query('UPDATE widget_bridge_contacts SET next_poll_at=now() WHERE lease_owner IS NULL');
+    for (const name of ['f2.example.com', 'f4.example.com']) {
+      const contact = (await store().claim())!; expect(contact.name).toBe(name);
+      await sendNext(store(), contact, adapter(), async () => {}); await store().release(contact, null);
+    }
+    expect((await items()).map(item => item.delivery)).toEqual(['sent', 'sent', 'failed', 'sent']);
   });
   it('tells the live view why a campaign is waiting', async () => {
     await request(app).put(api('/settings')).send({ enabled: true, identity, roundSize: 1, intervalSeconds: 0 }).expect(200);

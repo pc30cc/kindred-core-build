@@ -622,3 +622,14 @@ worker (43) has no Iran route.
   keeps its written message and is tried again, but behind the campaign for ten
   minutes, so a dead site never takes every other visit; writing another message
   to it is a new try at once.
+- Stopping or redeploying the worker (SIGTERM) in the middle of a visit is not
+  the site's fault: a message that was not being sent yet goes back to the
+  queue and the next worker sends it; one already being sent is `uncertain`, as
+  ever. After a crash the next visit does the same, for messages written in the
+  inbox too. A visit that took the browser down with it still fails its site.
+- A reply check is done when a visit read the replies or the site failed. One
+  asked for while the worker is already on the site, or whose visit was cut
+  short, stays asked for and gets the next visit.
+- A reply check that fails does not cost the site its place in a campaign: its
+  message fails only in its own turn, or when the site was turned off
+  (unsupported widget, missing details), since then it has none.

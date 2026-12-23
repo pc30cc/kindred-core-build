@@ -49,7 +49,7 @@ export function withSiteDeadline<T>(work: Promise<T>, ms: number, onTimeout: () 
 }
 
 /** The irreversible step is fenced and marked before touching the widget. */
-export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}, routeLost: () => Promise<boolean> = async () => false) {
+export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}, cutShort: () => Promise<boolean> = async () => false) {
   const message = await store.next(contact);
   if (!message) return;
   let dispatching = false;
@@ -69,10 +69,10 @@ export async function sendNext(store: BridgeStore, contact: LeasedContact, adapt
     await store.finish(contact, message, posted ? 'sent' : 'uncertain', posted ? null : 'send_not_confirmed');
     onStep(posted ? 'sent' : 'failed');
   } catch (err) {
-    // The route went away (the Mac): nothing was sent and the site is not at
-    // fault, so its message goes back to the queue. Once it was dispatching it
-    // may have arrived: uncertain, as ever.
-    if (!dispatching && await routeLost()) { await store.requeue(contact, message); throw err; }
+    // The route went away (the Mac) or the worker is stopping: nothing was sent
+    // and the site is not at fault, so its message goes back to the queue. Once
+    // it was dispatching it may have arrived: uncertain, as ever.
+    if (!dispatching && await cutShort()) { await store.requeue(contact, message); throw err; }
     await store.finish(contact, message, dispatching ? 'uncertain' : 'failed', safeError(err, contact.id));
     onStep('failed');
   }
@@ -105,7 +105,10 @@ export async function startWidgetBridgeWorker() {
     contact.egress_route === 'iran' ? iranOnly : egress;
   let browser: Browser | undefined;
   let stopping = false;
-  const stop = () => { stopping = true; };
+  // The visit under way ends because of the worker (a stop, a redeploy), not
+  // because of its site.
+  let cutShort = false;
+  const stop = () => { stopping = true; cutShort = true; };
   process.once('SIGTERM', stop); process.once('SIGINT', stop);
   const active = new Map<string, Promise<void>>();
   // One live site per worker: round size controls count, never concurrency.
@@ -131,6 +134,7 @@ export async function startWidgetBridgeWorker() {
       // site is at fault. Asked once per visit, when something failed.
       let lost: Promise<boolean> | undefined;
       const routeLost = () => lost ??= (async () => onMac && (!mac || !remote?.browser.isConnected() || !await macReachesProvider(mac)))();
+      let repliesRead = false;
       try {
         await withSiteDeadline((async () => {
           assertBridgeTarget(contact.url);
@@ -202,18 +206,23 @@ export async function startWidgetBridgeWorker() {
           if (replyCheckPending(contact)) {
             live.mark('reading');
             await syncReplies(store, contact, adapter, received);
+            repliesRead = true;
           }
-          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step), routeLost);
+          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step), async () => cutShort || await routeLost());
           if (!stopped && !stopping && await store.alive(contact)) await persist();
         })(), SITE_BUDGET_MS, () => { stopped = true; void context?.close().catch(() => {}); });
       } catch (err) {
-        error = safeError(err, contact.id); live?.mark('failed');
-        // The Mac went away during the visit: the site is neither failed nor
-        // disabled, its message waits for the Mac.
-        if (await routeLost()) {
-          routes.mac = false; error = null;
-          console.log(`[widget-bridge] contact ${contact.id} waits: the Mac went away during the visit`);
-        } else await live?.capture(true);
+        // A stop closes the browser under the visit: the site is neither failed
+        // nor disabled, its message waits for the next worker.
+        if (cutShort) console.log(`[widget-bridge] contact ${contact.id} waits: the worker is stopping`);
+        else {
+          error = safeError(err, contact.id); live?.mark('failed');
+          // The same when the Mac went away during the visit: it waits for the Mac.
+          if (await routeLost()) {
+            routes.mac = false; error = null;
+            console.log(`[widget-bridge] contact ${contact.id} waits: the Mac went away during the visit`);
+          } else await live?.capture(true);
+        }
       }
       finally {
         if (heartbeat) clearInterval(heartbeat);
@@ -221,7 +230,7 @@ export async function startWidgetBridgeWorker() {
         unwatch?.();
         // Dropping the connection closes the Mac's pages; never wait on it.
         if (remote) remote.close(); else await context?.close().catch(() => {});
-        await store.release(contact, error).catch(() => {});
+        await store.release(contact, error, error !== null || repliesRead).catch(() => {});
       }
     };
     let lastReap = 0;
@@ -259,6 +268,8 @@ export async function startWidgetBridgeWorker() {
     }
   } finally {
     stopping = true;
+    // A browser that is already gone may have been taken down by the site.
+    if (browser?.isConnected()) cutShort = true;
     // Closing pages interrupts any pending navigation/send. No external action
     // is retried after an ambiguous process termination.
     await browser?.close().catch(() => {});

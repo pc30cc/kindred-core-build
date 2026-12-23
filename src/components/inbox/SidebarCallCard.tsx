@@ -186,12 +186,14 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
       setDialogChannel(null);
       if (!result.ok) {
         // POST /api/call-invitations refuses at the plan's concurrent call
-        // limit (429), as /api/calls/create does: say so, with the panel's
-        // own words for that limit, and re-read the usage so the buttons
-        // show it too.
+        // limit and at its monthly minutes (429), as /api/calls/create does:
+        // say which, with the panel's own words for that limit, and re-read
+        // the usage so the buttons show it too.
         if (result.code === 'plan_limit_reached') {
           toast({
-            title: t('inbox.sidebarCall.limitConcurrent') || 'Concurrent call limit reached on your plan',
+            title: result.capability === 'max_call_minutes_per_month'
+              ? (t('inbox.sidebarCall.limitMinutes') || 'Monthly call minutes exhausted')
+              : (t('inbox.sidebarCall.limitConcurrent') || 'Concurrent call limit reached on your plan'),
             variant: 'destructive',
           });
           void queryClient.invalidateQueries({ queryKey: ['limit-usage', workspaceId, 'calls'] });

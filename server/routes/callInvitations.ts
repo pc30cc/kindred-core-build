@@ -23,6 +23,7 @@ import {
 } from '../services/calls/invitations.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { checkPlanConcurrencyCeiling, planConcurrencyDenialBody } from '../services/calls/concurrencyLimit.js';
+import { checkPlanMonthlyMinutesCeiling, planMinutesDenialBody } from '../services/calls/monthlyMinutesLimit.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 
 export const callInvitationsRouter = Router();
@@ -96,6 +97,13 @@ callInvitationsRouter.post('/', async (req, res) => {
   const conc = await checkPlanConcurrencyCeiling(config, workspace_id);
   if (!conc.allowed) {
     return res.status(conc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(conc));
+  }
+  // The plan's max_call_minutes_per_month too: an invitation starts a new
+  // call. The accept does not ask again: one already sent (ten minutes at
+  // most) is still answered.
+  const mins = await checkPlanMonthlyMinutesCeiling(config, workspace_id);
+  if (!mins.allowed) {
+    return res.status(mins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(mins));
   }
   const result = await createInvitation(config, {
     workspaceId: workspace_id,

@@ -69,6 +69,8 @@ export interface SendInviteResult {
   ok: boolean;
   /** The server's error code when refused (`plan_limit_reached`, …); null when sent. */
   code: string | null;
+  /** With `plan_limit_reached`: which limit (`max_concurrent_calls`, `max_call_minutes_per_month`). */
+  capability?: string;
 }
 
 export interface LastEndedSummary {
@@ -145,8 +147,9 @@ export interface OperatorCallContextValue {
   latestForConversation(conversationId: string): CallInvitation | null;
   /**
    * Initiate an invitation. Resolves with whether it was sent; a refusal
-   * for the plan's concurrent call limit (429 plan_limit_reached) is left to
-   * the caller to show, every other failure is toasted here.
+   * for one of the plan's call limits (429 plan_limit_reached: calls at once,
+   * minutes a month) is left to the caller to show, every other failure is
+   * toasted here.
    */
   sendInvite(args: {
     workspaceId: string;
@@ -590,7 +593,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       });
       return { ok: true, code: null };
     } catch (e) {
-      const err = e as { code?: string; message?: string } | null;
+      const err = e as { code?: string; message?: string; capability?: string } | null;
       const code = err?.code ?? null;
       if (code !== 'plan_limit_reached') {
         toast({
@@ -599,7 +602,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
           variant: 'destructive',
         });
       }
-      return { ok: false, code };
+      return { ok: false, code, capability: err?.capability };
     } finally {
       setCreating(null);
       setLoading(false);

@@ -1,9 +1,9 @@
 /**
  * The sidebar's call invite (SidebarCallCard): POST /api/call-invitations
- * now refuses at the plan's concurrent call limit up front (429
- * plan_limit_reached), as /api/calls/create does. The card must say so, in
- * the panel's own words for that limit, never "invite sent"; an invite that
- * went says "sent" once.
+ * refuses at the plan's concurrent call limit and at its monthly call
+ * minutes up front (429 plan_limit_reached, with the `capability`), as
+ * /api/calls/create does. The card must say which, in the panel's own words
+ * for that limit, never "invite sent"; an invite that went says "sent" once.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -83,6 +83,16 @@ describe('SidebarCallCard: the invite answer', () => {
       variant: 'destructive',
     }));
     expect(screen.queryByText('confirm-wait')).toBeNull();
+  });
+
+  it('refused because the month\'s call minutes are used up: that limit, not the other', async () => {
+    h.sendInvite.mockResolvedValue({ ok: false, code: 'plan_limit_reached', capability: 'max_call_minutes_per_month' });
+    await invite();
+    await waitFor(() => expect(h.toast).toHaveBeenCalledTimes(1));
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Monthly call minutes exhausted',
+      variant: 'destructive',
+    }));
   });
 
   it('another failure: the context told the operator; the card adds no "sent"', async () => {

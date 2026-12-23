@@ -820,10 +820,12 @@ Unchanged from the prior audit: blocked on missing janitor / retention worker ar
 - Never written by `endSession` / `room_finished` / hangup paths — a call that never connected stays non-billable, by design.
 - Trigger `tg_call_sessions_bill_minutes` remains the sole monthly-usage writer.
 
-**Enforcement boundaries (only these two):**
+**Enforcement boundaries (every route that starts a new call):**
 - `POST /api/calls/create` (operator) — `checkPlanMonthlyMinutesCeiling` after concurrency check, before provider/DB insert.
+- `POST /api/call-invitations` (operator, since 2026-12) — same helper, after the concurrency check: it is how every app and the panel start a chat call, so an invitation is a new call.
+- `POST /api/team-calls` (colleague calls) — same helper, answered as `422 limit_reached` (docs/operations/TEAM_CALLS.md).
 - `POST /api/widget/calls/request` (visitor) — same helper, same ordering relative to the widget knob + plan concurrency.
-- No other route gained a minutes gate. Queue/invite/accept paths are intentionally out of scope (continuity over deny-mid-flight).
+- The rest keep going (continuity over deny-mid-flight): queue and accept paths, a new invite to a call in progress, and the visitor's join of an invitation already sent (it lives ten minutes at most), so a call can pass the cap only by those already under way.
 
 **Denial contract:**
 ```

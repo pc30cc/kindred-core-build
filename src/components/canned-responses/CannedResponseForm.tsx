@@ -21,7 +21,6 @@ import {
   type CannedResponse,
 } from '@/lib/canned-responses-api';
 import { interpolate, SAMPLE_CONTEXT } from './interpolation';
-import { cn } from '@/lib/utils';
 
 const LOCALES: { value: CannedLocale; label: string }[] = [
   { value: 'en', label: 'English' },
@@ -197,11 +196,10 @@ export function CannedResponseForm({
 
       <div className="space-y-1.5">
         <Label className="text-xs text-muted-foreground uppercase tracking-wide">{t('canned.form.preview')}</Label>
-        <div className={cn(
-          'rounded-md border border-border/60 bg-muted/30 p-3 text-sm whitespace-pre-wrap min-h-[60px]',
-          locale === 'fa' && 'text-end',
-        )}
-        dir={locale === 'fa' ? 'rtl' : 'ltr'}
+        <div
+          data-canned="preview"
+          className="rounded-md border border-border/60 bg-muted/30 p-3 text-sm whitespace-pre-wrap min-h-[60px]"
+          dir={locale === 'fa' ? 'rtl' : 'ltr'}
         >
           {preview || <span className="text-muted-foreground italic">{t('canned.form.previewEmpty')}</span>}
         </div>
@@ -210,10 +208,7 @@ export function CannedResponseForm({
             <Label className="text-xs text-muted-foreground">{t('canned.form.previewAnonymous')}</Label>
             <div
               data-canned="preview-anonymous"
-              className={cn(
-                'rounded-md border border-dashed border-border/60 bg-muted/20 p-3 text-sm whitespace-pre-wrap',
-                locale === 'fa' && 'text-end',
-              )}
+              className="rounded-md border border-dashed border-border/60 bg-muted/20 p-3 text-sm whitespace-pre-wrap"
               dir={locale === 'fa' ? 'rtl' : 'ltr'}
             >
               {anonymousPreview}

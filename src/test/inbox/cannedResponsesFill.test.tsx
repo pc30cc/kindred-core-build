@@ -88,6 +88,17 @@ describe('the canned response editor', () => {
     fireEvent.change(body, { target: { value: 'Thanks for waiting.' } });
     expect(document.querySelector('[data-canned="preview-anonymous"]')).toBeNull();
   });
+
+  it('previews a Persian reply as the visitor reads it, from the right', () => {
+    render(<CannedResponseForm defaultLocale="fa" submitLabel="Save" onSubmit={() => {}} onCancel={() => {}} />);
+    fireEvent.change(document.getElementById('cr-body')!, { target: { value: 'سلام {{contact.name}}' } });
+    for (const name of ['preview-anonymous', 'preview']) {
+      const box = document.querySelector(`[data-canned="${name}"]`)!;
+      expect(box.getAttribute('dir')).toBe('rtl');
+      // In a right-to-left box "end" is the left side.
+      expect(box.className).not.toMatch(/\btext-(end|left)\b/);
+    }
+  });
 });
 
 describe('the language a conversation is answered in', () => {

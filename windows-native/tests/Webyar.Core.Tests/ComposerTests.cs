@@ -15,4 +15,23 @@ public class ComposerTests
     [InlineData(null, "")]
     public void Lines_typed_in_a_text_box_are_sent_as_lines(string? typed, string sent) =>
         Assert.Equal(sent, TypedText.Clean(typed));
+
+    [Fact]
+    public void One_dictation_at_a_time_in_a_conversation()
+    {
+        var saying = new Dictations();
+        Assert.True(saying.Begin("a"));
+        Assert.True(saying.Busy("a"));
+        // Enter pressed again, or held down, while the AI is still writing.
+        Assert.False(saying.Begin("a"));
+        // Another conversation is not kept waiting.
+        Assert.False(saying.Busy("b"));
+        Assert.False(saying.Busy(null));
+        Assert.True(saying.Begin("b"));
+
+        saying.End("a");
+        Assert.False(saying.Busy("a"));
+        Assert.True(saying.Busy("b"));
+        Assert.True(saying.Begin("a"));
+    }
 }

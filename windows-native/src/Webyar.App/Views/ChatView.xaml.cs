@@ -53,6 +53,9 @@ public sealed partial class ChatView : UserControl
     /// <summary>"specialist" or "assistant", kept for the session as on iOS.</summary>
     private static string _voice = "specialist";
 
+    /// <summary>The conversations whose dictation is on its way: one each, whichever is open meanwhile.</summary>
+    private readonly Dictations _saying = new();
+
     public ChatView()
     {
         InitializeComponent();
@@ -524,13 +527,15 @@ public sealed partial class ChatView : UserControl
     /// <summary>The AI says it; the draft stays until that worked, as on iOS.</summary>
     private async Task SayNowAsync(string conversationId, string body)
     {
+        if (!_saying.Begin(conversationId)) return;
         var s = Host.Strings;
         SendButton.IsEnabled = false;
         try
         {
             await Host.Api.AiSayNowAsync(conversationId, body, _voice);
             if (conversationId != _id) return;
-            Composer.Text = string.Empty;
+            // Only the words that went out: what was typed meanwhile is the next message.
+            if (TypedText.Clean(Composer.Text) == body) Composer.Text = string.Empty;
             Error.Severity = InfoBarSeverity.Success;
             Error.Message = s["sayNowSent"];
             Error.ActionButton = null;
@@ -549,6 +554,7 @@ public sealed partial class ChatView : UserControl
         }
         finally
         {
+            _saying.End(conversationId);
             UpdateSendEnabled();
         }
     }
@@ -564,7 +570,8 @@ public sealed partial class ChatView : UserControl
         }
     }
 
-    private void UpdateSendEnabled() => SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _pendingFile is not null;
+    private void UpdateSendEnabled() =>
+        SendButton.IsEnabled = (Composer.Text.Trim().Length > 0 || _pendingFile is not null) && !(_aiMode && _saying.Busy(_id));
 
     /// <summary>Enter sends; Shift+Enter starts a new line, as in the web console.</summary>
     private void OnComposerKeyDown(object sender, KeyRoutedEventArgs e)

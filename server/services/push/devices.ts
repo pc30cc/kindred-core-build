@@ -76,8 +76,16 @@ export async function registerDevice(
   }
 
   // Same rule for the VoIP address, for a sharper reason: a stale row holding
-  // it would make one operator's phone ring for another operator's calls.
+  // it would make one operator's phone ring for another operator's calls. A
+  // row with no notification address has nothing left without it, and a row
+  // without either is refused by the table, so that one goes.
   if (input.voipToken) {
+    await sb
+      .from('mobile_push_devices')
+      .delete()
+      .eq('voip_token', input.voipToken)
+      .is('push_token', null)
+      .neq('user_id', input.userId);
     await sb
       .from('mobile_push_devices')
       .update({ voip_token: null, voip_token_updated_at: now })
@@ -198,15 +206,23 @@ export async function disableToken(
 /**
  * Apple said a device's PushKit token is dead. The device keeps its
  * notification address: only its VoIP address is cleared, until the app
- * registers a new one. Best-effort.
+ * registers a new one. A device that had no other address is turned off
+ * instead (a row keeps at least one), so it is not rung again. Best-effort.
  */
 export async function forgetVoipToken(config: ServerConfig, rowId: string): Promise<void> {
   try {
     const sb = getServiceClient(config);
+    const now = new Date().toISOString();
     await sb
       .from('mobile_push_devices')
-      .update({ voip_token: null, voip_token_updated_at: new Date().toISOString() })
-      .eq('id', rowId);
+      .update({ enabled: false, disabled_reason: 'voip_unregistered', updated_at: now })
+      .eq('id', rowId)
+      .is('push_token', null);
+    await sb
+      .from('mobile_push_devices')
+      .update({ voip_token: null, voip_token_updated_at: now })
+      .eq('id', rowId)
+      .not('push_token', 'is', null);
   } catch { /* best-effort */ }
 }
 

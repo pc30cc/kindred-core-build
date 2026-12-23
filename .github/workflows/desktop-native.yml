@@ -234,15 +234,18 @@ jobs:
           # The releases repository tags each release v<version>: installed apps read the version from it
           # (apps up to 2.5.0 only understand a tag that is the version, with at most a leading "v").
           $tag = "v$env:VERSION"
-          vpk upload github --repoUrl "https://github.com/$env:REPO" --token $env:GH_TOKEN --publish --releaseName "${{ matrix.title }} $env:VERSION" --tag $tag --outputDir releases
-          if ($LASTEXITCODE) { throw "vpk upload failed" }
+          # A draft until everything is in it: installed apps and the sites' mirror read the newest
+          # public release, so it is never one without the installer. PowerShell goes on after a
+          # native command that failed, so each upload is checked before the release goes public.
+          vpk upload github --repoUrl "https://github.com/$env:REPO" --token $env:GH_TOKEN --releaseName "${{ matrix.title }} $env:VERSION" --tag $tag --outputDir releases
+          if ($LASTEXITCODE) { throw "vpk upload failed. If $env:REPO now has a draft $tag, delete it before running this job again." }
           gh release upload $tag "releases/$env:SETUP.exe" --repo $env:REPO --clobber
+          if ($LASTEXITCODE) { throw "Uploading $env:SETUP.exe failed, so $tag stays a draft in $env:REPO. Delete that draft, then run this job again." }
+          gh release edit $tag --repo $env:REPO --draft=false
           # Installed apps never see a draft. GitHub keeps one as a draft when it
           # cannot create the tag, which is what happens in a repository with no commits.
           $draft = gh release view $tag --repo $env:REPO --json isDraft --jq .isDraft
-          if ($draft -eq 'true') { gh release edit $tag --repo $env:REPO --draft=false }
-          $draft = gh release view $tag --repo $env:REPO --json isDraft --jq .isDraft
-          if ($draft -ne 'false') { throw "The release is still a draft. $env:REPO needs at least one commit (e.g. a README) before a tag can be created; add one, then publish the draft on GitHub." }
+          if ($draft -ne 'false') { throw "The release is still a draft. $env:REPO needs at least one commit (e.g. a README) before a tag can be created. Publish the draft on GitHub, or run this workflow with publish_tag $tag." }
           "Published ${{ matrix.title }} $env:VERSION to https://github.com/$env:REPO/releases/tag/$tag" >> $env:GITHUB_STEP_SUMMARY
 
   # A release GitHub left as a draft (it could not create the tag) is invisible

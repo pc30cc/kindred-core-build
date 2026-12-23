@@ -328,6 +328,8 @@ function parseChannel(channel: string): ParsedChannel | null {
 interface CentrifugoFrame {
   id?: number;
   error?: { code?: number | string; message?: string };
+  /** The connect reply: how often the server pings, in seconds. */
+  connect?: { ping?: number };
   push?: {
     channel?: string;
     pub?: { data?: { type?: string; payload?: Record<string, unknown> } };
@@ -514,7 +516,23 @@ function openSocket(conn: SharedConnection): Promise<void> {
 
 function attachSocketHandlers(conn: SharedConnection): void {
   const ws = conn.ws;
+  // A network that went away closes no socket. The connect reply says how
+  // often the server pings: nothing at all for that long and 10 seconds more
+  // is a dead socket, whose end is handled now, whenever the browser closes it.
+  let pingEveryMs = 0;
+  let silentTimer: ReturnType<typeof setTimeout> | null = null;
+  const heardFromServer = () => {
+    if (silentTimer) clearTimeout(silentTimer);
+    silentTimer = pingEveryMs ? setTimeout(() => {
+      rtWarn('centrifugo', 'no ping from the server');
+      ws.onmessage = null;
+      ws.onclose = null;
+      try { ws.close(); } catch { /* noop */ }
+      onClosed();
+    }, pingEveryMs + 10_000) : null;
+  };
   ws.onmessage = (ev) => {
+    heardFromServer();
     const lines = String(ev.data || '').split('\n');
     for (const line of lines) {
       if (!line) continue;
@@ -532,6 +550,10 @@ function attachSocketHandlers(conn: SharedConnection): void {
           /* noop */
         }
         continue;
+      }
+      if (Number(frame.connect?.ping) > 0) {
+        pingEveryMs = Number(frame.connect?.ping) * 1000;
+        heardFromServer();
       }
       if (frame.id && conn.pending[frame.id]) {
         const cb = conn.pending[frame.id];
@@ -578,7 +600,8 @@ function attachSocketHandlers(conn: SharedConnection): void {
       }
     }
   };
-  ws.onclose = (ev) => {
+  const onClosed = (ev?: CloseEvent) => {
+    if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; }
     conn.closed = true;
     if (conn.refreshTimer) { clearTimeout(conn.refreshTimer); conn.refreshTimer = null; }
     // Reject any in-flight commands so callers don't hang forever.
@@ -592,6 +615,7 @@ function attachSocketHandlers(conn: SharedConnection): void {
     conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('closed')));
     if (!conn.disposed) scheduleReconnect(conn);
   };
+  ws.onclose = onClosed;
   ws.onerror = () => {
     rtWarn('centrifugo', 'socket error');
     conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('error')));

@@ -28,6 +28,10 @@
  *     unexpected close                                  → reconnect
  *                                                        accounting begins
  *                                                        only after success
+ *
+ * A network that went away closes no socket: one whose server stopped pinging
+ * (the connect reply says how often it does) is given up and replaced, as a
+ * genuine reconnect.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -44,8 +48,11 @@ vi.mock('@/realtime/resolveClientRealtimeProvider', () => ({
 
 class MockSocket {
   static instances: MockSocket[] = [];
+  /** How often the server says it pings, in seconds (none: it does not say). */
+  static ping: number | undefined = undefined;
   static reset(): void {
     MockSocket.instances = [];
+    MockSocket.ping = undefined;
   }
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -70,7 +77,7 @@ class MockSocket {
       if (this.rejectConnect) {
         queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, error: { code: 109, message: 'token expired' } }) }));
       } else {
-        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, connect: { client: 'c1' } }) }));
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, connect: { client: 'c1', ping: MockSocket.ping } }) }));
       }
     } else if (frame.subscribe) {
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, subscribe: {} }) }));
@@ -235,6 +242,41 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
 
     const secondSocket = MockSocket.instances[MockSocket.instances.length - 1];
     expect(secondSocket).not.toBe(firstSocket);
+  });
+
+  it('a socket whose server stopped pinging is replaced, and its late close changes nothing', async () => {
+    MockSocket.ping = 25;
+    const { socket, handlers } = await connectAndOpen();
+    // A dead path: the close handshake gets no answer for a long time.
+    socket.close = () => { socket.readyState = 2; };
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(25_000);
+      socket.onmessage?.({ data: '{}' });
+    }
+    expect(MockSocket.instances).toHaveLength(1);
+    handlers.onStatus.mockClear();
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(handlers.onStatus).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.readyState).toBe(2);
+    expect(MockSocket.instances).toHaveLength(2);
+    expect(fullReconnectNegotiations()).toHaveLength(1);
+    MockSocket.instances[1].triggerOpen();
+    await flushMicrotasks(12);
+    expect(handlers.onStatus.mock.calls.map((c) => c[0])).toEqual(['closed', 'connecting', 'open']);
+
+    socket.triggerUnexpectedClose();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(MockSocket.instances).toHaveLength(2);
+    expect(handlers.onStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it('a server that names no ping interval is never taken for a silent one', async () => {
+    await connectAndOpen();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(MockSocket.instances).toHaveLength(1);
+    expect(fullReconnectNegotiations()).toHaveLength(0);
   });
 
   it('the lightweight reconnect-signal path is unreachable — every genuine reconnect re-negotiates', async () => {

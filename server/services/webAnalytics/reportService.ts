@@ -37,6 +37,8 @@ export type { DateRange };
 
 interface SessionRow {
   id: string;
+  /** The person: a visitor back after 30 minutes starts another session. */
+  visitor_id: string;
   referrer: string | null;
   utm_source: string | null;
   utm_medium: string | null;
@@ -74,7 +76,7 @@ async function loadRangeData(config: ServerConfig, workspaceId: string, range: D
 
   const [sessionsRes, pageViewsRes] = await Promise.all([
     readCapped<SessionRow>((from, to) => sb.from('visitor_sessions')
-      .select('id, referrer, utm_source, utm_medium, utm_campaign, browser, os, device, language, country, city, geo_country_code, geo_country_name, geo_city, started_at, last_seen_at')
+      .select('id, visitor_id, referrer, utm_source, utm_medium, utm_campaign, browser, os, device, language, country, city, geo_country_code, geo_country_name, geo_city, started_at, last_seen_at')
       .eq('workspace_id', workspaceId)
       .gte('started_at', startIso)
       .lte('started_at', endIso)
@@ -192,7 +194,7 @@ export async function getOverview(config: ServerConfig, workspaceId: string, ran
   });
 
   const channelRows = buildBreakdown(sessions, pvBySession, (s) => classifyChannel({ referrer: s.referrer, utmSource: s.utm_source, utmMedium: s.utm_medium }));
-  const uniqueVisitors = new Set(sessions.map((s) => s.id)).size;
+  const uniqueVisitors = new Set(sessions.map((s) => s.visitor_id)).size;
 
   const pageCounts = new Map<string, number>();
   for (const pv of pageViews) {

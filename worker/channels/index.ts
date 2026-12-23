@@ -32,6 +32,7 @@ import {
   type ChannelJob,
 } from '../../server/services/channels/jobs.js';
 import { IdleBackoff } from '../../server/services/jobs/idleBackoff.js';
+import { onProcessShutdown } from '../../server/services/jobs/processShutdown.js';
 import { envFlagEnabled } from '../../server/config.js';
 import { decryptPluginSecret, type SecretEnvelope } from '../../server/lib/pluginCrypto.js';
 import {
@@ -1376,11 +1377,41 @@ async function handleJob(job: ChannelJob): Promise<void> {
   }
 }
 
-async function processBatch(): Promise<number> {
-  if (!(await ensureCoreAuthReady())) return 0;
-  const jobs = await claimChannelJobs(sb, WORKER_ID, BATCH_SIZE, LEASE_SECONDS, null);
+/** Told to stop (stopChannelsWorker): nothing more is claimed or started. */
+let stopping = false;
+/** Jobs of the current batch that are claimed and not started. */
+let untouched: ChannelJob[] = [];
+/** Ends the loop's wait for work, when it is in one. */
+let wake: (() => void) | null = null;
 
-  for (const [position, job] of jobs.entries()) {
+/**
+ * Gives the jobs of the batch that were not started back to the queue, without
+ * spending an attempt, instead of letting them sit out the lease (other
+ * workspaces' replies among them).
+ */
+async function handBackUntouched(reason: string, delaySeconds?: number): Promise<void> {
+  for (const job of untouched.splice(0)) {
+    await releaseChannelJob(sb, job, `not started: ${reason}`, delaySeconds).catch((releaseErr) => {
+      console.error(`[channels-worker] job ${job.id} could not be handed back:`, (releaseErr as Error)?.message || releaseErr);
+    });
+  }
+}
+
+/** The batch's rest goes to the worker that takes over; the job under way ends in the loop. */
+async function stopChannelsWorker(): Promise<void> {
+  stopping = true;
+  wake?.();
+  await handBackUntouched('the worker is stopping', 0);
+}
+
+async function processBatch(): Promise<number> {
+  if (!(await ensureCoreAuthReady()) || stopping) return 0;
+  const jobs = await claimChannelJobs(sb, WORKER_ID, BATCH_SIZE, LEASE_SECONDS, null);
+  untouched = [...jobs];
+  // Told while it was claiming.
+  if (stopping) await handBackUntouched('the worker is stopping', 0);
+
+  for (let job = untouched.shift(); job; job = untouched.shift()) {
     const startedAt = Date.now();
     try {
       await handleJob(job);
@@ -1404,14 +1435,7 @@ async function processBatch(): Promise<number> {
           latencyMs: Date.now() - startedAt,
         });
         console.error(`[channels-worker] job ${job.id} (${job.job_type}) requeued without penalty: ${message}`);
-        // The rest of the batch was claimed but never started: hand it back
-        // now, without spending a retry, instead of letting it sit out the
-        // lease (other workspaces' replies among it).
-        for (const untouched of jobs.slice(position + 1)) {
-          await releaseChannelJob(sb, untouched, `not started: ${message}`).catch((releaseErr) => {
-            console.error(`[channels-worker] job ${untouched.id} could not be handed back:`, (releaseErr as Error)?.message || releaseErr);
-          });
-        }
+        await handBackUntouched(message);
         break;
       }
 
@@ -1484,8 +1508,10 @@ export const __channelsWorkerTesting = {
     masterKey = input.masterKey ?? 'test-master-key';
     coreAuthReady = false;
     lastCoreAuthCheckAt = 0;
+    stopping = false;
   },
   processBatch,
+  stop: stopChannelsWorker,
   ensureCoreAuthReady,
   isCoreAuthReady: () => coreAuthReady,
 };
@@ -1516,7 +1542,7 @@ export function startChannelsWorker(): void {
 
   console.log('[channels-worker] started', { workerId: WORKER_ID, batch: BATCH_SIZE });
 
-  let stopping = false;
+  stopping = false;
 
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   if (HEARTBEAT_ENABLED) {
@@ -1558,17 +1584,20 @@ export function startChannelsWorker(): void {
       // A throwing poll counts as idle on purpose: if the database or a
       // provider is down, hammering it every 1.5s makes the outage worse.
       // Recovery is still prompt — the first successful batch resets to 50ms.
-      await new Promise((resolve) => setTimeout(resolve, backoff.next(!failed && processed > 0)));
+      if (stopping) break;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, backoff.next(!failed && processed > 0));
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
+      wake = null;
     }
   };
 
-  const shutdown = () => {
-    stopping = true;
+  const running = loop();
+  // SIGTERM/SIGINT: the job under way finishes, then the process exits.
+  onProcessShutdown('channels', async () => {
     if (heartbeat) clearInterval(heartbeat);
-    console.log('[channels-worker] shutting down');
-  };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
-
-  void loop();
+    await stopChannelsWorker();
+    await running;
+  });
 }

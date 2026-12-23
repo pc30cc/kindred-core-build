@@ -131,6 +131,9 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
   being replaced is fetched again by the next attempts of the same job; files
   already stored are not. Only a file that cannot be had, or one that still
   fails on the last attempt, is shown as failed.
+- On SIGTERM (every deploy) the Worker finishes the job it is on, hands the
+  rest of its batch back at once without spending an attempt, and exits, within
+  `SHUTDOWN_TIMEOUT_MS` (25 s).
 - Uninstalling a plugin disconnects what it connected: a bot as above, a Gmail
   or Yahoo mailbox, every store of a commerce plugin.
 - A Gmail or Yahoo mailbox whose grant was taken back shows as disconnected

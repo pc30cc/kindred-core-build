@@ -24,4 +24,10 @@ describe('normalizeArticleHtml — white space between tags', () => {
     expect(normalizeArticleHtml(input)).toBe(expected);
     expect(normalizeArticleHtml(expected)).toBe(expected);
   });
+
+  it('is one pass over the text, however its tags are left open', () => {
+    const started = Date.now();
+    expect(normalizeArticleHtml('<pre>'.repeat(100_000))).toHaveLength(500_000);
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
 });

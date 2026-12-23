@@ -102,14 +102,24 @@ function sanitizeWidgetHtml(html: string): string {
     }
     return full.startsWith('</') ? `</${t}>` : `<${t}>`;
   });
-  // Between two inline tags white space is the space between two words; next to
-  // a block tag it is only layout; inside <pre> it is the text.
-  return s
-    .replace(/<pre>[\s\S]*?<\/pre>|(?<=(<[^<>]*>))\s+(?=(<[^<>]*>))/g, (full, before?: string, after?: string) => {
-      if (!before || !after) return full;
-      return INLINE_TAG.test(before) && INLINE_TAG.test(after) ? ' ' : '';
-    })
-    .trim();
+  return spaceBetweenTags(s).trim();
+}
+
+/**
+ * White space between two inline tags is the space between two words; next to
+ * a block tag it is only layout; inside <pre> it is the text. One pass.
+ */
+function spaceBetweenTags(html: string): string {
+  const parts = html.split(/(<[^<>]*>)/); // text, tag, text, …, tag, text
+  let inPre = false;
+  for (let i = 1; i < parts.length - 1; i++) {
+    if (i % 2) {
+      if (parts[i] === '<pre>' || parts[i] === '</pre>') inPre = parts[i] === '<pre>';
+    } else if (!inPre && parts[i] && !parts[i].trim()) {
+      parts[i] = INLINE_TAG.test(parts[i - 1]) && INLINE_TAG.test(parts[i + 1]) ? ' ' : '';
+    }
+  }
+  return parts.join('');
 }
 
 export function normalizeArticleHtml(input: string | null | undefined): string {

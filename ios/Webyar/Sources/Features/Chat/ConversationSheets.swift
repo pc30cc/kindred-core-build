@@ -32,7 +32,7 @@ struct TransferSheet: View {
                     Button {
                         Task {
                             await model.assign(to: nil, appState: appState)
-                            dismiss()
+                            if !model.saveFailed { dismiss() }
                         }
                     } label: {
                         row(
@@ -49,7 +49,7 @@ struct TransferSheet: View {
                         Button {
                             Task {
                                 await model.assign(to: member.userId, appState: appState)
-                                dismiss()
+                                if !model.saveFailed { dismiss() }
                             }
                         } label: {
                             row(
@@ -73,6 +73,7 @@ struct TransferSheet: View {
                 }
             }
         }
+        .saysSaveFailed($model.saveFailed, language: language)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }

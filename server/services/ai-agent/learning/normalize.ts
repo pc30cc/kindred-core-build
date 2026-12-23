@@ -7,6 +7,8 @@
  * collapse to similar normalized forms.
  */
 
+import { lowerCaseText } from '../../../lib/lowerCase.js';
+
 const STOPWORDS = new Set<string>([
   // en
   'the','a','an','is','are','was','were','be','been','of','to','for','in','on','at','and','or','do','does','did','can','could','i','you','we','my','your','our','please','thanks','thank','what','whats','how','when','where','why','which','this','that','these','those',
@@ -17,7 +19,7 @@ const STOPWORDS = new Set<string>([
 ]);
 
 export function normalizeQuestion(text: string): string {
-  const t = (text || '').toLowerCase().normalize('NFKC');
+  const t = lowerCaseText(text).normalize('NFKC');
   // Replace any non letter/digit (Unicode-aware) with space.
   const cleaned = t.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';

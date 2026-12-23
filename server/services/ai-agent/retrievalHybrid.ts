@@ -45,6 +45,7 @@ import {
 import { diversifySources } from './sourceDiversity.js';
 import { applyKbUnlockedFilter, lockedKbIdsOf, resolveKbLock } from '../knowledge-base/locks.js';
 import { errorMessage } from '../../lib/errorMessage.js';
+import { lowerCaseText } from '../../lib/lowerCase.js';
 
 export type HybridSourceKind = 'qna' | 'kb_article' | 'learned_qna' | 'business_profile' | 'web_page' | 'file';
 
@@ -218,8 +219,7 @@ function computeTopicBoost(topics: TopicKey[], a: { title: string; content: stri
 }
 
 function tokenize(text: string): string[] {
-  return (text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 3);

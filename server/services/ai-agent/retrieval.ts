@@ -3,6 +3,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { lowerCaseText } from '../../lib/lowerCase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../knowledge-base/locks.js';
 
@@ -18,8 +19,7 @@ export interface RetrievedSource {
 }
 
 function tokenize(text: string): string[] {
-  return (text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 3);

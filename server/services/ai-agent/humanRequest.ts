@@ -28,6 +28,7 @@
  *
  * Deterministic, no LLM, no IO.
  */
+import { lowerCaseText } from '../../lib/lowerCase.js';
 
 export type HumanRequestReason =
   | 'explicit_phrase'
@@ -63,8 +64,7 @@ export const NO_HUMAN_REQUEST: HumanRequestSignal = {
  * Keeps letters intact so word boundaries stay meaningful.
  */
 export function normalizeForIntent(text: string): string {
-  return String(text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
     .replace(/\u200c/g, ' ')
     .replace(/[\u064B-\u0652]/g, '')
     .replace(/ي/g, 'ی')

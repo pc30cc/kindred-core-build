@@ -161,8 +161,14 @@ the APNs key are read from the server environment only.
   hours are enforced **server-side** in the recipient resolver, so a device can
   never opt itself into notifications it should not see. Quiet hours use
   `quiet_hours_enabled/start/end/timezone` on `user_notification_prefs`, support
-  windows that wrap past midnight, and are bypassed only by a direct @mention;
+  windows that wrap past midnight, and give way only to a direct @mention and
+  to what is addressed to the operator just as personally: a colleague's
+  message, a missed colleague call, a support reply. Rings do not read them;
   an unparsable window or timezone never mutes.
+- "Pause all notifications" (`disable_all` on the `mobile` row) stops
+  everything sent to the operator's phones, the rings of colleague calls and
+  call-centre calls included (`operatorsWithPhonesPaused`). Their open web
+  panel still rings. Settings that cannot be read ring as before.
 - `aps.badge` in the payload sets the app icon badge on arrival, and
   `GET /api/push/badge` reconciles it after a read on any device
   (`ios/Webyar/Sources/Core/Push/PushController.swift`).

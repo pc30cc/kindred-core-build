@@ -40,7 +40,11 @@ together with the code.
   `team_call_place()` (migration 293), under a lock per member, so two calls
   placed at the same moment that share a member never both ring.
 - Every phone of the callee rings. The first to answer wins; the others stop
-  (`answered_elsewhere`). The caller's own other phones are not rung.
+  (`answered_elsewhere`). The caller's own other phones are not rung. A callee
+  who turned on "Pause all notifications" on the phone has no phone rung (the
+  screen says that nothing is sent to it): the call is placed all the same,
+  their open web panel rings, and with none open the caller stays on
+  "Calling…".
 - Either side hangs up → `ended` for both. A participant whose app dies is
   ended by the LiveKit webhook when it leaves the room, or by the ticker's
   room check when that webhook is lost.

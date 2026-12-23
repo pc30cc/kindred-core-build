@@ -459,9 +459,9 @@ async function coreGet<T = unknown>(path: string): Promise<T> {
 
 /**
  * Streams raw provider bytes to Core. This is the ONLY path by which provider
- * media crosses the network boundary; Core validates and persists it.
+ * media crosses the network boundary; Core validates and persists it. A
+ * failure is classified like any other call's (coreFailure).
  */
-/** Raw bytes to Core. A failure is classified like any other call's (coreFailure). */
 async function coreUpload<T = unknown>(path: string, bytes: Uint8Array, contentType: string): Promise<T> {
   const response = await fetch(`${coreBaseUrl}${path}`, {
     method: 'POST',
@@ -1483,6 +1483,8 @@ async function processBatch(): Promise<number> {
           status: 'failed',
           error_code: err instanceof PermanentOperationError ? err.code : 'provider_operation_failed',
           error_message: message.slice(0, 500),
+          // The files a fetch settled before it ended keep their outcome.
+          ...(Array.isArray(job.payload[OPERATION_PROGRESS]) ? { result: { outcomes: job.payload[OPERATION_PROGRESS] } } : {}),
         }).catch((reportErr) => {
           console.error(`[channels-worker] operation failure report failed for job ${job.id}:`, reportErr);
         });

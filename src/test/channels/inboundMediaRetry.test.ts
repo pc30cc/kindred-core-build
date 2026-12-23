@@ -151,6 +151,26 @@ describe('fetching a customer\'s files', () => {
     expect(media.recorded).toEqual([[stored('a')]]);
   });
 
+  it('keeps the files it stored when the fetch ends before the others', async () => {
+    provider.failures.b = [rateLimited()];
+    await request('a', 'b');
+    await attempt();
+    db.integrations[0].status = 'disconnected';
+    await attempt();
+    expect(job().status).toBe('failed');
+    expect(media.recorded).toEqual([[stored('a'), failed('b')]]);
+    expect(db.operations[0]).toMatchObject({ status: 'failed' });
+  });
+
+  it('keeps the files it stored when only their report is refused', async () => {
+    refusals['/operation-result'].push(...Array.from({ length: 5 }, () => 500));
+    await request('a');
+    expect(job().max_attempts).toBe(5);
+    for (let round = 0; round < job().max_attempts; round += 1) await attempt();
+    expect(job().status).toBe('failed');
+    expect(media.recorded).toEqual([[stored('a')]]);
+  });
+
   it('gives up at once on a file that cannot be had', async () => {
     provider.failures.a = [gone()];
     refusals['/media-ingest'].push(413);

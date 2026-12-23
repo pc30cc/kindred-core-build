@@ -1478,7 +1478,7 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       await applyOperationFailure(config, operation, {
         errorCode: parsed.data.error_code || 'provider_operation_failed',
         errorMessage: parsed.data.error_message,
-      });
+      }, Array.isArray(payload.outcomes) ? payload.outcomes as TelegramMediaOutcome[] : []);
       return res.json({ ok: true });
     }
 
@@ -1556,6 +1556,7 @@ async function applyOperationFailure(
   config: ServerConfig,
   operation: ProviderOperation,
   failure: { errorCode: string; errorMessage?: string },
+  settledFiles: TelegramMediaOutcome[],
 ): Promise<void> {
   switch (operation.operation) {
     case 'connect':
@@ -1578,18 +1579,23 @@ async function applyOperationFailure(
       });
       return;
     case 'media_fetch': {
-      // The files were never fetched: the message says so, not "on the way".
+      // The message says how each file ended, not "on the way": the ones an
+      // earlier attempt settled as they are, the others as never fetched.
       const messageId = String(operation.request.message_id ?? '');
       const attachments = Array.isArray(operation.request.attachments)
         ? (operation.request.attachments as Array<{ file_id?: unknown; kind?: unknown }>)
         : [];
       if (messageId && attachments.length) {
-        await recordMediaOutcomes(config, messageId, attachments.map((attachment) => ({
-          fileId: String(attachment.file_id ?? ''),
-          kind: String(attachment.kind ?? 'document'),
-          status: 'failed' as const,
-          error: failure.errorCode,
-        })));
+        const settled = new Map(settledFiles.map((outcome) => [outcome?.fileId, outcome]));
+        await recordMediaOutcomes(config, messageId, attachments.map((attachment) => {
+          const fileId = String(attachment.file_id ?? '');
+          return settled.get(fileId) ?? {
+            fileId,
+            kind: String(attachment.kind ?? 'document'),
+            status: 'failed' as const,
+            error: failure.errorCode,
+          };
+        }));
       }
       break;
     }

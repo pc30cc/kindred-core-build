@@ -18,6 +18,7 @@ import { getServiceClient } from '../supabase.js';
 import {
   resolveRealtimeProvider,
   loadRealtimeConfig,
+  readRealtimeConfig,
   saveRealtimeConfig,
   maskedConfig,
   getCentrifugoDriver,
@@ -286,12 +287,16 @@ realtimeRouter.post('/connect', async (req, res) => {
 
     // Polling fallback / built-in → no token needed; widget keeps polling.
     if (resolved.effective_vendor === 'polling_builtin') {
-      emitMetric(config, {
-        metric: 'realtime.fallback_engaged',
-        workspaceId: parsed.data.workspace_id,
-        driver: 'polling_builtin',
-        tags: { source: resolved.source },
-      });
+      // The platform being on polling (a lock, a failover) is not this
+      // connection falling back.
+      if (effective_policy.effective_provider === 'centrifugo') {
+        emitMetric(config, {
+          metric: 'realtime.fallback_engaged',
+          workspaceId: parsed.data.workspace_id,
+          driver: 'polling_builtin',
+          tags: { source: resolved.source },
+        });
+      }
       return res.json({
         vendor: 'polling_builtin',
         capabilities: resolved.capabilities,
@@ -623,17 +628,14 @@ const subscribeSchema = z.object({
   transport: transportHintSchema,
 });
 
+// `realtime.subscribe_failed` (here and in the operator routes) counts the
+// server's own failures only: a request that is not valid, or not signed in,
+// says nothing about realtime, and the alerts and the failover read this count.
 realtimeRouter.post('/subscribe', perfHttpMiddleware('realtime.subscribe'), async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
   try {
     const parsed = subscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'widget',
-        tags: { endpoint: 'subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
 
@@ -930,12 +932,6 @@ realtimeRouter.post('/operator-subscribe', async (req, res) => {
   try {
     const parsed = operatorSubscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'operator',
-        tags: { endpoint: 'operator-subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id, { inbox: true });
@@ -1108,12 +1104,6 @@ realtimeRouter.post('/operator-inbox-subscribe', async (req, res) => {
   try {
     const parsed = operatorInboxSubscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'operator',
-        tags: { endpoint: 'operator-inbox-subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id, { inbox: true });
@@ -1158,12 +1148,6 @@ realtimeRouter.post('/operator-visitors-subscribe', async (req, res) => {
   try {
     const parsed = operatorVisitorsSubscribeSchema.safeParse(req.body);
     if (!parsed.success) {
-      emitMetric(config, {
-        metric: 'realtime.subscribe_failed',
-        driver: 'centrifugo',
-        source: 'operator',
-        tags: { endpoint: 'operator-visitors-subscribe', reason: 'invalid_request' },
-      });
       return res.status(400).json({ error: 'Invalid request' });
     }
     const user = await authorizeOperator(req, res, config, parsed.data.workspace_id);
@@ -1270,13 +1254,17 @@ realtimeRouter.put('/admin/config', requireAdmin, async (req, res) => {
     const parsed = adminUpdateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid payload', details: parsed.error.flatten() });
 
-    const prev = await loadRealtimeConfig(config, true);
+    const prev = await readRealtimeConfig(config);
 
     // Merge: keep previously stored secrets if the new payload omits them
-    // (so admins can update non-secret fields without re-entering keys).
+    // (so admins can update non-secret fields without re-entering keys). With
+    // another vendor the whole block stays as stored, unused, for the way back.
     const mergedCentrifugo = parsed.data.vendor === 'centrifugo'
       ? mergeCentrifugo(prev.centrifugo, parsed.data.centrifugo)
-      : undefined;
+      : prev.centrifugo;
+    if (parsed.data.vendor === 'centrifugo' && (!mergedCentrifugo?.api_key || !mergedCentrifugo.token_hmac_secret)) {
+      return res.status(400).json({ error: 'Centrifugo needs its API key and token HMAC secret' });
+    }
 
     const next: RealtimeProviderConfig = {
       vendor: parsed.data.vendor,

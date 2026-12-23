@@ -15,7 +15,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
-import { loadRealtimeConfig, saveRealtimeConfig } from './store.js';
+import { loadRealtimeConfig, readRealtimeConfig, saveRealtimeConfig } from './store.js';
 import { invalidateNodeHealth } from './nodeHealth.js';
 import {
   normalizeNodes,
@@ -49,7 +49,7 @@ export async function getDeploymentMode(config: ServerConfig): Promise<Centrifug
 }
 
 async function writeNodes(config: ServerConfig, nodes: CentrifugoNode[]): Promise<CentrifugoNode[]> {
-  const cfg = await loadRealtimeConfig(config, true);
+  const cfg = await readRealtimeConfig(config);
   await saveRealtimeConfig(config, {
     ...cfg,
     centrifugo: { ...(cfg.centrifugo || {}), nodes },

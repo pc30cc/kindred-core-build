@@ -40,6 +40,8 @@ export async function resolveCentrifugoApiEndpoints(
   } catch {
     return [];
   }
+  // The block stays stored while another vendor is in use.
+  if (cfg.vendor !== 'centrifugo' || !cfg.enabled) return [];
   const c = cfg.centrifugo;
   if (!c?.api_key) return [];
 

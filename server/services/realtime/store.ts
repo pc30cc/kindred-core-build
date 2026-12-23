@@ -30,29 +30,33 @@ export async function loadRealtimeConfig(
     return cache.value ?? DEFAULT_CONFIG;
   }
 
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
+  try {
+    return await readRealtimeConfig(config);
+  } catch (err) {
+    console.warn('[Realtime] failed to load config:', err instanceof Error ? err.message : err);
+    cache = { value: null, loadedAt: Date.now() };
+    return DEFAULT_CONFIG;
+  }
+}
+
+/**
+ * The stored configuration, read now; throws when it cannot be read. For a
+ * save that is built on what is stored: the default in place of an unread row
+ * would be written over it.
+ */
+export async function readRealtimeConfig(config: ServerConfig): Promise<RealtimeProviderConfig> {
+  const { data, error } = await getServiceClient(config)
     .from('app_runtime_config')
     .select('value')
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
-
-  if (error) {
-    console.warn('[Realtime] failed to load config:', error.message);
-    cache = { value: null, loadedAt: Date.now() };
-    return DEFAULT_CONFIG;
-  }
-
-  if (!data || !data.value) {
-    cache = { value: null, loadedAt: Date.now() };
-    return DEFAULT_CONFIG;
-  }
+  if (error) throw new Error(error.message);
 
   // Stored shape from existing setGlobalDefaultProvider(): { provider_name, config }
-  const raw = data.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> & { centrifugo?: any } } | RealtimeProviderConfig;
-  const merged = normalize(raw);
-  cache = { value: merged, loadedAt: Date.now() };
-  return merged;
+  const raw = data?.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> & { centrifugo?: any } } | RealtimeProviderConfig | undefined;
+  const value = raw ? normalize(raw) : null;
+  cache = { value, loadedAt: Date.now() };
+  return value ?? DEFAULT_CONFIG;
 }
 
 export function invalidateRealtimeCache(): void {

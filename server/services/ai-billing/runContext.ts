@@ -461,7 +461,9 @@ export async function recordStepUsage(
       status: 'USAGE_RECORDED',
       fallback_kind: args.failover ? 'MODEL_FAILOVER' : undefined,
       billing_quality: args.usage.estimated ? 'ESTIMATED' : undefined,
-      cost_source: args.usage.estimated ? 'ESTIMATED_TOKENS' : 'PROVIDER_USAGE',
+      // Like the quality: one estimate among the steps stays part of the run
+      // (the column's default is PROVIDER_USAGE).
+      cost_source: args.usage.estimated ? 'ESTIMATED_TOKENS' : undefined,
       updated_at: new Date().toISOString(),
     })
     .eq('id', ctx.runId)

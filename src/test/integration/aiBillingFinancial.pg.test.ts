@@ -22,7 +22,8 @@
  *   - the server's run boundary (beginAiRun / settleAiRun) under ENFORCED: a
  *     finished run, or one with nothing reserved, never pays for more work
  *   - a settlement that replays leaves the run SETTLED, and recovery reads the
- *     longest waiting runs first
+ *     longest waiting runs first, charges recorded usage whatever the run's
+ *     status says, and gives held credit back before it closes a row
  *
  * CI-MANDATORY: the ai-billing-db job sets REQUIRE_BILLING_DB=1, and in that
  * mode a missing TEST_DATABASE_URL FAILS the job instead of skipping — money
@@ -838,6 +839,49 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
       await recovery.runAiBillingRecovery(config);
       const pending = await one(`SELECT count(*)::int c FROM public.ai_runs WHERE workspace_id = $1 AND status <> 'SETTLED'`, [ws]);
       expect(pending.c).toBe(0);
+    });
+
+    it('recovery charges a run whose usage was recorded but whose status was not, and frees an unused one', async () => {
+      const ws = wsId();
+      await buy(ws, 10_000);
+      const used = (await begin(ws, `used:${ws}`))!;
+      await answer(used);
+      const unused = (await begin(ws, `unused:${ws}`))!;
+      const waits = (minutes: number) => q(
+        `UPDATE public.ai_runs SET status = CASE WHEN id = $2 THEN 'RUNNING' ELSE status END,
+                started_at = now() - make_interval(mins => $3), updated_at = now() - make_interval(mins => $3)
+          WHERE workspace_id = $1 AND status IN ('RUNNING', 'USAGE_RECORDED')`, [ws, minutes === 10 ? used.runId : null, minutes]);
+      await waits(10);
+      await recovery.runAiBillingRecovery(config);
+      expect([await statusOf(used.runId), await statusOf(unused.runId)]).toEqual(['USAGE_RECORDED', 'CANCELLED']);
+      await waits(6);
+      await recovery.runAiBillingRecovery(config);
+      expect(await statusOf(used.runId)).toBe('SETTLED');
+      expect(await balance(ws)).toBe(9_200);
+    });
+
+    it('a reservation past its time that cannot be released now is released by the next pass', async () => {
+      const ws = wsId();
+      await buy(ws, 10_000);
+      const ctx = (await begin(ws, `op:${ws}`))!;
+      const stateOf = async () => (await one(`SELECT state FROM public.workspace_ai_reservations WHERE id = $1`, [ctx.reservationId])).state;
+      await q(`UPDATE public.workspace_ai_reservations SET expires_at = now() - interval '1 minute' WHERE id = $1`, [ctx.reservationId]);
+      expect(await balance(ws)).toBeLessThan(10_000);
+
+      // This workspace's lots refuse the write for a moment.
+      await q(`CREATE FUNCTION public.test_lot_busy() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''busy''; END'`);
+      await q(`CREATE TRIGGER test_lot_busy BEFORE UPDATE ON public.workspace_ai_balance_lots
+                FOR EACH ROW WHEN (OLD.workspace_id = '${ws}') EXECUTE FUNCTION public.test_lot_busy()`);
+      try {
+        await recovery.runAiBillingRecovery(config);
+      } finally {
+        await q(`DROP TRIGGER test_lot_busy ON public.workspace_ai_balance_lots`);
+        await q(`DROP FUNCTION public.test_lot_busy()`);
+      }
+      expect(await stateOf()).toBe('ACTIVE');
+      await recovery.runAiBillingRecovery(config);
+      expect(await stateOf()).toBe('EXPIRED');
+      expect(await balance(ws)).toBe(10_000);
     });
   });
 

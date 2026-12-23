@@ -3,12 +3,19 @@
  *
  * Bounded, idempotent, single-flight-friendly:
  *  - expires stale reservations (releasing the lots they held);
- *  - closes orphaned RUNNING runs that can never settle;
+ *  - closes orphaned RUNNING runs without usage; one that recorded usage is
+ *    handed to the settlement below;
  *  - settles runs left in USAGE_RECORDED / SETTLEMENT_PENDING;
  *  - expires balance lots (never the part still reserved);
- *  - deterministic reconciliation: an ESTIMATED/UNRESOLVED run is promoted to
- *    RECONCILED only when authoritative provider usage is actually available.
- *    Estimated data is NEVER relabelled ACTUAL.
+ *  - deterministic reconciliation: a run whose ingestion conflict was resolved
+ *    is promoted to RECONCILED when the provider counted all its usage and all
+ *    of it was priced. The usage events never change, so an estimate or a
+ *    missing price stays what it is: such a run keeps its label.
+ *
+ * A row is closed only after the credit it holds was given back. Every step
+ * reads the longest untouched rows first, and a row it cannot finish now goes
+ * to the back of the line (updated_at): the same rows never keep the others
+ * out of the batch.
  */
 
 import type { ServerConfig } from '../../config.js';
@@ -113,7 +120,14 @@ export async function hasRecoveryWork(config: ServerConfig): Promise<boolean> {
       .gt('remaining_amount', 0)
       .limit(1),
     // 5. runs awaiting deterministic reconciliation
-    sb.from('ai_runs').select('id').in('billing_quality', ['ESTIMATED', 'UNRESOLVED']).eq('status', 'SETTLED').limit(1),
+    sb
+      .from('ai_runs')
+      .select('id')
+      .eq('billing_quality', 'UNRESOLVED')
+      .eq('unresolved_reason', 'INGESTION_CONFLICT')
+      .eq('cost_source', 'PROVIDER_USAGE')
+      .eq('status', 'SETTLED')
+      .limit(1),
   ]);
   return probes.some((p) => !!p.error || (p.data || []).length > 0);
 }
@@ -142,6 +156,33 @@ interface IdRow { id: string }
 interface PendingRunRow { id: string; sell_multiplier: string | number | null }
 interface UsageCostRow { provider_cost_usd: string | number; internal_cost_irr: string | number }
 interface OrphanRunRow { id: string; reservation_id: string | null }
+interface UsageSourceRow {
+  component_type: string;
+  rate_card_version_id: string | null;
+  provider_cost_currency: string;
+  usage_fx_id: string | null;
+}
+
+/**
+ * Gives back the credit a reservation holds. False when that failed: the row
+ * that names it stays open, since only an open row is ever tried again.
+ */
+async function released(config: ServerConfig, reservationId: string): Promise<boolean> {
+  try {
+    await ledger.releaseReservation(config, reservationId);
+    return true;
+  } catch (err) {
+    console.error('[ai-billing] recovery release failed:', reservationId, (err as { message?: unknown } | null)?.message || err);
+    return false;
+  }
+}
+
+/** Counted by the provider (REQUEST stands for "no usage reported") and priced in USD. */
+function isCountedAndPriced(e: UsageSourceRow): boolean {
+  return e.component_type !== 'REQUEST'
+    && !!e.rate_card_version_id
+    && (e.provider_cost_currency === 'USD' || !!e.usage_fx_id);
+}
 
 export async function runAiBillingRecovery(config: ServerConfig): Promise<RecoveryReport> {
   const sb = getServiceClient(config);
@@ -152,6 +193,10 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
     expiredLots: 0,
     reconciled: 0,
   };
+  /** To the back of the line: tried again after the others. */
+  const later = async (table: 'ai_runs' | 'workspace_ai_reservations', id: string): Promise<void> => {
+    await sb.from(table).update({ updated_at: new Date().toISOString() }).eq('id', id);
+  };
 
   // 1. Stale reservations
   const { data: stale } = await sb
@@ -159,16 +204,19 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
     .select('id')
     .eq('state', 'ACTIVE')
     .lt('expires_at', new Date().toISOString())
+    .order('updated_at', { ascending: true })
     .limit(BATCH);
   for (const r of (stale || []) as IdRow[]) {
-    await ledger.releaseReservation(config, r.id).catch(() => undefined);
-    await sb.from('workspace_ai_reservations').update({ state: 'EXPIRED' }).eq('id', r.id);
+    if (!(await released(config, r.id))) {
+      await later('workspace_ai_reservations', r.id);
+      continue;
+    }
+    // Released just now, or settled by its run meanwhile: that one stays SETTLED.
+    await sb.from('workspace_ai_reservations').update({ state: 'EXPIRED' }).eq('id', r.id).in('state', ['ACTIVE', 'RELEASED']);
     report.releasedReservations += 1;
   }
 
-  // 2. Settle runs that recorded usage but never settled, the longest waiting
-  // first. A run that cannot be settled now goes to the back of the line
-  // (updated_at), so the same rows never keep the others out of the batch.
+  // 2. Settle runs that recorded usage but never settled
   const cutoff = new Date(Date.now() - STALE_RUN_MINUTES * 60_000).toISOString();
   const { data: pending } = await sb
     .from('ai_runs')
@@ -207,25 +255,43 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
     } catch (err) {
       // Leaving this silent hid unbilled runs indefinitely.
       console.error('[ai-billing] recovery settle failed:', run.id, err?.message || err);
-      await sb.from('ai_runs').update({ updated_at: new Date().toISOString() }).eq('id', run.id);
+      await later('ai_runs', run.id);
     }
   }
 
-  // 3. Orphaned RUNNING runs with no usage at all
+  // 3. Orphaned RUNNING runs
   const { data: orphans } = await sb
     .from('ai_runs')
     .select('id, reservation_id')
     .eq('status', 'RUNNING')
     .lt('started_at', cutoff)
+    .order('updated_at', { ascending: true })
     .limit(BATCH);
   for (const run of (orphans || []) as OrphanRunRow[]) {
-    if (run.reservation_id) {
-      await ledger.releaseReservation(config, run.reservation_id).catch(() => undefined);
+    const { data: used, error: usedError } = await sb.from('ai_usage_events').select('id').eq('run_id', run.id).limit(1);
+    if (usedError) {
+      await later('ai_runs', run.id);
+      continue;
+    }
+    if (used?.length) {
+      // The events are written before the run's status. What was used is owed:
+      // step 2 settles it, with its reservation, once nothing moves any more.
+      await sb
+        .from('ai_runs')
+        .update({ status: 'USAGE_RECORDED', updated_at: new Date().toISOString() })
+        .eq('id', run.id)
+        .eq('status', 'RUNNING');
+      continue;
+    }
+    if (run.reservation_id && !(await released(config, run.reservation_id))) {
+      await later('ai_runs', run.id);
+      continue;
     }
     await sb
       .from('ai_runs')
       .update({ status: 'CANCELLED', unresolved_reason: 'orphaned_run', finished_at: new Date().toISOString() })
-      .eq('id', run.id);
+      .eq('id', run.id)
+      .eq('status', 'RUNNING');
     report.closedRuns += 1;
   }
 
@@ -235,25 +301,25 @@ export async function runAiBillingRecovery(config: ServerConfig): Promise<Recove
   // 5. Deterministic reconciliation
   const { data: unresolved } = await sb
     .from('ai_runs')
-    .select('id, billing_quality')
-    .in('billing_quality', ['ESTIMATED', 'UNRESOLVED'])
+    .select('id')
+    .eq('billing_quality', 'UNRESOLVED')
+    .eq('unresolved_reason', 'INGESTION_CONFLICT')
+    .eq('cost_source', 'PROVIDER_USAGE')
     .eq('status', 'SETTLED')
+    .order('updated_at', { ascending: true })
     .limit(BATCH);
   for (const run of (unresolved || []) as IdRow[]) {
-    const { data: authoritative } = await sb
-      .from('ai_usage_events')
-      .select('id, raw_usage_json, provider_cost_usd')
-      .eq('run_id', run.id)
-      .not('raw_usage_json', 'is', null)
-      .limit(1);
-    const { count: conflicts } = await sb
-      .from('ai_usage_event_conflicts')
-      .select('id', { count: 'exact', head: true })
-      .eq('run_id', run.id)
-      .eq('resolved', false);
-    // No authoritative usage, or an open ingestion conflict → stays UNRESOLVED.
-    if (!authoritative?.length || (conflicts ?? 0) > 0) continue;
-    await sb.from('ai_runs').update({ billing_quality: 'RECONCILED' }).eq('id', run.id);
+    const [events, conflicts] = await Promise.all([
+      sb.from('ai_usage_events').select('component_type, rate_card_version_id, provider_cost_currency, usage_fx_id').eq('run_id', run.id),
+      sb.from('ai_usage_event_conflicts').select('id', { count: 'exact', head: true }).eq('run_id', run.id).eq('resolved', false),
+    ]);
+    const usage = (events.data || []) as UsageSourceRow[];
+    // An open conflict, usage nobody counted or priced, or a failed read: it stays UNRESOLVED.
+    if (events.error || conflicts.error || (conflicts.count ?? 0) > 0 || !usage.length || !usage.every(isCountedAndPriced)) {
+      await later('ai_runs', run.id);
+      continue;
+    }
+    await sb.from('ai_runs').update({ billing_quality: 'RECONCILED' }).eq('id', run.id).eq('billing_quality', 'UNRESOLVED');
     report.reconciled += 1;
   }
 

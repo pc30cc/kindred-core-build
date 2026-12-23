@@ -137,10 +137,14 @@ workspace's own multiplier replaced by the GLOBAL one when it cannot be read.
 - `server/services/ai-billing/runContext.ts` — begin / record / budget-guard /
   settle / fail.
 - `server/services/ai-billing/recovery.ts` — bounded recovery worker: expires
-  stale reservations, settles stuck runs (the longest waiting first; one that
-  cannot be settled goes to the back), closes orphans, expires lots, and
-  promotes `ESTIMATED/UNRESOLVED` to `RECONCILED` **only** when authoritative
-  provider usage exists and no ingestion conflict is open.
+  stale reservations, settles stuck runs, closes orphans (one that recorded
+  usage is settled instead) and expires lots. A row is closed only once the
+  credit it held was given back; every step reads the longest untouched rows
+  first, and one it cannot finish goes to the back. It promotes an
+  `UNRESOLVED` run to `RECONCILED` **only** when its ingestion conflict was
+  resolved and all its usage was counted by the provider and priced: a run
+  with an estimate (`ESTIMATED`) or a missing price (`billing_config_missing`)
+  keeps its label, since usage events never change.
 - `server/routes/aiBilling.ts` — workspace summary/history (final numbers only)
   and super-admin pricing, runs, health, mode, credit and refund endpoints.
 

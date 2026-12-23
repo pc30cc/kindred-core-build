@@ -922,10 +922,21 @@ plansRouter.get('/admin/overrides/:workspaceId', async (req, res) => {
   res.json({ modules: modules || [], channels: channels || [], limits: limits || [] });
 });
 
+/** PostgreSQL's foreign_key_violation: the workspace named in the body does not exist. */
+const isUnknownWorkspace = (error: { code?: string } | null) => error?.code === '23503';
+
+/** What an `integer` column holds. */
+const pgInteger = z.number().int().min(-2_147_483_648).max(2_147_483_647);
+const overrideFields = { workspaceId: z.string().uuid(), adminNotes: z.string().nullish() };
+const moduleOverrideSchema = z.object({ ...overrideFields, moduleKey: z.string().trim().min(1).max(120), enabled: z.boolean() });
+const channelOverrideSchema = z.object({ ...overrideFields, channelKey: z.string().trim().min(1).max(120), enabled: z.boolean() });
+
 plansRouter.post('/admin/overrides/module', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { workspaceId, moduleKey, enabled, adminNotes } = req.body;
+  const parsed = moduleOverrideSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'workspaceId, moduleKey and enabled are required' });
+  const { workspaceId, moduleKey, enabled, adminNotes } = parsed.data;
 
   const { data, error } = await supabase
     .from('workspace_module_overrides')
@@ -939,6 +950,7 @@ plansRouter.post('/admin/overrides/module', async (req, res) => {
     .select()
     .single();
 
+  if (isUnknownWorkspace(error)) return res.status(404).json({ error: 'workspace_not_found' });
   if (error) return res.status(500).json({ error: 'Request failed' });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
@@ -950,7 +962,9 @@ plansRouter.post('/admin/overrides/module', async (req, res) => {
 plansRouter.post('/admin/overrides/channel', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { workspaceId, channelKey, enabled, adminNotes } = req.body;
+  const parsed = channelOverrideSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'workspaceId, channelKey and enabled are required' });
+  const { workspaceId, channelKey, enabled, adminNotes } = parsed.data;
 
   const { data, error } = await supabase
     .from('workspace_channel_overrides')
@@ -964,6 +978,7 @@ plansRouter.post('/admin/overrides/channel', async (req, res) => {
     .select()
     .single();
 
+  if (isUnknownWorkspace(error)) return res.status(404).json({ error: 'workspace_not_found' });
   if (error) return res.status(500).json({ error: 'Request failed' });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
@@ -1025,7 +1040,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
   const supabase = serviceClientFor(url, key);
   const { workspaceId, limitKey, limitValue, adminNotes } = req.body || {};
 
-  if (!workspaceId || !limitKey || typeof limitValue !== 'number' || !Number.isFinite(limitValue) || !Number.isInteger(limitValue)) {
+  if (!z.object(overrideFields).safeParse(req.body).success || !limitKey || !pgInteger.safeParse(limitValue).success) {
     return res.status(400).json({ error: 'workspaceId, limitKey and integer limitValue are required' });
   }
 
@@ -1050,6 +1065,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
     .select()
     .single();
 
+  if (isUnknownWorkspace(error)) return res.status(404).json({ error: 'workspace_not_found' });
   if (error) return res.status(500).json({ error: 'Request failed' });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
@@ -1099,15 +1115,32 @@ plansRouter.get('/admin/usage/:workspaceId', async (req, res) => {
   res.json({ usage: data || [] });
 });
 
+/** The counters of a workspace's month (workspace_usage_counters) an admin may correct. */
+const ADJUSTABLE_COUNTERS = [
+  'messages_count', 'ai_requests_count', 'ai_credits_used', 'ai_credits_balance', 'visitors_count',
+  'storage_bytes', 'conversations_count', 'email_sent_count', 'call_minutes_used',
+] as const;
+const usageAdjustSchema = z.object({
+  workspaceId: z.string().uuid(),
+  counter: z.enum(ADJUSTABLE_COUNTERS),
+  value: z.number().int().safe(),
+  // Absent or empty: this month.
+  period: z.string().regex(/^(\d{4}-(0[1-9]|1[0-2]))?$/).nullish(),
+}).refine((b) => b.counter === 'storage_bytes' || pgInteger.safeParse(b.value).success);
+
 plansRouter.post('/admin/usage/adjust', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { workspaceId, counter, value, period } = req.body;
+  const parsed = usageAdjustSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'workspaceId, a known counter, an integer value and a YYYY-MM period are required' });
+  const { workspaceId, counter, value, period } = parsed.data;
   const currentPeriod = period || new Date().toISOString().slice(0, 7);
 
   // Ensure row exists
-  await supabase.from('workspace_usage_counters')
+  const { error: rowError } = await supabase.from('workspace_usage_counters')
     .upsert({ workspace_id: workspaceId, period: currentPeriod }, { onConflict: 'workspace_id,period' });
+  if (isUnknownWorkspace(rowError)) return res.status(404).json({ error: 'workspace_not_found' });
+  if (rowError) return res.status(500).json({ error: 'Request failed' });
 
   const { error } = await supabase
     .from('workspace_usage_counters')

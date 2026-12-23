@@ -72,6 +72,8 @@ type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
 const rpcCalls: Array<{ fn: string; args: unknown }> = [];
 const fromCalls: string[] = [];
+/** Tables whose single-row reads fail. */
+const failingReads = new Set<string>();
 let rpcHandlers: Record<string, (args: unknown) => { data?: unknown; error?: { message: string } | null }> = {};
 
 /**
@@ -121,7 +123,11 @@ function makeBuilder(table: string) {
       single = true;
       return builder;
     },
-    then(resolve: (v: { data: unknown; error: null }) => void) {
+    then(resolve: (v: { data: unknown; error: { message: string } | null }) => void) {
+      if (single && failingReads.has(table)) {
+        resolve({ data: null, error: { message: 'connection reset' } });
+        return;
+      }
       let matched = rows.filter((r) => filters.every((f) => f(r)));
       if (updatePatch) {
         for (const r of matched) Object.assign(r, updatePatch);
@@ -220,6 +226,7 @@ beforeEach(async () => {
   for (const key of Object.keys(db)) delete db[key];
   rpcCalls.length = 0;
   fromCalls.length = 0;
+  failingReads.clear();
   rpcHandlers = {};
   // Fifth corrective pass, P0 #1: hasActiveOwnerWriteLeases() now calls the
   // has_active_owner_write_leases RPC (DB-time-authoritative, grace-extended
@@ -442,6 +449,10 @@ describe('awaiting_workspace_deletions (via a single tick)', () => {
     expect(currentJobRow().attempt_count).toBe(2); // unchanged — not a failure, just not ready
     expect(currentJobRow().locked_by).toBeNull();
     expect(currentJobRow().lease_expires_at).toBeNull();
+    // Other jobs are claimed before this one is looked at again.
+    const wait = Date.parse(String(currentJobRow().next_retry_at)) - Date.now();
+    expect(wait).toBeGreaterThan(20_000);
+    expect(wait).toBeLessThanOrEqual(30_000);
   });
 
   it('treats a remaining workspace whose LATEST deletion job is terminally failed as a failure/retry condition for the user-deletion job', async () => {
@@ -626,6 +637,36 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     await flush();
 
     expect(currentJobRow().status).toBe('completed');
+  });
+
+  it('does not call the account gone when the check itself failed: it retries', async () => {
+    const job = baseJob({ status: 'purging_user' });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [{ id: USER_A }];
+    failingReads.add('profiles');
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    rpcHandlers.admin_delete_user = () => ({ data: null, error: { message: 'connection reset' } });
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(currentJobRow().status).toBe('purging_user');
+    expect(currentJobRow().attempt_count).toBe(1);
+  });
+
+  it('acts for the admin who retried the job, in both steps', async () => {
+    for (const [status, fn] of [['collecting_workspaces', 'enqueue_workspace_deletion'], ['purging_user', 'admin_delete_user']] as const) {
+      vi.resetModules();
+      workerMod = await import('../../../server/services/userDeletion/worker');
+      const job = baseJob({ status, retried_by: 'admin-2' });
+      db.user_deletion_jobs = [job as unknown as Row];
+      db.workspaces = [{ id: WS_A, owner_id: USER_A }];
+      rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+      rpcHandlers.enqueue_workspace_deletion = () => ({ data: { ok: true }, error: null });
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+      expect(rpcCalls.find((c) => c.fn === fn)?.args).toMatchObject({ _actor_user_id: 'admin-2' });
+    }
   });
 
   it('real failure: admin_delete_user errors and the profile still exists — retries with backoff, not a terminal failure', async () => {

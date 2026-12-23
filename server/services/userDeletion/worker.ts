@@ -60,6 +60,8 @@ const MAX_DELETE_ATTEMPTS_PER_KEY = 3;
 const MAX_JOB_ATTEMPTS = 5;
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 30 * 60_000;
+/** A job that only waits is not claimed again for this long, so the others get their turn. */
+const WAIT_MS = 30_000;
 
 const WORKER_ID = `userdel-${randomUUID()}`;
 
@@ -132,6 +134,16 @@ async function releaseLease(config: ServerConfig, job: UserDeletionJobRow, extra
   await persistFenced(config, job.id, job.lease_token!, { ...extra, locked_by: null, lease_expires_at: null });
 }
 
+/** Puts a waiting job down: no attempt counted, claimable again in WAIT_MS. */
+async function releaseWaiting(config: ServerConfig, job: UserDeletionJobRow): Promise<void> {
+  await releaseLease(config, job, { next_retry_at: new Date(Date.now() + WAIT_MS).toISOString() });
+}
+
+/** Who the job acts for: the admin who retried it, when one did (the first may be gone by now). */
+function actorOf(job: UserDeletionJobRow): string {
+  return job.retried_by ?? job.requested_by;
+}
+
 async function collectWorkspaces(config: ServerConfig, job: UserDeletionJobRow): Promise<void> {
   const sb = getServiceClient(config);
   const { data: owned, error } = await sb.from('workspaces').select('id').eq('owner_id', job.user_id);
@@ -144,7 +156,7 @@ async function collectWorkspaces(config: ServerConfig, job: UserDeletionJobRow):
   for (const workspaceId of workspaceIds) {
     const { data, error: enqueueError } = await sb.rpc('enqueue_workspace_deletion', {
       _workspace_id: workspaceId,
-      _actor_user_id: job.requested_by,
+      _actor_user_id: actorOf(job),
     });
     if (enqueueError) {
       await retryOrFail(config, job, `failed to enqueue deletion for workspace ${workspaceId}: ${enqueueError.message}`);
@@ -164,7 +176,7 @@ async function collectWorkspaces(config: ServerConfig, job: UserDeletionJobRow):
     // failed job (resumes from its saved scope progress) instead of failing
     // the whole account deletion on it forever.
     if (data?.error === 'workspace_stuck_no_active_job') {
-      const revived = await reviveFailedWorkspaceDeletion(config, workspaceId, job.requested_by);
+      const revived = await reviveFailedWorkspaceDeletion(config, workspaceId, actorOf(job));
       if (revived.ok) continue;
       await retryOrFail(config, job, `workspace ${workspaceId} is stuck deleting and its failed job could not be retried: ${revived.error}`);
       return;
@@ -246,7 +258,7 @@ async function checkWorkspaceDeletionsComplete(config: ServerConfig, job: UserDe
   // Still legitimately in flight — not a failure, just not ready yet.
   // Release the lease without bumping attempt_count so this never counts
   // toward MAX_JOB_ATTEMPTS; the next poll (by any worker) re-checks.
-  await releaseLease(config, job);
+  await releaseWaiting(config, job);
 }
 
 /**
@@ -263,7 +275,7 @@ async function checkWorkspaceDeletionsComplete(config: ServerConfig, job: UserDe
  */
 async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise<void> {
   if (await hasActiveOwnerWriteLeases(config, 'user', job.user_id)) {
-    await releaseLease(config, job);
+    await releaseWaiting(config, job);
     return;
   }
 
@@ -316,17 +328,18 @@ async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise
   // attempt_count (same as the top-of-function check) so a later tick
   // re-verifies rather than purging.
   if (await hasActiveOwnerWriteLeases(config, 'user', job.user_id)) {
-    await releaseLease(config, job);
+    await releaseWaiting(config, job);
     return;
   }
 
   const { data, error } = await sb.rpc('admin_delete_user', {
-    _actor_user_id: job.requested_by,
+    _actor_user_id: actorOf(job),
     _user_id: job.user_id,
   });
   if (error) {
-    const { data: stillExists } = await sb.from('profiles').select('id').eq('id', job.user_id).maybeSingle();
-    if (stillExists) {
+    // Only a read that worked and found no profile says the purge is done.
+    const { data: stillExists, error: readError } = await sb.from('profiles').select('id').eq('id', job.user_id).maybeSingle();
+    if (stillExists || readError) {
       await retryOrFail(config, job, `admin_delete_user failed: ${error.message}`);
       return;
     }

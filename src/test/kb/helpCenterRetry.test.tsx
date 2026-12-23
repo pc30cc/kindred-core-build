@@ -5,8 +5,8 @@
  * The host probe is asked again after it failed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
 vi.mock('@/lib/seoHead', () => ({ applySeoHead: () => {} }));
 // The head's own test: helpCenterSpaBrandHead.test.tsx.
@@ -109,5 +109,35 @@ describe('a read that worked', () => {
     cleanup();
     visit('/help/tr');
     expect((await screen.findByRole('alert')).textContent).toContain('Yardım merkezine şu anda ulaşılamıyor');
+  });
+});
+
+describe('a search made before the last one answered', () => {
+  it('waits for its own answer: the one given up says neither "no results" nor a failure', async () => {
+    const answer: Record<string, (r: Response) => void> = {};
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (!/\/search/.test(url)) return Promise.resolve(new Response(JSON.stringify(answers['help-host']), { status: 200 }));
+      return new Promise<Response>((resolve, reject) => {
+        answer[new URL(url, 'https://help.test').searchParams.get('q')!] = resolve;
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+    }));
+    __resetKbApiForTests();
+    let go!: ReturnType<typeof useNavigate>;
+    function Go() { go = useNavigate(); return null; }
+    render(
+      <MemoryRouter initialEntries={['/help/en/search?q=first']}>
+        <Go />
+        <Routes><Route path="/help/:locale/search" element={<HelpSearchPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(answer.first).toBeTruthy());
+    act(() => go('/help/en/search?q=second'));
+    await waitFor(() => expect(answer.second).toBeTruthy());
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.getByText('Searching…')).toBeTruthy();
+    expect(screen.queryByText('No results.')).toBeNull();
+    act(() => answer.second(new Response(JSON.stringify(answers.search), { status: 200 })));
+    expect(await screen.findByText('Returns')).toBeTruthy();
   });
 });

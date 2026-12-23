@@ -2010,7 +2010,6 @@ const tr: TranslationKeys = {
     aiDisabled: 'AI kapalı',
     stats: {
       articles: 'Makaleler',
-      views: 'Görüntülenme',
       helpful: 'Faydalı',
     },
     status: {
@@ -9606,6 +9605,7 @@ const tr: TranslationKeys = {
         stuckQueued: 'İşçi bu işi henüz almadı. intelligence-worker servis günlüklerini kontrol edin.',
         events: 'İş olayları ({{count}})',
         checkProvider: 'AI sağlayıcısını kontrol et',
+        providerRetryHint: 'Lütfen daha sonra tekrar deneyin veya sorun devam ederse destek ile iletişime geçin.',
         stepFailed: 'Adım başarısız oldu.',
         loadFailed: 'AI Oluşturucu işleri yüklenemedi',
         status: {

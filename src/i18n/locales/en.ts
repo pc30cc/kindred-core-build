@@ -2020,7 +2020,6 @@ const en = {
     aiDisabled: 'AI off',
     stats: {
       articles: 'Articles',
-      views: 'Views',
       helpful: 'Helpful',
     },
     status: {
@@ -9623,6 +9622,7 @@ const en = {
         stuckQueued: 'The worker has not picked up this job yet. Check the intelligence-worker service logs.',
         events: 'Job events ({{count}})',
         checkProvider: 'Check AI provider',
+        providerRetryHint: 'Please try again later, or contact support if this keeps happening.',
         stepFailed: 'Step failed.',
         loadFailed: 'Failed to load AI Builder jobs',
         status: {

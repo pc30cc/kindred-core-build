@@ -156,6 +156,17 @@ describe('AiKbBuilderTab — access states', () => {
     expect(listJobs).not.toHaveBeenCalled();
   });
 
+  it.each([[true], [false]])('a scan no AI service answered: the way to the providers is the platform admin\'s (%s)', async (admin) => {
+    getSource.mockResolvedValue(makeSource({}, { is_global_admin: admin }));
+    const failed = { id: 'job-1', status: 'failed', progress: 10, created_at: new Date().toISOString(), processed_pages: 1, total_pages: 1, generated_articles: 0, failed_pages: 0, error_code: 'provider_unavailable' };
+    listJobs.mockResolvedValue({ jobs: [failed] });
+    getJob.mockResolvedValue({ job: failed, pages: [], events: [], generated: [] });
+    const { container } = render(<AiKbBuilderTab />);
+    await screen.findByText(/The scan failed/i);
+    expect(!!container.querySelector('a[href^="/admin"]')).toBe(admin);
+    expect(/try again later/i.test(container.textContent!)).toBe(!admin);
+  });
+
   it('fully entitled → source, then jobs, then latest job detail', async () => {
     getSource.mockResolvedValue(makeSource());
     listJobs.mockResolvedValue({

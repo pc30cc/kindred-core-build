@@ -2006,7 +2006,6 @@ const fa: TranslationKeys = {
     aiDisabled: 'بدون استفاده در AI',
     stats: {
       articles: 'مقالات',
-      views: 'بازدیدها',
       helpful: 'مفید بود',
     },
     status: {
@@ -9604,6 +9603,7 @@ const fa: TranslationKeys = {
         stuckQueued: 'پردازشگر هنوز این کار را برنداشته است. گزارش‌های سرویس intelligence-worker را بررسی کنید.',
         events: 'رویدادهای اسکن ({{count}})',
         checkProvider: 'بررسی ارائه‌دهنده هوش مصنوعی',
+        providerRetryHint: 'لطفاً کمی بعد دوباره تلاش کنید و اگر باز هم تکرار شد با پشتیبانی تماس بگیرید.',
         stepFailed: 'این مرحله ناموفق بود.',
         loadFailed: 'بارگذاری کارهای سازنده دانش ناموفق بود',
         status: {

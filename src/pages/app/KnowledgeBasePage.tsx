@@ -111,7 +111,8 @@ export default function KnowledgeBasePage() {
     !searchQuery || a.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const totalViews = 0; // Placeholder — data model can be extended
+  // Visitors' votes from the widget and the help center, on the articles listed.
+  const helpfulVotes = articles?.reduce((sum, a) => sum + (a.feedback?.helpful ?? 0), 0) ?? 0;
   const publishedCount = articles?.filter((a) => a.status === 'published').length ?? 0;
 
   const statusBadge: Record<string, string> = {
@@ -191,20 +192,15 @@ export default function KnowledgeBasePage() {
 
         <TabsContent value="articles" className="space-y-6 mt-0">
           {/* Stats */}
-          <div data-kb-stats className="grid grid-cols-4 gap-2.5">
+          <div data-kb-stats className="grid grid-cols-3 gap-2.5">
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <BookOpen className="w-4 h-4 text-primary mb-1" />
               <div className="text-lg font-bold text-foreground">{articles?.length ?? 0}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.articles')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
-              <Eye className="w-4 h-4 text-info mb-1" />
-              <div className="text-lg font-bold text-foreground">{totalViews}</div>
-              <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.views')}</div>
-            </div>
-            <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <ThumbsUp className="w-4 h-4 text-success mb-1" />
-              <div className="text-lg font-bold text-foreground">0</div>
+              <div className="text-lg font-bold text-foreground">{helpfulVotes}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.helpful')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">

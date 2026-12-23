@@ -170,3 +170,16 @@ describe('ArticleEditorPage — locked article', () => {
     expect(screen.getByText('knowledgeBase.editor.publishAction').closest('button')!.disabled).toBe(false);
   });
 });
+
+describe('KnowledgeBasePage — the figures over the list', () => {
+  it('count what is recorded: the articles, visitors\' helpful votes and the published ones', () => {
+    h.articles = [
+      { ...article('a-1', 'One'), feedback: { helpful: 4, neutral: 1, notHelpful: 2 } },
+      { ...article('a-2', 'Two'), feedback: { helpful: 3, neutral: 0, notHelpful: 0 } },
+      { ...article('a-3', 'Three'), status: 'draft' },
+    ];
+    const { container } = render(<KnowledgeBasePage />);
+    const cards = [...container.querySelectorAll('[data-kb-stats] .stat-card')].map((c) => c.textContent);
+    expect(cards).toEqual(['3knowledgeBase.stats.articles', '7knowledgeBase.stats.helpful', '2knowledgeBase.published']);
+  });
+});

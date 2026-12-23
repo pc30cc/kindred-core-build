@@ -195,8 +195,12 @@ public sealed partial class DetailsPanel : UserControl
         try
         {
             await Host.Api.SetTagsAsync(c.Id, ws.Id, tags);
-            _conversation = c with { Tags = tags };
-            ShowTags(tags);
+            // Another conversation may be open by now: the panel stays on that one.
+            if (_conversation is { } now && now.Id == c.Id)
+            {
+                _conversation = now with { Tags = tags };
+                ShowTags(tags);
+            }
             Changed?.Invoke();
         }
         catch (Exception e)

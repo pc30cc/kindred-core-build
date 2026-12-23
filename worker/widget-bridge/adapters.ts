@@ -1,6 +1,6 @@
 import { explicitAiResponder } from './aiReply.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Page, Locator } from '@playwright/test';
+import type { Frame, Page, Locator } from '@playwright/test';
 import type { BridgeIdentity, BridgeSelectors } from '../../shared/widgetBridge.js';
 // The worker reads and writes the stored provider ids, never the API's (providerIds.ts).
 import {
@@ -191,6 +191,15 @@ export class CrispAdapter implements BridgeAdapter {
   acknowledge(count: number) { this.messages.splice(0, count); }
 }
 
+/**
+ * What a Raychat form field gets, from its label and type. A question we have
+ * no answer for («استان», «مقصد سفر») gets a dash: Raychat takes no message
+ * until every field of a forced form has a value.
+ */
+export function raychatFieldValue(hint: string, identity: BridgeIdentity): string {
+  return goftinoFieldValue(hint.toLowerCase(), identity) ?? '-';
+}
+
 /** Current Raychat visitor SDK; never use its display-only offline method. */
 export class RaychatAdapter implements BridgeAdapter {
   private messages: RemoteMessage[] = [];
@@ -222,6 +231,63 @@ export class RaychatAdapter implements BridgeAdapter {
       const sdk = (globalThis as unknown as { Raychat: { setUser(identity: unknown): void; openWidget(): void } }).Raychat;
       sdk.setUser({ ...identity, updateOnce: false }); sdk.openWidget();
     }, identity);
+    await this.passForm(identity);
+  }
+  /** Raychat's own frames only, never a frame or a form of the site. */
+  private async frames() {
+    const own: Frame[] = [];
+    for (const frame of this.page.frames()) {
+      if (frame === this.page.mainFrame()) continue;
+      const element = await frame.frameElement().catch(() => null);
+      const name = element ? `${await element.getAttribute('id').catch(() => '')} ${await element.getAttribute('class').catch(() => '')}` : '';
+      if (/raychat/i.test(name)) own.push(frame);
+    }
+    return own;
+  }
+  /**
+   * A site can put a form before the chat. Raychat skips it when setUser()
+   * already answers it (name, phone, e-mail); a form with any other question
+   * stays, hides the message box, and the server refuses every message
+   * («required form fields», 71040.ir, 2026-12-23). Fill it like a visitor.
+   * An open message box means there is nothing to fill.
+   */
+  private async passForm(identity: BridgeIdentity) {
+    let started = false;
+    let submitted = false;
+    for (let i = 0; i < 16; i++) {
+      for (const frame of await this.frames()) {
+        if (await frame.locator('textarea:not(form textarea)').first().isVisible().catch(() => false)) return;
+        const form = frame.locator('form').filter({ has: frame.locator('button[type="submit"]') }).first();
+        if (await form.isVisible().catch(() => false)) {
+          if (!submitted) { await this.fillForm(form, identity); submitted = true; }
+        } else if (!started && !submitted) {
+          // The home page: its first submit button starts the chat.
+          const start = frame.locator('button[type="submit"]').first();
+          if (await start.isVisible().catch(() => false)) { await start.click({ timeout: 5000 }); started = true; }
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    // The form refused our answers: nothing was sent, so say so before sending.
+    if (submitted) throw new Error('identity_required');
+  }
+  private async fillForm(form: Locator, identity: BridgeIdentity) {
+    const fields = form.locator('input, textarea');
+    const values: { field: Locator; value: string }[] = [];
+    for (let i = 0, count = await fields.count(); i < count; i++) {
+      const field = fields.nth(i);
+      if (!await field.isVisible().catch(() => false)) continue;
+      const hint = await field.evaluate(node => {
+        const input = node as unknown as { type: string; placeholder: string; labels?: ArrayLike<{ textContent: string | null }> | null };
+        return [...Array.from(input.labels ?? []).map(label => label.textContent ?? ''), input.placeholder, input.type].join(' ');
+      });
+      const value = raychatFieldValue(hint, identity);
+      if (!value) throw new Error('identity_required');
+      values.push({ field, value });
+    }
+    for (const { field, value } of values) await field.fill(value, { timeout: 5000 });
+    await pickDepartments(form);
+    await form.locator('button[type="submit"]').first().click({ timeout: 5000 });
   }
   async send(body: string) {
     const before = this.sent.get(body) || 0;

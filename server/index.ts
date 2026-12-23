@@ -103,7 +103,7 @@ import { contactsRouter } from './routes/contacts.js';
 import { teamChatRouter } from './routes/teamChat.js';
 import { teamCallsRouter } from './routes/teamCalls.js';
 import { platformSupportRouter } from './routes/platformSupport.js';
-import { startInProcessSourceWorker } from './services/ai-agent/sourceWorker.js';
+import { sourceSyncRunsInProcess, startInProcessSourceWorker } from './services/ai-agent/sourceWorker.js';
 import { startCallQueueTicker } from './services/calls/queueTicker.js';
 import { startStaleConnectingSweep } from './services/calls/staleConnectingSweep.js';
 import { startStaleActiveSweep } from './services/calls/staleActiveSweep.js';
@@ -915,14 +915,10 @@ const httpServer = app.listen(config.port, () => {
   // Production: run as a separate WORKER_KIND=source-sync container.
   // Dev/local: AI_SOURCE_SYNC_WORKER_INPROC=1 (preferred) or legacy
   // AI_KB_WORKER_INPROC=1 (deprecated — see warning below).
-  if (
-    process.env.AI_SOURCE_SYNC_WORKER_INPROC === '1' ||
-    process.env.AI_KB_WORKER_INPROC === '1'
-  ) {
+  if (sourceSyncRunsInProcess()) {
     if (process.env.AI_KB_WORKER_INPROC === '1' && process.env.AI_SOURCE_SYNC_WORKER_INPROC !== '1') {
       console.warn('[worker] AI_KB_WORKER_INPROC is deprecated. Use AI_SOURCE_SYNC_WORKER_INPROC for source-sync or AI_KB_INTELLIGENCE_WORKER_INPROC for intelligence.');
     }
-    process.env.AI_KB_WORKER_INPROC = '1'; // sourceWorker.ts checks this internally
     startInProcessSourceWorker(config);
   }
 

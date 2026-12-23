@@ -26,6 +26,8 @@ interface Profile {
   installationId: string;
   /** Where the user's earlier links are looked up. */
   connectionId?: string;
+  /** This visitor was linked to this same user before the request. */
+  linkedBefore?: boolean;
   userId: string;
   name?: string;
   email?: string;
@@ -56,7 +58,7 @@ async function findByUser(sb: SupabaseClient, p: Profile): Promise<Contact | nul
     .eq('metadata->>whmcs_installation_id', p.installationId).eq('metadata->>whmcs_user_id', p.userId)
     .order('created_at', { ascending: true }).limit(1).maybeSingle());
 }
-/** The contact made for a visitor this user was linked to before, when none carries the user id. */
+/** The contact of a visitor this user was linked to before, when none carries the user id. */
 async function findByEarlierLink(sb: SupabaseClient, p: Profile): Promise<Contact | null> {
   if (!p.connectionId) return null;
   return findContactOfEarlierVisitors<Contact>(
@@ -103,7 +105,9 @@ export async function syncWhmcsContact(sb: SupabaseClient, p: Profile): Promise<
     throw new CommerceError('identity_expired', 'a new visitor is required for a different WHMCS user');
   }
   const own = visitorContact && belongsToThisUser(visitorContact, p) ? visitorContact
-    : await findByUser(sb, p) || await findByEarlierLink(sb, p) || visitorContact;
+    : await findByUser(sb, p)
+      || (p.linkedBefore && visitorContact && !visitorContact.metadata?.anonymous ? visitorContact : null)
+      || await findByEarlierLink(sb, p) || visitorContact;
   let confirmed = !!email && p.emailVerified === true;
   let byEmail = confirmed && email ? await findByConfirmedEmail(sb, p, email, own) : null;
   if (byEmail && belongsToAnotherUser(byEmail, p)) {

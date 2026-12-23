@@ -89,6 +89,34 @@ describe.each(['woocommerce', 'opencart'])('%s', (provider) => {
     expect((byId('known').metadata as Row).unverified_email).toBeUndefined();
   });
 
+  /**
+   * The customer's contact is `known`, made on 'old-visitor'. On a second
+   * browser they wrote as a guest first; the sign-in there moved the browser
+   * to `known` and left the guest's contact behind, still naming it.
+   */
+  function knownWithSecondBrowser(): void {
+    filedBefore('known', { email: 'nima@example.com', metadata: { visitor_id: 'old-visitor' } });
+    filedBefore('left-behind', { name: null, metadata: { visitor_id: 'second-browser', anonymous: true } });
+    for (const v of ['old-visitor', 'second-browser']) {
+      db.rows('visitor_sessions').push({ id: `${v}-session`, workspace_id: WS, visitor_id: v, contact_id: 'known', last_seen_at: '2026-01-01T00:00:00Z' });
+    }
+    linkedBefore('old-visitor', '7', '2026-01-01T00:00:00Z');
+    linkedBefore('second-browser', '7', '2026-02-01T00:00:00Z');
+  }
+
+  it('through an earlier link it is the contact that browser was moved to, not the guest one left behind there', async () => {
+    knownWithSecondBrowser();
+    await signIn();
+    expect(contactOf(VISITOR).id).toBe('known');
+  });
+
+  it('a browser the customer signed in on before keeps the contact it has', async () => {
+    knownWithSecondBrowser();
+    await verifyAndBindCustomerContext({} as ServerConfig, WS, null, 'old-visitor', assertion(), { requestOrigin: ORIGIN });
+    expect(contactOf('old-visitor')).toMatchObject({ id: 'known', email: 'nima@example.com', metadata: { [KEY]: '7' } });
+    expect(byId('left-behind')).toMatchObject({ name: null, metadata: { anonymous: true } });
+  });
+
   it.each([
     ['another customer uses that browser now', { metadata: { visitor_id: 'old-visitor' } }, () => linkedBefore('old-visitor', '10', '2026-02-01T00:00:00Z')],
     ['the contact carries another customer', { metadata: { visitor_id: 'old-visitor', [KEY]: '10' } }, () => {}],

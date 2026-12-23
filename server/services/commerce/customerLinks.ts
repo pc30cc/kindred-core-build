@@ -1,12 +1,13 @@
 /**
  * The visitors a store customer was linked to before
  * (`commerce_customer_links`, one row per connection and visitor), and the
- * contact made for one of them: how a customer is recognised on another
- * device when no contact carries the store's customer id yet, because it was
- * filed before contacts carried it, or lost it since. Once per customer: the
- * sign-in then writes the id on the contact.
+ * contact of one of them: how a customer is recognised on another device when
+ * no contact carries the store's customer id yet, because it was filed before
+ * contacts carried it, or lost it since. Once per customer: the sign-in then
+ * writes the id on the contact.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { findVisitorContact } from '../widget/visitorContact.js';
 
 /** What names the person: the store's customer, or WHMCS's user (a client account has several). */
 export type LinkSubject = 'external_customer_id' | 'external_user_id';
@@ -28,12 +29,15 @@ export async function linkedSubjectOf(
 }
 
 /**
- * The contact that names one of the customer's own earlier visitors, newest
- * first (`visitorId`, the one here now, is not asked: the caller knows that
- * visitor's contact). A browser another customer has used since is passed
- * over; `accept` says whether the contact may be this customer's.
+ * The contact of one of the customer's own earlier visitors, newest first
+ * (`visitorId`, the one here now, is not asked: the caller knows that
+ * visitor's contact): the one their sessions are linked to, since a guest who
+ * signed in may have left the one made for that browser behind. It counts
+ * when it names a visitor of this customer. A browser another customer has
+ * used since is passed over, and so is a contact nobody signed in on
+ * (anonymous); `accept` says whether the contact may be this customer's.
  */
-export async function findContactOfEarlierVisitors<T extends { id: string }>(
+export async function findContactOfEarlierVisitors<T extends { id: string; metadata: Record<string, unknown> | null }>(
   sb: SupabaseClient,
   customer: { workspaceId: string; connectionId: string; visitorId: string; subject: LinkSubject; value: string },
   columns: string,
@@ -44,15 +48,16 @@ export async function findContactOfEarlierVisitors<T extends { id: string }>(
     .not('visitor_id', 'is', null)
     .order('verified_at', { ascending: false }).limit(LINK_ROWS);
   if (error) throw new Error(`customer link read failed: ${error.message}`);
+  const usedByCustomer = async (visitor: unknown): Promise<boolean> => typeof visitor === 'string' && !!visitor
+    && await linkedSubjectOf(sb, customer.connectionId, visitor, customer.subject) === customer.value;
   const visitors = [...new Set(((data || []) as Array<{ visitor_id: string }>).map((l) => l.visitor_id))]
     .filter((id) => id !== customer.visitorId);
   for (const visitorId of visitors.slice(0, EARLIER_VISITORS)) {
-    if (await linkedSubjectOf(sb, customer.connectionId, visitorId, customer.subject) !== customer.value) continue;
-    const { data: row, error: contactError } = await sb.from('contacts').select(columns)
-      .eq('workspace_id', customer.workspaceId).contains('metadata', { visitor_id: visitorId }).limit(1).maybeSingle();
-    if (contactError) throw new Error(`earlier contact read failed: ${contactError.message}`);
-    const contact = row as unknown as T | null;
-    if (contact && accept(contact)) return contact;
+    if (!await usedByCustomer(visitorId)) continue;
+    const contact = await findVisitorContact<T>(sb, customer.workspaceId, visitorId, columns);
+    if (!contact || contact.metadata?.anonymous || !accept(contact)) continue;
+    const named = contact.metadata?.visitor_id;
+    if (named === visitorId || await usedByCustomer(named)) return contact;
   }
   return null;
 }

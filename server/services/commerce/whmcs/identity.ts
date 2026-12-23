@@ -188,6 +188,7 @@ export async function verifyAndBindWhmcsIdentity(
   const syncContact = async () => {
     const result = await syncWhmcsContact(sb, {
       workspaceId, visitorId, installationId: payload.iss, connectionId: connection.id, userId: payload.uid,
+      linkedBefore: !!link,
       name: payload.name, email: payload.email, emailVerified: payload.email_verified,
     });
     if (result?.changed) {

@@ -95,12 +95,15 @@ export async function syncStoreContact(
   const linked = await findVisitorContact<StoreContactRow>(sb, workspaceId, visitorId, COLUMNS);
   // Whose contact it is instead, when it is not this customer's (`id` null: not known).
   let former: { id: string | null } | null = null;
+  // This customer signed in on this browser before, and it is their contact since.
+  let kept = false;
   if (linked) {
     const known = await customerOf(linked) ?? customer.linkedCustomerId;
     if (known && known !== customer.customerId) former = { id: known };
     // A contact without the id was also chosen by the profile's address or
     // number: one that proves another address is somebody else's.
     else if (known && !markedFor(linked) && provesAnotherEmail(linked)) former = { id: null };
+    else kept = !!known && !linked.metadata?.anonymous;
   }
   if (former && customer.freshVisitorOnSwitch && !customer.linkedCustomerId) {
     throw new CommerceError('identity_expired', 'store customer changed; fresh visitor required');
@@ -115,6 +118,7 @@ export async function syncStoreContact(
     return data as unknown as StoreContactRow | null;
   };
   let contact = own && markedFor(own) ? own : await findCustomer()
+    || (kept ? own : null)
     || await findContactOfEarlierVisitors<StoreContactRow>(
       sb,
       { workspaceId, connectionId: customer.connectionId, visitorId, subject: 'external_customer_id', value: customer.customerId },

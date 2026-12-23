@@ -159,8 +159,9 @@ claims, like an address typed in the chat
 1. A returning customer is found by the store's id only: the contact whose
    metadata carries it, `store_customer:<installation id>` = the customer id
    (WHMCS: `whmcs_installation_id` / `whmcs_user_id`). When no contact carries
-   it yet, the customer's earlier `commerce_customer_links` rows of the same
-   connection lead to the contact made for one of their visitors
+   it yet, a browser this customer signed in on before keeps its contact, and
+   on another one the customer's earlier `commerce_customer_links` rows of the
+   same connection lead to the contact of one of their visitors
    (`customerLinks.ts`). Otherwise it is the visitor's own contact, else a new
    one.
 2. The e-mail and phone are written on that contact, marked

@@ -568,11 +568,12 @@ export async function ensureBudgetForNextStep(
 ): Promise<void> {
   if (ctx.mode !== 'ENFORCED') return;
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_ai_reservations')
     .select('amount, state')
     .eq('id', ctx.reservationId ?? '')
     .maybeSingle();
+  if (error) throw new AiBillingError('billing_internal_error', String(error.message), 500);
   const row = data as { amount?: unknown; state?: unknown } | null;
   // Only an ACTIVE reservation is topped up. beginAiRun never hands out a run
   // whose reservation is closed, so this is one that was closed during the run

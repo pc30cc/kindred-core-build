@@ -8,7 +8,8 @@
  *    (at the end of the operation and in the recovery pass);
  *  - the billing mode falls back to the last one known, else ENFORCED;
  *  - a workspace's own multiplier is never replaced by the GLOBAL one;
- *  - the reservation of a resumed run has to be read before it pays.
+ *  - the reservation of a resumed run has to be read before it pays, and
+ *    before a step it has to be topped up for.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -67,7 +68,7 @@ const rpc = vi.fn(async (fn: string, _args: Row): Promise<{ data: unknown; error
 });
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({ from: query, rpc }) }));
 
-const { settleAiRun, beginAiRun } = await import('../../../server/services/ai-billing/runContext.js');
+const { settleAiRun, beginAiRun, ensureBudgetForNextStep } = await import('../../../server/services/ai-billing/runContext.js');
 const { runAiBillingRecovery } = await import('../../../server/services/ai-billing/recovery.js');
 const { getBillingMode, setBillingMode, resetBillingModeCache } = await import('../../../server/services/ai-billing/mode.js');
 const { resolveSellPolicy, resetRateCache } = await import('../../../server/services/ai-billing/rates.js');
@@ -189,5 +190,13 @@ describe('ENFORCED: the reservation of a resumed run', () => {
     expect(await beginAiRun(config, args)).toMatchObject({ runId: 'run-1', reservationId: 'res-1' });
     unreadable.add('workspace_ai_reservations');
     await expect(beginAiRun(config, args)).rejects.toMatchObject({ code: 'billing_internal_error' });
+  });
+
+  it('is never taken as enough for the next step because it could not be read', async () => {
+    tables.workspace_ai_reservations = [{ id: 'res-1', state: 'ACTIVE', amount: '100' }];
+    const ctx = await beginAiRun(config, args);
+    await expect(ensureBudgetForNextStep(config, ctx, '50')).resolves.toBeUndefined();
+    unreadable.add('workspace_ai_reservations');
+    await expect(ensureBudgetForNextStep(config, ctx, '50')).rejects.toMatchObject({ code: 'billing_internal_error' });
   });
 });

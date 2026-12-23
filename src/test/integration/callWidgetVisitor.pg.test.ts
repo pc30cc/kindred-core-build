@@ -8,6 +8,8 @@
  *     answer never arrived resumes the call it already made, and a place in
  *     the line left behind by a call that is over never keeps a new call out
  *     of it.
+ *   - a browser that keeps no cookie is one visitor through the credential the
+ *     bootstrap answers with, counted once and held to the same limits;
  *   - the bootstrap offers the channels a request would be accepted for: the
  *     plan's as well as the switches'.
  *
@@ -50,6 +52,16 @@ suite('the call widget\'s visitor routes on a real database', () => {
       call_center: true, voice_video: true, voice: true, video: true, call_queue: true, call_callbacks: true, call_recording: false, ...channels,
     })]);
     gating.clearEntitlementCache();
+  };
+  /** The Super Admin's call center settings (cached for a moment by the server). */
+  const platform = async (values: Record<string, number | boolean>) => {
+    await q(`UPDATE public.platform_call_center_settings SET ${Object.entries(values).map(([k, v]) => `${k} = ${v}`).join(', ')}`);
+    (await import('../../../server/services/callCenter/settings.js')).invalidatePlatformCallCenterCache();
+  };
+  /** Callback requests as this file sends them, with no limit but the one a test sets. */
+  const OPEN_CALLBACKS = {
+    callback_min_seconds_between_requests: 0, callback_max_per_ip_per_hour: 0, callback_require_contact: false,
+    callback_min_message_length: 0, callback_min_form_seconds: 0,
   };
   const line = () => q('SELECT call_session_id::text, state::text FROM public.call_queue_entries WHERE workspace_id = $1 ORDER BY created_at', [ws]);
 
@@ -161,6 +173,77 @@ suite('the call widget\'s visitor routes on a real database', () => {
       } finally {
         await q('ALTER TABLE public.call_queue_entries DROP CONSTRAINT no_more');
       }
+    });
+  });
+
+  describe('a browser that keeps no cookie', () => {
+    /** What such a browser sends: no cookie, and the credential the last answer gave. */
+    const noCookies = () => { site.clearCookies(); limiter.resetCallRequestLimiter(); };
+    const visitors = () => q('SELECT id::text, visitor_id::text FROM public.visitor_sessions WHERE workspace_id = $1 ORDER BY started_at', [ws]);
+    const counted = async () => Number((await q('SELECT COALESCE(sum(visitors_count), 0) AS n FROM public.workspace_usage_counters WHERE workspace_id = $1', [ws]))[0].n);
+    beforeEach(async () => { await q('DELETE FROM public.callback_requests'); await q('DELETE FROM public.visitor_sessions WHERE workspace_id = $1', [ws]); });
+
+    it('is the same visitor on every page, counted once, and in its call', async () => {
+      const before = await counted();
+      noCookies();
+      const first = await page();
+      expect(first.visitor_cookie).toBe(false);
+      const as = { 'x-widget-visitor': String(first.visitor_credential) };
+      for (let i = 0; i < 3; i++) {
+        noCookies();
+        const next = await page(as);
+        expect((next.visitor as Dict).id).toBe((first.visitor as Dict).id);
+      }
+      noCookies();
+      const call = await request(String(first.session), {}, as);
+      expect(call.status, call.text).toBe(200);
+      const [row] = await visitors();
+      expect(await visitors()).toEqual([{ id: row.id, visitor_id: (first.visitor as Dict).id }]);
+      expect(await counted()).toBe(before + 1);
+      expect(await q('SELECT visitor_session_id::text FROM public.call_sessions WHERE id = $1', [call.body.call_id])).toEqual([{ visitor_session_id: row.id }]);
+
+      // The next page finds the call in progress.
+      noCookies();
+      expect((await page(as)).active_call).toMatchObject({ call_id: call.body.call_id });
+    });
+
+    it('waits between two callback requests like any other visitor', async () => {
+      await platform({ ...OPEN_CALLBACKS, callback_min_seconds_between_requests: 60 });
+      noCookies();
+      const { session, visitor_credential } = await page();
+      const ask = () => site.post<Dict>('/api/call-widget/callbacks/request', { name: 'Sara', phone: '+989120000000', channel: 'audio' }, { 'x-cc-session': String(session), 'x-widget-visitor': String(visitor_credential) });
+      noCookies();
+      const first = await ask();
+      expect(first.status, first.text).toBe(200);
+      noCookies();
+      const second = await ask();
+      expect(second.status, second.text).toBe(429);
+      expect(second.body).toMatchObject({ error: 'cooldown_active' });
+    });
+
+    it('a credential of another workspace, or a changed one, is nobody', async () => {
+      noCookies();
+      const { visitor, visitor_credential: mine } = await page();
+      const { issueVisitorCredential } = await import('../../../server/services/widget/visitorIdentity.js');
+      const now = Math.floor(Date.now() / 1000);
+      const elsewhere = issueVisitorCredential({ v: String((visitor as Dict).id), w: randomUUID(), iat: now, exp: now + 1000 });
+      for (const credential of [elsewhere, `x${mine}`]) {
+        noCookies();
+        const other = await page({ 'x-widget-visitor': credential });
+        expect((other.visitor as Dict).id).not.toBe((visitor as Dict).id);
+      }
+    });
+
+    it('a browser that keeps the cookie is told so, and gets no credential to keep', async () => {
+      const first = await page();
+      const second = await page();
+      expect(second).toMatchObject({ visitor_cookie: true, visitor_credential: '' });
+      expect((second.visitor as Dict).id).toBe((first.visitor as Dict).id);
+    });
+
+    it('a page of another site may send it: the preflight names the header', async () => {
+      const allowed = await site.preflight('/api/call-widget/bootstrap');
+      expect(allowed).toContain('x-widget-visitor');
     });
   });
 

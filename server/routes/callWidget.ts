@@ -155,7 +155,7 @@ export function callWidgetCors(req: ExpressRequest, res: Response, next: NextFun
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-cc-session, x-cc-active-call');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-cc-session, x-cc-active-call, x-widget-visitor');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
     res.setHeader('Access-Control-Expose-Headers', WIDGET_CORS_EXPOSE_HEADERS);
     // Let the browser keep the preflight (Chrome caps it at 2 h): without
@@ -973,16 +973,21 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
     public_key: ws.public_key,
     origin,
   });
-  // The visitor: dvsid cookie shared with the chat widget, the Online
-  // Visitors row, and the contact to pre-fill the pre-call form with. A
+  // The visitor: dvsid cookie shared with the chat widget (or, in a browser
+  // that keeps none, the visitor credential, which the two share the same
+  // way: services/widget/visitorIdentity.ts), the Online Visitors row, and
+  // the contact to pre-fill the pre-call form with. A
   // valid presence ticket (presenceTicket.ts) means all of it was settled
   // under a minute ago on this network: no visitor query then.
   let visitorBlock: { id: string; contact: { id: string; name: string | null; email: string | null; phone: string | null } | null } | null = null;
+  let visitorCredential: { visitor_credential: string; visitor_cookie: boolean } | null = null;
   let resolvedVisitorId: string | null = null;
   let scanForCall = false;
   try {
-    const { visitorId, isNew } = resolveVisitorIdentity(req, res, ws.workspace_id);
+    const { visitorId, isNew, credential, fromCookie } = resolveVisitorIdentity(req, res, ws.workspace_id);
     resolvedVisitorId = visitorId;
+    // As the chat widget's bootstrap answers it: the credential only while the cookie did not arrive.
+    visitorCredential = { visitor_credential: fromCookie ? '' : credential, visitor_cookie: fromCookie };
     const ipHash = hashIp(getClientIp(req as unknown as ExpressRequest));
     const ticket = isNew ? null : readPresenceTicket(req as unknown as ExpressRequest, config, { workspaceId: ws.workspace_id, visitorId, ipHash });
     // A contact identified meanwhile on the chat widget arrives with a new
@@ -1057,6 +1062,7 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
     ...(poweredBy !== undefined ? { powered_by: poweredBy } : {}),
     assets: { font_style_url: callWidgetFontStyleUrl(pub.fontName, loaderAssetBase), ...pub.body.assets },
     visitor: visitorBlock,
+    ...visitorCredential,
     active_call: activeCall,
   });
 });
@@ -1915,7 +1921,7 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
     const sinceCooldown = new Date(Date.now() - cooldownSec * 1000).toISOString();
     let visitorIdForLookup: string | null = null;
     try {
-      const cookieVid = readVisitorCookie(req as ExpressRequest);
+      const cookieVid = readVisitorCookie(req as ExpressRequest, ws.workspace_id);
       visitorIdForLookup = cookieVid ? cookieVid.v : null;
     } catch {/* ignore */}
     if (visitorIdForLookup) {

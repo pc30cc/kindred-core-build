@@ -172,7 +172,7 @@ describe('call widget bootstrap: database work per page view', () => {
     expect(Object.keys(body).sort()).toEqual([
       'active_call', 'assets', 'assets_version', 'calendar', 'callback_policy', 'capabilities', 'config',
       'departments', 'edition', 'i18n', 'powered_by_logo', 'presence', 'provider_ready', 'queue_experience', 'recording',
-      'session', 'status', 'time_zone', 'visitor', 'workspace_id',
+      'session', 'status', 'time_zone', 'visitor', 'visitor_cookie', 'visitor_credential', 'workspace_id',
     ]);
     expect(Object.keys(body.assets).sort()).toEqual([
       'font_style_url', 'presentation_panel_script_url', 'presentation_panel_style_url',

@@ -863,7 +863,7 @@
       if (self.state !== STATES.OFFLINE || --left < 0) { clearInterval(self._presenceTimer); self._presenceTimer = null; return; }
       var page = window.document;
       if (page && page.visibilityState === 'hidden') return;
-      fetch(self.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(b.workspace_id), { credentials: 'include', headers: { Accept: 'application/json' } })
+      fetch(self.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(b.workspace_id), { credentials: 'include', headers: self._asVisitor({ Accept: 'application/json' }) })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           if (!j || j.status !== 'ok' || !j.presence || j.presence.any_available !== true || self.state !== STATES.OFFLINE) return;
@@ -954,12 +954,23 @@
     this.reset();
   };
 
+  /**
+   * `headers`, with who the visitor is in a browser that keeps no cookie of
+   * ours: the bootstrap then answers a credential
+   * (server/services/widget/visitorIdentity.ts).
+   */
+  CallCenterWidgetCtor.prototype._asVisitor = function (headers) {
+    var vc = this.bootstrap && this.bootstrap.visitor_credential;
+    if (vc) headers['x-widget-visitor'] = vc;
+    return headers;
+  };
+
   CallCenterWidgetCtor.prototype.api = function (path, opts) {
     opts = opts || {};
     if (this.preview) {
       return Promise.resolve({ ok: false, status: 409, body: { error: 'preview_mode' } });
     }
-    var headers = { 'Content-Type': 'application/json' };
+    var headers = this._asVisitor({ 'Content-Type': 'application/json' });
     if (this.session) headers['x-cc-session'] = this.session;
     try {
       if (this.activeSessionKey) {

@@ -8545,6 +8545,7 @@ const en = {
       noData: 'No data.',
       rebuilt: 'Index rebuilt',
       rebuildSummary: '{{embeddings}} embeddings · {{sources}} sources',
+      rebuildLeft: '{{count}} sections are not ready for search by meaning yet; they follow on their own.',
       rebuildFailed: 'Rebuild failed',
       stats: {
         totalSources: 'Total sources',
@@ -9440,7 +9441,6 @@ const en = {
         workflow: 'Create workflow',
       },
       toast: {
-        rebuilt: 'Knowledge index rebuilt',
         failed: 'Rebuild failed',
       },
       noData: 'No data available yet.',

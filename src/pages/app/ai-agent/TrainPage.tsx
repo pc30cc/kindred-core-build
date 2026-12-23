@@ -14,6 +14,7 @@ import {
   MessageCircleQuestion, GraduationCap, Loader2, ShieldCheck, ShieldX,
   type LucideIcon,
 } from 'lucide-react';
+import { rebuildResultToast } from './rebuildToast';
 
 type TFn = ReturnType<typeof useTranslation>['t'];
 type SyncLogRow = Pick<SourceSyncLog, 'id' | 'status' | 'message' | 'pages_found' | 'chunks_created' | 'created_at'>;
@@ -175,10 +176,7 @@ export default function TrainPage({ embedded = false }: { embedded?: boolean }) 
   const rebuild = useMutation({
     mutationFn: () => aiAgentApi.rebuildKnowledgeIndex(wsId!),
     onSuccess: (r) => {
-      toast({
-        title: t('aiAgent.train.rebuilt'),
-        description: t('aiAgent.train.rebuildSummary', { embeddings: r.embeddingsGenerated, sources: r.sourcesProcessed }),
-      });
+      toast(rebuildResultToast(t, r));
       qc.invalidateQueries({ queryKey: ['ai-train-overview', wsId] });
     },
     onError: (e) => toast({ title: t('aiAgent.train.rebuildFailed'), description: e?.message, variant: 'destructive' }),

@@ -8528,6 +8528,7 @@ const tr: TranslationKeys = {
       noData: 'Veri yok.',
       rebuilt: 'Dizin yeniden oluşturuldu',
       rebuildSummary: '{{embeddings}} parça aramaya hazırlandı · {{sources}} kaynak',
+      rebuildLeft: '{{count}} parça anlam aramasına henüz hazır değil; kendiliğinden hazırlanacak.',
       rebuildFailed: 'Yeniden oluşturma başarısız',
       stats: {
         totalSources: 'Toplam kaynak',
@@ -9423,7 +9424,6 @@ const tr: TranslationKeys = {
         workflow: 'İş akışı oluştur',
       },
       toast: {
-        rebuilt: 'Bilgi dizini yeniden oluşturuldu',
         failed: 'Yeniden oluşturma başarısız',
       },
       noData: 'Henüz görüntülenecek veri yok.',

@@ -8526,6 +8526,7 @@ const fa: TranslationKeys = {
       noData: 'داده‌ای در دسترس نیست.',
       rebuilt: 'فهرست جست‌وجوی دانش بازسازی شد',
       rebuildSummary: '{{embeddings}} بخش آمادهٔ جست‌وجو شد · {{sources}} منبع',
+      rebuildLeft: '{{count}} بخش هنوز برای جست‌وجوی معنایی آماده نیست و به‌زودی خودکار آماده می‌شود.',
       rebuildFailed: 'بازسازی انجام نشد',
       stats: {
         totalSources: 'همهٔ منابع',
@@ -9421,7 +9422,6 @@ const fa: TranslationKeys = {
         workflow: 'ساخت گردش‌کار',
       },
       toast: {
-        rebuilt: 'فهرست دانش بازسازی شد',
         failed: 'بازسازی ناموفق بود',
       },
       noData: 'هنوز داده‌ای برای نمایش وجود ندارد.',

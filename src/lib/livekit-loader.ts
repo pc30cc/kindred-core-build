@@ -32,35 +32,21 @@ export function loadLiveKitClient(): Promise<any> {
       reject(new Error('livekit_client_load_failed'));
       return;
     }
-    // Reuse existing tag if any
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      `script[data-livekit-loader="1"]`,
-    );
-    const onReady = () => {
-      const lk = resolveExisting();
-      if (!lk) return reject(new Error('livekit_client_load_failed'));
-      if (!lk.Room) return reject(new Error('livekit_client_invalid'));
-      resolve(lk);
-    };
-    if (existingScript) {
-      existingScript.addEventListener('load', onReady, { once: true });
-      existingScript.addEventListener(
-        'error',
-        () => reject(new Error('livekit_client_load_failed')),
-        { once: true },
-      );
-      return;
-    }
+    // A tag nobody waits for (no promise in flight) did not bring the client:
+    // its events are over, so a new one is needed.
+    document.querySelectorAll('script[data-livekit-loader="1"]').forEach((old) => old.remove());
     const s = document.createElement('script');
     s.src = LOCAL_SDK_PATH;
     s.async = true;
     s.defer = true;
     s.dataset.livekitLoader = '1';
-    s.onload = onReady;
-    s.onerror = () => {
-      inflight = null;
-      reject(new Error('livekit_client_load_failed'));
+    s.onload = () => {
+      const lk = resolveExisting();
+      if (!lk) return reject(new Error('livekit_client_load_failed'));
+      if (!lk.Room) return reject(new Error('livekit_client_invalid'));
+      resolve(lk);
     };
+    s.onerror = () => reject(new Error('livekit_client_load_failed'));
     document.head.appendChild(s);
   });
 

@@ -427,7 +427,7 @@ final class AppModel {
     #endif
 
     func signOut() async {
-        // Signing out on purpose: this account's saved messages leave the Mac too.
+        // Signing out on purpose: this account's saved messages and files leave the Mac too.
         let leaving = user?.id ?? UserDefaults.standard.string(forKey: Self.storeOwnerKey)
         let store = localStore
         await CallCoordinator.shared.hangUpBeforeSignOut()
@@ -441,7 +441,10 @@ final class AppModel {
         }
         signedOut()
         await store?.destroy()
-        if let leaving { await Task.detached(priority: .utility) { LocalStore.removeUser(leaving) }.value }
+        await Task.detached(priority: .utility) {
+            if let leaving { LocalStore.removeUser(leaving) }
+            FileCache.clear()
+        }.value
     }
 
     /// The server no longer knows this session (or the operator signed out).

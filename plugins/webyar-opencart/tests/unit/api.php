@@ -96,7 +96,7 @@ $ask = function (FakeStoreDb $db, string $op, array $input = [], array $config =
 // ── reviews follow OpenCart's own "Allow Reviews" ─────────────────────
 $db = new FakeStoreDb();
 $answer = $ask($db, 'products/reviews', ['product_id' => 42]);
-check('approved reviews are read while the shop shows reviews', $answer['status'] === 200 && $answer['body']['review_count'] === 2 && array_column($answer['body']['reviews'], 'text') === ['Warm'], $answer);
+check('approved reviews are read while the shop shows reviews', $answer['status'] === 200 && $answer['body']['review_count'] === 2 && $answer['body']['reviews'] === [['author' => 'Sara', 'rating' => 5, 'text' => 'Warm', 'date' => '2026-07-01']], $answer);
 $product = $ask($db, 'products/search')['body']['products'][0] ?? null;
 check('and a product comes with its rating', $product !== null && $product['rating'] === 4.5 && $product['review_count'] === 2, $product);
 

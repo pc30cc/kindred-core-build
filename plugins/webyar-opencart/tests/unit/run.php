@@ -270,6 +270,11 @@ $fa = I18n::strings('fa');
 $tr = I18n::strings('tr');
 check('every language has every key', array_keys($en) == array_keys(json_decode((string)file_get_contents(__DIR__ . '/../../i18n/fa.json'), true)) && array_keys($en) == array_keys(json_decode((string)file_get_contents(__DIR__ . '/../../i18n/tr.json'), true)));
 check('fa strings are Persian', preg_match('/\p{Arabic}/u', $fa['button_back_to_module']) === 1);
+// The reviews call carries the name shown on each review (api.php), and the switch says so.
+foreach (['en' => ['with the name', 'never names'], 'fa' => ['همراه نامی', 'هیچ‌وقت نام'], 'tr' => ['adla birlikte', 'adı veya']] as $code => [$said, $denied]) {
+	$text = I18n::strings($code)['help_reviews'];
+	check("the reviews switch says the shown name is read ($code)", strpos($text, $said) !== false && strpos($text, $denied) === false, $text);
+}
 check('no editable Web Yar address remains', !isset($en['entry_app_url']) && !isset($en['entry_api_url']));
 check('sprintf placeholders match across languages', (function () use ($en, $fa, $tr) {
 	foreach ($en as $k => $v) {

@@ -28,7 +28,7 @@
   "entry_orders": "Müşterinin kendi siparişlerini oku",
   "help_orders": "Yalnızca soran ve giriş yapmış müşteri için, yalnızca bu mağazadaki kendi siparişleri ve yalnızca oturumu açıkken.",
   "entry_reviews": "Onaylı yorumları oku",
-  "help_reviews": "Yalnızca onayladığınız yorumlar; yorum yapanın adı veya e-postası asla okunmaz.",
+  "help_reviews": "Yalnızca onayladığınız yorumlar, yanlarında görünen adla birlikte; yorum yapanın e-postası veya hesabı asla okunmaz.",
   "entry_customer_scope": "Müşteri hesapları",
   "text_scope_installation": "Bu OpenCart kurulumunun herhangi bir müşteri hesabı (OpenCart varsayılanı)",
   "text_scope_registration": "Yalnızca bağlı mağazada kayıt olan hesaplar",

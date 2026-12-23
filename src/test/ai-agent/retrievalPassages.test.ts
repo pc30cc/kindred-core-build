@@ -19,7 +19,7 @@ vi.mock('../../../server/services/ai/index.js', () => ({ resolveAIConfig: async 
 const { retrieveHybridSources } = await import('../../../server/services/ai-agent/retrievalHybrid.js');
 const { retrieveSources } = await import('../../../server/services/ai-agent/retrieval.js');
 const { buildUserPrompt } = await import('../../../server/services/ai-agent/prompt.js');
-const { cutPassage } = await import('../../../server/services/ai-agent/passages.js');
+const { cutPassage, termCoverage, tokenize } = await import('../../../server/services/ai-agent/passages.js');
 
 type PromptSources = Parameters<typeof buildUserPrompt>[1];
 
@@ -153,6 +153,27 @@ describe('an article is told by the part that answers', () => {
     }));
     const { sources } = await retrieveHybridSources(CONFIG, q('filler1 cost'));
     expect(sources[0].content).toContain('45 Lira');
+  });
+});
+
+describe('the words of the question a text has', () => {
+  it.each([
+    ['express shipping cost', 'Express-shipping: what it costs. The cost is 45.', 1],
+    ['ship cost', 'Shipping costs, starship, costly', 0],
+    ['cost shipping', 'costly shipping, low cost', 1],
+    ['هزینه ارسال', 'هزینه‌ی ارسال به ازمیر؛ ارسال‌ها رایگان نیست.', 1],
+    ['ارسال', 'ارسالی نداریم', 0],
+    ['KARGO ücreti', 'Kargo, ücreti: 45 lira', 1],
+    ['kargo', 'Kargolar yola çıktı', 0],
+    ['45 lira 2026', '2026: 145 lira', 1],
+    ['', 'anything', 0],
+    ['anything', '', 0],
+  ])('"%s" in "%s": %d', (query, text, share) => {
+    expect(termCoverage(query, text)).toBe(share);
+    // The same as comparing the two lists of words.
+    const wanted = [...new Set(tokenize(query))];
+    const present = tokenize(text);
+    expect(share).toBe(wanted.length ? wanted.filter((w) => present.includes(w)).length / wanted.length : 0);
   });
 });
 

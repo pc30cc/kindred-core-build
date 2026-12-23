@@ -25,14 +25,28 @@ export function tokenize(text: string): string[] {
     .filter((t) => t.length >= 3);
 }
 
-/** The share (0..1) of the query's distinct words the text has, however often it repeats them. */
+const LETTER = /[\p{L}\p{N}]/u;
+
+/** Whether a lowercased text has the word on its own, not inside a longer one. */
+function hasWord(lower: string, word: string): boolean {
+  for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + 1)) {
+    if (!LETTER.test(lower.charAt(at - 1)) && !LETTER.test(lower.charAt(at + word.length))) return true;
+  }
+  return false;
+}
+
+/**
+ * The share (0..1) of the query's distinct words the text has, however often
+ * it repeats them. The text is searched, not cut into words: whole articles
+ * are scored on every question.
+ */
 export function termCoverage(query: string, text: string): number {
   if (!text) return 0;
   const wanted = new Set(tokenize(query));
   if (wanted.size === 0) return 0;
-  const present = new Set(tokenize(text));
+  const lower = text.toLowerCase();
   let matched = 0;
-  for (const t of wanted) if (present.has(t)) matched += 1;
+  for (const word of wanted) if (hasWord(lower, word)) matched += 1;
   return matched / wanted.size;
 }
 

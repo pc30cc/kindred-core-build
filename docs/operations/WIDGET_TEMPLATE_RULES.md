@@ -354,6 +354,13 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   reply-time lines there). The state a browser without it keeps must read
   right (`templateRules.test.ts` checks every template stylesheet,
   `e2e/widgetHasFallback.spec.ts` the chat header).
+- A chat stylesheet's lengths are px, never `rem`: `rem` is the font size of
+  the customer's `<html>` (62.5% in many themes), also inside a shadow root,
+  so a part sized in it shrinks beside its px text. A custom property it
+  reads is one a stylesheet or script of the widget defines. A help article's
+  code block and table, wider than the panel, scroll in their own box: the
+  panel's scroller hides what is past its edge
+  (`templateSheets.test.ts`, `e2e/widgetHostPage.spec.ts`).
 - Avatars (owner, 2026-10-24): a person without a photo (an operator, a
   team member, an article's author) is the platform's person silhouette and
   the workspace without a logo its storefront (`shared/avatarGlyphs.ts`),
@@ -397,8 +404,11 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     ink), set on `.shell` (runtime.js `Util.readableAccent`), where a
     stylesheet resolves its `--wy-accent` (a custom property inherits its
     value: a token on `.panel` changes nothing below it). `default` and
-    `intl` wear them (`e2e/widgetAccentContrast.spec.ts`); t1 and t2
-    compute their own;
+    `intl` wear them (`e2e/widgetAccentContrast.spec.ts`), so whatever
+    stands on the accent there is `--wy-on-accent`, never white; t1 and t2
+    compute their own. The Smart Engagement bubble beside the launcher comes
+    before Core: until Core has set the ink, `smartClient.js` puts the same
+    dark one on the shell for a light colour;
   - on a phone the open panel is modal (`aria-modal`, Tab kept inside);
   - the operator's typing in `[data-typing-row]` / `[data-typing-label]`
     (shown 3.5 s per signal), which `default` draws visibly above its composer;

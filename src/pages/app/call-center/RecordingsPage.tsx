@@ -9,7 +9,7 @@ import { Play, Download, Link as LinkIcon, Mic, Video, AlertCircle } from 'lucid
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { formatDateTime } from '@/lib/date';
 import { useTranslation } from '@/i18n';
-import { recordingTypeLabel } from '@/features/calls/callLabels';
+import { isVideoRecording, recordingTypeLabel } from '@/features/calls/callLabels';
 import { LoadMoreRow } from '@/features/calls/callCenterUi';
 
 type WorkspaceRec = Awaited<
@@ -28,9 +28,6 @@ function fmtBytes(n?: number | null) {
   if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
-function isVideoRecording(t: string | null): boolean {
-  return t === 'composite' || t === 'individual';
-}
 
 function RecordingRow({
   workspaceId,
@@ -43,7 +40,7 @@ function RecordingRow({
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const isVideo = isVideoRecording(rec.recording_type);
+  const isVideo = isVideoRecording(rec.recording_type, rec.call?.call_type);
 
   async function load() {
     if (loading || url || !rec.has_storage) return;
@@ -115,7 +112,7 @@ function RecordingRow({
         <div className="min-w-0 flex-1">
           <div className="font-medium truncate">{visitor}</div>
           <div className="text-xs text-muted-foreground">
-            {when} · {recordingTypeLabel(t, rec.recording_type)} · {fmtDuration(rec.duration_seconds)} · {fmtBytes(rec.size_bytes)}
+            {when} · {recordingTypeLabel(t, isVideo ? rec.recording_type : 'audio_only')} · {fmtDuration(rec.duration_seconds)} · {fmtBytes(rec.size_bytes)}
           </div>
         </div>
         {!rec.has_storage ? (
@@ -170,7 +167,7 @@ export default function RecordingsPage() {
   const filtered = useMemo(() => {
     return list.recordings.filter((r) => {
       if (filter === 'all') return true;
-      const v = isVideoRecording(r.recording_type);
+      const v = isVideoRecording(r.recording_type, r.call?.call_type);
       return filter === 'video' ? v : !v;
     });
   }, [list.recordings, filter]);

@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, SwitchCamera } from 'lucide-react';
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, SwitchCamera, X, Phone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -26,10 +26,10 @@ const EXPANDED_PORTRAIT_W = 380;
 const EXPANDED_PORTRAIT_H = 640;
 
 export function FloatingOperatorCallWindow() {
-  const { surface, live, floatingMode, setFloatingMode, dockVisible, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
+  const { surface, live, loading, floatingMode, setFloatingMode, dockVisible, cancelInvite, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
   const i18n = useTranslation();
-  const safeT = (key: string, fallback: string): string => {
-    const value = (i18n.t as unknown as (k: string) => string)(key);
+  const safeT = (key: string, fallback: string, vars?: Record<string, string>): string => {
+    const value = (i18n.t as unknown as (k: string, v?: Record<string, string>) => string)(key, vars);
     return value && value !== key ? value : fallback;
   };
   const isVideo = surface.channel === 'video';
@@ -168,7 +168,41 @@ export function FloatingOperatorCallWindow() {
     setFloatingMode('docked');
   };
 
-  if (!showWindow) return null;
+  if (!showWindow) {
+    // An invitation being waited for (it rings and the microphone is open),
+    // or how it ended, while its conversation's card is not on screen.
+    const waiting = surface.phase === 'waiting';
+    if (dockVisible || (!waiting && surface.phase !== 'terminal')) return null;
+    const ChannelIcon = isVideo ? Video : Phone;
+    const text = waiting
+      ? (surface.contactName
+          ? safeT('inbox.callInvite.waitingFor', `Waiting for ${surface.contactName} to join…`, { name: surface.contactName })
+          : safeT('inbox.callInvite.waitingForVisitor', 'Waiting for visitor to join…'))
+      : surface.terminalStatus === 'expired' ? safeT('inbox.callSurface.terminalExpired', 'The visitor did not join in time.')
+      : surface.terminalStatus === 'declined' ? safeT('inbox.callSurface.terminalDeclined', 'The visitor declined the call.')
+      : surface.terminalStatus === 'cancelled' ? safeT('inbox.callSurface.terminalCancelled', 'Invitation cancelled.')
+      : safeT('inbox.callSurface.terminalFailed', 'Could not connect.');
+    return (
+      <div
+        role="status"
+        data-call-surface=""
+        className="fixed bottom-4 end-4 z-[70] flex max-w-[min(92vw,390px)] items-center gap-2 rounded-full border border-border bg-card/95 py-2 pe-2 ps-4 text-foreground shadow-elevated ring-1 ring-foreground/10 backdrop-blur-xl max-md:bottom-20"
+      >
+        <ChannelIcon className={cn('h-4 w-4 shrink-0 text-warning', waiting && 'animate-pulse')} aria-hidden="true" />
+        <span className="min-w-0 truncate text-[13px] font-semibold">{text}</span>
+        {waiting && (
+          <>
+            <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 rounded-full p-0" onClick={stop(dockToInbox)} aria-label={safeT('inbox.callSurface.returnInbox', 'Return to inbox')} title={safeT('inbox.callSurface.returnInbox', 'Return to inbox')}>
+              <PanelRightOpen className="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 rounded-full p-0 text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={loading} onClick={stop(cancelInvite)} aria-label={safeT('inbox.callSurface.cancel', 'Cancel invitation')} title={safeT('inbox.callSurface.cancel', 'Cancel invitation')}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+            </Button>
+          </>
+        )}
+      </div>
+    );
+  }
 
   const isMinimized = effectiveMode === 'minimized';
 

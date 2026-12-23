@@ -42,6 +42,7 @@ import {
   callInvitationsApi,
   type CallInvitation,
   type InvitationChannel,
+  type InvitationStatus,
 } from '@/lib/call-invitations-api';
 import { onInvitationChanged } from '@/lib/call-invitations-events';
 import { onCallEnded, type CallEndedEvent } from '@/lib/call-end-events';
@@ -52,6 +53,8 @@ import { fetchWorkspaceCallSettings } from '@/lib/workspace-calls-api';
 import { useLocalMediaPreview, type LocalPreviewState } from '@/hooks/useLocalMediaPreview';
 import { rtDebug } from '@/realtime/debug';
 import { toast } from '@/hooks/use-toast';
+import { useAuth } from '@/features/auth/AuthContext';
+import { useTranslation } from '@/i18n';
 import { startRingback, stopRingback } from './callSound';
 
 export type SurfacePhase = 'idle' | 'waiting' | 'connecting' | 'connected' | 'terminal';
@@ -100,6 +103,32 @@ export interface OperatorCallSurface {
 
 /** How long a hang-up waits for the server before it closes the room anyway. */
 const HANGUP_ANSWER_MS = 3_000;
+
+/** How often a waiting invitation is read, whatever realtime brings. */
+const WAITING_READ_MS = 4_000;
+
+/**
+ * The invitation this tab waits for, kept over a reload. Per tab: the same
+ * operator's other tabs and apps show it as sent, and only the one that sent
+ * it rings and joins (two would take each other's place in the call).
+ */
+const WAITING_KEY = 'operator-call-waiting';
+
+function readWaiting(): { id: string; contactName: string | null } | null {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(WAITING_KEY) || 'null');
+    return typeof saved?.id === 'string' ? { id: saved.id, contactName: saved.contactName ?? null } : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepWaiting(waiting: { id: string; contactName: string | null } | null): void {
+  try {
+    if (waiting) window.sessionStorage.setItem(WAITING_KEY, JSON.stringify(waiting));
+    else window.sessionStorage.removeItem(WAITING_KEY);
+  } catch { /* storage unavailable: a reload forgets the wait */ }
+}
 
 const INITIAL_SURFACE: OperatorCallSurface = {
   phase: 'idle',
@@ -165,7 +194,12 @@ export interface OperatorCallContextValue {
     channel: InvitationChannel;
     ttlSeconds: number;
   }): Promise<SendInviteResult>;
-  cancelInvite(): Promise<void>;
+  /**
+   * Cancel an invitation: the one given (a pending one a colleague sent, or
+   * this operator in another tab), else the one this tab waits for. When the
+   * visitor has just joined it, this tab's own goes on to the call.
+   */
+  cancelInvite(target?: CallInvitation): Promise<void>;
   /** Operator hangup (or close terminal early). */
   hangup(): Promise<void>;
   /** Close a terminal call UI without calling the hangup/end endpoint. */
@@ -197,6 +231,10 @@ export function useOperatorCallOptional(): OperatorCallContextValue | null {
 }
 
 export function OperatorCallProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  // Read before anything below can write it.
+  const [waitingBeforeReload] = useState(readWaiting);
   const [surface, setSurface] = useState<OperatorCallSurface>(INITIAL_SURFACE);
   const [creating, setCreating] = useState<InvitationChannel | null>(null);
   const [loading, setLoading] = useState(false);
@@ -429,58 +467,128 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     return () => { stopRingback('provider_unmount'); };
   }, []);
 
-  // ── Realtime subscription drives surface lifecycle for the active
-  //    invitation and updates the latestMap for every conversation.
-  useEffect(() => {
-    return onInvitationChanged((evt) => {
-      // Update latest map for the changed conversation.
-      setLatestMap((prev) => {
-        const cur = prev[evt.conversation_id] ?? null;
-        if (cur && cur.id === evt.invitation_id) {
-          return { ...prev, [evt.conversation_id]: { ...cur, status: evt.status } };
-        }
+  // What an invitation is now, however this side learned it (realtime, the
+  // read while waiting, the answer to a cancel): the list's row follows, and
+  // so does the surface when it is the active one.
+  const applyInvitationStatus = useCallback((evt: {
+    invitationId: string;
+    conversationId: string;
+    status: InvitationStatus;
+  }) => {
+    setLatestMap((prev) => {
+      const cur = prev[evt.conversationId] ?? null;
+      if (cur && cur.id === evt.invitationId && cur.status !== evt.status) {
+        return { ...prev, [evt.conversationId]: { ...cur, status: evt.status } };
+      }
+      return prev;
+    });
+    setSurface((prev) => {
+      if (!prev.invitation) return prev;
+      if (prev.invitation.id !== evt.invitationId) return prev;
+      if (
+        connectedInvitationIdRef.current === evt.invitationId &&
+        (prev.phase === 'connected' || prev.phase === 'connecting')
+      ) {
+        rtDebug('call', 'ignoring stale invitation event', {
+          invitation_id: evt.invitationId,
+          status: evt.status,
+          phase: prev.phase,
+        });
         return prev;
-      });
-      // Drive active surface lifecycle.
-      setSurface((prev) => {
-        if (!prev.invitation) return prev;
-        if (prev.invitation.id !== evt.invitation_id) return prev;
-        if (
-          connectedInvitationIdRef.current === evt.invitation_id &&
-          (prev.phase === 'connected' || prev.phase === 'connecting')
-        ) {
-          rtDebug('call', 'ignoring stale invitation event', {
-            invitation_id: evt.invitation_id,
-            status: evt.status,
-            phase: prev.phase,
-          });
-          return prev;
-        }
-        const status = evt.status;
-        if (status === 'pending') {
-          return { ...prev, invitation: { ...prev.invitation, status: 'pending' } };
-        }
-        if (status === 'joined') {
-          if (prev.phase !== 'waiting') return prev;
-          callLog('invitation joined', {
-            invitation_id: evt.invitation_id,
-            conversation_id: evt.conversation_id,
-          });
-          return {
-            ...prev,
-            phase: 'connecting',
-            invitation: { ...prev.invitation, status: 'joined' },
-          };
-        }
+      }
+      const status = evt.status;
+      if (status === 'pending') {
+        return { ...prev, invitation: { ...prev.invitation, status: 'pending' } };
+      }
+      if (status === 'joined') {
+        if (prev.phase !== 'waiting') return prev;
+        callLog('invitation joined', {
+          invitation_id: evt.invitationId,
+          conversation_id: evt.conversationId,
+        });
         return {
           ...prev,
-          phase: 'terminal',
-          invitation: { ...prev.invitation, status },
-          terminalStatus: status as Exclude<TerminalStatus, null | 'failed'>,
+          phase: 'connecting',
+          invitation: { ...prev.invitation, status: 'joined' },
         };
-      });
+      }
+      return {
+        ...prev,
+        phase: 'terminal',
+        invitation: { ...prev.invitation, status },
+        terminalStatus: status as Exclude<TerminalStatus, null | 'failed'>,
+      };
     });
   }, []);
+
+  // ── Realtime: the Inbox forwards the events of the conversation it shows.
+  useEffect(() => {
+    return onInvitationChanged((evt) => applyInvitationStatus({
+      invitationId: evt.invitation_id,
+      conversationId: evt.conversation_id,
+      status: evt.status,
+    }));
+  }, [applyInvitationStatus]);
+
+  // ── The invitation is read while this side waits: with another page or
+  //    another conversation open, or after a lost event, nothing else says
+  //    that the visitor joined, declined or let it expire.
+  const waitingInvitation = surface.phase === 'waiting' ? surface.invitation : null;
+  const waitingId = waitingInvitation?.id ?? null;
+  const waitingConversationId = waitingInvitation?.conversation_id ?? null;
+  useEffect(() => {
+    if (!waitingId || !waitingConversationId) return;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const next = () => { timer = setTimeout(() => { void read(); }, WAITING_READ_MS); };
+    const read = async () => {
+      let status: InvitationStatus = 'pending';
+      try {
+        status = (await callInvitationsApi.get(waitingId)).invitation.status;
+      } catch (err) {
+        // Deleted with its conversation: nobody can join it any more.
+        if ((err as { status?: number } | null)?.status === 404) status = 'cancelled';
+      }
+      if (over) return;
+      if (status === 'pending') next();
+      else applyInvitationStatus({ invitationId: waitingId, conversationId: waitingConversationId, status });
+    };
+    next();
+    return () => { over = true; if (timer) clearTimeout(timer); };
+  }, [waitingId, waitingConversationId, applyInvitationStatus]);
+
+  // ── After a reload the tab goes on waiting for the invitation it sent, or
+  //    joins the visitor who accepted it meanwhile.
+  const userId = user?.id ?? null;
+  const [restored, setRestored] = useState(waitingBeforeReload === null);
+  useEffect(() => {
+    if (restored || !waitingBeforeReload || !userId) return;
+    let over = false;
+    callInvitationsApi.get(waitingBeforeReload.id)
+      .then(({ invitation }) => {
+        if (over || invitation.created_by_user_id !== userId) return;
+        const inTime = Date.now() < new Date(invitation.expires_at).getTime();
+        if (!inTime || (invitation.status !== 'pending' && invitation.status !== 'joined')) return;
+        setLatestMap((prev) => ({ ...prev, [invitation.conversation_id]: invitation }));
+        setSurface((prev) => (prev.phase !== 'idle' ? prev : {
+          phase: invitation.status === 'joined' ? 'connecting' : 'waiting',
+          invitation,
+          channel: invitation.channel,
+          terminalStatus: null,
+          errorMessage: null,
+          conversationId: invitation.conversation_id,
+          contactName: waitingBeforeReload.contactName,
+          workspaceId: invitation.workspace_id,
+        }));
+      })
+      .catch(() => { /* the Inbox's card still shows it, with its Cancel */ })
+      .finally(() => { if (!over) setRestored(true); });
+    return () => { over = true; };
+  }, [restored, waitingBeforeReload, userId]);
+  useEffect(() => {
+    if (waitingId) keepWaiting({ id: waitingId, contactName: surface.contactName });
+    else if (restored) keepWaiting(null);
+  }, [waitingId, surface.contactName, restored]);
 
   // ── On 'connecting' phase → resolve token and connect media.
   useEffect(() => {
@@ -502,9 +610,19 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
         callSessionId = fresh?.call_session_id ?? null;
         if (hungUpInvitationIdRef.current === inv.id) {
           if (callSessionId) await callsApi.end(callSessionId, 'operator_ended').catch(() => undefined);
+          // Their join did not go through: nobody waits for another one.
+          else if (fresh?.status === 'pending') await callInvitationsApi.cancel(inv.id).catch(() => undefined);
           return;
         }
         if (cancelled) return;
+        if (!callSessionId && fresh?.status === 'pending') {
+          // Their join did not go through and the invitation is open again.
+          startedConnectInvitationIdRef.current = null;
+          setSurface((prev) => (prev.phase === 'connecting' && prev.invitation?.id === inv.id
+            ? { ...prev, phase: 'waiting', invitation: { ...prev.invitation, status: 'pending' } }
+            : prev));
+          return;
+        }
         if (!callSessionId) throw new Error('missing_call_session');
         callLog('resolved call_session_id', {
           invitation_id: inv.id,
@@ -628,7 +746,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       const code = err?.code ?? null;
       if (code !== 'plan_limit_reached') {
         toast({
-          title: 'Could not send invite',
+          title: t('inbox.callInvite.sendFailed'),
           description: err?.message || String(e),
           variant: 'destructive',
         });
@@ -638,32 +756,25 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       setCreating(null);
       setLoading(false);
     }
-  }, [creating, surface.phase, resetPerCallLifecycleRefs]);
+  }, [creating, surface.phase, resetPerCallLifecycleRefs, t]);
 
-  const cancelInvite = useCallback(async () => {
-    const target = surface.invitation;
+  const cancelInvite = useCallback(async (given?: CallInvitation) => {
+    const target = given ?? surface.invitation;
     if (!target || cancellingRef.current) return;
     cancellingRef.current = true;
     setLoading(true);
     try {
       const { invitation } = await callInvitationsApi.cancel(target.id);
-      if (surface.conversationId) {
-        setLatestMap((prev) => ({ ...prev, [surface.conversationId!]: invitation }));
-      }
-      setSurface((prev) => {
-        if (!prev.invitation || prev.invitation.id !== target.id) return prev;
-        if (prev.phase === 'connected') return prev;
-        return {
-          ...prev,
-          phase: 'terminal',
-          invitation: { ...prev.invitation, status: 'cancelled' },
-          terminalStatus: 'cancelled',
-        };
+      setLatestMap((prev) => ({ ...prev, [target.conversation_id]: invitation }));
+      applyInvitationStatus({
+        invitationId: target.id,
+        conversationId: target.conversation_id,
+        status: invitation.status,
       });
     } catch (caught) {
       const err = caught as { message?: string } | null;
       toast({
-        title: 'Could not cancel invitation',
+        title: t('inbox.callInvite.cancelFailed'),
         description: err?.message || String(err),
         variant: 'destructive',
       });
@@ -671,7 +782,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       cancellingRef.current = false;
       setLoading(false);
     }
-  }, [surface.invitation, surface.conversationId]);
+  }, [surface.invitation, applyInvitationStatus, t]);
 
   const stopSending = live.stopSending;
   const hangup = useCallback(async () => {
@@ -750,10 +861,12 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     const mm = Math.floor(lastEnded.duration_seconds / 60).toString().padStart(2, '0');
     const ss = (lastEnded.duration_seconds % 60).toString().padStart(2, '0');
     const who =
-      lastEnded.ended_by === 'visitor' ? 'Visitor ended the call' :
-      lastEnded.ended_by === 'operator' ? 'You ended the call' :
-      'Call ended';
+      lastEnded.ended_by === 'visitor' ? t('inbox.callSurface.endedByVisitor') :
+      lastEnded.ended_by === 'operator' ? t('inbox.callSurface.endedByOperator') :
+      t('inbox.callSurface.endedRemote');
     toast({ title: who, description: `${mm}:${ss}` });
+    // Once per ended call: a language picked meanwhile says it no second time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastEnded]);
 
   // Pass A — react to server-published call:ended events. When the

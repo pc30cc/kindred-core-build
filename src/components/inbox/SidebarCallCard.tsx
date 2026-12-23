@@ -508,14 +508,16 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
               {safeT('inbox.callSurface.activeOtherConvHint', 'End it before starting a new one')}
             </div>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 px-2 text-[10px]"
-            onClick={() => setFloatingMode('expanded')}
-          >
-            {safeT('inbox.callSurface.activeOpen', 'Open')}
-          </Button>
+          {surface.phase !== 'waiting' && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-[10px]"
+              onClick={() => setFloatingMode('expanded')}
+            >
+              {safeT('inbox.callSurface.activeOpen', 'Open')}
+            </Button>
+          )}
         </CardContent>
       </Card>
     );
@@ -560,7 +562,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
                 size="sm"
                 variant="ghost"
                 className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive shrink-0"
-                onClick={() => void cancelInvite()}
+                onClick={() => void cancelInvite(latest)}
                 disabled={loading}
                 aria-label={t('inbox.callInvite.cancel') || 'Cancel invitation'}
                 title={t('inbox.callInvite.cancel') || 'Cancel invitation'}

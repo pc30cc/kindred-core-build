@@ -5,7 +5,9 @@
  *  - the call is always on screen somewhere: docked in its own
  *    conversation's card, else in the window, whatever is opened meanwhile;
  *  - a hang-up is over in seconds even when the server does not answer;
- *  - a call this side cannot join is ended for the visitor too.
+ *  - a call this side cannot join is ended for the visitor too;
+ *  - a waiting invitation is followed wherever the operator is, over a
+ *    reload too, and a cancel ends as the server says the invitation is.
  *
  * @vitest-environment jsdom
  */
@@ -21,6 +23,10 @@ const h = vi.hoisted(() => ({
   end: vi.fn(),
   token: vi.fn(),
   getInvitation: vi.fn(),
+  cancel: vi.fn(),
+  list: vi.fn(),
+  toast: vi.fn(),
+  user: { id: 'me' },
   attached: [] as HTMLElement[],
 }));
 
@@ -36,21 +42,23 @@ vi.mock('@/hooks/useLiveKitCall', () => {
   return { useLiveKitCall: () => live };
 });
 const INVITATION = {
-  id: 'inv-1', workspace_id: 'ws-1', conversation_id: 'conv-1', channel: 'audio', status: 'pending',
+  id: 'inv-1', workspace_id: 'ws-1', conversation_id: 'conv-1', channel: 'audio', status: 'pending', created_by_user_id: 'me',
   expires_at: new Date(Date.now() + 300_000).toISOString(), call_session_id: null,
 };
 vi.mock('@/lib/call-invitations-api', () => ({
   callInvitationsApi: {
     create: async () => ({ invitation: INVITATION }),
     get: h.getInvitation,
-    listForConversation: async () => ({ invitations: [] }),
+    cancel: h.cancel,
+    listForConversation: h.list,
   },
 }));
 vi.mock('@/lib/calls-api', () => ({ callsApi: { end: h.end, token: h.token } }));
 vi.mock('@/lib/workspace-calls-api', () => ({ fetchWorkspaceCallSettings: async () => ({ overrides: {} }) }));
 vi.mock('@/hooks/useLocalMediaPreview', () => ({ useLocalMediaPreview: () => ({ stream: null, state: 'idle' }) }));
 vi.mock('@/features/calls/callSound', () => ({ startRingback: () => undefined, stopRingback: () => undefined }));
-vi.mock('@/hooks/use-toast', () => ({ toast: () => undefined, useToast: () => ({ toasts: [] }) }));
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: h.user }) }));
+vi.mock('@/hooks/use-toast', () => ({ toast: h.toast, useToast: () => ({ toasts: [] }) }));
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key, language: 'en' }) }));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspacePath: () => (path: string) => path }));
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'default' }) }));
@@ -91,14 +99,21 @@ function Panel({ open }: { open: string | null }) {
 // Accessible names take their time to find on a busy machine.
 vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const JOINED = { ...INVITATION, status: 'joined', call_session_id: 'call-1' };
+const answer = (over: Record<string, unknown>) => ({ invitation: { ...INVITATION, ...over } });
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-/** An invitation sent from conv-1 that the visitor accepts. */
-async function joined() {
+/** An invitation sent from conv-1. */
+async function invited() {
   const view = render(<Panel open="conv-1" />);
   await act(async () => {
     await api.sendInvite({ workspaceId: 'ws-1', conversationId: 'conv-1', contactName: 'Sara', channel: 'audio', ttlSeconds: 60 });
   });
+  return view;
+}
+/** ... that the visitor accepts. */
+async function joined() {
+  const view = await invited();
   await act(async () => {
     emitInvitationChanged({ workspace_id: 'ws-1', conversation_id: 'conv-1', invitation_id: 'inv-1', status: 'joined', channel: 'audio' });
   });
@@ -121,7 +136,12 @@ beforeEach(() => {
   h.stopSending.mockReset();
   h.end.mockReset().mockResolvedValue(SUMMARY);
   h.token.mockReset().mockResolvedValue({ ws_url: 'wss://lk.test', token: 'tok', turn: { urls: [] }, ice_policy: 'all' });
-  h.getInvitation.mockReset().mockResolvedValue({ invitation: { ...INVITATION, status: 'joined', call_session_id: 'call-1' } });
+  h.getInvitation.mockReset().mockResolvedValue({ invitation: JOINED });
+  h.cancel.mockReset().mockResolvedValue(answer({ status: 'cancelled' }));
+  h.list.mockReset().mockResolvedValue({ invitations: [] });
+  h.toast.mockReset();
+  h.user = { id: 'me' };
+  window.sessionStorage.clear();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -207,5 +227,148 @@ describe('a call this side cannot join', () => {
     await joined();
     expect(api.surface.terminalStatus).toBe('failed');
     expect(h.end).not.toHaveBeenCalled();
+  });
+});
+
+describe('a waiting invitation, away from its conversation', () => {
+  it('the visitor joins: this side joins too, with no realtime event', async () => {
+    h.getInvitation.mockResolvedValue(answer({}));
+    const view = await invited();
+    view.rerender(<Panel open={null} />);
+    await settle(9_000);
+    expect(api.surface.phase).toBe('waiting');
+    h.getInvitation.mockResolvedValue({ invitation: JOINED });
+    await settle(4_000);
+    expect(api.surface.phase).toBe('connected');
+    expect(h.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['declined', 'expired', 'cancelled'] as const)('%s: the wait is over, and says so', async (status) => {
+    h.getInvitation.mockResolvedValue(answer({ status }));
+    const view = await invited();
+    view.rerender(<Panel open={null} />);
+    await settle(4_000);
+    expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: status });
+    expect(screen.getByRole('status').textContent).not.toBe('');
+    await settle(4_000);
+    expect(api.surface.phase).toBe('idle');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a failed read is tried again; a deleted invitation ends the wait', async () => {
+    h.getInvitation.mockRejectedValueOnce(new Error('network'));
+    await invited();
+    await settle(4_000);
+    expect(api.surface.phase).toBe('waiting');
+    h.getInvitation.mockRejectedValueOnce(Object.assign(new Error('not_found'), { status: 404 }));
+    await settle(4_000);
+    expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: 'cancelled' });
+  });
+
+  it('is on screen with its Cancel and the way back', async () => {
+    h.getInvitation.mockResolvedValue(answer({}));
+    const view = await invited();
+    expect(screen.queryByRole('button', { name: 'Return to inbox' })).toBeNull();
+    view.rerender(<Panel open="conv-2" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Return to inbox' }));
+    expect(path).toBe('/acme/inbox?c=conv-1');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel invitation' })); });
+    expect(h.cancel).toHaveBeenCalledWith('inv-1');
+    expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: 'cancelled' });
+  });
+
+  it('a join that did not go through leaves this side waiting', async () => {
+    h.getInvitation.mockResolvedValue(answer({}));
+    await joined();
+    expect(api.surface).toMatchObject({ phase: 'waiting', terminalStatus: null });
+    h.getInvitation.mockResolvedValue({ invitation: JOINED });
+    await settle(4_000);
+    expect(api.surface.phase).toBe('connected');
+  });
+});
+
+describe('cancelling an invitation', () => {
+  it('the visitor has just joined: the call goes on', async () => {
+    h.cancel.mockResolvedValue({ invitation: JOINED });
+    await invited();
+    await act(async () => { await api.cancelInvite(); });
+    await settle();
+    expect(api.surface).toMatchObject({ phase: 'connected', terminalStatus: null });
+    expect(h.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends as the server says it is', async () => {
+    h.cancel.mockResolvedValue(answer({ status: 'declined' }));
+    await invited();
+    await act(async () => { await api.cancelInvite(); });
+    expect(api.surface).toMatchObject({ phase: 'terminal', terminalStatus: 'declined' });
+  });
+
+  it('a pending one this tab did not send is cancelled from the card', async () => {
+    h.list.mockResolvedValue({ invitations: [{ ...INVITATION, id: 'inv-9', created_by_user_id: 'colleague' }] });
+    render(<Panel open="conv-1" />);
+    await settle();
+    expect(api.surface.phase).toBe('idle');
+    h.cancel.mockResolvedValue(answer({ id: 'inv-9', status: 'cancelled' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel invitation' })); });
+    expect(h.cancel).toHaveBeenCalledWith('inv-9');
+    expect(api.latestForConversation('conv-1')?.status).toBe('cancelled');
+    expect(api.surface.phase).toBe('idle');
+  });
+
+  it('a refusal is said in the panel\'s language', async () => {
+    h.cancel.mockRejectedValue(new Error('update_failed'));
+    await invited();
+    await act(async () => { await api.cancelInvite(); });
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.callInvite.cancelFailed' }));
+    expect(api.surface.phase).toBe('waiting');
+  });
+});
+
+describe('a reload while waiting', () => {
+  /** The page as it comes back: another provider, the same tab. */
+  const reload = async () => { cleanup(); render(<Panel open={null} />); await settle(); };
+
+  it('goes on waiting, then joins the visitor', async () => {
+    await invited();
+    h.getInvitation.mockResolvedValue(answer({}));
+    await reload();
+    expect(api.surface).toMatchObject({ phase: 'waiting', conversationId: 'conv-1', contactName: 'Sara', workspaceId: 'ws-1' });
+    h.getInvitation.mockResolvedValue({ invitation: JOINED });
+    await settle(4_000);
+    expect(api.surface.phase).toBe('connected');
+  });
+
+  it('joins the visitor who accepted meanwhile', async () => {
+    await invited();
+    await reload();
+    expect(api.surface.phase).toBe('connected');
+  });
+
+  it.each([
+    ['ended', () => { h.getInvitation.mockResolvedValue(answer({ status: 'declined' })); }],
+    ['of long ago', () => { h.getInvitation.mockResolvedValue(answer({ status: 'joined', call_session_id: 'call-1', expires_at: new Date(Date.now() - 1000).toISOString() })); }],
+    ['of someone else signed in here before', () => { h.user = { id: 'other' }; }],
+  ] as const)('an invitation %s comes back as nothing, for good', async (_what, given) => {
+    await invited();
+    given();
+    await reload();
+    expect(api.surface.phase).toBe('idle');
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it('a call that was on is not joined again', async () => {
+    await joined();
+    await reload();
+    expect(api.surface.phase).toBe('idle');
+  });
+});
+
+describe('the end of a call', () => {
+  it.each([['visitor', 'endedByVisitor'], ['operator', 'endedByOperator'], ['system', 'endedRemote']] as const)('by the %s is said in the panel\'s language', async (by, key) => {
+    h.end.mockResolvedValue({ ...SUMMARY, ended_by: by });
+    await joined();
+    await act(async () => { await api.hangup(); });
+    expect(h.toast).toHaveBeenCalledWith({ title: `inbox.callSurface.${key}`, description: '00:05' });
   });
 });

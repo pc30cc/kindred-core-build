@@ -5,7 +5,8 @@ import { writeFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { bridgeConfig, bridgePool } from '../../server/services/widgetBridge/config.js';
 import { encryptPluginSecret, decryptPluginSecret } from '../../server/lib/pluginCrypto.js';
-import { iranRouteConfig, macRouteConfig, relayAgents, startBridgeEgress, viaMacHost } from './egress.js';
+import { iranRouteConfig, macRouteConfig, startBridgeEgress } from './egress.js';
+import { connectMacBrowser, macReachesProvider, macReady, watchMac, type MacBrowser } from './macBrowser.js';
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 
@@ -48,7 +49,7 @@ export function withSiteDeadline<T>(work: Promise<T>, ms: number, onTimeout: () 
 }
 
 /** The irreversible step is fenced and marked before touching the widget. */
-export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}) {
+export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}, routeLost: () => Promise<boolean> = async () => false) {
   const message = await store.next(contact);
   if (!message) return;
   let dispatching = false;
@@ -68,6 +69,10 @@ export async function sendNext(store: BridgeStore, contact: LeasedContact, adapt
     await store.finish(contact, message, posted ? 'sent' : 'uncertain', posted ? null : 'send_not_confirmed');
     onStep(posted ? 'sent' : 'failed');
   } catch (err) {
+    // The route went away (the Mac): nothing was sent and the site is not at
+    // fault, so its message goes back to the queue. Once it was dispatching it
+    // may have arrived: uncertain, as ever.
+    if (!dispatching && await routeLost()) { await store.requeue(contact, message); throw err; }
     await store.finish(contact, message, dispatching ? 'uncertain' : 'failed', safeError(err, contact.id));
     onStep('failed');
   }
@@ -91,14 +96,13 @@ export async function startWidgetBridgeWorker() {
   const egress = await startBridgeEgress({ iran, onIranHost: host => console.log(`[widget-bridge] ${host} goes through the Iran route`) });
   if (iran) console.log(`[widget-bridge] Iran route on (${iran.host}:${iran.port})`);
   // The routes a workspace may choose instead (owner, 2026-12-21): every
-  // connection through Iran only, or through the owner's Mac only.
+  // connection through Iran only, or the browser on the owner's Mac.
   const mac = macRouteConfig();
   const iranOnly = iran ? await startBridgeEgress({ only: iran }) : null;
-  const macOnly = mac ? await startBridgeEgress({ only: mac, onlyHosts: viaMacHost, iran }) : null;
   if (mac) console.log(`[widget-bridge] Mac route on (hub ${mac.host}:${mac.port})`);
   const routes: RouteAvailability = { iran: !!iran, mac: false };
   const egressFor = (contact: LeasedContact) =>
-    contact.egress_route === 'mac' ? macOnly : contact.egress_route === 'iran' ? iranOnly : egress;
+    contact.egress_route === 'iran' ? iranOnly : egress;
   let browser: Browser | undefined;
   let stopping = false;
   const stop = () => { stopping = true; };
@@ -120,6 +124,13 @@ export async function startWidgetBridgeWorker() {
       let heartbeat: ReturnType<typeof setInterval> | undefined;
       let error: string | null = null;
       let live: LiveView | undefined;
+      let remote: MacBrowser | undefined;
+      let unwatch: (() => void) | undefined;
+      const onMac = contact.egress_route === 'mac';
+      // The Mac's browser is gone, or the Mac cannot reach the provider: no
+      // site is at fault. Asked once per visit, when something failed.
+      let lost: Promise<boolean> | undefined;
+      const routeLost = () => lost ??= (async () => onMac && (!mac || !remote?.browser.isConnected() || !await macReachesProvider(mac)))();
       try {
         await withSiteDeadline((async () => {
           assertBridgeTarget(contact.url);
@@ -136,11 +147,20 @@ export async function startWidgetBridgeWorker() {
           const storageState = contact.session_envelope
             ? JSON.parse(decryptPluginSecret(contact.session_envelope, config.encryptionKey)) : undefined;
           // The workspace's route; claim() never hands out a site whose route is down.
-          const route = egressFor(contact);
-          if (!route) throw new Error('connection_stopped');
-          context = await browser!.newContext({ storageState, serviceWorkers: 'block', acceptDownloads: false, permissions: [], userAgent: bridgeUserAgent(browser!.version()),
-            // Loopback goes through the egress too, which refuses it.
-            proxy: { server: route.url, bypass: '<-loopback>' } });
+          const options = { storageState, serviceWorkers: 'block' as const, acceptDownloads: false, permissions: [] };
+          if (onMac) {
+            if (!mac) throw new Error('connection_stopped');
+            remote = await connectMacBrowser(mac);
+            // Its own proxy there opens public hosts only (browser.mjs).
+            context = await remote.browser.newContext({ ...options, userAgent: bridgeUserAgent(remote.browser.version(), 'mac') });
+            unwatch = watchMac(() => context!.cookies('https://goftino.com'), () => remote?.close());
+          } else {
+            const route = egressFor(contact);
+            if (!route) throw new Error('connection_stopped');
+            context = await browser!.newContext({ ...options, userAgent: bridgeUserAgent(browser!.version()),
+              // Loopback goes through the egress too, which refuses it.
+              proxy: { server: route.url, bypass: '<-loopback>' } });
+          }
           // Do not let popups create unbounded new pages. Network egress is
           // enforced below Chromium, including WebSockets and redirected frames.
           const page = await context.newPage();
@@ -183,34 +203,43 @@ export async function startWidgetBridgeWorker() {
             live.mark('reading');
             await syncReplies(store, contact, adapter, received);
           }
-          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step));
+          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step), routeLost);
           if (!stopped && !stopping && await store.alive(contact)) await persist();
         })(), SITE_BUDGET_MS, () => { stopped = true; void context?.close().catch(() => {}); });
       } catch (err) {
-        error = safeError(err, contact.id); live?.mark('failed'); await live?.capture(true);
-        // The Mac went away during the visit: the site is not at fault, so it
-        // is neither failed nor disabled; its message waits for the Mac.
-        if (contact.egress_route === 'mac' && mac && await relayAgents(mac) === 0) {
+        error = safeError(err, contact.id); live?.mark('failed');
+        // The Mac went away during the visit: the site is neither failed nor
+        // disabled, its message waits for the Mac.
+        if (await routeLost()) {
           routes.mac = false; error = null;
-          console.log(`[widget-bridge] contact ${contact.id} waits: the Mac route went away during the visit`);
-        }
+          console.log(`[widget-bridge] contact ${contact.id} waits: the Mac went away during the visit`);
+        } else await live?.capture(true);
       }
       finally {
         if (heartbeat) clearInterval(heartbeat);
         await live?.stop(error === null);
-        await context?.close().catch(() => {});
+        unwatch?.();
+        // Dropping the connection closes the Mac's pages; never wait on it.
+        if (remote) remote.close(); else await context?.close().catch(() => {});
         await store.release(contact, error).catch(() => {});
       }
     };
     let lastReap = 0;
     let lastHealth = 0;
     let lastRoutes = 0;
+    let askingMac = false;
     while (!stopping) {
       if (Date.now() - lastRoutes > 10000) {
         lastRoutes = Date.now();
-        const was = routes.mac;
-        routes.mac = mac ? await relayAgents(mac) > 0 : false;
-        if (mac && was !== routes.mac) console.log(`[widget-bridge] Mac route ${routes.mac ? 'connected' : 'not connected'}`);
+        // Asked beside the loop: an answer can take a while on a slow line.
+        // Not during a visit, which has its own watch.
+        if (mac && !askingMac && !active.size) {
+          askingMac = true;
+          void macReady(mac).then(ready => {
+            if (ready !== routes.mac) console.log(`[widget-bridge] Mac route ${ready ? 'connected' : 'not connected'}`);
+            routes.mac = ready;
+          }).finally(() => { askingMac = false; });
+        }
         await store.reportRoutes(routes).catch(() => {});
       }
       if (!browser.isConnected()) throw new Error('browser_disconnected');
@@ -236,7 +265,6 @@ export async function startWidgetBridgeWorker() {
     await Promise.allSettled(active.values());
     await egress.close();
     await iranOnly?.close();
-    await macOnly?.close();
     await bridgePool().end();
     process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop);
   }

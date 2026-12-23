@@ -4,35 +4,37 @@ Since 2026-12-21 (owner) a workspace's widget bridge can send from the owner's
 Mac. Goftino's firewall refused both host.respok.app and the Iran relay, and
 Goftino said another address may be used; the Mac reaches it.
 
-The browser stays the server's (the same Chromium, the same worker 42): only
-its connections leave from the Mac. The Mac sits behind a home router, so it
-cannot be dialled: its agent dials out to a hub on host.respok.app and keeps a
-few idle connections waiting there.
+Since 2026-12-23 (owner: "everything from the Mac") the browser runs on the Mac
+too. Until then the server's browser borrowed the Mac's connection for
+Goftino's hosts, so every byte went Goftino → Mac → server: Goftino's chat
+script took 11 s, its launcher showed and the chat never opened in time. Now
+the worker (42) only drives the Mac's Chromium: sites open and messages leave
+from the Mac, and the list, the messages, their results and every key stay on
+the server. The Mac sits behind a home router, so it cannot be dialled: its
+agent dials out to a hub on host.respok.app and keeps a few idle connections
+waiting there.
 
 ```
-Chromium ─▶ worker egress ─TLS─▶ hub 10.0.1.1:8792 ─(Mac's idle connection)─▶ Mac agent ─TCP─▶ site:443
-                                  hub 0.0.0.0:8791 ◀─TLS── Mac agent dials out
+worker ─TLS─▶ hub 10.0.1.1:8792 ─(Mac's idle connection)─▶ agent.mjs ─▶ browser.mjs ─▶ Chromium ─▶ site:443
+              hub 0.0.0.0:8791 ◀─TLS── the agent dials out
 ```
 
 ## Choosing the route
 
 Panel → Widget bridge → "Send and live view" → "Send from": this server (the
-default: direct, Iran as a fallback, as before), the Iran server (every site
-through Iran) or the Mac. The Mac route sends only the hosts that refuse the
-servers through the Mac (`MAC_ROUTE_HOSTS` in `worker/widget-bridge/egress.ts`:
-`goftino.com` and `www.goftino.com`, not Goftino's script and socket hosts, which
-answer the servers); the sites themselves and everything else go
-as with "this server" (direct, Iran as a fallback), so pages load at the
-server's speed and a site that does not answer the Mac still opens. It is
+default: direct, Iran as a fallback), the Iran server (every site through
+Iran) or the Mac (the browser there; no fallback). It is
 `widget_bridge_settings.egress_route`; saving it stops nothing, so a running
 campaign goes on through the new route from its next site. Next to each forced
 route the panel shows "Connected" when the worker saw it work in the last
-minute (`widget_bridge_routes`, written by the worker every 10 s).
+minute (`widget_bridge_routes`, written by the worker every 10 s). For the Mac
+that means its browser answers and it reaches `www.goftino.com`.
 
-While the chosen route is down (the Mac asleep or off), the worker hands out
+While the Mac is down (asleep, off, or its internet is), the worker hands out
 none of that workspace's sites: they wait, nothing fails and no contact is
-disabled. A site whose visit loses the Mac midway is released without an
-error and tried again once the Mac is back.
+disabled. A visit that loses the Mac midway is released without an error and
+its message goes back to the queue, unless it was already being sent
+(`uncertain`). The Mac must stay awake with its lid open while a campaign runs.
 
 ## Pieces
 
@@ -46,15 +48,18 @@ error and tried again once the Mac is back.
 - `agent.mjs` (the Mac, LaunchAgent `ai.webyar.bridge-mac-agent`, files in
   `~/.webyar-bridge-mac/`). It pins the hub's certificate, sends its token
   only after the pin matched, and opens only port 443 of public host names
-  whose every address is public (never the Mac's own network).
+  whose every address is public (`guard.mjs`; never the Mac's own network), and
+  the browser below under the name `browser.webyar.internal`.
+- `browser.mjs` (the Mac, LaunchAgent `ai.webyar.bridge-mac-browser`, same
+  folder): Playwright's Chromium and its control server on 127.0.0.1, whose
+  random path is in `browser.json` (0600). Chromium's own connections pass the
+  same public-hosts-only check. `playwright-core` must be the worker's version
+  (`worker/widget-bridge/package.json`): bump them together.
 - Worker 42's settings (Coolify, never committed):
   `WIDGET_BRIDGE_MAC_RELAY_URL` = `https://10.0.1.1:8792`,
   `WIDGET_BRIDGE_MAC_RELAY_TOKEN` (the hub's `worker-token`),
   `WIDGET_BRIDGE_MAC_RELAY_SHA256` (the hub certificate's SHA-256). Without all
   three the Mac route never shows "Connected".
-
-The page's TLS runs end to end inside the tunnel: neither the hub nor the Mac
-sees more than the host name.
 
 ## Setting it up
 
@@ -79,12 +84,16 @@ On the Mac (Node 18 or later):
 
 ```sh
 mkdir -p ~/.webyar-bridge-mac && chmod 700 ~/.webyar-bridge-mac
-cp agent.mjs ~/.webyar-bridge-mac/
+cp agent.mjs guard.mjs browser.mjs ~/.webyar-bridge-mac/
 openssl rand -hex 32 > ~/.webyar-bridge-mac/token && chmod 600 ~/.webyar-bridge-mac/token
 tr -d '\n' < ~/.webyar-bridge-mac/token | shasum -a 256 | cut -c1-64   # → the hub's agent.sha256
 sed -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v node)#" -e "s#__PIN__#<pin>#" \
   ai.webyar.bridge-mac-agent.plist > ~/Library/LaunchAgents/ai.webyar.bridge-mac-agent.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.webyar.bridge-mac-agent.plist
+cd ~/.webyar-bridge-mac && npm install --no-save playwright-core@1.58.2 && npx playwright-core install chromium-headless-shell
+sed -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v node)#" \
+  ai.webyar.bridge-mac-browser.plist > ~/Library/LaunchAgents/ai.webyar.bridge-mac-browser.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.webyar.bridge-mac-browser.plist
 ```
 
 The Mac's token never leaves the Mac; only its hash goes to the hub.
@@ -92,6 +101,7 @@ The Mac's token never leaves the Mac; only its hash goes to the hub.
 ## Turning it off
 
 Pick "This server" in the panel. To remove it: on the Mac
-`launchctl bootout gui/$(id -u)/ai.webyar.bridge-mac-agent`; on the host
+`launchctl bootout gui/$(id -u)/ai.webyar.bridge-mac-agent` and the same for
+`ai.webyar.bridge-mac-browser`; on the host
 `systemctl disable --now webyar-bridge-mac-hub`; remove the three settings
 from worker 42.

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The bridge's browser on the Mac (README.md). __HOME__ and __NODE__ are
+     filled in on install. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.webyar.bridge-mac-browser</string>
+  <key>ProgramArguments</key>
+  <array><string>__NODE__</string><string>__HOME__/.webyar-bridge-mac/browser.mjs</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>BROWSER_STATE_FILE</key><string>__HOME__/.webyar-bridge-mac/browser.json</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>__HOME__/.webyar-bridge-mac/browser.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.webyar-bridge-mac/browser.log</string>
+</dict>
+</plist>

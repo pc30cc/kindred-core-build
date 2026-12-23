@@ -22,7 +22,8 @@
 //   the agent. The agent's first line is `AGENT <token>`; the hub keeps only
 //   the token's SHA-256 (agent.sha256), so the Mac's token never left the Mac.
 //   Then the hub sends `PING` every 20 s and, for a tunnel, `CONNECT <host>`;
-//   the agent answers `OK` (then raw bytes) or `ERR <code>`.
+//   the agent answers `OK` (then raw bytes) or `ERR <code>`. A connection that
+//   answers no `PING` for 50 s is dropped.
 // - The host is checked by the agent too (a public name, port 443, public
 //   addresses only), so the Mac's own network is never reachable.
 //
@@ -56,7 +57,7 @@ const peer = socket => (socket.remoteAddress || '').replace(/^::ffff:/, '');
 const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 const hostPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
 
-/** Idle connections the Mac opened, oldest first. */
+/** Idle connections the Mac opened. */
 const idle = [];
 let open = 0;
 const waiters = [];
@@ -65,12 +66,15 @@ const offer = conn => {
   if (waiter) return waiter(conn);
   if (idle.length >= maxIdle) { conn.end(); return; }
   idle.push(conn);
+  conn.socket.on('data', conn.heard);
+  conn.socket.resume();
 };
 const drop = conn => { const i = idle.indexOf(conn); if (i >= 0) idle.splice(i, 1); };
 /** An idle Mac connection, waiting up to `ms` for one. */
 const takeAgent = ms => new Promise(resolve => {
-  const conn = idle.shift();
-  if (conn) return resolve(conn);
+  // The newest: after the Mac's line dropped, older ones may be dead.
+  const conn = idle.pop();
+  if (conn) { conn.socket.off('data', conn.heard); return resolve(conn); }
   const timer = setTimeout(() => { const i = waiters.indexOf(waiter); if (i >= 0) waiters.splice(i, 1); resolve(null); }, ms);
   const waiter = c => { clearTimeout(timer); resolve(c); };
   waiters.push(waiter);
@@ -93,8 +97,14 @@ const agents = tls.createServer({ key, cert, minVersion: 'TLSv1.2' }, socket => 
     const match = /^AGENT (\S+)\r?$/.exec(buffer.slice(0, end));
     if (!match || !timingSafeEqual(sha(match[1]), agentHash)) { log('refused agent', peer(socket)); return socket.destroy(); }
     socket.write('READY\n');
-    const ping = setInterval(() => socket.write('PING\n'), 20_000);
-    const conn = { socket, ping, end: () => { clearInterval(ping); socket.destroy(); } };
+    // A Mac whose line dropped leaves its connections open here for minutes:
+    // one that answered no PING for 50 s is dead, not waiting.
+    let heardAt = Date.now();
+    const ping = setInterval(() => {
+      if (Date.now() - heardAt > 50_000) return socket.destroy();
+      socket.write('PING\n');
+    }, 20_000);
+    const conn = { socket, ping, heard: () => { heardAt = Date.now(); }, end: () => { clearInterval(ping); socket.destroy(); } };
     socket.once('close', () => { clearInterval(ping); drop(conn); });
     offer(conn);
   };
@@ -123,12 +133,15 @@ const viaMac = (conn, host) => new Promise((resolve, reject) => {
       socket.off('data', onData);
       if (line !== 'OK') return fail(line.startsWith('ERR ') ? line.slice(4, 40) : 'mac_refused');
       settled = true;
+      // Paused until it is piped: bytes put back on a flowing socket are lost.
+      socket.pause();
       if (buffer.length) socket.unshift(buffer);
       return resolve(socket);
     }
     if (buffer.length > 1024) fail('mac_refused');
   };
   socket.on('data', onData);
+  socket.resume();
   socket.once('close', () => fail('mac_closed'));
   socket.write(`CONNECT ${host}\n`);
 });

@@ -11,13 +11,14 @@
 // - Port 443 and a public host name only; the name is resolved HERE and every
 //   address must be public unicast (never the Mac's network, loopback,
 //   link-local, CGNAT or reserved ranges).
+// - The one exception is `browser.webyar.internal`: the bridge's own browser on
+//   this Mac (browser.mjs), which the worker drives.
 // - At most AGENT_MAX_TUNNELS tunnels, 10 s to connect, 90 s idle.
 //
 // No dependency beyond Node. Never logs the token.
 import { readFileSync } from 'node:fs';
-import { lookup } from 'node:dns/promises';
 import tls from 'node:tls';
-import net from 'node:net';
+import { connectTo, dial } from './guard.mjs';
 
 const env = process.env;
 const hub = new URL(env.AGENT_HUB_URL || 'https://5.39.70.213:8791');
@@ -29,36 +30,20 @@ if (!/^[0-9a-f]{64}$/.test(pin)) throw new Error('AGENT_HUB_SHA256 is not a SHA-
 if (token.length < 32) throw new Error('token too short');
 const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 
-const blocked = new net.BlockList();
-for (const [address, prefix] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
-  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
-]) blocked.addSubnet(address, prefix, 'ipv4');
-const publicV6 = new net.BlockList();
-publicV6.addSubnet('2000::', 3, 'ipv6');
-const v6Reserved = new net.BlockList();
-for (const [address, prefix] of [['2001:db8::', 32], ['2002::', 16], ['2001::', 32]]) v6Reserved.addSubnet(address, prefix, 'ipv6');
-const isPublic = (address, family) => family === 4
-  ? !blocked.check(address, 'ipv4')
-  : publicV6.check(address, 'ipv6') && !v6Reserved.check(address, 'ipv6');
-const hostPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
-
 let idle = 0;
 let open = 0;
 let failures = 0;
 
-/** host:443 from this Mac, after the name and every address were checked. */
-async function dial(host) {
-  if (!hostPattern.test(host)) throw new Error('target');
-  const answers = await lookup(host, { all: true }).catch(() => { throw new Error('dns'); });
-  if (!answers.length || answers.some(a => !isPublic(a.address, a.family))) throw new Error('address');
-  return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: answers[0].address, family: answers[0].family, port: 443 });
-    const timer = setTimeout(() => { socket.destroy(); reject(new Error('timeout')); }, 10_000);
-    socket.once('error', () => { clearTimeout(timer); socket.destroy(); reject(new Error('connect')); });
-    socket.once('connect', () => { clearTimeout(timer); socket.removeAllListeners('error'); resolve(socket); });
-  });
+/**
+ * The browser on this Mac (browser.mjs), under a name no site can have. The
+ * tunnel's first line is `WS <path>`, the control server's path of this start.
+ */
+const BROWSER_HOST = 'browser.webyar.internal';
+async function openTarget(host) {
+  if (host !== BROWSER_HOST) return { upstream: await dial(host), prelude: '' };
+  let state;
+  try { state = JSON.parse(readFileSync(env.AGENT_BROWSER_STATE_FILE, 'utf8')); } catch { throw new Error('no_browser'); }
+  return { upstream: await connectTo({ host: '127.0.0.1', port: state.port }), prelude: `WS ${state.path}\n` };
 }
 
 /** One idle connection to the hub, until it carries a tunnel or dies. */
@@ -92,13 +77,13 @@ function connect() {
       clearInterval(watchdog);
       release();
       if (open >= maxTunnels) { socket.end('ERR busy\n'); return; }
-      let upstream;
-      try { upstream = await dial(match[1].toLowerCase()); }
+      let upstream, prelude;
+      try { ({ upstream, prelude } = await openTarget(match[1].toLowerCase())); }
       catch (err) { socket.end(`ERR ${err.message}\n`); return; }
       open++;
       let closed = false;
       const done = () => { if (!closed) { closed = true; open--; } };
-      socket.write('OK\n');
+      socket.write(`OK\n${prelude}`);
       if (buffer.length) upstream.write(Buffer.from(buffer, 'latin1'));
       upstream.setTimeout(90_000, () => upstream.destroy());
       socket.setTimeout(90_000, () => socket.destroy());

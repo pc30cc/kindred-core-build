@@ -151,6 +151,12 @@ export class BridgeStore {
       [message.id, contact.id, this.appId, this.workerId, contact.generation]);
     return rows.length > 0;
   }
+  /** Back to the queue: the route went away before anything was sent. */
+  async requeue(contact: LeasedContact, message: StoredBridgeMessage) {
+    await this.db.query(`UPDATE widget_bridge_messages m SET delivery='queued',error=NULL FROM widget_bridge_contacts c
+      WHERE m.id=$1 AND m.delivery='preparing' AND c.id=m.contact_id AND c.id=$2 AND c.app_id=$3 AND c.lease_owner=$4 AND c.generation=$5`,
+      [message.id, contact.id, this.appId, this.workerId, contact.generation]);
+  }
   async finish(contact: LeasedContact, message: StoredBridgeMessage, delivery: 'sent' | 'failed' | 'uncertain', error: string | null = null) {
     await this.db.query(`WITH finished AS (UPDATE widget_bridge_messages m SET delivery=$1,error=$2,
       delivered_at=CASE WHEN $1 IN ('sent','uncertain') THEN now() ELSE NULL END FROM widget_bridge_contacts c

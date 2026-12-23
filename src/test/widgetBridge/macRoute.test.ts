@@ -6,7 +6,9 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { macRouteConfig, openIranTunnel, relayAgents, startBridgeEgress, viaMacHost, type RelayRoute } from '../../../worker/widget-bridge/egress.js';
+import { macRouteConfig, openIranTunnel, relayAgents, startBridgeEgress, type RelayRoute } from '../../../worker/widget-bridge/egress.js';
+import { openMacBrowserTunnel, watchMac } from '../../../worker/widget-bridge/macBrowser.js';
+import { sendNext } from '../../../worker/widget-bridge/index.js';
 import { pageHasWidgetTrace } from '../../../worker/widget-bridge/adapters.js';
 
 const closers: Array<() => Promise<void> | void> = [];
@@ -46,31 +48,33 @@ describe('widget bridge Mac route: worker side', () => {
   });
 });
 
-describe('widget bridge Mac route: only the hosts that refuse the servers', () => {
-  it('sends Goftino through the Mac and the site itself as usual', async () => {
-    expect(viaMacHost('goftino.com')).toBe(true);
-    expect(viaMacHost('www.goftino.com')).toBe(true);
-    // Goftino's script and socket hosts answer the servers: never slowed by the Mac.
-    expect(viaMacHost('cdn2.goftino.com')).toBe(false);
-    expect(viaMacHost('ws5.goftino.com')).toBe(false);
-    expect(viaMacHost('notgoftino.com')).toBe(false);
-    expect(viaMacHost('shop.example.ir')).toBe(false);
-    const route: RelayRoute = { host: '10.0.1.1', port: 8792, token: 't'.repeat(48), sha256: 'cd'.repeat(32) };
-    const tunnel = vi.fn(async () => { throw new Error('mac_closed'); });
-    const direct = vi.fn(async () => { throw new Error('direct_timeout'); });
-    const egress = await startBridgeEgress({ only: route, onlyHosts: viaMacHost, tunnel, direct, resolve: (async () => [{ address: '93.184.216.34', family: 4 }]) as never });
-    closers.push(() => egress.close());
-    const ask = (authority: string) => new Promise<void>(resolve => {
-      const socket = net.connect(Number(new URL(egress.url).port), '127.0.0.1', () => socket.write(`CONNECT ${authority} HTTP/1.1\r\n\r\n`));
-      socket.on('data', () => {}); socket.on('close', () => resolve());
-    });
-    await ask('www.goftino.com:443');
-    expect(tunnel).toHaveBeenCalledWith(route, 'www.goftino.com');
-    expect(direct).not.toHaveBeenCalled();
-    tunnel.mockClear();
-    await ask('shop.example.ir:443');
-    expect(direct).toHaveBeenCalledTimes(1);
-    expect(tunnel).not.toHaveBeenCalled();
+describe('widget bridge Mac route: losing the Mac', () => {
+  const message = { id: 'm1', body: 'hi', required_provider: null };
+  const contact = { id: 'c1', url: 'https://shop.example.ir/', identity: {} } as never;
+  const run = async (failAt: 'prepare' | 'send', lost: boolean) => {
+    const calls: string[] = [];
+    const store = { next: async () => message, dispatch: async () => true, requeue: async () => { calls.push('requeue'); },
+      finish: async (_c: unknown, _m: unknown, delivery: string) => { calls.push(delivery); } } as never;
+    const fail = async () => { throw new Error('Target closed'); };
+    const adapter = { provider: 'goftino', prepare: failAt === 'prepare' ? fail : async () => {}, send: fail, receive: async () => [] } as never;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await sendNext(store, contact, adapter, async () => {}, () => {}, () => {}, async () => lost).catch(() => calls.push('thrown'));
+    warn.mockRestore();
+    return calls;
+  };
+  it('puts an unsent message back in the queue and never blames the site', async () => {
+    expect(await run('prepare', true)).toEqual(['requeue', 'thrown']);
+    expect(await run('prepare', false)).toEqual(['failed']);
+  });
+  it('never sends again a message that was already leaving', async () => {
+    expect(await run('send', true)).toEqual(['uncertain']);
+  });
+  it('drops a line that stops answering', async () => {
+    const onLost = vi.fn();
+    const stop = watchMac(() => new Promise(() => {}), onLost, 5, 20);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    stop();
+    expect(onLost).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -114,7 +118,7 @@ describe.skipIf(!hasOpenssl)('widget bridge Mac route: hub and agent', () => {
       HUB_WORKER_PORT: String(workerPort), HUB_AGENT_PORT: String(agentPort), HUB_WORKER_NETWORK: '127.0.0.0/8' } }));
     await new Promise(resolve => setTimeout(resolve, 500));
     children.push(spawn(node, ['deploy/bridge-mac-route/agent.mjs'], { stdio: 'ignore', env: { ...process.env, AGENT_HUB_URL: `https://127.0.0.1:${agentPort}`,
-      AGENT_HUB_SHA256: sha256, AGENT_TOKEN_FILE: join(dir, 'agent-token'), AGENT_IDLE: '3' } }));
+      AGENT_HUB_SHA256: sha256, AGENT_TOKEN_FILE: join(dir, 'agent-token'), AGENT_IDLE: '3', AGENT_BROWSER_STATE_FILE: join(dir, 'browser.json') } }));
     route = { host: '127.0.0.1', port: workerPort, token: workerToken, sha256 };
   }, 20000);
   afterAll(() => { for (const child of children) child.kill(); rmSync(dir, { recursive: true, force: true }); });
@@ -138,5 +142,21 @@ describe.skipIf(!hasOpenssl)('widget bridge Mac route: hub and agent', () => {
     await expect(openIranTunnel(route, 'nothing.invalid')).rejects.toThrow('iran_route_refused');
     await expect(openIranTunnel({ ...route, token: 'y'.repeat(64) }, 'example.com')).rejects.toThrow('iran_route_refused');
     expect(await waitAgents(3)).toBe(true);
+  });
+
+  it('opens the Mac’s browser by its own name, with the path of its last start', async () => {
+    expect(await waitAgents(3)).toBe(true);
+    await expect(openMacBrowserTunnel(route)).rejects.toThrow('iran_route_refused');
+    const control = net.createServer(socket => { socket.on('error', () => {}); socket.on('data', chunk => socket.write(`echo ${chunk}`)); });
+    await new Promise<void>(resolve => control.listen(0, '127.0.0.1', resolve));
+    closers.push(() => { control.close(); });
+    const path = `/${'ab'.repeat(24)}`;
+    writeFileSync(join(dir, 'browser.json'), JSON.stringify({ port: (control.address() as net.AddressInfo).port, path }));
+    const opened = await openMacBrowserTunnel(route);
+    closers.push(() => { opened.socket.destroy(); });
+    expect(opened.path).toBe(path);
+    const answer = new Promise<string>(resolve => opened.socket.once('data', chunk => resolve(String(chunk))));
+    opened.socket.resume(); opened.socket.write('hello');
+    expect(await answer).toBe('echo hello');
   });
 });

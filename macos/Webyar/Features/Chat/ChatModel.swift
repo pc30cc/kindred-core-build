@@ -421,6 +421,13 @@ final class ChatModel {
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let file = pendingFile
         guard !body.isEmpty || file != nil, let ws = app.workspace else { return }
+        // A placeholder nothing could fill (a typo, an unknown name) is said here instead of being
+        // read by the visitor; the draft stays to be put right. The AI writes its own words.
+        let leftover = aiMode ? [] : CannedText.unresolved(in: body)
+        guard leftover.isEmpty else {
+            notice = Notice(severity: .warning, message: app.strings.get("unresolvedPlaceholder", ["placeholders": leftover.joined(separator: " ")]))
+            return
+        }
         sentCount += 1
         if aiMode {
             // One say-now at a time: a second Enter while the first is out would reach the visitor twice.
@@ -785,7 +792,13 @@ final class ChatModel {
     }
 
     func useCanned(_ r: CannedResponse) {
-        draft = r.body
+        draft = CannedText.interpolate(r.body, CannedText.Context(
+            contactName: conversation?.contacts?.name,
+            contactEmail: conversation?.contacts?.email,
+            workspaceName: app.workspace?.name,
+            agentName: app.user?.fullName,
+            agentEmail: app.user?.email
+        ))
         guard let ws = app.workspace else { return }
         Task { try? await app.api.trackCannedUse(r.id, workspaceId: ws.id) }
     }

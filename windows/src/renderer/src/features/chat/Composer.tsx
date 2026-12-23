@@ -5,7 +5,7 @@ import { api } from '@/api/client'
 import type { CannedResponse } from '@/api/types'
 import { useApp } from '@/store/app'
 import { useT } from '@/hooks/useT'
-import { interpolate, type CannedContext } from '@/lib/canned'
+import { interpolate, unresolvedPlaceholders, type CannedContext } from '@/lib/canned'
 import { fileSize, voiceTime } from '@/lib/format'
 import { Dialog, IconButton, Menu, Popover, Spinner, TextField } from '@/components/ui'
 import { cx } from '@/lib/cx'
@@ -178,6 +178,13 @@ export function Composer({
       return
     }
     if ((!body && files.length === 0) || sending) return
+    // A placeholder nothing could fill (a typo, an unknown name) is said here
+    // instead of being read by the visitor; the text stays to be put right.
+    const leftover = canned ? unresolvedPlaceholders(body) : []
+    if (leftover.length) {
+      toast.error(t('unresolvedPlaceholder'), { description: t('unresolvedPlaceholderBody', { placeholders: leftover.join(' ') }) })
+      return
+    }
     const toSend = files
     setText('')
     setFiles([])

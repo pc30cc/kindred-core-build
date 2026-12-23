@@ -586,6 +586,14 @@ public sealed partial class ChatView : UserControl
             if (body.Length > 0) await SayNowAsync(id, body);
             return;
         }
+        // A placeholder nothing could fill (a typo, an unknown name) is said here instead
+        // of being read by the visitor; the text stays to be put right.
+        var leftover = CannedText.Unresolved(body);
+        if (leftover.Count > 0)
+        {
+            ShowError(Host.Strings.Get("unresolvedPlaceholder", "placeholders", string.Join(" ", leftover)));
+            return;
+        }
         Composer.Text = string.Empty;
         ClearPendingFile();
         var replyTo = _replyTo;
@@ -950,7 +958,12 @@ public sealed partial class ChatView : UserControl
     {
         if (e.ClickedItem is not ShortcutItem item) return;
         ShortcutsFlyout.Hide();
-        Composer.Text = item.Response.Body;
+        Composer.Text = CannedText.Interpolate(item.Response.Body, new CannedContext(
+            _conversation?.Contacts?.Name,
+            _conversation?.Contacts?.Email,
+            Host.Workspace?.Name,
+            Host.User?.FullName,
+            Host.User?.Email));
         Composer.SelectionStart = Composer.Text.Length;
         Composer.Focus(FocusState.Programmatic);
         if (Host.Workspace is { } ws) _ = TrackAsync(item.Response.Id, ws.Id);

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { InboxRealtimeEvent } from '@/api/types'
 import { realtimeAllowed, setRealtimeConnected } from './pollBudget'
 
@@ -31,6 +31,8 @@ export function useInboxRealtime(workspaceId: string | null): void {
     let ws: WebSocket | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     let attempt = 0
+    /** Subscribed, and its loss not said yet: a renewal that fails loses the socket before it as well. */
+    let live = false
     const seen = new Set<string>()
 
     const later = (ms: number, intent: 'refresh' | 'reconnect') => {
@@ -65,8 +67,10 @@ export function useInboxRealtime(workspaceId: string | null): void {
         channel = sub.channel
         subToken = sub.token
         expiresAt = Math.min(conn.expires_at ?? Infinity, sub.expires_at ?? Infinity)
-      } catch {
-        retry()
+      } catch (e) {
+        // A role without an Inbox is refused the channel (403): polling carries on, and the role may change.
+        if (e instanceof ApiError && e.status === 403) later(POLICY_RETRY_MS, 'reconnect')
+        else retry()
         return
       }
       if (cancelled) return
@@ -75,7 +79,6 @@ export function useInboxRealtime(workspaceId: string | null): void {
       const socket = new WebSocket(url)
       ws = socket
       let id = 0
-      let subscribed = false
       const send = (frame: object) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify(frame))
 
       socket.onopen = () => send({ id: ++id, connect: { token: connectToken, name: 'webyar-desktop' } })
@@ -104,7 +107,7 @@ export function useInboxRealtime(workspaceId: string | null): void {
           }
           if (frame.id === 2 && frame.subscribe) {
             attempt = 0
-            subscribed = true
+            live = true
             setRealtimeConnected(true)
             window.dispatchEvent(new CustomEvent(INBOX_EVENT))
             console.warn('[realtime] subscribed', channel)
@@ -132,7 +135,8 @@ export function useInboxRealtime(workspaceId: string | null): void {
         if (ws !== socket || cancelled) return
         ws = null
         setRealtimeConnected(false)
-        if (subscribed) window.dispatchEvent(new CustomEvent(INBOX_EVENT))
+        if (live) window.dispatchEvent(new CustomEvent(INBOX_EVENT))
+        live = false
         console.warn('[realtime] closed')
         retry()
       }

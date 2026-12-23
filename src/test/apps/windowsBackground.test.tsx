@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { answer, installWebyar, loadWindowsApp, type WindowsAnswer, type WindowsRequest } from './windowsElectron';
+import { answer, installWebyar, loadWindowsApp, refusal, type WindowsAnswer, type WindowsRequest } from './windowsElectron';
 
 const A = { id: 'ws-a', name: 'Shop A' };
 const B = { id: 'ws-b', name: 'Shop B' };
@@ -40,7 +40,8 @@ class FakeSocket {
   close() {
     if (this.readyState === 3) return;
     this.readyState = 3;
-    this.onclose?.();
+    // As in a browser: after the code that closed it has run.
+    setTimeout(() => this.onclose?.(), 0);
   }
 }
 
@@ -49,6 +50,7 @@ let notify: ReturnType<typeof vi.fn>;
 let conversations: (workspace: string) => Answer;
 let colleagues: (workspace: string) => Answer;
 let channels: (workspace: string) => Answer;
+let subscribe: () => Answer;
 
 function serve(req: WindowsRequest): Answer {
   const workspace = String(req.query?.workspace_id);
@@ -56,7 +58,7 @@ function serve(req: WindowsRequest): Answer {
   if (req.path === '/api/team-chat/colleagues') return colleagues(workspace);
   if (req.path === '/api/plugins/catalog') return channels(workspace);
   if (req.path === '/api/realtime/operator-connect') return answer({ vendor: 'centrifugo', ws_url: 'ws://localhost/ws', token: 't' });
-  if (req.path === '/api/realtime/operator-inbox-subscribe') return answer({ vendor: 'centrifugo', channel: 'c', token: 't' });
+  if (req.path === '/api/realtime/operator-inbox-subscribe') return subscribe();
   if (req.path.startsWith('/api/plans/workspace/')) return answer(PLAN);
   return answer({});
 }
@@ -99,6 +101,7 @@ beforeEach(() => {
   conversations = () => answer({ conversations: [] });
   colleagues = () => answer({ colleagues: [], total_unread: 0 });
   channels = () => answer({ items: [] });
+  subscribe = () => answer({ vendor: 'centrifugo', channel: 'c', token: 't' });
 });
 afterEach(() => {
   cleanup();
@@ -137,6 +140,32 @@ describe('Windows (Electron): when the realtime socket drops', () => {
     expect(back).toBeGreaterThan(before);
     await pass(60_000);
     expect(asked()).toBe(back);
+  });
+
+  it('asks at once when a renewal closes the socket and the new one does not open', async () => {
+    subscribe = () => answer({ vendor: 'centrifugo', channel: 'c', token: 't', expires_at: Date.now() + 180_000 });
+    await start(true);
+    await pass(50_000);
+    const before = asked();
+    // The renewal comes two minutes before the token ends; this time nothing answers it.
+    const open = FakeSocket.prototype.send;
+    vi.spyOn(FakeSocket.prototype, 'send').mockImplementation(function (this: FakeSocket, data: string) {
+      if (this === FakeSocket.all[0]) open.call(this, data);
+      else this.close();
+    });
+    await pass(15_000);
+    expect(FakeSocket.all.length).toBeGreaterThan(1);
+    expect(asked()).toBe(before + 1);
+  });
+
+  it('does not ask again and again for a channel the role is refused', async () => {
+    subscribe = () => refusal(403, 'inbox_not_allowed');
+    await start(true);
+    await pass(4 * 60_000);
+    expect(page.sent('POST', '/api/realtime/operator-inbox-subscribe')).toHaveLength(1);
+    // The role may have changed.
+    await pass(2 * 60_000);
+    expect(page.sent('POST', '/api/realtime/operator-inbox-subscribe')).toHaveLength(2);
   });
 });
 

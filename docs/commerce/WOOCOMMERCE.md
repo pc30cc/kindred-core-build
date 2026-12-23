@@ -138,7 +138,9 @@ no sync. Administrators see both addresses, in a notice and on the plugin's
 page:
 
 - **a copy**: "Disconnect" removes the credential from that site only. Web Yar
-  is not told, and the live store stays connected;
+  is not told, and the live store stays connected. To test the connection
+  itself, connect the copy to a workspace of its own: a workspace has one
+  WooCommerce store, and connecting another replaces it;
 - **a store that moved**: connect it again from the same page.
 
 The chat bubble itself stays in both cases. It carries the public workspace
@@ -171,6 +173,10 @@ plugin is not recognised.
   and commit the `.sig`. A signed version is frozen on rebuild. Stores on
   1.2.0–1.2.4 (unsigned-era updater) take 1.2.5 once; after that only signed
   releases install.
+- **1.2.7** is built for both editions and waits for its signatures: until the
+  `.sig` files are committed, connected stores keep the version they have. A
+  store presses "Sync products" once after taking it, which removes the
+  products a visitor cannot find in the shop that older builds had sent.
 - **Capabilities.** `manage_woocommerce` (shop managers) sees the screen,
   tests the connection, syncs and toggles the widget. Setting the Web Yar /
   API URL, connecting, the pairing callback and disconnecting require

@@ -6,7 +6,7 @@ Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 8.0
 WC tested up to: 9.4
-Stable tag: 1.2.6
+Stable tag: 1.2.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -47,6 +47,15 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 == Changelog ==
 
+= 1.2.7 =
+* Only products visitors can find in the store are sent: published, not hidden, not password-protected. After updating, press "Sync products" once to remove the others sent before.
+* Prices are told with or without tax, the way your product pages show them.
+* A connection belongs to the site address it was made at: a test copy of the store sends nothing, and a store that moved asks to be connected again.
+* Orders are found and told by the number customers see when a plugin numbers your orders.
+* The name of a custom shipping carrier is sent with its tracking number.
+* An update never installs an older version.
+* The admin pages are available in Turkish, and completely in Persian.
+
 = 1.2.6 =
 * Updates are signed with a new WebYar release key. Install this version once by hand; later updates arrive automatically.
 
@@ -77,6 +86,15 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 * First release of the WebYar store connection.
 
 == Changelog fa_IR ==
+
+= 1.2.7 =
+* فقط محصولاتی فرستاده می‌شوند که بازدیدکننده در فروشگاه می‌بیند: منتشرشده، غیرپنهان و بدون رمز. پس از به‌روزرسانی یک بار «همگام‌سازی محصولات» را بزنید تا بقیه حذف شوند.
+* قیمت‌ها با مالیات یا بدون آن گفته می‌شوند، همان‌طور که در صفحه‌ی محصول دیده می‌شوند.
+* اتصال به آدرس همان سایتی تعلق دارد که در آن انجام شده است: نسخه‌ی آزمایشی فروشگاه چیزی نمی‌فرستد و فروشگاهی که جابه‌جا شده باید دوباره متصل شود.
+* اگر افزونه‌ای سفارش‌ها را شماره‌گذاری می‌کند، سفارش با همان شماره‌ای که مشتری می‌بیند پیدا و گفته می‌شود.
+* نام شرکت حمل دلخواه همراه شماره‌ی رهگیری فرستاده می‌شود.
+* به‌روزرسانی هرگز نسخه‌ی قدیمی‌تر نصب نمی‌کند.
+* صفحه‌های مدیریت به ترکی هم در دسترس‌اند و فارسی آن‌ها کامل شد.
 
 = 1.2.6 =
 * به‌روزرسانی‌ها با کلید امضای جدید وب‌یار امضا می‌شوند. این نسخه را یک بار دستی نصب کنید؛ به‌روزرسانی‌های بعدی خودکار می‌رسند.

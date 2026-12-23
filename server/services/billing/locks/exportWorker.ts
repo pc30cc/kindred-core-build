@@ -14,7 +14,10 @@
 // `contact_export` says:
 //   kb_articles.json, kb/<locale>/<slug>.md   locked articles
 //   contacts.json, contacts.csv               locked contacts
-//   conversations.json                        chats past retention, with messages
+//   conversations.json, conversations-2.json  chats past retention, with
+//                                             messages, in parts of a bounded
+//                                             size (a large workspace has more
+//                                             than one string can hold)
 //   attachments/<chat>/<file>                 their files, up to 500 MB
 //   manifest.json, README.txt                 counts, what was left out
 //
@@ -50,6 +53,8 @@ export const LOCK_EXPORT_TTL_MS = 7 * 86_400_000;
 export const LOCK_EXPORT_ROW_CAP = 50_000;
 /** Attachment bytes in one ZIP; the rest is listed in the manifest only. */
 export const LOCK_EXPORT_ATTACHMENT_BUDGET = 500 * 1024 * 1024;
+/** Characters of one part of the chats at most, a single longer chat aside. */
+export const LOCK_EXPORT_PART_CHARS = 8 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
 const STUCK_AFTER_MS = 15 * 60_000;
 const RECOVER_EVERY_MS = 10 * 60_000;
@@ -180,6 +185,48 @@ async function readByConversation(
 }
 
 /**
+ * Writes the chats with their messages, one per line, into conversations.json,
+ * conversations-2.json, ... Each part is a JSON list of its own. Only the
+ * messages of READ_CHUNK chats are held at a time, and the event loop gets
+ * its turn after every part (the worker lives in the API process).
+ */
+async function addChats(sb: Client, zip: ZipBuilder, workspaceId: string, ids: string[]): Promise<{ chats: number; messages: number }> {
+  let part: string[] = [];
+  let size = 0;
+  let parts = 0;
+  let chats = 0;
+  let messages = 0;
+  const flush = async () => {
+    parts += 1;
+    zip.add(parts === 1 ? 'conversations.json' : `conversations-${parts}.json`, `[${part.join(',\n')}]\n`);
+    part = [];
+    size = 0;
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  for (let i = 0; i < ids.length; i += READ_CHUNK) {
+    const chunk = ids.slice(i, i + READ_CHUNK);
+    const rows = await readRows(sb, 'conversations', workspaceId, chunk);
+    const byChat = new Map<string, Array<Record<string, unknown>>>();
+    for (const m of await readByConversation(sb, 'conversation_messages', chunk)) {
+      const key = String(m.conversation_id);
+      const list = byChat.get(key) ?? [];
+      list.push(m);
+      byChat.set(key, list);
+      messages += 1;
+    }
+    for (const chat of rows) {
+      const text = JSON.stringify({ ...chat, messages: byChat.get(String(chat.id)) ?? [] });
+      if (part.length && size + text.length > LOCK_EXPORT_PART_CHARS) await flush();
+      part.push(text);
+      size += text.length + 2;
+    }
+    chats += rows.length;
+  }
+  if (part.length || parts === 0) await flush();
+  return { chats, messages };
+}
+
+/**
  * Builds the ZIP of what is locked now in `kinds`. Reads only; the rows are
  * those billing_locked_ids names at this moment (nothing while the edition's
  * switch is off).
@@ -229,18 +276,9 @@ export async function buildLockedExportZip(
 
   if (kinds.has('conversation')) {
     const ids = await lockedIds('conversation');
-    const rows = await readRows(sb, 'conversations', ws, ids);
-    const messages = await readByConversation(sb, 'conversation_messages', ids);
-    const byChat = new Map<string, Array<Record<string, unknown>>>();
-    for (const m of messages) {
-      const key = String(m.conversation_id);
-      const list = byChat.get(key) ?? [];
-      list.push(m);
-      byChat.set(key, list);
-    }
-    zip.add('conversations.json', JSON.stringify(rows.map((c) => ({ ...c, messages: byChat.get(String(c.id)) ?? [] })), null, 2));
-    counts.conversation = rows.length;
-    counts.messages = messages.length;
+    const written = await addChats(sb, zip, ws, ids);
+    counts.conversation = written.chats;
+    counts.messages = written.messages;
 
     const attachments = await readByConversation(sb, 'conversation_attachments', ids, { workspaceId: ws, statuses: ['uploaded', 'attached'] });
     let budget = LOCK_EXPORT_ATTACHMENT_BUDGET;
@@ -292,6 +330,7 @@ export async function buildLockedExportZip(
     '  kb_articles.json, kb/<locale>/<slug>.md   locked articles',
     '  contacts.json, contacts.csv               locked contacts',
     '  conversations.json                        chats past the plan\'s retention, with their messages',
+    '                                            (many chats: conversations-2.json and so on)',
     '  attachments/<chat>/<file>                 their files (attachments_index.json lists every one)',
     '  manifest.json                             counts, and what was left out',
     '',

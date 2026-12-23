@@ -647,8 +647,9 @@ at the next read, without writing anything to the locked rows.
 - **Export.** The owner (`workspaces.owner_id` only) can always export what
   is locked when the export runs, on every plan, whatever `contact_export`
   says: a ZIP (articles as JSON and Markdown, contacts as JSON and CSV,
-  chats with their messages and up to 500 MB of attachments; at most 50,000
-  rows per kind, the manifest says when more were left out), one at a time
+  chats with their messages, in parts of a bounded size, `conversations.json`,
+  `conversations-2.json` and so on, and up to 500 MB of attachments; at most
+  50,000 rows per kind, the manifest says when more were left out), one at a time
   per workspace (`billing_lock_exports`). It is stored in the privacy-export
   storage when one is set up, else the workspace's own (not counted against
   its quota), and kept 7 days; each download link works once and for 15

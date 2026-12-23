@@ -60,7 +60,10 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
   const onReauthed = (token: string) => { setReauthToken(token); setDeleteOpen(true); };
 
   const runDelete = async () => {
-    if (!workspace || !reauthToken) return;
+    if (!workspace || !reauthToken) {
+      toast({ title: t('privacy.toast.failed'), variant: 'destructive' });
+      return;
+    }
     try {
       await create.mutateAsync({
         subject_type: 'contact',
@@ -127,14 +130,16 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
 
       <ReauthDialog
         open={reauthOpen}
-        onOpenChange={(v) => { setReauthOpen(v); if (!v) setReauthToken(null); }}
+        onOpenChange={setReauthOpen}
         onConfirmed={onReauthed}
         description={t('privacy.reauth.descriptionDelete')}
       />
 
       <ConfirmDeleteDialog
         open={deleteOpen}
-        onOpenChange={setDeleteOpen}
+        // The token is for this one confirmation: the password step closes
+        // before it is used, so only this dialog's end drops it.
+        onOpenChange={(v) => { setDeleteOpen(v); if (!v) setReauthToken(null); }}
         title={t('privacy.contact.deleteConfirmTitle')}
         description={
           <>

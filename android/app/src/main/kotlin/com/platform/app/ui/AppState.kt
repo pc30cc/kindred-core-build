@@ -1070,9 +1070,9 @@ class AppState(
         _pendingCall.value?.let(::bringUpRingWorkspace)
     }
 
-    private fun dropUnlistedTaps() {
+    private fun dropUnlistedTaps(callOnly: Boolean = false) {
         val list = _workspaces.value
-        _pendingLink.value?.let { link -> if (list.none { it.id == link.workspaceId }) _pendingLink.value = null }
+        if (!callOnly) _pendingLink.value?.let { link -> if (list.none { it.id == link.workspaceId }) _pendingLink.value = null }
         _pendingCall.value?.let { call -> if (list.none { it.id == call.workspaceId }) _pendingCall.value = null }
     }
 
@@ -1084,11 +1084,13 @@ class AppState(
      * since it was read, perhaps: the list is read once more, and the tap,
      * kept until then, is followed or dropped by that answer. Dropped too when
      * there is none: a ring's tap keeps the app over the phone's lock screen
-     * while it waits, so it does not wait for a network to come back. The
-     * list this phone kept is already being asked about ([loadWorkspaces]).
+     * while it waits, so it does not wait for a network to come back. A
+     * notification's tap does while only the list this phone kept is in hand:
+     * the server's is still being asked for ([loadWorkspaces]).
      */
     private fun askListForTap() {
-        if (workspacesKept || tapListJob?.isActive == true) return
+        if (tapListJob?.isActive == true) return
+        if (workspacesKept && _pendingCall.value == null) return
         val epoch = sessionEpoch
         tapListJob = viewModelScope.launch {
             val list = try {
@@ -1099,7 +1101,7 @@ class AppState(
                 null
             }
             if (epoch != sessionEpoch) return@launch
-            if (list != null) adoptWorkspaces(list) else dropUnlistedTaps()
+            if (list != null) adoptWorkspaces(list) else dropUnlistedTaps(callOnly = workspacesKept)
         }
     }
 

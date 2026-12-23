@@ -27,6 +27,7 @@ import com.platform.app.feature.call.ActiveCall
 import com.platform.app.feature.call.ActiveCallStage
 import androidx.compose.runtime.remember
 import com.platform.app.feature.call.FloatingCallBubble
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -825,8 +827,25 @@ fun AppShell(
                 onDismiss = promotions::dismissFullScreen,
             )
         }
+
+        // A ring's tap that waits — for the workspaces read again, for a plan
+        // — with the app already over the phone's lock screen for it: a blank
+        // page until its call opens or it is dropped, never the inbox. Gone
+        // too the moment the phone is unlocked.
+        val ringWaits = (pendingCall != null || checkingTap) && !ringInFront()
+        var covered by remember(ringWaits) { mutableStateOf(ringWaits && keyguardLocked()) }
+        LaunchedEffect(ringWaits) {
+            while (covered) {
+                delay(KEYGUARD_LOOK_MS)
+                covered = keyguardLocked()
+            }
+        }
+        if (covered) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
     }
 }
+
+/** How often a covered shell looks whether the phone was unlocked meanwhile. */
+private const val KEYGUARD_LOOK_MS = 300L
 
 private const val TAB_METADATA = AppBrand.id + ".tab"
 

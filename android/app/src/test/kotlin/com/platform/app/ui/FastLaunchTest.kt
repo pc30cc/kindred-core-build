@@ -219,6 +219,18 @@ class FastLaunchTest {
         app.settle()
     }
 
+    @Test
+    fun `on the kept list with no network, a ring's tap does not wait, a message's does`() = runTest(dispatcher) {
+        val app = openedOnKeptList(OfflineApi())
+        app.openFromNotification(message)
+        app.openIncomingCall(IncomingCallLink("call-1", "ws-3", CallChannel.AUDIO, "Sara", answer = true, colleagueId = "u-2"))
+
+        assertNull(app.resolvePendingCall())
+        assertNull("it would hold the app over the lock screen", app.pendingCall.first { it == null })
+        assertEquals(message, app.pendingLink.value)
+        app.settle()
+    }
+
     /** An app that has read the server's list, on a clock the test moves. */
     private suspend fun openedOnServerList(api: OfflineApi): AppState {
         val app = AppState(api, remember(SampleApi().currentUser()), Preferences(store), nanoTime = { nanos })

@@ -6,7 +6,9 @@
  *   2. Vector retrieval over ai_knowledge_chunks (when embeddings available).
  *   3. Merge by (source_type, source_id): the text is its best chunk's
  *      (passages.ts), an article's is read from the article as it is now.
- *   4. Final score = 0.35*keyword + 0.45*vector + 0.15*priority + 0.05*locale.
+ *   4. Final score = 0.32*keyword + 0.40*vector + 0.10*priority + 0.05*locale
+ *      + the topic, address and page boosts. When the vector phase did not run
+ *      the words have its weight too, so a score says as much without it.
  *
  * Always returns a result. Falls back to keyword-only when vector unavailable
  * or fails. Never throws to the caller — engine treats failures as "use the
@@ -44,7 +46,7 @@ import {
 } from './sourcePolicy.js';
 import { diversifySources } from './sourceDiversity.js';
 import { lockedKbIdsOf, resolveKbLock } from '../knowledge-base/locks.js';
-import { articlePassage, passageScore, termCoverage, tokenize, type PassageQuery } from './passages.js';
+import { articlePassage, keywordScore, passageScore, type PassageQuery } from './passages.js';
 import {
   CHUNK_COLUMNS, matchingArticles, matchingChunks, matchingQna, nearestChunks, type ChunkRow,
 } from './knowledgeSearch.js';
@@ -165,6 +167,10 @@ interface PageAddress { full: string; host: string; path: string; search: string
 const CURRENT_PAGE_ROWS = 50;
 const SITE_ROWS = 200;
 
+/** The weights of the words and of the meaning in the final score. */
+const KEYWORD_WEIGHT = 0.32;
+const VECTOR_WEIGHT = 0.40;
+
 /** Canonicalize a URL for page-aware match: strip hash, strip sensitive
  *  query params, drop trailing slash, lowercase host, normalize www. */
 function canonicalizeUrl(raw: string | null | undefined): PageAddress | null {
@@ -253,16 +259,6 @@ function computeTopicBoost(topics: TopicKey[], a: { title: string; content: stri
   return { topic: topicBoost, url: urlBoost };
 }
 
-function keywordScore(query: string, text: string): number {
-  if (!text) return 0;
-  const qTokens = new Set(tokenize(query));
-  if (qTokens.size === 0) return 0;
-  const tTokens = tokenize(text);
-  let hits = 0;
-  for (const t of tTokens) if (qTokens.has(t)) hits += 1;
-  return Math.min(1, hits / Math.max(qTokens.size, 1));
-}
-
 function localeBonus(sourceLocale: string | null | undefined, responseLang: string, inputLang?: string): number {
   const sl = (sourceLocale || '').toLowerCase().split(/[-_]/)[0];
   const rl = (responseLang || '').toLowerCase().split(/[-_]/)[0];
@@ -333,7 +329,7 @@ export async function retrieveHybridSources(
   const passageQuery: PassageQuery = { message: input.originalMessage, expanded: queryForKeyword };
   /** A chunk's place among the chunks of its source: its words, and its meaning when it is known. */
   const chunkRank = (content: string, vectorScore = 0) =>
-    0.32 * passageScore(passageQuery, content) + 0.40 * vectorScore;
+    KEYWORD_WEIGHT * passageScore(passageQuery, content) + VECTOR_WEIGHT * vectorScore;
 
   const aggregated = new Map<string, Aggregated>();
   const upsert = (a: Aggregated) => {
@@ -450,8 +446,8 @@ export async function retrieveHybridSources(
     ]);
     for (const q of qna) {
       const score = Math.max(
-        keywordScore(queryForKeyword, q.question) * 1.4,
-        keywordScore(queryForKeyword, q.answer) * 0.6,
+        keywordScore(passageQuery, q.question) * 1.4,
+        keywordScore(passageQuery, q.answer) * 0.6,
       );
       if (score <= 0) continue;
       upsert({
@@ -474,10 +470,10 @@ export async function retrieveHybridSources(
 
     for (const a of arts) {
       const score = Math.max(
-        keywordScore(queryForKeyword, a.title) * 1.2,
-        keywordScore(queryForKeyword, a.excerpt || '') * 0.8,
+        keywordScore(passageQuery, a.title) * 1.2,
+        keywordScore(passageQuery, a.excerpt || '') * 0.8,
         // The whole article, so its words count wherever they are.
-        termCoverage(queryForKeyword, (a.content as string) || '') * 0.6,
+        keywordScore(passageQuery, (a.content as string) || '') * 0.6,
       );
       if (score <= 0) continue;
       upsert({
@@ -502,8 +498,8 @@ export async function retrieveHybridSources(
 
     for (const c of chunks) {
       const score = Math.max(
-        keywordScore(queryForKeyword, c.title || '') * 1.2,
-        keywordScore(queryForKeyword, (c.content as string) || '') * 0.7,
+        keywordScore(passageQuery, c.title || '') * 1.2,
+        keywordScore(passageQuery, (c.content as string) || '') * 0.7,
       );
       if (score <= 0) continue;
       upsert({
@@ -724,6 +720,9 @@ export async function retrieveHybridSources(
 
   // ── 3) Score & rank ───────────────────────────────────────────────────
   const merged = Array.from(aggregated.values());
+  // Without the vector phase the best score would be 0.60, below what
+  // answerStrategy.ts asks of an exact Q&A: the words stand in for it.
+  const keywordWeight = result.vectorUsed ? KEYWORD_WEIGHT : KEYWORD_WEIGHT + VECTOR_WEIGHT;
   for (const m of merged) {
     const prio = SOURCE_PRIORITY[m.source_type] ?? 0.5;
     const lb = localeBonus(m.locale, input.responseLanguage, input.inputLanguage);
@@ -741,8 +740,8 @@ export async function retrieveHybridSources(
     }
     const pageBoost = pageBoosts.get(m.key) || 0;
     const final =
-      (m.keywordScore * 0.32)
-      + (m.vectorScore * 0.40)
+      (m.keywordScore * keywordWeight)
+      + (m.vectorScore * VECTOR_WEIGHT)
       + (prio * 0.10)
       + (lb * 0.05)
       + (boosts.topic * 0.08)
@@ -835,9 +834,10 @@ export async function retrieveHybridSources(
       page_url_boost_applied: pageDebug.page_url_boost_applied,
       page_matched_source_ids: pageDebug.page_matched_source_ids,
     },
+    // With `execution.vector_used` false the keyword weight is the sum of both.
     ranking_weights: {
-      keyword_weight: 0.32,
-      vector_weight: 0.40,
+      keyword_weight: KEYWORD_WEIGHT,
+      vector_weight: VECTOR_WEIGHT,
       source_priority_weight: 0.10,
       locale_bonus_weight: 0.05,
       topic_boost_weight: 0.08,

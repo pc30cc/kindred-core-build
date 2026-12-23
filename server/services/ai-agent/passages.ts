@@ -48,6 +48,15 @@ export function passageScore(query: PassageQuery, text: string): number {
 }
 
 /**
+ * 0..1, by which sources are ranked: the share of the visitor's own words, or
+ * of the built query's where that is more. No text has all the synonyms the
+ * query was built with, so they add to a score and never lower it.
+ */
+export function keywordScore(query: PassageQuery, text: string): number {
+  return Math.max(termCoverage(query.message, text), termCoverage(query.expanded || query.message, text));
+}
+
+/**
  * The part of an article to send, taken from the article as it is now. The
  * index cuts title + text the same way (knowledgeIndex/sync.ts), so the chunk
  * that matched (`matched`) is found as it is; after an edit it is the part

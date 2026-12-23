@@ -393,6 +393,20 @@ describe('health and price together', () => {
     await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' }, ctx);
     expect(billing.budget).not.toHaveBeenCalled();
   });
+
+  it('ENFORCED with a policy that halts: every step is funded before it runs, the head\'s too', async () => {
+    const cfg = routed([{ provider: 'openai', model: 'head' }, { provider: 'openai', model: 'b' }]);
+    const ctx: any = {
+      runId: 'r1', mode: 'ENFORCED', stepSeq: 0, entryPoint: 'agent_turn', overagePolicy: 'HALT_BILLABLE_EXECUTION',
+      reservationBasis: { provider: 'openai', model: 'head' },
+    };
+    await executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'hi' }, ctx);
+    expect(billing.budget.mock.calls.map((c: any[]) => c[2].model)).toEqual(['head']);
+    hits = [];
+    billing.budget.mockRejectedValueOnce(Object.assign(new Error('no credit'), { code: 'ai_allowance_exhausted' }));
+    await expect(executeAICompletionWithConfig(CONFIG, cfg, { workspaceId: WS, prompt: 'again' }, ctx)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+    expect(hits).toEqual([]);
+  });
 });
 
 describe('a workspace\'s own key and the platform\'s health', () => {

@@ -120,9 +120,13 @@ inside the one Run of the operation:
 - `METER_ONLY` (default, safe): usage is measured, priced and settled against
   the ledger, but a workspace is never denied.
 - `ENFORCED`: reservation is required before billable work. Missing pricing/FX
-  fails closed. On exhaustion the sell policy decides:
-  `CAP_AND_ABSORB` (platform absorbs the overage, recorded in
-  `platform_absorbed_amount`) or `HALT_BILLABLE_EXECUTION`.
+  fails closed. A workspace with no credit left is always refused. When the
+  balance covers the work only in part, the sell policy decides:
+  `CAP_AND_ABSORB` (the default: the work runs and the platform absorbs the
+  overage, recorded in `platform_absorbed_amount`) or
+  `HALT_BILLABLE_EXECUTION`: a run whose estimate cannot be reserved in full
+  does not start, and every completion of a run is funded before it is called
+  (`ai_allowance_exhausted` otherwise).
 
 No stored mode is `METER_ONLY`. A mode that cannot be read is not: the last
 value known counts, else `ENFORCED`, and the next call reads again. Nor is a

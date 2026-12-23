@@ -299,9 +299,11 @@ async function runOneCompletion(
       // The reservation was sized from one model; any OTHER model (a
       // fallback, or an entry health moved to the front) may be pricier: top
       // it up first. Unknown basis (a resumed run): before fallbacks only.
+      // A policy that halts (HALT_BILLABLE_EXECUTION) pays for no overage: a
+      // later step of the run is funded before it runs, whatever its model.
       // A denial (ai_allowance_exhausted) propagates, never a failover.
       const basis = ctx?.reservationBasis;
-      if (basis ? !sameModel(entry, basis) : attemptNo > 0) {
+      if (ctx?.overagePolicy === 'HALT_BILLABLE_EXECUTION' || (basis ? !sameModel(entry, basis) : attemptNo > 0)) {
         await ensureBudgetForAttempt(serverConfig, ctx, {
           provider: entry.provider,
           model: entry.model,

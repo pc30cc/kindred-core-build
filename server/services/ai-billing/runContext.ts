@@ -79,6 +79,10 @@ export interface AiRunContext {
   /** USD → IRR, frozen for the whole run. */
   billingFxRate: string;
   billingFxId: string | null;
+  /**
+   * Work the balance covers only in part: the platform takes the rest
+   * (CAP_AND_ABSORB), or it does not start (HALT_BILLABLE_EXECUTION).
+   */
   overagePolicy: 'CAP_AND_ABSORB' | 'HALT_BILLABLE_EXECUTION';
   billingCycleId: string;
   /** running totals, kept as decimal strings */
@@ -293,15 +297,17 @@ async function reserveForRun(
   const providerCost = estimateProviderCost(card, estimateTokens({ promptChars: est.promptChars, maxTokens: est.maxTokens }));
   let amount = customerCharge(providerCost, ctx);
   if (amount === 0n) amount = D.fromString('1');
+  const asked = D.toStoredIrr(amount);
 
   const res = await ledger.reserve(config, {
     workspaceId: ctx.workspaceId,
     runId: ctx.runId,
-    amount: D.toStoredIrr(amount),
+    amount: asked,
     commandKey: `reserve:${ctx.runId}`,
   });
   ctx.reservationId = res.reservation_id;
-  if (Number(res.reserved) <= 0) {
+  const reserved = D.fromString(res.reserved);
+  if (reserved <= 0n || (ctx.overagePolicy === 'HALT_BILLABLE_EXECUTION' && reserved < D.fromString(asked))) {
     // The operation is over: its run and the empty reservation are closed now,
     // not left open until recovery finds them.
     await failAiRun(config, ctx, 'ai_allowance_exhausted').catch(() => undefined);
@@ -533,8 +539,9 @@ export async function isModelPricedForRun(
 
 /**
  * ENFORCED, before an attempt on a model other than the one the reservation
- * was sized from (a fallback, or a health-reordered entry tried first): makes sure the reservation covers
- * what this run has used so far plus the worst case of the next attempt on
+ * was sized from (a fallback, or a health-reordered entry tried first), and
+ * before every attempt under a policy that halts: makes sure the reservation
+ * covers what this run has used so far plus the worst case of the next attempt on
  * its own model (which may be pricier than the head the reservation was
  * sized from). Throws `ai_allowance_exhausted` when it cannot be funded —
  * that ends the loop and leads to the limit handoff, never to a failover.

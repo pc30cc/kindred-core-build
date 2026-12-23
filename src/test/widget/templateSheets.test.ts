@@ -10,7 +10,8 @@
  *   - lengths are px: `rem` is the customer's <html> font size, also inside
  *     a shadow root;
  *   - a numbered step's paragraphs and lists stand under each other, and the
- *     numbers start where the article says.
+ *     numbers start where the article says;
+ *   - an e-mail or phone field, always left to right, lines up with its form.
  * The same in Chromium, on a page with such CSS: e2e/widgetHostPage.spec.ts.
  *
  * @vitest-environment node
@@ -81,6 +82,14 @@ describe('a numbered list in a help article', () => {
       expect(declared(t.sheets, '.kb-article-body ol[reversed] > li')['counter-increment']).toBe(`${counter} -1`);
     });
   }
+});
+
+describe('forms', () => {
+  it('default and intl: a left-to-right field stands at the right only in a right-to-left form', () => {
+    const sheet = ['presentation-default.css', 'presentation-intl.css'];
+    expect(declared(sheet, ".prechat-input[dir='ltr']")['text-align']).toBeUndefined();
+    expect(declared(sheet, "[dir='rtl'] .prechat-input[dir='ltr']")['text-align']).toBe('right');
+  });
 });
 
 describe('custom properties', () => {

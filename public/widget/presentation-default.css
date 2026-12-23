@@ -1750,7 +1750,8 @@ a.wy-powered:hover { color: var(--wy-text); }
 /* Source: focus is a border colour change only — no 3px halo. */
 .prechat-input:focus { border-color: var(--wy-accent); box-shadow: none; }
 .prechat-input[aria-invalid='true'] { border-color: #e5484d; }
-.prechat-input[dir='ltr'] { text-align: right; }
+/* E-mail and phone, always left to right: at the right in a right-to-left form. */
+[dir='rtl'] .prechat-input[dir='ltr'] { text-align: right; }
 .prechat-textarea { height: auto; padding: 10px 12px; resize: vertical; }
 .prechat-error { font-size: 11.5px; color: #e5484d; min-height: 0; }
 .prechat-error:empty { display: none; }

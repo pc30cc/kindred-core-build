@@ -481,11 +481,16 @@
           })
           .then(function (data) {
             if (stopped || !data) return;
-            if (data.conversation_id && onConversation) {
+            // The conversation may have changed while this answer was on its
+            // way (a message opened a new one, another was opened): what it
+            // says about the one before moves nothing, the next poll asks.
+            var now = typeof getConversationId === 'function' ? getConversationId() : null;
+            var late = (now || null) !== (cid || null) && data.conversation_id !== now;
+            if (!late && data.conversation_id && onConversation) {
               // With its status: a fresh thread adopts only a live one.
               onConversation(data.conversation_id, data.status || null);
             }
-            if (onMessages && data.messages && data.messages.length > 0) {
+            if (!late && onMessages && data.messages && data.messages.length > 0) {
               onMessages(data.messages);
             }
             // Phase 8B — polling-mode call detection. When realtime is down

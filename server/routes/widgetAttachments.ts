@@ -28,6 +28,7 @@ import { Router, json, Request, Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
+import { readBody, refuseOversizedStructure } from '../middleware/bodyParsers.js';
 import { widgetPlanDenied, WIDGET_PLAN_ATTACHMENTS, WIDGET_PLAN_CHAT, WIDGET_PLAN_VOICE_NOTES } from '../services/widget/planGate.js';
 import {
   enforceWidgetToken,
@@ -38,7 +39,6 @@ import {
 } from '../services/widget/security.js';
 import { uploadFile, downloadFile, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
-import { readBody, refuseOversizedStructure } from '../middleware/bodyParsers.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';

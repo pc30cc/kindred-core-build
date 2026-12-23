@@ -266,22 +266,6 @@ describe('with both mailboxes connected', () => {
     expect(gmail.calls).toEqual([]);
   });
 
-  it('staging and sending go to the named mailbox', async () => {
-    const a = app();
-    // Default (Gmail, live): the bytes come straight back as an inline key.
-    const live = await request(a).post(`/api/email-inbox/${WS}/attachments?filename=a.txt`).set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
-    expect(live.body.storageKey).toMatch(/^inline:/);
-    // Yahoo: staged in storage, as that mailbox has always done.
-    const staged = await request(a).post(`/api/email-inbox/${WS}/attachments?filename=a.txt&provider=yahoo`).set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
-    expect(staged.status).toBe(200);
-    expect(staged.body.storageKey).not.toMatch(/^inline:/);
-
-    const sent = await request(a).post(`/api/email-inbox/${WS}/send?provider=yahoo`).send({ to: ['ali@example.com'], subject: 'Hello', text_body: 'Hi' });
-    expect(sent.status).toBe(200);
-    expect(state.jobs).toEqual([expect.objectContaining({ jobType: 'yahoo_outbound_message', integrationId: 'int-yahoo' })]);
-    expect(gmail.calls).toEqual([]);
-  });
-
   it('staging a file: who may is decided before its bytes are read', async () => {
     connect('yahoo');
     state.moduleAllowed = false;
@@ -303,6 +287,22 @@ describe('with both mailboxes connected', () => {
       state.moduleAllowed = true;
       server.close();
     }
+  });
+
+  it('staging and sending go to the named mailbox', async () => {
+    const a = app();
+    // Default (Gmail, live): the bytes come straight back as an inline key.
+    const live = await request(a).post(`/api/email-inbox/${WS}/attachments?filename=a.txt`).set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(live.body.storageKey).toMatch(/^inline:/);
+    // Yahoo: staged in storage, as that mailbox has always done.
+    const staged = await request(a).post(`/api/email-inbox/${WS}/attachments?filename=a.txt&provider=yahoo`).set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.status).toBe(200);
+    expect(staged.body.storageKey).not.toMatch(/^inline:/);
+
+    const sent = await request(a).post(`/api/email-inbox/${WS}/send?provider=yahoo`).send({ to: ['ali@example.com'], subject: 'Hello', text_body: 'Hi' });
+    expect(sent.status).toBe(200);
+    expect(state.jobs).toEqual([expect.objectContaining({ jobType: 'yahoo_outbound_message', integrationId: 'int-yahoo' })]);
+    expect(gmail.calls).toEqual([]);
   });
 });
 

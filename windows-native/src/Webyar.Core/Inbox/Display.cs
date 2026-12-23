@@ -75,6 +75,19 @@ public static class Display
         return s.Get($"previewSentBy{k}", "name", sender);
     }
 
+    /// <summary>
+    /// A colleague's role in the app's language; empty for one it has no word for
+    /// (staff), never the server's code. Every team role reads as an operator, as
+    /// on the web's team page and the Mac.
+    /// </summary>
+    public static string RoleLabel(string? role, Strings s) => role switch
+    {
+        "owner" => s["roleOwner"],
+        "admin" => s["roleAdmin"],
+        "agent" or "operator" or "team_lead" or "support_agent" or "sales_agent" => s["roleAgent"],
+        _ => string.Empty,
+    };
+
     /// <summary>Any run of whitespace, line breaks included, becomes one space.</summary>
     public static string OneLine(string? text) =>
         string.Join(' ', (text ?? string.Empty).Split((char[])[' ', '\r', '\n', '\t', '\u00A0'], StringSplitOptions.RemoveEmptyEntries));

@@ -39,6 +39,29 @@ final class DeskAndComposerTests: XCTestCase {
         XCTAssertEqual(CallCenterModel.earlierCalls(than: call, in: log).map(\.id), ["same-session", "same-email"])
     }
 
+    // MARK: Who a conversation can be handed to
+
+    func testConversationsAreHandedToTheTeamOnly() throws {
+        let members = try decode([WorkspaceMember].self, #"""
+        [{"id":"1","user_id":"owner","role":"owner","seat_locked":false},
+         {"id":"2","user_id":"agent","role":"agent","seat_locked":false},
+         {"id":"3","user_id":"lead","role":"team_lead"},
+         {"id":"4","user_id":"support","role":"support_agent"},
+         {"id":"5","user_id":"sales","role":"sales_agent"},
+         {"id":"6","user_id":"admin","role":"admin"},
+         {"id":"7","user_id":"billing","role":"billing"},
+         {"id":"8","user_id":"viewer","role":"viewer"},
+         {"id":"9","user_id":"paused","role":"agent","seat_locked":true},
+         {"id":"10","user_id":"suspended","role":"agent","suspended_at":"2026-10-01T00:00:00Z"}]
+        """#)
+        let team = ["owner", "agent", "lead", "support", "sales"]
+        XCTAssertEqual(members.filter { $0.takesConversations(me: "owner") }.map(\.userId), team)
+        // An admin may take a chat themselves, and is offered to nobody else.
+        XCTAssertEqual(members.filter { $0.takesConversations(me: "admin") }.map(\.userId), team + ["admin"])
+        // A paused or suspended seat takes nothing, its own operator's choice included.
+        XCTAssertFalse(members.contains { ["paused", "suspended"].contains($0.userId) && $0.takesConversations(me: $0.userId) })
+    }
+
     // MARK: The message box's cursor
 
     func testTextGoesInWhereTheCursorIs() {
@@ -64,5 +87,29 @@ final class DeskAndComposerTests: XCTestCase {
         XCTAssertFalse(DraftCaret.insert("👋", into: "", of: [search]))
         XCTAssertFalse(DraftCaret.insert("👋", into: "Hello", of: []))
         XCTAssertEqual(search.string, "")
+    }
+
+    // MARK: Roles in the colleagues list
+
+    func testRolesAreNeverShownAsTheServersCodes() throws {
+        for language in [Language.en, .fa, .tr] {
+            let s = Strings(language)
+            XCTAssertEqual(ColleaguesModel.roleLabel("owner", s), s["roleOwner"])
+            XCTAssertEqual(ColleaguesModel.roleLabel("admin", s), s["roleAdmin"])
+            for role in ["agent", "team_lead", "support_agent", "sales_agent"] {
+                XCTAssertEqual(ColleaguesModel.roleLabel(role, s), s["roleAgent"], role)
+            }
+            for role in ["marketing_manager", "seo_manager", "analyst", "developer", "billing", "viewer", ""] {
+                XCTAssertEqual(ColleaguesModel.roleLabel(role, s), "", role)
+            }
+        }
+        // Under the name of a colleague nobody has written to yet.
+        let list = try decode([Colleague].self, #"""
+        [{"user_id":"a","role":"agent","email":"a@example.com"},
+         {"user_id":"b","role":"billing","email":"b@example.com"},
+         {"user_id":"c","role":"viewer"}]
+        """#)
+        let fa = Strings(.fa)
+        XCTAssertEqual(list.map { ColleaguesModel.preview($0, fa) }, [fa["roleAgent"], "b@example.com", ""])
     }
 }

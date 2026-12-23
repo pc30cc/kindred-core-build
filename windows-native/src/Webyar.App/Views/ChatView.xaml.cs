@@ -1012,7 +1012,7 @@ public sealed partial class ChatView : UserControl
 
         try
         {
-            foreach (var m in (await Host.MembersAsync()).Where(m => m.SuspendedAt is null))
+            foreach (var m in (await Host.MembersAsync()).Where(m => m.TakesConversations(Host.User?.Id)))
             {
                 var item = new ToggleMenuFlyoutItem { Text = m.DisplayName, IsChecked = m.UserId == c.AssignedTo };
                 item.Click += async (_, _) => await RunAsync(() => Host.Api.UpdateConversationAsync(c.Id, ws.Id, assignTo: m.UserId), () => c with { AssignedTo = m.UserId });

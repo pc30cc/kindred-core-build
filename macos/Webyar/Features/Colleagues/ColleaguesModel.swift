@@ -203,17 +203,21 @@ final class ColleaguesModel {
         if body.isEmpty, let kind = last?.attachmentKind {
             body = Display.attachmentPreview(kind: kind, isMe: last?.outgoing == true, senderName: c.displayName, s)
         }
-        if body.isEmpty { return c.role ?? c.email ?? "" }
+        if body.isEmpty {
+            let role = roleLabel(c.role, s)
+            return role.isEmpty ? (c.email ?? "") : role
+        }
         return last?.outgoing == true ? "\(s["you"]): \(body)" : body
     }
 
+    /// The role in the app's language; empty for one it has no word for (staff), never the server's
+    /// code. Every team role reads as an operator, as on the web's team page.
     static func roleLabel(_ role: String?, _ s: Strings) -> String {
         switch role {
         case "owner": return s["roleOwner"]
         case "admin": return s["roleAdmin"]
-        case "agent", "operator": return s["roleAgent"]
-        case nil, "": return ""
-        default: return role ?? ""
+        case "agent", "operator", "team_lead", "support_agent", "sales_agent": return s["roleAgent"]
+        default: return ""
         }
     }
 

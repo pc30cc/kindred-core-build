@@ -175,7 +175,7 @@ public sealed partial class ColleaguesPage : Page
         PeerAvatar.DisplayName = item.Name;
         PeerAvatar.ImageUrl = item.AvatarUrl;
         PeerName.Text = item.Name;
-        PeerRole.Text = RoleLabel(item.Role);
+        PeerRole.Text = Display.RoleLabel(item.Role, Host.Strings);
         RoleChip.Visibility = PeerRole.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         PeerEmail.Text = item.Email is { Length: > 0 } mail ? "· " + mail : string.Empty;
         MailButton.Visibility = item.Email is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
@@ -213,19 +213,6 @@ public sealed partial class ColleaguesPage : Page
             PresenceStates.Away => "WarningBrush",
             _ => "Text3Brush",
         });
-    }
-
-    private static string RoleLabel(string? role)
-    {
-        var s = Host.Strings;
-        return role switch
-        {
-            "owner" => s["roleOwner"],
-            "admin" => s["roleAdmin"],
-            "agent" or "operator" => s["roleAgent"],
-            null or "" => string.Empty,
-            _ => role,
-        };
     }
 
     private async void OnMail(object sender, RoutedEventArgs e)

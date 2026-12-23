@@ -47,7 +47,7 @@ public sealed partial class ColleagueItem : ObservableObject
         var last = c.LastMessage;
         var body = Display.OneLine(last?.Body);
         if (body.Length == 0 && last?.AttachmentKind is { } kind) body = Display.AttachmentPreview(kind, last.Outgoing == true, c.DisplayName, s);
-        Preview = body.Length == 0 ? (c.Role ?? c.Email ?? string.Empty) : (last?.Outgoing == true ? $"{s["you"]}: {body}" : body);
+        Preview = body.Length == 0 ? (Display.RoleLabel(c.Role, s) is { Length: > 0 } role ? role : c.Email ?? string.Empty) : (last?.Outgoing == true ? $"{s["you"]}: {body}" : body);
         Stamp = last?.CreatedAt is { } at ? Display.ListStamp(at, DateTimeOffset.Now, s) : string.Empty;
         var n = Math.Max(0, c.Unread ?? 0);
         UnreadText = Digits.Localize(n.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Language);

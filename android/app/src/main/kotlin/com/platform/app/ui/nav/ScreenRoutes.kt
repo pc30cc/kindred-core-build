@@ -821,12 +821,16 @@ fun VisitorContactRoute(
     Scaffold(
         topBar = {
             BackBar(
-                title = Format.contactName(
-                    name = contact.name,
-                    email = contact.email,
-                    visitorCode = contact.visitorCode,
-                    language = language,
-                ),
+                title = if (contact.locked) {
+                    Str.contactLocked(language)
+                } else {
+                    Format.contactName(
+                        name = contact.name,
+                        email = contact.email,
+                        visitorCode = contact.visitorCode,
+                        language = language,
+                    )
+                },
                 language = language,
                 onBack = onBack,
             )
@@ -868,14 +872,16 @@ fun ContactDetailRoute(
     Scaffold(
         topBar = {
             BackBar(
-                title = contact?.let {
-                    Format.contactName(
-                        name = it.name,
-                        email = it.email,
-                        visitorCode = it.visitorCode,
+                title = when {
+                    contact == null -> Str.tabContacts(language)
+                    contact.locked -> Str.contactLocked(language)
+                    else -> Format.contactName(
+                        name = contact.name,
+                        email = contact.email,
+                        visitorCode = contact.visitorCode,
                         language = language,
                     )
-                } ?: Str.tabContacts(language),
+                },
                 language = language,
                 onBack = onBack,
             )

@@ -92,9 +92,14 @@ struct Contact: Codable, Identifiable, Hashable, Sendable {
     /// Stable anonymous code for a visitor who never gave a name.
     let visitorCode: String?
     let createdAt: Date?
+    /// Over the plan's contact limit: the server sends the row without its
+    /// name, address and number. Absent from an older server.
+    var locked: Bool?
+
+    var isLocked: Bool { locked == true }
 
     enum CodingKeys: String, CodingKey {
-        case id
+        case id, locked
         case workspaceId = "workspace_id"
         case name, email, phone
         case avatarURL = "avatar_url"

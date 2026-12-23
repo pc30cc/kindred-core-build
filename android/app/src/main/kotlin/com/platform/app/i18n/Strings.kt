@@ -630,6 +630,12 @@ object Str {
         Language.TR -> "Saatlerin kendisi web konsolundan ayarlanır."
     }
 
+    fun availabilityLoadFailed(l: Language): String = when (l) {
+        Language.EN -> "Your availability could not be loaded."
+        Language.FA -> "وضعیت دسترس‌پذیری بارگذاری نشد."
+        Language.TR -> "Uygunluk durumunuz yüklenemedi."
+    }
+
     fun availabilitySaveFailed(l: Language): String = when (l) {
         Language.EN -> "That did not save. Try again."
         Language.FA -> "ذخیره نشد. دوباره تلاش کنید."
@@ -772,6 +778,20 @@ object Str {
         Language.EN -> "People who talk to you are added here automatically."
         Language.FA -> "کسانی که با شما گفت‌وگو کنند خودکار این‌جا افزوده می‌شوند."
         Language.TR -> "Sizinle konuşan kişiler buraya otomatik eklenir."
+    }
+
+    /** A contact over the plan's limit: its row, in place of the name. */
+    fun contactLocked(l: Language): String = when (l) {
+        Language.EN -> "Locked contact"
+        Language.FA -> "مخاطب قفل‌شده"
+        Language.TR -> "Kilitli kişi"
+    }
+
+    /** Why, under it. Nothing about changing the plan (App Review). */
+    fun contactLockedReason(l: Language): String = when (l) {
+        Language.EN -> "Over your plan’s contact limit"
+        Language.FA -> "بیش از سقف مخاطبان پلن شما"
+        Language.TR -> "Planınızın kişi sınırının üzerinde"
     }
 
     fun noResults(l: Language): String = when (l) {

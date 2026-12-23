@@ -133,7 +133,7 @@ struct VisitorPanel: View {
         let referrer = v.referrer.flatMap { $0.isEmpty ? nil : $0 }
         return VStack(alignment: .leading, spacing: 12) {
             VisitorFact(systemImage: "doc.text", label: s["visitorCurrentPage"], value: v.currentPage ?? "—", ltr: true)
-            VisitorFact(systemImage: "mappin.and.ellipse", label: s["visitorLocation"], value: VisitorText.location(v.geo) ?? s["visitorsUnknownLocation"])
+            VisitorFact(systemImage: "mappin.and.ellipse", label: s["visitorLocation"], value: VisitorText.location(v.geo, s) ?? s["visitorsUnknownLocation"])
             if let ip = v.ipDisplay, !ip.isEmpty {
                 VisitorFact(systemImage: "network", label: s["visitorIp"], value: ip, ltr: true)
             }

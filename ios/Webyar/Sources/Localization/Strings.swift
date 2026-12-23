@@ -934,6 +934,15 @@ enum Str {
         }
     }
 
+    static func availabilityLoadFailed(_ l: Language) -> String {
+        switch l {
+        case .en: "Your availability could not be loaded."
+        case .fa: "وضعیت دسترس‌پذیری بارگذاری نشد."
+        case .tr: "Uygunluk durumunuz yüklenemedi."
+        case .ar: "تعذّر تحميل حالة التوفّر."
+        }
+    }
+
     static func availabilitySaveFailed(_ l: Language) -> String {
         switch l {
         case .en: "That did not save. Try again."
@@ -1153,6 +1162,26 @@ enum Str {
         case .fa: "کسانی که با شما گفت‌وگو کنند خودکار این‌جا افزوده می‌شوند."
         case .tr: "Sizinle konuşan kişiler buraya otomatik eklenir."
         case .ar: "يُضاف هنا تلقائيًا كل من يتحدث معك."
+        }
+    }
+
+    /// A contact over the plan's limit: its row, in place of the name.
+    static func contactLocked(_ l: Language) -> String {
+        switch l {
+        case .en: "Locked contact"
+        case .fa: "مخاطب قفل‌شده"
+        case .tr: "Kilitli kişi"
+        case .ar: "جهة اتصال مقفلة"
+        }
+    }
+
+    /// Why, under it. Nothing about changing the plan (App Review).
+    static func contactLockedReason(_ l: Language) -> String {
+        switch l {
+        case .en: "Over your plan’s contact limit"
+        case .fa: "بیش از سقف مخاطبان پلن شما"
+        case .tr: "Planınızın kişi sınırının üzerinde"
+        case .ar: "تتجاوز حد جهات الاتصال في باقتك"
         }
     }
 

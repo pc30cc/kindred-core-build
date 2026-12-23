@@ -69,6 +69,11 @@ data class Contact(
     /** Stable anonymous code for a visitor who never gave a name. */
     @SerialName("visitor_code") val visitorCode: String? = null,
     @SerialName("created_at") @Serializable(InstantSerializer::class) val createdAt: Instant? = null,
+    /**
+     * Over the plan's contact limit: the server sends the row without its
+     * name, address and number. Absent from an older server.
+     */
+    val locked: Boolean = false,
 )
 
 // MARK: - Conversation

@@ -24,7 +24,7 @@ import {
 import { z } from 'zod';
 import { issueVerificationEmail } from '../services/auth-email.js';
 import { findIdentityByEmail, findIdentityById } from '../services/auth/identity.js';
-import { hashPassword, verifyPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
+import { hashPassword, matchTypedPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
 import { redeemImpersonationToken } from '../services/auth/impersonation.js';
 import {
   createSession,
@@ -194,8 +194,8 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
       return res.status(403).json({ error: 'Password setup required', passwordSetupRequired: true });
     }
 
-    const validPassword = await verifyPassword(identity.passwordHash, password);
-    if (!validPassword) return genericInvalid();
+    const matchedPassword = await matchTypedPassword(identity.passwordHash, password);
+    if (matchedPassword === null) return genericInvalid();
     if (identity.status === 'disabled') return disabledAnswer();
 
     // POLICY DECISION — email verification is NOT required to log in.
@@ -226,10 +226,11 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
     recordLoginAttempt(req, normalizedEmail, true);
     await insertLoginAttempt(config, sb, req, normalizedEmail, true);
 
-    // Silent rehash-on-login when stored params are weaker than current policy.
+    // Silent rehash-on-login when stored params are weaker than current policy:
+    // of the form that matched, so the password itself stays what it was.
     if (needsRehash(identity.passwordHash)) {
       try {
-        const upgradedHash = await hashPassword(password);
+        const upgradedHash = await hashPassword(matchedPassword);
         await sb.from('user_credentials').update({ password_hash: upgradedHash }).eq('user_id', identity.id);
       } catch (rehashErr) {
         console.error('[auth] Rehash-on-login failed (non-fatal):', rehashErr);

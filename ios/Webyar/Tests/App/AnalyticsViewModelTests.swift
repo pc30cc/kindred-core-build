@@ -208,4 +208,22 @@ final class AnalyticsViewModelTests: XCTestCase {
         XCTAssertEqual(AnalyticsFormat.day("2026-09-27").map { Int($0.timeIntervalSince1970) }, 1_790_467_200)
         XCTAssertFalse(AnalyticsFormat.percent(0.004, .en).hasPrefix("0%"), "a small share is not rounded to nothing")
     }
+
+    /// The server counts in UTC days, so a day is drawn, named and picked at
+    /// its UTC noon, wherever the phone is.
+    func testTheTrendsDaysAreTheServersDays() throws {
+        let days = try (20...26).map { try XCTUnwrap(AnalyticsFormat.day("2026-09-\($0)")) }
+        let named = AnalyticsFormat.axisDays(days)
+        XCTAssertEqual(named, [20, 22, 24, 26].compactMap { AnalyticsFormat.day("2026-09-\($0)") }.map(AnalyticsFormat.middle(of:)))
+        XCTAssertEqual(
+            named.map { AnalyticsFormat.dayLabel($0, .en) },
+            [days[0], days[2], days[4], days[6]].map { AnalyticsFormat.dayLabel($0, .en) }
+        )
+        XCTAssertEqual(AnalyticsFormat.middle(of: days[0]).timeIntervalSince(days[0]), 12 * 3600)
+
+        let quarter = (0..<90).map { days[0].addingTimeInterval(Double($0) * 86_400) }
+        XCTAssertEqual(AnalyticsFormat.axisDays(quarter).count, 4)
+        XCTAssertEqual(AnalyticsFormat.axisDays([days[0]]).count, 1)
+        XCTAssertEqual(AnalyticsFormat.axisDays([]), [])
+    }
 }

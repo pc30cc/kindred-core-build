@@ -281,22 +281,20 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Asks for a reset link, as the iOS app does: a request that never reached
- * the server is reported (it says nothing about the address), and anything
- * else reads as sent. The endpoint answers the same for an address with an
- * account and one without, and saying otherwise here would turn this screen
- * into a way to test which addresses are registered.
+ * Asks for a reset link, as the iOS app does: sent is the server's success
+ * alone. The endpoint answers that the same for an address with an account
+ * and one without, before it looks the address up, so a failure — offline,
+ * too many requests, a server that is restarting — says nothing about the
+ * address, only that no link was asked for, and it is reported.
  */
-private suspend fun requestReset(api: ServerApi, email: String, language: Language): Result<Unit> =
+internal suspend fun requestReset(api: ServerApi, email: String, language: Language): Result<Unit> =
     try {
         api.requestPasswordReset(email.trim().lowercase(), language.code)
         Result.success(Unit)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
-    } catch (e: ApiError.Transport) {
+    } catch (e: Throwable) {
         Result.failure(e)
-    } catch (_: Throwable) {
-        Result.success(Unit)
     }
 
 /** Chooses the login screen or the app, and holds while it does not yet know. */

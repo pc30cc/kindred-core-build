@@ -85,16 +85,22 @@ final class SecurityViewModel {
     /// them saying the same thing. The list was long for that reason and for
     /// no other: the server already excludes everything revoked or expired.
     ///
-    /// Grouped by what actually identifies a device — its browser, OS and
-    /// kind — with the newest sign-in supplying what is shown, and signing
-    /// one out taking every session behind it.
+    /// This phone's own session is a row by itself, with its own place and
+    /// time. A browser, OS and kind name a type of device, not one device:
+    /// every iPhone with this app answers the same three, and another phone
+    /// has to be seen, and be signed out, as another phone. The rest are
+    /// grouped by those three and where they signed in from, with the newest
+    /// sign-in supplying what is shown, and signing one out taking every
+    /// session behind it.
     func devices(language: Language) -> [SignedInDevice] {
         var order: [String] = []
         var grouped: [String: [AccountSession]] = [:]
         for session in sessions {
-            let key = [session.device, session.os, session.browser]
-                .map { ($0 ?? "").lowercased() }
-                .joined(separator: "|")
+            let key = session.isCurrent == true
+                ? "current"
+                : [session.device, session.os, session.browser, session.city, session.country]
+                    .map { ($0 ?? "").lowercased() }
+                    .joined(separator: "|")
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(session)
         }

@@ -403,7 +403,7 @@ struct EmailComposeSheet: View {
     }
 
     private func stage(_ url: URL) {
-        model.stage(url) { item, replacing in
+        model.stage(url, refused: { error = $0 }) { item, replacing in
             guard let item else { return }
             if let replacing, let i = files.firstIndex(where: { $0.id == replacing }) { files[i] = item } else if replacing == nil { files.append(item) }
         }

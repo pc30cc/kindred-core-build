@@ -459,18 +459,19 @@ final class EmailModel {
     // MARK: Attachments
 
     /// Reads and stages a file; the list shows it at once and marks it when it is ready (or failed).
-    func stage(_ url: URL, into list: @escaping (OutgoingAttachment?, UUID?) -> Void) {
+    /// One that cannot go never reaches the list: `refused` says why, in the box it was meant for.
+    func stage(_ url: URL, refused: (String) -> Void, into list: @escaping (OutgoingAttachment?, UUID?) -> Void) {
         guard let ws = app.workspace else { return }
         let accessing = url.startAccessingSecurityScopedResource()
         // The size from the file system, so an oversized file is refused without reading it.
         guard let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
             if accessing { url.stopAccessingSecurityScopedResource() }
-            notice = (.error, app.strings["attachmentFailed"])
+            refused(app.strings["attachmentFailed"])
             return
         }
         guard Int64(fileSize) <= Self.maxAttachment else {
             if accessing { url.stopAccessingSecurityScopedResource() }
-            notice = (.error, app.strings["fileTooLarge"])
+            refused(app.strings["fileTooLarge"])
             return
         }
         let name = url.lastPathComponent
@@ -496,7 +497,7 @@ final class EmailModel {
     }
 
     func stageReply(_ url: URL) {
-        stage(url) { [weak self] item, replacing in
+        stage(url, refused: { notice = (.error, $0) }) { [weak self] item, replacing in
             guard let self, let item else { return }
             if let replacing, let i = self.replyAttachments.firstIndex(where: { $0.id == replacing }) {
                 self.replyAttachments[i] = item

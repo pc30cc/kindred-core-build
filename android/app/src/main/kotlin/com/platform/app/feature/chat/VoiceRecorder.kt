@@ -38,7 +38,7 @@ class VoiceRecorder(private val context: Context) {
     private var output: File? = null
 
     val mimeType: String get() = "audio/mp4"
-    val fileName: String get() = "voice-note.m4a"
+    val fileName: String get() = FILE_NAME
 
     /**
      * Starts, or says why it could not.
@@ -142,15 +142,18 @@ class VoiceRecorder(private val context: Context) {
         return file
     }
 
-    private companion object {
+    companion object {
+        /** What every note is called; a thread shows it as "Voice note" ([Composer]). */
+        const val FILE_NAME = "voice-note.m4a"
+
         /**
          * Five minutes, matching the console's recorder. A voice note longer
          * than that is a phone call somebody should have made instead.
          */
-        const val MAX_SECONDS = 300
+        private const val MAX_SECONDS = 300
 
         /** Roughly a second of 96kbps AAC, plus the container's own header. */
-        const val MINIMUM_BYTES = 12_000
+        private const val MINIMUM_BYTES = 12_000
     }
 }
 

@@ -31,6 +31,12 @@ import com.platform.app.core.model.TeamMessage
 import com.platform.app.core.model.TeamThreadResponse
 import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.sync.UnsentStore
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import org.junit.Assert.assertFalse
 import com.platform.app.core.sync.TeamSignal
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -201,6 +207,142 @@ class TeamChatTest {
         assertTrue(team.state.value is TeamThreadState.Loaded)
         testScheduler.advanceUntilIdle()
         assertTrue(team.state.value is TeamThreadState.Loaded)
+    }
+
+    // MARK: - Sends that outlive the thread, and those that fail
+
+    /** The sample server, slow to take anything, and refusing it when told. */
+    private class SlowApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        var failing = false
+        val uploads = mutableListOf<String>()
+        val sent = mutableListOf<String>()
+        var readMarks = 0
+
+        override suspend fun uploadAttachment(
+            conversationId: String?,
+            workspaceId: String,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray,
+        ): String {
+            uploads += fileName
+            delay(200)
+            if (failing) throw ApiError.Transport()
+            return "att-$fileName"
+        }
+
+        override suspend fun sendTeamMessage(workspaceId: String, recipientId: String, body: String, attachmentId: String?) {
+            delay(200)
+            if (failing) throw ApiError.Transport()
+            sent += attachmentId ?: body
+        }
+
+        override suspend fun markTeamThreadRead(workspaceId: String, peerId: String) {
+            readMarks++
+        }
+    }
+
+    private val outlive = CoroutineScope(SupervisorJob() + dispatcher)
+    private val unsent = UnsentStore()
+
+    /** An open thread, with the store that clears it as leaving the screen does. */
+    private fun visit(api: ServerApi): Pair<TeamThreadViewModel, ViewModelStore> {
+        val team = TeamThreadViewModel(api, outlive, unsent) { Language.FA }
+        val owner = ViewModelStore().apply { put("thread", team) }
+        team.open("ws-1", "u-2")
+        dispatcher.scheduler.advanceUntilIdle()
+        return team to owner
+    }
+
+    private fun settle() = dispatcher.scheduler.advanceUntilIdle()
+
+    @Test
+    fun `a file and a text on their way arrive although the thread was left`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, owner) = visit(api)
+        val marks = api.readMarks
+        team.setDraft("سلام")
+        team.send()
+        // Picked before the text has gone: it waits its turn, it is not dropped.
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(50)
+        owner.clear()
+        settle()
+
+        assertEquals(listOf("سلام", "att-a.pdf"), api.sent)
+        assertEquals("nobody is looking: nothing more is marked read", marks, api.readMarks)
+    }
+
+    @Test
+    fun `what failed after the thread was left is offered at its next opening`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, owner) = visit(api)
+        api.failing = true
+        team.setDraft("سلام")
+        team.send()
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(50)
+        owner.clear()
+        settle()
+
+        val (again, _) = visit(api)
+        assertEquals("سلام", again.draft.value)
+        assertTrue(again.sendFailed.value)
+        assertEquals("a.pdf", again.unsentFile.value?.fileName)
+
+        // Another colleague's thread has nothing waiting.
+        val other = TeamThreadViewModel(api, outlive, unsent) { Language.FA }
+        other.open("ws-1", "u-3")
+        settle()
+        assertEquals("", other.draft.value)
+        assertEquals(null, other.unsentFile.value)
+
+        api.failing = false
+        again.retryFile()
+        settle()
+        assertEquals(listOf("att-a.pdf"), api.sent)
+        assertEquals(null, again.unsentFile.value)
+    }
+
+    @Test
+    fun `a file that failed is kept, and goes with Retry or away with Delete`() = runTest(dispatcher) {
+        val api = SlowApi().apply { failing = true }
+        val (team, _) = visit(api)
+        team.sendAttachment(ByteArray(4), "voice-note.m4a", "audio/mp4")
+        settle()
+        assertEquals("voice-note.m4a", team.unsentFile.value?.fileName)
+        assertFalse(team.sending.value)
+
+        team.retryFile()
+        team.retryFile()
+        testScheduler.runCurrent()
+        assertEquals("on its way, not waiting", null, team.unsentFile.value)
+        settle()
+        assertEquals("two taps, one more try", 2, api.uploads.size)
+        assertEquals("voice-note.m4a", team.unsentFile.value?.fileName)
+
+        team.discardFile()
+        settle()
+        assertEquals(null, team.unsentFile.value)
+        assertEquals(emptyList<String>(), api.sent)
+    }
+
+    /** A send still waiting when the session ends is nobody's to make, or to keep. */
+    @Test
+    fun `a sign-out takes what was waiting with it`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, _) = visit(api)
+        team.setDraft("سلام")
+        team.send()
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(50)
+        api.failing = true
+        unsent.clear()
+        settle()
+
+        assertEquals(emptyList<String>(), api.uploads)
+        assertEquals(emptyList<String>(), api.sent)
+        assertTrue(unsent.files.value.isEmpty() && unsent.texts.value.isEmpty())
     }
 
     // MARK: - Realtime

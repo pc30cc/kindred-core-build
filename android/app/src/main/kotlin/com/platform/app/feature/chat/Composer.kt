@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -49,16 +50,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.platform.app.core.model.SayNowVoice
+import com.platform.app.core.sync.UnsentFile
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.ui.A11y
 import com.platform.app.ui.components.Glyph
 import com.platform.app.ui.components.SendButton
+import com.platform.app.ui.components.bidiContent
 import com.platform.app.ui.design.Radius
 import com.platform.app.ui.design.Size
 import com.platform.app.ui.design.Space
@@ -131,6 +135,10 @@ fun Composer(
     recorded: RecordedVoice? = null,
     onSendRecorded: () -> Unit = {},
     onDiscardRecorded: () -> Unit = {},
+    /** A file that did not reach the server, to send again or throw away. */
+    unsentFile: UnsentFile? = null,
+    onRetryFile: () -> Unit = {},
+    onDiscardFile: () -> Unit = {},
     /** Opened by the operator's own tap ("start a new conversation"): the field takes focus and the keyboard comes up. */
     focusOnOpen: Boolean = false,
 ) {
@@ -207,16 +215,21 @@ fun Composer(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth(),
     ) {
+        Column {
+        // Over whatever the row below is — the field, a recording — and only
+        // where files can be sent: not while the AI answers the thread.
+        if (unsentFile != null && capabilities.canAttach) {
+            UnsentFileBar(language, unsentFile, enabled = !sending, onRetryFile, onDiscardFile)
+        }
         if (recordingSeconds != null) {
             RecordingBar(language, recordingSeconds, onDiscardRecording, onFinishRecording)
-            return@Surface
+            return@Column
         }
         if (recorded != null) {
             RecordedBar(language, recorded, onDiscardRecorded, onSendRecorded)
-            return@Surface
+            return@Column
         }
 
-        Column {
         Row(
             Modifier.padding(horizontal = Space.sm, vertical = Space.sm),
             verticalAlignment = Alignment.Bottom,
@@ -356,6 +369,46 @@ fun Composer(
                 onBackspace = backspace,
             )
         }
+        }
+    }
+}
+
+/**
+ * A file that did not go: what it is, that it was not sent, and the two
+ * things to do about it. It stays until one of them is chosen — a voice note
+ * exists nowhere else once recorded.
+ */
+@Composable
+private fun UnsentFileBar(
+    language: Language,
+    file: UnsentFile,
+    enabled: Boolean,
+    onRetry: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = Space.lg, end = Space.sm, top = Space.sm)
+            .testTag(A11y.COMPOSER_UNSENT),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (file.fileName == VoiceRecorder.FILE_NAME) Str.voiceNote(language) else file.fileName,
+                style = MaterialTheme.typography.bodyMedium.bidiContent(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                StrAndroid.fileNotSent(language),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        TextButton(onClick = onRetry, enabled = enabled) { Text(Str.retry(language)) }
+        TextButton(onClick = onDiscard) {
+            Text(StrAndroid.discardMessage(language), color = MaterialTheme.colorScheme.error)
         }
     }
 }

@@ -123,6 +123,13 @@ object StrAndroid {
         Language.TR -> "Gönderilmedi. Seçenekler için dokunun."
     }
 
+    /** Under the name of a file that did not go, beside Retry and Delete. */
+    fun fileNotSent(l: Language): String = when (l) {
+        Language.EN -> "Not sent"
+        Language.FA -> "ارسال نشد"
+        Language.TR -> "Gönderilmedi"
+    }
+
     /** Takes an unsent message out of the thread. It was never on the server. */
     fun discardMessage(l: Language): String = when (l) {
         Language.EN -> "Delete"

@@ -1,14 +1,20 @@
 package com.platform.app.feature.chat
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import com.platform.app.i18n.Language
+import com.platform.app.core.sync.UnsentFile
 import com.platform.app.i18n.Str
+import com.platform.app.i18n.StrAndroid
 import com.platform.app.ui.A11y
 import com.platform.app.ui.components.waveformLevels
 import java.io.File
@@ -98,6 +104,43 @@ class VoiceReviewTest {
         compose.onNodeWithContentDescription(Str.discard(Language.EN)).performClick()
         assertEquals(1, discarded)
         assertEquals(0, sent)
+    }
+
+    /** Over the field and over a new recording alike, and named as what it is. */
+    @Test
+    fun `a note that did not go is offered again until it is sent or deleted`() {
+        var retried = 0
+        var deleted = 0
+        var seconds by mutableStateOf<Int?>(null)
+        compose.setContent {
+            Composer(
+                language = Language.TR,
+                draft = "",
+                onDraftChange = {},
+                capabilities = ComposerCapabilities.TEAM,
+                sending = false,
+                onSend = {},
+                onAttachPhoto = {},
+                onAttachFile = {},
+                onOpenShortcuts = {},
+                onStartRecording = {},
+                recordingSeconds = seconds,
+                unsentFile = UnsentFile(ByteArray(1), VoiceRecorder.FILE_NAME, "audio/mp4"),
+                onRetryFile = { retried++ },
+                onDiscardFile = { deleted++ },
+            )
+        }
+        compose.onNodeWithText(Str.voiceNote(Language.TR)).assertIsDisplayed()
+        compose.onNodeWithText(StrAndroid.fileNotSent(Language.TR)).assertIsDisplayed()
+        compose.onNodeWithTag(A11y.COMPOSER_FIELD).assertIsDisplayed()
+        compose.onNodeWithText(Str.retry(Language.TR)).performClick()
+        assertEquals(1, retried)
+
+        seconds = 3
+        compose.waitForIdle()
+        compose.onNodeWithTag(A11y.COMPOSER_STOP_RECORDING).assertIsDisplayed()
+        compose.onNodeWithText(StrAndroid.discardMessage(Language.TR)).performClick()
+        assertEquals(1, deleted)
     }
 
     /** A note keeps its outline every time it is drawn, and no bar vanishes. */

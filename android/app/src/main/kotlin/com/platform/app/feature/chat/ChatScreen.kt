@@ -50,6 +50,7 @@ import com.platform.app.core.model.Message
 import com.platform.app.core.model.MessageAttachment
 import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.model.SenderType
+import com.platform.app.core.sync.UnsentFile
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -144,6 +145,10 @@ fun ChatScreen(
     recorded: RecordedVoice? = null,
     onSendRecorded: () -> Unit = {},
     onDiscardRecorded: () -> Unit = {},
+    /** A file that did not reach the server, waiting in the composer to be sent again or thrown away. */
+    unsentFile: UnsentFile? = null,
+    onRetryFile: () -> Unit = {},
+    onDiscardFile: () -> Unit = {},
     header: (@Composable () -> Unit)? = null,
     /**
      * Fetches an attachment's bytes.
@@ -287,6 +292,9 @@ fun ChatScreen(
             recorded = recorded,
             onSendRecorded = onSendRecorded,
             onDiscardRecorded = onDiscardRecorded,
+            unsentFile = unsentFile,
+            onRetryFile = onRetryFile,
+            onDiscardFile = onDiscardFile,
             modifier = Modifier.navigationBarsPadding(),
         )
     }

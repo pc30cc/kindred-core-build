@@ -70,7 +70,7 @@ function addressChanges(contact: Contact, email: string, confirmed: boolean, fre
     return { ...(contact.email !== email ? { email } : {}), metadata: contact.metadata?.[claim] ? { [claim]: null } : {} };
   }
   if (contact.email?.trim().toLowerCase() === email) return { metadata: {} };
-  const replaceable = !contact.email || isClaimOnly(contact, 'email', contact.email);
+  const replaceable = !contact.email || isClaimOnly(contact, 'email');
   if (replaceable && free) return { email, metadata: { [claim]: email } };
   return { metadata: { [contact.email ? 'other_email' : claim]: email } };
 }

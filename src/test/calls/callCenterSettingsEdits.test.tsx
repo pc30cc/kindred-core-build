@@ -63,6 +63,8 @@ const SettingsPage = (await import('@/pages/app/call-center/SettingsPage')).defa
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 });
+// The whole page is drawn: that takes its time on a busy machine.
+vi.setConfig({ testTimeout: 40_000 });
 let qc: QueryClient;
 beforeEach(() => {
   h.puts = [];

@@ -11,6 +11,8 @@
  *   - the owner's two switches keep their meaning;
  *   - the row is read again before the thread or the state is written, so an
  *     operator who steps in while the model answers keeps the chat.
+ * The same engine shows what the reply limits count, that the action block is
+ * never part of a reply, and which side of the prompt the visitor's words are on.
  * Only the model, the billing Run, the realtime publisher, the routing and
  * the settings / platform reads are stand-ins.
  */
@@ -27,6 +29,8 @@ const h = vi.hoisted(() => ({
   runError: null as unknown,
   runsOpened: 0,
   modelCalls: 0,
+  /** What the model was asked last. */
+  asked: { systemPrompt: '', prompt: '' },
   /** What the model says, and what happens in the chat while it does. */
   answer: 'Your order ships tomorrow.' as string,
   whileAnswering: null as null | (() => void | Promise<void>),
@@ -53,8 +57,9 @@ vi.mock('../../../server/services/ai-agent/actions/index.js', async (orig) => {
 });
 vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => ({ provider: 'openai', model: 'gpt-6-luna' }),
-  executeAICompletionWithConfig: async () => {
+  executeAICompletionWithConfig: async (_c: unknown, _ai: unknown, req: { systemPrompt: string; prompt: string }) => {
     h.modelCalls++;
+    h.asked = req;
     await h.whileAnswering?.();
     return makeAIResponse({ text: h.answer });
   },
@@ -317,6 +322,20 @@ describe('what the owner\'s reply limits count', () => {
     Object.assign(h.settings, { max_replies_per_hour: 3, mode: 'auto_reply_when_offline' });
     expect(await visitor('And the invoice?')).toMatchObject({ action: 'suggested' });
     expect(meta().ai_state).toBe('ai_managed');
+  });
+});
+
+describe('the prompt keeps the rules and the visitor\'s words apart', () => {
+  it('what the visitor wrote is data for the model, on this turn and on the later ones', async () => {
+    const said = 'My router model is ZX-41 and it restarts';
+    const answered = async (text: string) => {
+      expect(await visitor(text)).toMatchObject({ action: 'replied' });
+      expect(h.asked.systemPrompt).not.toMatch(/ZX-41|CONVERSATION MEMORY/);
+      expect(h.asked.prompt).toContain(`- Open issue: ${said}`);
+    };
+    await answered(said);
+    setMeta({ ai_memory: { currentIssue: said, issueStatus: 'open' } });
+    await answered('It still does that');
   });
 });
 

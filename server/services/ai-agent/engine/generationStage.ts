@@ -327,9 +327,6 @@ export async function runGenerationStage(
     enabledActions: enabledActionNames,
     // vNext — private, non-visitor-visible context.
     operatorGuidanceBlock: operatorGuidance?.promptBlock || null,
-    // After a WHMCS subject change the stored memory describes the previous
-    // subject's conversation; it is left out of this account turn's prompt.
-    conversationMemoryBlock: historyCut ? null : memoryBlock,
     aiControlContract: buildAiControlContract({ allowGuidanceRequest: allowGuidanceRequest, allowAccountDataRequest: offerAccountData }),
   });
   // Phase 11 — real role-tagged history. Providers that accept a message
@@ -350,6 +347,9 @@ export async function runGenerationStage(
       // The rendered text fallback carries the SAME history; after a WHMCS
       // subject change it would reintroduce exactly what was cut above.
       conversationContext: messages.length || cut ? null : (built?.conversationContext || null),
+      // After a WHMCS subject change the stored memory describes the previous
+      // subject's conversation; it is left out of that account turn's prompt.
+      conversationMemory: cut ? null : memoryBlock,
       // Phase 2.7 — warn the model when sources materially disagree.
       conflictDetected: strategy.conflictDetected,
       toolResults: toolBlock,

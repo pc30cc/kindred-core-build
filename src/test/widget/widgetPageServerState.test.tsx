@@ -116,21 +116,32 @@ function mount() {
     </MemoryRouter>,
   );
 }
-const open = async (name: string) => fireEvent.mouseDown(await screen.findByRole('tab', { name: new RegExp(name) }), { button: 0 });
+/** The roles of a whole page are slow to compute: plain selectors, and time for a busy machine. */
+const until = (check: () => void) => waitFor(check, { timeout: 10_000 });
+const tabs = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
+async function open(name: string) {
+  await until(() => expect(tabs().length).toBeGreaterThan(0));
+  fireEvent.mouseDown(tabs().find((el) => el.textContent?.includes(name))!, { button: 0 });
+}
 const D = en.widgetPage.domains;
 const buttons = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent === name);
 const listed = () => [...document.querySelectorAll('span.font-mono')].map((el) => el.textContent).filter((d) => /^[a-z]\.com$/.test(d ?? ''));
 const removeDomain = (domain: string) => fireEvent.click(buttons(D.remove)[listed().indexOf(domain)]);
-const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+/** No save on its way: the buttons may be used. */
+const idle = () => until(() => expect(buttons(D.add)[0].disabled).toBe(false));
+/** Saves the server has seen. */
+const saved = (n: number) => until(() => expect(server.patches).toHaveLength(n));
 const release = async (kind: 'patch' | 'read') => {
   server.hold[kind] = false;
-  for (const h of server.held.filter((x) => x.kind === kind)) h.go();
-  await settle();
+  await act(async () => { for (const h of server.held.filter((x) => x.kind === kind)) h.go(); });
 };
 function add(domain: string) {
   fireEvent.change(screen.getByPlaceholderText('example.com'), { target: { value: domain } });
   fireEvent.click(buttons(D.add)[0]);
 }
+
+// Whole pages, each rendered several times.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe('Domains: every change starts from the list the server holds', () => {
   it('a removal asked for while another is being saved does not bring the first one back', async () => {
@@ -138,15 +149,16 @@ describe('Domains: every change starts from the list the server holds', () => {
     await open(en.widgetPage.tabs.domains);
     server.hold.patch = true;
     removeDomain('a.com');
-    await settle();
+    await saved(1);
     expect(buttons(D.remove).every((b) => b.disabled)).toBe(true);
     expect(buttons(D.add)[0].disabled).toBe(true);
     removeDomain('b.com');
     await release('patch');
-    expect(server.row.allowed_domains).toEqual(['b.com', 'c.com']);
+    await idle();
+    expect(server.patches).toEqual([{ allowed_domains: ['b.com', 'c.com'] }]);
     // Once the first is stored, the next one goes out, on top of it.
     removeDomain('b.com');
-    await settle();
+    await saved(2);
     expect(server.row.allowed_domains).toEqual(['c.com']);
   });
 
@@ -155,13 +167,13 @@ describe('Domains: every change starts from the list the server holds', () => {
     await open(en.widgetPage.tabs.domains);
     server.hold.read = true;
     add('d.com');
-    await settle();
-    expect(listed()).toEqual(['a.com', 'b.com', 'c.com', 'd.com']);
+    await idle();
+    await until(() => expect(listed()).toEqual(['a.com', 'b.com', 'c.com', 'd.com']));
     add('e.com');
-    await settle();
+    await saved(2);
     expect(server.row.allowed_domains).toEqual(['a.com', 'b.com', 'c.com', 'd.com', 'e.com']);
     await release('read');
-    expect(listed()).toEqual(['a.com', 'b.com', 'c.com', 'd.com', 'e.com']);
+    await until(() => expect(listed()).toEqual(['a.com', 'b.com', 'c.com', 'd.com', 'e.com']));
   });
 
   it('after a refused change the buttons work again', async () => {
@@ -169,10 +181,11 @@ describe('Domains: every change starts from the list the server holds', () => {
     await open(en.widgetPage.tabs.domains);
     server.refusePatch = true;
     removeDomain('a.com');
-    await settle();
+    await saved(1);
+    await idle();
     server.refusePatch = false;
     removeDomain('b.com');
-    await settle();
+    await saved(2);
     expect(server.row.allowed_domains).toEqual(['a.com', 'c.com']);
   });
 });
@@ -181,14 +194,14 @@ describe('settings that could not be read', () => {
   it('are said, with no form to edit, and read again on request', async () => {
     server.settingsDown = true;
     const view = mount();
-    expect(await screen.findByText(en.widgetPage.loadFailed.title)).toBeTruthy();
+    await until(() => expect(document.body.textContent).toContain(en.widgetPage.loadFailed.title));
     expect(view.container.querySelector('[data-domains-any]')).toBeNull();
-    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(tabs()).toHaveLength(0);
     expect(server.patches).toEqual([]);
     server.settingsDown = false;
-    fireEvent.click(screen.getByRole('button', { name: en.widgetPage.loadFailed.retry }));
+    fireEvent.click(buttons(en.widgetPage.loadFailed.retry)[0]);
     await open(en.widgetPage.tabs.domains);
-    expect(screen.getByText('a.com')).toBeTruthy();
+    expect(listed()).toEqual(['a.com', 'b.com', 'c.com']);
   });
 });
 
@@ -199,7 +212,7 @@ describe('Install: the code names the platform\'s API address', () => {
   it('both versions, once the addresses are known', async () => {
     const view = mount();
     await open(en.widgetPage.tabs.install);
-    await waitFor(() => expect(copies()).toHaveLength(2));
+    await until(() => expect(copies()).toHaveLength(2));
     expect(snippets(view)).toContain('https://api.test');
   });
 
@@ -209,12 +222,12 @@ describe('Install: the code names the platform\'s API address', () => {
       const view = mount();
       await open(en.widgetPage.tabs.install);
       // The hook asks twice before it gives up.
-      await waitFor(() => expect(screen.queryAllByText(en.widgetPage.install.loadFailed)).toHaveLength(1), { timeout: 4000 });
+      await until(() => expect(screen.queryAllByText(en.widgetPage.install.loadFailed)).toHaveLength(1));
       expect(copies()).toHaveLength(0);
       expect(snippets(view)).not.toContain('example.com');
       server.platform = 'ok';
-      fireEvent.click(screen.getByRole('button', { name: en.widgetPage.loadFailed.retry }));
-      await waitFor(() => expect(copies()).toHaveLength(2));
+      fireEvent.click(buttons(en.widgetPage.loadFailed.retry)[0]);
+      await until(() => expect(copies()).toHaveLength(2));
     });
   }
 
@@ -222,7 +235,7 @@ describe('Install: the code names the platform\'s API address', () => {
     server.platform = 'unset';
     const view = mount();
     await open(en.widgetPage.tabs.install);
-    await waitFor(() => expect(screen.queryAllByText(en.widgetPage.install.missingUrls)).toHaveLength(1));
+    await until(() => expect(screen.queryAllByText(en.widgetPage.install.missingUrls)).toHaveLength(1));
     expect(copies()).toHaveLength(0);
     expect(snippets(view)).not.toContain('example.com');
   });

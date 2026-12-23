@@ -399,31 +399,30 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
       return null;
     }
     // Prices are compared in the currency the store shows. It is known from
-    // its last answer; when this answer says otherwise, the search is made
-    // once more with the right amounts. No limit where prices are not told.
+    // its last answer; before the first one the amounts go as they were said.
+    // When the answer shows they were not the right ones, the search is made
+    // once more. No limit where prices are not told.
     const currencyKey = `${connection.id}|shown-currency|${customerKey}`;
     const asked = (currency: string | undefined): SearchQuery => {
       if (perms.prices === false) return { terms: query.terms };
-      const fit = priceLimitsForStore(limits, currency);
+      const fit: PriceLimits = currency === undefined ? limits : priceLimitsForStore(limits, currency);
       return {
         ...query,
         ...(fit.minPrice ? { minPrice: fit.minPrice.amountMinor } : {}),
         ...(fit.maxPrice ? { maxPrice: fit.maxPrice.amountMinor } : {}),
       };
     };
-    let currency = publicCache.get(currencyKey) as string | undefined;
-    let used = asked(currency);
+    const known = publicCache.get(currencyKey) as string | undefined;
+    let used = asked(known);
     let r = await readSearch(used, page, fresh);
     if (!r) return null;
-    if (r.context?.currency && r.context.currency !== currency) {
-      currency = r.context.currency;
-      publicCache.set(currencyKey, currency, PUBLIC_TTL_MS.categories, 8);
-      const right = asked(currency);
-      if (stable(right) !== stable(used)) {
-        used = right;
-        r = await readSearch(used, page, fresh);
-        if (!r) return null;
-      }
+    const shown = r.context?.currency || known || '';
+    if (shown && shown !== known) publicCache.set(currencyKey, shown, PUBLIC_TTL_MS.categories, 8);
+    const right = asked(shown);
+    if (stable(right) !== stable(used)) {
+      used = right;
+      r = await readSearch(used, page, fresh);
+      if (!r) return null;
     }
     // Nothing in that price range: the same products without it, said to be outside it.
     let outside = false;

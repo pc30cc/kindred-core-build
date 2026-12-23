@@ -204,6 +204,7 @@ describe('which numbers are a price', () => {
     'price of a 20000mAh power bank',
     'RTX 4090 fiyatı nedir?',
     'price of a 4K TV',
+    'iPhone 15 Pro Max 2024 price',
   ])('a model, a capacity, a year or a code is not: %s', (q) => {
     expect(limits(q)).toEqual({});
   });
@@ -221,6 +222,15 @@ describe('which numbers are a price', () => {
     ['لپ تاپ RTX 4090 کمتر از ۱.۵ میلیارد تومان دارید؟', { max: 1_500_000_000, maxUnit: 'IRT' }],
     ['زیر ۱۰ میلیون دوربین میخوام', { max: 10_000_000, maxUnit: '' }],
     ['تا ۵ میلیون ساعت هوشمند میخوام', { max: 5_000_000, maxUnit: '' }],
+    ['گوشی زیر ۱ میلیون و ۵۰۰ هزار ریال میخوام', { max: 1_500_000, maxUnit: 'IRR' }],
+    ['گوشی زیر ۲ میلیارد و ۵۰۰ میلیون ریال میخوام', { max: 2_500_000_000, maxUnit: 'IRR' }],
+    ['گوشی زیر ۲ میلیون و پانصد هزار تومن میخوام', { max: 2_500_000, maxUnit: 'IRT' }],
+    ['گوشی زیر ۲ میلیون و نیم میخوام', { max: 2_500_000, maxUnit: '' }],
+    ['گوشی زیر ۲/۵ میلیون تومان میخوام', { max: 2_500_000, maxUnit: 'IRT' }],
+    ['قیمت گوشی زیر ۱،۵۰۰،۰۰۰ تومان', { max: 1_500_000, maxUnit: 'IRT' }],
+    ['قیمت گوشی زیر ۱/۵۰۰/۰۰۰ تومان', { max: 1_500_000, maxUnit: 'IRT' }],
+    ['قیمت آیفون ۱۳ تا ۲۰ میلیون', { max: 20_000_000, maxUnit: '' }],
+    ['1.500,00 TL altında telefon fiyatı', { max: 1500, maxUnit: 'TRY' }],
     ['phones under $500 price', { max: 500, maxUnit: 'USD' }],
     ['phone price up to 1,500 dollars', { max: 1500, maxUnit: 'USD' }],
     ['5000 TL altında telefon fiyatı', { max: 5000, maxUnit: 'TRY' }],
@@ -243,6 +253,8 @@ describe('which numbers are a price', () => {
   it.each([
     ['گوشی بین ۵ تا ۱۰ میلیون تومان میخوام', { min: 5_000_000, minUnit: 'IRT', max: 10_000_000, maxUnit: 'IRT' }],
     ['گوشی از ۵۰۰ هزار تا ۲ میلیون میخوام', { min: 500_000, minUnit: '', max: 2_000_000, maxUnit: '' }],
+    ['ürün fiyatı 500 TL ile 1000 TL arası', { min: 500, minUnit: 'TRY', max: 1000, maxUnit: 'TRY' }],
+    ['shoes price $50-$100', { min: 50, minUnit: 'USD', max: 100, maxUnit: 'USD' }],
     ['price of phones between 500 and 1000 dollars', { min: 500, minUnit: 'USD', max: 1000, maxUnit: 'USD' }],
   ])('a range: %s', (q, expected) => {
     expect(limits(q)).toEqual(expected);
@@ -269,7 +281,14 @@ describe('a stated limit in the store’s own currency', () => {
     expect(priceLimitsForStore(max('500', 'USD', 'phone'), 'IRT')).toEqual({});
   });
 
-  it('an unknown store currency leaves the amount as said', () => {
-    expect(priceLimitsForStore(max('5000000', 'IRT'), null).maxPrice?.amountMinor).toBe('5000000');
+  it('while the store’s currency is not known, nothing is filtered', () => {
+    expect(priceLimitsForStore(max('5000000', 'IRT'), null)).toEqual({});
+    expect(priceLimitsForStore(max('5000000', ''), '')).toEqual({});
+  });
+
+  it('a currency this list does not know converts nothing, and a Toman or Rial store by another code does', () => {
+    expect(priceLimitsForStore(max('50', 'USD', 'shoes'), 'SEK')).toEqual({});
+    expect(priceLimitsForStore(max('5000000', 'IRT'), 'RLS').maxPrice?.amountMinor).toBe('50000000');
+    expect(priceLimitsForStore(max('50000000', 'IRR'), 'TOM').maxPrice?.amountMinor).toBe('5000000');
   });
 });

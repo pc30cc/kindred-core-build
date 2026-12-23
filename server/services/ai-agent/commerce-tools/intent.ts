@@ -109,7 +109,8 @@ function normalizeDigits(text: string): string {
 // number — a capacity, a model, a year, a product code — belongs to the
 // product's name and never filters by price.
 
-const NUMBER_RE = /(?<![\p{L}\p{N}.,٬_-])\d{1,3}(?:[,٬.]\d{3})+(?![\p{N}])|(?<![\p{L}\p{N}.,٬_-])\d{1,13}(?:[.,]\d{1,2})?(?![\p{N}])/gu;
+const NUMBER_RE = /(?<![\p{L}\p{N}.,٬_-])\d{1,3}(?:[,٬.]\d{3})+(?:[.,]\d{1,2})?(?![\p{N}])|(?<![\p{L}\p{N}.,٬_-])\d{1,13}(?:[.,]\d{1,2})?(?![\p{N}])/gu;
+const GROUPED_RE = /^(\d{1,3}(?:[,٬.]\d{3})+)(?:[.,](\d{1,2}))?$/;
 const GAP = '[\\s\\u200c]*';
 const END = '(?![\\p{L}\\p{N}])';
 const MULTIPLIERS: Array<[RegExp, number]> = [
@@ -125,6 +126,10 @@ const UNITS: Array<[RegExp, string]> = [
   [new RegExp(`^${GAP}(?:₺|لیر|lira|tl${END})`, 'iu'), 'TRY'],
 ];
 const SYMBOL_BEFORE: Record<string, string> = { $: 'USD', '€': 'EUR', '₺': 'TRY' };
+/** «۵۰۰ هزار» after «۱ میلیون و»: the rest of one amount, in words or digits. */
+const HALF_RE = new RegExp(`^${GAP}و${GAP}نیم`, 'u');
+const HUNDREDS: Record<string, number> = { صد: 100, دویست: 200, سیصد: 300, چهارصد: 400, پانصد: 500, پونصد: 500, ششصد: 600, شیشصد: 600, هفتصد: 700, هشتصد: 800, نهصد: 900 };
+const REST_RE = new RegExp(`^${GAP}(?:(?:و${GAP})?(\\d{1,3})${GAP}(?:هزار|thousand${END}|bin${END}|(میلیون|ملیون|milyon|million))|و${GAP}(${Object.keys(HUNDREDS).join('|')})(?:${GAP}هزار)?(?![\\p{L}\\p{N}]))`, 'iu');
 /** What follows a quantity that is not money: «۲۰ هزار میلی‌آمپر», «۱۶ میلیون رنگ». */
 const OTHER_UNIT_RE = new RegExp(`^${GAP}ی?${GAP}(?:(?:میلی${GAP}آمپر|میلی|آمپر|رنگ|رنگی|پیکسل|مگا${GAP}پیکسل|دور|روز|سال|ماه|لیتر|گرم|کیلو|کیلوگرم|متر|وات|ولت|گیگ|مگ|نفر|عدد|m?ah|(?:mega)?pixels?|mp|colou?rs?|renk|rpm|watts?|w|v|[kmgt]b|ml|k?g|[cm]?m|hours?|days?|years?|people|gün|devir|adet)${END}|تا${GAP}(?:دارید|دارین|می|موجود))`, 'iu');
 const FILLER = `(?:(?:قیمت|مبلغ|حدود|حدودا|about|around|the|yaklaşık)${GAP})?[$€₺]?${GAP}$`;
@@ -135,7 +140,11 @@ const UPPER_AFTER_RE = new RegExp(`^['’]?(?:y?[ea]${END}|d[ae]n${END})?${GAP}(
 const LOWER_AFTER_RE = new RegExp(`^['’]?(?:d[ae]n${END})?${GAP}(?:به${GAP}بالا|or more|and (?:up|above|over)|üzeri|üst[üu]|(?:daha )?(?:fazla|pahalı))`, 'iu');
 /** The words that open a range: «بین ۵ تا ۱۰ میلیون», "from 500 to 1000 dollars". */
 const RANGE_OPEN_RE = new RegExp(`${START}(?:از|بین|between|from)${GAP}${FILLER}`, 'iu');
-const RANGE_JOIN_RE = new RegExp(`^${GAP}(?:تا|و|and|to|ile|-|–)${GAP}[$€₺]?${GAP}$`, 'iu');
+const RANGE_JOIN_RE = new RegExp(`^${GAP}(?:تا|الی|و|and|to|ile|-|–)${GAP}[$€₺]?${GAP}$`, 'iu');
+/** …and the word that closes one: «500 ile 1000 TL arası». */
+const RANGE_CLOSE_RE = new RegExp(`^${GAP}(?:aras[ıi]|aralığı)`, 'iu');
+/** "max" and "min" name products too («iPhone 15 Pro Max»): with them the number has to say it is money. */
+const NAME_CUE_RE = new RegExp(`${START}(?:max|min)${GAP}${FILLER}`, 'iu');
 /** The longest limit phrase looked for on either side of a number. */
 const CUE_WINDOW = 32;
 const MAX_PRICE = 1e13;
@@ -145,6 +154,8 @@ interface PriceMention {
   /** 'IRT' | 'IRR' | 'USD' …, or '' when the shopper named no unit. */
   unit: string;
   scale: number;
+  /** The number as typed, before «میلیون» or «هزار». */
+  base: number;
   /** «میلیون», «هزار», "million": "4K" alone is a screen, not an amount. */
   spelled: boolean;
   digits: number;
@@ -156,8 +167,8 @@ function readMention(text: string, match: RegExpMatchArray): PriceMention | null
   const raw = match[0];
   const start = match.index ?? 0;
   let end = start + raw.length;
-  const grouped = /[,٬.]\d{3}(?:[,٬.]|$)/.test(raw);
-  const base = parseFloat(grouped ? raw.replace(/[,٬.]/g, '') : raw.replace(',', '.'));
+  const grouped = raw.match(GROUPED_RE);
+  let base = parseFloat(grouped ? `${grouped[1].replace(/[,٬.]/g, '')}.${grouped[2] ?? 0}` : raw.replace(',', '.'));
   if (!Number.isFinite(base)) return null;
   let rest = text.slice(end, end + CUE_WINDOW);
   let scale = 1;
@@ -165,6 +176,19 @@ function readMention(text: string, match: RegExpMatchArray): PriceMention | null
   for (const [re, factor] of MULTIPLIERS) {
     const m = rest.match(re);
     if (m) { scale = factor; spelled = !/k$/i.test(m[0]); end += m[0].length; rest = rest.slice(m[0].length); break; }
+  }
+  // «۱.۲۵۰ میلیون» is one and a quarter million, not 1,250 of them.
+  if (scale >= 1_000_000 && /^\d{1,3}\.\d{3}$/.test(raw)) base = parseFloat(raw);
+  let value = base * scale;
+  if (scale >= 1_000_000) {
+    const more = rest.match(HALF_RE) ?? rest.match(REST_RE);
+    // Millions follow a billion only: «بین ۲۰ میلیون و ۳۰ میلیون» is two amounts.
+    if (more && (!more[2] || scale > 1_000_000)) {
+      if (more[1]) value += Number(more[1]) * (more[2] ? 1_000_000 : 1_000);
+      else value += more[3] ? HUNDREDS[more[3]] * (scale / 1_000) : scale / 2;
+      end += more[0].length;
+      rest = rest.slice(more[0].length);
+    }
   }
   let unit = SYMBOL_BEFORE[text.slice(0, start).trimEnd().slice(-1)] ?? '';
   for (const [re, code] of unit ? [] : UNITS) {
@@ -176,7 +200,7 @@ function readMention(text: string, match: RegExpMatchArray): PriceMention | null
     // «1000XM5»: part of a longer code, not an amount.
     if (scale === 1 && /^[A-Za-z]/.test(rest)) return null;
   }
-  return { value: base * scale, unit, scale, spelled, digits: String(Math.trunc(base)).length, start, end };
+  return { value, base, unit, scale, spelled, digits: String(Math.trunc(base)).length, start, end };
 }
 
 /** Enough on its own to be an amount: a stated unit, a multiplier, or a long number. */
@@ -191,8 +215,21 @@ export interface PriceLimits {
   maxPrice?: Money;
 }
 
+/**
+ * A Persian keyboard's other separators as the ones read here, each in its
+ * place: «۱،۵۰۰،۰۰۰» and «۱/۵۰۰/۰۰۰» are groups, «۲/۵ میلیون» is two and a half.
+ */
+function plainSeparators(text: string): string {
+  if (!/[\u0600-\u06FF]/.test(text)) return text;
+  return text
+    .replace(/(?<=\d)،(?=\d{3}(?!\d))/g, ',')
+    .replace(/(?<![\d/.,])\d{1,3}(?:\/\d{3})+(?![\d/])/g, (m) => m.replace(/\//g, ','))
+    .replace(/(?<![\d/.,])(\d{1,3})\/(\d{1,2})(?=[\s\u200c]*(?:میلیارد|میلیون|ملیون|هزار))/g, '$1.$2');
+}
+
 /** The price range in a (digit-normalized) question; empty when it states none. */
-export function extractPriceLimits(text: string): PriceLimits {
+export function extractPriceLimits(question: string): PriceLimits {
+  const text = plainSeparators(question);
   const mentions = [...text.matchAll(NUMBER_RE)].slice(0, 12)
     .map((m) => readMention(text, m))
     .filter((m): m is PriceMention => !!m && m.value > 0 && m.value <= MAX_PRICE);
@@ -201,9 +238,13 @@ export function extractPriceLimits(text: string): PriceLimits {
   for (let i = 0; i + 1 < mentions.length; i += 1) {
     const [low, high] = [mentions[i], mentions[i + 1]];
     if (!RANGE_JOIN_RE.test(text.slice(low.end, high.start)) || !looksLikeAmount(high)) continue;
-    if (!RANGE_OPEN_RE.test(text.slice(Math.max(0, low.start - CUE_WINDOW), low.start))) continue;
+    const marked = RANGE_OPEN_RE.test(text.slice(Math.max(0, low.start - CUE_WINDOW), low.start))
+      || RANGE_CLOSE_RE.test(text.slice(high.end, high.end + CUE_WINDOW))
+      // "$50-$100": two amounts of money side by side need no such word.
+      || (low.unit !== '' && looksLikeAmount(low));
+    if (!marked) continue;
     // «بین ۵ تا ۱۰ میلیون تومان»: the first number is in the second one's unit.
-    if (low.scale === 1 && low.value < high.value / high.scale) { low.value *= high.scale; low.scale = high.scale; }
+    if (low.scale === 1 && low.base < high.base) { low.value *= high.scale; low.scale = high.scale; }
     if (!low.unit) low.unit = high.unit;
     if (low.value <= high.value) return { minPrice: money(low, Math.floor), maxPrice: money(high, Math.ceil) };
   }
@@ -214,6 +255,7 @@ export function extractPriceLimits(text: string): PriceLimits {
     if (!looksLikeAmount(m)) continue;
     const before = text.slice(Math.max(0, m.start - CUE_WINDOW), m.start);
     const after = text.slice(m.end, m.end + CUE_WINDOW);
+    if (!m.unit && !m.spelled && NAME_CUE_RE.test(before)) continue;
     if (LOWER_BEFORE_RE.test(before) || LOWER_AFTER_RE.test(after)) limits.minPrice ??= money(m, Math.floor);
     else if (UPPER_BEFORE_RE.test(before) || UPPER_AFTER_RE.test(after)) limits.maxPrice ??= money(m, Math.ceil);
     else if (m.unit || m.spelled) bare ??= m;
@@ -224,28 +266,30 @@ export function extractPriceLimits(text: string): PriceLimits {
 }
 
 /** How many Rials one unit of an Iranian store currency is. */
-const RIALS_PER_UNIT: Record<string, number> = { IRR: 1, IRT: 10, TMN: 10, IRHR: 1_000, IRHT: 10_000 };
-const OTHER_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'TRY', 'AED', 'CAD', 'AUD', 'IQD', 'AFN', 'SAR', 'RUB']);
+const RIALS_PER_UNIT: Record<string, number> = {
+  IRR: 1, RLS: 1, RIAL: 1, IRT: 10, TMN: 10, TOM: 10, TOMAN: 10, IRHR: 1_000, IRHT: 10_000,
+};
 
 /**
  * The shopper's limits as amounts of the store's own currency, which is what
  * its prices are compared in. Toman and Rial convert into each other; a
  * Persian amount with no unit is Toman, the way prices are said, unless the
  * store sells in another currency. A limit in a currency that says nothing
- * about the store's prices is left out. The store's own amounts are never
+ * about the store's prices is left out, and so is every limit while the
+ * store's currency is not known: no filter is better than one ten times off. The store's own amounts are never
  * converted, here or anywhere.
  */
 export function priceLimitsForStore(filters: { text?: string; minPrice?: Money; maxPrice?: Money }, storeCurrency: string | null | undefined): PriceLimits {
   const store = String(storeCurrency ?? '').trim().toUpperCase();
   const persian = /[\u0600-\u06FF]/.test(filters.text ?? '');
   const fit = (limit: Money | undefined, round: (n: number) => number): Money | undefined => {
-    if (!limit || !store) return limit;
+    if (!limit || !store) return undefined;
     const said = limit.currency || (persian && RIALS_PER_UNIT[store] ? 'IRT' : store);
     if (said === store) return { amountMinor: limit.amountMinor, currency: store };
     const from = RIALS_PER_UNIT[said];
     const to = RIALS_PER_UNIT[store];
     if (from && to) return { amountMinor: String(round((Number(limit.amountMinor) * from) / to)), currency: store };
-    return OTHER_CURRENCIES.has(store) || to ? undefined : limit;
+    return undefined;
   };
   const minPrice = fit(filters.minPrice, Math.floor);
   const maxPrice = fit(filters.maxPrice, Math.ceil);

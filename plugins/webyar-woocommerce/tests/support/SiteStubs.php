@@ -22,6 +22,7 @@ if ( ! function_exists( 'home_url' ) ) {
 	}
 	/** The same, to an address somebody typed in: WordPress refuses private ones here. */
 	function wp_safe_remote_post( string $url, array $args = array() ) { return wp_remote_post( $url, $args ); }
+	function wp_unslash( $value ) { return is_string( $value ) ? stripslashes( $value ) : $value; }
 	function get_current_user_id(): int { return $GLOBALS['__webyar_test_user'] ?? 0; }
 	function wp_get_current_user() { return (object) array( 'user_email' => 'a@example.com', 'display_name' => 'A', 'user_login' => 'a' ); }
 	function get_user_meta( $id, $key, $single = false ) { return ''; }

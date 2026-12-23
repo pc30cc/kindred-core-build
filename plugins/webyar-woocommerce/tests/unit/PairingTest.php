@@ -1,5 +1,6 @@
 <?php
 use PHPUnit\Framework\TestCase;
+use WebYar\WooCommerce\Admin\ConnectionController;
 use WebYar\WooCommerce\Auth\PairingService;
 
 require_once __DIR__ . '/../support/SiteStubs.php';
@@ -23,6 +24,8 @@ final class PairingTest extends TestCase {
 
 	protected function tearDown(): void {
 		$GLOBALS['__webyar_test_options'] = array();
+		$GLOBALS['__webyar_test_caps']    = array();
+		$_POST                            = array();
 	}
 
 	/** @return array<string,array{0:string,1:string,2:string,3:string}> */
@@ -55,5 +58,33 @@ final class PairingTest extends TestCase {
 			$this->assertStringContainsString( 'Permalinks', $e->getMessage() );
 		}
 		$this->assertSame( array(), $GLOBALS['__webyar_test_posts'] );
+	}
+
+	/** @return array<string,array{0:array|null,1:bool}> */
+	public function widgetSettings(): array {
+		return array(
+			'a new shop, as its settings page shows it' => array( null, true ),
+			'switched off before connecting again'      => array( array( 'auto_widget' => false ), false ),
+			'switched on'                               => array( array( 'auto_widget' => true ), true ),
+			// Connected before it had been asked, and off since: the owner's to change.
+			'never said, and stored without it'         => array( array( 'app_url' => 'https://app.example.com' ), false ),
+		);
+	}
+
+	/** @dataProvider widgetSettings */
+	public function test_connecting_keeps_the_widget_as_it_was( ?array $stored, bool $shown ): void {
+		unset( $GLOBALS['__webyar_test_options']['webyar_wc_settings'] );
+		if ( null !== $stored ) {
+			update_option( 'webyar_wc_settings', $stored );
+		}
+		$GLOBALS['__webyar_test_caps'] = array( 'manage_options' );
+		$_POST                         = array( 'app_url' => 'https://app.example.com' );
+		try {
+			( new ConnectionController() )->connect();
+			$this->fail( 'no redirect' );
+		} catch ( WebYarTestRedirect $e ) {
+			$this->assertStringStartsWith( 'https://app.example.com/commerce/authorize?', $e->getMessage() );
+		}
+		$this->assertSame( $shown, ! empty( get_option( 'webyar_wc_settings' )['auto_widget'] ) );
 	}
 }

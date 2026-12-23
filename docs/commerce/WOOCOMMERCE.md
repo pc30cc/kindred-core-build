@@ -125,7 +125,8 @@ without a Web Yar core change or a plugin fork.
 
 ## Auto widget install
 
-A single settings toggle injects the existing Web Yar loader snippet
+A single settings toggle, on for a shop that connects for the first time,
+injects the existing Web Yar loader snippet
 (the same one from `src/pages/app/settings/IntegrationsPage.tsx`'s
 copy-snippet flow) with this workspace's website id — it does not bundle
 a second widget runtime. If a loader script for the same website id is

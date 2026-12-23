@@ -70,7 +70,9 @@ final class ConnectionController {
 			return;
 		}
 
-		$settings = get_option( 'webyar_wc_settings', array() );
+		// The first save of a new shop: the widget starts as the settings page
+		// has shown it all along (WidgetLoader and SettingsPage read the same).
+		$settings = get_option( 'webyar_wc_settings', array( 'auto_widget' => true ) );
 		if ( ! is_array( $settings ) ) {
 			$settings = array();
 		}

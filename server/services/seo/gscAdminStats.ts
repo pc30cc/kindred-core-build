@@ -12,6 +12,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { readRows } from '../../lib/pagedRows.js';
 
 export interface GscPlatformStats {
   totalConnections: number;
@@ -61,11 +62,17 @@ export async function listRecentGscConnectionsAcrossWorkspaces(config: ServerCon
 
   const rows = (data || []) as any[];
   const workspaceIds = rows.map((r) => r.workspace_id);
-  const { data: propertyCounts } = workspaceIds.length
-    ? await sb.from('seo_gsc_properties').select('workspace_id').in('workspace_id', workspaceIds)
-    : { data: [] as { workspace_id: string }[] };
+  const { data: properties, error: propertiesError } = workspaceIds.length
+    ? await readRows<{ id: string; workspace_id: string }>((from, to) => sb
+      .from('seo_gsc_properties')
+      .select('id, workspace_id')
+      .in('workspace_id', workspaceIds)
+      .order('id', { ascending: true })
+      .range(from, to))
+    : { data: [], error: null };
+  if (propertiesError) throw new Error(`list_recent_gsc_properties_failed: ${propertiesError.message}`);
   const countByWorkspace = new Map<string, number>();
-  for (const p of propertyCounts || []) {
+  for (const p of properties) {
     countByWorkspace.set(p.workspace_id, (countByWorkspace.get(p.workspace_id) || 0) + 1);
   }
 

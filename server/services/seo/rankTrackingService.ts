@@ -10,6 +10,7 @@ import { getServiceClient } from '../../supabase.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { resolveRankTrackingLimits, countActiveTrackedKeywords } from './rankTrackingLimits.js';
 import { cooldownRetryAfterSeconds } from './cooldown.js';
+import { readRows } from '../../lib/pagedRows.js';
 
 export type TrackedKeywordLimitReason =
   | 'module_not_available'
@@ -187,10 +188,33 @@ export async function listRankChecksForKeyword(
 
 // ─── Overview ────────────────────────────────────────────────────────────
 // Pure rollup over already-persisted seo_tracked_keywords + seo_rank_checks
-// — no new provider call, mirrors the "bounded query, aggregate in-process"
-// convention used by Web Analytics' reportService.ts.
+// — no new provider call. Every read is paged (readRows) or added up in the
+// database: one read returns DATABASE_MAX_ROWS rows at most, without a word.
 
-const RANK_CHECKS_ROW_CAP = 5000;
+interface KeywordWithChecks {
+  id: string;
+  keyword: string;
+  last_position: number | null;
+  /** Its two most recent checks, newest first. */
+  checks: Array<{ id: string; position: number | null }>;
+}
+
+/** The site's active keywords, each with its own two most recent checks. */
+async function readKeywordsWithChecks(config: ServerConfig, workspaceId: string, siteId: string): Promise<KeywordWithChecks[]> {
+  const sb = getServiceClient(config);
+  const { data, error } = await readRows<KeywordWithChecks>((from, to) => sb
+    .from('seo_tracked_keywords')
+    .select('id, keyword, last_position, checks:seo_rank_checks(id, position)')
+    .eq('workspace_id', workspaceId)
+    .eq('website_id', siteId)
+    .eq('is_active', true)
+    .order('checked_at', { referencedTable: 'checks', ascending: false })
+    .limit(2, { referencedTable: 'checks' })
+    .order('id', { ascending: true })
+    .range(from, to));
+  if (error) throw new Error(`rank_tracking_keywords_failed: ${error.message}`);
+  return data;
+}
 
 export interface RankTrackingMover {
   keywordId: string;
@@ -211,16 +235,7 @@ export interface RankTrackingOverviewStats {
 }
 
 export async function getRankTrackingOverview(config: ServerConfig, workspaceId: string, siteId: string): Promise<RankTrackingOverviewStats> {
-  const sb = getServiceClient(config);
-  const { data: keywordRows, error: kwError } = await sb
-    .from('seo_tracked_keywords')
-    .select('id, keyword, last_position')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .eq('is_active', true)
-    .limit(1000);
-  if (kwError) throw new Error(`rank_tracking_overview_keywords_failed: ${kwError.message}`);
-  const keywords = (keywordRows || []) as Array<{ id: string; keyword: string; last_position: number | null }>;
+  const keywords = await readKeywordsWithChecks(config, workspaceId, siteId);
 
   const empty: RankTrackingOverviewStats = {
     totalKeywords: 0,
@@ -232,25 +247,6 @@ export async function getRankTrackingOverview(config: ServerConfig, workspaceId:
     topMovers: [],
   };
   if (keywords.length === 0) return empty;
-
-  const keywordIds = keywords.map((k) => k.id);
-  const { data: checkRows, error: checksError } = await sb
-    .from('seo_rank_checks')
-    .select('tracked_keyword_id, position, checked_at')
-    .eq('website_id', siteId)
-    .in('tracked_keyword_id', keywordIds)
-    .order('checked_at', { ascending: false })
-    .limit(RANK_CHECKS_ROW_CAP);
-  if (checksError) throw new Error(`rank_tracking_overview_checks_failed: ${checksError.message}`);
-
-  // Grouped while iterating an already checked_at-desc-sorted list, so each
-  // group's [0] is the most recent check and [1] the one before it.
-  const checksByKeyword = new Map<string, Array<{ position: number | null }>>();
-  for (const row of (checkRows || []) as Array<{ tracked_keyword_id: string; position: number | null }>) {
-    const list = checksByKeyword.get(row.tracked_keyword_id) || [];
-    list.push(row);
-    checksByKeyword.set(row.tracked_keyword_id, list);
-  }
 
   const distribution = { top3: 0, top10: 0, top50: 0, top100: 0, notRanked: 0 };
   let positionSum = 0;
@@ -272,8 +268,7 @@ export async function getRankTrackingOverview(config: ServerConfig, workspaceId:
       else distribution.top100 += 1;
     }
 
-    const history = checksByKeyword.get(kw.id) || [];
-    const previous = history.length > 1 ? history[1].position : null;
+    const previous = kw.checks.length > 1 ? kw.checks[1].position : null;
 
     if (previous === null && current === null) unchanged += 1;
     else if (previous === null && current !== null) improved += 1;
@@ -319,35 +314,21 @@ export async function getRankTrackingLandscape(
   const since = new Date();
   since.setUTCDate(since.getUTCDate() - (days - 1));
 
-  const { data, error } = await sb
-    .from('seo_rank_checks')
-    .select('position, checked_at')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .gte('checked_at', since.toISOString())
-    .order('checked_at', { ascending: true })
-    .limit(RANK_CHECKS_ROW_CAP);
+  // Added up per day in the database (migration 390): a year of checks of a
+  // full watchlist is far more rows than a read returns.
+  const { data, error } = await sb.rpc('seo_rank_days', {
+    p_workspace_id: workspaceId,
+    p_website_id: siteId,
+    p_since: since.toISOString(),
+  });
   if (error) throw new Error(`rank_tracking_landscape_failed: ${error.message}`);
 
-  const byDate = new Map<string, { sum: number; count: number; top10: number; checked: number }>();
-  for (const row of (data || []) as Array<{ position: number | null; checked_at: string }>) {
-    const day = row.checked_at.slice(0, 10);
-    const bucket = byDate.get(day) || { sum: 0, count: 0, top10: 0, checked: 0 };
-    bucket.checked += 1;
-    if (row.position !== null) {
-      bucket.sum += row.position;
-      bucket.count += 1;
-      if (row.position <= 10) bucket.top10 += 1;
-    }
-    byDate.set(day, bucket);
-  }
-
-  const points = Array.from(byDate.entries())
-    .map(([date, v]) => ({
-      date,
-      avgPosition: v.count > 0 ? Math.round((v.sum / v.count) * 10) / 10 : null,
-      keywordsChecked: v.checked,
-      top10Count: v.top10,
+  const points = ((data || []) as Array<{ day: string; checks: number; avg_position: number | null; top10: number }>)
+    .map((row) => ({
+      date: row.day,
+      avgPosition: row.avg_position === null ? null : Number(row.avg_position),
+      keywordsChecked: row.checks,
+      top10Count: row.top10,
     }))
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 
@@ -361,8 +342,6 @@ export async function getRankTrackingLandscape(
 // each keyword's MOST RECENT check only, so "Competitors" always reflects
 // current rankings, not a lifetime accumulation.
 
-const COMPETITOR_ROW_CAP = 5000;
-
 export interface RankTrackingCompetitorRow {
   domain: string;
   sharedKeywordCount: number;
@@ -373,46 +352,21 @@ export interface RankTrackingCompetitorRow {
 
 export async function getRankTrackingCompetitors(config: ServerConfig, workspaceId: string, siteId: string): Promise<{ rows: RankTrackingCompetitorRow[] }> {
   const sb = getServiceClient(config);
-  const { data: keywordRows, error: kwError } = await sb
-    .from('seo_tracked_keywords')
-    .select('id, keyword')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .eq('is_active', true)
-    .limit(1000);
-  if (kwError) throw new Error(`rank_tracking_competitors_keywords_failed: ${kwError.message}`);
-  const keywords = (keywordRows || []) as Array<{ id: string; keyword: string }>;
-  if (keywords.length === 0) return { rows: [] };
+  const keywords = await readKeywordsWithChecks(config, workspaceId, siteId);
   const keywordById = new Map(keywords.map((k) => [k.id, k.keyword]));
-
-  const keywordIds = keywords.map((k) => k.id);
-  const { data: checkRows, error: checksError } = await sb
-    .from('seo_rank_checks')
-    .select('id, tracked_keyword_id, checked_at')
-    .eq('website_id', siteId)
-    .in('tracked_keyword_id', keywordIds)
-    .order('checked_at', { ascending: false })
-    .limit(RANK_CHECKS_ROW_CAP);
-  if (checksError) throw new Error(`rank_tracking_competitors_checks_failed: ${checksError.message}`);
-
-  // Grouped while iterating an already checked_at-desc list — first hit per
-  // keyword is its most recent check.
-  const latestCheckIdByKeyword = new Map<string, string>();
-  for (const row of (checkRows || []) as Array<{ id: string; tracked_keyword_id: string }>) {
-    if (!latestCheckIdByKeyword.has(row.tracked_keyword_id)) latestCheckIdByKeyword.set(row.tracked_keyword_id, row.id);
-  }
-  const latestCheckIds = Array.from(latestCheckIdByKeyword.values());
+  const latestCheckIds = keywords.flatMap((k) => k.checks.slice(0, 1).map((check) => check.id));
   if (latestCheckIds.length === 0) return { rows: [] };
 
-  const { data: compRows, error: compError } = await sb
+  const { data: compRows, error: compError } = await readRows<{ id: string; tracked_keyword_id: string; domain: string; position: number }>((from, to) => sb
     .from('seo_rank_check_competitors')
-    .select('tracked_keyword_id, domain, position')
+    .select('id, tracked_keyword_id, domain, position')
     .in('rank_check_id', latestCheckIds)
-    .limit(COMPETITOR_ROW_CAP);
+    .order('id', { ascending: true })
+    .range(from, to));
   if (compError) throw new Error(`rank_tracking_competitors_rows_failed: ${compError.message}`);
 
   const byDomain = new Map<string, { positions: number[]; keywordIds: Set<string> }>();
-  for (const row of (compRows || []) as Array<{ tracked_keyword_id: string; domain: string; position: number }>) {
+  for (const row of compRows) {
     const bucket = byDomain.get(row.domain) || { positions: [], keywordIds: new Set<string>() };
     bucket.positions.push(row.position);
     bucket.keywordIds.add(row.tracked_keyword_id);

@@ -168,7 +168,7 @@ export async function checkOneKeyword(config: ServerConfig, row: DueKeywordRow):
 
   if (result.competitors.length > 0) {
     const rankCheckId = (insertedCheck as { id: string }).id;
-    await sb.from('seo_rank_check_competitors').insert(
+    const { error: competitorsError } = await sb.from('seo_rank_check_competitors').insert(
       result.competitors.map((c) => ({
         rank_check_id: rankCheckId,
         tracked_keyword_id: row.id,
@@ -179,6 +179,10 @@ export async function checkOneKeyword(config: ServerConfig, row: DueKeywordRow):
         position: c.position,
       })),
     );
+    // The position itself is stored, so the check counts and is not paid for again.
+    if (competitorsError) {
+      emitLog(config, 'warn', 'seo_rank_check_competitors_insert_failed', { trackedKeywordId: row.id, error: competitorsError.message });
+    }
   }
 
   await sb

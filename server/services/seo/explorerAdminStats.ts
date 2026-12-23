@@ -6,6 +6,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { getSeoPlatformUsage } from './platformUsage.js';
 
 export interface ExplorerPlatformStats {
   totalLookups: number;
@@ -21,24 +22,19 @@ export async function getExplorerPlatformStats(config: ServerConfig): Promise<Ex
   const sb = getServiceClient(config);
 
   const [
-    bTotal, bCompleted, bRunning, bFailed, bWorkspaces,
-    kTotal, kCompleted, kRunning, kFailed, kWorkspaces,
+    bTotal, bCompleted, bRunning, bFailed,
+    kTotal, kCompleted, kRunning, kFailed,
+    usage,
   ] = await Promise.all([
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }),
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }).in('status', ['queued', 'running', 'processing']),
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    sb.from('seo_explorer_backlink_scans').select('workspace_id'),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }).in('status', ['queued', 'running', 'processing']),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    sb.from('seo_explorer_keyword_scans').select('workspace_id'),
-  ]);
-
-  const uniqueWorkspaces = new Set<string>([
-    ...((bWorkspaces.data || []) as { workspace_id: string }[]).map((r) => r.workspace_id),
-    ...((kWorkspaces.data || []) as { workspace_id: string }[]).map((r) => r.workspace_id),
+    getSeoPlatformUsage(config, 'explorer'),
   ]);
 
   return {
@@ -46,7 +42,7 @@ export async function getExplorerPlatformStats(config: ServerConfig): Promise<Ex
     completedLookups: (bCompleted.count || 0) + (kCompleted.count || 0),
     runningLookups: (bRunning.count || 0) + (kRunning.count || 0),
     failedLookups: (bFailed.count || 0) + (kFailed.count || 0),
-    workspacesUsed: uniqueWorkspaces.size,
+    workspacesUsed: usage.workspaces,
     backlinkLookups: bTotal.count || 0,
     keywordLookups: kTotal.count || 0,
   };

@@ -29,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,6 +51,8 @@ import com.platform.app.ui.components.ErrorState
 import com.platform.app.ui.components.LoadingIndicator
 import com.platform.app.ui.design.Space
 import java.io.ByteArrayInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** How a reply is addressed. */
 enum class EmailReplyMode { REPLY, REPLY_ALL, FORWARD }
@@ -90,24 +94,36 @@ fun EmailThreadScreen(
                 )
 
                 is EmailThreadState.Loaded -> {
-                    val document = remember(state.messages, thread?.subject, mailbox, language) {
-                        EmailReader.document(
-                            subject = thread?.subject,
-                            messages = state.messages,
-                            mailbox = mailbox,
-                            language = language,
-                            snippet = thread?.lastMessageSnippet,
-                        )
+                    // Built off the main thread, since a mail is as long as its
+                    // sender made it. Read again in place, the page on screen
+                    // stays until the new one is ready.
+                    val page by key(thread?.id) {
+                        produceState<String?>(null, state.messages, thread?.subject, mailbox, language) {
+                            value = withContext(Dispatchers.Default) {
+                                EmailReader.document(
+                                    subject = thread?.subject,
+                                    messages = state.messages,
+                                    mailbox = mailbox,
+                                    language = language,
+                                    snippet = thread?.lastMessageSnippet,
+                                )
+                            }
+                        }
                     }
                     val files = remember(state.messages) {
                         state.messages.flatMap { it.attachments.orEmpty() }.associateBy { it.id }
                     }
-                    EmailReaderView(
-                        document = document,
-                        onAttachment = { id -> files[id]?.let(onOpenAttachment) },
-                        loadInline = { id -> files[id]?.let(loadInline) },
-                        modifier = Modifier.fillMaxSize().testTag(A11y.EMAIL_THREAD),
-                    )
+                    val document = page
+                    if (document == null) {
+                        MailLoading(StrEmail.openingMail(language), Modifier.fillMaxSize())
+                    } else {
+                        EmailReaderView(
+                            document = document,
+                            onAttachment = { id -> files[id]?.let(onOpenAttachment) },
+                            loadInline = { id -> files[id]?.let(loadInline) },
+                            modifier = Modifier.fillMaxSize().testTag(A11y.EMAIL_THREAD),
+                        )
+                    }
                 }
             }
         }

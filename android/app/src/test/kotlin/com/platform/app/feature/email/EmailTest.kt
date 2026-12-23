@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.platform.app.core.net.SampleApi
-import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrEmail
@@ -316,6 +315,8 @@ class EmailTest {
             )
         }
 
+        // The page is built off the main thread.
+        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithTag(A11y.EMAIL_THREAD).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(A11y.EMAIL_THREAD).assertIsDisplayed()
         val page = EmailReader.document(response.thread.subject, response.messages, mailbox = null, language = Language.FA)
         assertTrue(page.contains("Please find attached the invoice for September."))

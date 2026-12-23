@@ -61,6 +61,7 @@ const DeskCallContext = createContext<DeskCallValue>({
   dock: () => () => undefined,
 });
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useDeskCall(): DeskCallValue {
   return useContext(DeskCallContext);
 }

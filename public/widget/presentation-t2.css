@@ -913,7 +913,7 @@ a.wy-powered:hover { color: var(--ink-2); }
   min-width: 0;
   height: 26px;
   min-height: 26px;
-  max-height: 15rem;
+  max-height: 240px;
   padding: 0 10px;
   border: 0;
   outline: none;

@@ -6,7 +6,9 @@
  *     wider than the panel, whose own scroller hides what is past its edge;
  *   - a colour comes from a custom property somebody defines;
  *   - a button filled with the accent has the accent's ink, so a light brand
- *     colour stays readable.
+ *     colour stays readable;
+ *   - lengths are px: `rem` is the customer's <html> font size, also inside
+ *     a shadow root.
  * The same in Chromium, on a page with such CSS: e2e/widgetHostPage.spec.ts.
  *
  * @vitest-environment node
@@ -81,5 +83,15 @@ describe('default and intl: what stands on the accent wears its ink (--wy-on-acc
   it('a Smart Engagement button: home card, chat message and the bubble beside the launcher', () => {
     expect(declared(DEFAULT, '.smart-cta').color).toBe('var(--wy-on-accent)');
     expect(declared(DEFAULT, '.smart-nudge .smart-cta')).toMatchObject({ background: 'var(--wy-accent)', color: 'var(--wy-on-accent)' });
+  });
+});
+
+describe('lengths', () => {
+  it.each(sheets)('%s has no rem: it is the font size of the customer\'s <html>', (f) => {
+    const found: string[] = [];
+    postcss.parse(read(`${DIR}/${f}`)).walkDecls((d) => {
+      if (/\d(?:\.\d+)?rem\b/.test(d.value)) found.push(`line ${d.source?.start?.line}: ${d.prop}: ${d.value}`);
+    });
+    expect(found).toEqual([]);
   });
 });

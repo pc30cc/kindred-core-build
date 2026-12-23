@@ -190,7 +190,7 @@ describe('widget polish — composer', () => {
     expect(runtime).toContain('function autosizeComposer()');
     // Growth is bounded by the stylesheet, never by a JS magic number.
     expect(runtime).toContain("var maxH = parseFloat(getComputedStyle(msgInput).maxHeight);");
-    expect(css).toMatch(/\.input \{[\s\S]*?max-height: 15rem/);
+    expect(css).toMatch(/\.input \{[\s\S]*?max-height: 240px/);
   });
 
   it('a ready attachment counts as a draft, so it has a send button', () => {

@@ -187,7 +187,7 @@ describe('chat header design contract', () => {
     expect(PRES_CSS).not.toMatch(/\.wy-head-chat\s*\{[^}]*height:\s*68px/);
     expect(PRES_CSS).not.toMatch(/\.wy-head-chat\s*\{[^}]*border-bottom/);
     expect(PRES_CSS).toMatch(/\.wy-head-chat \.wy-back\s*\{[^}]*padding:\s*4px/);
-    expect(PRES_CSS).toMatch(/\.wy-avatar\s*\{[^}]*width:\s*2\.75rem/);
+    expect(PRES_CSS).toMatch(/\.wy-avatar\s*\{[^}]*width:\s*44px/);
     expect(PRES_CSS).toMatch(/\.wy-head-chat \.wy-head-title\s*\{[^}]*font-size:\s*16px/);
     expect(PRES_CSS).toMatch(/\.wy-head-chat \.wy-head-sub\s*\{[^}]*font-size:\s*13px/);
 
@@ -279,7 +279,7 @@ describe('composer design contract', () => {
     expect(PRES_CSS).toMatch(/\.wy-view-chat \.send-btn:focus-visible[^}]*outline:\s*2px solid var\(--wy-accent\)/);
     expect(PRES_CSS).toMatch(/\.input-wrap \.input:focus-visible\s*\{[^}]*outline:\s*none[^}]*box-shadow:\s*none/);
     expect(PRES_CSS).toMatch(/\.input\s*\{[^}]*height:\s*46px/);
-    expect(PRES_CSS).toMatch(/\.input\s*\{[^}]*max-height:\s*15rem/);
+    expect(PRES_CSS).toMatch(/\.input\s*\{[^}]*max-height:\s*240px/);
     expect(PRES_CSS).toMatch(/\.input\s*\{[^}]*font-size:\s*14px/);
     expect(PRES_CSS).toMatch(/\.attach-btn svg, \.emoji-btn svg\s*\{[^}]*width:\s*18px/);
     expect(PRES_CSS).toMatch(/\.send-btn svg\s*\{[^}]*width:\s*18px/);

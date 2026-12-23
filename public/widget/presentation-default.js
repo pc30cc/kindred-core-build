@@ -1683,7 +1683,7 @@
       ];
       var msgs = rows.map(function (r) {
         return '<div class="wy-sk-msg' + (r.me ? ' is-me' : '') + '">' +
-          // Same 2rem avatar the real operator rows use.
+          // Same 32px avatar the real operator rows use.
           (r.me ? '' : skCircle(32)) +
           '<span class="wy-sk-bubble" style="width:' + r.w + ';"></span>' +
         '</div>';

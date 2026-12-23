@@ -380,13 +380,17 @@ struct NotificationSettingsView: View {
     /// phone's clock is set to — so the formatter is pinned to a fixed locale
     /// rather than the operator's, which would produce "10:00 PM" on a US
     /// device and be rejected.
-    private static let wireFormatter: DateFormatter = {
+    ///
+    /// Built for each use, not kept: a formatter keeps the zone it was built
+    /// with, and the picker reads the same moment in the zone the phone is in
+    /// now.
+    private static var wireFormatter: DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
+        f.timeZone = Calendar.current.timeZone
         f.dateFormat = "HH:mm"
         return f
-    }()
+    }
 
     private static func date(from text: String) -> Date {
         wireFormatter.date(from: text) ?? wireFormatter.date(from: "22:00") ?? Date()

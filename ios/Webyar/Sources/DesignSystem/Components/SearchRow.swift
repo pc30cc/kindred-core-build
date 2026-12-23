@@ -13,6 +13,8 @@ struct SearchRow: View {
     /// Owned by the enclosing list so the toolbar's magnifier can put the
     /// caret straight into the field.
     var focus: FocusState<Bool>.Binding
+    /// The ✕. The enclosing list's to answer, because it has to keep the caret.
+    let onClear: () -> Void
 
     static let rowInsets = EdgeInsets(
         top: Theme.Space.xs,
@@ -37,9 +39,7 @@ struct SearchRow: View {
                 .accessibilityIdentifier(A11y.searchField)
 
             if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
+                Button(action: onClear) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
                         .foregroundStyle(Theme.Palette.labelTertiary)
@@ -107,6 +107,10 @@ struct SearchableList<Rows: View>: View {
     /// blur only means anything after a focus. It is a guard against a
     /// mistake, not a fix for a sighting.
     @State private var didFocus = false
+    /// Raised while the ✕ is being answered: the blur that follows is the
+    /// button's own tap reaching `dismissesKeyboardOnTap`, not the operator
+    /// putting the search away.
+    @State private var isClearing = false
 
     /// Text outlives the toggle: a field with something in it stays on screen
     /// even after the keyboard goes away, because its terms are still
@@ -116,7 +120,7 @@ struct SearchableList<Rows: View>: View {
     var body: some View {
         List {
             if showsField {
-                SearchRow(text: $text, prompt: prompt, focus: $focused)
+                SearchRow(text: $text, prompt: prompt, focus: $focused, onClear: { clear() })
                     .listRowInsets(SearchRow.rowInsets)
                     .listRowSeparator(.hidden)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -137,18 +141,21 @@ struct SearchableList<Rows: View>: View {
                 focused = false
                 text = ""
                 didFocus = false
+                isClearing = false
                 return
             }
             // One turn of the run loop: the row has to be in the hierarchy
             // before the caret can be put in it.
-            Task { @MainActor in
-                await Task.yield()
-                focused = true
-            }
+            focusNextTurn()
         }
         .onChange(of: focused) { _, isFocused in
             if isFocused {
                 didFocus = true
+                return
+            }
+            if isClearing {
+                isClearing = false
+                focusNextTurn()
                 return
             }
             // Dismissing the keyboard over an empty field is the operator
@@ -160,6 +167,33 @@ struct SearchableList<Rows: View>: View {
         .onChange(of: resetToken) { _, _ in
             isSearching = false
             text = ""
+        }
+    }
+
+    /// Empties the field and leaves the caret in it, as the clear button of a
+    /// system search field does: the operator is about to type another term.
+    ///
+    /// The tap on the ✕ also takes the keyboard away, and which of the two
+    /// lands first is the system's business. If the caret is already gone it
+    /// is asked back here; if it goes after this, the `focused` handler above
+    /// asks it back. When no blur follows, the flag must not stay up to
+    /// swallow a later, real dismissal, so it lapses on its own.
+    private func clear() {
+        isClearing = true
+        if !focused { focused = true }
+        isSearching = true
+        text = ""
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            isClearing = false
+        }
+    }
+
+    private func focusNextTurn() {
+        Task { @MainActor in
+            await Task.yield()
+            guard isSearching else { return }
+            focused = true
         }
     }
 }

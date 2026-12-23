@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Net;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -34,6 +35,9 @@ public sealed partial class EmailPage : Page
 
     private enum ReadState { Placeholder, Thread, Error, New }
 
+    /// <summary>The address the reader's page has when it is too long for a string; no server answers there.</summary>
+    private const string LongPageHost = "https://mail-page.invalid/";
+
     private readonly List<EmailRow> _all = [];
     private readonly ObservableCollection<EmailRow> _items = [];
     private readonly ObservableCollection<EmailAttachmentRow> _attachments = [];
@@ -53,6 +57,9 @@ public sealed partial class EmailPage : Page
     private bool _loading;
     private ComposeMode _mode = ComposeMode.Reply;
     private string? _forwardPrefill;
+    private int _longPages;
+    private string? _longPageUri;
+    private Windows.Storage.Streams.InMemoryRandomAccessStream? _longPage;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
 
     public EmailPage()
@@ -438,6 +445,11 @@ public sealed partial class EmailPage : Page
         if (!_webReady)
         {
             await Body.EnsureCoreWebView2Async();
+            // Another thread was opened while the view was starting: it draws its own page.
+            if (!ReferenceEquals(_open, detail)) return;
+        }
+        if (!_webReady)
+        {
             Body.CoreWebView2.Settings.IsScriptEnabled = false;
             Body.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
             Body.CoreWebView2.Settings.AreDevToolsEnabled = false;
@@ -449,20 +461,51 @@ public sealed partial class EmailPage : Page
             Body.CoreWebView2.NewWindowRequested += (w, a) =>
             {
                 a.Handled = true;
-                if (!a.IsUserInitiated) return;
+                if (!a.IsUserInitiated || a.Uri.StartsWith(LongPageHost, StringComparison.Ordinal)) return;
                 if (Uri.TryCreate(a.Uri, UriKind.Absolute, out var u) && u.Scheme is "https" or "http" or "mailto") _ = Launcher.LaunchUriAsync(u);
             };
             Body.CoreWebView2.NavigationStarting += (w, a) =>
             {
                 if (a.Uri.StartsWith("data:", StringComparison.Ordinal) || a.Uri.StartsWith("about:", StringComparison.Ordinal)) return;
+                if (IsLongPage(a.Uri)) return;
                 a.Cancel = true;
-                if (!a.IsUserInitiated) return;
+                if (!a.IsUserInitiated || a.Uri.StartsWith(LongPageHost, StringComparison.Ordinal)) return;
                 if (Uri.TryCreate(a.Uri, UriKind.Absolute, out var u) && u.Scheme is "https" or "http" or "mailto") _ = Launcher.LaunchUriAsync(u);
+            };
+            // The long page is answered from memory, and nothing else under its address is.
+            Body.CoreWebView2.AddWebResourceRequestedFilter(LongPageHost + "*", Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All);
+            Body.CoreWebView2.WebResourceRequested += (w, a) =>
+            {
+                if (_longPage is not { } page || !IsLongPage(a.Request.Uri))
+                {
+                    a.Response = w.Environment.CreateWebResourceResponse(null, 404, "Not Found", string.Empty);
+                    return;
+                }
+                var content = page.CloneStream();
+                content.Seek(0);
+                a.Response = w.Environment.CreateWebResourceResponse(content, 200, "OK", "Content-Type: text/html; charset=utf-8\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store");
             };
             _webReady = true;
         }
-        Body.NavigateToString(Html(detail));
+
+        var html = Html(detail);
+        if (MailPage.FitsInline(html))
+        {
+            _longPage = null;
+            _longPageUri = null;
+            Body.NavigateToString(html);
+            return;
+        }
+        var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(html).AsBuffer());
+        if (!ReferenceEquals(_open, detail)) return;
+        _longPage = stream;
+        _longPageUri = $"{LongPageHost}{++_longPages}";
+        Body.CoreWebView2.Navigate(_longPageUri);
     }
+
+    /// <summary>Whether the address is the long page on show, or a place inside it.</summary>
+    private bool IsLongPage(string uri) => _longPageUri is { } page && uri.Split('#')[0] == page;
 
     /// <summary>A person on a 24×24 grid, as the call page draws a caller with no photo or device.</summary>
     private const string PersonPath = "M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.5V21h16v-1.5c0-3-3.6-5.5-8-5.5z";

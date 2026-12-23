@@ -211,17 +211,19 @@ export async function createFunnel(
     throw new FunnelValidationError('invalid_steps');
   }
   const sb = getServiceClient(config);
-  const { count } = await sb.from('web_analytics_funnels').select('id', { count: 'exact', head: true }).eq('workspace_id', args.workspaceId);
-  if ((count || 0) >= args.maxFunnels) throw new FunnelValidationError('limit_reached');
-
-  const { data, error } = await sb.from('web_analytics_funnels').insert({
-    workspace_id: args.workspaceId,
-    name,
-    steps: args.steps,
-    created_by: args.userId,
-  }).select('*').single();
-  if (error || !data) throw new Error(`create_funnel_failed: ${error?.message}`);
-  return data as FunnelRow;
+  // Counted and written under the workspace's lock (migration 388), so
+  // funnels saved at once stay within the plan too.
+  const { data, error } = await sb.rpc('web_analytics_funnel_create', {
+    p_workspace_id: args.workspaceId,
+    p_name: name,
+    p_steps: args.steps,
+    p_created_by: args.userId,
+    p_max_funnels: args.maxFunnels,
+  });
+  const answer = data as { verdict?: string; funnel?: FunnelRow } | null;
+  if (answer?.verdict === 'limit_reached') throw new FunnelValidationError('limit_reached');
+  if (error || !answer?.funnel) throw new Error(`create_funnel_failed: ${error?.message}`);
+  return answer.funnel;
 }
 
 export async function deleteFunnel(config: ServerConfig, workspaceId: string, funnelId: string): Promise<void> {

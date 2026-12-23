@@ -13,7 +13,7 @@ import tr from '@/i18n/locales/tr';
 const page = vi.hoisted(() => ({ locale: {} as object }));
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({
-    t: (key: string) => key.split('.').reduce<any>((node, part) => node?.[part], page.locale) ?? key,
+    t: (key: string) => String(key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], page.locale) ?? key),
     dir: 'ltr',
   }),
 }));

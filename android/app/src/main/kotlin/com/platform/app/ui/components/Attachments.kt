@@ -676,7 +676,7 @@ private val PHOTO_PLACEHOLDER_HEIGHT = 132.dp
 private const val MAX_DECODED_EDGE = 2048
 
 /** How long a file handed to another app is kept out of eviction. */
-private const val OPEN_LEASE_MS = 10 * 60 * 1000L
+internal const val OPEN_LEASE_MS = 10 * 60 * 1000L
 
 /** The play/pause circle, and the badge on a file card. Both 32pt on iOS. */
 private val TRANSPORT_SIZE = 32.dp

@@ -338,6 +338,10 @@ class AppGraph(private val app: Application) {
             session.lockedWorkspaces = workspaceIds
         }
 
+        override fun avatarChanged(url: String?) {
+            session.avatarUrl = url
+        }
+
         override fun languageChanged(language: Language) {
             session.language = language
             Notifications.ensureChannels(app, language)
@@ -410,10 +414,6 @@ class AppGraph(private val app: Application) {
         }
     }
 
-    fun setAvatar(url: String?) {
-        session.avatarUrl = url
-    }
-
     // MARK: - Lifecycle
 
     private var started = false
@@ -432,6 +432,7 @@ class AppGraph(private val app: Application) {
             override fun onStop(owner: LifecycleOwner) = setForeground(false)
         })
         watchNetwork()
+        appScope.launch { activeCalls.keepOneMicrophone() }
         CacheMaintenanceWorker.schedule(app)
     }
 

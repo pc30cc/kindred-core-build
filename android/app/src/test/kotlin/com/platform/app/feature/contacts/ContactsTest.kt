@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.platform.app.core.model.Contact
 import com.platform.app.core.model.InboxFilter
-import com.platform.app.core.model.Contact
 import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.net.ServerApi

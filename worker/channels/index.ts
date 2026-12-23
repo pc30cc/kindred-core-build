@@ -56,8 +56,10 @@ import {
 } from '../../channels/mail/yahoo/client.js';
 import { YAHOO_REFRESH_TOKEN_KEY } from '../../shared/channels/yahooKeys.js';
 import { botApiFor } from './botApi.js';
+import { splitOutboundText } from './outboundText.js';
 import {
   OUTBOUND_MEDIA_MAX_BYTES,
+  captionFitsMedia,
   fetchOutboundMediaCandidate,
   internalBaseList,
   outboundMediaCandidates,
@@ -553,6 +555,10 @@ async function reportOutbound(
  *     provider's id of it.
  *   - OUTBOUND_MEDIA_NEXT: for a media reply, how many of its attachments
  *     went out, so a retry after the second one failed starts at the second.
+ *     A text the files' message could not carry goes last, before
+ *     OUTBOUND_SENT, so a retry sends it alone.
+ *   - OUTBOUND_TEXT_NEXT: how many parts of a text longer than one message of
+ *     the provider went out, so a retry goes on with the next.
  * A crash in the instant between the provider's answer and the mark can still
  * repeat one message; nothing short of the provider's own idempotency closes
  * that, and none of these providers offers one.
@@ -560,6 +566,9 @@ async function reportOutbound(
 export const OUTBOUND_SENT = 'outbound_sent_at';
 export const OUTBOUND_EXTERNAL_ID = 'outbound_external_message_id';
 export const OUTBOUND_MEDIA_NEXT = 'outbound_media_next';
+export const OUTBOUND_TEXT_NEXT = 'outbound_text_next';
+/** A bot screen (`provider_outbound_action`): how many of its messages went out. */
+export const OUTBOUND_ACTIONS_NEXT = 'outbound_actions_next';
 
 /** Records chat-reply progress on the job; the claim must still be ours. */
 async function markOutboundProgress(job: ChannelJob, patch: Record<string, unknown>): Promise<void> {
@@ -575,6 +584,25 @@ async function markOutboundProgress(job: ChannelJob, patch: Record<string, unkno
     });
   }
   if (!held) throw leaseLostError(job);
+}
+
+/**
+ * Sends a chat reply's text, in as many messages as its provider needs and
+ * each once. `patch` adds to what is recorded on the job after each of them.
+ */
+async function sendReplyText(
+  job: ChannelJob,
+  send: (text: string) => Promise<{ message_id: number | string }>,
+  text: string,
+  patch: (sent: { message_id: number | string }, isLast: boolean) => Record<string, unknown> = () => ({}),
+): Promise<void> {
+  const parts = splitOutboundText(text, botProvider(job.provider).textLimit);
+  const firstUnsent = Number((job.payload as ChannelJobPayload | null)?.outbound_text_next) || 0;
+  for (const [index, part] of parts.entries()) {
+    if (index < firstUnsent) continue;
+    const sent = await send(part);
+    await markOutboundProgress(job, { [OUTBOUND_TEXT_NEXT]: index + 1, ...patch(sent, index === parts.length - 1) });
+  }
 }
 
 /**
@@ -793,6 +821,8 @@ type ChannelJobPayload = {
   outbound_sent_at?: unknown;
   outbound_external_message_id?: unknown;
   outbound_media_next?: unknown;
+  outbound_text_next?: unknown;
+  outbound_actions_next?: unknown;
 };
 
 /** A provider message id read back from a job payload. */
@@ -1106,7 +1136,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
     case 'whatsapp_outbound_message': {
       if (!job.integration_id) throw Object.assign(new Error('outbound job without integration'), { permanent: true });
       const chatId = payload.chat_id;
-      const text = String(payload.text ?? '').slice(0, 4096);
+      const text = String(payload.text ?? '');
       const messageId: string | null = payload.message_id ?? null;
       if (!chatId || !text.trim()) return; // nothing deliverable
 
@@ -1122,20 +1152,18 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (bot?.supportsChatAction) {
         await api.sendChatAction(token, chatId, 'typing').catch(() => undefined);
       }
-      let sent: { message_id: number | string };
       try {
-        sent = await api.sendMessage(token, { chatId, text });
+        await sendReplyText(job, (part) => api.sendMessage(token, { chatId, text: part }), text, (sent, isLast) => ({
+          ...(isLast ? { [OUTBOUND_SENT]: new Date().toISOString() } : {}),
+          [OUTBOUND_EXTERNAL_ID]: sent.message_id ?? null,
+        }));
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
           await reportOutbound(job, messageId, 'failed', null, `${job.provider}_${err.httpStatus}`);
         }
         throw err;
       }
-      await markOutboundProgress(job, {
-        [OUTBOUND_SENT]: new Date().toISOString(),
-        [OUTBOUND_EXTERNAL_ID]: sent.message_id ?? null,
-      });
-      await reportOutbound(job, messageId, 'sent', sent.message_id, null);
+      await reportOutbound(job, messageId, 'sent', externalIdOf(job.payload?.[OUTBOUND_EXTERNAL_ID]), null);
       return;
     }
 
@@ -1159,6 +1187,8 @@ async function handleJob(job: ChannelJob): Promise<void> {
       const token = await credential(job.integration_id);
       // Attachments an earlier run already sent are not sent again.
       const firstUnsent = Math.max(0, Math.min(attachments.length, Number(payload.outbound_media_next) || 0));
+      const replyText = String(payload.text ?? '');
+      const textAsCaption = captionFitsMedia(bot?.dialect, String(attachments[0]?.kind ?? 'document'), replyText);
       try {
         // WhatsApp returns an opaque `wamid` string; Telegram a numeric id.
         let last: { message_id: number | string } | null = firstUnsent > 0
@@ -1182,7 +1212,7 @@ async function handleJob(job: ChannelJob): Promise<void> {
           const trustedOrigins = trustedCoreOrigins(coreBases);
 
           const kind = String(attachment?.kind ?? 'document');
-          const caption = index === 0 ? String(payload.text ?? '') || null : null;
+          const caption = index === 0 && textAsCaption ? replyText || null : null;
 
           // Preferred path (Telegram / Bale): WE fetch the signed URL and
           // upload the bytes. Providers that fetch the URL themselves fail on
@@ -1239,6 +1269,9 @@ async function handleJob(job: ChannelJob): Promise<void> {
             [OUTBOUND_EXTERNAL_ID]: last?.message_id ?? null,
           });
         }
+        if (!textAsCaption && replyText.trim()) {
+          await sendReplyText(job, (part) => api.sendMessage(token, { chatId, text: part }), replyText);
+        }
         await markOutboundProgress(job, { [OUTBOUND_SENT]: new Date().toISOString() });
       } catch (err) {
         if (err instanceof TelegramApiError && !err.retryable) {
@@ -1267,7 +1300,10 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!job.integration_id) throw Object.assign(new Error('action job without integration'), { permanent: true });
       const actions: unknown[] = Array.isArray(payload.actions) ? payload.actions : [];
       if (!actions.length) return;
-      await executeOutboundActions(operationContext(), job.integration_id, actions, job.provider);
+      await executeOutboundActions(operationContext(), job.integration_id, actions, job.provider, {
+        sent: Number(payload.outbound_actions_next) || 0,
+        record: (sent) => markOutboundProgress(job, { [OUTBOUND_ACTIONS_NEXT]: sent }),
+      });
       return;
     }
 

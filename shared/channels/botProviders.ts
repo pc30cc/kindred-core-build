@@ -25,6 +25,17 @@ export type BotApiDialect = 'telegram-bot' | 'whatsapp-cloud' | 'instagram-graph
 /** Markup a provider actually renders in a chat bubble. */
 export type BotTextFormat = 'html' | 'whatsapp' | 'plain';
 
+/**
+ * The longest text one message carries, as the provider counts it. A longer
+ * one goes out in parts (`worker/channels/outboundText.ts`).
+ */
+export type BotTextLimit = {
+  size: number;
+  unit: 'chars' | 'utf8-bytes';
+  /** The limit of a message that carries buttons, where it is lower. */
+  sizeWithButtons?: number;
+};
+
 export type BotProviderDescriptor = {
   id: BotProviderId;
   label: string;
@@ -62,6 +73,7 @@ export type BotProviderDescriptor = {
   supportsHtmlFormatting: boolean;
   /** Markup dialect the provider renders. */
   textFormat: BotTextFormat;
+  textLimit: BotTextLimit;
   /**
    * The platform can register the webhook itself (`setWebhook`). WhatsApp
    * Cloud webhooks are configured once in the Meta app dashboard, so the UI
@@ -113,6 +125,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsUserProfilePhotos: true,
     supportsHtmlFormatting: true,
     textFormat: 'html',
+    textLimit: { size: 4096, unit: 'chars' },
     supportsWebhookRegistration: true,
     keyboardStyle: 'telegram',
     maxButtonsPerScreen: 20,
@@ -136,6 +149,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsUserProfilePhotos: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
+    textLimit: { size: 4096, unit: 'chars' },
     supportsWebhookRegistration: true,
     keyboardStyle: 'telegram',
     maxButtonsPerScreen: 20,
@@ -167,6 +181,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsUserProfilePhotos: false,
     supportsHtmlFormatting: false,
     textFormat: 'whatsapp',
+    textLimit: { size: 4096, unit: 'chars', sizeWithButtons: 1024 },
     supportsWebhookRegistration: false,
     keyboardStyle: 'whatsapp-interactive',
     // Cloud API: 3 reply buttons, or 10 rows in a single list section.
@@ -202,6 +217,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsUserProfilePhotos: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
+    textLimit: { size: 1000, unit: 'utf8-bytes' },
     // Webhooks are subscribed once in the Meta app dashboard.
     supportsWebhookRegistration: false,
     keyboardStyle: 'instagram-quick-reply',
@@ -236,6 +252,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsUserProfilePhotos: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
+    textLimit: { size: 10_000, unit: 'chars' },
     supportsWebhookRegistration: false,
     // No quick replies / buttons on the DM API — plain text only.
     keyboardStyle: 'none',

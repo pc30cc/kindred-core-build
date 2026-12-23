@@ -22,7 +22,8 @@ import {
   type BotCredential,
 } from '../../channels/providers/telegram/client.js';
 import { botApiFor } from './botApi.js';
-import { botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
+import { botHtmlToPlainText, botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
+import { splitScreenText } from './outboundText.js';
 
 /** Legacy Telegram slot names, kept for callers that predate multi-provider. */
 export const TOKEN_KEY = 'telegram_bot_token';
@@ -500,15 +501,50 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
 
 // ── bot UI actions (menus, edits, callback acks) ──────────────────────
 
+/** The buttons of a keyboard, inline or below the input. */
+function hasButtons(replyMarkup: unknown): boolean {
+  const markup = (replyMarkup ?? {}) as { inline_keyboard?: unknown; keyboard?: unknown };
+  return [markup.inline_keyboard, markup.keyboard].some((rows) => Array.isArray(rows) && rows.flat().length > 0);
+}
+
+/**
+ * A screen as the messages it goes out in. The provider counts the text
+ * without its markup; one over the limit is flattened, so a cut never falls
+ * inside a tag.
+ */
+function screenParts(
+  provider: BotProviderDescriptor,
+  text: string,
+  parseMode: 'HTML' | 'MarkdownV2' | undefined,
+  replyMarkup: unknown,
+): { parts: string[]; parseMode: 'HTML' | 'MarkdownV2' | undefined } {
+  const visible = parseMode === 'HTML' ? botHtmlToPlainText(text) : text;
+  const parts = splitScreenText(visible, provider.textLimit, hasButtons(replyMarkup));
+  return parts.length > 1 ? { parts, parseMode: undefined } : { parts: [text], parseMode };
+}
+
+/**
+ * Runs a screen's actions in order. `progress` counts the messages that went
+ * out, so a retry goes on with the next instead of repeating the screen.
+ */
 export async function executeOutboundActions(
   ctx: OperationContext,
   integrationId: string,
   actions: any[],
   providerId = 'telegram',
+  progress: { sent: number; record: (sent: number) => Promise<void> } = { sent: 0, record: async () => undefined },
 ): Promise<void> {
   const provider = descriptorFor({ provider: providerId });
   const api = botApiFor(provider);
   const token = await credential(ctx, provider, integrationId, 'live');
+  let position = 0;
+  /** Runs one message, unless an earlier run of the job already did. */
+  const once = async (deliver: () => Promise<unknown>): Promise<void> => {
+    position += 1;
+    if (position <= progress.sent) return;
+    await deliver();
+    await progress.record(position);
+  };
 
   for (const action of actions) {
     const kind = String(action?.kind ?? '');
@@ -519,43 +555,42 @@ export async function executeOutboundActions(
       String(action?.text ?? ''),
       (action?.parse_mode as string | undefined) ?? undefined,
     );
-    const text = rendered.text;
-    const parseMode = rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined;
+    const { parts, parseMode } = screenParts(
+      provider,
+      rendered.text,
+      rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined,
+      action?.reply_markup,
+    );
+    /** One part as a message; the buttons go with the last. */
+    const messageOf = (index: number) => ({
+      chatId: action.chat_id,
+      text: parts[index],
+      parseMode,
+      replyMarkup: index === parts.length - 1 ? action.reply_markup ?? undefined : undefined,
+    });
     try {
       if (kind === 'answer_callback') {
         await api.answerCallbackQuery(token, String(action.callback_query_id), action.text ?? undefined);
       } else if (kind === 'send_message') {
         if (action.typing) await api.sendChatAction(token, action.chat_id, 'typing').catch(() => undefined);
-        await api.sendMessage(token, {
-          chatId: action.chat_id,
-          text,
-          parseMode,
-          replyMarkup: action.reply_markup ?? undefined,
-        });
+        for (const index of parts.keys()) await once(() => api.sendMessage(token, messageOf(index)));
       } else if (kind === 'edit_message') {
-        try {
-          if (provider.dialect !== 'telegram-bot') throw new Error('edit_unsupported');
-          await api.editMessageText(token, {
-            chatId: action.chat_id,
-            messageId: Number(action.message_id),
-            text,
-            parseMode,
-            replyMarkup: action.reply_markup ?? undefined,
-          });
-        } catch (err) {
-          // Telegram refuses to edit old/unchanged bubbles; a fresh screen is
-          // strictly better than a dead menu.
-          if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') {
-            await api.sendMessage(token, {
-              chatId: action.chat_id,
-              text,
-              parseMode,
-              replyMarkup: action.reply_markup ?? undefined,
-            });
-          } else {
-            throw err;
+        await once(async () => {
+          try {
+            if (provider.dialect !== 'telegram-bot') throw new Error('edit_unsupported');
+            await api.editMessageText(token, { ...messageOf(0), messageId: Number(action.message_id) });
+          } catch (err) {
+            // Telegram refuses to edit old/unchanged bubbles; a fresh screen is
+            // strictly better than a dead menu.
+            if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') {
+              await api.sendMessage(token, messageOf(0));
+            } else {
+              throw err;
+            }
           }
-        }
+        });
+        // The bubble holds the first part; the rest follow it.
+        for (const index of parts.keys()) if (index > 0) await once(() => api.sendMessage(token, messageOf(index)));
       }
     } catch (err) {
       // Callback acknowledgements are cosmetic and must not discard a screen

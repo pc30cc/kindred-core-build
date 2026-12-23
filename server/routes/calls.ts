@@ -245,12 +245,14 @@ async function emitVisitorIncomingEnvelope(
       .from('conversations')
       .select('visitor_session_id, contact_id')
       .eq('id', session.context_id)
+      .eq('workspace_id', session.workspace_id)
       .maybeSingle();
     if (conv?.visitor_session_id) {
       const { data: vs } = await sb
         .from('visitor_sessions')
         .select('visitor_id')
         .eq('id', conv.visitor_session_id)
+        .eq('workspace_id', session.workspace_id)
         .maybeSingle();
       if (vs?.visitor_id) visitorIdentity = 'visitor:' + vs.visitor_id;
     }
@@ -411,12 +413,20 @@ callsRouter.post('/create', async (req, res) => {
       return res.status(planCeilingStatus(mins.reason)).json(planMinutesDenialBody(mins));
     }
 
+    const sb = getServiceClient(config);
+    // The chat is this workspace's own: the call rings its visitor and
+    // leaves its lines in it.
+    const chat = await mustDb(
+      await sb.from('conversations').select('id').eq('id', body.context_id).eq('workspace_id', body.workspace_id).maybeSingle(),
+      'conversations.select:create',
+    );
+    if (!chat) return res.status(404).json({ error: 'conversation_not_found' });
+
     const { id: providerId, provider } = await resolveEffectiveCallProvider(
       config,
       body.workspace_id,
     );
 
-    const sb = getServiceClient(config);
     const metadata = callerCallMetadata(body.metadata);
     // Canonical visitor-session link. Operator-initiated calls always start
     // from a conversation, so the exact session that produced that thread is

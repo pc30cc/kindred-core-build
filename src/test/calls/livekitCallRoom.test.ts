@@ -79,6 +79,7 @@ const OTHER_WS = '99999999-9999-4999-8999-999999999999';
 const NEW_CALL = 'aaaaaaaa-0000-4000-8000-000000000001';
 const OTHER_CALL = 'bbbbbbbb-0000-4000-8000-000000000002';
 const CHAT = 'dddddddd-0000-4000-8000-000000000004';
+const OTHER_CHAT = 'eeeeeeee-0000-4000-8000-000000000005';
 const A = '00000000-0000-4000-8000-00000000000a';
 const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'SERVICE_KEY' };
 
@@ -110,6 +111,7 @@ beforeEach(() => {
     } },
   ];
   db.workspace_provider_settings = [{ workspace_id: WS, provider_type: 'call', enabled: true, config: { allow_recording: true } }];
+  db.conversations = [{ id: CHAT, workspace_id: WS }, { id: OTHER_CHAT, workspace_id: OTHER_WS }];
   db.call_sessions = [];
   db.call_events = [];
   db.call_participants = [];
@@ -146,6 +148,19 @@ describe('the room a call is made in', () => {
     expect(res.status).toBe(404);
     expect(sent('StopEgress')).toHaveLength(0);
   });
+});
+
+describe('a call made for a chat (POST /api/calls/create)', () => {
+  const create = (context_id: string) => api.post<Row>('/api/calls/create', {
+    workspace_id: WS, call_type: 'audio', context_type: 'conversation', context_id,
+  });
+
+  it.each([['of another workspace', OTHER_CHAT], ['that is not there', 'eeeeeeee-0000-4000-8000-0000000000ff']])(
+    'a chat %s has no call: nothing is made', async (_name, chat) => {
+      expect(await create(chat)).toMatchObject({ status: 404, body: { error: 'conversation_not_found' } });
+      expect(db.call_sessions).toEqual([]);
+      expect(h.twirp).toEqual([]);
+    });
 });
 
 describe('an event moves the call whose room it names', () => {

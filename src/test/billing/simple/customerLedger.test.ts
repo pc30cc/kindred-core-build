@@ -1,0 +1,110 @@
+/**
+ * What of a ledger row the workspace reads (listLedger and getReceipt,
+ * services/billing/account/index.ts), and what only the Super Admin does
+ * (listAdminLedger, services/billing/account/adminReports.ts):
+ *
+ *   - the reason and category of a manual credit or debit are for admins
+ *     (the form says so), and so are the ids of who acted: the workspace's
+ *     answer has none of them;
+ *   - what the history and the receipt draw stays: the amounts, the plan,
+ *     the gateway's name, the AI pack's label and credit;
+ *   - the idempotency key is sent to nobody.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+const WS = '11111111-1111-4111-8111-111111111111';
+const ADMIN = '99999999-9999-4999-8999-999999999999';
+const BUYER = '88888888-8888-4888-8888-888888888888';
+const NOTE = 'Goodwill after a long call';
+
+const base = { workspace_id: WS, currency: 'USD', plan_id: null, balance_after: '500', created_at: '2026-10-01T00:00:00Z', receipt_number: null };
+const ROWS: Array<Record<string, unknown>> = [
+  { ...base, id: 'credit', kind: 'admin_credit', amount_minor: '500', actor_id: ADMIN, idempotency_key: 'admin:k1', description: { reason: NOTE, category: 'goodwill' } },
+  { ...base, id: 'debit', kind: 'admin_debit', amount_minor: '-100', actor_id: ADMIN, idempotency_key: 'admin:k2', description: { reason: NOTE, category: 'correction' } },
+  {
+    ...base, id: 'topup', kind: 'topup', amount_minor: '1000', net_minor: '1000', tax_minor: '100', tax_percent: '10', receipt_number: 'R-1',
+    actor_id: BUYER, idempotency_key: 'payment:p1',
+    description: { purpose: 'topup', provider: 'manual', provider_name: { en: 'Card transfer' }, card_transfer_id: 't1', bank_reference: '123', approved_by: ADMIN },
+  },
+  {
+    ...base, id: 'pack', kind: 'ai_pack', amount_minor: '-300', actor_id: BUYER, idempotency_key: 'ai_pack:k3',
+    description: { pack_id: 'small', label: { en: 'Small' }, credit_minor: 300, credit_currency: 'USD' },
+  },
+];
+
+vi.mock('../../../../server/supabase.js', () => ({
+  getServiceClient: () => ({
+    from: (table: string) => {
+      const filters: Record<string, unknown> = {};
+      const rows = () => (table === 'billing_account_ledger'
+        ? ROWS.filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v))
+        : table === 'profiles' ? [{ id: ADMIN, email: 'admin@example.org' }] : []);
+      const b: Record<string, unknown> = {
+        eq: (k: string, v: unknown) => { filters[k] = v; return b; },
+        maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
+        then: (resolve: (v: unknown) => unknown) => resolve({ data: rows(), error: null, count: rows().length }),
+      };
+      for (const m of ['select', 'order', 'range', 'in']) b[m] = () => b;
+      return b;
+    },
+  }),
+}));
+
+const { getReceipt, listLedger } = await import('../../../../server/services/billing/account/index.js');
+const { getAdminReceipt, listAdminLedger } = await import('../../../../server/services/billing/account/adminReports.js');
+const CONFIG = {} as never;
+
+describe('the ledger the workspace reads', () => {
+  it('a manual credit or debit has its amount, not the note or who booked it', async () => {
+    const { items, total } = await listLedger(CONFIG, WS, { page: 1, pageSize: 20 });
+    expect(total).toBe(4);
+    expect(items.slice(0, 2)).toEqual([
+      expect.objectContaining({ id: 'credit', kind: 'admin_credit', amount_minor: 500, balance_after: 500, description: {} }),
+      expect.objectContaining({ id: 'debit', kind: 'admin_debit', amount_minor: -100, description: {} }),
+    ]);
+    const sent = JSON.stringify(items);
+    expect(sent).not.toContain(NOTE);
+    expect(sent).not.toContain('goodwill');
+    expect(sent).not.toContain(ADMIN);
+    for (const item of items) {
+      expect(item).not.toHaveProperty('actor_id');
+      expect(item).not.toHaveProperty('idempotency_key');
+    }
+  });
+
+  it('what the history and the receipt draw stays', async () => {
+    const { items } = await listLedger(CONFIG, WS, { page: 1, pageSize: 20 });
+    expect(items.find((i) => i.id === 'pack')?.description)
+      .toEqual({ pack_id: 'small', label: { en: 'Small' }, credit_minor: 300, credit_currency: 'USD' });
+
+    const receipt = await getReceipt(CONFIG, WS, 'topup');
+    expect(receipt).toMatchObject({
+      receipt_number: 'R-1', net_minor: 1000, tax_minor: 100, tax_percent: 10,
+      description: { purpose: 'topup', provider: 'manual', provider_name: { en: 'Card transfer' }, bank_reference: '123' },
+    });
+    expect(JSON.stringify(receipt)).not.toContain(ADMIN);
+    expect(receipt).not.toHaveProperty('actor_id');
+    expect(receipt).not.toHaveProperty('idempotency_key');
+  });
+
+  it('a row with no receipt number is no receipt', async () => {
+    expect(await getReceipt(CONFIG, WS, 'pack')).toBeNull();
+    expect(await getAdminReceipt(CONFIG, WS, 'pack')).toBeNull();
+  });
+});
+
+describe('the ledger the Super Admin reads', () => {
+  it('has the reason, the category and who booked it; never the idempotency key', async () => {
+    const { items } = await listAdminLedger(CONFIG, WS, {});
+    expect(items[0]).toMatchObject({
+      id: 'credit', description: { reason: NOTE, category: 'goodwill' }, actor_id: ADMIN, actor_email: 'admin@example.org',
+    });
+    for (const item of items) expect(item).not.toHaveProperty('idempotency_key');
+  });
+
+  it('a receipt keeps who approved the transfer; never the idempotency key', async () => {
+    const receipt = await getAdminReceipt(CONFIG, WS, 'topup');
+    expect(receipt).toMatchObject({ actor_id: BUYER, description: { approved_by: ADMIN } });
+    expect(receipt).not.toHaveProperty('idempotency_key');
+  });
+});

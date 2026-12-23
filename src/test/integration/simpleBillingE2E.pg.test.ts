@@ -498,6 +498,11 @@ suite('simple billing top-up, end to end (real routes, postgres-only)', () => {
     const back = (history.json.items as Array<Record<string, unknown>>).find((i) => i.kind === 'prepaid_return')!;
     expect(back).toMatchObject({ amount_minor: 3_000_000, plan_name: 'Plus' });
     expect(back.period_start).toBeTruthy();
+    // A Super Admin's credit shows its amount; its note is for admins only.
+    const credit = (history.json.items as Array<Record<string, unknown>>).find((i) => i.kind === 'admin_credit')!;
+    expect(credit).toMatchObject({ amount_minor: 3_000_000, description: {} });
+    expect(JSON.stringify(history.json)).not.toContain('e2e credit');
+    expect(credit).not.toHaveProperty('idempotency_key');
   });
 
   // ── Multi Region ────────────────────────────────────────────────────────

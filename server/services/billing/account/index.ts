@@ -154,6 +154,8 @@ export interface LedgerRow {
   buyer: Record<string, unknown> | null;
   seller: Record<string, unknown> | null;
   description: Record<string, unknown>;
+  /** Who acted: read by the Super Admin only (toWorkspaceLedger). */
+  actor_id?: string | null;
   created_at: string;
   /** The plan a plan, renewal or upgrade row paid for (history only). */
   plan_name?: string | null;
@@ -233,9 +235,11 @@ function toPayment(row: Record<string, unknown>): AccountPaymentRow {
   };
 }
 
+/** A ledger row without its idempotency key, which nobody is sent. */
 function toLedger(row: Record<string, unknown>): LedgerRow {
+  const { idempotency_key: _key, ...rest } = row;
   return {
-    ...(row as unknown as LedgerRow),
+    ...(rest as unknown as LedgerRow),
     amount_minor: num(row.amount_minor),
     balance_after: num(row.balance_after),
     net_minor: row.net_minor === null || row.net_minor === undefined ? null : num(row.net_minor),
@@ -243,6 +247,18 @@ function toLedger(row: Record<string, unknown>): LedgerRow {
     tax_percent: row.tax_percent === null || row.tax_percent === undefined ? null : num(row.tax_percent),
     description: asRecord(row.description),
   };
+}
+
+/**
+ * The row as the workspace reads it: without who acted, and without what a
+ * Super Admin wrote with a manual credit or debit (reason, category), which
+ * the form promises to other admins only.
+ */
+function toWorkspaceLedger(row: LedgerRow): LedgerRow {
+  const { actor_id: _actor, ...rest } = row;
+  if (row.kind === 'admin_credit' || row.kind === 'admin_debit') return { ...rest, description: {} };
+  const { approved_by: _approver, ...description } = row.description;
+  return { ...rest, description };
 }
 
 function dbError(e: { message?: string } | null | undefined, fallback: string): never {
@@ -406,11 +422,29 @@ export async function getAccountView(config: ServerConfig, workspaceId: string):
   };
 }
 
+export interface LedgerPage {
+  items: LedgerRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** The account's history as the workspace reads it (toWorkspaceLedger). */
 export async function listLedger(
   config: ServerConfig,
   workspaceId: string,
   page: { page: number; pageSize: number },
-): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
+): Promise<LedgerPage> {
+  const result = await listFullLedger(config, workspaceId, page);
+  return { ...result, items: result.items.map(toWorkspaceLedger) };
+}
+
+/** The account's history with who acted and what they wrote: for the Super Admin only. */
+export async function listFullLedger(
+  config: ServerConfig,
+  workspaceId: string,
+  page: { page: number; pageSize: number },
+): Promise<LedgerPage> {
   const pageSize = wholeNumberIn(page.pageSize, 20, 1, 100);
   const current = wholeNumberIn(page.page, 1, 1, MAX_PAGE);
   const from = (current - 1) * pageSize;
@@ -449,8 +483,14 @@ export async function listLedger(
   };
 }
 
-/** One ledger row of this workspace that carries a receipt, or null. */
+/** One ledger row of this workspace that carries a receipt, as the workspace reads it, or null. */
 export async function getReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
+  const row = await getFullReceipt(config, workspaceId, ledgerId);
+  return row ? toWorkspaceLedger(row) : null;
+}
+
+/** The same with who acted: for the Super Admin only. */
+export async function getFullReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
   const { data, error } = await getServiceClient(config)
     .from('billing_account_ledger')
     .select('*')

@@ -861,9 +861,10 @@ instead (below).
   without it (without it only the quick read limits). Each change also
   writes an `audit_logs` row (`billing.admin_adjust`, shown in Finance →
   Audit), best effort and not on a replay. No mail goes to the customer; the
-  row shows in the customer's history with its admin label. A credit is not
-  spent by itself: it is used at the next due moment only if auto-renew pays
-  from the balance.
+  row shows in the customer's history with its admin label; the reason, the
+  category and who booked it are for admins only (`listLedger` and
+  `getReceipt` leave them out). A credit is not spent by itself: it is used
+  at the next due moment only if auto-renew pays from the balance.
 - **Revenue** (per currency, never added across currencies; months of the
   edition's calendar: Jalali and Toman for Iran, Gregorian for
   international; days are cut in `Asia/Tehran` or UTC). From succeeded

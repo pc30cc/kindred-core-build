@@ -5,7 +5,10 @@
  *   - a repeated acceptance opens a session only for an account that could sign
  *     in now, and only while its ledger row lives (a day);
  *   - the link handed over by hand asks an existing account for a verified
- *     e-mail address; the link mailed to that address proves it by itself.
+ *     e-mail address; the link mailed to that address proves it by itself;
+ *   - the mailed link and the link handed over by hand are replaced one at a
+ *     time: a new mail leaves the code of the other link and the queued SMS
+ *     alone, and a new link leaves the queued mail and SMS alone (319).
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import crypto from 'node:crypto';
@@ -116,6 +119,12 @@ async function loginContext(token: string, purpose: 'manual_handoff' | 'email_cl
   expect(ctx.status, JSON.stringify(ctx.json)).toBe(200);
   return h.cookieOf(ctx, 'wi_ctx')!;
 }
+
+/** The invitation's jobs, one line per channel, oldest first. */
+const jobs = async (invitationId: string) => (await h.rows(
+  `SELECT channel, status FROM public.workspace_invitation_jobs
+    WHERE invitation_id = $1 ORDER BY channel, created_at`, [invitationId],
+)).map((j) => `${j.channel}:${j.status}`);
 
 suite('How an invitation is accepted', () => {
   beforeAll(async () => { h = await startHarness(DSN!); }, 300_000);
@@ -272,5 +281,68 @@ suite('How an invitation is accepted', () => {
     });
     expect(joined.status, JSON.stringify(joined.json)).toBe(200);
     expect(await memberCount(inv.owner.workspaceId, email)).toBe(1);
+  }, 90_000);
+
+  it('sends the mail again without touching the code of the manual link or the queued SMS', async () => {
+    const inv = await invite('again-mail');
+    const code = await sendCode(inv.token, inv.email);
+    // As if the worker had not reached any of them yet.
+    await h.db.query(
+      `UPDATE public.workspace_invitation_jobs SET status = 'queued' WHERE invitation_id = $1`, [inv.invitationId]);
+
+    const resent = await h.call('POST', `${API}/${inv.invitationId}/resend`, {
+      cookie: inv.owner.cookie, body: { requestId: h.rid() },
+    });
+    expect(resent.status, JSON.stringify(resent.json)).toBe(200);
+    expect(await jobs(inv.invitationId)).toEqual([
+      'email:cancelled', 'email:queued', 'otp_email:queued', 'sms:queued',
+    ]);
+
+    const ok = await verifyCode(inv.token, code);
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+
+    // A proof already given is kept as well.
+    const again = await h.call('POST', `${API}/${inv.invitationId}/resend`, {
+      cookie: inv.owner.cookie, body: { requestId: h.rid() },
+    });
+    expect(again.status).toBe(200);
+    const accepted = await h.call('POST', `${API}/accept-new`, {
+      addr: h.freshAddr(),
+      cookie: h.cookieOf(ok, 'wi_proof')!,
+      body: {
+        requestId: h.rid(), token: inv.token, purpose: 'manual_handoff', password: PASSWORD, consent: true,
+        ...(await h.activePolicies()),
+      },
+    });
+    expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+  }, 90_000);
+
+  it('makes a new manual link without cancelling the invitation mail or the SMS', async () => {
+    const inv = await invite('again-link');
+    const code = await sendCode(inv.token, inv.email);
+    await h.db.query(
+      `UPDATE public.workspace_invitation_jobs SET status = 'retrying' WHERE invitation_id = $1`, [inv.invitationId]);
+
+    const rotated = await h.call('POST', `${API}/${inv.invitationId}/rotate-link`, {
+      cookie: inv.owner.cookie, body: { requestId: h.rid() },
+    });
+    expect(rotated.status, JSON.stringify(rotated.json)).toBe(200);
+    expect(await jobs(inv.invitationId)).toEqual(['email:retrying', 'otp_email:cancelled', 'sms:retrying']);
+    // The code belonged to the link that was replaced.
+    expect((await verifyCode(inv.token, code)).status).not.toBe(200);
+    expect((await otpRow(inv.invitationId))!.revoked_at).not.toBeNull();
+  }, 90_000);
+
+  it('ends everything of an invitation that is withdrawn', async () => {
+    const inv = await invite('withdrawn');
+    await sendCode(inv.token, inv.email);
+    await h.db.query(
+      `UPDATE public.workspace_invitation_jobs SET status = 'queued' WHERE invitation_id = $1`, [inv.invitationId]);
+    const revoked = await h.call('POST', `${API}/${inv.invitationId}/revoke`, {
+      cookie: inv.owner.cookie, body: { requestId: h.rid(), reason: 'no longer needed' },
+    });
+    expect(revoked.status, JSON.stringify(revoked.json)).toBe(200);
+    expect(await jobs(inv.invitationId)).toEqual(['email:cancelled', 'otp_email:cancelled', 'sms:cancelled']);
+    expect((await otpRow(inv.invitationId))!.revoked_at).not.toBeNull();
   }, 90_000);
 });

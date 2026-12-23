@@ -798,7 +798,8 @@ export default function CallCenterSettingsPage() {
 
       {/* Sticky save bar */}
       {dirty && (
-        <div data-bottom-bar className="fixed bottom-4 inset-x-0 mx-auto max-w-3xl px-6 z-30">
+        // Clear of the phone's bottom navigation (MobileBottomNav, 60px, below md).
+        <div data-bottom-bar className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] md:bottom-4 inset-x-0 mx-auto max-w-3xl px-6 z-30">
           <Card className="flex items-center gap-3 rounded-xl border-primary/30 bg-card p-3 shadow-[var(--shadow-elevated)]">
             <span className="text-sm flex-1">{t('callCenter.common.unsavedChanges')}</span>
             <Button variant="ghost" size="sm" onClick={reset}><RotateCcw className="h-3.5 w-3.5 me-1" />{t('callCenter.common.reset')}</Button>

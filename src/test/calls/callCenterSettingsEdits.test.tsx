@@ -131,6 +131,17 @@ describe('call center settings read again while they are edited', () => {
     expect(h.row).toMatchObject({ display_name: 'My new desk', recording_consent_required: true });
   });
 
+  it('the save bar stands above the phone\'s bottom navigation', async () => {
+    const page = await mount();
+    type('My new desk');
+    const bar = page.querySelector('[data-bottom-bar]')!;
+    expect(bar.contains(saveButton())).toBe(true);
+    // The navigation is fixed at the bottom, 60px high, below md (MobileBottomNav).
+    const offset = /(?:^|\s)bottom-\[calc\((\d+)px\+env\(safe-area-inset-bottom\)\)\]/.exec(bar.className);
+    expect(Number(offset?.[1])).toBeGreaterThan(60);
+    expect(bar.className).toMatch(/(?:^|\s)md:bottom-4(?:\s|$)/);
+  });
+
   it('nothing edited: the page follows the server', async () => {
     await mount();
     await changedElsewhere({ display_name: 'Front desk' });

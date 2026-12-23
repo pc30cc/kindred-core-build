@@ -1,6 +1,7 @@
 /**
  * Shared types for the AI KB Builder subsystem (server + worker).
  */
+import { kbArticleSlug } from '../../../shared/kbArticleSlug.js';
 
 export type AiKbJobStatus =
   | 'queued' | 'running' | 'crawling' | 'extracting' | 'generating'
@@ -55,9 +56,5 @@ export interface PlanSnapshot {
 }
 
 export function slugifyTitle(title: string): string {
-  return (title || '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80) || `article-${Date.now()}`;
+  return kbArticleSlug(title) || `article-${Date.now()}`;
 }

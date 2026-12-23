@@ -49,7 +49,7 @@ import {
   getRegressionOverview as e11_getOverview,
   exportRegressionBatchCsv as e11_exportBatchCsv,
 } from '../../services/ai-agent/regressionRunner.js';
-import { authorizeMember, isOwnerOrAdmin, requireWorkspace, redactDeep } from './shared.js';
+import { authorizeMember, isOwnerOrAdmin, memberLimitKey, requireWorkspace, redactDeep } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 
@@ -63,7 +63,7 @@ const playgroundCounters = new Map<string, { count: number; windowStart: number 
 const PLAYGROUND_LIMIT = 30;
 const PLAYGROUND_WINDOW = 5 * 60_000;
 function checkPlaygroundRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = playgroundCounters.get(key);
   if (!c || now - c.windowStart > PLAYGROUND_WINDOW) {
@@ -83,7 +83,7 @@ const E6_BULK_LIMIT = 3;
 const E6_BULK_WINDOW = 10 * 60_000;
 const E6_BULK_MAX_CASES = 50;
 function checkE6TestRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = e6TestCounters.get(key);
   if (!c || now - c.windowStart > E6_TEST_WINDOW) {
@@ -94,7 +94,7 @@ function checkE6TestRateLimit(workspaceId: string, userId: string): boolean {
   return c.count <= E6_TEST_LIMIT;
 }
 function checkE6BulkRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = e6BulkCounters.get(key);
   if (!c || now - c.windowStart > E6_BULK_WINDOW) {
@@ -192,7 +192,7 @@ const debugCounters = new Map<string, { count: number; windowStart: number }>();
 const DEBUG_LIMIT = 30;
 const DEBUG_WINDOW = 5 * 60_000;
 function checkDebugRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = debugCounters.get(key);
   if (!c || now - c.windowStart > DEBUG_WINDOW) {

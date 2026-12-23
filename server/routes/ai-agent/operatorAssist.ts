@@ -39,7 +39,7 @@ import { resolveClarificationPolicy } from '../../services/ai-agent/clarificatio
 import { logRun } from '../../services/ai-agent/logs.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
 
-import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { authorizeMember, isOwnerOrAdmin, memberLimitKey, requireWorkspace } from './shared.js';
 
 export const operatorAssistRouter: Router = express.Router();
 
@@ -60,7 +60,7 @@ const e7AssistCounters = new Map<string, { count: number; windowStart: number }>
 const E7_ASSIST_LIMIT = 30;
 const E7_ASSIST_WINDOW = 5 * 60_000;
 function checkE7AssistRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = e7AssistCounters.get(key);
   if (!c || now - c.windowStart > E7_ASSIST_WINDOW) {

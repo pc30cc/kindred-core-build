@@ -10,6 +10,7 @@ import type { ServerConfig } from '../../config.js';
 import { validateSessionToken, SESSION_COOKIE_NAME } from '../../services/auth/sessions.js';
 import { readSessionToken } from '../../lib/sessionTransport.js';
 import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
+import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
 
 // ─── Shared auth resolution ───
 // Resolves the current user from the first-party gs_session HttpOnly
@@ -50,6 +51,15 @@ export function requireWorkspace(req: Request): string | null {
   return String(
     req.query.workspaceId || req.query.workspace_id || (req.body && req.body.workspaceId) || '',
   ) || null;
+}
+
+/**
+ * The key a member's in-memory test limits are counted under: one per
+ * workspace and person, however the request spells the workspace's id
+ * (lib/workspaceId.ts).
+ */
+export function memberLimitKey(workspaceId: string, userId: string): string {
+  return `${canonicalWorkspaceId(workspaceId) ?? workspaceId}:${userId}`;
 }
 
 // ─── E5 — shared redaction helper ───

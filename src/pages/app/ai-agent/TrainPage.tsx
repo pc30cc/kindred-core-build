@@ -85,6 +85,11 @@ const SYNC_CODE = new Map<string, TranslationKey>([
   ['file_too_large', 'aiAgent.overview.syncCode.file_too_large'],
   ['parse_failed', 'aiAgent.overview.syncCode.parse_failed'],
   ['empty_document', 'aiAgent.overview.syncCode.empty_document'],
+  ['ai_billing_denied', 'aiAgent.overview.syncCode.ai_billing_denied'],
+  ['max_attempts_exceeded', 'aiAgent.overview.syncCode.max_attempts_exceeded'],
+  ['sync_interrupted', 'aiAgent.overview.syncCode.sync_interrupted'],
+  ['sync_cancelled', 'aiAgent.overview.syncCode.sync_cancelled'],
+  ['no_workspace_domain', 'aiAgent.overview.syncCode.no_workspace_domain'],
   ['missing', 'aiAgent.overview.syncCode.missing'],
   ['unknown', 'aiAgent.overview.syncCode.unknown'],
 ]);

@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { CheckCircle2, AlertTriangle, ShieldAlert, RefreshCw, Loader2 } from 'lucide-react';
 import { isolate } from './testRunLabels';
+import { lastSyncFailure } from './syncErrorText';
 
 /** One row of GET /api/ai-agent/source-health (server/services/ai-agent/sourceHealth.ts SourceHealthItem). */
 interface SourceHealthRow {
@@ -207,7 +208,7 @@ export default function SourceHealthPage() {
                     <td className="py-2 px-3 text-end tabular-nums">{it.active_chunks_count}</td>
                     <td className="py-2 px-3 text-end tabular-nums">{it.embedded_chunks_count}</td>
                     <td className="py-2 px-3">{it.last_indexed_at ? formatDateTime(it.last_indexed_at) : '—'}</td>
-                    <td className="py-2 px-3 text-destructive max-w-[220px] truncate" title={it.last_error || ''} dir={it.last_error ? 'auto' : undefined}>{it.last_error || '—'}</td>
+                    <td className="py-2 px-3 text-destructive max-w-[220px] truncate" title={lastSyncFailure(t, it) || ''}>{lastSyncFailure(t, it) || '—'}</td>
                   </tr>
                 ))}
               </tbody>

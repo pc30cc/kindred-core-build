@@ -212,6 +212,28 @@ describe('admin security dashboard — authorization', () => {
     expect(db.events[0].resolved).toBe(true);
   });
 
+  it('stores the blocked address as the server compares it, whatever its spelling', async () => {
+    const spellings: Array<[string, string]> = [
+      ['2A01:04F8:0:0::1', '2a01:4f8::1'],
+      ['::ffff:185.1.2.3', '185.1.2.3'],
+      [' 9.9.9.9 ', '9.9.9.9'],
+    ];
+    for (const [typed, stored] of spellings) {
+      db.ips.length = 0;
+      const r = await call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip: typed, reason: 'abuse' } });
+      expect(r.status).toBe(200);
+      expect(db.ips.map((row) => row.ip_address)).toEqual([stored]);
+    }
+  });
+
+  it('refuses what is not one address (a range blocks nobody), and stores nothing', async () => {
+    for (const ip of ['1.2.3.0/24', '2a01:4f8::/32', '1.2.3', '1.2.3.*', 'shop.example.com', ' ']) {
+      const r = await call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip, reason: 'abuse' } });
+      expect(r).toEqual({ status: 400, json: { error: 'invalid_ip' } });
+    }
+    expect(db.ips).toHaveLength(0);
+  });
+
   it('rejects a non-admin block/resolve write even with a well-formed body', async () => {
     const block = await call('POST', '/api/admin/security/blocked-ips', {
       cookieToken: USER_TOKEN,

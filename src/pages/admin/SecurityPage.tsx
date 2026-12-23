@@ -18,6 +18,7 @@ import {
   useUnblockIP,
   useResolveSecurityEvent,
 } from '@/hooks/useSecurity';
+import { toast } from 'sonner';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {
@@ -47,9 +48,15 @@ export default function AdminSecurityPage() {
 
   const handleBlockIP = () => {
     if (!blockIPInput.trim() || !blockReason.trim()) return;
-    blockIP.mutate({ ip: blockIPInput.trim(), reason: blockReason.trim() });
-    setBlockIPInput('');
-    setBlockReason('');
+    blockIP.mutate({ ip: blockIPInput.trim(), reason: blockReason.trim() }, {
+      onSuccess: () => {
+        setBlockIPInput('');
+        setBlockReason('');
+      },
+      onError: (err) => {
+        toast.error(t(err.message === 'invalid_ip' ? 'admin.security.blocklist.invalidIp' : 'admin.security.blocklist.blockFailed'));
+      },
+    });
   };
 
   const configGroups: Array<{ icon: typeof Lock; tone: TileTone; title: string; rows: Array<[string, string, boolean?]>; wide?: boolean }> = [

@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { getServiceClient } from '../supabase.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { normalizeIp } from '../utils/clientIp.js';
 
 export const adminSecurityRouter = Router();
 
@@ -67,9 +68,13 @@ const blockIpSchema = z.object({
 adminSecurityRouter.post('/blocked-ips', async (req, res) => {
   const parsed = blockIpSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
+  // Stored in the form a caller's address is compared in (ipBlockMiddleware).
+  // One address, not a range: a range would be listed and block nobody.
+  const ip = normalizeIp(parsed.data.ip);
+  if (!ip) return res.status(400).json({ error: 'invalid_ip' });
   const sb = getServiceClient(serverConfigOf(req));
   const { error } = await sb.from('ip_blocklist').insert({
-    ip_address: parsed.data.ip,
+    ip_address: ip,
     reason: parsed.data.reason,
     blocked_by: (req as { adminUser?: { id?: string } }).adminUser?.id ?? null,
   });

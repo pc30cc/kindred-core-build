@@ -295,9 +295,12 @@ every 30 s, single flight, in the background; an `ipblock` invalidation (the
 admin block / unblock routes publish it) makes every process reload before its
 next answer. It still fails closed (503 `IP_CHECK_UNAVAILABLE`) when there is
 nothing to answer from: never loaded, or the last good load is older than
-5 min, and the reload fails (retried after 2 s). The key is unchanged: `req.ip`
-(else the socket address), compared as text like the SQL function; an end
-time is re-checked on every request.
+5 min, and the reload fails (retried after 2 s). The key is `req.ip` (else the
+socket address); an end time is re-checked on every request.
+
+A row is one address, never a range: the admin route stores the canonical form
+(`normalizeIp`, the form `req.ip` has) and answers 400 `invalid_ip` for anything
+else, and a row saved earlier in another spelling is compared in that form too.
 
 ## The page view's other calls
 

@@ -11,6 +11,7 @@ import { readWidgetToken, verifySessionToken, verifyTokenForRefresh } from '../s
 import { verifyWidgetSession } from '../services/callCenter/widgetSession.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { onInvalidate } from '../lib/cacheBus.js';
+import { normalizeIp } from '../utils/clientIp.js';
 import { applyWidgetCorsHeaders } from './widgetCors.js';
 
 /**
@@ -88,8 +89,10 @@ function retryAfterSeconds(req: Request, windowMs = 60_000): number {
 //     `ipblock` scope on the cache bus after a block or unblock: every
 //     process reloads before answering its next request (falling back to
 //     the list it has if that reload fails).
-//   - The key is exactly what the RPC was given — `req.ip`, else the socket
-//     address — compared as text with ip_address, like the SQL function.
+//   - The key is the caller's address (`req.ip`, else the socket address) and
+//     each row's ip_address, both in the one form normalizeIp gives them:
+//     another spelling of an address in the list blocks it too. One row is
+//     one address; the admin route takes no ranges.
 //     `blocked_until` is re-checked per request, so a block ends on time.
 const IPBLOCK_REFRESH_MS = 30_000;
 const IPBLOCK_MAX_STALE_MS = 5 * 60_000;
@@ -97,7 +100,7 @@ const IPBLOCK_RETRY_MS = 2_000;
 const IPBLOCK_PAGE = 1000;
 
 interface IpBlocklistSnapshot {
-  /** ip_address → blocked_until (ms), null = no end. */
+  /** The address (normalizeIp) → blocked_until (ms), null = no end. */
   entries: Map<string, number | null>;
   loadedAt: number;
 }
@@ -132,8 +135,9 @@ async function readIpBlocklist(config: ServerConfig): Promise<IpBlocklistSnapsho
       const until = row.blocked_until ? Date.parse(String(row.blocked_until)) : null;
       // An unparseable end is read as "no end": fail closed.
       const end = until === null || Number.isNaN(until) ? null : until;
-      const prev = entries.get(row.ip_address);
-      entries.set(row.ip_address, prev === null || end === null ? null : Math.max(prev ?? end, end));
+      const address = normalizeIp(row.ip_address) ?? row.ip_address;
+      const prev = entries.get(address);
+      entries.set(address, prev === null || end === null ? null : Math.max(prev ?? end, end));
     }
     if (rows.length === 0) break;
     from += rows.length;
@@ -220,7 +224,8 @@ function ipCheckUnavailable(res: Response, err: unknown): void {
 
 export function ipBlockMiddleware() {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const seen = req.ip || req.socket.remoteAddress || 'unknown';
+    const ip = normalizeIp(seen) ?? seen;
     const config = view(req).serverConfig;
     if (!config) return next();
 

@@ -4,6 +4,7 @@ import XCTest
 /// The realtime routes: a token for every channel but the ones refused.
 private final class ChannelsStub: URLProtocol {
     nonisolated(unsafe) static var refused: Set<String> = []
+    nonisolated(unsafe) static var failing: Set<String> = []
     nonisolated(unsafe) static var expiresAt: Int64 = 0
     nonisolated(unsafe) static var asked: [String] = []
 
@@ -16,8 +17,8 @@ private final class ChannelsStub: URLProtocol {
         guard let url = request.url else { return }
         let route = url.lastPathComponent
         Self.asked.append(route)
-        let status = Self.refused.contains(route) ? 403 : 200
-        let body = status == 403 ? #"{"error":"inbox_not_allowed"}"#
+        let status = Self.refused.contains(route) ? 403 : Self.failing.contains(route) ? 500 : 200
+        let body = status != 200 ? #"{"error":"inbox_not_allowed"}"#
             : #"{"vendor":"centrifugo","ws_url":"wss://rt.example/connection/websocket","channel":"\#(route)","token":"t","expires_at":\#(Self.expiresAt)}"#
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -101,6 +102,7 @@ final class RealtimeChannelsTests: XCTestCase {
 
     override func setUp() async throws {
         ChannelsStub.refused = []
+        ChannelsStub.failing = []
         ChannelsStub.expiresAt = Int64(Date().addingTimeInterval(1_800).timeIntervalSince1970 * 1000)
         ChannelsStub.asked = []
         sockets = []
@@ -152,6 +154,19 @@ final class RealtimeChannelsTests: XCTestCase {
         await wait(1.5) { !sockets.isEmpty || ChannelsStub.count("operator-connect") > 1 }
         XCTAssertTrue(sockets.isEmpty)
         XCTAssertEqual(ChannelsStub.count("operator-connect"), 1)
+        rt.stop()
+    }
+
+    func testChannelsThatCouldNotBeAskedForAreAskedForAgainSoon() async {
+        ChannelsStub.refused = ["operator-inbox-subscribe"]
+        ChannelsStub.failing = ["operator-presence-subscribe", "operator-user-subscribe"]
+        let rt = realtime()
+        rt.start()
+        await wait { ChannelsStub.count("operator-user-subscribe") == 1 }
+        ChannelsStub.failing = []
+        await wait { rt.teamChannelJoined }
+        XCTAssertTrue(rt.teamChannelJoined)
+        XCTAssertEqual(ChannelsStub.count("operator-inbox-subscribe"), 1)
         rt.stop()
     }
 

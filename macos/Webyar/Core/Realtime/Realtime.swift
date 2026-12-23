@@ -280,6 +280,9 @@ final class InboxRealtime {
         if let inbox, inbox.vendor != "centrifugo" || inbox.channel == nil || inbox.token == nil {
             return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
         }
+        // A token that could not be asked for (the network, a server error), as against one refused.
+        var missed = false
+        func failed(_ error: Error) -> Bool { ![403, 404].contains(error.apiError?.status) }
         // Joining the operators channel is what makes this operator "connected"
         // for teammates, as in the web console. Optional: the inbox works without it.
         var presence: RealtimeSubscribe?
@@ -288,6 +291,7 @@ final class InboxRealtime {
             if p.vendor == "centrifugo", p.channel != nil, p.token != nil { presence = p }
         } catch {
             Log.write("[realtime] presence token: \(error)")
+            missed = failed(error)
         }
 
         // This operator's own channel, for team chat. A server that predates it answers 404: polling covers.
@@ -297,10 +301,11 @@ final class InboxRealtime {
             if t.vendor == "centrifugo", t.channel != nil, t.token != nil { team = t }
         } catch {
             Log.write("[realtime] team token: \(error)")
+            missed = missed || failed(error)
         }
-        // No channel at all: nothing to hold a socket open for.
+        // No channel at all: nothing to hold a socket open for. Asked again soon only if a token was missed.
         guard inbox != nil || presence != nil || team != nil else {
-            return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
+            return Outcome(subscribed: false, refresh: false, retry: missed ? nil : Self.policyRetry)
         }
 
         var expiresAt = min(conn.expiresAt ?? .max, inbox?.expiresAt ?? .max)

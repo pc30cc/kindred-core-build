@@ -32,7 +32,7 @@ import {
 } from '../services/calls/recordingPlaybackToken.js';
 import {
   resolveEffectiveRecordingRetentionDays,
-  computeRetentionExpiresAt,
+  retentionStamp,
 } from '../services/recordings/recordingRetention.js';
 import {
   loadAgoraConfig,
@@ -1113,8 +1113,8 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
   }
 
   const eff = await resolveEffectiveRecordingRetentionDays(config, wsId);
-  const nextPolicy = eff.days < 0 ? 'unlimited' : `${eff.days}d`;
-  const nextExpiresAt = computeRetentionExpiresAt(createdAt, eff.days);
+  if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
+  const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
   const { error: updErr } = await sb
     .from('call_recordings')
@@ -1174,7 +1174,7 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
 //     restore-to-inherited route would perform today for this row's
 //     workspace, anchored at the row's own `created_at`. Reuses the
 //     single canonical helper (`resolveEffectiveRecordingRetentionDays`
-//     + `computeRetentionExpiresAt`) — no second retention engine.
+//     + `retentionStamp`) — no second retention engine.
 //   • Writes `retention_policy = '<N>d' | 'unlimited'` and
 //     `retention_expires_at = created_at + Nd` (NULL for unlimited),
 //     matching the live janitor contract exactly.
@@ -1228,8 +1228,8 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   }
 
   const eff = await resolveEffectiveRecordingRetentionDays(config, wsId);
-  const nextPolicy = eff.days < 0 ? 'unlimited' : `${eff.days}d`;
-  const nextExpiresAt = computeRetentionExpiresAt(createdAt, eff.days);
+  if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
+  const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
   const { error: updErr } = await sb
     .from('call_recordings')

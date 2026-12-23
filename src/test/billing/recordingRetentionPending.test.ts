@@ -1,0 +1,91 @@
+// @vitest-environment node
+/**
+ * A recording whose plan could not be read when it started: no number of
+ * days is known, so none is stamped (docs/CALL_RECORDING_RETENTION.md). It
+ * has no expiry, so it is never deleted, until the janitor can read the plan
+ * and stamps the plan's own days, counted from its creation. The Super
+ * Admin's restore and adopt change nothing meanwhile.
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db, fakeClient } from '../callWidget/fakeDb';
+import { startTestServer } from '../callWidget/callWidgetHttp';
+
+const ent = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient }));
+vi.mock('../../../server/middleware/featureGating.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/middleware/featureGating.js')>()),
+  checkEntitlementFromDB: async () => ent.value,
+}));
+vi.mock('../../../server/services/calls/controlPlane.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/calls/controlPlane.js')>()),
+  loadCallControlPlane: async () => ({ retention_default_days: 30 }),
+}));
+vi.mock('../../../server/services/storage/index.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/storage/index.js')>()),
+  resolveStorageConfig: async () => ({ provider: 'local' }),
+}));
+
+const UNREADABLE = { allowed: false, plan: 'error', reason: 'rpc_error' };
+const YEAR = { allowed: true, limit: 365, plan: 'business' };
+const WS = '11111111-1111-4111-8111-111111111111';
+const CALL = '55555555-5555-4555-8555-555555555555';
+const REC = '66666666-6666-4666-8666-666666666666';
+const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'k' };
+
+const { applyEvent } = await import('../../../server/routes/livekitWebhook.js');
+const { stampPendingRetention } = await import('../../../server/services/recordings/retentionJanitor.js');
+const { adminCallsRouter } = await import('../../../server/routes/adminCalls.js');
+const admin = startTestServer('/api/admin/calls', adminCallsRouter, CONFIG, { origin: 'https://panel.example' });
+afterAll(() => admin.close());
+
+const started = () => applyEvent(CONFIG as never, { event: 'egress_started', room: { name: 'room-1' }, egressInfo: { egressId: 'EG_1' } } as never);
+const row = () => db.call_recordings[0];
+
+beforeEach(() => {
+  db.call_sessions = [{ id: CALL, workspace_id: WS, provider: 'livekit', provider_room_id: 'room-1', recording_state: 'pending', state: 'active' }];
+  db.call_recordings = [];
+  db.audit_logs = [];
+});
+
+describe('a recording made while the plan cannot be read', () => {
+  it('gets no expiry, and the plan\'s own once it answers, from its creation', async () => {
+    ent.value = UNREADABLE;
+    await started();
+    expect(row()).toMatchObject({ workspace_id: WS, retention_policy: 'pending', retention_expires_at: null, metadata: { retention_source: 'pending' } });
+    Object.assign(row(), { id: REC, created_at: '2026-11-01T10:00:00.000Z' });
+
+    expect(await stampPendingRetention(CONFIG as never)).toBe(0); // still unread
+    expect(row()).toMatchObject({ retention_policy: 'pending', retention_expires_at: null });
+
+    ent.value = YEAR;
+    expect(await stampPendingRetention(CONFIG as never)).toBe(1);
+    expect(row()).toMatchObject({ retention_policy: '365d', retention_expires_at: '2027-11-01T10:00:00.000Z' });
+    // Once: a later change of the plan never moves it.
+    ent.value = { ...YEAR, limit: 7 };
+    expect(await stampPendingRetention(CONFIG as never)).toBe(0);
+    expect(row()).toMatchObject({ retention_policy: '365d' });
+  });
+
+  it('a plan that answers is stamped at once, as before', async () => {
+    ent.value = YEAR;
+    await started();
+    expect(row()).toMatchObject({ retention_policy: '365d', metadata: { retention_source: 'workspace_or_plan' } });
+    expect(row().retention_expires_at).toMatch(/^\d{4}-/);
+  });
+
+  it('restore and adopt say so and leave the row as it is', async () => {
+    ent.value = UNREADABLE;
+    const base = { id: REC, call_session_id: CALL, workspace_id: WS, legal_hold: false, created_at: '2026-11-01T10:00:00.000Z', call_sessions: { workspace_id: WS } };
+    for (const [action, stored] of [
+      ['retention-restore', { retention_policy: 'override:9d', retention_expires_at: '2026-11-10T10:00:00.000Z' }],
+      ['retention-adopt', { retention_policy: null, retention_expires_at: null }],
+    ] as const) {
+      db.call_recordings = [{ ...base, ...stored }];
+      const res = await admin.post(`/api/admin/calls/recordings/${REC}/${action}`, {});
+      expect(res.status, `${action}: ${res.text}`).toBe(503);
+      expect(res.body).toEqual({ error: 'plan_unavailable' });
+      expect(row()).toMatchObject(stored);
+      expect(db.audit_logs).toEqual([]);
+    }
+  });
+});

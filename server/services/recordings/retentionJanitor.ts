@@ -12,6 +12,10 @@
  *     AND retention_expires_at IS NOT NULL
  *     AND retention_expires_at <= now()
  *
+ * Before that, each sweep stamps the recordings whose plan could not be
+ * read when they started (retention_policy 'pending'): they have no expiry,
+ * so they are never selected until their plan has answered.
+ *
  * Recordings physically live in LiveKit's own recording_storage account
  * (server/services/calls/recordingStorageResolver.ts), resolved once per
  * sweep — never the per-workspace attachment provider `call_sessions`'s
@@ -36,6 +40,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { deleteWithConfig } from '../storage/index.js';
 import { resolveRecordingStorageConfig, RecordingStorageNotConfigured } from '../calls/recordingStorageResolver.js';
+import { RETENTION_PENDING, resolveEffectiveRecordingRetentionDays, retentionStamp } from './recordingRetention.js';
 
 const RUN_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const BOOT_DELAY_MS   = 2 * 60 * 1000;  // 2 minutes after boot
@@ -72,12 +77,48 @@ async function selectExpired(config: ServerConfig): Promise<ExpiredRow[]> {
   }));
 }
 
+/**
+ * Gives the recordings marked 'pending' the retention of their workspace's
+ * plan, counted from their creation. A plan that still cannot be read leaves
+ * them as they are for the next sweep. Returns how many were stamped.
+ */
+export async function stampPendingRetention(config: ServerConfig): Promise<number> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('call_recordings')
+    .select('id, workspace_id, created_at')
+    .eq('retention_policy', RETENTION_PENDING)
+    .order('created_at', { ascending: true })
+    .limit(BATCH_SIZE);
+  if (error) {
+    console.warn('[recordingRetentionJanitor] pending select failed:', error.message);
+    return 0;
+  }
+  let stamped = 0;
+  for (const row of (data || []) as Array<{ id: string; workspace_id: string; created_at: string }>) {
+    const eff = await resolveEffectiveRecordingRetentionDays(config, row.workspace_id);
+    if (!eff) continue;
+    // Still pending: a Super Admin may have set this row's retention meanwhile.
+    const { error: updErr } = await sb
+      .from('call_recordings')
+      .update(retentionStamp(row.created_at, eff))
+      .eq('id', row.id)
+      .eq('retention_policy', RETENTION_PENDING);
+    if (updErr) console.warn('[recordingRetentionJanitor] pending stamp failed:', row.id, updErr.message);
+    else stamped += 1;
+  }
+  return stamped;
+}
+
 export async function sweepRecordingRetention(config: ServerConfig): Promise<{
   scanned: number;
   storage_deleted: number;
   rows_deleted: number;
   failures: number;
 }> {
+  await stampPendingRetention(config).catch((err) => {
+    console.warn('[recordingRetentionJanitor] pending stamp threw:', err instanceof Error ? err.message : err);
+  });
   const rows = await selectExpired(config);
   let storageDeleted = 0;
   let rowsDeleted = 0;

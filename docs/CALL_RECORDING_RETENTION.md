@@ -31,8 +31,19 @@ Implemented in
 Precedence (first hit wins):
 
 1. Plan + workspace override via `check_workspace_entitlement('recording_retention_days')`
-2. `CallControlPlane.retention_default_days` (global default, 30)
-3. Fallback constant 30
+2. A plan that does not name the key: the registry default, `-1`
+   (`checkEntitlementFromDB` answers it as the plan's value)
+3. `CallControlPlane.retention_default_days` (global default, 30), only for
+   an answer without a number of days
+4. Fallback constant 30
+
+A plan that **cannot be read** (a database error) is none of these: no
+number is known, so none is used. The recording is stored with
+`retention_policy = 'pending'` and no expiry, which the janitor never
+deletes, and each sweep stamps such rows with the plan's own value,
+counted from `created_at`, as soon as the plan answers. The Super Admin's
+*restore* and *adopt* actions answer `503 plan_unavailable` meanwhile and
+change nothing.
 
 `-1` at any layer = unlimited → `retention_expires_at` is left `NULL`;
 the partial index and the janitor query both treat NULL as
@@ -64,9 +75,9 @@ the partial index and the janitor query both treat NULL as
 - Registry default is `-1` (unlimited), so any plan without an
   explicit `recording_retention_days` value continues to retain
   recordings indefinitely until an admin opts in.
-- The control-plane default (`retention_default_days = 30`) is only
-  applied when a plan does not specify the key — preserving existing
-  global behaviour.
+- So the control-plane default (`retention_default_days`, shown in Super
+  Admin as "Retention: N days") does not shorten the retention of a plan
+  that does not name the key. Give the plan a number of days for that.
 
 ## Deferred / out of scope
 

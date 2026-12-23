@@ -31,6 +31,9 @@ function fakeClient() {
       eq: (col: string, val: unknown) => { filters.push([col, val]); return b; },
       is: () => b,
       in: () => b,
+      or: () => b,
+      lt: () => b,
+      limit: () => b,
       update: (p: Row) => { patch = p; return b; },
       upsert: async () => ({ data: null, error: null }),
       maybeSingle: async () => {
@@ -53,7 +56,7 @@ function fakeClient() {
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({ readInstallationSecret: async () => 'secret' }));
 vi.mock('../../../server/services/commerce/signing.js', () => ({ buildSignedHeaders: () => ({}) }));
-vi.mock('../../../server/services/commerce/productIndex.js', () => ({ upsertProductInIndex: async () => 'x' }));
+vi.mock('../../../server/services/commerce/productIndex.js', () => ({ upsertProductInIndex: async () => 'x', takeBackDeletedProducts: async () => {} }));
 vi.mock('../../../server/services/commerce/connectors/woocommerce.js', () => ({
   WooCommerceConnector: class {},
   normalizeWooCommerceProduct: (raw: unknown) => raw,

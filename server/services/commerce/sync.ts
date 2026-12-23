@@ -11,7 +11,7 @@ import { CommerceError } from '../../../shared/commerce/types.js';
 import { readInstallationSecret } from './credentials.js';
 import { normalizeWooCommerceProduct } from './connectors/woocommerce.js';
 import { getProviderDescriptor } from './connectors/registry.js';
-import { upsertProductInIndex } from './productIndex.js';
+import { takeBackDeletedProducts, upsertProductInIndex } from './productIndex.js';
 import { commerceHttpRequest } from './httpClient.js';
 import { buildSignedHeaders } from './signing.js';
 import { dialectForProtocol } from './pluginDialect.js';
@@ -88,7 +88,11 @@ async function fetchProductPage(
   const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true });
   if (res.status >= 400) throw new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`);
   const body = (res.json && typeof res.json === 'object' ? res.json : {}) as { products?: unknown; has_more?: unknown };
-  return { products: Array.isArray(body.products) ? body.products : [], hasMore: body.has_more === true };
+  // Every plugin build sends the list, empty or not. Anything else is not the
+  // plugin's answer, and reading it as "no products" would end a full walk
+  // there and sweep whatever it had not met.
+  if (!Array.isArray(body.products)) throw new CommerceError('commerce_invalid_response', 'catalog export without a product list');
+  return { products: body.products, hasMore: body.has_more === true };
 }
 
 /**
@@ -259,8 +263,14 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   const isFullSync = modifiedAfter === null;
   // The epoch belongs to the whole sync, not to one worker tick: a large
   // catalogue is re-queued across several runs (MAX_PAGES_PER_RUN), and the
-  // sweep may only fire once the last page is in. Page 1 starts a new one.
-  const sweepEpoch = isFullSync && sweepSupported ? (page === 1 ? tickStartedAt : (cursorRow?.sweep_epoch ?? null)) : null;
+  // sweep may only fire once the last page is in. Page 1 starts a new one,
+  // unless a finished walk left its epoch there: then this is the second walk
+  // of the same sync (below, before the sweep), and the epoch stays, so what
+  // either walk met is kept.
+  const startsSecondWalk = isFullSync && page === 1 && isIsoTimestamp(cursorRow?.sweep_epoch);
+  const sweepEpoch = isFullSync && sweepSupported
+    ? (page === 1 && !startsSecondWalk ? tickStartedAt : (cursorRow?.sweep_epoch ?? null))
+    : null;
 
   // When the walk this run belongs to began. A fresh walk begins now; a
   // resumed one carries its recorded start (falling back, for cursors written
@@ -275,6 +285,10 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
         ?? (isIsoTimestamp(job.created_at) ? job.created_at : null)
         ?? tickStartedAt);
 
+  // The first walk starts at the epoch, the second one after it.
+  const isSecondWalk = startsSecondWalk
+    || (isIsoTimestamp(sweepEpoch) && new Date(walkStartedAt).getTime() > new Date(sweepEpoch).getTime());
+
   let pagesThisRun = 0;
   let hasMore = true;
 
@@ -284,28 +298,33 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
         console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
         return;
       }
+      const pageRequestedAt = new Date().toISOString();
       const { products, hasMore: more } = await fetchProductPage(
         config, job.connection_id, connection.installation_id, connection.approved_origin, secret, page, modifiedAfter,
         (connection as { protocol_version?: string | null }).protocol_version ?? null,
       );
 
-      const seen: string[] = [];
-      for (const raw of products) {
-        const product = normalizeWooCommerceProduct(raw);
-        if (!product) continue;
+      const listed = products.map(normalizeWooCommerceProduct).filter((product) => product !== null);
+      const seen = listed.map((product) => product.externalId);
+      // The store lists them, so a deletion recorded before this page was
+      // asked for no longer stands. (A database without the sweep records none.)
+      if (sweepSupported) await takeBackDeletedProducts(config, job.connection_id, seen, pageRequestedAt);
+      for (const product of listed) {
         await upsertProductInIndex(config, connection.workspace_id, job.connection_id, product);
-        seen.push(product.externalId);
       }
 
       // Stamp the page in one statement. This cannot be folded into the
       // upsert: commerce_upsert_product skips a row whose version has not
-      // moved, and an unchanged product is still very much present.
+      // moved, and an unchanged product is still very much present. A page
+      // whose stamp failed is read again (failJob retries the run): going on
+      // would leave its products looking absent to the sweep.
       if (sweepEpoch && seen.length) {
-        await sb
+        const { error: stampError } = await sb
           .from('commerce_products')
           .update({ last_seen_at: new Date().toISOString() })
           .eq('connection_id', job.connection_id)
           .in('external_id', seen);
+        if (stampError) throw new Error(`product stamp failed: ${stampError.message}`);
       }
 
       // The last page needs no checkpoint of its own: completion rewrites the
@@ -347,16 +366,34 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       return;
     }
     if (isFullSync && sweepEpoch) {
+      // One walk can miss a product the store sells: the export is paged by
+      // number, so a product leaving an already read page moves the later
+      // ones up, and the first of the next page is never listed. So when an
+      // indexed product was not met, the catalogue is walked once more, and
+      // only what neither walk met is removed. Usually nothing is missing (the
+      // store's own events carry its deletions) and there is no second walk.
+      if (!isSecondWalk && await hasUnmetProducts(config, job.connection_id, sweepEpoch)) {
+        const { error: cursorError } = await sb.from('commerce_sync_cursors').upsert(
+          { connection_id: job.connection_id, cursor_type: cursorType, page: 1, modified_after: null, after_cursor: null, sweep_epoch: sweepEpoch, updated_at: now },
+          { onConflict: 'connection_id,cursor_type' },
+        );
+        if (cursorError) throw new Error(`sync cursor write failed: ${cursorError.message}`);
+        // Every product was written, so it can be answered from meanwhile.
+        await sb.from('commerce_connections').update({ catalog_ready: true }).eq('id', job.connection_id);
+        await updateOwnJob(config, job, { status: 'queued', attempts: 0 });
+        return;
+      }
       await sweepUnseenProducts(config, job.connection_id, sweepEpoch);
     }
 
     await updateOwnJob(config, job, { status: 'succeeded' });
     // The walk is complete: reset the page and hand over its START time as
     // the next watermark (changes made while it ran are re-read next time).
+    // A full sync's is its epoch: the start of its first walk.
     await sb
       .from('commerce_sync_cursors')
       .upsert(
-        { connection_id: job.connection_id, cursor_type: cursorType, page: 1, modified_after: walkStartedAt, after_cursor: null, ...(sweepSupported ? { sweep_epoch: null } : {}), updated_at: now },
+        { connection_id: job.connection_id, cursor_type: cursorType, page: 1, modified_after: sweepEpoch ?? walkStartedAt, after_cursor: null, ...(sweepSupported ? { sweep_epoch: null } : {}), updated_at: now },
         { onConflict: 'connection_id,cursor_type' },
       );
     await sb.from('commerce_connections').update({ catalog_ready: true, last_sync_at: now }).eq('id', job.connection_id);
@@ -364,6 +401,23 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
     const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
     await failJob(config, job, code, job.attempts >= job.max_attempts);
   }
+}
+
+/**
+ * Whether the index holds a product this sync has not met. The same rows the
+ * sweep would remove: stamped before the epoch or never, and indexed before it
+ * (a product first indexed while the sync runs came from the store's own event).
+ */
+async function hasUnmetProducts(config: ServerConfig, connectionId: string, sweepEpoch: string): Promise<boolean> {
+  const { data, error } = await getServiceClient(config)
+    .from('commerce_products')
+    .select('id')
+    .eq('connection_id', connectionId)
+    .lt('created_at', sweepEpoch)
+    .or(`last_seen_at.is.null,last_seen_at.lt."${sweepEpoch}"`)
+    .limit(1);
+  if (error) throw new Error(`unmet products read failed: ${error.message}`);
+  return (data ?? []).length > 0;
 }
 
 /**

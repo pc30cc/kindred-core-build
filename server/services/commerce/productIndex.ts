@@ -99,6 +99,33 @@ export async function tombstoneProductInIndex(
   if (error) throw new Error(`product tombstone failed: ${error.message}`);
 }
 
+/**
+ * Drops the recorded deletions of products the store lists, when they were
+ * recorded before that list was read: the store's own later word is that it
+ * sells them. The version a deletion carries is when it was noticed (a full
+ * sync's sweep writes its own time), which can be later than the product's
+ * last edit, so without this commerce_upsert_product would refuse a product
+ * the store lists until somebody edits it there. A deletion recorded after
+ * `listedAtIso` stays: the list may predate it.
+ */
+export async function takeBackDeletedProducts(
+  config: ServerConfig,
+  connectionId: string,
+  externalIds: string[],
+  listedAtIso: string,
+): Promise<void> {
+  if (!externalIds.length) return;
+  const sb = getServiceClient(config);
+  const { error } = await sb
+    .from('commerce_deleted_entities')
+    .delete()
+    .eq('connection_id', connectionId)
+    .eq('kind', 'product')
+    .in('external_id', externalIds)
+    .lt('deleted_at', listedAtIso);
+  if (error) throw new Error(`product deletions clear failed: ${error.message}`);
+}
+
 export async function tombstoneVariantInIndex(
   config: ServerConfig,
   connectionId: string,

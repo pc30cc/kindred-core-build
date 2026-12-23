@@ -447,6 +447,8 @@ below are ones the shipped clients already handle):
   ordinary accept. Until someone does, the operator who handed it to the team may still end it. The end of a call, by
   whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
   never lists a call that is over.
+- The overview's "today" and "missed today" count from midnight in the workspace's zone: the one of its call hours
+  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`).
 - `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
   `409 call_already_accepted`. A declined call's room closes with it.
 - Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's

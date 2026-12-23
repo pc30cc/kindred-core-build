@@ -3196,9 +3196,22 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
         }
 
         if (!presenceFresh) {
-          writes.push(supabase.from('visitor_presence')
-            .update({ status: 'online', current_page: normalizedPageUrl, updated_at: new Date().toISOString() })
-            .eq('visitor_session_id', existing.id));
+          writes.push((async () => {
+            const { data: rows, error } = await supabase.from('visitor_presence')
+              .update({ status: 'online', current_page: normalizedPageUrl, updated_at: new Date().toISOString() })
+              .eq('visitor_session_id', existing.id)
+              .select('id');
+            // A session another form made (the pre-chat, before the visitor
+            // was tracked) has no presence row yet, and the Visitors list
+            // starts from it. Added only when the update surely found none.
+            if (error || !Array.isArray(rows) || rows.length > 0) return;
+            await supabase.from('visitor_presence').insert({
+              workspace_id: workspaceId,
+              visitor_session_id: existing.id,
+              status: 'online',
+              current_page: normalizedPageUrl,
+            });
+          })());
         }
 
         // Append a page-view row when the URL is new for this session.

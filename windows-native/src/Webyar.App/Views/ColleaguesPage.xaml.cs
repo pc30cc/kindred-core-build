@@ -33,7 +33,9 @@ public sealed partial class ColleaguesPage : Page
 
     /// <summary>The message the next send answers (the reply bar above the composer).</summary>
     private TeamMessageItem? _replyTo;
-    private readonly List<TeamMessageItem> _outbox = [];
+
+    /// <summary>The page on show, if any: a send that outlives its page reports to the one on screen by then.</summary>
+    private static ColleaguesPage? _onScreen;
     private Poller? _listPoller;
     private Poller? _threadPoller;
     private string? _peer;
@@ -53,6 +55,7 @@ public sealed partial class ColleaguesPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _onScreen = this;
         var s = Host.Strings;
         HeaderText.Text = s["colleagues"];
         Search.PlaceholderText = s["colleaguesSearch"];
@@ -81,6 +84,7 @@ public sealed partial class ColleaguesPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        if (_onScreen == this) _onScreen = null;
         Host.InboxChanged -= OnRealtime;
         Host.PlanChanged -= ApplyPlan;
         if (Host.Presence is { } presence) presence.Changed -= ShowPresence;
@@ -184,7 +188,9 @@ public sealed partial class ColleaguesPage : Page
         Thread.Visibility = Visibility.Visible;
         Error.IsOpen = false;
         _messages.Clear();
-        _outbox.Clear();
+        // What was written to this colleague and is not sent yet, at once; the thread follows.
+        foreach (var own in UnsentHere()) _messages.Add(own);
+        ThreadEmpty.Visibility = Visibility.Collapsed;
         ClearPendingFile();
         ClearReply();
         if (_recorder is not null) _ = StopRecordingAsync(keep: false);
@@ -253,7 +259,7 @@ public sealed partial class ColleaguesPage : Page
             if (w.ReplyToId is { } rid && byId.TryGetValue(rid, out var target)) w.SetQuote(target, s);
         }
         // Messages still on their way stay at the end until the server has them.
-        foreach (var local in _outbox) wanted.Add(local);
+        wanted.AddRange(UnsentHere());
 
         var i = 0;
         for (; i < wanted.Count && i < _messages.Count && _messages[i].Id == wanted[i].Id; i++)
@@ -430,31 +436,67 @@ public sealed partial class ColleaguesPage : Page
         var local = file is { } f ? new AttachmentItem(f.Name, f.Mime, f.Data, s) : null;
         var item = new TeamMessageItem(body, local, s, replyTo);
         if (local is not null) _ = local.LoadPreviewAsync();
-        _outbox.Add(item);
         _messages.Add(item);
         ThreadEmpty.Visibility = Visibility.Collapsed;
+        var send = new OutgoingMessage(ws.Id, PeerName.Text, file);
+        Unsent.Team.Add(Unsent.TeamChat(ws.Id, peer), item, send);
+        await SendAsync(peer, item, send);
+    }
+
+    /// <summary>The open chat's messages the server does not have yet.</summary>
+    private IReadOnlyList<TeamMessageItem> UnsentHere() => OpenChat is { } chat ? Unsent.Team.For(chat) : [];
+
+    private string? OpenChat => _peer is { } peer && Host.Workspace is { } ws ? Unsent.TeamChat(ws.Id, peer) : null;
+
+    /// <summary>
+    /// Sends one message to the colleague it was written to. It may end after
+    /// another colleague was opened, or the page left: one that failed waits
+    /// in its own chat with its Retry, and never moves to the composer of
+    /// whoever is open by then.
+    /// </summary>
+    private static async Task SendAsync(string peer, TeamMessageItem item, OutgoingMessage send)
+    {
+        var chat = Unsent.TeamChat(send.WorkspaceId, peer);
         try
         {
+            item.ShowSending(Host.Strings);
             string? attachmentId = null;
-            if (file is { } up)
+            if (send.File is { } up)
             {
-                attachmentId = await Host.Api.UploadAttachmentAsync(ws.Id, null, up.Name, up.Mime, up.Data);
-                if (local is not null) AttachmentItem.Alias(local.Id, attachmentId);
+                attachmentId = await Host.Api.UploadAttachmentAsync(send.WorkspaceId, null, up.Name, up.Mime, up.Data);
+                if (item.Attachments.FirstOrDefault() is { } local) AttachmentItem.Alias(local.Id, attachmentId, send.WorkspaceId);
             }
-            await Host.Api.SendTeamMessageAsync(ws.Id, peer, body, attachmentId, item.ReplyToId);
-            _outbox.Remove(item);
-            _threadPoller?.Kick();
-            _listPoller?.Kick();
+            await Host.Api.SendTeamMessageAsync(send.WorkspaceId, peer, item.Body, attachmentId, item.ReplyToId);
+            Unsent.Team.Remove(chat, item);
+            _onScreen?._threadPoller?.Kick();
+            _onScreen?._listPoller?.Kick();
         }
         catch (Exception ex)
         {
             Log.Error("team send", ex);
-            _outbox.Remove(item);
-            _messages.Remove(item);
-            Composer.Text = body;
-            if (file is { } back) await SetPendingAsync(back.Name, back.Mime, back.Data);
-            ShowError($"{s["sendFailed"]} — {ErrorText.For(ex, s)}");
+            if (!Unsent.Team.TryGet(chat, item, out _)) return; // signed out meanwhile
+            var s = Host.Strings;
+            item.ShowFailed(s);
+            if (_onScreen is not { } page) Unsent.Notify(send, ex, "page", "colleagues");
+            else page.ShowError(page.OpenChat == chat ? $"{s["supportNotSent"]} — {ErrorText.For(ex, s)}" : Unsent.Notice(send, ex, s));
         }
+    }
+
+    private void OnRetryClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not TeamMessageItem { Failed: true } item || _peer is not { } peer) return;
+        if (OpenChat is not { } chat || !Unsent.Team.TryGet(chat, item, out var send)) return;
+        Error.IsOpen = false;
+        _ = SendAsync(peer, item, send);
+    }
+
+    private void OnDiscardClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not TeamMessageItem { Failed: true } item || OpenChat is not { } chat) return;
+        Error.IsOpen = false;
+        foreach (var a in item.Attachments) AttachmentItem.Forget(a.Id);
+        Unsent.Team.Remove(chat, item);
+        _messages.Remove(item);
     }
 
     // Reply and copy, under every bubble

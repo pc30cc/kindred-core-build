@@ -2246,6 +2246,7 @@ const en = {
     removeMember: 'Remove member',
     roleUpdated: 'Role updated',
     memberRemoved: 'Member removed',
+    adminsByOwner: 'Only the workspace owner can add, change or remove admins.',
     footerTitle: 'Looking for people who handle visitor chats?',
     footerText: 'Team members and department routing live on',
     roles: {
@@ -2991,6 +2992,8 @@ const en = {
     pointerTitle: 'Need to grant billing, SEO, or analytics access?',
     pointerTextBefore: 'Manage internal access on ',
     toastDeptDeleted: 'Department deleted',
+    toastDeptInvited: 'An open invitation still names this department. Edit or revoke that invitation first, then delete the department.',
+    toastDeptDeleteFailed: 'The department could not be deleted. Please try again.',
     toastDeptCreated: 'Department created',
     toastDeptUpdated: 'Department updated',
     toastMemberRemoved: 'Member removed',
@@ -3093,6 +3096,10 @@ const en = {
     wrongAccountBody: 'You are signed in with a different account. Sign out and use the email address shown on this invitation.',
     wrongAccountSignedInAs: 'Signed in as',
     signOutAndSwitch: 'Sign out and switch account',
+    verifyEmailTitle: 'Verify your email first',
+    verifyEmailBody: 'This invitation link was not sent to your mailbox, so your email address must be verified before you join. Your invitation is still valid.',
+    verifyEmailSend: 'Send verification email',
+    verifyEmailDone: 'I verified it, continue',
     sessionFailedTitle: 'Membership created',
     sessionFailedBody: 'Your membership is active but the session could not be started. Please sign in.',
     acceptedTitle: 'Welcome aboard',
@@ -3284,6 +3291,7 @@ const en = {
     errors: {
       INVITATION_DUPLICATE: 'An active invitation already exists for this person.',
       INVITATION_NOT_PENDING: 'This invitation is no longer pending.',
+      INVITATION_ALREADY_ACCEPTED: 'This person has already joined. The invitation can be deleted once they are no longer a member.',
       INVITATION_NOT_FOUND: 'This invitation could not be found.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'An account already exists for this email. Sign in to continue.',
       ACCOUNT_DISABLED: 'This account is disabled. Contact your administrator.',
@@ -3318,6 +3326,7 @@ const en = {
       NETWORK_ERROR: 'Network problem. Please try again.',
       invalid_body: 'Some fields are invalid. Check the form and try again.',
       invalid_workspace: 'Invalid workspace.',
+      email_verification_required: 'Verify your email address first.',
     },
   },
   email: {

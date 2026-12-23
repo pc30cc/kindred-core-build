@@ -2232,6 +2232,7 @@ const fa: TranslationKeys = {
     removeMember: 'حذف عضو',
     roleUpdated: 'نقش به‌روزرسانی شد',
     memberRemoved: 'عضو حذف شد',
+    adminsByOwner: 'فقط مالک فضای کاری می‌تواند مدیرها را اضافه، حذف یا ویرایش کند.',
     footerTitle: 'دنبال افرادی هستید که پاسخگوی بازدیدکنندگان‌اند؟',
     footerText: 'اعضای تیم و مسیریابی دپارتمان‌ها در این بخش قرار دارند:',
     roles: {
@@ -2977,6 +2978,8 @@ const fa: TranslationKeys = {
     pointerTitle: 'می‌خواهید دسترسی صورتحساب، سئو یا تحلیل بدهید؟',
     pointerTextBefore: 'دسترسی‌های داخلی را در ',
     toastDeptDeleted: 'دپارتمان حذف شد',
+    toastDeptInvited: 'یک دعوت‌نامهٔ باز هنوز این دپارتمان را دارد. اول آن دعوت‌نامه را ویرایش یا لغو کنید، بعد دپارتمان را حذف کنید.',
+    toastDeptDeleteFailed: 'دپارتمان حذف نشد. دوباره تلاش کنید.',
     toastDeptCreated: 'دپارتمان ساخته شد',
     toastDeptUpdated: 'دپارتمان به‌روزرسانی شد',
     toastMemberRemoved: 'عضو حذف شد',
@@ -3079,6 +3082,10 @@ const fa: TranslationKeys = {
     wrongAccountBody: 'شما با حساب دیگری وارد شده‌اید. خارج شوید و با ایمیل نمایش‌داده‌شده در این دعوت‌نامه وارد شوید.',
     wrongAccountSignedInAs: 'وارد شده با',
     signOutAndSwitch: 'خروج و تعویض حساب',
+    verifyEmailTitle: 'اول ایمیل خود را تأیید کنید',
+    verifyEmailBody: 'این لینک دعوت به صندوق ایمیل شما فرستاده نشده است، پس پیش از عضویت باید ایمیل شما تأیید شود. دعوت‌نامه شما همچنان معتبر است.',
+    verifyEmailSend: 'ارسال ایمیل تأیید',
+    verifyEmailDone: 'تأیید کردم، ادامه',
     sessionFailedTitle: 'عضویت ایجاد شد',
     sessionFailedBody: 'عضویت شما فعال است اما نشست آغاز نشد. لطفاً وارد شوید.',
     acceptedTitle: 'خوش آمدید',
@@ -3270,6 +3277,7 @@ const fa: TranslationKeys = {
     errors: {
       INVITATION_DUPLICATE: 'برای این فرد یک دعوت‌نامه فعال وجود دارد.',
       INVITATION_NOT_PENDING: 'این دعوت‌نامه دیگر در وضعیت انتظار نیست.',
+      INVITATION_ALREADY_ACCEPTED: 'این فرد عضو شده است. دعوت‌نامه را وقتی می‌توان حذف کرد که دیگر عضو نباشد.',
       INVITATION_NOT_FOUND: 'این دعوت‌نامه پیدا نشد.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'برای این ایمیل حساب وجود دارد. برای ادامه وارد شوید.',
       ACCOUNT_DISABLED: 'این حساب غیرفعال است. با مدیر تماس بگیرید.',
@@ -3304,6 +3312,7 @@ const fa: TranslationKeys = {
       NETWORK_ERROR: 'مشکل شبکه. دوباره تلاش کنید.',
       invalid_body: 'برخی فیلدها نامعتبرند. فرم را بررسی کنید.',
       invalid_workspace: 'ورک‌اسپیس نامعتبر است.',
+      email_verification_required: 'اول ایمیل خود را تأیید کنید.',
     },
   },
   email: {

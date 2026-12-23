@@ -2236,6 +2236,7 @@ const tr: TranslationKeys = {
     removeMember: 'Üyeyi kaldır',
     roleUpdated: 'Rol güncellendi',
     memberRemoved: 'Üye kaldırıldı',
+    adminsByOwner: 'Yöneticileri yalnızca çalışma alanı sahibi ekleyebilir, değiştirebilir veya kaldırabilir.',
     footerTitle: 'Ziyaretçi sohbetlerini yöneten kişileri mi arıyorsunuz?',
     footerText: 'Ekip üyeleri ve departman yönlendirmesi şurada:',
     roles: {
@@ -2981,6 +2982,8 @@ const tr: TranslationKeys = {
     pointerTitle: 'Faturalama, SEO veya analiz erişimi mi vereceksiniz?',
     pointerTextBefore: 'Dahili erişimi şuradan yönetin: ',
     toastDeptDeleted: 'Departman silindi',
+    toastDeptInvited: 'Açık bir davette bu departman hâlâ seçili. Önce o daveti düzenleyin veya iptal edin, sonra departmanı silin.',
+    toastDeptDeleteFailed: 'Departman silinemedi. Lütfen tekrar deneyin.',
     toastDeptCreated: 'Departman oluşturuldu',
     toastDeptUpdated: 'Departman güncellendi',
     toastMemberRemoved: 'Üye kaldırıldı',
@@ -3083,6 +3086,10 @@ const tr: TranslationKeys = {
     wrongAccountBody: 'Farklı bir hesapla giriş yaptınız. Çıkış yapın ve bu davette görünen e-posta adresini kullanın.',
     wrongAccountSignedInAs: 'Giriş yapan',
     signOutAndSwitch: 'Çıkış yap ve hesap değiştir',
+    verifyEmailTitle: 'Önce e-postanızı doğrulayın',
+    verifyEmailBody: 'Bu davet bağlantısı e-posta kutunuza gönderilmedi; bu yüzden katılmadan önce e-posta adresinizin doğrulanması gerekiyor. Davetiniz hâlâ geçerli.',
+    verifyEmailSend: 'Doğrulama e-postası gönder',
+    verifyEmailDone: 'Doğruladım, devam et',
     sessionFailedTitle: 'Üyelik oluşturuldu',
     sessionFailedBody: 'Üyeliğiniz etkin ancak oturum başlatılamadı. Lütfen giriş yapın.',
     acceptedTitle: 'Aramıza hoş geldiniz',
@@ -3274,6 +3281,7 @@ const tr: TranslationKeys = {
     errors: {
       INVITATION_DUPLICATE: 'Bu kişi için zaten etkin bir davet var.',
       INVITATION_NOT_PENDING: 'Bu davet artık beklemede değil.',
+      INVITATION_ALREADY_ACCEPTED: 'Bu kişi zaten katıldı. Davet, kişi üyelikten çıktığında silinebilir.',
       INVITATION_NOT_FOUND: 'Bu davet bulunamadı.',
       ACCOUNT_EXISTS_LOGIN_REQUIRED: 'Bu e-posta için bir hesap var. Devam etmek için giriş yapın.',
       ACCOUNT_DISABLED: 'Bu hesap devre dışı. Yöneticinizle görüşün.',
@@ -3308,6 +3316,7 @@ const tr: TranslationKeys = {
       NETWORK_ERROR: 'Ağ sorunu. Lütfen tekrar deneyin.',
       invalid_body: 'Bazı alanlar geçersiz. Formu kontrol edin.',
       invalid_workspace: 'Geçersiz çalışma alanı.',
+      email_verification_required: 'Önce e-posta adresinizi doğrulayın.',
     },
   },
   email: {

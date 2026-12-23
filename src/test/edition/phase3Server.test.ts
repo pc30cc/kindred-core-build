@@ -90,19 +90,21 @@ describe('shared/edition.ts — phase 3 switches', () => {
 });
 
 describe('invitation e-mail — expiry date', () => {
-  it('Iran (default): Jalali for Persian, as before', () => {
+  it('Iran (default): Jalali for Persian, on Tehran\'s clock', () => {
     const jalali = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-      year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+      year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tehran',
     }).format(new Date(DUE));
-    expect(formatExpiry('fa', DUE, 'UTC')).toBe(jalali);
-    expect(formatExpiry('fa', DUE, 'UTC', 'jalali')).toBe(jalali);
-    expect(renderInviteEmail('fa', { firstName: 'a', workspaceName: 'w', link: 'https://x', expiresAt: DUE, timeZone: 'UTC' }).text).toContain(jalali);
+    expect(formatExpiry('fa', DUE, 'Asia/Tehran')).toBe(jalali);
+    expect(formatExpiry('fa', DUE, 'Asia/Tehran', 'jalali')).toBe(jalali);
+    expect(renderInviteEmail('fa', { firstName: 'a', workspaceName: 'w', link: 'https://x', expiresAt: DUE, timeZone: 'Asia/Tehran' }).text).toContain(jalali);
   });
 
   it('International: Gregorian for Persian; other languages unchanged', () => {
     const greg = formatExpiry('fa', DUE, 'UTC', 'gregorian')!;
     expect(greg).toContain('۲۰۲۶');
     expect(greg).not.toContain('۱۴۰۵');
+    // An end told in UTC says so, in every language.
+    for (const lc of ['fa', 'en', 'tr']) expect(formatExpiry(lc, DUE, 'UTC', 'gregorian')).toContain('UTC');
     expect(formatExpiry('en', DUE, 'UTC', 'gregorian')).toBe(formatExpiry('en', DUE, 'UTC'));
     expect(
       renderInviteEmail('fa', { firstName: 'a', workspaceName: 'w', link: 'https://x', expiresAt: DUE, timeZone: 'UTC', calendar: 'gregorian' }).text,

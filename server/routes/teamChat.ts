@@ -279,7 +279,7 @@ teamChatRouter.get('/thread', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const workspaceId = String(req.query.workspace_id || '');
-    const peerId = String(req.query.peer_id || '');
+    const peerId = String(req.query.peer_id || '').toLowerCase();
     if (!workspaceId || !peerId) return res.status(400).json({ error: 'workspace_id and peer_id required' });
     // peer_id is spliced into the PostgREST `or` filter below, so it must be a
     // bare uuid: a value such as `x),sender_id.neq.x,and(sender_id.eq.x` would
@@ -329,9 +329,11 @@ teamChatRouter.get('/thread', async (req, res) => {
 });
 
 // ═══ POST /api/team-chat/messages ══════════════════════════════════
+// The other member's id is read as the database writes it (lower case): it is
+// compared as text with the session's id and the hidden pairs, and published.
 const sendSchema = z.object({
   workspace_id: z.string().uuid(),
-  recipient_id: z.string().uuid(),
+  recipient_id: z.string().uuid().toLowerCase(),
   body: z.string().trim().max(5000).default(''),
   attachment_id: z.string().uuid().nullable().optional(),
   /** An earlier message between the same two operators that this one answers. */
@@ -488,7 +490,7 @@ teamChatRouter.post('/messages', async (req, res) => {
 // ═══ POST /api/team-chat/read ══════════════════════════════════════
 const readSchema = z.object({
   workspace_id: z.string().uuid(),
-  peer_id: z.string().uuid(),
+  peer_id: z.string().uuid().toLowerCase(),
 });
 
 teamChatRouter.post('/read', async (req, res) => {

@@ -458,7 +458,7 @@
         if (waitMinutes === 1) waitLine = t('ciWaitOneMinute') || 'The operator will wait up to one minute for you to join.';
         else if (waitMinutes > 1) {
           waitLine = (t('ciWaitMinutes') || 'The operator will wait up to {m} minutes for you to join.')
-            .replace('{m}', String(waitMinutes));
+            .replace('{m}', fmtNum(waitMinutes));
         }
         bodyBlock = '<div class="ci-body"><div>' + esc(bodyText) + '</div>' +
           (waitLine ? '<div class="ci-wait">' + esc(waitLine) + '</div>' : '') + '</div>';

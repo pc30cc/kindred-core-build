@@ -169,7 +169,7 @@ import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { workspaceChatTemplate } from '../services/widget/configSnapshot.js';
 import { widgetPlanDenied, WIDGET_PLAN_CHAT } from '../services/widget/planGate.js';
 import { smartRuleOpening } from '../services/widget/smartOpening.js';
-import { trackedPage, trackedReferrer, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
+import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
 import { readPrechatRow, recordPrivacyConsent } from '../services/widget/prechatEffective.js';
 import { cutText } from '../../shared/cutText.js';
 import { prechatPrivacyOf } from '../../shared/prechatPolicy.js';
@@ -3000,15 +3000,11 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
   const {
     event_type,
     event,
-    visitor_id,
     session_id,
     page_url,
     current_page,
     page_title,
     referrer: rawReferrer,
-    browser,
-    device,
-    os,
     utm_source,
     utm_medium,
     utm_campaign,
@@ -3016,6 +3012,10 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
     utm_content,
     language,
   } = req.body;
+  const visitor_id = trackedVisitorId(req.body.visitor_id);
+  const browser = trackedLabel(req.body.browser);
+  const device = trackedLabel(req.body.device);
+  const os = trackedLabel(req.body.os);
 
   try {
     const normalizedEvent = event_type || event;
@@ -3207,9 +3207,9 @@ widgetRouter.post('/track', widgetRateLimit('default'), async (req: Request, res
             referrer: referrer || null,
             ip_hash: ipHash,
             ip_raw: ipRawForStorage,
-            browser: browser || null,
-            device: device || null,
-            os: os || null,
+            browser,
+            device,
+            os,
             // First-touch attribution — set once, at session creation, and
             // never overwritten on later page_view/heartbeat calls for the
             // same session (Web Analytics' Traffic Sources report reads

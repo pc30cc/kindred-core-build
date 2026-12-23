@@ -25,6 +25,7 @@
 import type { Request } from 'express';
 import type { ServerConfig } from '../../config.js';
 import { getWorkspaceWidgetSnapshot } from './configSnapshot.js';
+import { cutText } from '../../../shared/cutText.js';
 
 export interface TrackingPrivacy {
   /** Wait for the visitor's consent before tracking. */
@@ -65,14 +66,29 @@ export function trackingAllowed(req: Pick<Request, 'get'>, privacy: TrackingPriv
   return !privacy.requiresConsent && !gpcRequested(req);
 }
 
+/** The limits of what a page view stores, POST /api/visitors/track's too: every open panel reads them back for each live visitor. */
+const MAX_PAGE_LENGTH = 2048;
+const MAX_VISITOR_ID_LENGTH = 255;
+const MAX_LABEL_LENGTH = 100;
+
 /** A page address as it is stored: without its query string (unless kept) and fragment. */
 export function trackedPage(url: unknown, keepQuery: boolean): string | null {
   if (typeof url !== 'string' || !url) return null;
   const noHash = url.split('#')[0];
-  return (keepQuery ? noHash : noHash.split('?')[0]) || null;
+  return cutText(keepQuery ? noHash : noHash.split('?')[0], MAX_PAGE_LENGTH) || null;
 }
 
 /** A referrer as it is stored: never its query string or fragment. */
 export function trackedReferrer(url: unknown): string | null {
   return trackedPage(url, false);
+}
+
+/** The browser, device or system name of a visitor as it is stored. */
+export function trackedLabel(value: unknown): string | null {
+  return typeof value === 'string' ? cutText(value, MAX_LABEL_LENGTH) || null : null;
+}
+
+/** The visitor id a page view names, as it is stored and looked up. */
+export function trackedVisitorId(value: unknown): string | null {
+  return typeof value === 'string' ? cutText(value, MAX_VISITOR_ID_LENGTH) || null : null;
 }

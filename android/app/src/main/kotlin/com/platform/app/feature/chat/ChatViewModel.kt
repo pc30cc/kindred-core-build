@@ -353,7 +353,7 @@ class ChatViewModel(
         val id = conversationId ?: return
         val body = _draft.value.trim()
         if (body.isEmpty() || _sending.value) return
-        if (tooLong(body)) return
+        if (!mayGo(body)) return
 
         _sending.value = true
         val typed = _draft.value
@@ -384,6 +384,26 @@ class ChatViewModel(
         if (body.length <= MAX_BODY_CHARS) return false
         _notice.value = StrAndroid.messageTooLong(language(), MAX_BODY_CHARS)
         return true
+    }
+
+    /**
+     * Whether the words in the box can go to the visitor as they stand; what
+     * is wrong with them is said otherwise. Asked before a file is picked or
+     * a voice note recorded, since the words go with it.
+     */
+    fun draftMayGo(): Boolean = mayGo(_draft.value.trim())
+
+    /**
+     * A placeholder nothing could fill — a typo, an unknown name — is said
+     * here instead of being read by the visitor, as on the web, with the
+     * draft left to be put right.
+     */
+    private fun mayGo(body: String): Boolean {
+        if (tooLong(body)) return false
+        val leftover = CannedText.unresolved(body)
+        if (leftover.isEmpty()) return true
+        _notice.value = StrAndroid.unresolvedPlaceholder(language(), leftover)
+        return false
     }
 
     /** Sends a failed message again — the same message, with the same key. */
@@ -434,7 +454,7 @@ class ChatViewModel(
         val caption = typed.trim()
         // Before the upload, not after it: the file would go up only for its
         // message to be refused.
-        if (tooLong(caption)) return
+        if (!mayGo(caption)) return
         _sending.value = true
         work.launch {
             val attachmentId = runCatchingUnlessCancelled {

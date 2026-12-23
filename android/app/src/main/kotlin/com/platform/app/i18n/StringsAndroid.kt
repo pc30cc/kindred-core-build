@@ -503,6 +503,18 @@ object StrAndroid {
         Language.TR -> "Bu mesaj çok uzun — en fazla ${Format.number(limit, l)} karakter."
     }
 
+    /** A message that still holds a saved reply's placeholder was not sent. */
+    fun unresolvedPlaceholder(l: Language, placeholders: List<String>): String {
+        // Isolated: the names are Latin, and in a right-to-left sentence their
+        // braces would otherwise end up on the wrong side.
+        val names = placeholders.joinToString(" ") { "\u2066$it\u2069" }
+        return when (l) {
+            Language.EN -> "This reply still has a placeholder: $names. Edit or remove it before sending."
+            Language.FA -> "این پاسخ هنوز متغیری جایگزین‌نشده دارد: $names. پیش از ارسال آن را ویرایش یا حذف کنید."
+            Language.TR -> "Bu yanıtta hâlâ doldurulmamış bir değişken var: $names. Göndermeden önce düzenleyin veya kaldırın."
+        }
+    }
+
     /**
      * Sign-in refused because the account has never had a password —
      * migrated, or invited and never finished. The reset link chooses the

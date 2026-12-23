@@ -116,6 +116,34 @@ class ChatViewModelTest {
         assertTrue(chat.notice.value != null)
     }
 
+    @Test
+    fun `a message that still holds a placeholder stays in the draft and is not sent`() = runTest(dispatcher) {
+        val api = SampleApi()
+        val conversation = api.conversations("ws-1", InboxFilter.OPEN).first()
+        val before = api.messages(conversation.id).size
+
+        val chat = model(api)
+        chat.open(conversation, "ws-1")
+        testScheduler.advanceUntilIdle()
+        val typo = "Hello {{contact.nmae}}"
+        chat.setDraft(typo)
+        assertEquals(false, chat.draftMayGo())
+        chat.send()
+        chat.sendAttachment(byteArrayOf(1), "note.m4a", "audio/mp4")
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(before, api.messages(conversation.id).size)
+        assertEquals(typo, chat.draft.value)
+        assertTrue(chat.notice.value.orEmpty().contains("{{contact.nmae}}"))
+
+        // Put right, it goes.
+        chat.setDraft("Hello")
+        chat.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(before + 1, api.messages(conversation.id).size)
+        assertEquals("", chat.draft.value)
+    }
+
     /**
      * A saved reply is APPENDED, not substituted.
      *

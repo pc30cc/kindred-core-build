@@ -133,6 +133,12 @@ fun ChatScreen(
     canUseShortcuts: Boolean = false,
     sayNowVoice: SayNowVoice? = null,
     onSayNowVoiceChange: (SayNowVoice) -> Unit = {},
+    /**
+     * Whether the words in the box can go as they stand; it says what is
+     * wrong with them otherwise. A file or a voice note goes with them, so
+     * it is asked before one is picked or recorded.
+     */
+    draftMayGo: () -> Boolean = { true },
     onAttachPhoto: () -> Unit = {},
     onAttachFile: () -> Unit = {},
     onOpenShortcuts: () -> Unit = {},
@@ -268,10 +274,10 @@ fun ChatScreen(
             capabilities = capabilities,
             sending = sending,
             onSend = { onSend(draft) },
-            onAttachPhoto = onAttachPhoto,
-            onAttachFile = onAttachFile,
+            onAttachPhoto = { if (draftMayGo()) onAttachPhoto() },
+            onAttachFile = { if (draftMayGo()) onAttachFile() },
             onOpenShortcuts = onOpenShortcuts,
-            onStartRecording = onStartRecording,
+            onStartRecording = { if (draftMayGo()) onStartRecording() },
             sayNowVoice = sayNowVoice,
             onSayNowVoiceChange = onSayNowVoiceChange,
             canUseShortcuts = canUseShortcuts,

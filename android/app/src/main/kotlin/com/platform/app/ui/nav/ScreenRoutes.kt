@@ -571,6 +571,7 @@ fun ChatRoute(
         // workspace with no AI module is a choice with one real option.
         sayNowVoice = voice.takeIf { aiManaged && plan.value?.moduleEnabled("ai_assistant") == true },
         onSayNowVoiceChange = chatModel::setSayNowVoice,
+        draftMayGo = chatModel::draftMayGo,
         onAttachPhoto = {
             // Images only. `ImageAndVideo` would offer a kind the server's
             // allowlist does not carry (`GLOBAL_ALLOWED_MIMES`), so every

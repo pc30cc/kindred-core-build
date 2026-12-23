@@ -63,9 +63,8 @@ sealed interface ShortcutsState {
  * The thing worth getting right is not that a sheet opens. It is that what
  * lands in the draft has had its placeholders filled in — a reply stored as
  * "Hello {{contact.name}}" must reach the visitor as a greeting rather than as
- * a template, and one whose name cannot be resolved must keep its braces so
- * the operator sees it before they send. That rule lives in `CannedText`; this
- * is the surface that applies it.
+ * a template, whether or not the visitor's name is known. That rule lives in
+ * `CannedText`; this is the surface that applies it.
  *
  * There is no editor here on purpose. Only the author and the workspace's
  * owners can change a saved reply, and a phone is where you reach for one, not

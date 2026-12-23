@@ -52,6 +52,14 @@ export interface EffectiveRecordingRetention {
 /** `retention_policy` of a recording whose plan could not be read when it started. */
 export const RETENTION_PENDING = 'pending';
 
+/** `retention_policy` of a recording made before retention was stamped: the column's default. */
+export const RETENTION_UNSTAMPED = 'default';
+
+/** A recording under no retention at all: neither stamped, nor pending, nor set by hand. */
+export function isRetentionUnmanaged(policy: string | null | undefined, expiresAt: string | null | undefined): boolean {
+  return (policy == null || policy === RETENTION_UNSTAMPED) && expiresAt == null;
+}
+
 /** The retention columns for a recording made at `createdAtIso`; `null` is a plan that could not be read. */
 export function retentionStamp(
   createdAtIso: string,

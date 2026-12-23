@@ -620,7 +620,9 @@ describe('RecordingRetentionPanel', () => {
 
   it('shows Adopt retention only on legacy rows and posts to the adopt endpoint', async () => {
     const mixed = [
-      { ...FIXTURE_ROWS[3], id: 'rec-legacy', retention_policy: null, retention_expires_at: null, status: 'legacy_unmanaged' },
+      // The column is NOT NULL: a row from before retention carries its default.
+      { ...FIXTURE_ROWS[3], id: 'rec-legacy', retention_policy: 'default', retention_expires_at: null, status: 'legacy_unmanaged' },
+      { ...FIXTURE_ROWS[3], id: 'rec-unlimited', retention_policy: 'unlimited', retention_expires_at: null, status: 'legacy_unmanaged' },
       { ...FIXTURE_ROWS[0], id: 'rec-plain', retention_policy: '30d' },
       { ...FIXTURE_ROWS[0], id: 'rec-ov', retention_policy: 'override:90d' },
     ];
@@ -650,6 +652,7 @@ describe('RecordingRetentionPanel', () => {
     renderPanel();
     expect(await screen.findByTestId('retention-adopt-open-rec-legacy')).toBeInTheDocument();
     // Managed rows (plain Nd or override:*) MUST NOT expose the adopt control.
+    expect(screen.queryByTestId('retention-adopt-open-rec-unlimited')).toBeNull();
     expect(screen.queryByTestId('retention-adopt-open-rec-plain')).toBeNull();
     expect(screen.queryByTestId('retention-adopt-open-rec-ov')).toBeNull();
 

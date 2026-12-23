@@ -32,6 +32,7 @@ import {
 } from '../services/calls/recordingPlaybackToken.js';
 import {
   resolveEffectiveRecordingRetentionDays,
+  isRetentionUnmanaged,
   retentionStamp,
 } from '../services/recordings/recordingRetention.js';
 import {
@@ -1054,7 +1055,7 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
 // Restore policy (locked):
 //   • Eligible ONLY for rows whose current `retention_policy` starts with
 //     `override:`. Already-inherited rows (`Nd` / `unlimited`) and legacy
-//     unmanaged rows (NULL policy) return 409 — restoring those would
+//     unmanaged rows (policy `default`) return 409 — restoring those would
 //     either be a no-op pretending to do work or an implicit legacy
 //     backfill, both of which this pass forbids.
 //   • "Inherited" is defined as: the SAME computation `stampRetention`
@@ -1165,9 +1166,10 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
 //
 // Adoption policy (locked, intentionally narrow):
 //   • Eligible ONLY for rows that are currently legacy/unmanaged, defined
-//     as `retention_expires_at IS NULL` AND `retention_policy IS NULL`.
-//     Already-managed rows (any non-null policy, including `unlimited`
-//     and `override:*`) return 409. There is no implicit backfill, no
+//     as `retention_expires_at IS NULL` AND `retention_policy` still the
+//     column's default (`default`; the column is NOT NULL).
+//     Already-managed rows (any other policy, including `unlimited`,
+//     `pending` and `override:*`) return 409. There is no implicit backfill, no
 //     bulk adoption, and no scheduled adoption — every adopted row is
 //     the result of one explicit super-admin click.
 //   • "Adopted" means the SAME computation `stampRetention` / the
@@ -1210,13 +1212,12 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   const priorRow = prior as unknown as CallRecordingRow;
 
   const currentPolicy: string | null = priorRow.retention_policy ?? null;
-  const currentExpiry: string | null = priorRow.retention_expires_at ?? null;
-  if (currentPolicy !== null || currentExpiry !== null) {
+  if (!isRetentionUnmanaged(currentPolicy, priorRow.retention_expires_at)) {
     return res.status(409).json({
       error: 'not_legacy',
       detail:
         'Only legacy/unmanaged rows (retention_expires_at IS NULL and ' +
-        'retention_policy IS NULL) can be adopted. Use retention-override ' +
+        'retention_policy still the default) can be adopted. Use retention-override ' +
         'or retention-restore for already-managed rows.',
     });
   }
@@ -1249,7 +1250,7 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
       user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
       workspace_id: wsId,
       old_value: {
-        retention_policy: null,
+        retention_policy: currentPolicy,
         retention_expires_at: null,
       },
       new_value: {

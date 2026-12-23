@@ -78,7 +78,7 @@ describe('a recording made while the plan cannot be read', () => {
     const base = { id: REC, call_session_id: CALL, workspace_id: WS, legal_hold: false, created_at: '2026-11-01T10:00:00.000Z', call_sessions: { workspace_id: WS } };
     for (const [action, stored] of [
       ['retention-restore', { retention_policy: 'override:9d', retention_expires_at: '2026-11-10T10:00:00.000Z' }],
-      ['retention-adopt', { retention_policy: null, retention_expires_at: null }],
+      ['retention-adopt', { retention_policy: 'default', retention_expires_at: null }],
     ] as const) {
       db.call_recordings = [{ ...base, ...stored }];
       const res = await admin.post(`/api/admin/calls/recordings/${REC}/${action}`, {});
@@ -86,6 +86,37 @@ describe('a recording made while the plan cannot be read', () => {
       expect(res.body).toEqual({ error: 'plan_unavailable' });
       expect(row()).toMatchObject(stored);
       expect(db.audit_logs).toEqual([]);
+    }
+  });
+});
+
+describe('adopting a recording made before retention was stamped', () => {
+  const adopt = async (stored: Record<string, unknown>) => {
+    db.call_recordings = [{ id: REC, call_session_id: CALL, workspace_id: WS, legal_hold: false, created_at: '2026-01-01T10:00:00.000Z', call_sessions: { workspace_id: WS }, ...stored }];
+    return admin.post(`/api/admin/calls/recordings/${REC}/retention-adopt`, {});
+  };
+
+  it("takes the workspace's own retention: such a row carries the column's default", async () => {
+    ent.value = YEAR;
+    const res = await adopt({ retention_policy: 'default', retention_expires_at: null });
+    expect(res.status, res.text).toBe(200);
+    expect(row()).toMatchObject({ retention_policy: '365d', retention_expires_at: '2027-01-01T10:00:00.000Z' });
+    expect(db.audit_logs).toHaveLength(1);
+    expect(db.audit_logs[0]).toMatchObject({ old_value: { retention_policy: 'default', retention_expires_at: null } });
+  });
+
+  it('refuses a row whose retention is already managed', async () => {
+    ent.value = YEAR;
+    for (const stored of [
+      { retention_policy: 'unlimited', retention_expires_at: null },
+      { retention_policy: 'override:unlimited', retention_expires_at: null },
+      { retention_policy: 'pending', retention_expires_at: null },
+      { retention_policy: '30d', retention_expires_at: '2026-01-31T10:00:00.000Z' },
+      { retention_policy: 'default', retention_expires_at: '2026-01-31T10:00:00.000Z' },
+    ]) {
+      const res = await adopt(stored);
+      expect(res.status, stored.retention_policy).toBe(409);
+      expect(row()).toMatchObject(stored);
     }
   });
 });

@@ -125,8 +125,9 @@ action `call_recording.legal_hold.enable|disable`.
 ### Legacy recordings
 
 Pre-existing rows with `retention_expires_at = NULL` are labelled
-`legacy_unmanaged` and remain untouched. **There is no backfill
-action in this phase**, by design. Operators who want a legacy
+`legacy_unmanaged` and remain untouched until a Super Admin adopts them,
+one at a time (see "Legacy adoption" below). **There is no backfill**, by
+design. Operators who want a legacy
 row protected long-term can still toggle legal hold on it.
 
 ### What is *not* in this phase (intentionally deferred)
@@ -414,7 +415,7 @@ no implicit recomputation, no legacy backfill.
 ### Restore policy (locked)
 - Eligible **only** for rows whose current `retention_policy` starts
   with `override:`. Already-inherited rows (`Nd`, `unlimited`) and
-  legacy/unmanaged rows (NULL policy) return **409** — restoring those
+  legacy/unmanaged rows (policy `'default'`) return **409** — restoring those
   would either be a no-op pretending to act or an implicit legacy
   backfill.
 - "Inherited" is defined as the same computation `stampRetention`
@@ -459,14 +460,15 @@ Body: `{ reason?: string }`
 ## Legacy adoption (single-row backfill) — implemented
 
 Narrow, one-row-at-a-time path for adopting legacy/unmanaged recordings
-(those with `retention_expires_at IS NULL` AND `retention_policy IS NULL`)
+(those with `retention_expires_at IS NULL` AND `retention_policy` still the
+column's default, `'default'`: the column is `NOT NULL`)
 into the managed retention model. There is **no bulk adoption, no
 implicit backfill, and no scheduled adoption** — every adopted row is
 the result of one explicit super-admin click.
 
 ### Adoption policy
 - Eligible **only** for rows that are legacy/unmanaged. Already-managed
-  rows (any non-null `retention_policy`, including `unlimited` and
+  rows (any other `retention_policy`, including `unlimited`, `pending` and
   `override:*`) return `409 not_legacy`.
 - "Adopted" means the SAME computation `stampRetention` performs at
   insert time: `resolveEffectiveRecordingRetentionDays(workspaceId)` +

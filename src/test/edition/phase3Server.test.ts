@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   smsRow: null as Record<string, unknown> | null,
   workspace: { id: 'ws-1', owner_id: 'owner-1' } as Record<string, unknown> | null,
   phoneVerified: false,
+  phoneState: { phone: null, verified: false, hasActiveChallenge: false } as Record<string, unknown>,
   rpcCalls: [] as string[],
   rpcArgs: [] as Array<{ name: string; args: Record<string, unknown> }>,
 }));
@@ -46,7 +47,7 @@ vi.mock('../../../server/supabase.js', () => ({
       if (name === 'is_workspace_member') return { data: true, error: null };
       if (name === 'workspace_owner_phone_verified') return { data: state.phoneVerified, error: null };
       if (name === 'phone_verification_state') {
-        return { data: { phone: null, verified: false, hasActiveChallenge: false }, error: null };
+        return { data: state.phoneState, error: null };
       }
       return { data: null, error: null };
     },
@@ -69,6 +70,7 @@ beforeEach(() => {
   state.smsRow = null;
   state.workspace = { id: 'ws-1', owner_id: 'owner-1' };
   state.phoneVerified = false;
+  state.phoneState = { phone: null, verified: false, hasActiveChallenge: false };
   state.rpcCalls = [];
   state.rpcArgs = [];
 });
@@ -192,6 +194,18 @@ describe('phone verification', () => {
   it('Iran: the pseudo-country ZZ stays unsupported, as before', async () => {
     await expect(phone.startVerification(CONFIG, { ...input, phone: '+12025550143', country: 'ZZ' }))
       .rejects.toMatchObject({ code: 'phone_country_not_supported' });
+  });
+
+  it('the country shown with a phone is the number\'s own; an unlisted country shows none', async () => {
+    const countryOf = async (number: string | null, stored: string | null) => {
+      state.phoneState = { phone: number, country: stored, verified: true, hasActiveChallenge: false };
+      return (await phone.getPhoneVerificationState(CONFIG, 'owner-1')).country;
+    };
+    expect(await countryOf('+989121234567', 'IR')).toBe('IR');
+    expect(await countryOf('+905301234583', 'IR')).toBe('TR');
+    expect(await countryOf('+12025550143', 'IR')).toBeNull();
+    expect(await countryOf('+12025550143', 'ZZ')).toBeNull();
+    expect(await countryOf(null, null)).toBeNull();
   });
 
   it('International: a non-member is still refused', async () => {

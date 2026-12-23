@@ -316,4 +316,10 @@ describe('International phone numbers (pseudo-country ZZ)', () => {
     }
     expect(normalizeInternationalPhone(null)).toMatchObject({ ok: false });
   });
+
+  it('tells the country of a stored number by its calling code, or none', async () => {
+    const { countryOfE164 } = await import('../../../server/services/phoneVerification/phone.js');
+    expect(['+989121234567', '+905301234583', '+971501234567', '+447700900123'].map(countryOfE164)).toEqual(['IR', 'TR', 'AE', 'GB']);
+    for (const none of ['+12025550143', '+33612345678', '989121234567', '', null, undefined]) expect(countryOfE164(none)).toBeNull();
+  });
 });

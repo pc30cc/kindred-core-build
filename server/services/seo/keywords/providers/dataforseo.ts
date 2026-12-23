@@ -147,6 +147,15 @@ function readNumber(source: Record<string, unknown>, key: string): number | null
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** The largest value of Postgres' `integer`. */
+const MAX_INTEGER = 2_147_483_647;
+
+/** A number stored in an `integer` column: the vendor answers some of them with decimals. */
+function readInteger(source: Record<string, unknown>, key: string): number | null {
+  const n = readNumber(source, key);
+  return n === null ? null : Math.max(-MAX_INTEGER, Math.min(MAX_INTEGER, Math.round(n)));
+}
+
 function competitionLevel(competition: number | null): 'low' | 'medium' | 'high' | null {
   if (competition === null) return null;
   if (competition < 0.33) return 'low';
@@ -178,7 +187,7 @@ function parseItem(raw: unknown): KeywordResultItem | null {
 
   return {
     keyword,
-    searchVolume: readNumber(item, 'search_volume'),
+    searchVolume: readInteger(item, 'search_volume'),
     cpc: readNumber(item, 'cpc'),
     competition: numericCompetition,
     competitionLevel:
@@ -210,12 +219,12 @@ function parseRankedItem(raw: unknown): RankedKeywordItem | null {
 
   return {
     keyword,
-    searchVolume: readNumber(keywordInfo, 'search_volume'),
+    searchVolume: readInteger(keywordInfo, 'search_volume'),
     cpc: readNumber(keywordInfo, 'cpc'),
     competition: readNumber(keywordInfo, 'competition'),
-    position: readNumber(serpItem, 'rank_absolute'),
+    position: readInteger(serpItem, 'rank_absolute'),
     rankingUrl: readString(serpItem, 'url') || readString(serpItem, 'relative_url'),
-    trafficEstimate: readNumber(serpItem, 'etv'),
+    trafficEstimate: readInteger(serpItem, 'etv'),
   };
 }
 
@@ -238,8 +247,8 @@ function parseCompetingDomainItem(raw: unknown): CompetingDomainItem | null {
   return {
     domain,
     avgPosition: readNumber(item, 'avg_position'),
-    intersections: readNumber(item, 'intersections'),
-    trafficEstimate: readNumber(organic, 'etv'),
+    intersections: readInteger(item, 'intersections'),
+    trafficEstimate: readInteger(organic, 'etv'),
   };
 }
 
@@ -340,14 +349,16 @@ export function createDataForSeoKeywordsAdapter(
         timeoutMs,
       );
       const envelope = body as Record<string, unknown>;
+      const envelopeStatus = readNumber(envelope, 'status_code');
+      if (envelopeStatus !== null && envelopeStatus !== 20000) {
+        throwKeywordsStatus(envelopeStatus, readString(envelope, 'status_message'));
+      }
       const tasks = Array.isArray(envelope.tasks) ? envelope.tasks : [];
       const task = tasks[0] as Record<string, unknown> | undefined;
       if (!task) throw new KeywordsError('keywords_provider_error');
       const taskStatus = readNumber(task, 'status_code');
       if (taskStatus !== null && taskStatus !== 20000) {
-        if (taskStatus === 40501 || taskStatus === 40201) throw new KeywordsError('keywords_auth_failed');
-        if (taskStatus === 40202) throw new KeywordsError('keywords_insufficient_credit');
-        throw new KeywordsError('keywords_provider_error');
+        throwKeywordsStatus(taskStatus, readString(task, 'status_message'));
       }
       const results = Array.isArray(task.result) ? task.result : [];
       const first = results[0] as Record<string, unknown> | undefined;

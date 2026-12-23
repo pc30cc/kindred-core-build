@@ -401,7 +401,7 @@ If the source is thin, still produce a useful article from what is there — nev
       slug: String(v.slug || '').slice(0, 80),
       excerpt: cutText(String(v.excerpt || ''), 300),
       content_md: normalizeArticleHtml(rawContent),
-      confidence: Number(v.confidence) || 0.7,
+      confidence: draftConfidence(v.confidence),
       model: res.model,
       provider: res.provider,
       locale: detectedLocale || undefined,
@@ -441,6 +441,12 @@ async function findEarlierDraft(
   } catch (e) {
     return { draft: null, error: (e as Error)?.message || 'read_failed' };
   }
+}
+
+/** The model's confidence as a share of one (the column is numeric(4,3)); some models answer in percent. */
+function draftConfidence(value: unknown): number {
+  const n = Number(value) || 0.7;
+  return Math.min(1, Math.max(0, n > 1 ? n / 100 : n));
 }
 
 /** A claimed ai_kb_jobs row, plus admin-override columns some deployments carry. */
@@ -776,7 +782,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     // migration 047, so it refused every draft after the wallet had paid
     // for it, and the customer got nothing.
 
-    const { data: ins } = await sb.from('ai_kb_generated_articles').insert({
+    const { data: ins, error: insertError } = await sb.from('ai_kb_generated_articles').insert({
       workspace_id: job.workspace_id,
       job_id: job.id,
       title: draft.title,
@@ -789,6 +795,19 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       model: draft.model,
       credits_used: adminOverride ? 0 : 1,
     }).select('id').single();
+
+    if (insertError) {
+      // Not an article of this job: the client reports a refused write, it does not throw.
+      generationFailed += 1;
+      lastGenerationReason = 'draft_not_saved';
+      lastGenerationError = 'The draft could not be saved';
+      workerLog('draft not saved', { jobId: job.id, pageUrl: page.url, code: insertError.code, error: insertError.message });
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'error', lastGenerationError, { url: page.url, code: insertError.code });
+      // Values this draft carries (class 22, 23) say nothing about the next
+      // one. Anything else would refuse the next draft too, after it was paid for.
+      if (/^2[23]/.test(insertError.code || '')) continue;
+      break;
+    }
 
     articlesGenerated += 1;
     creditsUsed += adminOverride ? 0 : 1;

@@ -12918,6 +12918,7 @@ const tr: TranslationKeys = {
         gsc_no_property_linked: 'Henüz bağlı bir Search Console mülkü yok.',
         gsc_property_not_found: 'Bu Search Console mülkü bulunamadı.',
         gsc_invalid_state: 'Google oturum açma bağlantısının süresi doldu veya zaten kullanıldı — lütfen tekrar bağlanmayı deneyin.',
+        gsc_access_denied: 'Google sayfasında izin verilmediği için Search Console bağlanmadı.',
         gsc_auth_failed: 'Google Search Console ile kimlik doğrulama başarısız oldu.',
         gsc_token_revoked: 'Bu Google hesabına erişim iptal edildi. Lütfen yeniden bağlanın.',
         gsc_insufficient_scope:
@@ -12934,6 +12935,7 @@ const tr: TranslationKeys = {
         description: 'Search Console\'dan doğrudan gerçek tıklama, gösterim, TO ve ortalama sıralama verilerini görmek için Google hesabınızı bağlayın.',
         cta: 'Google ile Bağlan',
         connecting: 'Google\'a yönlendiriliyor…',
+        connected: 'Google Search Console bağlandı.',
         revoked: 'Google Hesabınızdan erişim iptal edildi — lütfen yeniden bağlanın.',
         notConfigured: 'Bu platform Google Search Console entegrasyonunu henüz etkinleştirmedi. Yöneticinizle iletişime geçin.',
       },
@@ -12984,6 +12986,10 @@ const tr: TranslationKeys = {
         empty: 'Bu dönemde yakın mesafe fırsatı bulunamadı.',
       },
     },
+    dataNote: {
+      market: "Arama hacimleri, sıralamalar ve trafik, Amerika Birleşik Devletleri'ndeki İngilizce Google aramalarına aittir.",
+      backlinksRead: 'Yönlendiren alan adları, dofollow ve yeni bağlantılar, {{total}} geri bağlantının {{read}} tanesi üzerinden sayılmıştır.',
+    },
     explorer: {
       errors: {
         invalid_domain: 'Geçerli bir alan adı girin, örn. example.com',
@@ -13023,7 +13029,6 @@ const tr: TranslationKeys = {
         trafficEstimate: 'Tah. Trafik',
         dofollow: 'Dofollow',
         new: 'Yeni',
-        lost: 'Kaybedilen',
         competingDomains: 'Rakip Alan Adları',
       },
       column: {

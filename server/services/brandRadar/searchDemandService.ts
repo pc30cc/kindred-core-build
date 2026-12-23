@@ -4,13 +4,14 @@
  * Reuses server/services/seo/gsc/index.ts's querySearchAnalytics() against
  * the workspace's already-connected, already-primary GSC property (Phase 2
  * — see database/migrations/143_seo_gsc_insights.sql), filtered locally to
- * queries containing the brand or a tracked competitor name. Real Search
+ * queries naming the brand or a tracked competitor. Real Search
  * Console data only; when no GSC property is connected this honestly
  * reports `available: false` rather than fabricating search volume.
  */
 import type { ServerConfig } from '../../config.js';
 import { listProperties, querySearchAnalytics } from '../seo/gsc/index.js';
 import { isGscError } from '../seo/gsc/types.js';
+import { nameFinder } from './mentionDetection.js';
 
 const ROW_LIMIT = 5000;
 
@@ -28,10 +29,6 @@ export interface SearchDemandResult {
   available: boolean;
   propertyUrl: string | null;
   rows: SearchDemandRow[];
-}
-
-function matchesTerm(query: string, term: string): boolean {
-  return query.toLowerCase().includes(term.trim().toLowerCase());
 }
 
 export async function getSearchDemand(
@@ -62,7 +59,8 @@ export async function getSearchDemand(
   ];
 
   const rows: SearchDemandRow[] = terms.map(({ term, isOwnBrand }) => {
-    const matched = queryRows.filter((r) => matchesTerm(r.keys[0] || '', term));
+    const find = nameFinder(term);
+    const matched = queryRows.filter((r) => find(r.keys[0] || '') !== -1);
     const clicks = matched.reduce((sum, r) => sum + r.clicks, 0);
     const impressions = matched.reduce((sum, r) => sum + r.impressions, 0);
     const weightedPosition = matched.reduce((sum, r) => sum + r.position * r.impressions, 0);

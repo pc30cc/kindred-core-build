@@ -9048,6 +9048,7 @@ const en = {
     workflow: {
       title: 'Workflow builder',
       subtitle: 'Compose safe automations: a trigger, optional conditions, and a list of allowed actions. External tool calls and arbitrary code are not allowed in this version.',
+      awaitsSaving: 'message is sent after you save it again',
       runtimeOptIn: 'Runtime execution: opt-in',
       newWorkflow: 'New workflow',
       emptyTitle: 'No workflows yet',
@@ -9110,6 +9111,10 @@ const en = {
         removeStep: 'Remove step',
         messagePlaceholder: 'Message template…',
         teamIdPlaceholder: 'team_id',
+        questionPlaceholder: 'Question text…',
+        tagPlaceholder: 'Tag…',
+        priority: 'Priority',
+        conditionStep: 'Condition: {{condition}}',
         previewTitle: 'Validation & preview',
         preview: 'Preview',
         valid: 'Valid',

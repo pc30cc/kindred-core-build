@@ -9031,6 +9031,7 @@ const tr: TranslationKeys = {
     workflow: {
       title: 'İş akışı oluşturucu',
       subtitle: 'Güvenli otomasyonlar kurun: ne zaman başlayacağı, isteğe bağlı koşullar ve izin verilen işlemler. Bu sürümde dış araçlar ve özel kod kullanılamaz.',
+      awaitsSaving: 'mesajı yeniden kaydedince gönderilir',
       runtimeOptIn: 'Yalnızca siz açtığınızda çalışır',
       newWorkflow: 'Yeni iş akışı',
       emptyTitle: 'Henüz iş akışı yok',
@@ -9093,6 +9094,10 @@ const tr: TranslationKeys = {
         removeStep: 'Adımı kaldır',
         messagePlaceholder: 'Mesaj metni…',
         teamIdPlaceholder: 'Ekip kimliği',
+        questionPlaceholder: 'Soru metni…',
+        tagPlaceholder: 'Etiket…',
+        priority: 'Öncelik',
+        conditionStep: 'Koşul: {{condition}}',
         previewTitle: 'Kontrol ve önizleme',
         preview: 'Önizle',
         valid: 'Sorun yok',

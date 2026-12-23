@@ -17,6 +17,7 @@ import {
   validateWorkflow, previewWorkflow, type WorkflowDraft, type PreviewInput,
   ALLOWED_TRIGGERS, ALLOWED_CONDITION_TYPES, ALLOWED_ACTION_TYPES,
 } from '../../services/ai-agent/workflows/validate.js';
+import { stepsToStore } from '../../services/ai-agent/runtime/workflowSteps.js';
 import { DEFAULT_INTERNAL_TOOLS } from '../../services/ai-agent/overview.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 
@@ -383,11 +384,17 @@ automationRouter.post('/workflows', async (req: Request, res: Response) => {
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
   const { workspaceId, ...rest } = parsed.data;
+  // One that starts switched on is held to what enabling asks.
+  if (rest.enabled === true || rest.status === 'active') {
+    const v = validateWorkflow(rest as WorkflowDraft);
+    if (!v.valid) return res.status(400).json({ error: 'workflow_invalid', errors: v.errors });
+  }
   const { data, error } = await sb.from('ai_agent_workflows').insert({
     workspace_id: workspaceId,
     status: 'draft',
     enabled: false,
     ...rest,
+    ...(rest.steps_json ? { steps_json: stepsToStore(rest.steps_json) } : {}),
   }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.status(201).json({ item: data });
@@ -417,7 +424,12 @@ automationRouter.patch('/workflows/:id', async (req: Request, res: Response) => 
     if (!v.valid) return res.status(400).json({ error: 'workflow_invalid', errors: v.errors });
   }
 
-  const { data, error } = await sb.from('ai_agent_workflows').update(parsed.data).eq('id', req.params.id).select('*').single();
+  // Saved or switched on: from here on its steps carry the runtime's names.
+  const steps = parsed.data.steps_json ?? (wantsEnable && Array.isArray(existing.steps_json) ? existing.steps_json : null);
+  const { data, error } = await sb.from('ai_agent_workflows').update({
+    ...parsed.data,
+    ...(steps ? { steps_json: stepsToStore(steps) } : {}),
+  }).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });

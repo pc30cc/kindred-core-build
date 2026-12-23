@@ -9029,6 +9029,7 @@ const fa: TranslationKeys = {
     workflow: {
       title: 'ساخت گردش کار',
       subtitle: 'کارهای خودکار و امن بسازید: یک رویداد برای شروع، شرط‌های اختیاری و فهرستی از کارهای مجاز. در این نسخه نمی‌توان از ابزارهای بیرونی یا کد دلخواه استفاده کرد.',
+      awaitsSaving: 'پیام آن پس از ذخیرهٔ دوباره فرستاده می‌شود',
       runtimeOptIn: 'فقط وقتی روشنش کنید اجرا می‌شود',
       newWorkflow: 'گردش کار جدید',
       emptyTitle: 'هنوز گردش کاری نساخته‌اید',
@@ -9091,6 +9092,10 @@ const fa: TranslationKeys = {
         removeStep: 'حذف مرحله',
         messagePlaceholder: 'متن پیام…',
         teamIdPlaceholder: 'شناسه تیم',
+        questionPlaceholder: 'متن سؤال…',
+        tagPlaceholder: 'متن برچسب…',
+        priority: 'اولویت',
+        conditionStep: 'شرط: {{condition}}',
         previewTitle: 'بررسی و پیش‌نمایش',
         preview: 'پیش‌نمایش',
         valid: 'بدون مشکل',

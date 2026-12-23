@@ -21,6 +21,7 @@ import {
   type CommerceOrder,
   type CommerceOrderSummary,
   type CommerceProduct,
+  type ProductSearchFilters,
   type ProductReviewsResult,
   type StoreInfo,
   type TrackingResult,
@@ -30,8 +31,8 @@ import { isDirectProvider } from '../../commerce/providers.js';
 import { recordNoStoreCall } from '../../commerce/metrics.js';
 import { runDirectCommerceStage } from './directRunner.js';
 import { searchIndexedProducts, listIndexedCategories, buildSearchTerms, type IndexedProductRow } from '../../commerce/productIndex.js';
-import { detectCommerceIntent, detectFollowUp } from './intent.js';
-import { MAX_COMMERCE_CALLS_PER_TURN, MAX_RESULTS_PER_TOOL, COMMERCE_TOOL_DEADLINE_MS } from './limits.js';
+import { detectCommerceIntent, detectFollowUp, priceLimitsForStore } from './intent.js';
+import { MAX_COMMERCE_CALLS_PER_TURN, MAX_RESULTS_PER_TOOL, COMMERCE_TOOL_DEADLINE_MS, OUTSIDE_PRICE_NOTE } from './limits.js';
 import { randomUUID } from 'node:crypto';
 import { recordCommerceToolAudit } from '../../commerce/audit.js';
 import { orderCardFromStore, type OrderStatusCard } from './orderCard.js';
@@ -124,19 +125,59 @@ function modelSafeProductUrl(connection: CommerceConnectionRow, row: IndexedProd
   return `${store}/?p=${encodeURIComponent(row.external_id)}`;
 }
 
+/** An amount's unit beside it: the code the store reports and its name. */
+function currencyFields(code: string | null | undefined): Record<string, unknown> {
+  return code ? { currency: code, ...(currencyLabel(code) ? { currency_name: currencyLabel(code) } : {}) } : {};
+}
+
+/**
+ * What the owner's switches let the assistant say about a product: prices
+ * unless switched off, stock only when switched on (the rule of the direct
+ * stores, directRunner.ts productData).
+ */
+const mayTellPrices = (connection: CommerceConnectionRow) => connection.permissions?.prices !== false;
+const mayTellStock = (connection: CommerceConnectionRow) => connection.permissions?.stock === true;
+
 function productRowToToolData(row: IndexedProductRow, connection: CommerceConnectionRow): Record<string, unknown> {
   return {
     external_id: row.external_id,
     title: row.title,
     sku: row.sku,
     type: row.product_type,
-    price: moneyToToman(row.effective_price_minor) ?? moneyToToman(row.regular_price_minor),
-    currency: row.currency,
-    ...(currencyLabel(row.currency) ? { currency_name: currencyLabel(row.currency) } : {}),
-    stock_state: row.stock_state,
-    stock_quantity: row.stock_quantity,
+    ...(mayTellPrices(connection)
+      ? { price: moneyToToman(row.effective_price_minor) ?? moneyToToman(row.regular_price_minor), ...currencyFields(row.currency) }
+      : {}),
+    ...(mayTellStock(connection) ? { stock_state: row.stock_state, stock_quantity: row.stock_quantity } : {}),
     url: modelSafeProductUrl(connection, row),
   };
+}
+
+/** The currency the shop's catalogue is priced in; null when it cannot be told. */
+async function catalogueCurrency(config: ServerConfig, connectionId: string): Promise<string | null> {
+  const { data } = await getServiceClient(config)
+    .from('commerce_products')
+    .select('currency')
+    .eq('connection_id', connectionId)
+    .limit(1)
+    .maybeSingle();
+  return (data as { currency?: string | null } | null)?.currency ?? null;
+}
+
+/**
+ * The search with the shopper's price range in the shop's own currency. When
+ * nothing fits the range, the same words are searched without it, and the
+ * caller says so: "nothing under 5 million, this one is 7" answers the
+ * question, an empty result reads as a product the shop does not sell.
+ */
+async function searchWithinPrice(config: ServerConfig, connection: CommerceConnectionRow, filters: ProductSearchFilters): Promise<{ rows: IndexedProductRow[]; outsidePrice: boolean }> {
+  const { minPrice, maxPrice, ...unpriced } = filters;
+  const search = (f: ProductSearchFilters) => searchIndexedProducts(config, connection.id, f).then((r) => r.rows).catch(() => null);
+  // With prices switched off, a filter would tell them by what it leaves out.
+  if ((!minPrice && !maxPrice) || !mayTellPrices(connection)) return { rows: (await search(unpriced)) ?? [], outsidePrice: false };
+  const limits = priceLimitsForStore(filters, await catalogueCurrency(config, connection.id).catch(() => null));
+  const rows = await search({ ...unpriced, ...limits });
+  if (rows === null || rows.length || (!limits.minPrice && !limits.maxPrice)) return { rows: rows ?? [], outsidePrice: false };
+  return { rows: (await search(unpriced)) ?? [], outsidePrice: true };
 }
 
 async function resolveVerifiedCustomer(
@@ -388,11 +429,12 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
         const searchStartedAt = catalogueProbe?.startedAt ?? Date.now();
         // The probe above already ran exactly this search; running it twice
         // would double the cost of every question it rescued.
-        const { rows } = catalogueProbe
-          ? { rows: catalogueProbe.rows }
-          : await searchIndexedProducts(config, connection.id, intent.filters).catch(() => ({ rows: [] as IndexedProductRow[] }));
+        const { rows, outsidePrice } = catalogueProbe
+          ? { rows: catalogueProbe.rows, outsidePrice: false }
+          : await searchWithinPrice(config, connection, intent.filters);
         const bounded = rows.slice(0, MAX_RESULTS_PER_TOOL);
         for (const row of bounded) results.push({ name: 'commerce.search_products', data: productRowToToolData(row, connection) });
+        if (outsidePrice && bounded.length) results.push({ name: 'commerce.search_meta', data: { ...OUTSIDE_PRICE_NOTE } });
         toolsUsed.push('commerce.search_products');
         auditIndexRead('commerce.search_products', searchStartedAt, { resultCount: bounded.length });
 
@@ -406,15 +448,14 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
             results.push({ name: 'commerce.get_product_live', data: {
               external_id: p.externalId,
               stock_state: p.stockState,
-              price: p.effectivePrice?.amountMinor ?? null,
-              currency: p.currency,
-              ...(currencyLabel(p.currency) ? { currency_name: currencyLabel(p.currency) } : {}),
+              ...(mayTellPrices(connection) ? { price: p.effectivePrice?.amountMinor ?? null, ...currencyFields(p.currency) } : {}),
             } });
           }
         }
         break;
       }
       case 'get_availability': {
+        assertPermission(connection, 'products');
         const availabilityStartedAt = Date.now();
         const { rows } = await searchIndexedProducts(config, connection.id, { text: intent.text, limit: 1 }).catch(() => ({ rows: [] as IndexedProductRow[] }));
         const top = rows[0];
@@ -424,7 +465,8 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           break;
         }
         const avail = await callGateway<AvailabilityResult>('commerce.get_availability', 'stock', 'availability.read', (c, ctx) => c.getAvailability(ctx, { productExternalId: top.external_id }));
-        if (avail) results.push({ name: 'commerce.get_availability', data: { product: top.title, stock_state: avail.stockState, stock_quantity: avail.stockQuantity, price: avail.effectivePrice?.amountMinor ?? null } });
+        if (avail) results.push({ name: 'commerce.get_availability', data: { product: top.title, stock_state: avail.stockState, stock_quantity: avail.stockQuantity,
+          ...(mayTellPrices(connection) ? { price: avail.effectivePrice?.amountMinor ?? null, ...currencyFields(avail.effectivePrice?.currency ?? top.currency) } : {}) } });
         break;
       }
       case 'order_status':
@@ -449,7 +491,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
             c.getCustomerOrders(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, limit: 1 }));
           const latest = orders?.[0];
           if (latest) {
-            results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.number ?? latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, created_at: latest.createdAt } });
+            results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.number ?? latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, ...currencyFields(latest.total?.currency), created_at: latest.createdAt } });
             let tracking: TrackingResult | null = null;
             if (connection.permissions?.tracking) {
               tracking = await callGateway<TrackingResult>('commerce.get_tracking', 'tracking', 'tracking.read', (c, ctx) =>
@@ -465,7 +507,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           const order = await callGateway<CommerceOrder>('commerce.get_order_status', 'order_status', 'orders.read', (c, ctx) =>
             c.getOrder(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, externalOrderId: orderNumber }));
           if (order) {
-            results.push({ name: 'commerce.get_order_status', data: { external_id: order.number ?? order.externalId, status: order.status, total: order.total?.amountMinor ?? null } });
+            results.push({ name: 'commerce.get_order_status', data: { external_id: order.number ?? order.externalId, status: order.status, total: order.total?.amountMinor ?? null, ...currencyFields(order.total?.currency) } });
             // No tracking call here: v1 adds no store call to a turn.
             orderCard = orderCardFromStore(order, null);
           }

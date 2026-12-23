@@ -50,7 +50,7 @@ import type { AutomationStageResult } from './automationStage.js';
 import type { RuntimeDecisionStageResult } from './runtimeDecisionStage.js';
 import type { RetrievalStageResult } from './retrievalStage.js';
 import type { AnswerStageResult } from './answerStage.js';
-import { repairCommerceLinks, urlsFromToolResults, verifyStoreLinks } from '../commerce-tools/answerLinks.js';
+import { repairCommerceLinks, urlsFromToolResults, urlsInText, verifyStoreLinks } from '../commerce-tools/answerLinks.js';
 import type { OrderStatusCard } from '../commerce-tools/orderCard.js';
 
 export interface GenerationStageResult {
@@ -607,13 +607,21 @@ export async function runGenerationStage(
   // model invented a link to a product it had described a turn earlier. The
   // second pass answers to the catalogue rather than to the turn, and costs
   // nothing when the answer has no link in it.
+  // Pages of the shop's own site the model was given that are no products: the
+  // sources (their address and the links in them), the workspace's links, the
+  // page the visitor is on, and what the team wrote for this answer.
+  const knownPages = [
+    ...sources.flatMap((s) => [(s as { source_url?: string | null }).source_url, ...urlsInText(s.content || s.excerpt)]),
+    wsContext?.pricingUrl, wsContext?.contactUrl, wsContext?.helpUrl, pageContext?.currentPageUrl,
+    ...urlsInText(operatorGuidance?.promptBlock),
+  ];
   if (commerceUrls.length) {
-    aiResult = { ...aiResult, text: repairCommerceLinks(aiResult.text || '', commerceUrls) };
+    aiResult = { ...aiResult, text: repairCommerceLinks(aiResult.text || '', commerceUrls, knownPages) };
   }
   // WHMCS links: only the ones this turn's results carried survive on the
   // billing host; a retyped one is repaired or dropped the same way.
   if (whmcsUrls.length) {
-    aiResult = { ...aiResult, text: repairCommerceLinks(aiResult.text || '', whmcsUrls) };
+    aiResult = { ...aiResult, text: repairCommerceLinks(aiResult.text || '', whmcsUrls, knownPages) };
   }
   aiResult = {
     ...aiResult,
@@ -621,6 +629,7 @@ export async function runGenerationStage(
       connections: commerceConnections ?? undefined, ...commerceSite,
       conversationId: conversationId || null,
       allowedUrls: commerceUrls,
+      knownPages,
     }).catch(() => aiResult.text || ''),
   };
 

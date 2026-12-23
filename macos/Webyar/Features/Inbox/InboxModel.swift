@@ -131,7 +131,8 @@ final class InboxModel {
             apply(list)
             if let id = closeIfNotListed {
                 closeIfNotListed = nil
-                if chat?.id == id, !list.contains(where: { $0.id == id }) { closeChat() }
+                // `conversations`, not what was fetched: a channel's inbox shows only its own part of the open queue.
+                if chat?.id == id, !conversations.contains(where: { $0.id == id }) { closeChat() }
             }
             error = nil
         } catch let e as ApiError where e.failure != .unauthorized {
@@ -167,8 +168,11 @@ final class InboxModel {
 
     /// Opens a conversation, e.g. from a notification, even when it is not in the current list.
     func open(_ id: String) {
-        // Already open: keep its draft, file and outbox.
-        guard id != chat?.id else { return }
+        // Already open: keep its draft, file and outbox. It was asked for, so it stays whatever the queue lists.
+        guard id != chat?.id else {
+            closeIfNotListed = nil
+            return
+        }
         if let c = conversations.first(where: { $0.id == id }) {
             openChat(id: id, conversation: c)
             return

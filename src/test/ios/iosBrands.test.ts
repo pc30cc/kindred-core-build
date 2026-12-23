@@ -180,6 +180,7 @@ describe('AppBrand', () => {
     expect(value(webyarBlock, 'tempPrefix')).toBe('webyar');
     expect(value(webyarBlock, 'realtimeName')).toBe('webyar-ios');
     expect(value(webyarBlock, 'jalaliDates')).toBe('true');
+    expect(value(webyarBlock, 'rialAsToman')).toBe('true');
     expect(value(webyarBlock, 'wordmark')).toBe(read(`${APP}/Sources/Localization/Strings.swift`).match(/static let brandWordmark = "([^"]+)"/)?.[1]);
     expect(value(webyarBlock, 'wordmarkSuffix')).toBe('AI');
   });
@@ -194,6 +195,8 @@ describe('AppBrand', () => {
     expect(value(respokBlock, 'wordmark')).toBe('RESPOK');
     expect(value(respokBlock, 'wordmarkSuffix')).toBe('nil');
     expect(value(respokBlock, 'jalaliDates')).toBe('false');
+    // The International edition never says Toman.
+    expect(value(respokBlock, 'rialAsToman')).toBe('false');
     for (const line of respokBlock.split('\n').filter((l) => l.includes('static let'))) expect(line).not.toMatch(WEBYAR);
   });
 

@@ -22,10 +22,10 @@ final class RequesterCardTests: XCTestCase {
                "cancel_at_period_end":true,"billing_interval":"monthly","started_at":"2026-06-01T08:00:00.000Z"},
        "operators":{"used":2,"limit":3},"contacts":{"used":1,"limit":500},
        "usage":{"period":"2026-10","conversations":{"used":42,"limit":1000},"visitors":{"used":900,"limit":-1},
-                "messages":310,"ai_credits":{"used":0,"limit":0},"call_minutes":0,"storage_bytes":1024,"storage_limit_mb":1024,"storage_limit_gb":1}},
+                "messages":310,"ai_monthly_credit_irr":3000000,"call_minutes":0,"storage_bytes":1024,"storage_limit_mb":1024,"storage_limit_gb":1}},
       {"id":"w2","name":"Other","role":"agent","plan":null,"operators":{"used":"5","limit":null},"contacts":{"used":0,"limit":null},
        "usage":{"conversations":{"used":0,"limit":null},"visitors":{"used":0,"limit":null},"messages":0,
-                "ai_credits":{"used":0,"limit":null},"storage_bytes":0,"storage_limit_mb":null,"storage_limit_gb":null}}],
+                "ai_credits":{"used":7,"limit":null},"storage_bytes":0,"storage_limit_mb":null,"storage_limit_gb":null}}],
      "captured_at":"2026-10-02T10:00:00.000Z"}
     """#
 
@@ -49,13 +49,23 @@ final class RequesterCardTests: XCTestCase {
         XCTAssertEqual(shop.conversations.fraction, 0.042)
         XCTAssertTrue(shop.visitors.isUnlimited)
         XCTAssertNil(shop.visitors.fraction)
-        XCTAssertNil(shop.aiCredits.fraction, "a limit of nothing is no bar")
+        XCTAssertEqual(shop.aiMonthlyCredit, 3_000_000)
         XCTAssertEqual(shop.messages, 310)
         XCTAssertEqual(shop.storage.limit, 1_073_741_824)
 
         // A number sent as a string is still a number.
         XCTAssertEqual(card.workspaces[1].operators.used, 5)
         XCTAssertNil(card.workspaces[1].plan)
+        XCTAssertNil(card.workspaces[1].aiMonthlyCredit, "a card from before the credit has no tile, rather than a zero")
+    }
+
+    func testTheMonthlyCreditIsReadInTheBrandsMoney() {
+        XCTAssertEqual(Format.rial(3_000_000, language: .en, asToman: true), "\u{2068}300,000 Toman\u{2069}")
+        XCTAssertEqual(Format.rial(3_000_000, language: .fa, asToman: true), "\u{2068}۳۰۰٬۰۰۰ تومان\u{2069}")
+        XCTAssertEqual(Format.rial(3_000_000, language: .tr, asToman: true), "\u{2068}300.000 Tümen\u{2069}")
+        XCTAssertEqual(Format.rial(0, language: .fa, asToman: true), "\u{2068}۰ تومان\u{2069}")
+        XCTAssertEqual(Format.rial(3_000_000, language: .en, asToman: false), "3,000,000 IRR")
+        XCTAssertTrue(AppBrand.rialAsToman, "the tests run on WebYar's build")
     }
 
     func testThePlanWithTheDayItWasBoughtAndTheDayItRunsOut() throws {

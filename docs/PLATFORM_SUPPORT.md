@@ -81,9 +81,11 @@ own inbox, with the tools it already has.
     they wrote from, and the workspace they wrote from.
   - Each workspace they belong to, owned ones first (at most 10; the total is
     given): their role, the plan with its state and renewal or trial end,
-    operators, contacts, and this month's conversations, visitors, messages,
-    AI credits and storage, each against the plan's limit where it sets one
-    (`-1` is unlimited).
+    operators, contacts, and this month's conversations, visitors, messages
+    and storage, each against the plan's limit where it sets one (`-1` is
+    unlimited), and the plan's monthly AI credit (`ai_monthly_credit_irr`, in
+    Rial: Toman on screen in WebYar, IRR in RESPOK; no line on a card from
+    before it).
   - The stored body is the same in plain English, for a client that does not
     know the kind. A thread from the operator APIs keeps it (the macOS and
     Electron apps print it under the card's title); a list preview and the

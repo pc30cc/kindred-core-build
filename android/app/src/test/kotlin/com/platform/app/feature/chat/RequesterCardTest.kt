@@ -44,7 +44,7 @@ class RequesterCardTest {
                 "conversations": { "used": 42, "limit": 1000 },
                 "visitors": { "used": 900, "limit": -1 },
                 "messages": 310,
-                "ai_credits": { "used": 0, "limit": null },
+                "ai_monthly_credit_irr": 3000000,
                 "call_minutes": 0,
                 "storage_bytes": 1536,
                 "storage_limit_mb": 1024,
@@ -78,8 +78,7 @@ class RequesterCardTest {
         assertEquals(RequesterCard.Metered(2, 3), shop.operators)
         assertEquals(RequesterCard.Metered(42, 1000), shop.conversations)
         assertEquals(RequesterCard.Metered(900, -1), shop.visitors)
-        // A limit the plan does not set is no limit to show.
-        assertEquals(RequesterCard.Metered(0, null), shop.aiCredits)
+        assertEquals(3_000_000L, shop.aiMonthlyCreditIrr)
         assertEquals(1536L, shop.storageBytes)
         // The limit in MB; storage_limit_gb is only for builds before this one.
         assertEquals(1024L, shop.storageLimitMb)
@@ -87,7 +86,10 @@ class RequesterCardTest {
         val other = card.workspaces[1]
         assertFalse(other.hasPlan)
         assertEquals("agent", other.role)
+        // A limit the plan does not set is no limit to show.
         assertEquals(RequesterCard.Metered(0, null), other.operators)
+        // A card from before the credit has no line for it, rather than a zero.
+        assertNull(other.aiMonthlyCreditIrr)
     }
 
     @Test

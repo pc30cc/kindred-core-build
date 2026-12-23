@@ -40,6 +40,9 @@ enum AppBrand {
     /// edition Persian is only right-to-left text, so its dates are Gregorian in Persian digits
     /// (`fa_IR@calendar=gregorian`), as in RESPOK's desktop apps.
     static let jalaliDates = false
+    /// Whether an amount kept in Rial is read in Toman (`Format.rial`). The International
+    /// edition never says Toman: a Rial amount there is plain IRR.
+    static let rialAsToman = false
     /// Whether the site links follow the app's language (`SiteLinks`): RESPOK keeps
     /// the pages it is given.
     static let localizedSitePaths = false
@@ -55,6 +58,7 @@ enum AppBrand {
     static let tempPrefix = "webyar"
     static let realtimeName = "webyar-ios"
     static let jalaliDates = true
+    static let rialAsToman = true
     /// Persian at the site's root, every other language under its code (owner, 2026-11-01).
     static let localizedSitePaths = true
     #endif

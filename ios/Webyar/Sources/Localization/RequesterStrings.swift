@@ -281,12 +281,12 @@ enum RequesterStr {
         }
     }
 
-    static func aiCredits(_ l: Language) -> String {
+    static func aiMonthlyCredit(_ l: Language) -> String {
         switch l {
-        case .en: "AI credits"
-        case .fa: "اعتبار هوش مصنوعی"
-        case .tr: "Yapay zekâ kredisi"
-        case .ar: "أرصدة الذكاء الاصطناعي"
+        case .en: "Monthly AI credit"
+        case .fa: "اعتبار ماهانه‌ی هوش مصنوعی"
+        case .tr: "Aylık yapay zekâ kredisi"
+        case .ar: "رصيد الذكاء الاصطناعي الشهري"
         }
     }
 

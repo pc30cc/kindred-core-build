@@ -270,8 +270,10 @@ private struct WorkspacePanel: View {
                           value: metered(workspace.conversations), fraction: workspace.conversations.fraction)
                 UsageTile(icon: "eye.fill", label: RequesterStr.visitors(language),
                           value: metered(workspace.visitors), fraction: workspace.visitors.fraction)
-                UsageTile(icon: "sparkles", label: RequesterStr.aiCredits(language),
-                          value: metered(workspace.aiCredits), fraction: workspace.aiCredits.fraction)
+                if let credit = workspace.aiMonthlyCredit {
+                    UsageTile(icon: "sparkles", label: RequesterStr.aiMonthlyCredit(language),
+                              value: Format.rial(credit, language: language), fraction: nil)
+                }
                 UsageTile(icon: "text.bubble.fill", label: RequesterStr.messages(language),
                           value: number(workspace.messages), fraction: nil)
                 UsageTile(icon: "person.2.fill", label: RequesterStr.operators(language),
@@ -297,7 +299,9 @@ private struct WorkspacePanel: View {
     private var storage: String {
         let used = Format.fileSize(Int(workspace.storageBytes), language: language)
         guard let limit = workspace.storageLimitMB else { return used }
-        return limit < 0 ? "\(used) / ∞" : "\(used) / \(number(limit)) MB"
+        // Each amount set apart: a Persian unit would pull the other's digits to its side.
+        let most = limit < 0 ? "∞" : "\u{2068}\(number(limit)) \(Str.unitMegabytes(language))\u{2069}"
+        return "\u{2068}\(used)\u{2069} / \(most)"
     }
 }
 

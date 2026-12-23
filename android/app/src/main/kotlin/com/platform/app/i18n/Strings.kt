@@ -10,7 +10,7 @@ package com.platform.app.i18n
 // product never reads the device language — the operator picks one and it
 // sticks — so locale resolution is not wanted here either.
 //
-// 465 of 485 strings are generated.
+// 466 of 486 strings are generated.
 // These are hand-written in StringsManual.kt because they are logic rather
 // than copy:
 //   resetSentDetail — takes more than a language
@@ -2065,6 +2065,13 @@ object Str {
         Language.EN -> "KB"
         Language.FA -> "کیلوبایت"
         Language.TR -> "KB"
+    }
+
+    /** Ten Rial, beside an amount of money. */
+    fun toman(l: Language): String = when (l) {
+        Language.EN -> "Toman"
+        Language.FA -> "تومان"
+        Language.TR -> "Tümen"
     }
 
     fun unitMegabytes(l: Language): String = when (l) {

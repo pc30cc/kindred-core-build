@@ -149,3 +149,52 @@ describe('retry-failed-job', () => {
     expect(jobs()).toHaveLength(status ? 2 : 0);
   });
 });
+
+describe('the website routes act on websites', () => {
+  const chunks = () => db.table('ai_knowledge_chunks').map((c) => c.status);
+  const patch = (id: string, body: Row) => request(app).patch(`/data-sources/${id}`).send(body);
+
+  beforeEach(() => {
+    db.rows.ai_knowledge_chunks = [
+      { id: 'c1', workspace_id: WS, source_type: 'web_page', source_id: `${SITE}:p1`, status: 'active' },
+      { id: 'c2', workspace_id: WS, source_type: 'file', source_id: FILE, status: 'active' },
+    ];
+  });
+
+  it('a website is paused and resumed with its pages', async () => {
+    expect((await patch(SITE, { status: 'paused', name: 'Shop' })).body.item).toMatchObject({ status: 'paused', name: 'Shop' });
+    expect(chunks()).toEqual(['stale', 'active']);
+    expect((await patch(SITE, { status: 'active' })).status).toBe(200);
+    expect(chunks()).toEqual(['active', 'active']);
+  });
+
+  it.each(['deleted', 'syncing', 'failed'])('the status %s is not set by hand', async (status) => {
+    expect((await patch(SITE, { status })).status).toBe(400);
+    expect(source(SITE).status).toBe('active');
+  });
+
+  it('a deleted website stays deleted', async () => {
+    source(SITE).status = 'deleted';
+    const res = await patch(SITE, { status: 'active' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'source_deleted' });
+    expect(source(SITE).status).toBe('deleted');
+  });
+
+  it.each([
+    ['patch', () => patch(FILE, { status: 'paused' })],
+    ['delete', () => request(app).delete(`/data-sources/${FILE}`)],
+    ['sync', () => request(app).post(`/data-sources/${FILE}/sync`).send({})],
+    ['retry-failed-job', () => request(app).post(`/data-sources/${FILE}/retry-failed-job`).send({})],
+    ['rebuild-source', () => request(app).post('/knowledge-index/rebuild-source')
+      .send({ workspaceId: WS, sourceType: 'website', sourceId: FILE })],
+  ])('%s leaves a file to the file routes', async (_name, call) => {
+    jobs().push(job({ source_id: FILE, job_type: 'file_ingest', status: 'failed' }));
+    const res = await call();
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'not_a_website_source' });
+    expect(source(FILE).status).toBe('active');
+    expect(chunks()).toEqual(['active', 'active']);
+    expect(jobs()).toHaveLength(1);
+  });
+});

@@ -368,6 +368,17 @@ function crawlRefused(res: Response, refused: Extract<QueuedWebsiteCrawl, { ok: 
   return res.status(409).json({ error: refused.error });
 }
 
+/**
+ * The website routes do not act on a file: the file routes (/files/:id) keep a
+ * file's chunks, jobs, stored original and place in the plan's file count in
+ * step with its status.
+ */
+function refuseFileSource(res: Response, source: { source_type?: unknown }): boolean {
+  if (source.source_type !== 'file') return false;
+  res.status(400).json({ error: 'not_a_website_source' });
+  return true;
+}
+
 const rebuildSourceSchema = z.object({
   workspaceId: z.string().uuid(),
   sourceType: z.enum(['kb_article', 'qna', 'business_profile', 'website', 'web_page']),
@@ -388,10 +399,11 @@ knowledgeRouter.post('/knowledge-index/rebuild-source', async (req: Request, res
     const sb = getServiceClient(config);
     const websiteId = sourceType === 'website' ? sourceId : sourceId.split(':')[0];
     const { data: src } = await sb.from('ai_data_sources')
-      .select('id, workspace_id, status').eq('id', websiteId).maybeSingle();
+      .select('id, workspace_id, source_type, status').eq('id', websiteId).maybeSingle();
     if (!src || src.workspace_id !== workspaceId) {
       return res.status(404).json({ error: 'source_not_found' });
     }
+    if (refuseFileSource(res, src)) return;
     if (src.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
     const queued = await queueWebsiteCrawl(config, {
       workspaceId, sourceId: src.id, jobType: 'website_rebuild', createdBy: auth.userId,
@@ -1016,7 +1028,8 @@ knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response
 
 const dataSourcePatchSchema = z.object({
   name: z.string().min(1).max(160).optional(),
-  status: z.enum(['active','paused','syncing','failed','deleted']).optional(),
+  // Pause and resume. The worker sets syncing and failed; DELETE deletes.
+  status: z.enum(['active','paused']).optional(),
   include_rules: z.array(z.string().max(500)).max(50).optional(),
   exclude_rules: z.array(z.string().max(500)).max(50).optional(),
   crawl_depth: z.number().int().min(1).max(5).optional(),
@@ -1027,11 +1040,13 @@ const dataSourcePatchSchema = z.object({
 knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id, source_type, status').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
+  if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
   const parsed = dataSourcePatchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   // Cap by plan limits when caller is editing crawl_depth/max_pages.
@@ -1045,9 +1060,11 @@ knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) =
     .from('ai_data_sources')
     .update(patch)
     .eq('id', req.params.id)
+    .neq('status', 'deleted')
     .select('*')
-    .single();
+    .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(400).json({ error: 'source_deleted' });
   // If transitioned to paused → deactivate active chunks (fail-closed retrieval).
   if (parsed.data.status === 'paused') {
     // ai_knowledge_chunks CHECK allows active|stale|deleted only.
@@ -1069,11 +1086,12 @@ knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) =
 knowledgeRouter.delete('/data-sources/:id', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id, source_type').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
   // Soft-delete + cancel queued jobs + deactivate chunks (fail-closed retrieval).
   const { error } = await sb.from('ai_data_sources').update({ status: 'deleted' }).eq('id', req.params.id);
   if (error) return res.status(500).json({ error: error.message });
@@ -1101,6 +1119,7 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
   // A job of this source that waits or runs is the answer. Otherwise (also
   // when the latest one failed) a new one is queued, within the plan's
@@ -1137,11 +1156,12 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
 knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_data_sources').select('id, workspace_id, status').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_data_sources').select('id, workspace_id, source_type, status').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
   const queued = await queueWebsiteCrawl(config, {
     workspaceId: existing.workspace_id,

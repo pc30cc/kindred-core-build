@@ -17,7 +17,7 @@ import { canonicalize, isPathAllowed, isSameDomain, normalizeHost, urlHash, type
 import { safeCrawlFetch } from './safeCrawlFetch.js';
 import { extractFromHtml, sha256Hex } from './extractText.js';
 import { getRobotsRules, isPathAllowedByRobots } from './robots.js';
-import { chunkText } from '../knowledgeIndex/chunker.js';
+import { chunkText, storableText } from '../knowledgeIndex/chunker.js';
 import { readRowsByKey, keyPage } from '../../../lib/pagedRows.js';
 import { indexSource, getEmbedderForWorkspace } from '../knowledgeIndex/indexer.js';
 
@@ -105,6 +105,9 @@ export async function crawlWebsiteSource(
   const queue: { url: string; depth: number }[] = [{ url: root.url, depth: 0 }];
   seen.add(root.url);
 
+  const pageIds = await storedPageIds(sb, opts);
+  const pageId = (url: string) => pageIds.get(url) ?? urlHash(url);
+  const recordPage = (url: string, patch: Record<string, unknown>) => writePage(sb, opts, url, pageId(url), patch);
   const seenSourceIds: string[] = [];
   const embedder = await getEmbedderForWorkspace(config, opts.workspaceId).catch(() => null);
 
@@ -115,8 +118,28 @@ export async function crawlWebsiteSource(
   // page cap: then what it did not see is unknown, not gone.
   let incomplete: string | null = null;
   let billingDenied = false;
+  // The pages of the plan's cap: those that loaded, kept in the index or not.
+  let pagesRead = 0;
+  // How many of them had their text, and those left with a short one.
+  let pagesWithText = 0;
+  const shortPages: PageText[] = [];
 
-  while (queue.length && summary.pages_fetched < opts.maxPages) {
+  const indexPage = (page: PageText) => indexSource(config, {
+    workspaceId: opts.workspaceId,
+    sourceType: 'web_page',
+    sourceId: page.sourceId,
+    title: page.title || page.url,
+    sourceUrl: page.url,
+    locale: page.locale,
+    chunks: chunkText(page.text),
+    metadata: {
+      parent_source_id: opts.sourceId,
+      page_content_hash: page.contentHash,
+      fetched_at: new Date().toISOString(),
+    },
+  }, embedder || undefined);
+
+  while (queue.length && pagesRead < opts.maxPages) {
     if (summary.pages_seen >= attemptCap) { incomplete = 'crawl_attempt_limit'; break; }
     if (Date.now() >= deadline) { incomplete = 'crawl_time_limit'; break; }
     const { url, depth } = queue.shift()!;
@@ -125,7 +148,7 @@ export async function crawlWebsiteSource(
     // Same-domain check (defense in depth)
     if (!isSameDomain(url, rootHost)) {
       summary.pages_skipped += 1;
-      await recordPage(sb, opts, url, { status: 'skipped', warning: 'outside_domain_skipped' });
+      await recordPage(url, { status: 'skipped', warning: 'outside_domain_skipped' });
       continue;
     }
 
@@ -133,7 +156,7 @@ export async function crawlWebsiteSource(
     const pathCheck = isPathAllowed(url, filter);
     if (!pathCheck.allowed) {
       summary.pages_skipped += 1;
-      await recordPage(sb, opts, url, { status: 'skipped', warning: pathCheck.reason || 'excluded_path' });
+      await recordPage(url, { status: 'skipped', warning: pathCheck.reason || 'excluded_path' });
       continue;
     }
 
@@ -141,7 +164,7 @@ export async function crawlWebsiteSource(
     const path = new URL(url).pathname || '/';
     if (!isPathAllowedByRobots(path, robots)) {
       summary.pages_skipped += 1;
-      await recordPage(sb, opts, url, { status: 'skipped', warning: 'robots_blocked' });
+      await recordPage(url, { status: 'skipped', warning: 'robots_blocked' });
       continue;
     }
 
@@ -151,10 +174,10 @@ export async function crawlWebsiteSource(
       // A page that failed to load this time (5xx, timeout, a bot
       // challenge) keeps its knowledge until a run reads it again or it
       // answers 404/410 (audit ai-4).
-      if (!pageIsGone(fetched.status)) seenSourceIds.push(`${opts.sourceId}:${urlHash(url)}`);
+      if (!pageIsGone(fetched.status)) seenSourceIds.push(`${opts.sourceId}:${pageId(url)}`);
       summary.pages_failed += 1;
       summary.errors.push(`${fetched.error || 'fetch_failed'}: ${url}`);
-      await recordPage(sb, opts, url, {
+      await recordPage(url, {
         status: 'failed',
         http_status: fetched.status || null,
         warning: fetched.error || 'fetch_failed',
@@ -162,38 +185,29 @@ export async function crawlWebsiteSource(
       continue;
     }
 
-    summary.pages_fetched += 1;
-    const ex = extractFromHtml(fetched.html, url);
+    pagesRead += 1;
+    const ex = extractFromHtml(fetched.html, linkBase(fetched.html, fetched.finalUrl || url));
     const contentHash = sha256Hex(ex.text);
     const lowText = ex.textLength < MIN_TEXT_LEN;
     const warning = lowText ? 'low_text_content_likely_csr' : null;
 
     // Chunk + index per page (use a stable per-page sourceId so rebuilds are surgical).
-    const pageSourceId = `${opts.sourceId}:${urlHash(url)}`;
+    const pageSourceId = `${opts.sourceId}:${pageId(url)}`;
     seenSourceIds.push(pageSourceId);
 
     let pageChunks = 0; let pageEmbeds = 0;
+    // Why the page's text is not in the index: its chunks could not be written.
+    let indexError: string | null = null;
+    const page: PageText = { url, sourceId: pageSourceId, title: ex.title, locale: ex.locale, text: ex.text, contentHash };
     if (!lowText && ex.text.length > 0) {
-      const chunks = chunkText(ex.text);
+      pagesWithText += 1;
       try {
-        const r = await indexSource(config, {
-          workspaceId: opts.workspaceId,
-          sourceType: 'web_page',
-          sourceId: pageSourceId,
-          title: ex.title || url,
-          sourceUrl: url,
-          locale: ex.locale,
-          chunks,
-          metadata: {
-            parent_source_id: opts.sourceId,
-            page_content_hash: contentHash,
-            fetched_at: new Date().toISOString(),
-          },
-        }, embedder || undefined);
+        const r = await indexPage(page);
         pageChunks = r.chunksCreated + r.chunksUpdated;
         pageEmbeds = r.embeddingsGenerated;
         summary.chunks_created += r.chunksCreated;
         summary.embeddings_generated += r.embeddingsGenerated;
+        if (!r.ok) indexError = r.errorCode || 'index_failed';
       } catch (err: unknown) {
         // ENFORCED billing denial (exhausted wallet, missing rate card) —
         // every remaining page would fail identically, so stop crawling
@@ -202,7 +216,7 @@ export async function crawlWebsiteSource(
         // it is what's blocked.
         billingDenied = true;
         summary.errors.push(`ai_billing_denied: ${err instanceof Error ? err.message : String(err)}`);
-        await recordPage(sb, opts, url, {
+        await recordPage(url, {
           status: 'failed',
           http_status: fetched.status,
           warning: 'ai_billing_denied',
@@ -210,20 +224,31 @@ export async function crawlWebsiteSource(
       }
     } else if (lowText) {
       summary.warnings.push(`low_text_content: ${url}`);
+      if (ex.text) shortPages.push(page);
     }
-    if (billingDenied) break;
+    if (billingDenied) {
+      summary.pages_fetched += 1;
+      break;
+    }
 
-    await recordPage(sb, opts, url, {
-      status: 'fetched',
-      http_status: fetched.status,
-      title: ex.title || null,
-      locale: ex.locale,
-      text_length: ex.textLength,
-      content_hash: contentHash,
-      chunks_created: pageChunks,
-      embedding_status: pageEmbeds > 0 ? 'embedded' : (embedder ? 'pending' : 'no_embedder'),
-      warning,
-    });
+    if (indexError) {
+      summary.pages_failed += 1;
+      summary.errors.push(`${indexError}: ${url}`);
+      await recordPage(url, { status: 'failed', http_status: fetched.status, warning: indexError });
+    } else {
+      summary.pages_fetched += 1;
+      await recordPage(url, {
+        status: 'fetched',
+        http_status: fetched.status,
+        title: storableText(ex.title) || null,
+        locale: ex.locale,
+        text_length: ex.textLength,
+        content_hash: contentHash,
+        chunks_created: pageChunks,
+        embedding_status: pageEmbeds > 0 ? 'embedded' : (embedder ? 'pending' : 'no_embedder'),
+        warning,
+      });
+    }
 
     // Expand queue if depth allows.
     if (depth < opts.maxDepth) {
@@ -235,6 +260,36 @@ export async function crawlWebsiteSource(
         if (queue.length >= queueCap) { incomplete = incomplete || 'crawl_queue_limit'; break; }
         seen.add(c.url);
         queue.push({ url: c.url, depth: depth + 1 });
+      }
+    }
+  }
+
+  // A page left with a short text ("no longer sold") says that now, not what
+  // it said before. Only for a page that has knowledge, and only when at least
+  // half of the site's pages had their text: one that has next to none
+  // everywhere is drawn by scripts or behind a bot check, and keeps what is
+  // known of it.
+  if (!billingDenied && pagesWithText * 2 >= pagesRead) {
+    for (const page of shortPages) {
+      if (!(await hasKnowledge(sb, opts, page.sourceId))) continue;
+      try {
+        const r = await indexPage(page);
+        summary.chunks_created += r.chunksCreated;
+        summary.embeddings_generated += r.embeddingsGenerated;
+        if (r.ok) {
+          await recordPage(page.url, { chunks_created: r.chunksCreated + r.chunksUpdated });
+          continue;
+        }
+        const failure = r.errorCode || 'index_failed';
+        summary.pages_fetched -= 1;
+        summary.pages_failed += 1;
+        summary.errors.push(`${failure}: ${page.url}`);
+        await recordPage(page.url, { status: 'failed', warning: failure });
+      } catch (err: unknown) {
+        billingDenied = true; // as above: the next page would be refused too
+        summary.errors.push(`ai_billing_denied: ${err instanceof Error ? err.message : String(err)}`);
+        await recordPage(page.url, { status: 'failed', warning: 'ai_billing_denied' });
+        break;
       }
     }
   }
@@ -270,6 +325,29 @@ export async function crawlWebsiteSource(
   return summary;
 }
 
+/** A page's text, and what its chunks are stored under. */
+interface PageText {
+  url: string;
+  sourceId: string;
+  title: string | null;
+  locale: string | null;
+  text: string;
+  contentHash: string;
+}
+
+/** Whether the assistant knows something of the page. Unknown (a failed read) is no. */
+async function hasKnowledge(sb: ReturnType<typeof getServiceClient>, opts: CrawlOptions, pageSourceId: string): Promise<boolean> {
+  const { data, error } = await sb
+    .from('ai_knowledge_chunks')
+    .select('id')
+    .eq('workspace_id', opts.workspaceId)
+    .eq('source_type', 'web_page')
+    .eq('source_id', pageSourceId)
+    .neq('status', 'deleted')
+    .limit(1);
+  return !error && !!data?.length;
+}
+
 /**
  * Fetch one page through the SSRF-hardened transport: manual redirects,
  * per-hop DNS + same-domain revalidation and a streaming body cap.
@@ -277,27 +355,67 @@ export async function crawlWebsiteSource(
 async function fetchPage(
   url: string,
   rootHost: string,
-): Promise<{ ok: boolean; html?: string; status?: number; error?: string }> {
+): Promise<{ ok: boolean; html?: string; status?: number; error?: string; finalUrl?: string }> {
   const result = await safeCrawlFetch(url, {
     userAgent: USER_AGENT,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     maxBytes: MAX_PAGE_BYTES,
     isUrlAllowed: (candidate) => isSameDomain(candidate, rootHost),
   });
-  return { ok: result.ok, html: result.html, status: result.status, error: result.error };
+  return { ok: result.ok, html: result.html, status: result.status, error: result.error, finalUrl: result.finalUrl };
 }
 
-async function recordPage(
+/** How far into a page its `<base>` is looked for: it stands in the head. */
+const BASE_WITHIN = 64 * 1024;
+
+/**
+ * What a page's relative links start from, as in a browser: its
+ * `<base href>`, else the address that answered, after its redirects. The
+ * page's own address is no base: it is kept without its closing slash, and
+ * `install.html` on `/docs/` is not `/install.html`.
+ */
+function linkBase(html: string, answeredAt: string): string {
+  const base = html.slice(0, BASE_WITHIN).match(/<base\s[^>]{0,2000}>/i)?.[0];
+  const href = base?.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i);
+  try {
+    return new URL((href?.[1] ?? href?.[2] ?? href?.[3] ?? '').trim(), answeredAt).toString();
+  } catch {
+    return answeredAt;
+  }
+}
+
+/**
+ * The ids the source's pages already have, by address. A page keeps its id
+ * for good: its chunks are stored under it, and under another one they would
+ * all be embedded (and billed) again. Only an address not seen before gets
+ * one from urlHash. Ids of before were a 32-bit hash that two addresses could
+ * share; the row, and the id, are then the address stored last.
+ */
+async function storedPageIds(
+  sb: ReturnType<typeof getServiceClient>,
+  opts: CrawlOptions,
+): Promise<Map<string, string>> {
+  const { data, error } = await readRowsByKey<{ id: string; url: string; url_hash: string }>('id', (after, size) => keyPage(sb
+    .from('ai_source_pages')
+    .select('id, url, url_hash')
+    .eq('workspace_id', opts.workspaceId)
+    .eq('source_id', opts.sourceId), 'id', after, size));
+  if (error) throw new Error(`source_pages_read_failed: ${error.message}`);
+  return new Map(data.map((page) => [page.url, page.url_hash]));
+}
+
+async function writePage(
   sb: ReturnType<typeof getServiceClient>,
   opts: CrawlOptions,
   url: string,
+  urlHashOfPage: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
   await sb.from('ai_source_pages').upsert({
     workspace_id: opts.workspaceId,
     source_id: opts.sourceId,
     url,
-    url_hash: urlHash(url),
+    url_hash: urlHashOfPage,
     last_seen_at: new Date().toISOString(),
     ...patch,
   }, { onConflict: 'source_id,url_hash' });

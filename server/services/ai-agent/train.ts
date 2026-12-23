@@ -133,7 +133,7 @@ export async function buildTrainOverview(
     Promise.all([
       countOf(counted('ai_knowledge_chunks').eq('status', 'active')),
       countOf(counted('ai_knowledge_chunks').eq('status', 'deleted')),
-      countOf(counted('ai_knowledge_chunks').not('embedding', 'is', null)),
+      countOf(counted('ai_knowledge_chunks').eq('status', 'active').not('embedding', 'is', null)),
       countOf(counted('ai_knowledge_chunks').eq('status', 'active').is('embedding', null)),
     ]),
     sb.from('ai_source_sync_logs')

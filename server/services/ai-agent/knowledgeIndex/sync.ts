@@ -549,7 +549,7 @@ export async function getKnowledgeIndexStatus(
     countOf(counted().eq('status', 'active')),
     countOf(counted().eq('status', 'stale')),
     countOf(counted().eq('status', 'deleted')),
-    countOf(counted().not('embedding', 'is', null)),
+    countOf(counted().eq('status', 'active').not('embedding', 'is', null)),
     readRows<{ id: string; source_type: string; locale: string | null }>((from, to) => chunks()
       .select('id, source_type, locale')
       .eq('workspace_id', workspaceId)

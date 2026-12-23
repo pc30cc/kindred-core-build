@@ -2101,6 +2101,10 @@ const en = {
         paused: 'Paused',
         completed: 'Completed',
       },
+      warning: {
+        text_truncated: 'The file is long: only its first part was read.',
+        encoding_guessed: "The file's text encoding was not stated, so it was guessed. If the preview is unreadable, save the file as UTF-8 and upload it again.",
+      },
       error: {
         default: 'Unknown error',
         unsupported_file_type: 'File type not supported. Use TXT, MD, CSV, or PDF.',
@@ -9388,6 +9392,8 @@ const en = {
       search: 'Search questions and answers...',
       allLanguages: 'All languages',
       noMatches: 'No Q&A matches your search.',
+      loadMore: 'Load more',
+      shownOf: 'Showing {{shown}} of {{total}}',
       emptyHint: 'Add the questions visitors ask most — the AI and every connected channel will use them.',
       enabledToggle: 'Enabled',
       stats: {
@@ -9809,6 +9815,9 @@ const en = {
       deleteConfirm: 'Delete website source "{{name}}"?',
       deleteFailed: 'Delete failed',
       addFailed: 'Could not add source',
+      refreshChanged: 'Refresh changed',
+      refreshChangeFailed: 'Could not change the refresh',
+      refreshHint: "Each automatic refresh uses one of your plan's monthly sync jobs.",
       status: {
         active: 'Active',
         syncing: 'Syncing',

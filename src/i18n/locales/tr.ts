@@ -2091,6 +2091,10 @@ const tr: TranslationKeys = {
         paused: 'Duraklatıldı',
         completed: 'Tamamlandı',
       },
+      warning: {
+        text_truncated: 'Dosya uzun olduğu için yalnızca ilk bölümü okundu.',
+        encoding_guessed: 'Dosyanın metin kodlaması belirtilmediği için tahmin edildi. Önizleme okunmuyorsa dosyayı UTF-8 olarak kaydedip yeniden yükleyin.',
+      },
       error: {
         default: 'Bilinmeyen hata',
         unsupported_file_type: 'Dosya türü desteklenmiyor. TXT, MD, CSV veya PDF kullanın.',
@@ -9371,6 +9375,8 @@ const tr: TranslationKeys = {
       search: 'Soru ve yanıtlarda ara...',
       allLanguages: 'Tüm diller',
       noMatches: 'Aramanızla eşleşen soru-yanıt yok.',
+      loadMore: 'Daha fazla göster',
+      shownOf: '{{total}} kayıttan {{shown}} tanesi gösteriliyor',
       emptyHint: 'Ziyaretçilerin en çok sorduğu soruları ekleyin — yapay zeka ve bağlı her kanal bunları kullanır.',
       enabledToggle: 'Etkin',
       stats: {
@@ -9792,6 +9798,9 @@ const tr: TranslationKeys = {
       deleteConfirm: '"{{name}}" web sitesi kaynağı silinsin mi?',
       deleteFailed: 'Silme başarısız oldu',
       addFailed: 'Kaynak eklenemedi',
+      refreshChanged: 'Yenileme ayarı değişti',
+      refreshChangeFailed: 'Yenileme ayarı değiştirilemedi',
+      refreshHint: 'Her otomatik yenileme, planınızın aylık senkronizasyon işlerinden birini kullanır.',
       status: {
         active: 'Aktif',
         syncing: 'Senkronize ediliyor',

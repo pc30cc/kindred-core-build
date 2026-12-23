@@ -359,7 +359,7 @@ async function runFileIngestJobWrapper(config: ServerConfig, job: SourceSyncJob)
       console.log('[ai-kb worker] file_ingest job cancelled', { jobId: job.id, sourceId: job.source_id, reason: code });
       return;
     }
-    const retryable = transient.has(code);
+    const retryable = transient.has(code) || (e instanceof IngestError && e.retryable);
     const failRes = await failSourceSyncJob(config, { jobId: job.id, error: code, retryable, workerId: WORKER_ID });
     if (!failRes.updated) {
       await logFileEvent(config, {

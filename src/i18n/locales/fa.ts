@@ -2087,6 +2087,10 @@ const fa: TranslationKeys = {
         paused: 'متوقف‌شده',
         completed: 'تکمیل‌شده',
       },
+      warning: {
+        text_truncated: 'فایل طولانی است و فقط بخش اول آن خوانده شد.',
+        encoding_guessed: 'نوع کدگذاری متن فایل مشخص نبود و حدس زده شد. اگر پیش‌نمایش خوانا نیست، فایل را با کدگذاری UTF-8 ذخیره و دوباره بارگذاری کنید.',
+      },
       error: {
         default: 'خطای ناشناخته',
         unsupported_file_type: 'نوع فایل پشتیبانی نمی‌شود. از TXT، MD، CSV یا PDF استفاده کنید.',
@@ -9369,6 +9373,8 @@ const fa: TranslationKeys = {
       search: 'جستجو در پرسش‌ها و پاسخ‌ها...',
       allLanguages: 'همه زبان‌ها',
       noMatches: 'هیچ پرسش و پاسخی با جستجوی شما مطابقت ندارد.',
+      loadMore: 'نمایش بیشتر',
+      shownOf: '{{shown}} مورد از {{total}} مورد',
       emptyHint: 'پرسش‌هایی که بازدیدکنندگان بیشتر می‌پرسند را اضافه کنید — هوش مصنوعی و همهٔ کانال‌های متصل از آن‌ها استفاده می‌کنند.',
       enabledToggle: 'فعال',
       stats: {
@@ -9790,6 +9796,9 @@ const fa: TranslationKeys = {
       deleteConfirm: 'منبع وب‌سایت «{{name}}» حذف شود؟',
       deleteFailed: 'حذف ناموفق بود',
       addFailed: 'افزودن منبع ممکن نشد',
+      refreshChanged: 'زمان بازخوانی تغییر کرد',
+      refreshChangeFailed: 'تغییر زمان بازخوانی ممکن نشد',
+      refreshHint: 'هر بازخوانی خودکار یکی از همگام‌سازی‌های ماهانه پلنت را مصرف می‌کند.',
       status: {
         active: 'فعال',
         syncing: 'در حال همگام‌سازی',

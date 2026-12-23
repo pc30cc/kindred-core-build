@@ -143,6 +143,7 @@ import { startConversationIdleCloseTicker } from './services/conversationIdleClo
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
 import { flushPendingHealthWrites } from './services/ai/catalog.js';
 import { startAiCatalogCheckTicker } from './services/ai/catalogSync.js';
+import { startSourceRefreshTicker } from './services/ai-agent/sourceRefreshTicker.js';
 import { startTeamCallTicker } from './services/teamCallTicker.js';
 import { startAppReviewVisitorsTicker } from './services/appReview/visitorsTicker.js';
 import { startDatabaseBackupScheduler } from './services/backup/databaseBackup.js';
@@ -1053,6 +1054,11 @@ const httpServer = app.listen(config.port, () => {
   // A mark deferred within its 30 s gap is written before the process exits.
   onProcessShutdown('ai-health-writes', () => flushPendingHealthWrites());
   startAiCatalogCheckTicker(config);
+
+  // Website sources with a refresh interval (daily, weekly, monthly): a sync
+  // is queued once the last one is that old, within the plan's monthly sync
+  // jobs (hourly, leased). See server/services/ai-agent/sourceRefreshTicker.ts.
+  startSourceRefreshTicker(config);
 
   // Colleague calls — a call still ringing 45 s after it was placed is
   // missed: the callee's Android phones stop, both members are told, and the

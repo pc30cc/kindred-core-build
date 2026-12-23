@@ -22,8 +22,16 @@ export function stripHtml(html: string): string {
     .replace(/&#39;/g, "'");
 }
 
+/**
+ * Without what the database refuses in a text, and with it the whole write it
+ * is part of: NUL, and one half of a surrogate pair (an emoji cut in two).
+ */
+export function storableText(s: string): string {
+  return s.replace(/[\0\p{Surrogate}]/gu, '');
+}
+
 export function normalizeWhitespace(s: string): string {
-  return (s || '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return storableText(s || '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export interface Chunk {

@@ -33,6 +33,7 @@ The backend reads AI provider credentials from the database (Super Admin → Pro
 | `AI_KB_WORKER_STANDALONE` | set to `1` | `1` (in Dockerfile.worker) | Forces the loop to start |
 | `CRAWLER_TIMEOUT_MS` | optional | `15000` | Per-page fetch timeout |
 | `CRAWLER_MAX_BYTES` | optional | `2000000` | Per-page max body size |
+| `CRAWLER_JOB_BUDGET_MS` | optional | `900000` | How long one scan may crawl (1 minute to 2 hours); what was read by then is used |
 | `CRAWLER_USER_AGENT` | optional | sensible default | Outgoing UA string |
 
 The worker does **NOT** need `SUPABASE_ANON_KEY`, AI provider keys, or any frontend env vars.

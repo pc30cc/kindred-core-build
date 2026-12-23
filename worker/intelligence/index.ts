@@ -16,6 +16,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { dataClientFor, workerDatabaseConfig } from '../../server/db/index.js';
 import { processJob } from './processor.js';
+import { aiKbFailure } from '../../server/services/ai-kb/dto.js';
 import { DbJobQueueProvider, type JobQueueProvider } from '../../server/services/ai-kb/queue.js';
 import { loadConfig } from '../../server/config.js';
 import { drainKnowledgeBaseChangeEvents } from '../../server/services/ai-agent/knowledgeIndex/kbEvents.js';
@@ -194,7 +195,7 @@ async function tick(sb: SupabaseClient, queue: JobQueueProvider, env: WorkerEnv)
       // with up-to-date local counters, so we don't log stale ones here.
     } catch (err) {
       log('job failed', { jobId: job.id, error: err?.message });
-      await queue.failJob(job.id, err?.message || 'unknown');
+      await queue.failJob(job.id, aiKbFailure('job_failed', err?.message || 'unknown'));
       await queue.recordEvent(job.id, job.workspace_id, 'error', 'Job failed', { error: err?.message });
     } finally {
       inFlight.delete(job.id);

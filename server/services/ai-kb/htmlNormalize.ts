@@ -10,6 +10,8 @@ import { removeComments, removeElements, replaceMarkdownLinks, replaceTags } fro
 const ALLOWED_TAGS = new Set([
   'p', 'h2', 'h3', 'ul', 'ol', 'li', 'strong', 'em', 'a', 'code', 'pre', 'blockquote', 'br',
 ]);
+/** The allowed tags that run inside a sentence; every other one starts or ends a line. */
+const INLINE_TAG = /^<\/?(?:strong|em|a|code)\b/;
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -99,7 +101,24 @@ function sanitizeWidgetHtml(html: string): string {
     }
     return closing ? `</${t}>` : `<${t}>`;
   });
-  return s.replace(/>\s+</g, '><').trim();
+  return spaceBetweenTags(s).trim();
+}
+
+/**
+ * White space between two inline tags is the space between two words; next to
+ * a block tag it is only layout; inside <pre> it is the text. One pass.
+ */
+function spaceBetweenTags(html: string): string {
+  const parts = html.split(/(<[^<>]*>)/); // text, tag, text, …, tag, text
+  let inPre = false;
+  for (let i = 1; i < parts.length - 1; i++) {
+    if (i % 2) {
+      if (parts[i] === '<pre>' || parts[i] === '</pre>') inPre = parts[i] === '<pre>';
+    } else if (!inPre && parts[i] && !parts[i].trim()) {
+      parts[i] = INLINE_TAG.test(parts[i - 1]) && INLINE_TAG.test(parts[i + 1]) ? ' ' : '';
+    }
+  }
+  return parts.join('');
 }
 
 export function normalizeArticleHtml(input: string | null | undefined): string {

@@ -484,7 +484,8 @@ app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbRat
 app.use('/api/widget', widgetCorsMiddleware(), widgetRateLimiter, widgetWorkspaceRateLimiter, widgetSessionRateLimiter, widgetRouter);
 
 // Public KB SSR routes — server-rendered HTML for /help/:locale/...
-// No CORS / no rate limit; these are normal public web pages indexed by search engines.
+// No CORS / no rate limit here; these are normal public web pages indexed by
+// search engines. The search page alone has the KB limits, on its route.
 app.use(publicKbRouter);
 
 // Visitor tracking — anonymous (no widget token in the runtime contract), so

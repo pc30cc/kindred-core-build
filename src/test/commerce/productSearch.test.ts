@@ -162,6 +162,13 @@ describe('what the search asks Postgres for', () => {
     expect(captured.textSearch!.opts?.config).toBe('simple');
   });
 
+  it('asks for a category as JSON text, the only form a jsonb column takes', async () => {
+    // The client writes an array argument as a PostgreSQL array literal,
+    // which the jsonb column `categories` refuses with an error.
+    await searchIndexedProducts(CONFIG, CONN, { categorySlug: 'audio' });
+    expect(captured.filters).toContainEqual(['contains', 'categories', '[{"slug":"audio"}]']);
+  });
+
   it('still sends price and stock as plain column predicates', async () => {
     candidateRows = [product('A', 'گوشی هوشمند نوا ۱۲')];
     await searchIndexedProducts(CONFIG, CONN, {

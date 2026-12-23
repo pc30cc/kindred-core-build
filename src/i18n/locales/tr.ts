@@ -9608,6 +9608,8 @@ const tr: TranslationKeys = {
         noArticles: 'Hiç makale üretilmedi.',
         noArticlesPlan: 'Planınız AI ile üretilen taslakları içermiyor.',
         noArticlesSeeEvents: 'Ayrıntılar için aşağıdaki iş olaylarına bakın.',
+        pagesSkipped: 'Daha önce taslağı oluşturulan sayfalar',
+        noNewPages: 'Bu sayfaların taslakları önceki taramalarda zaten oluşturulmuştu; yeni bir şey yazılmadı ve ücret alınmadı.',
         stuckQueued: 'İşçi bu işi henüz almadı. intelligence-worker servis günlüklerini kontrol edin.',
         events: 'İş olayları ({{count}})',
         checkProvider: 'AI sağlayıcısını kontrol et',
@@ -9652,6 +9654,7 @@ const tr: TranslationKeys = {
           accepted: 'Bilgi tabanı taslağı · widget’ta değil',
           published: 'Yardım Merkezi’nde yayında',
           rejected: 'Reddedildi',
+          archived: 'Arşivlendi · widget’ta değil',
         },
       },
       error: {
@@ -9669,6 +9672,7 @@ const tr: TranslationKeys = {
         entitlement_status_unavailable: 'Plan haklarınız okunamadı.',
       },
       jobError: {
+        credits_exhausted: 'AI krediniz bittiği için tarama durdu. AI kredisi ekleyip yeniden tarayın.',
         crawl_failed: 'Web siteniz taranamadı. Erişilebilir olduğundan ve taramaya izin verdiğinden emin olun.',
         generation_failed: 'Makale üretimi başarısız oldu. Lütfen taramayı tekrar deneyin.',
         publish_failed: 'Yardım Merkezi’nde yayınlama başarısız oldu.',

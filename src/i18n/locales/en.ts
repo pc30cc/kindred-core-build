@@ -9625,6 +9625,8 @@ const en = {
         noArticles: 'No articles were generated.',
         noArticlesPlan: 'Your plan does not include AI-generated drafts.',
         noArticlesSeeEvents: 'See the job events below for details.',
+        pagesSkipped: 'Pages drafted before',
+        noNewPages: 'Earlier scans had already made drafts of these pages, so nothing new was written and nothing was charged.',
         stuckQueued: 'The worker has not picked up this job yet. Check the intelligence-worker service logs.',
         events: 'Job events ({{count}})',
         checkProvider: 'Check AI provider',
@@ -9669,6 +9671,7 @@ const en = {
           accepted: 'Saved as KB draft · not in widget',
           published: 'Published in Help Center',
           rejected: 'Rejected',
+          archived: 'Archived · not in widget',
         },
       },
       error: {
@@ -9686,6 +9689,7 @@ const en = {
         entitlement_status_unavailable: 'Your plan entitlements could not be read.',
       },
       jobError: {
+        credits_exhausted: 'Your AI credit ran out, so the scan stopped. Add AI credit, then scan again.',
         crawl_failed: 'Your website could not be crawled. Check that it is reachable and allows crawling.',
         generation_failed: 'Article generation failed. Please try the scan again.',
         publish_failed: 'Publishing to the Help Center failed.',

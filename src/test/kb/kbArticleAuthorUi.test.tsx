@@ -44,7 +44,7 @@ vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u
 vi.mock('@/hooks/useWorkspaceMembers', () => ({ useWorkspaceMembers: () => ({ data: h.members }) }));
 vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useKnowledgeBase')>()),
-  useKBArticles: () => ({ data: h.articles, isLoading: false }),
+  useKBArticle: (_ws: string, id?: string) => ({ data: h.articles.find((a) => a.id === id), isLoading: false }),
   useCreateKBArticle: () => ({ mutateAsync: h.createMutate, isPending: false }),
   useUpdateKBArticle: () => ({ mutateAsync: h.updateMutate, isPending: false }),
 }));

@@ -264,7 +264,7 @@ export async function runContextStage(
   // are best-effort reads: each degrades to an empty value on failure and can
   // never break the existing auto-reply flow.
   const [state, availability, operatorGuidance, storedMemory, previousAssistantText] = await Promise.all([
-    getConversationState(config, workspaceId, conversationId),
+    getConversationState(config, workspaceId, conversationId, settings),
     getOperatorAvailability(config, workspaceId, locale),
     loadActiveGuidance(config, workspaceId, conversationId),
     loadWorkingMemory(config, workspaceId, conversationId),

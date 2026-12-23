@@ -13,6 +13,8 @@
  *       over, the chat waits for a person, and a second message adds nothing;
  *   C2  no model of the route has a price: the same, `no_ai_provider`;
  *   C3  a person holds the chat: nothing is written;
+ *   L1  the hourly limit counts the workspace's automatic replies, whichever
+ *       chat they were in; the greeting and Say Now are not among them;
  *   S1  Say Now, handed off while the model writes: refused, nothing sent, the
  *       chat stays the team's; the same request twice is one message.
  *
@@ -195,6 +197,35 @@ suite('who holds the chat, on a real database (377)', () => {
     expect(await visitorSays(cid, 'Where is my order?')).toMatchObject({ ran: false });
     expect(await aiLines(cid)).toEqual([]);
     expect(await chat(cid)).toEqual(before);
+  });
+
+  it('L1 the hourly limit is the whole workspace\'s, and only automatic replies count', async () => {
+    await setBillingMode(config, 'METER_ONLY');
+    const { getConversationState } = await import('../../../server/services/ai-agent/conversationState.js');
+    const { logRun } = await import('../../../server/services/ai-agent/logs.js');
+    const { storeIntroBeforeFirstMessage } = await import('../../../server/services/ai-agent/intro.js');
+    const { getOrCreateSettings } = await import('../../../server/services/ai-agent/settings.js');
+    const settings = await getOrCreateSettings(config, ws);
+    const cid = await conversation({ ai_state: 'ai_managed', managed_by_ai: true });
+    const counted = async (limit = 5) => {
+      const state = await getConversationState(config, ws, cid, { max_replies_per_hour: limit });
+      return { hour: state.aiRepliesInLastHour, thread: state.aiRepliesCountInConversation };
+    };
+    const { hour: before } = await counted();
+
+    await storeIntroBeforeFirstMessage(config, { workspaceId: ws, conversationId: cid, greeting: { ok: true, settings, body: 'Hi!', agentName: 'Aria', agentLogoUrl: null } });
+    await logRun(config, { workspaceId: ws, conversationId: cid, visitorMessageId: randomUUID(), runType: 'auto_reply', mode: 'operator_say_now', status: 'replied' });
+    expect(await counted()).toEqual({ hour: before, thread: 0 });
+
+    const other = await conversation({ ai_state: 'ai_managed', managed_by_ai: true });
+    await logRun(config, { workspaceId: ws, conversationId: other, visitorMessageId: randomUUID(), runType: 'auto_reply', mode: 'auto_reply_always', status: 'replied' });
+    expect(await counted()).toEqual({ hour: before + 1, thread: 0 });
+    expect(await counted(0)).toEqual({ hour: 0, thread: 0 });
+
+    await q(`UPDATE public.ai_agent_settings SET max_replies_per_hour = $2 WHERE workspace_id = $1`, [ws, before + 1]);
+    expect(await visitorSays(cid, 'Where is my order?')).toMatchObject({ action: 'handoff', reason: 'rate_limited' });
+    expect((await chat(cid)).metadata).toMatchObject({ ai_state: 'needs_human', ai_handoff_reason: 'rate_limited' });
+    await q(`UPDATE public.ai_agent_settings SET max_replies_per_hour = 20 WHERE workspace_id = $1`, [ws]);
   });
 
   it('S1 Say Now: refused when the chat was handed off while the model wrote; the same request twice is one message', async () => {

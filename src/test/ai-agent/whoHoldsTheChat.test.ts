@@ -267,6 +267,44 @@ describe('a limit is handed over once in every thread', () => {
   });
 });
 
+describe('what the owner\'s reply limits count', () => {
+  it('per conversation: the greeting and Say Now are not automatic replies', async () => {
+    h.settings.max_replies_per_conversation = 1;
+    say('ai', 'Hi! How can I help?', { source: 'ai_agent_intro', mode: 'auto_reply_always' });
+    say('ai', 'It ships tomorrow.', { source: 'ai_agent', mode: 'operator_say_now' });
+    expect(await visitor('Where is my order?')).toMatchObject({ action: 'replied' });
+    expect(await visitor('And the invoice?')).toMatchObject({ action: 'handoff', reason: 'max_replies_reached' });
+  });
+
+  /** Replies of the last hour in other chats, as the run log has them. */
+  const run = (over: Row = {}): Row => ({
+    workspace_id: WS, conversation_id: 'conv-other', visitor_message_id: 'm-other', run_type: 'auto_reply', mode: 'auto_reply_always',
+    status: 'replied', created_at: new Date(Date.now() - 5 * 60_000).toISOString(), ...over,
+  });
+
+  it('per hour: the whole workspace\'s automatic replies, whichever chat they were in', async () => {
+    h.settings.max_replies_per_hour = 3;
+    h.db.tables.ai_agent_runs = [
+      run(), run({ conversation_id: 'conv-third' }),
+      // Not among them: older, another workspace's, a greeting, Say Now, a failed one, a suggestion, a handoff.
+      run({ created_at: new Date(Date.now() - 61 * 60_000).toISOString() }), run({ workspace_id: 'ws-2' }), run({ visitor_message_id: null }),
+      run({ mode: 'operator_say_now' }), run({ status: 'failed' }), run({ run_type: 'suggestion', status: 'suggested' }), run({ run_type: 'handoff', status: 'handoff' }),
+    ];
+    h.db.now = () => new Date().toISOString();
+    expect(await visitor('Where is my order?')).toMatchObject({ action: 'replied' });
+    expect(await visitor('And the invoice?')).toMatchObject({ action: 'handoff', reason: 'rate_limited' });
+    expect(meta()).toMatchObject({ ai_state: 'needs_human', ai_handoff_reason: 'rate_limited' });
+  });
+
+  it('per hour: 0 is no limit, and a suggestion for the operator is not a reply', async () => {
+    h.db.tables.ai_agent_runs = Array.from({ length: 5 }, () => run());
+    expect(await visitor('Where is my order?')).toMatchObject({ action: 'replied' });
+    Object.assign(h.settings, { max_replies_per_hour: 3, mode: 'auto_reply_when_offline' });
+    expect(await visitor('And the invoice?')).toMatchObject({ action: 'suggested' });
+    expect(meta().ai_state).toBe('ai_managed');
+  });
+});
+
 describe('the owner\'s automations', () => {
   it('in a chat nobody has: the workflow hands off once, and the turn ends there', async () => {
     h.runtime = { ...automations(), messageTriggers: [] };

@@ -154,12 +154,13 @@ export function decideRuntime(input: RuntimePolicyInput): RuntimeDecision {
     return holder === 'waiting' ? alreadyWaits : { ...base, action: 'skip', reason: 'max_replies_reached' };
   }
 
-  // Per-hour throttle.
+  if (suggestsOnly) return suggestion(suggestsOnly);
+
+  // Per-hour throttle, over the whole workspace. It counts and holds back
+  // replies to visitors; a suggestion for the operator is not one.
   if (settings.max_replies_per_hour > 0 && state.aiRepliesInLastHour >= settings.max_replies_per_hour) {
     return holder === 'waiting' ? alreadyWaits : { ...base, action: 'skip', reason: 'rate_limited' };
   }
-
-  if (suggestsOnly) return suggestion(suggestsOnly);
 
   if (settings.mode === 'auto_reply_when_offline') {
     return { ...base, action: 'auto_reply', reason: 'ok', canAutoReply: true };

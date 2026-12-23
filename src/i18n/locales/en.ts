@@ -3783,6 +3783,7 @@ const en = {
         available: 'Available',
         away: 'Away',
         setAvailable: 'Set Available',
+        failed: 'Your status was not changed',
       },
       install: 'Install',
       tabs: {
@@ -4102,6 +4103,7 @@ const en = {
       allowedDomains: 'Allowed domains',
       allowedDomainsHint: 'The call widget runs only on your registered website and these sites. One domain per row; *.example.com covers example.com and its subdomains. No protocol, no slashes.',
       noDomainsYet: 'No domains added yet.',
+      domainsLoadFailed: 'Could not load the allowed domains.',
       registeredDomain: 'Registered website',
       registeredDomainHint: 'The website the account signed up with. It always counts as one of your domains.',
       domainsOfPlan: '{{used}} of {{max}} domains in your plan',

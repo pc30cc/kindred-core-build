@@ -410,10 +410,25 @@ export default function CallsPage() {
   const filtered = log.calls;
   const { data: detail } = useCallCenterCall(workspace?.id, selected);
 
+  const [ending, setEnding] = useState(false);
   async function endCall(id: string) {
     if (!workspace) return;
-    await callCenterApi.endCall(workspace.id, id);
-    qc.invalidateQueries({ queryKey: ['call-center'] });
+    setEnding(true);
+    try {
+      await callCenterApi.endCall(workspace.id, id);
+    } catch (e: unknown) {
+      // Over already: the list read again below shows it.
+      if ((e as { code?: string } | null)?.code !== 'call_not_active') {
+        toast({
+          title: t('callCenter.desk.endFailed'),
+          description: e instanceof Error ? e.message : String(e),
+          variant: 'destructive',
+        });
+      }
+    } finally {
+      setEnding(false);
+      qc.invalidateQueries({ queryKey: ['call-center'] });
+    }
   }
 
   // ONE batched network read for the whole page (list rows + detail sheet).
@@ -840,7 +855,7 @@ export default function CallsPage() {
                   <Copy className="h-3.5 w-3.5 me-1" /> {t('callCenter.calls.copyId')}
                 </Button>
                 {['active', 'ringing', 'connecting'].includes(detail.call.state) && (
-                  <Button variant="destructive" size="sm" onClick={() => endCall(detail.call.id)}>{t('callCenter.calls.endCall')}</Button>
+                  <Button variant="destructive" size="sm" onClick={() => void endCall(detail.call.id)} disabled={ending}>{t('callCenter.calls.endCall')}</Button>
                 )}
               </div>
               <div>

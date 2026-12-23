@@ -3766,6 +3766,7 @@ const fa: TranslationKeys = {
         available: 'در دسترس',
         away: 'دور از میز',
         setAvailable: 'در دسترس شو',
+        failed: 'وضعیت شما تغییر نکرد',
       },
       install: 'نصب',
       tabs: {
@@ -4085,6 +4086,7 @@ const fa: TranslationKeys = {
       allowedDomains: 'دامنه‌های مجاز',
       allowedDomainsHint: 'ویجت تماس فقط روی سایت ثبت‌نام شما و این سایت‌ها کار می‌کند. هر دامنه در یک سطر؛ *.example.com خود example.com و زیردامنه‌هایش را می‌گیرد. بدون پروتکل، بدون اسلش.',
       noDomainsYet: 'هنوز دامنه‌ای اضافه نشده است.',
+      domainsLoadFailed: 'دامنه‌های مجاز بارگذاری نشدند.',
       registeredDomain: 'سایت ثبت‌نام',
       registeredDomainHint: 'سایتی که حساب با آن ثبت‌نام کرده است. همیشه یکی از دامنه‌های شما حساب می‌شود.',
       domainsOfPlan: '{{used}} از {{max}} دامنهٔ پلن شما',

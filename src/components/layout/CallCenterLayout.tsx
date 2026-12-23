@@ -21,6 +21,7 @@ import {
   Inbox, Activity, ChevronDown,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toast } from '@/hooks/use-toast';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useCallCenterCapabilities, useCallCenterOverview } from '@/hooks/useCallCenter';
@@ -107,6 +108,9 @@ function CallCenterShell() {
   const setStatus = useMutation({
     mutationFn: (s: string) => callCenterApi.updateAgentStatus(workspace!.id, s),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['call-center', 'agent-status'] }),
+    onError: (e: Error) => toast({
+      title: t('callCenter.layout.presence.failed'), description: e.message, variant: 'destructive',
+    }),
   });
 
   // Readiness of the module itself, shown next to the title.

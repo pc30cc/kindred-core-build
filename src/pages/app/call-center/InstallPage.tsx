@@ -3,6 +3,7 @@ import { useCallCenterSettings, useUpdateCallCenterSettings } from '@/hooks/useC
 import { Panel, SectionHeading } from '@/features/calls/callCenterUi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useState, useEffect } from 'react';
 import { toast } from '@/hooks/use-toast';
 import { Copy, Plus, Trash2, Code2, Globe } from 'lucide-react';
@@ -28,7 +29,9 @@ function domainError(d: string): 'whitespace' | 'protocol' | 'slashes' | 'invali
 export default function InstallPage() {
   const { t } = useTranslation();
   const { workspace } = useActiveWorkspace();
-  const { data } = useCallCenterSettings(workspace?.id);
+  const { data, isError, isFetching, refetch } = useCallCenterSettings(workspace?.id);
+  // A save replaces the whole list: no list to edit until the stored one is here.
+  const loaded = !!data?.settings;
   const update = useUpdateCallCenterSettings(workspace?.id);
   const plan = usePlanAccess(workspace?.id);
   const apiBase = (RESOLVED_API_BASE as string) || window.location.origin;
@@ -50,8 +53,8 @@ export default function InstallPage() {
   const errors = domains.map((d) => domainError(d.trim()));
 
   useEffect(() => {
-    if (data?.settings?.allowed_domains) setDomains([...data.settings.allowed_domains]);
-  }, [data?.settings?.allowed_domains]);
+    if (loaded) setDomains([...(data?.settings?.allowed_domains ?? [])]);
+  }, [loaded, data?.settings?.allowed_domains]);
 
   function copy(text: string) { navigator.clipboard.writeText(text); toast({ title: t('callCenter.common.copied') }); }
 
@@ -65,7 +68,7 @@ export default function InstallPage() {
   const registered = data?.registered_domains ?? [];
   const maxDomains = plan.limit(CALL_WIDGET_DOMAINS_LIMIT_KEY);
   const slotsUsed = domainSlotsUsed(registered, domains);
-  const mayAdd = canAddDomain(registered, domains, maxDomains);
+  const mayAdd = loaded && canAddDomain(registered, domains, maxDomains);
   function addDomain() { if (mayAdd) setDomains([...domains, '']); }
   function removeDomain(i: number) { setDomains(domains.filter((_, idx) => idx !== i)); }
 
@@ -123,9 +126,17 @@ export default function InstallPage() {
           icon={Globe}
           title={t('callCenter.install.allowedDomains')}
           hint={t('callCenter.install.allowedDomainsHint')}
-          count={slotsUsed || undefined}
+          count={(loaded && slotsUsed) || undefined}
         />
-        <div className="space-y-2">
+        {!loaded && (isError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+            <span>{t('callCenter.install.domainsLoadFailed')}</span>
+            <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isFetching}>{t('common.retry')}</Button>
+          </div>
+        ) : (
+          <Skeleton className="h-10 w-full" />
+        ))}
+        {loaded && <div className="space-y-2">
           {registered.map((d) => (
             <div key={`registered-${d}`} data-registered-domain className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2">
               <Globe className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -143,8 +154,8 @@ export default function InstallPage() {
               {errors[i] && <p className="text-xs text-destructive">{t(`callCenter.install.domainErrors.${errors[i]}` as 'callCenter.install.domainErrors.invalid')}</p>}
             </div>
           ))}
-        </div>
-        {maxDomains !== null && maxDomains >= 0 && (
+        </div>}
+        {loaded && maxDomains !== null && maxDomains >= 0 && (
           <p data-domain-slots className="text-xs text-muted-foreground">
             {t('callCenter.install.domainsOfPlan', { used: String(slotsUsed), max: String(maxDomains) })}
           </p>
@@ -153,7 +164,7 @@ export default function InstallPage() {
           {mayAdd && (
             <Button variant="outline" size="sm" onClick={addDomain} data-add-domain><Plus className="h-3.5 w-3.5 me-1" />{t('callCenter.install.addDomain')}</Button>
           )}
-          <Button onClick={saveDomains} disabled={update.isPending || errors.some(Boolean)}>{t('callCenter.common.save')}</Button>
+          <Button onClick={saveDomains} disabled={!loaded || update.isPending || errors.some(Boolean)}>{t('callCenter.common.save')}</Button>
         </div>
       </Panel>
     </div>

@@ -3770,6 +3770,7 @@ const tr: TranslationKeys = {
         available: 'Müsait',
         away: 'Uzakta',
         setAvailable: 'Müsait Ol',
+        failed: 'Durumunuz değiştirilemedi',
       },
       install: 'Kur',
       tabs: {
@@ -4089,6 +4090,7 @@ const tr: TranslationKeys = {
       allowedDomains: 'İzinli alan adları',
       allowedDomainsHint: 'Arama widget\'ı yalnızca kayıtlı web sitenizde ve bu sitelerde çalışır. Her satıra bir alan; *.example.com, example.com\'u ve alt alanlarını kapsar. Protokol ve eğik çizgi yok.',
       noDomainsYet: 'Henüz alan eklenmedi.',
+      domainsLoadFailed: 'İzinli alan adları yüklenemedi.',
       registeredDomain: 'Kayıtlı web sitesi',
       registeredDomainHint: 'Hesabın kaydolduğu web sitesi. Her zaman alan adlarınızdan biri sayılır.',
       domainsOfPlan: 'Planınızın {{max}} alan adından {{used}} tanesi',

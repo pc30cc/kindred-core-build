@@ -22,12 +22,18 @@ const state = vi.hoisted(() => ({
   saveError: null as null | { code: string },
   patches: [] as Array<Record<string, unknown>>,
   toasts: [] as Array<{ title?: string }>,
+  /** How the read of the settings stands. */
+  read: 'ok' as 'ok' | 'loading' | 'failed',
+  asked: 0,
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' } }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterSettings: () => ({
-    data: {
+    isError: state.read === 'failed',
+    isFetching: state.read === 'loading',
+    refetch: async () => { state.asked++; },
+    data: state.read !== 'ok' ? undefined : {
       settings: { enabled: true, public_key: 'cck_x', allowed_domains: state.allowed },
       platform: { call_center_enabled: true },
       ...(state.registered ? { registered_domains: state.registered } : {}),
@@ -68,7 +74,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   state.max = 1; state.registered = ['mywebsite.com']; state.allowed = [];
-  state.saveError = null; state.patches = []; state.toasts = [];
+  state.saveError = null; state.patches = []; state.toasts = []; state.read = 'ok'; state.asked = 0;
 });
 
 describe('the allowed domains of the call widget', () => {
@@ -152,6 +158,21 @@ describe('the allowed domains of the call widget', () => {
     fireEvent.click(screen.getByRole('button', { name: fa.callCenter.common.save }));
     await waitFor(() => expect(state.toasts.length).toBe(1));
     expect(state.toasts[0].title).toBe(I.domainLimitReached.replace('{{max}}', '2'));
+  });
+
+  it.each(['loading', 'failed'] as const)('the stored list is not here (%s): nothing says it is empty, and nothing can be saved over it', (read) => {
+    state.read = read;
+    state.max = -1;
+    mount();
+    expect(screen.queryByText(I.noDomainsYet)).toBeNull();
+    expect(document.querySelector('[data-domain-slots]')).toBeNull();
+    expect(addButton()).toBeNull();
+    const save = screen.getByRole('button', { name: fa.callCenter.common.save }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(screen.queryByText(I.domainsLoadFailed) !== null).toBe(read === 'failed');
+    if (read !== 'failed') return;
+    fireEvent.click(screen.getByRole('button', { name: fa.common.retry }));
+    expect(state.asked).toBe(1);
   });
 
   it('carries no bootstrap test: the page never calls the bootstrap', () => {

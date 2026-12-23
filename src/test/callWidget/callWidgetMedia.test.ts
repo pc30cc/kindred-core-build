@@ -78,3 +78,35 @@ describe('no connection while a call is on', () => {
     }
   });
 });
+
+describe('a device whose clock is wrong', () => {
+  it.each([['slow', 5 * MINUTE], ['fast', -5 * MINUTE]])('five minutes %s: the call\'s time, its length and its rating are right', async (_name, off) => {
+    const serverNow = () => NOW + off;
+    const { m, c } = resumed({ state: 'active', startedAt: iso(serverNow() - 2 * MINUTE) }, { serverNow, lk: { present: ['op-a'] } });
+    await settle();
+    expect(m.q('[data-screen="voice"] [role="timer"]')!.textContent).toBe('2:00');
+    m.click('[data-action="end"]');
+    await settle();
+    expect(c.endedDuration).toBe(120);
+    expect(m.screenId()).toBe('rating');
+  });
+
+  it.each([['slow', 5 * MINUTE], ['fast', -5 * MINUTE]])('five minutes %s: the wait of a call picked up again too', async (_name, off) => {
+    let lag = 0;
+    const serverNow = () => NOW + off - lag;
+    const { c } = resumed({ state: 'queued', position: 1 }, { serverNow, createdAt: serverNow() - 3 * MINUTE });
+    await settle();
+    expect((c as unknown as { queueStartedAt: number }).queueStartedAt).toBe(NOW - 3 * MINUTE);
+    // Once: a later answer, slower on its way, does not move the clock on the screen.
+    lag = 2_000;
+    await next();
+    expect((c as unknown as { queueStartedAt: number }).queueStartedAt).toBe(NOW - 3 * MINUTE);
+  });
+
+  it('a server that does not say its time: as before', async () => {
+    const { m, c } = resumed({ state: 'active', startedAt: iso(NOW - 2 * MINUTE) }, { lk: { present: ['op-a'] } });
+    await settle();
+    expect(c.callStartedAt).toBe(NOW - 2 * MINUTE);
+    expect(m.q('[data-screen="voice"] [role="timer"]')!.textContent).toBe('2:00');
+  });
+});

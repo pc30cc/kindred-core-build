@@ -1082,7 +1082,9 @@
     this.session = a.session || this.session;
     this.callId = a.call_id;
     this.persistActiveSession();
-    this.queueStartedAt = Date.parse(a.created_at) || Date.now();
+    var asked = Date.parse(a.created_at);
+    this.queueStartedAt = asked || Date.now();
+    this._clockSet = !asked;
     this.queuePosition = typeof a.queue_position === 'number' ? a.queue_position : null;
     this.queueEta = null;
     if (a.call_type) this.formData.call_type = a.call_type === 'video' ? 'video' : 'voice';
@@ -1191,6 +1193,11 @@
       if (!r.ok || self.callId !== id) return;
       var c = r.body.call; if (!c) return;
       self.call = c;
+      // This device's clock against the server's (0: a server that does not
+      // say its time): what the server stamped counts from there. The wait
+      // is set right once, so its clock never jumps on the screen.
+      var skew = Date.now() - Date.parse(r.body.server_time) || 0;
+      if (!self._clockSet) { self._clockSet = true; self.queueStartedAt += skew; }
       if (typeof r.body.position === 'number') self.queuePosition = r.body.position;
       Ringback.setQueuePosition(self.queuePosition);
       if (typeof r.body.eta_seconds === 'number') self.queueEta = r.body.eta_seconds;
@@ -1248,7 +1255,7 @@
       if (!self.callStartedAt) {
         var ts = c.started_at ? Date.parse(c.started_at) : NaN;
         if (!isNaN(ts)) {
-          self.callStartedAt = ts;
+          self.callStartedAt = ts + skew;
         } else if (isLive(c.state)) {
           self.callStartedAt = Date.now();
         }

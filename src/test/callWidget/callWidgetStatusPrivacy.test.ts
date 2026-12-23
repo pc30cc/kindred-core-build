@@ -4,7 +4,8 @@
  * e-mail; `call.assigned_agent_id` keeps its name (an older engine compares it
  * to notice a transfer) but carries an opaque reference per call and
  * operator, a domain-separated HMAC, instead of the operator's user id; the
- * provider's room is not sent.
+ * provider's room is not sent. The answer also says the server's own time,
+ * against which the widget measures `started_at` (callWidgetMedia.test.ts).
  */
 import { afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import crypto from 'node:crypto';
@@ -30,7 +31,7 @@ const { signWidgetSession } = await import('../../../server/services/callCenter/
 const server = startTestServer('/api/call-widget', callWidgetRouter, CONFIG, { origin: ORIGIN });
 afterAll(() => { server.close(); });
 
-type Status = { call: Record<string, unknown>; operator_name: string | null; position: number | null };
+type Status = { call: Record<string, unknown>; operator_name: string | null; position: number | null; server_time: string };
 
 function status(callId: string) {
   const token = signWidgetSession(CONFIG as never, { workspace_id: WS, public_key: 'cck_x', call_id: callId, origin: ORIGIN });
@@ -103,5 +104,14 @@ describe('call status: the operator\'s privacy', () => {
     expect(body.call).not.toHaveProperty('provider_room_id');
     expect(text).not.toContain('room-');
     expect(body.call).toMatchObject({ id: CALL_A, state: 'active', call_type: 'audio', started_at: '2026-10-19T06:00:00Z', recording_enabled: false });
+  });
+});
+
+describe('call status: the server\'s time', () => {
+  it('comes with every answer', async () => {
+    const before = Date.now();
+    const at = Date.parse((await status(CALL_A)).body.server_time);
+    expect(at).toBeGreaterThanOrEqual(before);
+    expect(at).toBeLessThanOrEqual(Date.now());
   });
 });

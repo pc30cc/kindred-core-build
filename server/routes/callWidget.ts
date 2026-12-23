@@ -1620,6 +1620,8 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
     position,
     eta_seconds,
     operator_name,
+    // What `started_at` is measured against: the visitor's device may show another time.
+    server_time: new Date().toISOString(),
   });
 });
 

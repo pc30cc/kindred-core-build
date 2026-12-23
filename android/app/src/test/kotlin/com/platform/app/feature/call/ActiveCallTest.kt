@@ -58,4 +58,33 @@ class ActiveCallTest {
         // No picture yet: a voice call's shape.
         assertEquals(VOICE_PIP_ASPECT, pipAspect(0, 0))
     }
+
+    private class Owner : androidx.lifecycle.ViewModel()
+
+    private fun call(end: suspend () -> Unit) = ActiveCall(
+        owner = Owner(),
+        screen = object : androidx.navigation3.runtime.NavKey {},
+        colleague = true,
+        state = kotlinx.coroutines.flow.MutableStateFlow(ActiveCallState(ActiveCallStage.LIVE)),
+        room = null,
+        toggleMute = {},
+        hangUp = {},
+        endAndTellServer = end,
+    )
+
+    /** A sign-out ends every call before the session goes, and is not held by a server that is silent. */
+    @Test
+    fun `ending all calls waits for each to be told, within a bound`() = kotlinx.coroutines.test.runTest {
+        val calls = ActiveCalls()
+        val told = mutableListOf<String>()
+        calls.publish(call { kotlinx.coroutines.delay(60_000); told += "slow" })
+        calls.publish(call { kotlinx.coroutines.delay(2_000); told += "quick" })
+
+        calls.endAll()
+
+        assertEquals(listOf("quick"), told)
+        assertEquals(5_000L, testScheduler.currentTime)
+        ActiveCalls().endAll()
+        assertEquals(5_000L, testScheduler.currentTime)
+    }
 }

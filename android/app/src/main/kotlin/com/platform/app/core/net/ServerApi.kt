@@ -588,7 +588,12 @@ interface ServerApi {
         conversationId: String,
         channel: CallChannel,
     ): CallInvitation
-    suspend fun cancelInvitation(id: String)
+
+    /**
+     * Takes an invitation back, and answers it as it now is: `joined`, with
+     * its call, when the visitor accepted first — that call goes on.
+     */
+    suspend fun cancelInvitation(id: String): CallInvitation
     suspend fun invitation(id: String): CallInvitation
     suspend fun callToken(callSessionId: String, displayName: String?): CallToken
     suspend fun hangUp(callSessionId: String)
@@ -613,7 +618,10 @@ interface ServerApi {
      * Answers a call-centre call that rang this phone:
      * `POST /api/call-center/calls/:id/accept`. The server takes it for this
      * operator, stops every other phone, and makes the room; joining it is
-     * then [callToken] like any other call.
+     * then [callToken] like any other call. Never a takeover: a call a
+     * colleague already answered is refused (409), whatever this operator's
+     * role. Asked again by the operator who has the call, it answers the
+     * same.
      *
      * Defaulted, like [endCall], so a fake with no call centre fails loudly
      * rather than failing to compile.
@@ -624,7 +632,8 @@ interface ServerApi {
     /**
      * Ends an answered call-centre call. Its own route rather than [hangUp]:
      * this one also closes the queue entry and frees the operator's slot for
-     * the next caller.
+     * the next caller. Only a call this operator holds: one nobody has
+     * answered, or a colleague's, is left alone (409).
      */
     suspend fun endCenterCall(workspaceId: String, callSessionId: String): Unit =
         throw UnsupportedOperationException("endCenterCall")

@@ -350,6 +350,10 @@ class AppGraph(private val app: Application) {
         }
 
         override suspend fun beforeSignOut(user: User) {
+            // A call still on goes on in its small window while the rest of
+            // the app is used, this included. Ended while the session can
+            // still say so to the server.
+            activeCalls.endAll()
             push.beforeSignOut()
         }
 

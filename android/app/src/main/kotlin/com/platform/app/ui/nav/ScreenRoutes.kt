@@ -2064,6 +2064,7 @@ private fun rememberCallSessionPresence(
         room = room,
         toggleMute = session::toggleMute,
         hangUp = session::hangUp,
+        endAndTellServer = session::endAndTellServer,
     )
 }
 

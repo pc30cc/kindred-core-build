@@ -64,9 +64,12 @@ async function call<T>(req: ApiRequest, { signOutOn401 = true } = {}): Promise<T
 }
 
 const get = <T>(path: string, query?: ApiRequest['query']) => call<T>({ method: 'GET', path, query })
-const send = (method: ApiRequest['method'], path: string, body?: unknown, query?: ApiRequest['query']) =>
-  call<null>({ method, path, body, query, responseType: 'none' })
+const send = (method: ApiRequest['method'], path: string, body?: unknown, query?: ApiRequest['query'], timeoutMs?: number) =>
+  call<null>({ method, path, body, query, timeoutMs, responseType: 'none' })
 const post = <T>(path: string, body?: unknown) => call<T>({ method: 'POST', path, body })
+
+/** A file takes as long as the line needs, not the seconds a normal request gets. */
+const FILE_TIMEOUT_MS = 10 * 60_000
 
 export type InboxFilter = 'open' | 'needsHuman' | 'pending' | 'ai' | 'resolved' | 'spam'
 
@@ -193,11 +196,11 @@ export const api = {
     await send('POST', `/api/conversation-attachments/${reserve.attachment_id}/upload`, {
       workspace_id: p.workspaceId,
       data: toBase64(p.data),
-    })
+    }, undefined, FILE_TIMEOUT_MS)
     return reserve.attachment_id
   },
   attachmentData: (id: string) =>
-    call<Uint8Array>({ method: 'GET', path: `/api/conversation-attachments/${encodeURIComponent(id)}/file`, responseType: 'bytes' }),
+    call<Uint8Array>({ method: 'GET', path: `/api/conversation-attachments/${encodeURIComponent(id)}/file`, responseType: 'bytes', timeoutMs: FILE_TIMEOUT_MS }),
 
   // Calls on a conversation
   inviteToCall: async (conversationId: string, workspaceId: string, channel: CallChannel) =>

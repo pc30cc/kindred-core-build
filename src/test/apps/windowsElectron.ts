@@ -119,7 +119,7 @@ export function installWebyar(respond: (req: WindowsRequest) => WindowsAnswer | 
       discardSession: async () => undefined,
       logout: async () => answer(),
     },
-    app: { pickFiles: async (): Promise<unknown[]> => [], isFocused: async () => true, notify: async () => undefined },
+    app: { isFocused: async () => true, notify: async () => undefined },
   };
   (window as unknown as { webyar: typeof bridge }).webyar = bridge;
   return { requests, bridge, sent: (method: string, path: string | RegExp) => requests.filter((r) => r.method === method && (typeof path === 'string' ? r.path === path : path.test(r.path))) };

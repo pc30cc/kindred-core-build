@@ -26,6 +26,7 @@ import { contactName, dayHeader, errorText, parseDate, systemText, timeOfDay } f
 import { AIAvatar, Avatar } from '@/components/Avatar'
 import { Button, EmptyState, ErrorState, IconButton, Menu, Spinner } from '@/components/ui'
 import { cx } from '@/lib/cx'
+import { sendInOrder } from '@/lib/outgoing'
 import { aiStateOf } from '@/features/inbox/inboxStore'
 import { useConversationActions, useTranscript } from './useConversation'
 import { AttachmentView } from './Attachments'
@@ -62,15 +63,7 @@ export function ChatPane({ conversation }: { conversation: Conversation }) {
   }
 
   const onSend = useCallback(
-    async (text: string, files: PendingFile[]) => {
-      if (files.length === 0) return transcript.send(text)
-      // One message per file; the caption rides with the first.
-      for (let i = 0; i < files.length; i++) {
-        const ok = await transcript.send(i === 0 ? text : '', { name: files[i].name, mime: files[i].mime, data: files[i].data })
-        if (!ok) return false
-      }
-      return true
-    },
+    (text: string, files: PendingFile[], key: string) => sendInOrder(text, files, key, (body, file, messageKey) => transcript.send(body, file, messageKey)),
     [transcript],
   )
 

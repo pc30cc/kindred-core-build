@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, FileText, Image as ImageIcon, Loader2, Mic, Paperclip, Smile, Sparkles, Trash2, UserRound, X, Zap } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '@/api/client'
+import { api, newClientMessageId } from '@/api/client'
 import type { CannedResponse } from '@/api/types'
 import { useApp } from '@/store/app'
 import { useT } from '@/hooks/useT'
 import { interpolate, type CannedContext } from '@/lib/canned'
 import { fileSize, voiceTime } from '@/lib/format'
+import type { Unsent } from '@/lib/outgoing'
 import { Dialog, IconButton, Menu, Popover, Spinner, TextField } from '@/components/ui'
 import { cx } from '@/lib/cx'
 
@@ -46,7 +47,8 @@ export function Composer({
 }: {
   capabilities: ComposerCapabilities
   sending: boolean
-  onSend: (text: string, files: PendingFile[]) => Promise<boolean>
+  /** `key` identifies the first message, so the server can tell a repeat. Answers with what was not sent, null when all was. */
+  onSend: (text: string, files: PendingFile[], key: string) => Promise<Unsent | null>
   onSayNow?: (text: string, voice: 'specialist' | 'assistant') => Promise<boolean>
   /** Saved replies: available when this is a visitor conversation the operator is answering. */
   canned?: { workspaceId: string; context: CannedContext } | null
@@ -66,6 +68,8 @@ export function Composer({
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [sayNowBusy, setSayNowBusy] = useState(false)
   const used = useRef<{ id: string; snippet: string }[]>([])
+  /** The last send that failed: the same words with the same file, sent again, keep their key. */
+  const attempt = useRef<{ text: string; fileId?: string; key: string } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const recorder = useRecorder()
 
@@ -166,6 +170,23 @@ export function Composer({
     area.current?.focus()
   }
 
+  /** Puts what was not sent back, before anything typed or added since. */
+  function handBack(unsent: Unsent) {
+    // Through the drafts, so it is kept even when the operator has moved to another thread.
+    const next = [unsent.text, drafts.get(draftKey)].filter(Boolean).join('\n')
+    drafts.set(draftKey, next)
+    setText(next)
+    setFiles((added) => [...unsent.files, ...added])
+  }
+
+  function keyOf(body: string, first?: PendingFile): string {
+    if (!body && first) return first.id
+    const last = attempt.current
+    if (last && last.text === body && last.fileId === first?.id) return last.key
+    attempt.current = { text: body, fileId: first?.id, key: newClientMessageId() }
+    return attempt.current.key
+  }
+
   async function submit() {
     if (recorder.state === 'recording') return
     const body = text.trim()
@@ -181,13 +202,11 @@ export function Composer({
     const toSend = files
     setText('')
     setFiles([])
-    const ok = await onSend(body, toSend)
-    if (!ok) {
-      // Hand everything back so nothing the operator typed is lost.
-      setText(body)
-      setFiles(toSend)
-      return
-    }
+    const unsent = await onSend(body, toSend, keyOf(body, toSend[0]))
+    if (unsent) handBack(unsent)
+    // The words themselves did not go; what follows is about words that did.
+    if (unsent?.text) return
+    attempt.current = null
     if (canned) {
       const recorded = new Set<string>()
       for (const u of used.current) {
@@ -231,7 +250,8 @@ export function Composer({
   async function finishRecording() {
     const clip = await recorder.stop()
     if (!clip) return
-    await onSend('', [{ id: crypto.randomUUID(), name: `voice-${Date.now()}.webm`, mime: 'audio/webm', data: clip }])
+    const note: PendingFile = { id: crypto.randomUUID(), name: `voice-${Date.now()}.webm`, mime: 'audio/webm', data: clip }
+    await onSend('', [note], note.id)
   }
 
   const busy = sending || sayNowBusy
@@ -310,7 +330,11 @@ export function Composer({
             ref={area}
             rows={1}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              // Emptied by hand: whatever comes next is a new message.
+              if (!e.target.value) attempt.current = null
+              setText(e.target.value)
+            }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             dir="auto"

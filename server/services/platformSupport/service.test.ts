@@ -48,11 +48,16 @@ vi.mock('../storage/index.js', () => ({
   resolveStorageConfig: vi.fn(async () => ({ provider: 'bunny_storage' })),
   uploadFile: vi.fn(async () => ({ success: true, provider: 'arvan_storage' })),
   downloadFile: vi.fn(async () => ({ success: true, data: Buffer.from('file bytes') })),
+  deleteFile: vi.fn(async () => ({ success: true })),
 }));
-vi.mock('../storage/keys.js', () => ({
-  chatAttachmentKey: ({ workspaceId, fileName }: { workspaceId: string; fileName: string }) =>
-    `workspace/${workspaceId}/attachments/chat/2026/09/key-${fileName}`,
-}));
+vi.mock('../storage/keys.js', () => {
+  // Every upload has a key of its own, as the real builder's uuid makes it.
+  let keys = 0;
+  return {
+    chatAttachmentKey: ({ workspaceId, fileName }: { workspaceId: string; fileName: string }) =>
+      `workspace/${workspaceId}/attachments/chat/2026/09/key${++keys}-${fileName}`,
+  };
+});
 
 import {
   attachmentFile,
@@ -68,7 +73,7 @@ import {
 import { onSupportConversationChanged } from './changes.js';
 import { notifyInboundMessage, notifySupportReply } from '../push/index.js';
 import { publishOperatorEvent, publishSupportEvent } from '../realtime/publish.js';
-import { uploadFile } from '../storage/index.js';
+import { deleteFile, uploadFile } from '../storage/index.js';
 import { applyInboundConversationLifecycle } from '../conversationLifecycle.js';
 
 const config = {} as ServerConfig;
@@ -233,6 +238,19 @@ describe('writing', () => {
     expect(again.conversation.id).toBe(first.conversation.id);
     expect(messages()).toHaveLength(1);
     expect(db.table('conversations')).toHaveLength(1);
+  });
+
+  it('sent again while the first send is still running, is one message, told to the team once', async () => {
+    const { userId } = operator();
+    const { conversation } = await say(userId, 'hello');
+    vi.clearAllMocks();
+    const send = () => say(userId, 'one more thing', 'client-raced', { conversationId: conversation.id });
+    const [first, second] = await Promise.all([send(), send()]);
+    expect(second.item.id).toBe(first.item.id);
+    expect(messages()).toHaveLength(2);
+    expect(notifyInboundMessage).toHaveBeenCalledTimes(1);
+    expect(applyInboundConversationLifecycle).toHaveBeenCalledTimes(1);
+    expect(publishSupportEvent).toHaveBeenCalledTimes(1);
   });
 
   it('keeps writing to the open conversation, and starts a new one once it has ended', async () => {
@@ -650,6 +668,48 @@ describe('files', () => {
     });
     expect(again.item.id).toBe(item.id);
     expect(db.table('conversation_attachments')).toHaveLength(1);
+  });
+
+  const sendFile = (userId: string, clientMessageId: string) =>
+    sendAttachment(config, userId, { fileName: 'invoice.pdf', mimeType: 'application/pdf', data: png(64), clientMessageId, client: 'android' });
+
+  it('sent again while the first send is still running, is one message with one file, told to the team once', async () => {
+    const { userId } = operator();
+    await say(userId, 'hello');
+    vi.clearAllMocks();
+    const [first, second] = await Promise.all([sendFile(userId, 'file-0010'), sendFile(userId, 'file-0010')]);
+    expect(second.item.id).toBe(first.item.id);
+    expect(messages()).toHaveLength(2);
+
+    const files = db.table('conversation_attachments');
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ message_id: first.item.id, status: 'attached' });
+    for (const { item } of [first, second]) expect(item.attachments.map((a) => a.id)).toEqual([files[0].id]);
+    // The second copy is not kept in storage either.
+    const uploaded = vi.mocked(uploadFile).mock.calls.map(([, file]) => file.fileKey);
+    expect(uploaded).toHaveLength(2);
+    expect(vi.mocked(deleteFile).mock.calls).toEqual([
+      [config, 'ws-support', uploaded.find((key) => key !== files[0].storage_path)],
+    ]);
+
+    expect(notifyInboundMessage).toHaveBeenCalledTimes(1);
+    expect(applyInboundConversationLifecycle).toHaveBeenCalledTimes(1);
+  });
+
+  it('whose first send lands during the second one\'s upload keeps the first copy only', async () => {
+    const { userId } = operator();
+    let first: Awaited<ReturnType<typeof sendFile>> | null = null;
+    vi.mocked(uploadFile).mockImplementationOnce(async () => {
+      first = await sendFile(userId, 'file-0011');
+      return { success: true, provider: 'arvan_storage' };
+    });
+    const second = await sendFile(userId, 'file-0011');
+    expect(second.item.id).toBe(first!.item.id);
+    expect(db.table('conversation_attachments')).toEqual([
+      expect.objectContaining({ id: first!.item.attachments[0].id, message_id: first!.item.id, status: 'attached' }),
+    ]);
+    expect(deleteFile).toHaveBeenCalledTimes(1);
+    expect(notifyInboundMessage).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a file over 2 MB, or of another type', async () => {

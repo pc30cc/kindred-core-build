@@ -55,7 +55,7 @@ import { recordConversationEvent } from '../conversationEvents.js';
 import { buildMessageEnvelope, publishConversationEvent, publishSupportEvent } from '../realtime/publish.js';
 import { notifyInboundMessage, notifySupportReply } from '../push/index.js';
 import { createStorageUrlResolver } from '../storage/urlResolver.js';
-import { downloadFile, resolveStorageConfig, uploadFile, type StorageResult } from '../storage/index.js';
+import { deleteFile, downloadFile, resolveStorageConfig, uploadFile, type StorageResult } from '../storage/index.js';
 import { chatAttachmentKey } from '../storage/keys.js';
 import { requesterBody, requesterSnapshot } from './requester.js';
 import { onSupportConversationChanged } from './changes.js';
@@ -1021,20 +1021,38 @@ async function insertRequesterCard(
   }
 }
 
+/** The second copy of a file sent twice: out of storage, then its row (which stays, for the janitor, when the file could not go). */
+async function discardAttachment(
+  config: ServerConfig,
+  sb: ServiceClient,
+  workspaceId: string,
+  attachment: { id: string; storagePath: string },
+): Promise<void> {
+  const removed = await deleteFile(config, workspaceId, attachment.storagePath)
+    .catch((err: unknown): StorageResult => ({ success: false, error: err instanceof Error ? err.message : 'delete failed' }));
+  if (!removed.success) {
+    console.warn('[platform-support] duplicate file not removed:', removed.error);
+    return;
+  }
+  await sb.from('conversation_attachments').delete().eq('id', attachment.id).eq('workspace_id', workspaceId);
+}
+
 /**
  * The operator's message, delivered to the team as a customer's would be.
- * The client's id makes a retry return the first copy.
+ * The client's id makes a retry return the first copy, also one sent while
+ * the first is still on its way: the request whose insert lands links the
+ * file and tells everyone; the other gives its own copy of the file up.
  */
 async function postRequesterMessage(
   config: ServerConfig,
   ctx: WriteContext,
-  input: { body: string; clientMessageId: string; attachment?: { id: string } },
+  input: { body: string; clientMessageId: string; attachment?: { id: string; storagePath: string } },
 ): Promise<SupportItemView> {
   const { sb, conversationId, supportWorkspaceId: workspaceId, requester } = ctx;
   const findPrior = () => priorMessage(sb, conversationId, input.clientMessageId);
 
   let row = await findPrior();
-  const duplicate = Boolean(row);
+  let duplicate = Boolean(row);
   if (!row) {
     const { data, error } = await sb
       .from('conversation_messages')
@@ -1059,12 +1077,15 @@ async function postRequesterMessage(
         console.error('[platform-support] message insert failed:', error?.message);
         throw new SupportError(500, 'message_failed');
       }
+      duplicate = true;
     } else {
       row = data as MessageRow;
     }
   }
 
-  if (!duplicate) {
+  if (duplicate) {
+    if (input.attachment) await discardAttachment(config, sb, workspaceId, input.attachment);
+  } else {
     if (input.attachment) {
       await sb
         .from('conversation_attachments')
@@ -1278,7 +1299,7 @@ export async function sendAttachment(
     })
     .eq('id', attachmentId);
 
-  const item = await postRequesterMessage(config, ctx, { body: '', clientMessageId, attachment: { id: attachmentId } });
+  const item = await postRequesterMessage(config, ctx, { body: '', clientMessageId, attachment: { id: attachmentId, storagePath } });
   return { conversation: await conversationViewFor(ctx.sb, ctx.thread), item };
 }
 

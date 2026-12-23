@@ -196,7 +196,8 @@ type Attachment = {
   knows it. The inbox shows its name next to the contact.
 - `clientMessageId` makes a retry safe: `[A-Za-z0-9_-]{8,64}`, minted once per
   message. The same id returns the same item, and — for the message that
-  starts a conversation — the same conversation.
+  starts a conversation — the same conversation. Also when the first request
+  is still running: its file is kept once, and the team is told once.
 - `data` is the file's bytes in base64. At most 2 MB once decoded.
 
 **Errors** are `{ error: code }`:

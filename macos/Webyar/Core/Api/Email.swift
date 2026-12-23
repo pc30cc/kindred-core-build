@@ -205,13 +205,16 @@ extension WebyarAPI {
                                 data: data, contentType: "application/octet-stream")
     }
 
+    /// One mail keeps one `clientRequestId` however often it is sent (see SendIds), so a retry after
+    /// a lost answer does not reach the customer twice.
     func sendEmail(workspaceId: String, threadId: String?, to: [String], cc: [String] = [], bcc: [String] = [],
-                   subject: String, body: String, attachments: [StagedEmailAttachment] = []) async throws {
+                   subject: String, body: String, attachments: [StagedEmailAttachment] = [], clientRequestId: String) async throws {
         var payload: [String: Any?] = [
             "thread_id": threadId,
             "to": to,
             "subject": subject,
             "text_body": body,
+            "client_request_id": clientRequestId,
         ]
         if !cc.isEmpty { payload["cc"] = cc }
         if !bcc.isEmpty { payload["bcc"] = bcc }
@@ -220,8 +223,9 @@ extension WebyarAPI {
                 ["storageKey": a.storageKey, "filename": a.filename, "contentType": a.contentType, "sizeBytes": a.sizeBytes ?? 0]
             }
         }
-        // A Gmail reply is sent to Google within this request, attachments included.
-        try await client.call("POST", Self.mailbox(workspaceId) + "/send", body: payload, timeout: attachments.isEmpty ? 30 : 180)
+        // A Gmail reply is sent to Google within this request, attachments included; the server asks
+        // Google more than once for it, up to 20 s each time.
+        try await client.call("POST", Self.mailbox(workspaceId) + "/send", body: payload, timeout: attachments.isEmpty ? 60 : 180)
     }
 
     /// The connected mailbox, for "connected as …"; nil when none (or no Gmail plugin).

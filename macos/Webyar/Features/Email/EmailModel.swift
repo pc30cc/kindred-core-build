@@ -66,6 +66,9 @@ final class EmailModel {
     var replyAttachments: [OutgoingAttachment] = []
     private(set) var sending = false
     var notice: (severity: Banner.Severity, message: String)?
+    /// What each mail goes out under until it is known to have gone. A day: one that failed waits in its
+    /// box until the operator comes back to it.
+    @ObservationIgnored private var sendIds = SendIds(keep: 86_400)
 
     // A new email
     var composing = false
@@ -326,6 +329,19 @@ final class EmailModel {
         return lines.joined(separator: "\n")
     }
 
+    /// The same mail tried again keeps its id, whichever box it was written in.
+    private func send(workspaceId: String, threadId: String?, to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress],
+                      subject: String, body: String, attachments: [StagedEmailAttachment]) async throws {
+        let people = [to, cc, bcc].map { $0.map(\.email) }
+        // A staged file's key may be the file itself, so only its hash is held.
+        var mail = [workspaceId, threadId ?? "", subject, body]
+        mail += people.map { $0.joined(separator: ",") }
+        mail += attachments.map { "\($0.filename) \($0.storageKey.hashValue)" }
+        try await app.api.sendEmail(workspaceId: workspaceId, threadId: threadId, to: people[0], cc: people[1], bcc: people[2],
+                                    subject: subject, body: body, attachments: attachments, clientRequestId: sendIds.id(for: mail))
+        sendIds.sent(mail)
+    }
+
     func sendReply(to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress]) {
         guard let ws = app.workspace, let threadId = detail?.thread?.id ?? selectedId else { return }
         let s = app.strings
@@ -339,9 +355,8 @@ final class EmailModel {
             defer { sending = false }
             do {
                 // A forward starts a new conversation with its new recipient.
-                try await app.api.sendEmail(workspaceId: ws.id, threadId: mode == .forward ? nil : threadId,
-                                            to: to.map(\.email), cc: cc.map(\.email), bcc: bcc.map(\.email),
-                                            subject: subject(for: mode), body: body, attachments: staged)
+                try await send(workspaceId: ws.id, threadId: mode == .forward ? nil : threadId, to: to, cc: cc, bcc: bcc,
+                               subject: subject(for: mode), body: body, attachments: staged)
                 // Only the thread it was written in: another one may be open, with its own draft, by now.
                 if selectedId == threadId {
                     replyText = ""
@@ -367,8 +382,7 @@ final class EmailModel {
     func sendNew(to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress], subject: String, body: String, attachments: [StagedEmailAttachment]) async -> String? {
         guard let ws = app.workspace else { return app.strings["offlineBody"] }
         do {
-            try await app.api.sendEmail(workspaceId: ws.id, threadId: nil, to: to.map(\.email), cc: cc.map(\.email), bcc: bcc.map(\.email),
-                                        subject: subject, body: body, attachments: attachments)
+            try await send(workspaceId: ws.id, threadId: nil, to: to, cc: cc, bcc: bcc, subject: subject, body: body, attachments: attachments)
             poller?.kick()
             return nil
         } catch {

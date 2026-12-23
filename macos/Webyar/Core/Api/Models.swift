@@ -112,6 +112,14 @@ struct Conversation: Codable, Hashable, Sendable, Identifiable {
     /// the iOS app and the web read it, then the column.
     var aiStateValue: String? { metadata?["ai_state"]?.string ?? aiState }
 
+    /// Another AI state, with everything else the metadata says (its channel) as it was.
+    mutating func setAiState(_ state: String?) {
+        aiState = state
+        guard var values = metadata?.object else { return }
+        for key in ["ai_state", "aiState"] { values[key] = nil }
+        metadata = .object(values)
+    }
+
     /// The AI is answering this visitor: the operator steers it instead of writing directly.
     var isAiManaged: Bool { aiStateValue == "ai_managed" }
 

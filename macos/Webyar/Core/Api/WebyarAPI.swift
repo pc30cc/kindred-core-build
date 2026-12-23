@@ -228,11 +228,16 @@ final class WebyarAPI {
     }
 
     /// The AI tells the visitor what the operator wrote, in the specialist's
-    /// voice or its own ("specialist" | "assistant").
-    func aiSayNow(_ id: String, body: String, attribution: String, locale: String? = nil) async throws {
-        var payload: [String: Any?] = ["body": body, "attribution": attribution]
+    /// voice or its own ("specialist" | "assistant"). One dictation keeps one
+    /// `clientMessageId` however often it is sent (see SendIds): the server answers
+    /// a repeated one with the message it already delivered. A conversation the AI
+    /// no longer holds is refused (`ApiError.isNotAiManaged`).
+    func aiSayNow(_ id: String, body: String, attribution: String, clientMessageId: String, locale: String? = nil) async throws {
+        var payload: [String: Any?] = ["body": body, "attribution": attribution, "client_message_id": clientMessageId]
         if let locale, !locale.isEmpty { payload["locale"] = locale }
-        try await client.call("POST", "/api/ai-agent/conversations/\(Self.e(id))/ai-say-now", body: payload)
+        try await client.call("POST", "/api/ai-agent/conversations/\(Self.e(id))/ai-say-now", body: payload,
+                              // Answered when the AI has written the message, and it may try a second model first.
+                              timeout: 90)
     }
 
     // MARK: Notifications, realtime, presence

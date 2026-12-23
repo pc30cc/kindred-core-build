@@ -189,6 +189,10 @@ final class InboxModel {
             self?.poller?.kick()
             self?.app.kickBackground()
         }
+        model.onReleasedByAi = { [weak self] in
+            self?.app.lists?.invalidate()
+            Task { await self?.find(id) }
+        }
         chat = model
         app.visibleConversationId = id
         model.start()

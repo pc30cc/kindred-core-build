@@ -156,6 +156,8 @@ final class ChatOutbox {
 final class ChatModel {
     /// "specialist" or "assistant", kept for the session as on iOS and Windows.
     static var voice = "specialist"
+    /// What each dictation goes out under until the server confirmed it, whichever thread is open meanwhile.
+    private static var sayNowIds = SendIds(keep: 3_600)
 
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private var poller: Poller?
@@ -164,6 +166,8 @@ final class ChatModel {
     /// Kept by the inbox per conversation, so it outlives this model (see ChatOutbox).
     @ObservationIgnored private let box: ChatOutbox
     @ObservationIgnored var onChanged: (() -> Void)?
+    /// The AI turned out not to hold this conversation any more: it is read again, whatever queue it is in now.
+    @ObservationIgnored var onReleasedByAi: (() -> Void)?
     @ObservationIgnored private var loggedPhotos = false
     /// The server's messages: the saved copy, realtime rows and reads merged (see ThreadSync).
     @ObservationIgnored private var sync = ThreadSync()
@@ -531,8 +535,11 @@ final class ChatModel {
         let s = app.strings
         busy = true
         defer { busy = false }
+        // The same words tried again are the same dictation: the visitor is told once.
+        let dictation = [id, body]
         do {
-            try await app.api.aiSayNow(id, body: body, attribution: voice)
+            try await app.api.aiSayNow(id, body: body, attribution: voice, clientMessageId: Self.sayNowIds.id(for: dictation))
+            Self.sayNowIds.sent(dictation)
             // Keep whatever was typed while it was out.
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { draft = "" }
             notice = Notice(severity: .success, message: s["sayNowSent"])
@@ -540,6 +547,15 @@ final class ChatModel {
             onChanged?()
         } catch {
             Log.error("say now", error)
+            if error.apiError?.isNotAiManaged == true {
+                // The words stay in the box, which is the operator's own again.
+                notice = Notice(severity: .warning, message: ErrorText.of(error, s))
+                conversation?.setAiState(nil)
+                onReleasedByAi?()
+                poller?.kick()
+                onChanged?()
+                return
+            }
             notice = Notice(severity: .error, message: "\(s["sayNowFailed"]) — \(ErrorText.of(error, s))")
         }
     }
@@ -635,8 +651,7 @@ final class ChatModel {
         if c.isAiManaged {
             run({ try await self.app.api.takeOver(c.id, workspaceId: ws.id) }) {
                 $0.assignedTo = me.id
-                $0.aiState = "human_active"
-                $0.metadata = nil
+                $0.setAiState("human_active")
             }
         } else {
             run({ try await self.app.api.claim(c.id, workspaceId: ws.id) }) { $0.assignedTo = me.id }

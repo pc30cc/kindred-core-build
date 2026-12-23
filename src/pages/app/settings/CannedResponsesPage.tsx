@@ -11,7 +11,7 @@
  * - Live preview happens inside the form using SAMPLE_CONTEXT only.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
@@ -70,7 +70,7 @@ export default function SettingsCannedResponsesPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   // 200ms debounce on search input
-  useMemo(() => {
+  useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(search.trim()), 200);
     return () => clearTimeout(id);
   }, [search]);

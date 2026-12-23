@@ -278,7 +278,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     server: {
-      host: "::",
+      // This machine only: a dev server answers anyone who can reach it. For a
+      // phone or another machine on the network: VITE_DEV_HOST=:: npm run dev
+      host: process.env.VITE_DEV_HOST || "localhost",
       port: 8080,
       hmr: {
         overlay: false,

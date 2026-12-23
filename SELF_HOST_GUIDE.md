@@ -60,12 +60,12 @@ cp .env.example .env
 #   VITE_API_BASE_URL=http://localhost:3001
 
 npm install
-npm run dev        # Vite dev server on http://localhost:5173
+npm run dev        # Vite dev server on http://localhost:8080
 ```
 
 ### 4. First Run
 
-1. Open `http://localhost:5173`
+1. Open `http://localhost:8080`
 2. Sign up for an account
 3. Create a workspace on the onboarding page
 4. Configure branding in Settings → Branding

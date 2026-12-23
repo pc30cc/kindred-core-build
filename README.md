@@ -244,7 +244,7 @@ project's database), Docker (optional, for compose-based dev).
    ```sh
    cp .env.example .env   # fill VITE_API_BASE_URL
    npm install
-   npm run dev            # vite on :5173 (or 8080)
+   npm run dev            # vite on http://localhost:8080
    ```
 4. Workers (optional during dev):
    ```sh

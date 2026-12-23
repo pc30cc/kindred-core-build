@@ -120,13 +120,14 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
             accept: opts.accept || 'text/html,application/xhtml+xml',
           },
         });
-      } catch (err: any) {
+      } catch (err) {
+        const { name, message } = (err ?? {}) as Partial<Error>;
         return {
           ok: false,
           finalUrl: url,
           redirectChain,
           responseTimeMs: Date.now() - startedAt,
-          error: err?.name === 'AbortError' ? 'timeout' : (err?.message?.slice(0, 120) || 'fetch_error'),
+          error: name === 'AbortError' ? 'timeout' : (message?.slice(0, 120) || 'fetch_error'),
         };
       }
 
@@ -180,8 +181,8 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
       try {
         bytes = await readCappedBytes(res, opts.maxBytes);
         if (bytes && opts.gunzip) bytes = await unpacked(bytes, opts.maxBytes);
-      } catch (err: any) {
-        const aborted = err?.name === 'AbortError' || ctrl.signal.aborted;
+      } catch (err) {
+        const aborted = (err as Partial<Error> | null)?.name === 'AbortError' || ctrl.signal.aborted;
         return {
           ok: false, status: res.status, finalUrl: url, redirectChain, contentType, headers,
           responseTimeMs: Date.now() - startedAt, error: aborted ? 'timeout' : 'fetch_error',

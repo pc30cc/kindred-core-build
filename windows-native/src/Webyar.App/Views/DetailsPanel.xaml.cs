@@ -105,7 +105,7 @@ public sealed partial class DetailsPanel : UserControl
         if (Host.Workspace is not { } ws) return;
         var p = await Host.Api.VisitorProfileAsync(ws.Id, conversationId);
         if (conversationId != _loadedFor || p is null) return;
-        var place = string.Join("، ", new[] { p.Geo?.City, p.Geo?.Country }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var place = Display.Place(Host.Strings, [p.Geo?.City, p.Geo?.Country]);
         LocationText.Text = place;
         LocationRow.Visibility = place.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var device = string.Join(" · ", new[] { p.Device?.Os, p.Device?.Browser, p.Device?.Device }.Where(x => !string.IsNullOrWhiteSpace(x)));

@@ -31,8 +31,9 @@ public sealed partial class WebyarApi
 
     // Workspaces
 
+    /// <summary>The operator's workspaces; empty only when the server says they are in none (what this PC keeps goes by it).</summary>
     public async Task<IReadOnlyList<Workspace>> WorkspacesAsync(CancellationToken ct = default) =>
-        (await _client.GetAsync<WorkspacesResponse>("/api/workspaces", ct: ct).ConfigureAwait(false))?.Workspaces ?? [];
+        (await _client.GetAsync<WorkspacesResponse>("/api/workspaces", ct: ct).ConfigureAwait(false))?.Workspaces ?? throw new ApiException(ApiFailure.Decoding);
 
     // Conversations
 

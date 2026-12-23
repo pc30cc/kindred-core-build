@@ -93,6 +93,10 @@ public static class Display
     public static string OneLine(string? text) =>
         string.Join(' ', (text ?? string.Empty).Split((char[])[' ', '\r', '\n', '\t', '\u00A0'], StringSplitOptions.RemoveEmptyEntries));
 
+    /// <summary>"Berlin, Germany": the parts that are known, with the comma of the operator's language.</summary>
+    public static string Place(Strings s, IEnumerable<string?> parts) =>
+        string.Join(s.IsRightToLeft ? "، " : ", ", parts.Where(p => !string.IsNullOrWhiteSpace(p)));
+
     /// <summary>
     /// The stamp beside a conversation: the time today, "Yesterday", the weekday
     /// within a week, otherwise the date — in the Persian calendar and digits

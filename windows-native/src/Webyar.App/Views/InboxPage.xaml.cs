@@ -188,7 +188,14 @@ public sealed partial class InboxPage : Page
 
     private async Task LoadAsync(CancellationToken ct)
     {
-        if (Host.Workspace is not { } ws) return;
+        if (Host.Workspace is not { } ws)
+        {
+            // In no workspace: an empty inbox, not one that keeps loading.
+            Apply([]);
+            Loading.IsActive = false;
+            Loading.Visibility = Visibility.Collapsed;
+            return;
+        }
         var generation = _generation;
         var scope = Host.Scope;
         var filter = _filter;

@@ -297,7 +297,11 @@ export class WooCommerceConnector implements CommerceConnector {
       product_id: input.productExternalId,
       variant_id: input.variantExternalId ?? null,
     });
-    if (!data || data.found === false) throw new CommerceError('variation_not_available', 'variation not found');
+    if (!data || data.found === false) {
+      throw input.variantExternalId
+        ? new CommerceError('variation_not_available', 'variation not found')
+        : new CommerceError('product_not_found', 'product not found');
+    }
     return {
       productExternalId: input.productExternalId,
       variantExternalId: input.variantExternalId ?? null,

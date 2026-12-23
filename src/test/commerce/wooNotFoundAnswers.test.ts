@@ -20,7 +20,8 @@ const order = { kind: 'verified_customer' as const, installationId: INSTALL, ext
 const calls: Array<[string, string, () => Promise<unknown>]> = [
   ['an order', 'order_not_found', () => woo.getOrder(ctx(), order)],
   ['a tracked order', 'order_not_found', () => woo.getTracking(ctx(), order)],
-  ['an availability', 'variation_not_available', () => woo.getAvailability(ctx(), { productExternalId: '1' })],
+  ['the stock of a product', 'product_not_found', () => woo.getAvailability(ctx(), { productExternalId: '1' })],
+  ['the stock of a variation', 'variation_not_available', () => woo.getAvailability(ctx(), { productExternalId: '1', variantExternalId: '2' })],
   ['the reviews of a product', 'product_not_found', () => woo.getProductReviews(ctx(), { productExternalId: '1' })],
 ];
 

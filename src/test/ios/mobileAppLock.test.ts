@@ -232,7 +232,7 @@ describe('while the app is locked', () => {
     // A remembered lock is asked again; only an explicit false stops the tap.
     expect(mayAct).toContain('MobileAppLock.recheck(workspaceID: target.workspaceID, api: api)');
     expect(mayAct).toContain('stillLocked != true && !appLocked');
-    expect(push).toMatch(/var appLocked = false \{\s*didSet \{\s*guard appLocked else \{ return \}\s*pendingOpen = nil\s*if !oldValue \{ applyBadge\(0\) \}/);
+    expect(push).toMatch(/var appLocked = false \{\s*didSet \{\s*guard appLocked else \{ return \}\s*pendingOpen = nil\s*unsentReplies = \[\]\s*if !oldValue \{ applyBadge\(0\) \}/);
   });
 
   it('never lets a stale memory swallow a notification shown in the app', () => {

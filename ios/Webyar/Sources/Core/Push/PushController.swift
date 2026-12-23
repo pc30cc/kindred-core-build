@@ -98,6 +98,7 @@ final class PushController {
         didSet {
             guard appLocked else { return }
             pendingOpen = nil
+            unsentReplies = []
             if !oldValue { applyBadge(0) }
         }
     }
@@ -374,6 +375,7 @@ final class PushController {
         retry = nil
         failures = 0
         pendingOpen = nil
+        unsentReplies = []
         viewing = nil
         viewingColleague = nil
         viewingEmailThread = nil
@@ -389,6 +391,18 @@ final class PushController {
     /// while the app is still launching, before there is a navigation stack
     /// to push onto.
     var pendingOpen: PushTarget?
+
+    /// Replies typed on a banner that did not go, until their threads take
+    /// them (`takesUnsentReplies`). Never another account's: they go with the
+    /// session.
+    private(set) var unsentReplies: [UnsentReply] = []
+
+    /// Handed to the thread they were typed for, once, oldest first.
+    func takeUnsentReplies(for target: PushTarget) -> [UnsentReply] {
+        let mine = unsentReplies.filter { $0.target == target }
+        if !mine.isEmpty { unsentReplies.removeAll { $0.target == target } }
+        return mine
+    }
 
     /// The conversation currently on screen, if any.
     ///
@@ -513,6 +527,10 @@ final class PushController {
                 pendingOpen = target
                 return
             }
+            // A resumed app can replay the same action, and the server dedupes
+            // on this — so it has to be the same key on the replay: derived
+            // from the notification and the words, not made up fresh each time.
+            let clientID = Self.replyKey(notification: response.notificationID, body: typed)
             do {
                 switch target {
                 case .conversation(let workspaceID, let conversationID):
@@ -520,13 +538,7 @@ final class PushController {
                         body: typed,
                         conversationID: conversationID,
                         workspaceID: workspaceID,
-                        // A resumed app can replay the same action, and the
-                        // server dedupes on this — so it has to be the same
-                        // key on the replay: derived from the notification
-                        // and the words, not made up fresh each time.
-                        clientMessageID: Self.replyKey(
-                            notification: response.notificationID, body: typed
-                        ),
+                        clientMessageID: clientID,
                         attachmentID: nil
                     )
                 case .colleague(let workspaceID, let peerID):
@@ -542,7 +554,13 @@ final class PushController {
                     pendingOpen = target
                 }
             } catch {
-                // Open the thread rather than swallowing what they typed.
+                // Open the thread, with what they typed back in its composer:
+                // it exists nowhere else.
+                if !unsentReplies.contains(where: { $0.clientID == clientID }) {
+                    unsentReplies.append(UnsentReply(
+                        target: target, body: typed, clientID: clientID, error: error as? APIError ?? .transport
+                    ))
+                }
                 pendingOpen = target
             }
 

@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   callRoutes, closeCallWidgets, fakeApi, mountCallWidget, settle,
-  type CallServerState, type Engine, type Mounted, type MountOptions,
+  type ApiAnswer, type CallServerState, type Engine, type Mounted, type MountOptions,
 } from './mountCallWidget';
 
 const NOW = Date.parse('2026-10-22T07:30:00Z');
@@ -40,9 +40,9 @@ function browser() {
 }
 
 /** A page of the site: with `resumes`, its bootstrap finds the visitor's call. */
-function tab(s: CallServerState, opts: { setup?: MountOptions['setup']; resumes?: boolean; mountExtra?: Record<string, unknown>; bootstrap?: Record<string, unknown> } = {}) {
+function tab(s: CallServerState, opts: { setup?: MountOptions['setup']; resumes?: boolean; start?: () => Promise<ApiAnswer>; mountExtra?: Record<string, unknown>; bootstrap?: Record<string, unknown> } = {}) {
   const api = fakeApi(callRoutes(s, (req) => (req.path.endsWith('/calls/request')
-    ? { body: { status: opts.resumes === false ? 'queued' : 'resumed', call_id: 'c1', session: 'S1', call_state: s.state, call_type: 'audio', queue_position: 1 } } : undefined)));
+    ? opts.start?.() ?? { body: { status: opts.resumes === false ? 'queued' : 'resumed', call_id: 'c1', session: 'S1', call_state: s.state, call_type: 'audio', queue_position: 1 } } : undefined)));
   const m = mountCallWidget({
     locale: 'en', now: NOW, liveKit: true, fetch: api.fetch, setup: opts.setup, mountExtra: opts.mountExtra,
     bootstrap: {
@@ -150,6 +150,33 @@ describe('a second page of the site during a call', () => {
     expect(second.c.state).toBe('queue_waiting');
     expect(first.c.state).toBe('online_available');
     expect(first.posts('/cancel')).toBe(0);
+  });
+});
+
+describe('a start called off on a page that offers another page\'s call', () => {
+  /** The start request's answer, held back until the visitor has called it off. */
+  async function calledOff(answer: string) {
+    const b = browser();
+    const s: CallServerState = { state: 'queued', position: 1 };
+    tab(s, b);
+    await wait();
+    let reply!: (a: ApiAnswer) => void;
+    const second = tab(s, { ...b, start: () => new Promise((r) => { reply = r; }) });
+    await wait();
+    expect(second.c.heldCall).not.toBeNull();
+    second.c.startCall('voice');
+    second.c.cancelCall();
+    reply({ body: { status: 'x', call_id: answer, session: 'S2' } });
+    await settle();
+    return second.api.requests.filter((r) => r.path.endsWith('/cancel')).map((r) => r.path);
+  }
+
+  it('that very call goes on over there', async () => {
+    expect(await calledOff('c1')).toEqual([]);
+  });
+
+  it('a new call (that one was over) is cancelled: it rings nobody', async () => {
+    expect(await calledOff('c2')).toEqual(['/api/call-widget/calls/c2/cancel']);
   });
 });
 

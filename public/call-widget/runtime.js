@@ -1038,8 +1038,8 @@
         // The visitor cancelled meanwhile: cancel the call this made, with
         // the session its answer is bound to; no queue, no ring.
         var made = r.ok && r.body;
-        // (A call another page holds is not this one's to cancel.)
-        if (made && made.call_id && !self.heldCall) self._sendCancel(made.call_id, made.session || self.session);
+        // (The call another page holds is not this one's to cancel.)
+        if (made && made.call_id && made.call_id !== (self.heldCall || {}).call_id) self._sendCancel(made.call_id, made.session || self.session);
         return;
       }
       if (!r.ok) {

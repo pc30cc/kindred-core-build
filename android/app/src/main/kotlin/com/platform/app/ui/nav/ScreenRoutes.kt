@@ -1292,10 +1292,9 @@ fun EmailInboxRoute(
         EmailInboxScreen(
             state = state,
             language = language,
-            onOpen = {
-                email.markReadLocally(it.id)
-                onOpenThread(it.id)
-            },
+            // The thread's own screen unbolds the row, once it has read
+            // from it whether the mail was unread.
+            onOpen = { onOpenThread(it.id) },
             modifier = Modifier.padding(padding),
             mailbox = mailbox,
             notConnected = notConnected,
@@ -1359,7 +1358,7 @@ fun EmailThreadRoute(
             // then nothing would ever learn the workspace's own address —
             // which is what keeps a Reply all from copying it back in.
             email.bind(it.id, provider)
-            val known = email.thread(threadId)
+            val known = email.openRow(threadId)
             model.open(
                 workspaceId = it.id,
                 threadId = threadId,

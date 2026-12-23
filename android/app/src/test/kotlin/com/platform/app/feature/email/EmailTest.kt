@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.platform.app.core.net.SampleApi
+import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrEmail
@@ -47,7 +48,7 @@ class EmailTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private fun inbox(api: SampleApi = SampleApi()) = EmailInboxViewModel(api) { Language.FA }
-    private fun thread(api: SampleApi = SampleApi()) = EmailThreadViewModel(api) { Language.FA }
+    private fun thread(api: ServerApi = SampleApi()) = EmailThreadViewModel(api) { Language.FA }
 
     private fun ids(state: EmailInboxState) =
         (state as EmailInboxState.Loaded).threads.map { it.id }
@@ -161,6 +162,38 @@ class EmailTest {
 
         assertEquals("", model.draft.value)
         assertFalse(model.sendFailed.value)
+    }
+
+    /**
+     * A thread read before and marked unread since: its kept copy is shown
+     * without asking for it again, and the server still learns it was read.
+     */
+    @Test
+    fun `opening an unread thread from its kept copy tells the server it was read`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val read = mutableListOf<Pair<String, Boolean>>()
+        val api = object : ServerApi by real {
+            override suspend fun setEmailThreadRead(workspaceId: String, threadId: String, isRead: Boolean, mailbox: String?) {
+                read += threadId to isRead
+            }
+        }
+        val email = EmailInboxViewModel(api) { Language.EN }
+        email.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        email.rememberThread(null, real.emailThread("ws-1", "t-1").let { it.copy(thread = email.thread("t-1")!!) })
+        assertEquals(false, email.thread("t-1")?.isRead)
+
+        // As the thread's screen opens it.
+        val known = email.openRow("t-1")
+        assertEquals(true, email.thread("t-1")?.isRead)
+        val cached = email.cachedThread("t-1", null, known?.version)
+        assertTrue(cached != null)
+        val model = thread(api)
+        model.open("ws-1", "t-1", known, cached = cached)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(model.state.value is EmailThreadState.Loaded)
+        assertEquals(listOf("t-1" to true), read)
     }
 
     /** The star flips under the thumb; the request follows. */

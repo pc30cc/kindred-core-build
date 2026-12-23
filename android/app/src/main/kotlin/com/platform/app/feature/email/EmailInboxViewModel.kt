@@ -498,6 +498,17 @@ class EmailInboxViewModel(
 
     fun thread(id: String): EmailThreadSummary? = loaded.firstOrNull { it.id == id }
 
+    /**
+     * [threadId]'s row as it stood when its screen opened, unbolded in the
+     * list from now on. The row handed back still says whether the mail was
+     * unread, which is what decides that the server is told.
+     */
+    fun openRow(threadId: String): EmailThreadSummary? {
+        val row = thread(threadId)
+        markReadLocally(threadId)
+        return row
+    }
+
     // MARK: - Threads already read
 
     /** The thread as last read, if its content has not changed since. */

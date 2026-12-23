@@ -391,9 +391,13 @@ export async function applyConnectFailure(
     await deletePluginSecret(config, integration.installation_id, slots.pending).catch(() => {});
     await deletePluginSecret(config, integration.installation_id, slots.previous).catch(() => {});
 
+    // Disconnected while this connect waited: the later decision stands, and
+    // there is nothing to go back to.
+    const disconnectedSince = integration.status === 'disconnected' && snapshot.previous_status !== 'disconnected';
+
     // Ownership restore: back to the previous account, or released entirely.
     try {
-      if (snapshot.previous_account_id) {
+      if (snapshot.previous_account_id && !disconnectedSince) {
         await updateIntegration(config, integration.id, {
           external_account_id: snapshot.previous_account_id,
         });
@@ -404,7 +408,9 @@ export async function applyConnectFailure(
       /* best effort — the next connect re-derives ownership from the DB */
     }
 
-    if (snapshot.had_working_integration) {
+    if (disconnectedSince) {
+      // Its row already says what the owner asked for.
+    } else if (snapshot.had_working_integration) {
       // A failed replacement must not degrade a working integration.
       await updateIntegration(config, integration.id, {
         status: 'connected',

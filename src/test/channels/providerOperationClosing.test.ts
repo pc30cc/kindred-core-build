@@ -192,6 +192,17 @@ describe('provider operations always end', () => {
     expect(live()).toMatchObject({ status: 'error', external_account_id: null });
   });
 
+  it.each([true, false])('a channel disconnected while its connect waited stays disconnected (it worked before: %s)', async (worked) => {
+    if (worked) await connected();
+    const request = await connect(TOKEN_A);
+    await setup.requestTelegramDisconnect(config, INSTALLATION);
+    await runWorker();
+    expect(db.operations.every((row) => row.status !== 'pending' && row.status !== 'running')).toBe(true);
+    expect(operation(request.id)).toMatchObject({ status: 'failed' });
+    expect(live()).toMatchObject({ status: 'disconnected', external_account_id: null });
+    await expect(readPluginSecret(config, INSTALLATION, TELEGRAM_BOT_TOKEN_KEY)).resolves.toBeNull();
+  });
+
   it('the job of an operation that has ended does nothing at the provider', async () => {
     const first = await connect(TOKEN_A);
     await operations.completeOperation(config, first.id, { status: 'failed', errorCode: 'operation_abandoned' });

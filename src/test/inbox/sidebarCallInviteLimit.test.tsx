@@ -38,6 +38,7 @@ vi.mock('@/features/calls/OperatorCallContext', () => ({
     preview: { stream: null, state: 'idle' },
     floatingMode: 'docked',
     setFloatingMode: () => {},
+    registerDock: () => () => {},
     latestForConversation: () => null,
     sendInvite: h.sendInvite,
     cancelInvite: async () => {},

@@ -9,7 +9,7 @@
  * transferred (shared/callCenter/entrySources.ts), so it has no transfer.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, SwitchCamera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -26,7 +26,7 @@ const EXPANDED_PORTRAIT_W = 380;
 const EXPANDED_PORTRAIT_H = 640;
 
 export function FloatingOperatorCallWindow() {
-  const { surface, live, floatingMode, setFloatingMode, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
+  const { surface, live, floatingMode, setFloatingMode, dockVisible, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
   const i18n = useTranslation();
   const safeT = (key: string, fallback: string): string => {
     const value = (i18n.t as unknown as (k: string) => string)(key);
@@ -34,10 +34,11 @@ export function FloatingOperatorCallWindow() {
   };
   const isVideo = surface.channel === 'video';
   const navigate = useNavigate();
-  const location = useLocation();
   const { slug } = useParams<{ slug: string }>();
-  const isInboxRoute = /\/inbox\/?$/.test(location.pathname);
-  const effectiveMode = floatingMode === 'docked' && !isInboxRoute ? 'expanded' : floatingMode;
+  // Docked only while the call's own conversation shows it (its card is on
+  // screen): on another page, in another conversation or with the details
+  // panel closed the call goes on here, with its sound and its controls.
+  const effectiveMode = floatingMode === 'docked' && !dockVisible ? 'expanded' : floatingMode;
   // Keep the window visible briefly during the 'remote_ended' terminal
   // state so the operator gets a clear "Visitor ended the call" message
   // instead of the floating window vanishing into thin air.
@@ -160,7 +161,10 @@ export function FloatingOperatorCallWindow() {
   };
 
   const dockToInbox = () => {
-    if (slug && !isInboxRoute) navigate(`/${slug}/inbox`);
+    // The card is where the call's conversation is open.
+    if (slug && surface.conversationId && !dockVisible) {
+      navigate(`/${slug}/inbox?c=${encodeURIComponent(surface.conversationId)}`);
+    }
     setFloatingMode('docked');
   };
 

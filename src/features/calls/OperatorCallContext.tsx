@@ -98,6 +98,9 @@ export interface OperatorCallSurface {
   workspaceId: string | null;
 }
 
+/** How long a hang-up waits for the server before it closes the room anyway. */
+const HANGUP_ANSWER_MS = 3_000;
+
 const INITIAL_SURFACE: OperatorCallSurface = {
   phase: 'idle',
   invitation: null,
@@ -141,6 +144,13 @@ export interface OperatorCallContextValue {
   /** Floating-window UI mode. */
   floatingMode: FloatingMode;
   setFloatingMode(next: FloatingMode): void;
+  /**
+   * The Inbox's call card of this conversation is on screen, until the
+   * returned function runs. That is where a docked call shows.
+   */
+  registerDock(conversationId: string): () => void;
+  /** The card of the call's own conversation is on screen. */
+  dockVisible: boolean;
   /** Most recent invitation for the *given* conversation (drives sidebar pill). */
   latestForConversation(conversationId: string): CallInvitation | null;
   /**
@@ -191,6 +201,12 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   const [creating, setCreating] = useState<InvitationChannel | null>(null);
   const [loading, setLoading] = useState(false);
   const [floatingMode, setFloatingMode] = useState<FloatingMode>('docked');
+  const [dockConversationId, setDockConversationId] = useState<string | null>(null);
+  const registerDock = useCallback((conversationId: string) => {
+    setDockConversationId(conversationId);
+    return () => setDockConversationId((cur) => (cur === conversationId ? null : cur));
+  }, []);
+  const dockVisible = dockConversationId !== null && dockConversationId === surface.conversationId;
   const [lastEnded, setLastEnded] = useState<LastEndedSummary | null>(null);
   const [workspaceDefaultQuality, setWorkspaceDefaultQuality] = useState<CallVideoQuality>('auto');
   // Latest invitation per conversation — for the sidebar pill. Kept in
@@ -201,6 +217,10 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   const autoCloseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const surfaceRef = useRef<OperatorCallSurface>(surface);
   const cancellingRef = useRef(false);
+  const hangingUpRef = useRef(false);
+  // The call the operator hung up: when it was not known yet, it is ended
+  // as soon as it is.
+  const hungUpInvitationIdRef = useRef<string | null>(null);
   const connectedInvitationIdRef = useRef<string | null>(null);
   const startedConnectInvitationIdRef = useRef<string | null>(null);
   // Active call refs (used for disconnect ctx logging).
@@ -474,12 +494,17 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     liveConnectPendingRef.current = true;
     let cancelled = false;
     (async () => {
+      let callSessionId: string | null = null;
       try {
         const fresh = await callInvitationsApi.get(inv.id)
           .then((r) => r.invitation)
           .catch(() => inv);
+        callSessionId = fresh?.call_session_id ?? null;
+        if (hungUpInvitationIdRef.current === inv.id) {
+          if (callSessionId) await callsApi.end(callSessionId, 'operator_ended').catch(() => undefined);
+          return;
+        }
         if (cancelled) return;
-        const callSessionId = fresh?.call_session_id;
         if (!callSessionId) throw new Error('missing_call_session');
         callLog('resolved call_session_id', {
           invitation_id: inv.id,
@@ -531,10 +556,19 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
         setSurface((prev) => prev.phase === 'connecting' ? { ...prev, phase: 'connected' } : prev);
       } catch (caught) {
         const err = caught as { message?: string } | null;
-        if (cancelled) return;
+        if (cancelled || hungUpInvitationIdRef.current === inv.id) return;
         liveConnectPendingRef.current = false;
         startedConnectInvitationIdRef.current = null;
         rtDebug('call', 'connect failed', { invitation_id: inv.id, error: err?.message });
+        // The visitor is in the room already, and nobody will join them there.
+        if (callSessionId) {
+          void callsApi.end(callSessionId, 'failed').catch((endErr) => {
+            callWarn('end of a call that could not be joined failed', {
+              call_session_id: callSessionId,
+              error: (endErr as { message?: string } | null)?.message,
+            });
+          });
+        }
         setSurface((prev) => ({
           ...prev,
           phase: 'terminal',
@@ -639,34 +673,51 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     }
   }, [surface.invitation, surface.conversationId]);
 
+  const stopSending = live.stopSending;
   const hangup = useCallback(async () => {
+    if (hangingUpRef.current) return;
+    hangingUpRef.current = true;
     if (autoCloseRef.current) { clearTimeout(autoCloseRef.current); autoCloseRef.current = null; }
     rtDebug('call', 'operator hangup disconnect');
+    // The visitor neither hears nor sees this side from here on.
+    stopSending();
     // Pass A — POST /api/calls/:id/end FIRST so the server publishes
     // call:ended to the visitor before we tear down our local LiveKit
     // room. Best-effort: never block the local disconnect on a server
-    // error; server is the source of truth for duration/ended_by.
+    // error or a late answer; server is the source of truth for
+    // duration/ended_by.
     const sessionId = activeCallSessionIdRef.current;
     const conversationId = activeCallConversationIdRef.current;
+    hungUpInvitationIdRef.current = surfaceRef.current.invitation?.id ?? null;
     if (sessionId) {
-      try {
-        const summary = await callsApi.end(sessionId, 'operator_ended');
-        setLastEnded({
-          ended_by: summary.ended_by,
-          reason: summary.end_reason,
-          duration_seconds: summary.duration_seconds,
-          ended_at: summary.ended_at,
-          conversation_id: conversationId,
+      let late = false;
+      const ended = callsApi.end(sessionId, 'operator_ended')
+        .then((summary) => {
+          // Not over the next call.
+          if (late && surfaceRef.current.phase !== 'idle') return;
+          setLastEnded({
+            ended_by: summary.ended_by,
+            reason: summary.end_reason,
+            duration_seconds: summary.duration_seconds,
+            ended_at: summary.ended_at,
+            conversation_id: conversationId,
+          });
+        })
+        .catch((err) => {
+          rtDebug('call', 'operator end api failed', { error: (err as { message?: string } | null)?.message });
         });
-      } catch (err) {
-        rtDebug('call', 'operator end api failed', { error: (err as { message?: string } | null)?.message });
+      // A room still on its way is left at once: there is nothing to hear in it.
+      if (surfaceRef.current.phase === 'connected') {
+        await Promise.race([ended, new Promise<void>((resolve) => { setTimeout(resolve, HANGUP_ANSWER_MS); })]);
       }
+      late = true;
     }
     try { await disconnectLive('explicit_hangup'); } catch { /* ignore */ }
     clearActiveCallRefs();
     setSurface(INITIAL_SURFACE);
     setFloatingMode('docked');
-  }, [clearActiveCallRefs, disconnectLive]);
+    hangingUpRef.current = false;
+  }, [clearActiveCallRefs, disconnectLive, stopSending]);
 
   const clearLastEnded = useCallback(() => setLastEnded(null), []);
 
@@ -1024,6 +1075,8 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     preview: { stream: preview.stream, state: preview.state },
     floatingMode,
     setFloatingMode,
+    registerDock,
+    dockVisible,
     latestForConversation,
     sendInvite,
     cancelInvite,
@@ -1036,7 +1089,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     setVideoQuality: live.setVideoQuality,
   }), [
     surface, creating, loading, live, preview.stream, preview.state,
-    floatingMode, latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest,
+    floatingMode, registerDock, dockVisible, latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest,
     lastEnded, clearLastEnded,
   ]);
 

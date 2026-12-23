@@ -10,7 +10,7 @@
  *   - Active call belongs to a DIFFERENT conversation → show a compact
  *     "open active call" link rather than offering new invites.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Phone, Video, Loader2, X, CheckCircle2, Clock, Ban, PhoneOff, RotateCw,
   Mic, MicOff, VideoOff, Maximize2,
@@ -80,7 +80,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
 
   const {
     surface, creating, loading, live, preview,
-    floatingMode, setFloatingMode,
+    floatingMode, setFloatingMode, registerDock,
     latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest, lastEnded,
   } = useOperatorCall();
 
@@ -118,6 +118,9 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   };
   const concurrentReached = reached('max_concurrent_calls');
   const minutesReached = reached('max_call_minutes_per_month');
+
+  // A docked call shows in this card while its conversation is open.
+  useLayoutEffect(() => registerDock(conversationId), [registerDock, conversationId]);
 
   // Notify parent when an active call belongs to this conversation.
   useEffect(() => {

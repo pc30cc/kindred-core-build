@@ -44,6 +44,7 @@ import { sanitizeKbArticleHtml } from '../services/knowledge-base/articleHtml.js
 import { kbFoldedSearch } from '../services/knowledge-base/foldedSearch.js';
 import { resolveKbLock, type KbLock } from '../services/knowledge-base/locks.js';
 import { publicArticles } from '../services/knowledge-base/publicArticles.js';
+import { withKbSearchSlot } from '../services/knowledge-base/searchSlots.js';
 import {
   kbSearchOrFilter,
   kbSearchPhrase,
@@ -53,6 +54,7 @@ import {
   rankKbSearchRows,
 } from '../services/knowledge-base/widgetSearch.js';
 import { kbMatchedWords, kbSnippet } from '../services/knowledge-base/widgetSuggest.js';
+import { publicKbGlobalCeiling, publicKbRateLimiter } from '../middleware/security.js';
 
 const SUPPORTED_LOCALES = ['en', 'fa', 'tr'] as const;
 type Locale = (typeof SUPPORTED_LOCALES)[number];
@@ -388,6 +390,8 @@ const searchSchema = z.object({
 
 /** A help result's snippet length (instant answers keep theirs shorter). */
 const KB_SEARCH_SNIPPET = 160;
+/** When too many searches run at once: how soon to ask again. */
+const KB_SEARCH_RETRY_SECONDS = 3;
 
 widgetKbRouter.get('/search', async (req: Request, res: Response) => {
   const config = configOf(req);
@@ -416,11 +420,21 @@ widgetKbRouter.get('/search', async (req: Request, res: Response) => {
   // as typed.
   const columns = 'id, title, slug, excerpt, locale';
   const readLimit = byWord ? kbSearchWindow(limit) : limit;
-  const folded = await kbFoldedSearch(config, workspace_id, columns, kbLock, byWord ? words : [kbSearchText(q)], { content: true }, readLimit);
-  const articles = publicArticles(config, workspace_id, columns, kbLock);
-  const { data: rows, error } = folded ?? (byWord
-    ? await articles.or(kbSearchOrFilter([...new Set([...words, ...kbSearchWords(q, false)])])).order('updated_at', { ascending: false }).limit(readLimit)
-    : await articles.or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`).limit(limit));
+  const search = async () => {
+    const folded = await kbFoldedSearch(config, workspace_id, columns, kbLock, byWord ? words : [kbSearchText(q)], { content: true }, readLimit);
+    if (folded) return folded;
+    const articles = publicArticles(config, workspace_id, columns, kbLock);
+    return byWord
+      ? await articles.or(kbSearchOrFilter([...new Set([...words, ...kbSearchWords(q, false)])])).order('updated_at', { ascending: false }).limit(readLimit)
+      : await articles.or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`).limit(limit);
+  };
+  const found = await withKbSearchSlot(workspace_id, search);
+  if (!found) {
+    // Too many at once: not an empty answer, the visitor may ask again.
+    res.setHeader('Retry-After', String(KB_SEARCH_RETRY_SECONDS));
+    return res.status(503).json({ error: 'unavailable', retry_after: KB_SEARCH_RETRY_SECONDS });
+  }
+  const { data: rows, error } = found;
 
   if (error) {
     console.error('[kb-search] failed:', error.message);
@@ -916,7 +930,9 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
   }));
 });
 
-publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) => {
+// The one help page that reads every article's text: under the widget
+// search's limits (the other pages have none, search engines read them).
+publicKbRouter.get('/help/:locale/search', publicKbGlobalCeiling, publicKbRateLimiter, async (req: Request, res: Response) => {
   const config = configOf(req);
   const rawLocale = paramStr(req.params.locale);
   const locale = await helpLocaleOf(config, rawLocale);
@@ -931,6 +947,7 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
   // A control character is a space (a NUL failed the database read).
   const q = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
   let results: KbArticleRow[] = [];
+  let busy = false;
   // One phrase, as the help center always searched (the word search is the
   // t1/t2 widget's, `match=words` on /api/widget/kb/search).
   const like = kbSearchPhrase(q);
@@ -938,11 +955,14 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
     const kbLock = await resolveKbLock(config, workspaceId);
     const columns = 'id, title, slug, excerpt, locale';
     // Folded on both sides (V-30), as the widget searches.
-    const folded = await kbFoldedSearch<KbArticleRow>(config, workspaceId, columns, kbLock, [q], { content: true }, 20);
-    const { data } = folded ?? await publicArticles(config, workspaceId, columns, kbLock)
-      .or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`)
-      .limit(20);
-    results = (data as KbArticleRow[] | null) || [];
+    const found = await withKbSearchSlot(workspaceId, async () => {
+      const folded = await kbFoldedSearch<KbArticleRow>(config, workspaceId, columns, kbLock, [q], { content: true }, 20);
+      return folded ?? await publicArticles(config, workspaceId, columns, kbLock)
+        .or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`)
+        .limit(20);
+    });
+    busy = !found;
+    results = (found?.data as KbArticleRow[] | null | undefined) || [];
   }
 
 
@@ -950,7 +970,9 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
   const canonical = `${base}/help/${locale}/search${q ? `?q=${encodeURIComponent(q)}` : ''}`;
   const placeholder = locale === 'fa' ? 'جست‌وجو در مقالات…' : locale === 'tr' ? 'Makalelerde ara…' : 'Search articles…';
   const heading = locale === 'fa' ? 'نتایج جست‌وجو' : locale === 'tr' ? 'Arama sonuçları' : 'Search results';
-  const empty = locale === 'fa' ? 'نتیجه‌ای یافت نشد.' : locale === 'tr' ? 'Sonuç bulunamadı.' : 'No results.';
+  const empty = busy
+    ? (locale === 'fa' ? 'جست‌وجو الان شلوغ است. چند ثانیهٔ دیگر دوباره امتحان کنید.' : locale === 'tr' ? 'Arama şu anda yoğun. Birkaç saniye sonra yeniden deneyin.' : 'Search is busy right now. Please try again in a few seconds.')
+    : locale === 'fa' ? 'نتیجه‌ای یافت نشد.' : locale === 'tr' ? 'Sonuç bulunamadı.' : 'No results.';
   const cards = results
     .map((r) =>
       `<a class="kb-card" href="/help/${locale}/a/${escapeAttr(r.slug)}">
@@ -971,7 +993,8 @@ publicKbRouter.get('/help/:locale/search', async (req: Request, res: Response) =
     ${cards || `<p class="kb-empty">${escapeHtml(empty)}</p>`}
   `;
 
-  return res.status(200).send(renderShell({
+  if (busy) res.setHeader('Retry-After', String(KB_SEARCH_RETRY_SECONDS));
+  return res.status(busy ? 503 : 200).send(renderShell({
     title: q ? `${heading}: ${q}` : heading,
     description: heading,
     canonical,

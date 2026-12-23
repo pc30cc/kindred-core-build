@@ -12,6 +12,11 @@
  * and its limit are added as they are on the table. Before migration 280a
  * the function does not exist: `null` tells the caller to run its plain
  * ILIKE, as before.
+ *
+ * The cost is bounded: the database searches the text of the newest articles
+ * up to 16 MiB in all (migration 379b; an older article is still found by
+ * its title and summary), and every caller takes a slot first
+ * (searchSlots.ts), so only a few searches run at one time.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';

@@ -7,7 +7,7 @@
  * nor that private job data is never requested for a blocked workspace.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // The dashboard's language and the visitors' languages
 // (usePlatformRegion().allowedLocales), which differ on WebYar since the
@@ -226,6 +226,14 @@ describe('AiKbBuilderTab — drafts and the articles made of them', () => {
     await show([draft('new', 'pending', null), draft('edited', 'accepted', 'draft')]);
     expect((await card('new')).textContent).toMatch(/Generated only · not in widget/);
     expect(screen.getByRole('button', { name: /Publish all to widget/i })).toBeTruthy();
+  });
+
+  it('while a scan runs another one cannot be started; once it ended it can', async () => {
+    await show([], { job: { status: 'generating' } });
+    expect((screen.getByRole('button', { name: /Start AI scan/i }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    await show([], { job: { status: 'partial' } });
+    expect((screen.getByRole('button', { name: /Start AI scan/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('a scan that found only pages drafted before says so', async () => {

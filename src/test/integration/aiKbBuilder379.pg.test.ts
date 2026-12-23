@@ -66,6 +66,7 @@ suite('AI knowledge builder: articles the team works on, pages already done', ()
   let config: never;
   let app: express.Express;
   let sb: never;
+  let processJob: typeof import('../../../worker/intelligence/processor.js').processJob;
   const q = async (sql: string, p: unknown[] = []) => (await chain.db.query(sql, p)).rows as Row[];
   const one = async (sql: string, p: unknown[] = []) => (await q(sql, p))[0];
   let ws = '';
@@ -89,6 +90,7 @@ suite('AI knowledge builder: articles the team works on, pages already done', ()
     sb = (await import('../../../server/supabase.js')).getServiceClient(config) as never;
     const { aiKbRouter } = await import('../../../server/routes/aiKb.js');
     const { knowledgeBaseRouter } = await import('../../../server/routes/knowledgeBase.js');
+    ({ processJob } = await import('../../../worker/intelligence/processor.js'));
     app = express();
     app.use(express.json());
     app.use((req, _res, next) => { (req as unknown as { serverConfig: unknown }).serverConfig = config; next(); });
@@ -217,7 +219,6 @@ suite('AI knowledge builder: articles the team works on, pages already done', ()
     const ABOUT = 'https://acme.test/about';
     const page = (body: string) => `<html><head><title>t</title></head><body>${body}</body></html>`;
     const scan = async (locale = 'en', snapshot?: Row) => {
-      const { processJob } = await import('../../../worker/intelligence/processor.js');
       const job = await newJob(locale, snapshot);
       await processJob(sb, {} as never, job as never);
       return one(`SELECT * FROM public.ai_kb_jobs WHERE id = $1`, [job.id]);
@@ -243,6 +244,31 @@ suite('AI knowledge builder: articles the team works on, pages already done', ()
         .toEqual([{ url: HOME, status: 'skipped' }, { url: ABOUT, status: 'skipped' }]);
       const usage = await one(`SELECT event_type, metadata FROM public.ai_kb_usage WHERE job_id = $1 AND event_type LIKE 'job_%'`, [second.id]);
       expect(usage).toMatchObject({ event_type: 'job_completed', metadata: { completion_reason: 'no_new_pages', duplicates_skipped: 2 } });
+    });
+
+    it('two scans of one workspace run one after the other, so neither misses the other\'s drafts', async () => {
+      const { DbJobQueueProvider } = await import('../../../server/services/ai-kb/queue.js');
+      const queue = new DbJobQueueProvider(sb);
+      const other = randomUUID();
+      await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Other', $2, $3)`, [other, `other-${other.slice(0, 8)}`, who.userId]);
+      const queued = async (workspaceId: string, minutesAgo: number) => String((await one(
+        `INSERT INTO public.ai_kb_jobs (workspace_id, source_kind, source_domain, plan_snapshot, created_at)
+         VALUES ($1, 'workspace_domain', 'acme.test', '{"maxPages":10,"maxDepth":1,"maxArticles":10}', now() - $2::int * interval '1 minute') RETURNING id`,
+        [workspaceId, minutesAgo])).id);
+      const first = await queued(ws, 3);
+      const second = await queued(ws, 2);
+      const theirs = await queued(other, 1);
+
+      const claimed = await queue.claimNext('worker');
+      expect(claimed?.id).toBe(first);
+      expect((await queue.claimNext('worker'))?.id).toBe(theirs);
+      expect(await queue.claimNext('worker')).toBeNull();
+
+      await processJob(sb, {} as never, claimed as never);
+      const next = await queue.claimNext('worker');
+      expect(next?.id).toBe(second);
+      await processJob(sb, {} as never, next as never);
+      expect(site.generated).toEqual([HOME, ABOUT]);
     });
 
     it('only a new page is generated, and that scan is complete, not partial', async () => {

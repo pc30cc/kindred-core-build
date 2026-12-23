@@ -169,12 +169,15 @@ export default function AiKbBuilderTab() {
 
   const src = state.kind === 'ready' || state.kind === 'upgrade_required' ? state.source : null;
 
+  /** A scan is waiting or under way (its progress shows below): another one now would only find the same pages. */
+  const scanning = !!activeJob && !['completed','partial','failed','canceled'].includes(activeJob.status);
+
   // Poll while a job is running.
   useEffect(() => {
-    if (!activeJob || ['completed','partial','failed','canceled'].includes(activeJob.status)) return;
+    if (!scanning) return;
     const id = setInterval(refresh, 4000);
     return () => clearInterval(id);
-  }, [activeJob, refresh]);
+  }, [activeJob, scanning, refresh]);
 
   const startScan = async () => {
     if (!workspace?.id) return;
@@ -452,7 +455,7 @@ export default function AiKbBuilderTab() {
         )}
         <Button
           onClick={startScan}
-          disabled={busy || blocked || noDomain || limitReached}
+          disabled={busy || scanning || blocked || noDomain || limitReached}
           className="gap-2"
           title={disabledReason || undefined}
         >

@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- the provider payloads and test doubles are intentionally untyped. */
 /**
  * A tap on a button of WhatsApp or Instagram comes back as an id, with no
  * text of its own. The bot's inline buttons carry an id of ours (`tg:…`) and

@@ -28,31 +28,44 @@ function shortMessageId(wamid: string): number {
 /** Message types the customer sent and WhatsApp, or this mapper, has no content for. */
 const UNSHOWN_TYPES = new Set(['unsupported', 'unknown', 'interactive']);
 
+/** The parts of a Cloud API message read below, besides its text and media. */
+type WhatsAppShared = {
+  type?: string;
+  location?: { latitude?: unknown; longitude?: unknown; name?: string; address?: string };
+  contacts?: Array<{ name?: { formatted_name?: string }; phones?: Array<{ phone?: string }> }>;
+  order?: {
+    text?: string;
+    product_items?: Array<{ product_retailer_id?: string; quantity?: number; item_price?: number; currency?: string }>;
+  };
+};
+
+const listOf = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+
 /** The text of an order placed from a catalogue: the note, then its lines. */
-function orderText(order: any): string | null {
-  const items: any[] = Array.isArray(order?.product_items) ? order.product_items : [];
-  const lines = items.map((item) => {
-    const price = item?.item_price != null ? ` (${[item.item_price, item.currency].filter(Boolean).join(' ')})` : '';
-    return `🛒 ${item?.quantity ?? 1} × ${item?.product_retailer_id ?? ''}${price}`;
+function orderText(order: WhatsAppShared['order']): string | null {
+  const lines = listOf(order?.product_items).map((item) => {
+    const price = item.item_price != null ? ` (${[item.item_price, item.currency].filter(Boolean).join(' ')})` : '';
+    return `🛒 ${item.quantity ?? 1} × ${item.product_retailer_id ?? ''}${price}`;
   });
   return [order?.text, ...lines].filter(Boolean).join('\n') || null;
 }
 
 /** A place, contact cards or a message without content, under Telegram's names (sharedContent.ts). */
-function sharedContent(message: any): Record<string, unknown> {
-  if (message?.location) {
+function sharedContent(message: WhatsAppShared): Record<string, unknown> {
+  if (message.location) {
     const { latitude, longitude, name, address } = message.location;
     return { location: { latitude: Number(latitude), longitude: Number(longitude) }, venue: { title: name, address } };
   }
-  if (Array.isArray(message?.contacts)) {
+  const cards = listOf(message.contacts);
+  if (cards.length) {
     return {
-      contact: message.contacts.map((card: any) => ({
-        first_name: card?.name?.formatted_name,
-        phone_number: (Array.isArray(card?.phones) ? card.phones : []).map((entry: any) => entry?.phone).filter(Boolean).join(', '),
+      contact: cards.map((card) => ({
+        first_name: card.name?.formatted_name,
+        phone_number: listOf(card.phones).map((entry) => entry.phone).filter(Boolean).join(', '),
       })),
     };
   }
-  return UNSHOWN_TYPES.has(String(message?.type ?? '')) ? { [UNSUPPORTED_CONTENT]: true } : {};
+  return UNSHOWN_TYPES.has(message.type ?? '') ? { [UNSUPPORTED_CONTENT]: true } : {};
 }
 
 /**

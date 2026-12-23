@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- the provider payloads and test doubles are intentionally untyped. */
 /**
  * What a customer sends that is neither text nor a file reaches the team as a
  * message that says what it is: a place with a map link, a contact card, a

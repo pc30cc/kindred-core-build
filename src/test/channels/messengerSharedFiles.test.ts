@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- the provider payloads and test doubles are intentionally untyped. */
 /**
  * Several files in one message of a customer. The shared update holds one
  * file, as Telegram's does (an album is one update per file), so a message of

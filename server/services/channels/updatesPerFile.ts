@@ -21,7 +21,7 @@ export function updatesPerFile(input: {
   message: Record<string, unknown>;
   text: string | null;
   files: SharedFile[];
-}): Array<Record<string, any>> {
+}): Array<{ update_id: string; message: Record<string, unknown> }> {
   const [first, ...others] = input.files;
   if (!first && !input.text) return [];
   return [

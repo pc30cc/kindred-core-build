@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- the provider payloads and test doubles are intentionally untyped. */
 /**
  * A list longer than a messenger can show on one screen: every entry of the
  * FAQ and every department stays reachable, page by page, and "back" is on

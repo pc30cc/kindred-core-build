@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- the provider payloads and test doubles are intentionally untyped. */
 /**
  * The department a customer picks in a bot channel's menu is saved on their
  * own conversation, on every such channel: the thread is named by the channel

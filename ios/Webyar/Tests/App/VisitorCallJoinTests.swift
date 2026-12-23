@@ -128,6 +128,21 @@ final class VisitorCallJoinTests: XCTestCase {
         XCTAssertEqual(asks, 1, "the join asked for its token")
     }
 
+    /// `ScriptedAPI`'s token names no server.
+    func testACallWithNoServerAddressEndsForTheServerToo() async {
+        let (call, api) = await run(joined: true, .never)
+        for _ in 0..<300 where call.phase.isLive {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(call.phase, .ended(.failed("no_server_url")))
+        var hungUp = await api.hungUp
+        for _ in 0..<300 where hungUp.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+            hungUp = await api.hungUp
+        }
+        XCTAssertEqual(hungUp, ["session-1"], "the visitor is not left waiting for this phone")
+    }
+
     func testTheOperatorIsToldWhyInItsOwnWords() {
         let outcome = CallOutcome.failed(CallSession.colleagueCallReason)
         XCTAssertEqual(outcome.title(.en), Str.callEndedForColleagueCall(.en))

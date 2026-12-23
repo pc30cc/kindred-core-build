@@ -244,7 +244,7 @@ final class CallSession {
 
             // RESPOK never joins a call on a WebYar server, whatever its own names (`AppBrand`).
             guard let url = credentials.signallingURL, AppBrand.accepts(url) else {
-                phase = .ended(.failed("no_server_url"))
+                await finish(.failed("no_server_url"))
                 return
             }
 

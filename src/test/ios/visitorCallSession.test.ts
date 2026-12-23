@@ -8,6 +8,7 @@
  *   the room with the operator; a visitor who never arrives ends it;
  * - the loudspeaker is what the button says from the first second, whatever
  *   the call before it chose (LiveKit keeps that choice for the whole app);
+ * - a join that cannot go on ends through `finish`, which tells the server;
  *
  * There is no Xcode here: the sources are read as text; CI's ios.yml builds
  * them, and ios/Webyar/Tests/App/VisitorCallJoinTests.swift runs the joins
@@ -85,5 +86,12 @@ describe('a visitor call on the iPhone starts on the loudspeaker its button show
     const set = JOIN.indexOf('AudioManager.shared.isSpeakerOutputPreferred = isSpeakerOn');
     expect(set).toBeGreaterThan(-1);
     expect(set).toBeLessThan(JOIN.indexOf('room.connect('));
+  });
+});
+
+describe('a visitor call on the iPhone that cannot be joined', () => {
+  it('ends through finish, never by setting the phase alone', () => {
+    expect(JOIN).toContain('await finish(.failed("no_server_url"))');
+    expect(JOIN).not.toContain('phase = .ended');
   });
 });

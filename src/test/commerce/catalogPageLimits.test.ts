@@ -9,7 +9,9 @@
  *     server error half way) is read in five smaller ones. The cursor keeps
  *     counting pages of fifty, so nothing is skipped or read twice;
  *   - a run stops for the next shop once its time is used, however few pages
- *     that was.
+ *     that was;
+ *   - a walk ends: at an empty page that promises more, at 200,000 products
+ *     read, and at 200,000 products kept.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -19,6 +21,8 @@ let cursorWrites: Row[] = [];
 let jobUpdates: Row[] = [];
 let indexed: string[] = [];
 let cursorRow: Row | null = null;
+/** Products of the shop already in the index. */
+let kept = 0;
 
 function fakeClient() {
   const make = (table: string) => {
@@ -36,7 +40,7 @@ function fakeClient() {
       }),
       then: (resolve: (r: Row) => unknown) => {
         if (table === 'commerce_sync_jobs' && patch) jobUpdates.push(patch);
-        return resolve({ data: null, error: null, count: 0 });
+        return resolve({ data: null, error: null, count: table === 'commerce_products' ? kept : null });
       },
     });
     return b;
@@ -54,8 +58,9 @@ const { runSyncJobOnce } = await import('../../../server/services/commerce/sync.
 const { commerceHttpRequest } = await import('../../../server/services/commerce/httpClient.js');
 
 const CONFIG = {} as Parameters<typeof runSyncJobOnce>[0];
-const job = (): Parameters<typeof runSyncJobOnce>[1] => ({
-  id: 'job-1', workspace_id: 'ws-1', connection_id: 'conn-1', job_type: 'manual_resync', status: 'running', attempts: 1, max_attempts: 5,
+type SyncJob = Parameters<typeof runSyncJobOnce>[1];
+const job = (over: Partial<SyncJob> = {}): SyncJob => ({
+  id: 'job-1', workspace_id: 'ws-1', connection_id: 'conn-1', job_type: 'manual_resync', status: 'running', attempts: 1, max_attempts: 5, ...over,
 });
 
 /** The shop: `count` products, each `weight` bytes of the export. */
@@ -70,7 +75,7 @@ const ids = (from: number, to: number) => Array.from({ length: Math.max(0, to - 
 
 const realFetch = globalThis.fetch;
 beforeEach(() => {
-  cursorWrites = []; jobUpdates = []; indexed = []; cursorRow = null; asked = [];
+  cursorWrites = []; jobUpdates = []; indexed = []; cursorRow = null; kept = 0; asked = [];
   shop = { count: 60, weight: 0 };
   trouble = () => null;
   globalThis.fetch = vi.fn(async (url: string) => {
@@ -168,5 +173,65 @@ describe('a run’s time', () => {
     expect(asked.map((a) => a.page)).toEqual([1, 2, 3]);
     expect(jobUpdates).toEqual([{ status: 'queued', attempts: 0 }]);
     expect(cursorWrites[cursorWrites.length - 1].page).toBe(4);
+  });
+});
+
+describe('a walk that would not end', () => {
+  const endless = () => json({ products: [], has_more: true });
+  const at = (page: number) => ({ page, modified_after: null, sweep_epoch: '2026-09-20T20:00:00.000Z', after_cursor: '2026-09-20T20:00:00.000Z' });
+
+  it('stops at an empty page that promises more, and does not move on from it', async () => {
+    trouble = endless;
+    await runSyncJobOnce(CONFIG, job());
+    expect(asked).toEqual([{ page: 1, perPage: 50 }]);
+    expect(cursorWrites).toEqual([]);
+    expect(jobUpdates).toHaveLength(1);
+    expect(jobUpdates[0]).toMatchObject({ status: 'running', leased_by: null, last_error_code: 'commerce_invalid_response' });
+  });
+
+  it('is given up when that page stays empty', async () => {
+    trouble = endless;
+    await runSyncJobOnce(CONFIG, job({ attempts: 5 }));
+    expect(jobUpdates[0]).toMatchObject({ status: 'dead_letter', last_error_code: 'commerce_invalid_response' });
+  });
+
+  it('reads 200,000 products at most', async () => {
+    shop = { count: 1_000_000, weight: 0 };
+    cursorRow = at(4_000);
+    await runSyncJobOnce(CONFIG, job());
+    expect(asked).toEqual([{ page: 4_000, perPage: 50 }]);
+    expect(jobUpdates).toHaveLength(1);
+    expect(jobUpdates[0]).toMatchObject({ status: 'dead_letter', last_error_code: 'catalog_too_large' });
+
+    // The periodic pass does not start it over; a sync somebody asks for does.
+    cursorRow = cursorWrites[cursorWrites.length - 1];
+    asked = []; jobUpdates = [];
+    await runSyncJobOnce(CONFIG, job({ job_type: 'reconciliation' }));
+    expect(asked).toEqual([]);
+    expect(jobUpdates[0]).toMatchObject({ status: 'dead_letter', last_error_code: 'catalog_too_large' });
+
+    shop = { count: 60, weight: 0 };
+    asked = []; jobUpdates = [];
+    await runSyncJobOnce(CONFIG, job({ job_type: 'manual_resync' }));
+    expect(asked.map((a) => a.page)).toEqual([1, 2]);
+    expect(jobUpdates).toEqual([{ status: 'succeeded' }]);
+  });
+
+  it('takes at most fifty products from a page', async () => {
+    trouble = () => json({ products: Array.from({ length: 5_000 }, (_, i) => ({ externalId: String(i + 1), title: 'P' })), has_more: false });
+    await runSyncJobOnce(CONFIG, job());
+    expect(indexed).toEqual(ids(1, 50));
+  });
+
+  it('adds nothing to an index that already keeps more than 200,000 of its products', async () => {
+    kept = 200_001;
+    await runSyncJobOnce(CONFIG, job({ job_type: 'incremental_sync' }));
+    expect(asked).toEqual([]);
+    expect(jobUpdates[0]).toMatchObject({ status: 'dead_letter', last_error_code: 'catalog_too_large' });
+
+    kept = 200_000;
+    jobUpdates = [];
+    await runSyncJobOnce(CONFIG, job({ job_type: 'incremental_sync' }));
+    expect(jobUpdates).toEqual([{ status: 'succeeded' }]);
   });
 });

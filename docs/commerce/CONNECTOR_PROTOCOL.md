@@ -182,6 +182,13 @@ does not (migration 378).
   the store cannot deliver in one answer (too big, too slow, a 5xx other than
   503) is read as five of `per_page=10`, and so are the pages after it in that
   run. The cursor counts pages of 50 either way.
+- **Turns**: the worker reads one shop at a time, at most 20 pages or about
+  two minutes a run; a job with pages left goes behind the shops waiting
+  (migration 378c), so one large catalogue never holds up the others.
+- **An end to every walk**: a page without products that promises more is a
+  failed attempt (`commerce_invalid_response`), and a shop may bring 200,000
+  products at most: past that its job ends as `catalog_too_large` and only a
+  sync somebody asks for starts the walk over.
 - **Incremental sync / reconciliation**: bounded query by
   `modified_after=<last_cursor>`, not a full catalog re-read.
 - **Removal by a full sync**: a full sync ("Sync now", or a first sync)

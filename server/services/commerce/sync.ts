@@ -20,6 +20,13 @@ import { catalogExportPaths, PAGE_SIZE, SMALL_PAGE_SIZE } from './catalogPaths.j
 const MAX_PAGES_PER_RUN = 20; // bounds one worker tick to <= 1000 products
 /** A run hands the worker back after this long, between two pages: a slow store takes a turn, not the queue. */
 const MAX_RUN_MS = 120_000;
+/**
+ * The most a store may bring: one walk reads this many pages, and a
+ * connection keeps this many products (200,000). A store decides for itself
+ * how many pages follow, so the end of a walk cannot be left to it alone.
+ */
+const MAX_CATALOG_PAGES = 4_000;
+const MAX_CATALOG_PRODUCTS = MAX_CATALOG_PAGES * PAGE_SIZE;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_DELAY_MS = 30_000;
 const RETRY_MAX_DELAY_MS = 15 * 60_000;
@@ -102,7 +109,7 @@ async function fetchProductPage(
   // plugin's answer, and reading it as "no products" would end a full walk
   // there and sweep whatever it had not met.
   if (!Array.isArray(body.products)) throw new CommerceError('commerce_invalid_response', 'catalog export without a product list');
-  return { products: body.products, hasMore: body.has_more === true };
+  return { products: body.products.slice(0, PAGE_SIZE), hasMore: body.has_more === true };
 }
 
 /**
@@ -241,6 +248,15 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
     return;
   }
 
+  const { count: keptProducts } = await sb
+    .from('commerce_products')
+    .select('id', { count: 'exact', head: true })
+    .eq('connection_id', job.connection_id);
+  if ((keptProducts ?? 0) > MAX_CATALOG_PRODUCTS) {
+    await failJob(config, job, 'catalog_too_large', true);
+    return;
+  }
+
   const cursorType = 'products';
   // `sweep_epoch` arrives with migration 198. The migration workflow runs on
   // its own trigger and skips silently when DATABASE_URL is unset, so the
@@ -305,7 +321,9 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   const modifiedAfter = isIncrementalJob ? storedWatermark : null;
   let page = 1;
   if (storedPage > 1) {
-    if (!isIncrementalJob) page = storedWatermark === null ? storedPage : 1;
+    // A walk that ended at MAX_CATALOG_PAGES starts over when somebody asks for
+    // a sync (the shop may have been tidied since), never on its own.
+    if (!isIncrementalJob) page = storedWatermark === null && storedPage <= MAX_CATALOG_PAGES ? storedPage : 1;
     else page = storedWatermark === null || storedWalkStart ? storedPage : 1;
   }
 
@@ -356,8 +374,18 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
         console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
         return;
       }
+      if (page > MAX_CATALOG_PAGES) {
+        console.warn('[commerce.sync] catalogue larger than a walk may be, stopped', { jobId: job.id, connectionId: job.connection_id });
+        await failJob(config, job, 'catalog_too_large', true);
+        return;
+      }
       const pageRequestedAt = new Date().toISOString();
       const { products, hasMore: more } = await readPage(page);
+      // An export never says this (the pages are counted from the products), and
+      // following it would ask for one empty page after another without end.
+      if (more && !products.length) {
+        throw new CommerceError('commerce_invalid_response', `catalog export: page ${page} is empty but promises more`);
+      }
 
       const listed = products.map(normalizeWooCommerceProduct).filter((product) => product !== null);
       const seen = listed.map((product) => product.externalId);

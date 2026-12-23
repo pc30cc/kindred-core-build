@@ -16,7 +16,7 @@
  * Only the model, the billing Run, the realtime publisher, the routing and
  * the settings / platform reads are stand-ins.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb, type Row } from '../conversations/fakeServiceDb';
 import { makeAIResponse, makeBuiltQuery, makeHybridResult, makeHybridSource, makeSettings } from './helpers/engineFixtures.js';
 import { AiBillingError } from '../../../server/services/ai-billing/errors.js';
@@ -105,16 +105,14 @@ vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
 }));
 vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({ buildRetrievalQuery: async () => makeBuiltQuery() }));
 vi.mock('../../../server/services/ai-agent/workspaceContext.js', () => ({ loadWorkspaceContext: async () => null }));
-vi.mock('../../../server/services/ai-agent/coalescing.js', () => ({
-  noteVisitorMessage: () => undefined,
-  coalesceVisitorBurst: async () => ({ proceed: true, waitedMs: 0, supersededByMessageId: null }),
-}));
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
 const { commitNeedsHuman, markAiManaged, markNeedsHuman } = await import('../../../server/services/ai-agent/handoffState.js');
 const { containsCompletionClaim } = await import('../../../server/services/ai-agent/actions/index.js');
 const { pickActionNotDone } = await import('../../../server/services/ai-agent/engine/helpers.js');
 const { endConversationThread } = await import('../../../server/services/conversationLifecycle.js');
+// A handoff loads the pre-chat rules on its first use: not on a test's clock.
+await import('../../../server/services/widget/prechatEffective.js');
 
 const CONFIG = {} as never;
 const WS = 'ws-1';
@@ -160,7 +158,10 @@ async function visitor(text: string) {
   return maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: String(conv.id), visitorMessageId: String(row.id), question: text, locale: 'en' });
 }
 
+afterAll(() => { vi.unstubAllEnvs(); });
+
 beforeEach(() => {
+  vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '0');
   clock = 0;
   h.db = createFakeServiceDb();
   h.db.now = at;
@@ -519,6 +520,24 @@ describe('the pause after a human reply', () => {
     conv.assigned_to = SARA;
     expect(await visitor('And on Sunday?')).toMatchObject({ action: 'suggested' });
     expect(aiLines()).toEqual([]);
+  });
+});
+
+describe('messages sent right after each other', () => {
+  const send = (row: Row) => maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question: String(row.body ?? ''), locale: 'en' });
+
+  it('a second line takes the first one\'s turn; a photo without a word does not', async () => {
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '20');
+    const first = send(say('contact', 'Hello'));
+    const second = send(say('contact', 'Where is my order?'));
+    expect(await first).toMatchObject({ reason: 'superseded_by_newer_message' });
+    expect(await second).toMatchObject({ action: 'replied' });
+
+    const question = send(say('contact', 'And is this the right box?'));
+    const photo = send(say('contact', null, { attachments: 1 }));
+    expect(await question).toMatchObject({ action: 'replied' });
+    expect(await photo).toMatchObject({ action: 'skipped', reason: 'empty_question' });
+    expect(aiLines()).toHaveLength(2);
   });
 });
 

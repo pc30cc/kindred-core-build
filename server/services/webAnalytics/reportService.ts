@@ -446,28 +446,48 @@ export interface SiteStructureNode {
   children: SiteStructureNode[];
 }
 
+/**
+ * How deep the tree goes and how many nodes it holds. The addresses come from
+ * visitors' browsers, so the site itself bounds neither. A page past either
+ * bound counts on the last level it has in the tree, and the answer says so
+ * (`truncated`).
+ */
+const MAX_TREE_DEPTH = 12;
+const MAX_TREE_NODES = 5_000;
+
 export async function getSiteStructure(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ root: SiteStructureNode; truncated: boolean }> {
   const { pageViews, truncatedPageViews } = await loadRangeData(config, workspaceId, range);
 
-  const root: SiteStructureNode = { segment: '/', path: '/', views: 0, children: [] };
-  const nodeByPath = new Map<string, SiteStructureNode>([['/', root]]);
-
+  const viewsByPath = new Map<string, number>();
   for (const pv of pageViews) {
-    const normalized = normalizePath(pv.url);
-    root.views += 1;
-    if (normalized === '/') continue;
-    const segments = normalized.split('/').filter(Boolean);
+    const path = normalizePath(pv.url);
+    viewsByPath.set(path, (viewsByPath.get(path) || 0) + 1);
+  }
+
+  const root: SiteStructureNode = { segment: '/', path: '/', views: pageViews.length, children: [] };
+  const nodeByPath = new Map<string, SiteStructureNode>();
+  let truncated = truncatedPageViews;
+
+  // The most viewed pages first: they are the ones listed when not all are.
+  for (const [pagePath, views] of [...viewsByPath].sort((a, b) => b[1] - a[1])) {
+    // Read only as far as the tree goes (twice that, for empty segments).
+    const segments = pagePath.split('/', MAX_TREE_DEPTH * 2 + 2).filter(Boolean);
+    if (segments.length > MAX_TREE_DEPTH) truncated = true;
     let currentPath = '';
     let parent = root;
-    for (const segment of segments) {
+    for (const segment of segments.slice(0, MAX_TREE_DEPTH)) {
       currentPath += `/${segment}`;
       let node = nodeByPath.get(currentPath);
       if (!node) {
+        if (nodeByPath.size >= MAX_TREE_NODES) {
+          truncated = true;
+          break;
+        }
         node = { segment, path: currentPath, views: 0, children: [] };
         nodeByPath.set(currentPath, node);
         parent.children.push(node);
       }
-      node.views += 1;
+      node.views += views;
       parent = node;
     }
   }
@@ -478,7 +498,7 @@ export async function getSiteStructure(config: ServerConfig, workspaceId: string
   };
   sortChildren(root);
 
-  return { root, truncated: truncatedPageViews };
+  return { root, truncated };
 }
 
 // ─── Possible 404s ──────────────────────────────────────────────────────

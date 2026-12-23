@@ -717,20 +717,17 @@ function SiteStructureView({ workspaceId, range }: { workspaceId: string; range:
   const { data, isLoading } = useWebAnalyticsSiteStructure(workspaceId, range);
 
   return (
-    <Card>
-      <CardHeader><CardTitle className="text-base">{t('seo.nav.item.siteStructure')}</CardTitle></CardHeader>
-      <CardContent>
-        {isLoading ? (
-          <SkeletonTable rows={6} columns={1} />
-        ) : !data?.root || data.root.views === 0 ? (
-          <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>
-        ) : (
-          <div>
-            {data.root.children.map((child) => <SiteStructureNodeRow key={child.path} node={child} depth={0} />)}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <ReportCard title={t('seo.nav.item.siteStructure')} truncated={data?.truncated}>
+      {isLoading ? (
+        <SkeletonTable rows={6} columns={1} />
+      ) : !data?.root || data.root.views === 0 ? (
+        <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>
+      ) : (
+        <div>
+          {data.root.children.map((child) => <SiteStructureNodeRow key={child.path} node={child} depth={0} />)}
+        </div>
+      )}
+    </ReportCard>
   );
 }
 

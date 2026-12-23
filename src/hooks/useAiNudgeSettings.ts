@@ -39,7 +39,8 @@ export interface AiNudgeStats {
   nudgesGenerated: number;
   topTopics: { topic: string; count: number }[];
   topPages: { page: string; count: number }[];
-  aiUsage: { costUsd: number; chargeIrr: number; runs: number };
+  /** What the workspace was charged, in its account's currency (`IRR` reads as Toman); null when it cannot be told. */
+  aiUsage: { charge: number | null; currency: string | null; runs: number };
 }
 
 function url(workspaceId: string, suffix = ''): string {

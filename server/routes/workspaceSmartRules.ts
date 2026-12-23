@@ -18,6 +18,8 @@ import {
   SMART_SNAPSHOT_CONFIG_KEYS,
 } from '../../src/lib/widget/smartRules.js';
 import { resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
+import { accountCurrency } from '../services/billing/account/index.js';
+import { aiWalletRate } from '../services/billing/account/aiPacks.js';
 import { evaluateAiProactiveEligibility, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
 
 export const workspaceSmartRulesRouter = Router();
@@ -321,7 +323,9 @@ workspaceSmartRulesRouter.patch('/:workspaceId/ai-nudge-settings', async (req, r
   }
 });
 
-// GET /api/workspaces/:workspaceId/ai-nudge-settings/stats — 30-day lifecycle counters + AI usage/cost.
+// GET /api/workspaces/:workspaceId/ai-nudge-settings/stats — 30-day lifecycle counters, and what the
+// workspace was charged for the AI, in its account's currency. The provider's cost is never answered
+// (aiBilling.ts: a workspace sees final numbers only).
 workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
@@ -330,7 +334,7 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-    const [{ data: events }, { data: nudges }, { data: runs }] = await Promise.all([
+    const [{ data: events }, { data: nudges }, { data: runs, error: runsError }, currency] = await Promise.all([
       // Up to the same bounds as before, page by page: the data layer caps a
       // single read at DATABASE_MAX_ROWS (1000).
       readRows<{ id: string; event_type: string }>((from, to) => sb.from('widget_smart_events').select('id, event_type, ai_nudge_id')
@@ -339,9 +343,10 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
       readRows<{ id: string; topic?: string | null; page_path?: string | null }>((from, to) => sb.from('widget_ai_nudges').select('id, topic, page_path, status')
         .eq('workspace_id', workspaceId).gte('created_at', since)
         .order('id', { ascending: true }).range(from, to), 2000),
-      readRows<{ id: string; provider_cost_usd?: unknown; customer_charge_irr?: unknown }>((from, to) => sb.from('ai_runs').select('id, customer_charge_irr, provider_cost_usd')
+      readRows<{ id: string; customer_charge_irr?: unknown }>((from, to) => sb.from('ai_runs').select('id, customer_charge_irr')
         .eq('workspace_id', workspaceId).eq('entry_point', 'proactive_nudge').gte('created_at', since)
         .order('id', { ascending: true }).range(from, to), 5000),
+      accountCurrency(config, workspaceId).catch(() => null),
     ]);
     const counters = { shown: 0, dismissed: 0, cta_clicked: 0, widget_opened: 0, conversation_started: 0 };
     for (const row of (events || []) as Array<{ event_type: string }>) {
@@ -353,18 +358,17 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
       if (n.topic) topicCounts[n.topic] = (topicCounts[n.topic] || 0) + 1;
       if (n.page_path) pageCounts[n.page_path] = (pageCounts[n.page_path] || 0) + 1;
     }
-    let costUsd = 0;
     let chargeIrr = 0;
-    for (const r of (runs || []) as Array<{ provider_cost_usd?: unknown; customer_charge_irr?: unknown }>) {
-      costUsd += Number(r.provider_cost_usd) || 0;
-      chargeIrr += Number(r.customer_charge_irr) || 0;
-    }
+    for (const r of runs) chargeIrr += Number(r.customer_charge_irr) || 0;
+    // The AI wallet counts in IRR; without a rate (or a whole read) no amount is answered.
+    const rate = currency && !runsError ? await aiWalletRate(config, currency) : null;
+    const charge = rate === null ? null : Math.round((chargeIrr / rate) * 1e6) / 1e6;
     res.json({
       counters,
       nudgesGenerated: (nudges || []).length,
       topTopics: Object.entries(topicCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([topic, count]) => ({ topic, count })),
       topPages: Object.entries(pageCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([page, count]) => ({ page, count })),
-      aiUsage: { costUsd, chargeIrr, runs: (runs || []).length },
+      aiUsage: { charge, currency, runs: runs.length },
     });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });

@@ -17,8 +17,10 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { Sparkles, Wand2 } from 'lucide-react';
 import {
   useAiNudgeSettings, useSaveAiNudgeSettings, useAiNudgeStats, useAiNudgePreview,
-  type AiProactiveMode,
+  type AiNudgeStats, type AiProactiveMode,
 } from '@/hooks/useAiNudgeSettings';
+import { formatAmountForEdition } from '@/lib/money';
+import { isRialCurrency } from '../../../../../shared/edition';
 
 export interface AiProactiveNudgeCardProps {
   workspaceId: string | undefined;
@@ -27,8 +29,15 @@ export interface AiProactiveNudgeCardProps {
 
 const MODES: AiProactiveMode[] = ['conservative', 'balanced', 'active'];
 
+/** What the AI cost this workspace, as its bills read it: Toman in Iran, else the account's currency (a small sum keeps its decimals). */
+function chargeText({ charge, currency }: AiNudgeStats['aiUsage'], locale: string): string {
+  if (charge === null || !currency) return '—';
+  if (isRialCurrency(currency)) return formatAmountForEdition(charge, currency, locale);
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 4 }).format(charge);
+}
+
 export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: AiProactiveNudgeCardProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const { data, isLoading } = useAiNudgeSettings(workspaceId);
   const save = useSaveAiNudgeSettings(workspaceId);
   const { data: stats } = useAiNudgeStats(workspaceId);
@@ -259,7 +268,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                     <StatTile label={t('widgetPage.smart.ai.stats.ctaClicked')} value={stats.counters.cta_clicked} />
                     <StatTile label={t('widgetPage.smart.stats.dismissed' as any)} value={stats.counters.dismissed} />
                     <StatTile label={t('widgetPage.smart.stats.conversations')} value={stats.counters.conversation_started} />
-                    <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={`$${stats.aiUsage.costUsd.toFixed(3)}`} />
+                    <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={chargeText(stats.aiUsage, locale)} />
                   </div>
                   {stats.topTopics.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">

@@ -494,11 +494,10 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   ].filter(Boolean).join('\n');
   const systemPrompt = `${baseSystem}\n${operatorFraming}`;
 
-  const baseUser = e7_buildUserPrompt(inputMessage, enginePromptSources, {
-    decisionType: strategy.decisionType,
-    clarificationHint: strategy.clarificationHint,
-    safeGuidanceTopic: strategy.safeGuidanceTopic,
-  }, {
+  // The whole strategy, as a visitor's turn passes it: a weak match is not
+  // presented as a partial answer, and sources that disagree say so.
+  const baseUser = e7_buildUserPrompt(inputMessage, enginePromptSources, strategy, {
+    conflictDetected: strategy.conflictDetected,
     // The draft follows the owner's clarifying-question switch, as the
     // system prompt above does (clarification.ts).
     clarifyingQuestionAllowed: resolveClarificationPolicy(settings, 0).canAskNow,

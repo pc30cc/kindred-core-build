@@ -31,6 +31,30 @@ const UNSURE_PATTERNS: RegExp[] = [
 ];
 
 /**
+ * A reply that says it has no (confirmed) information, in the words the
+ * prompt asks for (prompt.ts, the unverified directive). Wider than
+ * UNSURE_PATTERNS, which send a visitor's turn to a person: these only tell
+ * the test tools what a reply was. Blanks and half-spaces are one blank here.
+ */
+const NO_INFORMATION_PATTERNS: RegExp[] = [
+  // English
+  /\b(?:i|we)\b[^.!?\n]{0,30}\b(?:don['’]?t|do not|can['’]?t|cannot|couldn['’]?t|could not|unable to|not able to) (?:\w+ ){0,2}(?:(?:have|find|see|locate|provide)\b[^.!?\n]{0,60}\b(?:information|info|details?|data|answers?)|confirm|verify|know)\b/i,
+  /\b(?:there(?:['’]s| is| are)|have|has) no (?:\w+ ){0,2}(?:information|info|details?|data)\b(?! (?:is |are )?(?:needed|required|necessary)\b)/i,
+  // Persian
+  /(?<!\p{L})(?:اطلاع|جزئیات|پاسخ|داده)(?: ?(?:ات|ای|ها|های|هایی|ی))*(?!\p{L})[^.!؟?\n]{0,80}(?<!\p{L})(?:ندار(?:م|یم)|وجود ندارد|(?:در دسترس|موجود) (?:نیست|ندار(?:م|یم))|(?:پیدا|یافت) (?:نشد|نکرد(?:م|یم))|نیافت(?:م|یم))(?!\p{L})/u,
+  /نمی ?توان(?:م|یم)[^.!؟?\n]{0,40}(?:تأیید|تایید|تائید)/,
+  /نمی ?دانیم/,
+  // Turkish
+  /(?<!\p{L})(?:bilgi|detay|veri|yanıt|cevap|cevab)\p{L}*[^.,!?\n]{0,60}(?<!\p{L})(?:yok(?:tur)?|bulunmuyor|bulunmamaktadır|mevcut değil(?:dir)?|bulamadı[mk]|sahip değil(?:im|iz)|veremiyor(?:um|uz))(?!\p{L})/iu,
+  /(?<!\p{L})(?:(?:doğrulayam|onaylayam)ıyor|(?:teyit edem|bilem)iyor|bilmiyor)(?:um|uz)(?!\p{L})/iu,
+];
+
+export function saysNoInformation(reply: string | null | undefined): boolean {
+  const wording = String(reply ?? '').replace(/[\s\u200c]+/g, ' ').trim();
+  return UNSURE_PATTERNS.some((re) => re.test(wording)) || NO_INFORMATION_PATTERNS.some((re) => re.test(wording));
+}
+
+/**
  * Strategy-aware post-validation (vNext §32).
  *
  * Honest uncertainty is the CORRECT answer when nothing verified was

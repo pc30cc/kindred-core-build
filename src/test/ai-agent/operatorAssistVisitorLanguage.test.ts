@@ -27,6 +27,8 @@ const h = vi.hoisted(() => ({
   workspaceRow: null as Record<string, unknown> | null,
   visitorText: 'سلام، سفارشم کجاست؟',
   prompts: [] as string[],
+  questions: [] as string[],
+  sources: null as unknown[] | null,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -73,7 +75,7 @@ vi.mock('../../../server/services/ai-agent/settings.js', () => ({
   getOrCreateSettings: async () => makeSettings({ allowed_locales: h.workspaceLocales, instructions: h.instructions }),
 }));
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
-  retrieveHybridSources: async () => makeHybridResult({ sources: [makeHybridSource()] }),
+  retrieveHybridSources: async () => makeHybridResult({ sources: (h.sources as never) ?? [makeHybridSource()] }),
 }));
 vi.mock('../../../server/services/ai-agent/answerStrategy.js', async (importOriginal) => {
   const actual = await importOriginal<any>();
@@ -86,8 +88,9 @@ vi.mock('../../../server/services/ai-billing/runContext.js', () => ({
 }));
 vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => ({ provider: 'openai', model: 'gpt-4o-mini' }),
-  executeAICompletion: async (_c: unknown, input: { systemPrompt: string }) => {
+  executeAICompletion: async (_c: unknown, input: { systemPrompt: string; prompt: string }) => {
     h.prompts.push(input.systemPrompt);
+    h.questions.push(input.prompt);
     return { text: 'draft', provider: 'openai', model: 'gpt-4o-mini' };
   },
 }));
@@ -182,5 +185,16 @@ describe("the draft follows the workspace's reply language", () => {
     h.workspaceLocales = ['en', 'tr'];
     h.workspaceRow = { default_locale: 'fa' };
     expect(await draftLanguage('en')).toBe('en');
+  });
+});
+
+describe('the draft is asked for with the strategy of a visitor’s turn', () => {
+  it('a source that is only a weak match is not presented as part of an answer', async () => {
+    h.sources = [makeHybridSource({ final_score: 0.29, keyword_score: 0.29, vector_score: 0.29 })];
+    h.questions.length = 0;
+    await draftLanguage('fa');
+    h.sources = null;
+    expect(h.questions[0]).toContain('No verified business information was retrieved for this turn.');
+    expect(h.questions[0]).not.toContain('only partially cover');
   });
 });

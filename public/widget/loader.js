@@ -2186,6 +2186,7 @@
             launcher: launcherEl,
             setUnread: setUnreadBadge,
             setOperatorTyping: setOperatorTyping,
+            onOpenState: syncOpenStateFromRuntime,
           });
           window.__gs_runtime._instance = instance;
           widgetApi = {

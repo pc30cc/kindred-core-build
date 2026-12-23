@@ -11449,16 +11449,15 @@
             if (msgsNow[vm].sender === 'visitor') { hasVisitorMsg = true; break; }
           }
           if (!hasVisitorMsg) {
-            // Switch to chat tab + open. Mirrors the public open() path so
-            // launcher state, focus, and unread clearing all behave normally.
-            shellStore.set({ activeTab: 'chat', isOpen: true });
-            if (panel) {
-              panel.removeAttribute('inert');
-              panel.setAttribute('aria-hidden', 'false');
-              panel.classList.add('visible');
+            // The public open() on the chat, quietly: nobody asked for it.
+            shellStore.set({ activeTab: 'chat' });
+            instance.open(true);
+            // The loader mirrors the open state after its own calls; this
+            // one it did not make (optional: an older loader has no such
+            // callback).
+            if (shell && typeof shell.onOpenState === 'function') {
+              try { shell.onOpenState(); } catch (_) { /* its own */ }
             }
-            if (launcher) launcher.classList.add('open');
-            notify.hideToast();
             renderBody();
           }
         }
@@ -11897,7 +11896,7 @@
     // ─── Public API back to loader ───
     // open/close/toggle ALWAYS return the real, final open state so the
     // loader never has to guess (no `isOpen = !isOpen` dual-state drift).
-    return {
+    var instance = {
       // Test-only surface. Published ONLY when the page opted into test
       // instrumentation before the runtime loaded (same gate as the epoch);
       // production embeds never get these handles.
@@ -12062,6 +12061,7 @@
         };
       },
     };
+    return instance;
   };
 
   // Bridge helpers mirrored on the namespace so the loader can reach them

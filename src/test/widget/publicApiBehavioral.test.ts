@@ -244,6 +244,29 @@ describe('loader.js public API — window.__gs queue + widgetApi', () => {
     expect(runtime.close).toHaveBeenCalled();
   });
 
+  it('an open of the runtime\'s own (an operator\'s first message) is an open like any other', async () => {
+    await bootLoader();
+    const runtime = installFakeRuntime();
+    let opens = 0;
+    (window as any).__gs.push(['onOpen', () => { opens++; }]);
+    (window as any).__gs.push(['open']);
+    await flush();
+    (window as any).__gs.push(['close']);
+    await flush();
+    expect(opens).toBe(1);
+
+    const shell = (window as any).__gs_runtime.init.mock.calls[0][1];
+    runtime._open = true;
+    shell.onOpenState();
+    expect(opens).toBe(2);
+    expect(shell.launcher.classList.contains('open')).toBe(true);
+    const state = await new Promise<any>((res) => (window as any).__gs.push(['getState', res]));
+    expect(state.open).toBe(true);
+    // Told again with nothing changed: no second event.
+    shell.onOpenState();
+    expect(opens).toBe(2);
+  });
+
   it('duplicate loader injection is a no-op and does not duplicate listeners', async () => {
     await bootLoader();
     const shellsAfterFirst = document.querySelectorAll('gs-widget').length;

@@ -213,6 +213,8 @@ export interface Harness {
   pollConversationId: () => string | null;
   /** Every count Core gave the launcher's badge (shell.setUnread). */
   unread: number[];
+  /** The panel's state each time Core told the loader it changed it (shell.onOpenState). */
+  openStates: boolean[];
   /** The public bus's events (`publicEvents: true`). */
   events: Array<{ name: string; payload: unknown }>;
   releaseKbSearch: () => void;
@@ -282,6 +284,7 @@ export function boot(opts: BootOptions = {}): Harness {
   let pollConvHook: ((cid: string, status?: string) => void) | null = null;
   let pollCidHook: (() => string | null) | null = null;
   const unread: number[] = [];
+  const openStates: boolean[] = [];
   const events: Array<{ name: string; payload: unknown }> = [];
   if (opts.publicEvents) win.__gs_public_events = { emit: (name: string, payload: unknown) => { events.push({ name, payload }); } };
   const heldSearches: Array<() => void> = [];
@@ -554,7 +557,10 @@ export function boot(opts: BootOptions = {}): Harness {
       ],
       ...(opts.config || {}),
     },
-    { shadowRoot: shadow, shellEl: host, launcher, setUnread(n: number) { unread.push(n); }, setOperatorTyping() {} },
+    {
+      shadowRoot: shadow, shellEl: host, launcher, setUnread(n: number) { unread.push(n); }, setOperatorTyping() {},
+      onOpenState() { openStates.push(runtime.isOpen()); },
+    },
   );
   if (opts.open !== false) runtime.open();
 
@@ -583,6 +589,7 @@ export function boot(opts: BootOptions = {}): Harness {
     emitPollConversation: (cid, status) => { if (pollConvHook) pollConvHook(cid, status); },
     pollConversationId: () => (pollCidHook ? pollCidHook() || null : null),
     unread,
+    openStates,
     events,
     releaseKbSearch: () => { while (heldSearches.length) heldSearches.shift()!(); },
     scripts,

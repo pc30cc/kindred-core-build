@@ -34,12 +34,20 @@ export const TERMINAL_CALL_STATES = ['ended', 'failed', 'cancelled', 'missed'] a
 /** Live states in which an operator holds the call (what an operator's active call count counts). */
 export const OPERATOR_HELD_CALL_STATES = ['ringing', 'connecting', 'active'] as const;
 
+/** Live states before an operator's answer (an accept makes the call `active`, or `connecting` through /api/calls). */
+export const UNANSWERED_CALL_STATES = ['pending', 'ringing'] as const;
+
 export function isLiveCallState(state: unknown): boolean {
   return (LIVE_CALL_STATES as readonly string[]).includes(String(state ?? ''));
 }
 
 export function isTerminalCallState(state: unknown): boolean {
   return (TERMINAL_CALL_STATES as readonly string[]).includes(String(state ?? ''));
+}
+
+/** A call nobody has answered yet: it rings for someone, but nobody holds it. */
+export function isUnansweredCall(call: { state?: string | null; connected_at?: string | null } | null | undefined): boolean {
+  return !!call && !call.connected_at && (UNANSWERED_CALL_STATES as readonly string[]).includes(String(call.state ?? ''));
 }
 
 /**

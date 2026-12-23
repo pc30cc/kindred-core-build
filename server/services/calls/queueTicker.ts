@@ -3,6 +3,8 @@
  *
  *   • expireStaleEntries  — entries past expires_at → 'expired'
  *   • reapStaleOffers     — offered too long → re-queue or 'missed'
+ *   • passOnUnansweredPicks — a call-centre call routed to one operator who
+ *     did not answer in time → everyone's (callCenter/routing.ts)
  *   • autoAssignQueued    — find an eligible operator for the oldest
  *     'queued' entry per workspace+channel and offer it.
  *
@@ -13,6 +15,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { expireStaleEntries, reapStaleOffers, offerEntry, sweepStalePendingCalls, type QueueEntry } from './queue.js';
 import { pickOperatorForOffer } from './routing.js';
+import { passOnUnansweredPicks } from '../callCenter/routing.js';
 
 const INTERVAL_MS = 10_000;
 
@@ -144,6 +147,9 @@ export function startCallQueueTicker(config: ServerConfig): void {
       }
       try { await reapStaleOffers(config); } catch (err) {
         console.warn('[callQueue] reap stale offers failed:', err?.message || err);
+      }
+      try { await passOnUnansweredPicks(config); } catch (err) {
+        console.warn('[callQueue] unanswered picks not passed on:', err?.message || err);
       }
       try { await autoAssignAllWorkspaces(config); } catch (err) {
         console.warn('[callQueue] auto-assign failed:', err?.message || err);

@@ -8,13 +8,15 @@
  *     and marketing never do.
  *   - A call assigned to another operator is theirs: only an elevated role
  *     (owner, admin, team lead) may take it over, end it, transfer it or
- *     join it.
+ *     join it. While nobody has answered it, it only rings for them: any
+ *     operator may answer it (`accept`), and that is not a takeover.
  *   - An unassigned call may be accepted (or assigned, or transferred) by any
  *     operator; rejected, ended or joined only by an elevated role or by the
  *     operator the queue is offering it to.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { isUnansweredCall } from '../calls/callStateGuards.js';
 
 /** Roles allowed to operate calls (accept/reject/end/availability). */
 export const OPERATOR_ROLES = new Set([
@@ -77,9 +79,13 @@ export async function canOperateCall(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
-  call: { assigned_agent_id?: string | null } | null | undefined,
+  call: {
+    assigned_agent_id?: string | null;
+    state?: string | null;
+    connected_at?: string | null;
+  } | null | undefined,
   action: CallAction,
-  queueRow?: { offered_to_user_id?: string | null } | null,
+  queueRow?: { offered_to_user_id?: string | null; assigned_agent_id?: string | null } | null,
   opts: { role?: string | null; globalAdmin?: boolean } = {},
 ): Promise<OwnershipDecision> {
   const role = opts.role !== undefined ? opts.role : await getWorkspaceRole(config, workspaceId, userId);
@@ -88,6 +94,11 @@ export async function canOperateCall(
   const isAssignedToMe = !!assigned && assigned === userId;
 
   if (assigned && assigned !== userId) {
+    // The queue entry names whom an unanswered call rings for; when the call
+    // names someone else, that operator is answering it at this moment.
+    if (action === 'accept' && isUnansweredCall(call) && queueRow?.assigned_agent_id === assigned) {
+      return { role, isElevated, isAssignedToMe: false, isTakeover: false };
+    }
     if (!isElevated) {
       throw makeHttpStatusError('call_assigned_to_another_operator', 403);
     }

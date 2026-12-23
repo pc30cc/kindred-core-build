@@ -57,6 +57,8 @@ export interface RingInput {
   callSessionId: string;
   /** `null` rings every available agent, matching broadcast routing. */
   agentId: string | null;
+  /** With `agentId` null: this operator is not rung (they are in the call, or were rung for it already). */
+  exceptUserId?: string | null;
   channel: 'audio' | 'video';
 }
 
@@ -285,7 +287,8 @@ async function resolveRingRecipients(
   if (input.agentId) return [input.agentId];
   // Broadcast: everyone the router would have considered, which is every
   // member who can answer (callCenter/operators.ts) and says they are available.
-  return availableAgents(config, input.workspaceId);
+  const everyone = await availableAgents(config, input.workspaceId);
+  return input.exceptUserId ? everyone.filter((id) => id !== input.exceptUserId) : everyone;
 }
 
 async function workspaceOperatorIds(

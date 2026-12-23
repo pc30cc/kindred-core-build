@@ -76,7 +76,9 @@ import {
 import {
   LIVE_CALL_STATES,
   isLiveCallState,
+  UNANSWERED_CALL_STATES,
   isTerminalCallState,
+  isUnansweredCall,
   syncAgentActiveCallCount,
 } from '../services/calls/callStateGuards.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
@@ -132,6 +134,8 @@ interface CallSessionRow {
 interface QueueEntryRow {
   id?: string;
   offered_to_user_id?: string | null;
+  /** Whom an unanswered call rings for (the router's pick or a colleague's), or null for everyone. */
+  assigned_agent_id?: string | null;
   accepted_at?: string | null;
 }
 interface RecordingWithSessionRow {
@@ -944,7 +948,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       return res.status(409).json({ error: 'call_not_active' });
     }
     const { data: queueRowRaw } = await sb.from('call_queue_entries')
-      .select('id, offered_to_user_id, accepted_at')
+      .select('id, offered_to_user_id, assigned_agent_id, accepted_at')
       .eq('call_session_id', req.params.id).eq('workspace_id', wid).maybeSingle();
     const queueRow = queueRowRaw as QueueEntryRow | null;
     let decision: OwnershipDecision;
@@ -964,12 +968,14 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     // operators accepting the same unassigned call at once (broadcast) one
     // gets it and the other a 409, and nobody joins a call someone else
     // took. A takeover claims it from the operator it was read with, and
-    // the call must still be live.
+    // the call must still be live. A call nobody had answered is claimed only
+    // while nobody has.
+    const unanswered = isUnansweredCall(call);
     if (previousAssigned !== ctx.userId) {
       let claim = sb.from('call_sessions')
         .update({ assigned_agent_id: ctx.userId })
         .eq('id', req.params.id).eq('workspace_id', wid)
-        .in('state', LIVE_CALL_STATES as unknown as string[]);
+        .in('state', (unanswered ? UNANSWERED_CALL_STATES : LIVE_CALL_STATES) as unknown as string[]);
       claim = previousAssigned === null
         ? claim.is('assigned_agent_id', null)
         : claim.eq('assigned_agent_id', previousAssigned);
@@ -978,6 +984,13 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       if (!claimed) {
         return res.status(409).json({ error: 'call_already_accepted' });
       }
+    } else if (unanswered) {
+      // It rings for this operator, who is answering: their time to answer
+      // starts again, so the call is not passed on to everyone meanwhile
+      // (routing.ts passOnUnansweredPicks).
+      await sb.from('call_queue_entries')
+        .update({ last_routing_at: new Date().toISOString() })
+        .eq('call_session_id', req.params.id).eq('workspace_id', wid);
     }
     /** Gives the call back to whoever had it when this accept cannot go on. */
     const releaseClaim = async () => {
@@ -1069,7 +1082,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       });
       // The previous operator no longer holds it: their count follows.
       void syncAgentActiveCallCount(ctx.config, wid, previousAssigned);
-    } else if (!previousAssigned) {
+    } else if (previousAssigned !== ctx.userId) {
       await sb.from('call_events').insert({
         call_session_id: req.params.id,
         event_type: 'call_assigned_on_accept',
@@ -1167,9 +1180,6 @@ async function removeCallFromQueue(
   return true;
 }
 
-/** Live states before an operator's answer (an accept makes the call `active`, or `connecting` through /api/calls). */
-const UNANSWERED_CALL_STATES: ReadonlySet<string> = new Set(['pending', 'ringing']);
-
 callCenterRouter.post('/calls/:id/reject', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1202,7 +1212,7 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
     // Decline is for a call nobody has answered. One in progress goes on
     // (a queue page or a ringing banner may show it a moment longer): it is
     // ended with /end, which counts its minutes and closes its room.
-    if (existing.connected_at || !UNANSWERED_CALL_STATES.has(prevState)) {
+    if (!isUnansweredCall(existing)) {
       return res.status(409).json({ error: 'call_already_accepted' });
     }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {

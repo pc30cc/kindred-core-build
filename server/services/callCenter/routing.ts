@@ -19,7 +19,8 @@ import {
   DepartmentException,
 } from './departments.js';
 import { answeringOperators } from './operators.js';
-import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
+import { UNANSWERED_CALL_STATES, syncAgentActiveCallCount } from '../calls/callStateGuards.js';
+import { loadCallControlPlane } from '../calls/controlPlane.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
 type Channel = 'audio' | 'video' | 'callback';
@@ -80,6 +81,15 @@ interface QueueEntryRow {
   id: string;
   routing_attempts?: number | null;
   metadata?: Record<string, unknown> | null;
+}
+
+/** A queue entry whose call rings for one operator. */
+interface RoutedEntryRow {
+  id: string;
+  workspace_id: string;
+  call_session_id: string | null;
+  assigned_agent_id: string;
+  channel: string | null;
 }
 
 function channelEnabled(dept: DepartmentRow | null, channel: Channel): boolean {
@@ -510,6 +520,88 @@ export async function routeIncomingCall(
     assigned_agent_id: agentId,
     reason: routingReason,
   };
+}
+
+/** Unanswered picks passed on per ticker pass. */
+const PASS_ON_BATCH = 100;
+
+/**
+ * A call routed to one operator (the router's pick, or a colleague's) who did
+ * not answer within the queue's offer time (the control plane's
+ * `queue_offer_timeout_seconds`) is everyone's from then on: it belongs to
+ * nobody again and every other available operator's phone rings, as in
+ * broadcast. The queue ticker runs this on each pass. The entry, then the
+ * call, are each written only from what was read, so an answer in between
+ * wins. Returns how many were passed on.
+ */
+export async function passOnUnansweredPicks(config: ServerConfig, now: number = Date.now()): Promise<number> {
+  const sb = getServiceClient(config);
+  const cp = await loadCallControlPlane(config);
+  const pickedBefore = new Date(now - Math.max(5, cp.queue_offer_timeout_seconds || 25) * 1000).toISOString();
+  const { data, error } = await sb
+    .from('call_queue_entries')
+    .select('id, workspace_id, call_session_id, assigned_agent_id, channel')
+    .in('entry_source', CALL_CENTER_ENTRY_SOURCES as string[])
+    .in('state', ['queued', 'offered'])
+    .is('accepted_at', null)
+    .not('assigned_agent_id', 'is', null)
+    .lt('last_routing_at', pickedBefore)
+    .limit(PASS_ON_BATCH);
+  if (error || !data) return 0;
+  let passedOn = 0;
+  for (const entry of data as RoutedEntryRow[]) {
+    if (!entry.call_session_id) continue;
+    const { data: freed } = await sb
+      .from('call_queue_entries')
+      .update({ assigned_agent_id: null, last_routing_at: new Date(now).toISOString() })
+      .eq('id', entry.id)
+      .eq('assigned_agent_id', entry.assigned_agent_id)
+      .in('state', ['queued', 'offered'])
+      .is('accepted_at', null)
+      .lt('last_routing_at', pickedBefore)
+      .select('id')
+      .maybeSingle();
+    if (!freed) continue;
+    const { data: call } = await sb
+      .from('call_sessions')
+      .update({ assigned_agent_id: null })
+      .eq('id', entry.call_session_id)
+      .eq('workspace_id', entry.workspace_id)
+      .eq('assigned_agent_id', entry.assigned_agent_id)
+      .in('state', UNANSWERED_CALL_STATES as unknown as string[])
+      .select('id')
+      .maybeSingle();
+    if (!call) {
+      // Someone is answering it: should that not go through, it rings for the
+      // one it was routed to again, and the next pass sees it.
+      await sb
+        .from('call_queue_entries')
+        .update({ assigned_agent_id: entry.assigned_agent_id })
+        .eq('id', entry.id)
+        .is('assigned_agent_id', null)
+        .in('state', ['queued', 'offered'])
+        .is('accepted_at', null);
+      continue;
+    }
+    passedOn += 1;
+    await sb.from('call_events').insert({
+      call_session_id: entry.call_session_id,
+      event_type: 'call_routed',
+      actor_type: 'system',
+      actor_id: null,
+      payload: { agent_id: null, previous_agent_id: entry.assigned_agent_id, reason: 'pick_unanswered' },
+    });
+    await publishQueueEvent(config, entry.workspace_id, 'call_routed', { call_id: entry.call_session_id, agent_id: null });
+    // Their own phone was rung when the call was routed to them.
+    void ringOperators(config, {
+      workspaceId: entry.workspace_id,
+      callSessionId: entry.call_session_id,
+      agentId: null,
+      exceptUserId: entry.assigned_agent_id,
+      channel: entry.channel === 'video' ? 'video' : 'audio',
+    });
+  }
+  return passedOn;
 }
 
 export async function transferCall(

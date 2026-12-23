@@ -2,7 +2,9 @@
  * Whom a call-centre call goes to, through the real routes, router and
  * ticker step:
  *
- *   - "Round robin" takes turns, for a call without a department too.
+ *   - "Round robin" takes turns, for a call without a department too;
+ *   - a call routed to one operator who does not answer is anyone's to
+ *     answer, and after the offer time it rings for everyone.
  *
  * The database is ../callWidget/fakeDb.ts (filters applied for real, no
  * ordering: queue entries are kept newest first here, as the one ordered
@@ -11,7 +13,7 @@
  * PostgreSQL.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, fakeClient } from '../callWidget/fakeDb';
+import { db, fakeClient, type FakeQuery } from '../callWidget/fakeDb';
 import { startTestServer, type TestServer } from '../callWidget/callWidgetHttp';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
@@ -22,14 +24,29 @@ type Dict = Record<string, unknown>;
 const h = vi.hoisted(() => ({
   rung: [] as Array<{ token: string; data: Record<string, string> }>,
   closed: [] as string[],
-  /** Runs once, when the next request reads the caller's role (after it read the call). */
+  /** Runs each time a request reads the caller's role: an accept does before and after it reads the call. */
   onRoleRead: null as (() => void) | null,
+  /** Runs once, while the next accept makes the call's room. */
+  onCreateRoom: null as (() => Promise<void>) | null,
+  passedOn: -1,
 }));
 
+/** A read's rows as the real client gives them: copies, not the rows the next write changes. */
+function reading(table: string): FakeQuery {
+  const q = fakeClient.from(table);
+  const { then, maybeSingle } = q;
+  const one = async () => { const r = await maybeSingle(); return { ...r, data: r.data && { ...r.data } }; };
+  return Object.assign(q, {
+    maybeSingle: one,
+    single: one,
+    then: ((ok, fail) => then((r) => ({ ...r, data: r.data.map((row) => ({ ...row })) })).then(ok, fail)) as FakeQuery['then'],
+  });
+}
 const client = {
-  from: (table: string) => fakeClient.from(table),
+  from: reading,
   rpc: async (fn: string, args: Record<string, unknown> = {}) => {
     if (fn === 'get_workspace_role') {
+      h.onRoleRead?.();
       const m = (db.workspace_members || []).find((r) => r.workspace_id === args._workspace_id && r.user_id === args._user_id);
       return { data: m ? m.role : null, error: null };
     }
@@ -45,7 +62,10 @@ vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueue
 vi.mock('../../../server/services/push/fcm.js', () => ({
   isPushConfigured: () => true,
   sendFcmMessage: async () => ({ ok: true }),
-  sendFcmData: async (msg: { token: string; data: Record<string, string> }) => { h.rung.push(msg); return { ok: true }; },
+  sendFcmData: async (msg: { token: string; data: Record<string, string> }) => {
+    if (msg.data.type !== 'call_cancel') h.rung.push(msg);
+    return { ok: true };
+  },
 }));
 vi.mock('../../../server/services/mobileApp/planGate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/mobileApp/planGate.js')>()),
@@ -56,7 +76,12 @@ vi.mock('../../../server/services/calls/providerResolver.js', async (importOrigi
   const real = await importOriginal<typeof import('../../../server/services/calls/providerResolver.js')>();
   const wrap = <P extends object>(p: P) => ({
     ...p,
-    createRoom: async (_c: unknown, input: { callSessionId: string }) => ({ providerRoomId: `room-${input.callSessionId}` }),
+    createRoom: async (_c: unknown, input: { callSessionId: string }) => {
+      const hook = h.onCreateRoom;
+      h.onCreateRoom = null;
+      await hook?.();
+      return { providerRoomId: `room-${input.callSessionId}` };
+    },
     closeRoom: async (_c: unknown, room: string) => { h.closed.push(room); },
   });
   return {
@@ -127,7 +152,7 @@ async function pickOf(departmentId?: string): Promise<unknown> {
 const setStatus = (user: string, status: string) => { db.call_center_agent_presence.find((p) => p.user_id === user)!.status = status; };
 
 beforeEach(() => {
-  h.rung.length = 0; h.closed.length = 0; h.onRoleRead = null;
+  h.rung.length = 0; h.closed.length = 0; h.onRoleRead = null; h.onCreateRoom = null; h.passedOn = -1;
   db.platform_call_center_settings = [{ singleton: true, call_center_enabled: true }];
   db.app_runtime_config = [
     { key: 'call_control_plane', value: { enabled: true, primary_provider: 'livekit' } },
@@ -198,5 +223,96 @@ describe('round robin takes turns', () => {
     expect(await pickOf()).toBeNull();
     for (const user of [ANN, BOB, CAN]) setStatus(user, 'available');
     expect(await pickOf()).toBe(BOB);
+  });
+});
+
+describe('a call routed to one operator, unanswered', () => {
+  /** A call the router gave to Ann [ageSeconds] ago. */
+  async function routedToAnn(ageSeconds = 0): Promise<string> {
+    const id = waitingCall();
+    await route(id);
+    expect(callRow(id).assigned_agent_id).toBe(ANN);
+    entryOf(id).last_routing_at = new Date(Date.now() - ageSeconds * 1000).toISOString();
+    return id;
+  }
+  const accept = (user: string, id: string) => as(user).post<Dict>(`/api/call-center/calls/${id}/accept?workspaceId=${WS}`, {});
+  const rungUsers = () => h.rung.map((m) => m.token.replace('token-', '')).sort();
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+
+  it('another available operator may answer it, and it is theirs then', async () => {
+    const id = await routedToAnn();
+    const r = await accept(BOB, id);
+    expect(r.status).toBe(200);
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: BOB });
+    expect(entryOf(id)).toMatchObject({ state: 'accepted', assigned_agent_id: BOB });
+    const events = db.call_events.filter((e) => e.call_session_id === id).map((e) => e.event_type);
+    expect(events).toContain('call_assigned_on_accept');
+    expect(events).not.toContain('call_takeover');
+  });
+
+  it('answered, it is its operator\'s: nobody else answers it', async () => {
+    const id = await routedToAnn();
+    expect((await accept(ANN, id)).status).toBe(200);
+    expect((await accept(BOB, id)).status).toBe(403);
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: ANN });
+  });
+
+  it('a colleague is answering it at this moment: refused, theirs goes on', async () => {
+    const id = await routedToAnn();
+    callRow(id).assigned_agent_id = BOB; // Bob's accept claimed the call; its entry follows.
+    expect((await accept(CAN, id)).status).toBe(403);
+    expect(callRow(id).assigned_agent_id).toBe(BOB);
+  });
+
+  it('answered while a colleague\'s request was on its way: that request is refused', async () => {
+    const id = await routedToAnn();
+    let reads = 0;
+    h.onRoleRead = () => { if (++reads === 2) callRow(id).state = 'active'; };
+    const r = await accept(BOB, id);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe('call_already_accepted');
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: ANN });
+  });
+
+  it('past the offer time it is everyone\'s, and every other available phone rings', async () => {
+    const id = await routedToAnn(26);
+    expect(await routing.passOnUnansweredPicks(CONFIG as never)).toBe(1);
+    await settle();
+    expect(callRow(id)).toMatchObject({ state: 'pending', assigned_agent_id: null });
+    expect(entryOf(id)).toMatchObject({ state: 'queued', assigned_agent_id: null });
+    expect(rungUsers()).toEqual([BOB, CAN]);
+    // Once: it belongs to nobody now.
+    expect(await routing.passOnUnansweredPicks(CONFIG as never)).toBe(0);
+    // The turn still goes on after Ann.
+    expect(await pickOf()).toBe(BOB);
+  });
+
+  it('within the offer time, answered, or being answered, it stays where it is', async () => {
+    const fresh = await routedToAnn(10);
+    expect(await routing.passOnUnansweredPicks(CONFIG as never)).toBe(0);
+    expect(callRow(fresh).assigned_agent_id).toBe(ANN);
+    db.call_sessions = []; db.call_queue_entries = [];
+
+    const held = await routedToAnn();
+    expect((await accept(ANN, held)).status).toBe(200);
+    entryOf(held).last_routing_at = new Date(Date.now() - 60_000).toISOString();
+    expect(await routing.passOnUnansweredPicks(CONFIG as never)).toBe(0);
+    expect(callRow(held).assigned_agent_id).toBe(ANN);
+    db.call_sessions = []; db.call_queue_entries = [];
+
+    const claimed = await routedToAnn(26);
+    callRow(claimed).assigned_agent_id = BOB; // Bob's accept claimed it, its entry follows.
+    expect(await routing.passOnUnansweredPicks(CONFIG as never)).toBe(0);
+    expect(callRow(claimed).assigned_agent_id).toBe(BOB);
+    expect(entryOf(claimed).assigned_agent_id).toBe(ANN);
+    expect(h.rung).toEqual([]);
+  });
+
+  it('the operator it rings for starts answering late: their time starts again', async () => {
+    const id = await routedToAnn(40);
+    h.onCreateRoom = async () => { h.passedOn = await routing.passOnUnansweredPicks(CONFIG as never); };
+    expect((await accept(ANN, id)).status).toBe(200);
+    expect(h.passedOn).toBe(0);
+    expect(callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: ANN });
   });
 });

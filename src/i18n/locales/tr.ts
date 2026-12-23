@@ -2795,6 +2795,7 @@ const tr: TranslationKeys = {
   },
 
   workspaceInfo: {
+    phoneInvalidIran: 'İran numarası girin, ör. 09123456789',
     phoneInvalidIntl: 'Numarayı ülke koduyla uluslararası biçimde girin, ör. +44 7700 900123',
 
     title: 'Çalışma alanı bilgileri',

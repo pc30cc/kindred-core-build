@@ -2805,6 +2805,7 @@ const en = {
   },
 
   workspaceInfo: {
+    phoneInvalidIran: 'Enter an Iranian number, e.g. 09123456789',
     phoneInvalidIntl: 'Enter an international number with its country code, e.g. +44 7700 900123',
 
     title: 'Workspace information',

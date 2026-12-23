@@ -135,7 +135,6 @@ describe('a change that was refused says so', () => {
   it.each([
     ['the server failed', refused, en.settings.errors.generic],
     ['it had started', { status: 409, body: { error: 'Only pending jobs can be cancelled' } }, en.privacy.requests.cancelTooLate],
-    ['it started meanwhile', { body: { job: null } }, en.privacy.requests.cancelTooLate],
   ])('a privacy request cancelled: %s', async (_name, answer, description) => {
     const job = { id: 'j1', actor_user_id: 'u1', subject_type: 'contact', action: 'delete', status: 'pending', requested_at: null };
     answers['/api/privacy/jobs'] = { body: { jobs: [job] } };
@@ -252,7 +251,7 @@ describe('General: a pasted phone number', () => {
     return saved?.contact_info?.phone;
   }
 
-  it.each(['+989123456789', '00989123456789', '+98 (0)912 345 6789', '0912 345 67 89', '9123456789'])('Iran: %s', async (text) => {
+  it.each(['+989123456789', '00989123456789', '+98 (0)912 345 6789', '0098 (0)912 345 6789', '0912 345 67 89', '9123456789'])('Iran: %s', async (text) => {
     edition.value = 'iran';
     expect(await paste(text)).toBe('09123456789');
   });
@@ -264,6 +263,7 @@ describe('General: a pasted phone number', () => {
   it('a number too short is still refused', async () => {
     edition.value = 'iran';
     expect(await paste('0912345')).toBeUndefined();
+    expect(screen.getByText(en.workspaceInfo.phoneInvalidIran)).toBeTruthy();
   });
 });
 

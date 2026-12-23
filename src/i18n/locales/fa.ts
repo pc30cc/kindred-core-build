@@ -2791,6 +2791,7 @@ const fa: TranslationKeys = {
   },
 
   workspaceInfo: {
+    phoneInvalidIran: 'شمارهٔ تلفن ایران را وارد کنید، مثلاً ۰۹۱۲۳۴۵۶۷۸۹',
     phoneInvalidIntl: 'شماره را به‌صورت بین‌المللی و با کد کشور وارد کنید، مثلاً ‎+44 7700 900123',
 
     title: 'اطلاعات فضای کاری',

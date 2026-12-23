@@ -328,7 +328,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('phone', v)}
             iranPhone={isIran}
             intlPhone={!isIran}
-            intlPhoneError={t('workspaceInfo.phoneInvalidIntl')}
+            phoneError={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
             disabled={!branding}
@@ -363,7 +363,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('whatsapp', v)}
             iranPhone={isIran}
             intlPhone={!isIran}
-            intlPhoneError={t('workspaceInfo.phoneInvalidIntl')}
+            phoneError={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
             disabled={!branding}
@@ -396,8 +396,9 @@ function toLatinDigits(input: string) {
 /** Keeps only digits while typing (Iranian numbers never need symbols). */
 function sanitizeIranInput(input: string) {
   let v = toLatinDigits(input).replace(/[^\d]/g, '');
-  if (v.startsWith('0098')) v = '0' + v.slice(4);
-  else if (v.startsWith('98') && v.length > 10) v = '0' + v.slice(2).replace(/^0/, ''); // +98 (0)912…
+  // The trunk 0 may follow the prefix: +98 (0)912…
+  if (v.startsWith('0098')) v = '0' + v.slice(4).replace(/^0/, '');
+  else if (v.startsWith('98') && v.length > 10) v = '0' + v.slice(2).replace(/^0/, '');
   return v.slice(0, 11);
 }
 
@@ -426,7 +427,7 @@ function ContactField({
   type = 'text',
   iranPhone = false,
   intlPhone = false,
-  intlPhoneError,
+  phoneError,
   disabled = false,
 }: {
   icon: React.ReactNode;
@@ -438,7 +439,8 @@ function ContactField({
   iranPhone?: boolean;
   /** International edition: an E.164 number of any country. */
   intlPhone?: boolean;
-  intlPhoneError?: string;
+  /** Said when the number is not a possible one. */
+  phoneError?: string;
   /** While the stored values are not known: an empty field would be a lie. */
   disabled?: boolean;
 }) {
@@ -492,10 +494,7 @@ function ContactField({
           className={`ps-9${phone ? ' text-start' : ''}${error ? ' border-destructive' : ''}`}
         />
       </div>
-      {error && iranPhone && (
-        <p className="text-[11px] text-destructive">۰۹۱۲۳۴۵۶۷۸۹ — شماره را به‌صورت ایران وارد کنید</p>
-      )}
-      {error && intlPhone && <p className="text-[11px] text-destructive">{intlPhoneError}</p>}
+      {error && phoneError && <p className="text-[11px] text-destructive">{phoneError}</p>}
     </div>
   );
 }

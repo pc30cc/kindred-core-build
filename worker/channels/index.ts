@@ -38,7 +38,7 @@ import {
   TelegramApiError,
   redactToken,
 } from '../../channels/providers/telegram/client.js';
-import { pollDmEvents } from '../../channels/providers/x/client.js';
+import { pollDmEvents, xAccountId } from '../../channels/providers/x/client.js';
 import { xDmEventsToBotUpdates } from '../../server/services/channels/x/toBotUpdate.js';
 import {
   createGmailAdapter,
@@ -870,11 +870,14 @@ async function handleJob(job: ChannelJob): Promise<void> {
           delay_ms: X_POLL_INTERVAL_MS,
         });
 
-      const selfUserId = String(payload.self_user_id ?? '');
       // Integration disconnected/removed: `credential()` throws a permanent
       // error here, this case propagates it unmodified, and the loop ends —
       // no `scheduleNext` call is reached.
       const token = await credential(job.integration_id);
+      // The token names its own account. The id in the job comes second: a loop
+      // seeded by an earlier build carries it rounded, and would take the
+      // account's own messages for a customer's.
+      const selfUserId = xAccountId(token) ?? String(payload.self_user_id ?? '');
 
       try {
         const events = await pollDmEvents(token);

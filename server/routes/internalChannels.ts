@@ -22,6 +22,7 @@ import { serverConfigOf } from '../lib/workspaceAuth.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
+  correctRoundedAccountId,
   getIntegrationById,
   getIntegrationByPublicId,
   updateIntegration,
@@ -338,6 +339,7 @@ internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
       payload: { self_user_id: parsed.data.self_user_id },
       availableAt: new Date(Date.now() + (parsed.data.delay_ms ?? 60_000)),
     });
+    await correctRoundedAccountId(config, parsed.data.integration_id, parsed.data.self_user_id);
     res.json({ ok: true, ...(enqueued ? {} : { already_scheduled: true }) });
   } catch (err) {
     console.error('[internal-channels] x reschedule-poll failed:', err instanceof Error ? err.message : err);
@@ -1432,7 +1434,7 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
     switch (operation.operation) {
       case 'connect': {
         const outcome = await applyConnectSuccess(config, operation, {
-          botId: Number(payload.bot_id),
+          botId: String(payload.bot_id ?? ''),
           username: payload.username ?? null,
           firstName: payload.first_name ?? null,
           webhookUrl: String(payload.webhook_url ?? ''),

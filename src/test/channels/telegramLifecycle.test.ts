@@ -148,7 +148,7 @@ async function runWorkerConnect(
   }
 
   const outcome = await setup.applyConnectSuccess(config, ops.get(operation.id), {
-    botId: Number(botId),
+    botId,
     username: `bot${botId}`,
     firstName: `Bot ${botId}`,
     webhookUrl: preflight.webhookUrl,

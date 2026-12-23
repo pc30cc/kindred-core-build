@@ -45,6 +45,7 @@ import {
   claimProviderAccount,
   getIntegrationById,
   getIntegrationForInstallation,
+  isSameProviderAccount,
   markIntegrationError,
   releaseProviderAccount,
   updateIntegration,
@@ -72,7 +73,8 @@ export class TelegramConnectError extends Error {
 }
 
 export type TelegramConnectResult = {
-  bot: { id: number; username: string | null; name: string | null };
+  /** The provider's own account id, as text: X and Instagram ids do not fit a number. */
+  bot: { id: string; username: string | null; name: string | null };
   webhookUrl: string;
   verifiedAt: string;
   replacedPreviousToken: boolean;
@@ -195,7 +197,7 @@ export async function connectPreflight(
 
   const snapshot = snapshotOf(operation);
   const liveAccountId = snapshot.previous_account_id ?? integration.external_account_id;
-  if (snapshot.had_working_integration && liveAccountId && liveAccountId !== String(input.botId)) {
+  if (snapshot.had_working_integration && liveAccountId && !isSameProviderAccount(liveAccountId, input.botId)) {
     await reject(
       'different_bot_requires_disconnect',
       'This integration is connected to a different Telegram bot. Disconnect it before connecting another bot.',
@@ -203,7 +205,7 @@ export async function connectPreflight(
   }
 
   try {
-    await claimProviderAccount(config, integration, String(input.botId));
+    await claimProviderAccount(config, integration, input.botId);
   } catch (err) {
     if (err instanceof DuplicateProviderAccountError) {
       await reject('duplicate_bot', 'This Telegram bot is already connected to another workspace');
@@ -271,7 +273,8 @@ export async function providerWebhookContract(
 // ── 3. Result: Core owns every canonical write ────────────────────────
 
 export type ConnectSuccessReport = {
-  botId: number;
+  /** As the provider wrote it: never through a number, which rounds long ids. */
+  botId: string;
   username: string | null;
   firstName: string | null;
   webhookUrl: string;
@@ -302,6 +305,7 @@ export async function applyConnectSuccess(
   const hadLiveToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
 
   try {
+    if (!report.botId) throw new Error('the provider reported no account id');
     if (hadLiveToken) {
       await copyPluginSecret(config, installationId, slots.live, slots.previous);
     }
@@ -310,7 +314,7 @@ export async function applyConnectSuccess(
 
     await updateIntegration(config, integration.id, {
       status: 'connected',
-      external_account_id: String(report.botId),
+      external_account_id: report.botId,
       display_name: report.firstName,
       username: report.username,
       webhook_registered_at: verifiedAt,
@@ -347,7 +351,7 @@ export async function applyConnectSuccess(
       jobType: 'x_poll_dm_events',
       workspaceId: integration.workspace_id,
       integrationId: integration.id,
-      payload: { self_user_id: String(report.botId) },
+      payload: { self_user_id: report.botId },
     }).catch((err) => {
       console.error('[channels] failed to seed x poll job:', err instanceof Error ? err.message : err);
     });
@@ -418,7 +422,8 @@ export async function applyConnectFailure(
 
 /** What a finished connect operation stores in `result` (see completeOperation above). */
 type ConnectOperationResult = {
-  bot?: { id: number; username?: string | null; name?: string | null };
+  /** Operations finished by earlier builds hold a number. */
+  bot?: { id: string | number; username?: string | null; name?: string | null };
   webhook_url?: unknown;
   verified_at?: unknown;
   replaced_previous_token?: unknown;
@@ -429,7 +434,7 @@ export function connectResultOf(operation: ProviderOperation): TelegramConnectRe
   const result = operation.result as ConnectOperationResult | null;
   if (operation.status !== 'succeeded' || !result?.bot) return null;
   return {
-    bot: { id: result.bot.id, username: result.bot.username ?? null, name: result.bot.name ?? null },
+    bot: { id: String(result.bot.id), username: result.bot.username ?? null, name: result.bot.name ?? null },
     webhookUrl: String(result.webhook_url ?? ''),
     verifiedAt: String(result.verified_at ?? ''),
     replacedPreviousToken: result.replaced_previous_token === true,

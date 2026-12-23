@@ -433,7 +433,9 @@ same contact never counts). The widget section of these notes describes how Core
     the creation lock is `visitor:<id>`. Two first messages
     of a new thread at the very same instant (two fresh tabs, nothing live) can still make two conversations: the
     guard runs outside the RPC's lock. A live-only contact match inside `ensure_active_conversation` would close it
-    (SQL, for a later migration of its own; not 284).
+    (SQL, for a later migration of its own; not 284). One tab never does that: its first message goes alone, and what
+    is written before its answer follows in order, into the conversation it opened (`sendNext` in runtime.js; at most
+    30 s behind a first message that never answers).
   - With `ai_intro`, on the request that creates the conversation and only without `smart_rule` or `nudge_context`,
     the greeting passes the intro's own gates again (`resolveIntroGreeting`), the conversation is created with
     `p_metadata { channel_thread_key, ai_state: 'ai_managed', source: 'ai_agent_intro' }` (never `managed_by_ai`),

@@ -750,6 +750,19 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, reopened: true })]);
   });
 
+  it('the department the visitor picked is on the message, as for POST /message', async () => {
+    const SUPPORT = 'aaaaaaaa-0000-4000-8000-000000000002';
+    state.db.tables.workspace_departments = [{ id: SUPPORT, workspace_id: WS, name: 'پشتیبانی', enabled: true, chat_enabled: true, audio_enabled: false, video_enabled: false, sort_order: 0 }];
+    invalidateDepartmentCache(WS);
+    try {
+      const live = conversation({ status: 'open' });
+      expect((await away({ department_id: SUPPORT })).body).toMatchObject({ conversation_id: live.id, continued: true });
+      expect(messagesOf(live.id)[0].metadata).toMatchObject({ client_message_id: 'cmid-away-0001', department_id: SUPPORT });
+    } finally {
+      invalidateDepartmentCache(WS);
+    }
+  });
+
   it('an AI that answers the live conversation answers it: the engine runs, routing (for real) leaves it to the AI', async () => {
     // AI on, auto-reply always, the intro off (so the widget took the away
     // path): the live thread is the AI's and nobody has it.

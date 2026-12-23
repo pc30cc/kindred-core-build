@@ -1270,8 +1270,6 @@
         csMinimize: 'Minimize call',
         csExpand: 'Back to the call',
         csDuration: 'Duration',
-        csOperatorEnded: 'Operator ended the call',
-        csVisitorEnded: 'You ended the call',
         csCallEnded: 'Call ended',
         // Misc fallbacks
         support: 'Support',
@@ -1514,8 +1512,6 @@
         csMinimize: 'کوچک کردن تماس',
         csExpand: 'بازگشت به تماس',
         csDuration: 'مدت',
-        csOperatorEnded: 'اپراتور تماس را پایان داد',
-        csVisitorEnded: 'شما تماس را پایان دادید',
         csCallEnded: 'تماس پایان یافت',
         csErrSdkMissing: 'سرویس تماس در دسترس نیست. لطفاً صفحه را تازه کنید.',
         csErrSdkLoad: 'بارگذاری سرویس تماس ممکن نشد. لطفاً دوباره تلاش کنید.',
@@ -1764,8 +1760,6 @@
         csMinimize: 'Aramayı küçült',
         csExpand: 'Aramaya dön',
         csDuration: 'Süre',
-        csOperatorEnded: 'Operatör aramayı sonlandırdı',
-        csVisitorEnded: 'Aramayı siz sonlandırdınız',
         csCallEnded: 'Arama sona erdi',
         csErrSdkMissing: 'Arama hizmeti kullanılamıyor. Sayfayı yenileyip tekrar deneyin.',
         csErrSdkLoad: 'Arama hizmeti yüklenemedi. Lütfen tekrar deneyin.',
@@ -2172,15 +2166,47 @@
 
 
 
+    // ─── A conversation's first message goes alone ───
+    // What is sent before its answer waits for it, then goes one at a time,
+    // in the order written, into the conversation it opened (together, each
+    // would open one of its own). One that never answers holds the rest 30 s
+    // at most; one that fails leaves the next one to open it. Per epoch: a
+    // thread the visitor left keeps its own line.
+    var opening = null; // { epoch, cid, next: [[payload, hooks]] }
     function sendMessage(payload, hooks) {
+      var epoch = ConvEpoch.get();
+      if (opening && opening.epoch === epoch) { opening.next.push([payload, hooks]); return; }
+      if (payload.conversationId) { postMessage(payload, hooks, epoch, function () {}); return; }
+      opening = { epoch: epoch, cid: null, next: [[payload, hooks]] };
+      sendNext(opening);
+    }
+    function sendNext(line) {
+      var next = line.next.shift();
+      if (!next) { if (opening === line) opening = null; return; }
+      var payload = next[0];
+      if (line.cid && !payload.conversationId) {
+        payload = Object.assign({}, payload, { conversationId: line.cid, forceNewConversation: false, smartRule: null, aiIntro: null });
+      }
+      var timer = setTimeout(go, 30000);
+      function go() {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+        sendNext(line);
+      }
+      postMessage(payload, next[1], line.epoch, function (cid) { if (cid) line.cid = cid; else go(); });
+    }
+
+    // `heard`: the conversation this message is in, once known; then nothing, once it is answered.
+    function postMessage(payload, hooks, startEpoch, heard) {
       hooks = hooks || {};
-      // P0-1 — a send belongs to the conversation context it was issued in.
-      // If the visitor starts a new thread (or opens another) mid-flight, the
-      // reply/ack for the OLD thread must not land in the new one.
-      var startEpoch = ConvEpoch.get();
+      // P0-1 — a send belongs to the conversation context it was issued in
+      // (`startEpoch`). If the visitor starts a new thread (or opens another)
+      // mid-flight, the reply/ack for the OLD thread must not land in the new one.
       ensureChatModule(function (mod) {
         if (!mod || !mod.sendMessage) {
           if (hooks.onError) hooks.onError('module_unavailable');
+          heard();
           return;
         }
         mod.sendMessage({
@@ -2205,6 +2231,7 @@
 
           text: payload.text,
           onConversation: function (cid) {
+            if (cid) heard(cid);
             if (!ConvEpoch.valid(startEpoch)) return;
             if (cid) {
               subscribedConversation = cid;
@@ -2217,8 +2244,8 @@
           // Phase 7 — backend confirmation. Carries the canonical message id
           // so the widget can transition its optimistic bubble to "sent".
           onAccepted: function (info) {
-            if (!ConvEpoch.valid(startEpoch)) return;
-            if (hooks.onAccepted) hooks.onAccepted(info || {});
+            if (ConvEpoch.valid(startEpoch) && hooks.onAccepted) hooks.onAccepted(info || {});
+            heard();
           },
           onReply: function (reply) {
             markPollSuccess();
@@ -2227,8 +2254,8 @@
           },
           onError: function (err) {
             markPollFailure();
-            if (!ConvEpoch.valid(startEpoch)) return;
-            if (hooks.onError) hooks.onError(err);
+            if (ConvEpoch.valid(startEpoch) && hooks.onError) hooks.onError(err);
+            heard();
           },
         });
       });
@@ -3525,6 +3552,9 @@
     var openCallSurface = typeof callBridge.openCallSurface === 'function'
       ? callBridge.openCallSurface
       : function () { Util.warn('[gs-call] openCallSurface missing'); };
+    var callFailed = typeof callBridge.callFailed === 'function'
+      ? callBridge.callFailed
+      : function () {};
     var renderBody = typeof callBridge.renderBody === 'function'
       ? callBridge.renderBody
       : function () {};
@@ -4203,7 +4233,9 @@
           });
           patchInvitationStatusLocally(invitationId, 'joined');
           renderBody();
-          return engine.connect({
+          // From here the call surface speaks for the call. A failure is
+          // said there, not under the card, which has no Join any more.
+          engine.connect({
             wsUrl: bundle.ws_url,
             token: bundle.token,
             turn: bundle.turn || { urls: [] },
@@ -4211,7 +4243,7 @@
             publishMic: true,
             publishCamera: (bundle.call_type || channel) === 'video',
             videoQuality: window.__gs_call_video_quality || (bundle && bundle.video_quality) || 'auto',
-          });
+          }).catch(function (err) { callFailed(invitationId, err); });
         })
         .catch(function (err) {
           btn.disabled = false;
@@ -4232,7 +4264,8 @@
      *   2. Else await loader's readiness promise (set when loader injects
      *      runtime-call.js).
      *   3. If neither exists, lazy-inject the script ourselves using the
-     *      asset base hint loader exposed via window.__gs_call_url.
+     *      asset base hint loader exposed via window.__gs_call_url. The same
+     *      when the load that promise stands for has failed.
      *   4. Bound by a hard timeout so the visitor never hangs forever.
      */
     // The call module is in once its headless engine is (runtime-call.js,
@@ -4241,15 +4274,21 @@
       var c = window.__gs_call;
       return !!(c && c.engine && typeof c.engine.connect === 'function');
     }
+    // A load that failed is not kept: the next request asks for the file again.
+    function forgetCallRuntime(ready) {
+      if (window.__gs_call_ready !== ready) return;
+      window.__gs_call_ready = null;
+      Array.prototype.forEach.call(document.querySelectorAll('script[data-gs-runtime-call]'), function (tag) { tag.remove(); });
+    }
     function ensureCallRuntimeReady(timeoutMs) {
       if (callEngineReady()) {
         return Promise.resolve();
       }
-      var ready = window.__gs_call_ready;
-      if (!ready) {
+      function load() {
         // Lazy-inject if loader never queued it (e.g. asset base unknown
-        // until config landed). Best-effort — failure rejects the promise.
-        ready = new Promise(function (resolve, reject) {
+        // until config landed) or its load failed. Best-effort — failure
+        // rejects the promise.
+        var ready = new Promise(function (resolve, reject) {
           var url = (window.__gs_call_config && window.__gs_call_config.url) || window.__gs_call_url;
           if (!url) {
             // Derive from current runtime script tag if loader didn't
@@ -4285,19 +4324,34 @@
             }, 100);
             return;
           }
-          var s = document.createElement('script');
-          s.src = url;
-          s.async = true;
-          s.setAttribute('data-gs-runtime-call', 'true');
-          s.onload = function () {
-            if (callEngineReady()) resolve();
-            else reject(new Error('call_runtime_loaded_but_missing_api'));
+          // The hashed name, then the canonical one (see ModuleLoader.load).
+          var inject = function (src, fallback) {
+            var s = document.createElement('script');
+            s.src = src;
+            s.async = true;
+            s.setAttribute('data-gs-runtime-call', 'true');
+            s.onload = function () {
+              if (callEngineReady()) resolve();
+              else reject(new Error('call_runtime_loaded_but_missing_api'));
+            };
+            s.onerror = function () {
+              if (!fallback || fallback === src) return reject(new Error('call_runtime_load_failed'));
+              s.remove();
+              inject(fallback);
+            };
+            document.head.appendChild(s);
           };
-          s.onerror = function () { reject(new Error('call_runtime_load_failed')); };
-          document.head.appendChild(s);
+          inject(url, moduleSources(ctx, 'call', 'runtime-call.js').url);
         });
         window.__gs_call_ready = ready;
+        ready.then(null, function () { forgetCallRuntime(ready); });
+        return ready;
       }
+      var asked = window.__gs_call_ready;
+      var ready = !asked ? load() : asked.then(null, function () {
+        forgetCallRuntime(asked);
+        return window.__gs_call_ready || load();
+      });
       // Wrap in a hard timeout so a stuck network never freezes the UI.
       return new Promise(function (resolve, reject) {
         var done = false;
@@ -4729,7 +4783,7 @@
       for (var me = 0; me < mediaEls.length; me++) {
         (function (el) {
           var mid = el.getAttribute('data-att-media-src');
-          if (!mid) return;
+          if (!mid || inWiredPlayer(el)) return;
           var loadingHost = el.closest ? el.closest('.msg-att-img-btn') : null;
           var clearLoading = function () {
             if (loadingHost) loadingHost.classList.remove('is-loading');
@@ -4748,6 +4802,7 @@
       // File downloads are click-triggered fetches (same auth constraint).
       var dlEls = body.querySelectorAll('[data-att-download]');
       for (var de = 0; de < dlEls.length; de++) {
+        if (inWiredPlayer(dlEls[de])) continue;
         dlEls[de].addEventListener('click', function (e) {
           e.preventDefault();
           var el = this;
@@ -4863,15 +4918,24 @@
               el.currentTime = ratio * el.duration;
               paint();
             };
+            // A finger seeks across; up or down it scrolls the thread. The
+            // browser then takes the press (pointercancel, no pointerup): that
+            // was no seek.
+            track.style.touchAction = 'pan-y';
             track.addEventListener('pointerdown', function (e) {
+              var from = el.currentTime;
               seekTo(e.clientX);
-              var move = function (ev) { seekTo(ev.clientX); };
-              var up = function () {
+              var move = function (ev) { if (ev.pointerId === e.pointerId) seekTo(ev.clientX); };
+              var done = function (ev) {
+                if (ev.pointerId !== e.pointerId) return;
                 window.removeEventListener('pointermove', move);
-                window.removeEventListener('pointerup', up);
+                window.removeEventListener('pointerup', done);
+                window.removeEventListener('pointercancel', done);
+                if (ev.type === 'pointercancel') { el.currentTime = from; paint(); }
               };
               window.addEventListener('pointermove', move);
-              window.addEventListener('pointerup', up);
+              window.addEventListener('pointerup', done);
+              window.addEventListener('pointercancel', done);
             });
           }
 
@@ -4889,6 +4953,17 @@
 
 
 
+    function eachAudio(body, fn) {
+      Array.prototype.forEach.call(body.querySelectorAll('[data-audio-player] [data-audio-el]'), function (el) {
+        fn(el, el.getAttribute('data-att-media-src'), el.closest('[data-audio-player]'));
+      });
+    }
+    // A player paintMessages kept is wired already, its file in.
+    function inWiredPlayer(el) {
+      var player = el.closest('[data-audio-player]');
+      return !!(player && player.__wyAudioWired);
+    }
+
     // Rows already on screen before a repaint must NOT replay the entrance
     // animation (the visible "jump" when e.g. a read-receipt tick flips and
     // the markup changes). We suppress `wy-msg-in` on every row that existed
@@ -4898,7 +4973,13 @@
       var prevCount = (body === lastRenderedBody) ? lastRenderedRowCount : 0;
       var prevScroll = 0;
       try { prevScroll = body.scrollTop; } catch (_) {}
+      // A voice message being listened to (or paused halfway) keeps its
+      // player: put back in this same task, in the place of its new copy, it
+      // plays on.
+      var heard = {};
+      eachAudio(body, function (el, id, player) { if (!el.paused || el.currentTime > 0) heard[id] = player; });
       body.innerHTML = html;
+      eachAudio(body, function (el, id, player) { if (heard[id]) player.parentNode.replaceChild(heard[id], player); });
       // A visible typing row (runtime-ext.js) is not a message: the reply
       // that arrives must not take its index (and lose its entrance).
       var rows = body.querySelectorAll ? body.querySelectorAll('.msg-row:not(.typing-row)') : [];
@@ -5692,6 +5773,7 @@
         var departmentId = ctx.departments && ctx.departments.getSelectedId();
         if (departmentId) body.department_id = departmentId;
         if (identity.privacyAccepted()) body.privacy_consent = true;
+        var before = chatStore.get().conversationId;
 
         ctx.fetchWith(ctx.apiBase + '/api/widget/offline-messages', {
           method: 'POST',
@@ -5711,25 +5793,33 @@
             sending(false);
             fallbackDraft = {};
             fallbackDrawn = null; // the next one is a new form
-            // captured: false only happens for the honeypot path; treat
-            // visually as success since the real path always returns true.
-            if (data && data.conversation_id) {
-              chatStore.set({ conversationId: data.conversation_id });
-            }
-            // Echo the visitor message locally so they see what they sent,
-            // with the confirmation under it: it stays in the thread (the
-            // form's own status line goes with the form).
             var msgKey = (data && data.transitioning) ? 'fallbackSentTransitioning' : 'fallbackSent';
-            var s = chatStore.get();
-            var messages = s.messages.slice();
-            var now = new Date();
-            messages.push({ body: payload.message, sender: 'visitor', time: now });
-            messages.push({
-              localId: 'offline-received-' + now.getTime(),
-              sender: 'system', senderType: 'system', text: t(msgKey), body: t(msgKey), time: now,
-              metadata: { kind: 'offline_received_local' },
-            });
-            chatStore.set({ messages: messages });
+            // Another conversation on screen by now (opened by the visitor, or
+            // the team's) keeps it: this one comes with the visitor's list.
+            var shown = chatStore.get().conversationId;
+            if (!shown || shown === before) {
+              // captured: false only happens for the honeypot path; treat
+              // visually as success since the real path always returns true.
+              if (data && data.conversation_id) {
+                // The thread on screen is this conversation now, as after a
+                // first chat message (attemptSend): the answer comes in here.
+                chatStore.set({ freshIntent: false, conversationId: data.conversation_id });
+                transport.subscribeConversation(data.conversation_id);
+                Util.activeHint(true);
+              }
+              // Echo the visitor message locally so they see what they sent,
+              // with the confirmation under it: it stays in the thread (the
+              // form's own status line goes with the form).
+              var messages = chatStore.get().messages.slice();
+              var now = new Date();
+              messages.push({ body: payload.message, sender: 'visitor', time: now });
+              messages.push({
+                localId: 'offline-received-' + now.getTime(),
+                sender: 'system', senderType: 'system', text: t(msgKey), body: t(msgKey), time: now,
+                metadata: { kind: 'offline_received_local' },
+              });
+              chatStore.set({ messages: messages });
+            }
 
             // The details just given are the visitor's (the server keeps them
             // on their contact): no pre-chat asks for them again.
@@ -6062,8 +6152,11 @@
       return el && el.scrollTop ? { cls: el.className, top: el.scrollTop } : null;
     }
 
+    // The view's host is every tab's: an answer that comes after the visitor
+    // has left Help changes the state only, and render() draws it when they
+    // are back.
     function paint() {
-      if (!rootEl) return;
+      if (!rootEl || !helpShown()) return;
       var keep = view === 'list' ? keptScroll() : null;
       if (articleLoading) {
         var skel = '';
@@ -6751,6 +6844,7 @@
       // counting cameras is not the same question, and getting it wrong
       // put a dead "flip camera" button on every laptop with two webcams.
       canSwitchCamera: false,
+      cameraFacing: '',     // 'user' | 'environment' | '' (unknown)
       switchingCamera: false,
       // Shrunk to a floating card so the visitor can read and write chat
       // messages while the call stays connected. Deliberately NOT part of
@@ -6808,6 +6902,7 @@
         callSurfaceStore.set({
           cameras: (info && info.cameras) || [],
           canSwitchCamera: !!(info && info.canSwitch),
+          cameraFacing: (info && info.facing) || '',
         });
       });
       engine.on('error', function (err) {
@@ -6835,40 +6930,59 @@
         endedDuration: 0,
         cameras: [],
         canSwitchCamera: false,
+        cameraFacing: '',
         minimized: false,
         switchingCamera: false,
       });
+    }
+
+    // Pass A — best-effort tell the server the visitor's call is over. We
+    // never block the local teardown; idempotent server-side.
+    // postCallInvitationAction is createChatUI's (this closure cannot see
+    // it): it used to be called here by name, which threw a ReferenceError
+    // the catch below swallowed, so a hang-up never reached the server.
+    function endCallOnServer(snap) {
+      try {
+        if (!snap.invitationId || !chatUI || !chatUI.postCallInvitationAction) return;
+        Util.log('[gs-call] visitor ending call', {
+          call_session_id: snap.callId || null,
+          invitation_id: snap.invitationId,
+        });
+        chatUI.postCallInvitationAction(snap.invitationId, 'end')
+          .then(function (resp) {
+            Util.log('[gs-call] visitor end endpoint success', {
+              duration_seconds: resp && resp.duration_seconds,
+              call_session_id: resp && resp.call_session_id,
+            });
+            // A failed call still on screen: told, so closing it has nothing to add.
+            if (callSurfaceStore.get().invitationId === snap.invitationId) callSurfaceStore.set({ invitationId: null });
+          })
+          .catch(function (err) {
+            Util.warn('[gs-call] visitor end endpoint failed', err && (err.message || err));
+          });
+      } catch (_) {}
+    }
+
+    // A joined call that could not connect is over (its invitation is used
+    // up): the server hears it now, so the operator does not wait in a room
+    // nobody comes to. The surface keeps the reason until the visitor closes it.
+    function callFailed(invitationId, err) {
+      Util.warn('[gs-call] connect failed:', err && err.message);
+      var snap = callSurfaceStore.get();
+      if (snap.phase === 'idle' || snap.invitationId !== invitationId) return;
+      if (snap.phase !== 'failed') callSurfaceStore.set({ phase: 'failed', error: snap.error || { code: (err && err.code) || '' } });
+      endCallOnServer(snap);
     }
 
     function closeCallSurface(manualHangup) {
       var prev = callSurfaceStore.get().previousTab || 'chat';
       var snap = callSurfaceStore.get();
       try { if (notify && notify.stopRingtone) notify.stopRingtone('call_surface_close'); } catch (_) {}
-      // Pass A — best-effort tell the server the visitor ended the call
-      // BEFORE we tear down LiveKit locally, so the operator inbox sees
-      // a `call:ended` event with reason='visitor_ended' and a duration.
-      // Idempotent server-side; we never block the local teardown.
-      // postCallInvitationAction is createChatUI's (this closure cannot see
-      // it): it used to be called here by name, which threw a ReferenceError
-      // the catch below swallowed, so a hang-up never reached the server.
-      try {
-        if (manualHangup && snap && snap.invitationId && chatUI && chatUI.postCallInvitationAction) {
-          Util.log('[gs-call] visitor ending call', {
-            call_session_id: snap.callId || null,
-            invitation_id: snap.invitationId,
-          });
-          chatUI.postCallInvitationAction(snap.invitationId, 'end')
-            .then(function (resp) {
-              Util.log('[gs-call] visitor end endpoint success', {
-                duration_seconds: resp && resp.duration_seconds,
-                call_session_id: resp && resp.call_session_id,
-              });
-            })
-            .catch(function (err) {
-              Util.warn('[gs-call] visitor end endpoint failed', err && (err.message || err));
-            });
-        }
-      } catch (_) {}
+      // The server is told BEFORE we tear down LiveKit locally, so the
+      // operator inbox sees a `call:ended` event with reason='visitor_ended'
+      // and a duration. A failed call told it when it failed (callFailed);
+      // its invitation is still here only when that did not get through.
+      if (manualHangup || snap.phase === 'failed') endCallOnServer(snap);
       // Best-effort: ensure the engine is torn down. Idempotent.
       try {
         var engine = window.__gs_call && window.__gs_call.engine;
@@ -6888,6 +7002,7 @@
         endedDuration: 0,
         cameras: [],
         canSwitchCamera: false,
+        cameraFacing: '',
         minimized: false,
         switchingCamera: false,
       });
@@ -6896,16 +7011,17 @@
     }
 
     // Pass A — handle a server-published `call:ended` envelope. Closes the
-    // call surface immediately, returns to chat, and appends a local
-    // system message reflecting who ended it + the duration. Polling will
-    // overwrite with the canonical server message if there is one.
+    // call surface immediately and returns to chat. The thread's line (who
+    // ended it, how long it was) is the `call_ended` message the server stores
+    // and publishes on the same channel.
     function handleServerCallEnded(payload) {
       try {
         try { if (notify && notify.stopRingtone) notify.stopRingtone('server_call_ended'); } catch (_) {}
         var snap = callSurfaceStore.get();
         var matchesActive = snap && snap.callId && payload &&
           (payload.call_session_id === snap.callId || payload.call_id === snap.callId);
-        if (snap && snap.phase !== 'idle' && (matchesActive || !snap.callId)) {
+        // A failed call stays until the visitor has read why (callFailed).
+        if (snap && snap.phase !== 'idle' && snap.phase !== 'failed' && (matchesActive || !snap.callId)) {
           var prev = snap.previousTab || 'chat';
           try {
             var engine = window.__gs_call && window.__gs_call.engine;
@@ -6918,28 +7034,6 @@
           });
           shellStore.set({ activeTab: prev });
         }
-        // Append a local system message so the visitor sees the outcome.
-        var dur = (payload && typeof payload.duration_seconds === 'number') ? payload.duration_seconds : 0;
-        var mm = String(Math.floor(dur / 60)); if (mm.length < 2) mm = '0' + mm;
-        var ss = String(dur % 60); if (ss.length < 2) ss = '0' + ss;
-        var who = (payload && payload.ended_by) || 'system';
-        var headline = who === 'operator' ? (t('csOperatorEnded') || 'Operator ended the call')
-          : who === 'visitor' ? (t('csVisitorEnded') || 'You ended the call')
-          : (t('csCallEnded') || 'Call ended');
-        var body = headline + ' · ' + mm + ':' + ss;
-        var s = chatStore.get();
-        var endedId = 'call-ended-' + (payload && (payload.call_session_id || payload.call_id) || Date.now());
-        // One line per call: two ends at once (the visitor's /end and the
-        // operator console's fallback) can each publish call:ended.
-        if ((s.messages || []).some(function (m) { return m && m.id === endedId; })) return;
-        var msgs = (s.messages || []).slice();
-        msgs.push({
-          id: endedId,
-          sender: 'system', senderType: 'system', text: body, body: body,
-          time: (payload && payload.ended_at) || new Date().toISOString(),
-          metadata: { kind: 'call_ended_local' },
-        });
-        chatStore.set({ messages: msgs });
       } catch (_) {}
     }
     // Expose so the realtime drivers (centrifugo/supabase) can dispatch
@@ -7098,7 +7192,7 @@
       if (isVideo) {
         html += '<div class="gs-call-surface gs-call-video" data-call-surface data-phase="' + phase + '" data-call-sig="' + Util.escapeHtml(sig) + '" data-channel="video">';
         html += '  <div class="gs-call-stage" data-call-stage>';
-        html += '    <video class="gs-call-remote-video" data-call-remote-video data-call-video-role="visitor-remote" data-orientation-correction="scaleX(-1)" autoplay playsinline style="transform:scaleX(-1);scale:1;rotate:0deg"></video>';
+        html += '    <video class="gs-call-remote-video" data-call-remote-video data-call-video-role="visitor-remote" autoplay playsinline style="scale:1;rotate:0deg"></video>';
         html += '    <audio data-call-remote-audio autoplay></audio>';
         // Remote placeholder (no remote video yet)
         html += '    <div class="gs-call-stage-placeholder" data-call-remote-placeholder' + (hasRemoteVideo ? ' hidden' : '') + '>';
@@ -7118,7 +7212,7 @@
         html += '      <div class="gs-call-pip-off"' + (s.cameraEnabled ? ' hidden' : '') + ' aria-hidden="true">' + GS_ICON.camOff + '</div>';
         html += '    </div>';
         if (isCallOrientationDebugEnabled()) {
-          html += '    <div class="gs-call-orientation-debug"><strong>REAL ORIENTATION TEST</strong><span class="left">LEFT</span><span class="right">RIGHT</span><small>visitor · scaleX(-1)</small></div>';
+          html += '    <div class="gs-call-orientation-debug"><strong>REAL ORIENTATION TEST</strong><span class="left">LEFT</span><span class="right">RIGHT</span><small>visitor</small></div>';
         }
         html += '  </div>';
         // Control bar
@@ -7313,7 +7407,13 @@
         var rvEl = container.querySelector('[data-call-remote-video]');
         if (rvEl) bindTrack(rvEl, s.remote && s.remote.video, s.remote && s.remote.videoTrack, 'remote-video');
         var lvEl = container.querySelector('[data-call-local-video]');
-        if (lvEl) bindTrack(lvEl, s.localVideo, null, 'local-video');
+        if (lvEl) {
+          bindTrack(lvEl, s.localVideo, null, 'local-video');
+          // Only the visitor's own front camera is a mirror. Their back
+          // camera, and the operator's picture always, are drawn as they
+          // are: what is held up to them can be read.
+          lvEl.style.transform = s.cameraFacing === 'environment' ? '' : 'scaleX(-1)';
+        }
       } catch (_) { /* noop */ }
     }
     function isCallOrientationDebugEnabled() {
@@ -7334,7 +7434,6 @@
           role: el.getAttribute('data-call-video-role') || 'visitor-video',
           computedTransform: cs.transform,
           inlineTransform: el.style.transform || '',
-          correctionMode: 'scaleX(-1)',
           className: el.className,
           dataAttrs: dataAttrs,
         });
@@ -7380,7 +7479,6 @@
     }
     function bindTrack(el, track, lkTrack, role) {
       if (el && el.tagName === 'VIDEO') {
-        try { el.style.transform = 'scaleX(-1)'; } catch (_) {}
         try { el.style.scale = '1'; } catch (_) {}
         try { el.style.rotate = '0deg'; } catch (_) {}
         logCallVideoOrientation(el);
@@ -7473,7 +7571,8 @@
     // mode / no departments configured) is identical to pre-8H.
     //
     // Session rules:
-    //   - Resolve mode ONCE per (workspace, channel) per browser session.
+    //   - Resolve mode ONCE per (workspace, channel) per browser session
+    //     (an answer; a request that failed is asked again).
     //   - Persist resolution + selection in sessionStorage so close+reopen
     //     within the same tab session does NOT flicker UI.
     //   - NEVER re-evaluate live during an open widget session.
@@ -7497,8 +7596,13 @@
     function __deptSaveToSession(state) {
       try {
         if (typeof sessionStorage === 'undefined') return;
+        // A list that could not be read (`failed`) is no answer: the next page asks.
+        var modes = {};
+        Object.keys(state.modes || {}).forEach(function (k) {
+          if (state.modes[k] && !state.modes[k].failed) modes[k] = state.modes[k];
+        });
         sessionStorage.setItem(__DEPT_SS_KEY, JSON.stringify({
-          modes: state.modes || {},
+          modes: modes,
           selectedId: state.selectedId || null,
           selectedFromCh: state.selectedFromCh || null,
         }));
@@ -7561,13 +7665,16 @@
           return resolution;
         })
         .catch(function (err) {
-          // Network/server error → degrade to general mode for this channel.
+          // Network/server error → what was read before stays; without it,
+          // general mode for now, `failed`: asked again (the chat's gate).
           var ns2 = departmentStore.get();
           var inflight2 = Object.assign({}, ns2._inflight); delete inflight2[ch];
-          var fb = { mode: 'general', visible_departments: [], default_department_id: null, channel: ch };
+          var had = ns2.modes && ns2.modes[ch];
+          var fb = had && !had.failed ? Object.assign({}, had, { at: Date.now() })
+            : { mode: 'general', visible_departments: [], default_department_id: null, channel: ch, failed: true, at: Date.now() };
           var modes2 = Object.assign({}, ns2.modes); modes2[ch] = fb;
           departmentStore.set({ modes: modes2, _inflight: inflight2 });
-          Util.warn('[dept] resolve failed for ' + ch + ' → general fallback', err && err.message);
+          Util.warn('[dept] resolve failed for ' + ch + ' → ' + fb.mode, err && err.message);
           return fb;
         });
       var inflight = Object.assign({}, s._inflight); inflight[ch] = p;
@@ -7920,6 +8027,7 @@
       callBridge: {
         subscribeToEngineOnce: function () { return subscribeToEngineOnce(); },
         openCallSurface: function (opts) { return openCallSurface(opts); },
+        callFailed: function (invitationId, err) { return callFailed(invitationId, err); },
         renderBody: function () { return renderBody(); },
         // Forwarded lazily because `notify` is constructed below this
         // call. By the time the visitor clicks a Join/Decline button,
@@ -9679,6 +9787,37 @@
       try { body.classList.add('wy-crossfade'); } catch (_) {}
     }
 
+    // The department list could not be read: the chat goes on without the
+    // picker, and the list is asked again every DEPT_RETRY_MS while the chat
+    // is on screen with nothing said and nothing being written, so the picker
+    // never takes the place of the visitor's own words. Only an answer
+    // repaints: another failure leaves the form or field they are on alone.
+    var DEPT_RETRY_MS = 15000;
+    var deptRetryTimer = null;
+    var deptRetrying = false;
+    function visitorWriting() {
+      return !!(msgInput && msgInput.value.trim()) || !!body && Array.prototype.some.call(
+        body.querySelectorAll('[data-fb], [data-prechat]'), function (el) { return el.value !== (el.defaultValue || ''); });
+    }
+    /** The chat already has a thread (a new tab of an open conversation: its department was given with its first message). */
+    function chatBegun() {
+      return !!(chatStore.get().conversationId || (chatStore.get().messages || []).length);
+    }
+    function retryDepartments(resolution) {
+      if (deptRetrying || deptRetryTimer) return;
+      deptRetryTimer = setTimeout(function () {
+        deptRetryTimer = null;
+        var sh = shellStore.get();
+        if (!sh.isOpen || sh.activeTab !== 'chat' || chatBegun() || visitorWriting()) return;
+        deptRetrying = true;
+        resolveDepartmentMode('chat', true).then(function (r) {
+          deptRetrying = false;
+          if (r.failed) retryDepartments(r);
+          else if (shellStore.get().isOpen && !visitorWriting()) renderBody();
+        });
+      }, Math.max(0, (resolution.at || 0) + DEPT_RETRY_MS - Date.now()));
+    }
+
     // Phase 8H — Department gate. Returns true when the gate rendered
     // (caller must NOT render any further body content for this pass).
     // Resolves the channel-specific mode lazily; while in-flight shows
@@ -9695,15 +9834,17 @@
         resolveDepartmentMode(ch);
         return true;
       }
+      var begun = ch === 'chat' && chatBegun();
       // General mode → never gates anything.
-      if (resolution.mode === 'general') return false;
+      if (resolution.mode === 'general') {
+        if (resolution.failed && ch === 'chat' && !begun) retryDepartments(resolution);
+        return false;
+      }
       // Single mode → resolver auto-binds selectedId. No UI step needed.
       if (resolution.mode === 'single') return false;
       // Multi mode — show selector unless visitor already picked one, or
-      // the chat already has a thread (a new tab of an open conversation:
-      // its department was given with its first message).
-      if (s.selectedId) return false;
-      if (ch === 'chat' && (chatStore.get().conversationId || (chatStore.get().messages || []).length)) return false;
+      // the chat has begun.
+      if (s.selectedId || begun) return false;
       renderDepartmentPicker(channel, resolution);
       // Who is online now, at most a minute old (the store's change repaints).
       if (Date.now() - (resolution.at || 0) > 60000 && !(s._inflight && s._inflight[ch])) resolveDepartmentMode(ch, true);
@@ -9761,7 +9902,7 @@
     // Re-render body when department state changes (mode resolves, or user
     // selects). Only redraw if currently visible to avoid wasted paints.
     departmentStore.subscribe(function () {
-      if (shellStore.get().isOpen) renderBody();
+      if (shellStore.get().isOpen && !deptRetrying) renderBody();
     });
 
     // ─── Phase 3 — AI Agent pre-chat intro ───

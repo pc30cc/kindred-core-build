@@ -11,7 +11,8 @@
  *   · a page's depth is its clicks from the home page, unknown (null) when no
  *     link leads to it, and it is this crawl's, not an older one's;
  *   · PageSpeed measures the home page, then the most linked pages;
- *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap.
+ *   · `/sitemap.xml` is a guess: missing, it is neither an error nor a sitemap;
+ *   · the stored duration is the crawl's own.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
@@ -256,5 +257,14 @@ describe('sitemaps', () => {
     const report = await crawlTheSite();
     expect(report.sitemaps).toEqual([['/gone.xml', 'unreachable'], ['/sitemap.xml', 'valid']]);
     expect(await report.affected('sitemap_errors')).toEqual(['/gone.xml']);
+  });
+});
+
+describe('crawl summary', () => {
+  it('stores how long this crawl took', async () => {
+    site = { '/': page() };
+    const { summary } = await crawlTheSite();
+    expect(summary.duration_ms).toEqual(expect.any(Number));
+    expect(summary.duration_ms).toBeLessThan(60_000);
   });
 });

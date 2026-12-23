@@ -93,7 +93,10 @@ function classifyError(err: unknown): { category: string; message: string; retry
 
 export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId: string, crawl: SeoCrawlRow): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('seo_crawls').update({ status: 'running', started_at: new Date().toISOString(), progress_stage: 'preparing' }).eq('id', crawl.id);
+  // This attempt's own start: the row was loaded before it had one, and on a
+  // retry it holds the first attempt's.
+  const startedAt = new Date();
+  await sb.from('seo_crawls').update({ status: 'running', started_at: startedAt.toISOString(), progress_stage: 'preparing' }).eq('id', crawl.id);
 
   const limits = crawl.limits as unknown as SeoCrawlLimits;
   const result = await crawlSite({
@@ -175,7 +178,7 @@ export async function processCrawl(config: ReturnType<typeof loadConfig>, jobId:
       internalLinks: edges.filter((e) => !e.isExternal).length,
       externalLinks: edges.filter((e) => e.isExternal).length,
       issueCounts: { total: evalResult.issueCount },
-      durationMs: crawl.started_at ? Date.now() - new Date(crawl.started_at).getTime() : null,
+      durationMs: Date.now() - startedAt.getTime(),
     });
   } catch (err) {
     log('crawl summary failed', { crawlId: crawl.id, message: (err as Error)?.message });

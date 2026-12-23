@@ -848,6 +848,7 @@
   var visitorIsNew = null;
   var availabilityOnline = true;
   var smartStarted = false;
+  var smartHost = null;
 
   function mountShell() {
     if (shellEl) return; // singleton
@@ -1971,6 +1972,9 @@
       }
       return;
     }
+    // Still loading for an open: that open is taken back, and the load ends
+    // mounted and closed.
+    wantRuntimeOpen = quietOpen = false;
     isOpen = false;
     if (launcherEl) launcherEl.classList.remove("open");
     if (fabLabelEl) fabLabelEl.classList.remove("open");
@@ -2493,13 +2497,16 @@
 
   // ─── Public API: show()/hide() — launcher-level visibility ───────────
   // Distinct from open()/close() (the CHAT PANEL): this controls whether
-  // the launcher bubble is on the page at all. hide() also closes the
-  // panel first (a widget with no launcher but an open panel would be
-  // unreachable/unclosable by the visitor).
+  // the launcher bubble is on the page at all, with what stands beside it:
+  // its text card, and Smart Engagement's bubble (smartHost). hide() also
+  // closes the panel first (a widget with no launcher but an open panel
+  // would be unreachable/unclosable by the visitor).
   var launcherHidden = false;
   function setLauncherHidden(hidden) {
     launcherHidden = !!hidden;
     if (launcherEl) launcherEl.style.display = launcherHidden ? "none" : "";
+    if (fabLabelEl) fabLabelEl.style.display = launcherHidden ? "none" : "";
+    if (launcherHidden && smartHost && smartHost.onHide) smartHost.onHide();
   }
 
   // ─── Public API: getState()/isOpen() — queue-compatible state query ──
@@ -2604,11 +2611,12 @@
 
     var engineUrl = config.smart.engineUrl;
     if (!engineUrl) { warn("smart: no engine url"); return; }
-    var host = {
+    var host = smartHost = {
       startedAt: Date.now(),
       configData: configData,
       workspaceId: WORKSPACE_ID,
       isOpen: function () { return isOpen; },
+      hidden: function () { return launcherHidden; },
       runtimeLoaded: function () { return runtimeLoaded; },
       sessionToken: function () { return sessionToken; },
       shellContentEl: function () { return shellContentEl; },

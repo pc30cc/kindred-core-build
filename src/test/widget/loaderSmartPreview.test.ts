@@ -12,6 +12,7 @@
  *         language and direction, and stays while the pointer or the focus
  *         is on it;
  *   V-26  the shell (launcher, bubbles, panel) carries the widget's `lang`;
+ *         A page that hides the launcher hides the bubble with it;
  *   V-07  a conversation going on in this browser (`gs_active`) boots the
  *         runtime silently on the next page, and so does a publication on
  *         the visitor's presence channel (an operator wrote to them).
@@ -283,4 +284,19 @@ describe('the loader on a page where the widget is closed', () => {
     expect(init).toHaveBeenCalledTimes(1);
     expect(instance.open).not.toHaveBeenCalled();
   });
+
+  it('a page that hides the launcher (["hide"]) takes its bubble along; none comes until the launcher is back', async () => {
+    const root = await bootLoader('launcher_nudge');
+    const up = () => root.querySelector('.smart-nudge:not(.leaving)');
+    for (let i = 0; i < 50 && !up(); i++) await wait(10);
+    expect(up()).not.toBeNull();
+    const push = (command: string) => (w.__gs as { push: (c: unknown[]) => void }).push([command]);
+    push('hide');
+    expect(up()).toBeNull();
+    await wait(1300); // the loop has run again
+    expect(up()).toBeNull();
+    push('show');
+    await wait(1300);
+    expect(up()).not.toBeNull();
+  }, 15_000);
 });

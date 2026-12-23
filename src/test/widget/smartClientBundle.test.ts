@@ -91,7 +91,7 @@ describe('the visitor side, started with a host', () => {
       preloadRuntimeForSmart: () => {}, triggerOpen: () => {}, onHistoryChange: () => {},
     };
     const config = { smart: { rules: [{ id: 'r1', version: 1, presentation_config: { mode: 'launcher_nudge', dismissible: true } }] } };
-    return { win, shell, posts, warn, start: () => win.__gs_smart_start(host, config) };
+    return { win, shell, posts, warn, host, start: () => win.__gs_smart_start(host, config) };
   }
 
   it('reads the loader\'s state through the host: time on the page from the loader\'s start, a returning visitor, offline', () => {
@@ -154,6 +154,42 @@ describe('the visitor side, started with a host', () => {
     // And the same rule as the runtime's: its threshold and its ink.
     const rule = /readableAccent: function \(hex\) \{([\s\S]*?)\n {4}\},/.exec(read('public/widget/runtime.js'))![1];
     expect(rule).toContain("if (lum(rgb) > 0.3) return { bg: '#' + h.toLowerCase(), ink: '#1c2024' };");
+  });
+
+  it('a page that hides the launcher shows no bubble: one on screen goes, the next waits for the launcher', () => {
+    vi.useFakeTimers();
+    try {
+      let hidden = true;
+      const { start, shell, posts, host, win } = page({
+        engine: {
+          evaluateSmartRule: () => ({ outcome: 'matched', reasons: [] }),
+          resolveSmartContent: () => ({ title: '', body: 'کمک می‌خواهید؟', cta_label: '' }),
+          renderSmartTemplate: (s: string) => s,
+          isSafeSmartUrl: () => true,
+        },
+      });
+      // The page's own timers, driven from here.
+      const loop: Array<() => void> = [];
+      Object.assign(win, { setInterval: (fn: () => void) => loop.push(fn), setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout });
+      host.hidden = () => hidden;
+      const up = () => shell.querySelectorAll('.smart-nudge:not(.leaving)').length;
+      start();
+      loop[0]();
+      expect(up()).toBe(0);
+      expect(posts).toHaveLength(0);
+      hidden = false;
+      loop[0]();
+      expect(up()).toBe(1);
+      // The loader says it the moment the page does.
+      hidden = true;
+      (host.onHide as () => void)();
+      expect(up()).toBe(0);
+      vi.advanceTimersByTime(1000);
+      loop[0]();
+      expect(shell.children).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stores its session state only while the page tracks (consent)', () => {

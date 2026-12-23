@@ -29,11 +29,11 @@ contract changes.
 | Command | Args | Description |
 |---|---|---|
 | `open` | — | Opens the chat panel. |
-| `close` | — | Closes the chat panel. |
+| `close` | — | Closes the chat panel. While the chat is still loading for an `open`, that open is taken back. |
 | `toggle` | — | Toggles the chat panel open/closed. |
 | `setUnread` | `count: number` | Sets the launcher's unread badge count directly. Normally server-driven — only call this if you're deliberately overriding it. |
 | `show` | — | Shows the launcher bubble (if previously hidden with `hide`). |
-| `hide` | — | Closes the panel (if open) and hides the launcher bubble entirely. |
+| `hide` | — | Closes the panel (as `close`) and hides the launcher bubble entirely, with its text card; Smart Engagement's proactive messages wait until `show`. |
 | `getState` | `callback: (state) => void` | Reads current widget state — see below. |
 | `isOpen` | `callback: (state) => void` | Same callback/payload as `getState` — a shorter name for when you only care about `open`. |
 | `identify` | `{ name?, email?, phone? }` | Remembers visitor contact details and includes them on the visitor's next sent message, via the same `visitor_name`/`visitor_email`/`visitor_phone` fields the pre-chat form already sends, and fills the pre-chat form's empty fields with them. A value that is not usable (an email that is not one, a phone over 30 characters) is left out, never a reason to refuse the visitor's message. Does not create a conversation or send anything by itself. |

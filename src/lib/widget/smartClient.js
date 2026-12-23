@@ -22,6 +22,9 @@ window.__gs_smart_start = function (host, config) {
   var injectPresentationFonts = host.injectPresentationFonts, onOpenIntent = host.onOpenIntent;
   var isPhoneViewport = host.isPhoneViewport, preloadRuntimeForSmart = host.preloadRuntimeForSmart;
   var triggerOpen = host.triggerOpen, onHistoryChange = host.onHistoryChange;
+  // The page took the launcher away (`['hide']`): no bubble stands beside it,
+  // and nothing opens by itself. A loader older than this file does not say.
+  function launcherHidden() { return !!(host.hidden && host.hidden()); }
   function returningVisitor() { var isNew = host.visitorIsNew(); return isNew === null ? false : !isNew; }
 
   // The bubble's look, which was in the loader's shell stylesheet. Its
@@ -373,7 +376,7 @@ window.__gs_smart_start = function (host, config) {
   }
 
   function showAiNudge(data) {
-    if (!host.shellContentEl() || activeSurface) return false;
+    if (!host.shellContentEl() || activeSurface || launcherHidden()) return false;
     bubble("ai:" + data.nudgeId, { title: "", body: data.message, cta_label: data.cta && data.cta.label }, true, 25,
       function () {
         if (data.topic && session.aiFreq.dismissedTopics.indexOf(data.topic) === -1) {
@@ -772,7 +775,7 @@ window.__gs_smart_start = function (host, config) {
   // A rule's bubble. With `open`, it is the preview of a surface meant for
   // the panel (showPanelSurface): a tap on it opens the panel there.
   function showNudge(rule, content, open) {
-    if (!host.shellContentEl()) return false;
+    if (!host.shellContentEl() || launcherHidden()) return false;
     injectPresentationFonts(configData.presentationFontsUrl || "");
     // A template newer than the edition's first one dresses the bubble in
     // its own stylesheet: load the template now, as an open intent does
@@ -916,6 +919,7 @@ window.__gs_smart_start = function (host, config) {
     if (activeSurface && !activeSurface.el && !interactionSnapshot().widgetOpen) activeSurface = null;
     if (!SmartEngineRef || activeSurface || pendingSurface || !tracks()) return;
     measureScroll();
+    if (launcherHidden()) return;
     var ctx = buildContext();
     var now = new Date();
     var best = null;
@@ -985,6 +989,7 @@ window.__gs_smart_start = function (host, config) {
   }
   log("smart: engine ready with", rules.length, "rule(s)");
   injectCss();
+  host.onHide = function () { clearSurface(); };
   attachSignals();
   tick();
 };

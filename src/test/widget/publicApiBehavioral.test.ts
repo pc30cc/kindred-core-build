@@ -13,6 +13,8 @@
  *   - onOpen/onClose fire exactly once per real state transition
  *   - getState()/isOpen() callbacks receive the correct state before/after
  *     open()/close()/show()/hide()
+ *   - close()/hide() while the runtime is loading cancel the open it was
+ *     loading for; hide() hides the launcher's text card with the launcher
  *   - a second loader injection is a no-op (no duplicate listeners)
  *
  * @vitest-environment jsdom
@@ -98,7 +100,7 @@ interface Harness {
 /** Boots loader.js in the current jsdom window and waits for it to reach
  *  the "ready" (bootstrapped, config loaded, placeholder widgetApi live)
  *  state. */
-async function bootLoader(): Promise<void> {
+async function bootLoader(config: Record<string, unknown> = {}): Promise<void> {
   (window as any).__gs_id = 'ws-test';
   (window as any).__gs_api_base = 'https://api.test';
 
@@ -107,7 +109,7 @@ async function bootLoader(): Promise<void> {
   (window as any).fetch = vi.fn((url: string) => {
     const u = String(url);
     if (u.includes('/api/widget/bootstrap')) return Promise.resolve(jsonResponse(BOOTSTRAP_RESPONSE));
-    if (u.includes('/api/widget/config')) return Promise.resolve(jsonResponse(CONFIG_RESPONSE));
+    if (u.includes('/api/widget/config')) return Promise.resolve(jsonResponse({ ...CONFIG_RESPONSE, ...config }));
     return Promise.resolve(jsonResponse({}));
   });
 
@@ -215,6 +217,48 @@ describe('loader.js public API — window.__gs queue + widgetApi', () => {
     (window as any).__gs.push(['show']);
     states.push(await read());
     expect(states[5].visible).toBe(true);
+  });
+
+  /** A page of its own, ready, whose chat runtime loads when it is asked for. */
+  async function freshPage(config?: Record<string, unknown>) {
+    document.body.innerHTML = '';
+    for (const key of Object.keys(window)) if (key.indexOf('__gs') === 0) delete (window as unknown as Record<string, unknown>)[key];
+    vi.restoreAllMocks();
+    await bootLoader(config);
+    const runtime = installFakeRuntime();
+    const gs = (window as unknown as { __gs: { push: (c: unknown[]) => void } }).__gs;
+    return { runtime, push: (...c: unknown[]) => gs.push(c), state: () => new Promise((res) => gs.push(['getState', res])) };
+  }
+
+  it('close and hide while the chat is still loading: it ends mounted and closed; the last command wins', async () => {
+    for (const command of ['close', 'hide']) {
+      const page = await freshPage();
+      page.push('open');
+      page.push(command);
+      await flush();
+      await flush();
+      expect((window as unknown as { __gs_runtime: { init: unknown } }).__gs_runtime.init, command).toHaveBeenCalledTimes(1);
+      expect(page.runtime.open, command).not.toHaveBeenCalled();
+      expect(await page.state(), command).toEqual({ ready: true, open: false, visible: command === 'close', unread: 0 });
+    }
+
+    const page = await freshPage();
+    for (const command of ['open', 'close', 'open']) page.push(command);
+    await flush();
+    await flush();
+    expect(page.runtime.open).toHaveBeenCalledTimes(1);
+    expect(await page.state()).toMatchObject({ open: true });
+  });
+
+  it('hide takes the launcher\'s text card with it, show brings both back', async () => {
+    const page = await freshPage({ fab: { label: 'Chat with us', subLabel: 'We answer now' } });
+    const root = document.querySelector('gs-widget')!.shadowRoot!;
+    const shown = () => ['.launcher', '.gs-fab-label'].map((sel) => root.querySelector<HTMLElement>(sel)!.style.display !== 'none');
+    expect(shown()).toEqual([true, true]);
+    page.push('hide');
+    expect(shown()).toEqual([false, false]);
+    page.push('show');
+    expect(shown()).toEqual([true, true]);
   });
 
   it('onOpen/onClose fire exactly once per real transition, never on no-ops', async () => {

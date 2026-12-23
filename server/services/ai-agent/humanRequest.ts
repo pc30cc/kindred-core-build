@@ -28,6 +28,7 @@
  *
  * Deterministic, no LLM, no IO.
  */
+import { cutText } from '../../../shared/cutText.js';
 
 export type HumanRequestReason =
   | 'explicit_phrase'
@@ -233,7 +234,7 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
   if (AI_REJECTION.test(norm)) {
     return {
       explicit: true, confidence: 0.9, reason: 'ai_rejection',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 
@@ -241,7 +242,7 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
   if (hasHumanNoun && hasTransferVerb) {
     return {
       explicit: true, confidence: 0.95, reason: 'explicit_phrase',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 
@@ -249,7 +250,7 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
   if (hasStrongNoun && (hasWantVerb || hasTransferVerb)) {
     return {
       explicit: true, confidence: 0.9, reason: 'explicit_phrase',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 
@@ -257,7 +258,7 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
   if (isBareHumanRoleRequest(input.text, norm, matchedNoun)) {
     return {
       explicit: true, confidence: 0.75, reason: 'explicit_phrase',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 

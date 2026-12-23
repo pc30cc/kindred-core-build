@@ -357,7 +357,7 @@ export class PostgrestEngine {
       // `{}` — every column takes its default.
       if (cols.length === 0) return `INSERT INTO ${target} AS ${alias} DEFAULT VALUES RETURNING ${returning}`;
       const list = cols.map(qi).join(', ');
-      const body = p.add(JSON.stringify(rows));
+      const body = p.addJson(rows);
       if (prefer.missingDefault) {
         // `Prefer: missing=default` (supabase-js `defaultToNull: false`): a key
         // a row leaves out takes the column default, not NULL. Rows keep their
@@ -403,7 +403,7 @@ export class PostgrestEngine {
     const mutation = (returning: string) => {
       // PostgREST treats an empty PATCH as a no-op that matches nothing.
       if (cols.length === 0) return `SELECT ${returning} FROM ${target} AS ${alias} WHERE false`;
-      const body = p.add(JSON.stringify(payload));
+      const body = p.addJson(payload);
       const where = this.targetWhere(planner, table, params, p);
       return `UPDATE ${target} AS ${alias} SET ${cols.map((c) => `${qi(c)} = pgrst_body.${qi(c)}`).join(', ')} FROM (SELECT * FROM json_populate_record(NULL::${target}, ${body}::json)) AS pgrst_body${where} RETURNING ${returning}`;
     };
@@ -482,7 +482,7 @@ export class PostgrestEngine {
     let from: string;
     let call: string;
     if (fn.args.length === 1 && fn.args[0].name === '' && (fn.args[0].type === 'json' || fn.args[0].type === 'jsonb')) {
-      call = `${qfn}(${p.add(JSON.stringify(args))}::${fn.args[0].type})`;
+      call = `${qfn}(${p.addJson(args)}::${fn.args[0].type})`;
       from = '';
     } else if (keys.length === 0) {
       call = `${qfn}()`;
@@ -491,7 +491,7 @@ export class PostgrestEngine {
       const byName = new Map(fn.args.map((a) => [a.name, a]));
       const cols = keys.map((k) => `${qi(k)} ${byName.get(k)!.type}`).join(', ');
       call = `${qfn}(${keys.map((k) => `${qi(k)} := pgrst_args.${qi(k)}`).join(', ')})`;
-      from = `json_to_record(${p.add(JSON.stringify(args))}::json) AS pgrst_args(${cols})`;
+      from = `json_to_record(${p.addJson(args)}::json) AS pgrst_args(${cols})`;
     }
     const fromList = (extra: string) => (from ? `FROM ${from}${extra ? `, LATERAL ${extra}` : ''}` : extra ? `FROM ${extra}` : '');
     const head = req.method === 'HEAD';

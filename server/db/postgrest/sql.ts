@@ -16,12 +16,46 @@ export function qtable(schema: string, name: string): string {
   return `${qi(schema)}.${qi(name)}`;
 }
 
-/** Bind parameters of one statement. `add` returns the `$n` placeholder. */
+/**
+ * Two things a JavaScript string can hold and PostgreSQL cannot: a NUL, and
+ * half of a character outside the BMP (what cutting an emoji in two leaves).
+ * One of them anywhere made the server refuse the whole statement, and the
+ * same text comes again on every retry. Both are bound as U+FFFD, which is
+ * what UTF-8 encoding already makes of half a character. Replaced, not
+ * removed, so that a value the caller checked cannot become another one here.
+ */
+function storableText(value: unknown): unknown {
+  if (typeof value === 'string') return value.includes('\u0000') ? value.replaceAll('\u0000', '\ufffd') : value;
+  return Array.isArray(value) ? value.map(storableText) : value;
+}
+
+/**
+ * The same for JSON text, whose parser refuses the escapes themselves. In
+ * what JSON.stringify writes, a NUL is `\u0000`, and `\ud8xx` to `\udfxx` is
+ * always half a character (a whole one is written unescaped). The pattern
+ * takes the text escape by escape, so an escaped backslash followed by the
+ * letters "u0000" stays what it is.
+ */
+const JSON_ESCAPE = /\\(?:u0000|ud[89a-f][0-9a-f]{2}|.)/g;
+
+function storableJson(value: unknown): string {
+  const text = JSON.stringify(value);
+  if (!/\\u(?:0000|d[89a-f])/.test(text)) return text;
+  return text.replace(JSON_ESCAPE, (escape) => (escape.length === 6 ? '\\ufffd' : escape));
+}
+
+/** Bind parameters of one statement. `add` and `addJson` return the `$n` placeholder. */
 export class Params {
   readonly values: unknown[] = [];
 
   add(value: unknown): string {
-    this.values.push(value);
+    this.values.push(storableText(value));
+    return `$${this.values.length}`;
+  }
+
+  /** A value for a `::json` or `::jsonb` cast. */
+  addJson(value: unknown): string {
+    this.values.push(storableJson(value));
     return `$${this.values.length}`;
   }
 }

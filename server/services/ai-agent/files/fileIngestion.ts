@@ -27,6 +27,7 @@ import {
   enqueueSourceSyncJob, cancelSourceSyncJob,
 } from '../sourceJobs.js';
 import { errorMessage } from '../../../lib/errorMessage.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 const HARD_FILE_CAP_MB = 50;
 /**
@@ -370,7 +371,7 @@ export async function queueAiFileIngest(
     .from('ai_data_sources').insert({
       workspace_id: workspaceId,
       source_type: 'file',
-      name: fileName.slice(0, 240),
+      name: cutText(fileName, 240),
       base_url: null,
       status: 'syncing',
       include_rules: [],

@@ -171,6 +171,7 @@ import { widgetPlanDenied, WIDGET_PLAN_CHAT } from '../services/widget/planGate.
 import { smartRuleOpening } from '../services/widget/smartOpening.js';
 import { trackedPage, trackedReferrer, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
 import { readPrechatRow, recordPrivacyConsent } from '../services/widget/prechatEffective.js';
+import { cutText } from '../../shared/cutText.js';
 import { prechatPrivacyOf } from '../../shared/prechatPolicy.js';
 import { stripSensitiveUrlParts } from '../../shared/pageUrlPrivacy.js';
 import {
@@ -1323,7 +1324,7 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
 
     const truncate = (text: string, max = 120) => {
       const flat = String(text || '').replace(/\s+/g, ' ').trim();
-      return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+      return flat.length > max ? `${cutText(flat, max - 1)}…` : flat;
     };
 
     const conversations = list.map((c) => {
@@ -2445,7 +2446,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         }
       }
 
-      const subjectText = body.message ? body.message.slice(0, 80) : (data.attachment_id ? '[Attachment]' : null);
+      const subjectText = body.message ? cutText(body.message, 80) : (data.attachment_id ? '[Attachment]' : null);
       // Atomic match-or-create (migration 071), under one advisory lock per
       // signed visitor (lockKey below). Two genuinely different messages
       // sent at the same instant by the same visitor converge on ONE

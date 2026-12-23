@@ -4,7 +4,8 @@
  * The department a customer picks in a bot channel's menu is saved on their
  * own conversation, on every such channel: the thread is named by the channel
  * that carries it. Taps run through Core's real callback handler; the
- * database, the plugin and the outbound queue are fakes.
+ * database, the plugin and the outbound queue are fakes. A channel that shows
+ * no buttons (X) asks for no choice.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -60,7 +61,7 @@ vi.mock('../../../server/services/calls/departments.js', async (importOriginal) 
   resolveWidgetVisibleDepartments: async () => state.departments,
 }));
 
-const { handleTelegramCallbackQuery } = await import('../../../server/services/channels/telegram/runtime.js');
+const { handleTelegramCallbackQuery, handleTelegramInboundFlow, isTelegramMenuInput } = await import('../../../server/services/channels/telegram/runtime.js');
 
 const tap = (provider: string, data: string) => handleTelegramCallbackQuery({} as never, {
   workspaceId: 'ws-1',
@@ -98,5 +99,43 @@ describe('the department a customer picks', () => {
     state.conversations = [conversation('theirs', 'telegram', { status: 'resolved' })];
     await tap('telegram', `tg:dept:${SALES}`);
     expect(state.conversations[0].metadata.department_id).toBe(SALES);
+  });
+});
+
+describe('the first message of a customer', () => {
+  const message = (provider: string, text: string) => ({
+    provider, workspaceId: 'ws-1', integrationId: 'int-1', externalChatId: '4242', externalUserId: '42', text, senderLanguage: 'en',
+  }) as never;
+  const write = async (provider: string, text: string) => {
+    state.conversations = [conversation('theirs', provider, { metadata: { channel: provider } })];
+    return handleTelegramInboundFlow({} as never, message(provider, text), 'theirs');
+  };
+  const asked = () => state.queued.filter((action) => action.kind === 'send_message' && action.replyMarkup);
+
+  it.each(['telegram', 'whatsapp', 'instagram'])('is answered on %s with the departments to choose from', async (provider) => {
+    await write(provider, 'My order is late');
+    expect(asked()).toHaveLength(1);
+    expect(state.conversations[0].metadata.department_pending).toBe('true');
+  });
+
+  it('asks for no choice on X, which could not show one', async () => {
+    await write('x', 'My order is late');
+    expect(asked()).toEqual([]);
+    expect(state.conversations[0].metadata.department_pending).toBeUndefined();
+  });
+
+  it('goes to the only department on X too', async () => {
+    state.departments = [{ id: SALES, name: 'Sales' }];
+    await write('x', 'My order is late');
+    expect(state.conversations[0].metadata.department_id).toBe(SALES);
+  });
+
+  it.each(['/start', 'Frequently asked questions'])('"%s" opens the menu where there is one, and is a message on X', async (text) => {
+    expect(await write('telegram', text)).toMatchObject({ handled: true });
+    expect(await isTelegramMenuInput({} as never, message('telegram', text))).toBe(true);
+    state.queued = [];
+    expect(await write('x', text)).toMatchObject({ handled: false, command: null });
+    expect(asked()).toEqual([]);
+    expect(await isTelegramMenuInput({} as never, message('x', text))).toBe(false);
   });
 });

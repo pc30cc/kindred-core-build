@@ -37,6 +37,7 @@ import {
   listFaqItems,
   listHelpArticles,
   matchReplyKeyboardCommand,
+  showsButtons,
 } from './menu.js';
 import {
   applyDepartmentChoice,
@@ -160,9 +161,11 @@ export function renderCommandScreen(
 /**
  * The menu command a message is (a slash command, or the label of a reply
  * keyboard button), or null when it is content: one reading for the flow
- * below and for isTelegramMenuInput.
+ * below and for isTelegramMenuInput. Where no buttons are shown there is no
+ * menu, and everything is content.
  */
-function menuCommandOf(settings: TelegramSettings, text: string): TelegramCommandKey | null {
+function menuCommandOf(settings: TelegramSettings, text: string, provider: string): TelegramCommandKey | null {
+  if (!showsButtons(provider)) return null;
   return commandKeyFromText(text) ?? matchReplyKeyboardCommand(settings, text);
 }
 
@@ -180,9 +183,10 @@ export async function isTelegramMenuInput(
   input: Pick<NormalizedInboundMessage, 'provider' | 'workspaceId' | 'text'>,
 ): Promise<boolean> {
   try {
-    const installation = await getInstallation(config, input.workspaceId, input.provider || 'telegram');
+    const provider = input.provider || 'telegram';
+    const installation = await getInstallation(config, input.workspaceId, provider);
     if (!installation) return false;
-    return menuCommandOf(parseTelegramSettings(installation.settings), input.text) !== null;
+    return menuCommandOf(parseTelegramSettings(installation.settings), input.text, provider) !== null;
   } catch (err) {
     console.warn('[telegram] menu check failed:', err instanceof Error ? err.message : err);
     return true;
@@ -217,7 +221,7 @@ export async function handleTelegramInboundFlow(
     // Menu visibility follows the RESOLVED mode, not the stored request.
     const settings = { ...parsed, handlingMode: mode };
 
-    const command = menuCommandOf(settings, input.text);
+    const command = menuCommandOf(settings, input.text, provider);
     if (!installation) return { aiAllowed, handled: false, locale, command: null };
 
     if (!command) {

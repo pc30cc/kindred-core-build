@@ -217,6 +217,11 @@ export function backKeyboard(
   return { inline_keyboard: [[{ text: menuStrings(settings, locale, fallback).back, callback_data: 'tg:menu' }]] };
 }
 
+/** Whether a provider shows buttons. Where it does not (X), a screen to choose from has no choices. */
+export function showsButtons(provider: string): boolean {
+  return findBotProvider(provider)?.keyboardStyle !== 'none';
+}
+
 // ── Lists longer than one screen ──────────────────────────────────────
 
 /** Which page of a list to show, and on which provider. */

@@ -23,7 +23,7 @@ import {
   type VisibleDepartment,
 } from '../../calls/departments.js';
 import { resolveLocalizedMessage, type TelegramSettings } from './settings.js';
-import { escapeHtml, listPage, menuStrings, pageButtons, pageTitle, type ListView } from './menu.js';
+import { escapeHtml, listPage, menuStrings, pageButtons, pageTitle, showsButtons, type ListView } from './menu.js';
 
 type PickerStrings = { title: string; hint: string; confirmed: (name: string) => string; changed: string };
 
@@ -92,8 +92,8 @@ async function patchConversationMeta(
 /**
  * Decides whether this conversation still needs a department choice and, if
  * so, returns the picker screen to deliver. Returns null for the "no
- * departments" mode, for a single department (auto-assigned silently) and
- * for a thread that already carries a department.
+ * departments" mode, for a single department (auto-assigned silently), for
+ * a thread that already carries a department and on a provider without buttons.
  * Never throws — routing UX must never break message delivery.
  */
 export async function resolveDepartmentPickerScreen(
@@ -125,6 +125,8 @@ export async function resolveDepartmentPickerScreen(
       });
       return null;
     }
+
+    if (!showsButtons(args.provider)) return null;
 
     await patchConversationMeta(config, args.conversationId, { department_pending: 'true' });
     return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });

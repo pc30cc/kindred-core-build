@@ -442,7 +442,7 @@ per channel.
   | Website widget | «گفتگو به پایان رسید» and, where the template's rating is on, the card (when they ever wrote) | Within 60 s: back into that conversation, the line retracted. Later: a new conversation (the gated, counted branch) |
   | Telegram, Bale | Nothing | Within 600 s: back into that conversation. Later: a new conversation, which the bot treats as a first contact (the away screen, the department question again) |
   | WhatsApp, Instagram | Nothing | As Telegram. An operator who reopens it and answers more than 24 h after the customer's last message may be refused by Meta (no templates; out of scope) |
-  | X | Nothing | As Telegram (DMs are polled every 60 s, which the 600 s grace covers) |
+  | X | Nothing | As Telegram (DMs are polled every 60 s, which the 600 s grace covers), without the department question or the menu: X shows no buttons |
   | Platform support | The app's own end, from the status: closed from open or pending; a resolved one still reads resolved, with its resolve date (below) | Naming it within 600 s of a close from open or pending: back into it. Later, or a resolved one: refused with `conversation_ended`, as before; the app offers a new conversation |
   | Email inbox | Not a conversation; nothing changes | Nothing changes |
 

@@ -1,14 +1,15 @@
 // @vitest-environment node
 /**
  * Patterns with a repeat in them, over text from outside: a crawl rule with
- * stars, the slashes that end an address, a token in a log line. Each reads
- * the text once, and says what it always said.
+ * stars, the slashes that end an address, a token in a log line, the wording
+ * of an unsure answer. Each reads the text once, and says what it always said.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({}) }));
 
 import { canonicalize, isPathAllowed } from '../../../server/services/ai-agent/crawler/urlRules.js';
+import { postValidateAnswer } from '../../../server/services/ai-agent/policy.js';
 import { redactToken as redactInClient } from '../../../channels/providers/telegram/client.js';
 import { normalizeTelegramUpdate } from '../../../server/services/channels/telegram/normalize.js';
 import { redactToken } from '../../../shared/channels/redact.js';
@@ -109,4 +110,23 @@ describe('the file of a bot message', () => {
     const withText = update({ voice: file, caption: 'سلام' });
     expect([withText?.text, withText?.attachments?.length]).toEqual(['سلام', 0]);
   });
+});
+
+describe('an unsure answer', () => {
+  it('is read in every language, whatever the blanks in it', () => {
+    for (const answer of [
+      'I do not know.', "I don't know that", "Sorry, I'm not sure about it", 'I do not have enough information on it',
+      'پاسخ این سوال را نمی‌دانم', 'پاسخ را نمی دانم', 'اطلاعات کافی ندارم', 'اطلاعات\nکافی   ندارم', 'مطمئن نیستم',
+      'Bu konuda bilgim yok', 'yeterli bilgiye sahip değilim', 'لا أعرف',
+    ]) expect(postValidateAnswer(answer), answer).toEqual({ ok: false, reason: 'model_unsure' });
+    for (const answer of ['Returns are free for 7 days.', 'پاسخ سوال شما: ارسال رایگان است', 'اطلاعات کافی در صفحه هست']) {
+      expect(postValidateAnswer(answer), answer).toEqual({ ok: true });
+    }
+  });
+
+  it('a long run of blanks', async () => {
+    for (const start of ['پاسخ', 'اطلاعات', 'مطمئن', 'yeterli bilgi', 'i', 'لا']) {
+      await expectQuickUpTo(300_000, (size) => full(' \n', size, start, '.'), postValidateAnswer, start);
+    }
+  }, 60_000);
 });

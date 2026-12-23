@@ -114,7 +114,9 @@ export function postValidateAnswer(
   if (!answer || answer.trim().length < 2) return { ok: false, reason: 'empty' };
   const text = answer.trim();
 
-  const unsure = UNSURE_PATTERNS.some((re) => re.test(text));
+  // The patterns allow blanks in several places: each run of them is one here.
+  const wording = text.replace(/\s+/g, ' ');
+  const unsure = UNSURE_PATTERNS.some((re) => re.test(wording));
   if (!unsure) return { ok: true };
 
   // Ungrounded turn: saying so is honest and allowed, unless the workspace

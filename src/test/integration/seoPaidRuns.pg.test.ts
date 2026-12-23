@@ -173,8 +173,9 @@ suite('paid SEO lookups, from the request to the stored result', () => {
 
   it('a result that cannot be stored fails the run, keeps no part of it and buys no second answer', async () => {
     const { createExplorerBacklinkScan, createExplorerKeywordScan } = await explorer();
-    // More than one chunk, and the last row holds a character text columns refuse.
-    vendor.items = Array.from({ length: 501 }, (_, i) => link(`https://s${i}.test/p`, 'https://rival.test/', i === 500 ? 'a\u0000b' : 'ok'));
+    // More than one chunk, and the database refuses the last row.
+    await q(`ALTER TABLE public.seo_explorer_backlinks ADD CONSTRAINT test_refused_row CHECK (anchor_text IS DISTINCT FROM 'refused')`);
+    vendor.items = Array.from({ length: 501 }, (_, i) => link(`https://s${i}.test/p`, 'https://rival.test/', i === 500 ? 'refused' : 'ok'));
     const scan = await createExplorerBacklinkScan(config, { workspaceId: ws, domain: 'rival.test', userId: owner });
     await tick(config);
     expect(await one(`SELECT s.status, s.total_backlinks, j.status AS job FROM public.seo_explorer_backlink_scans s JOIN public.background_jobs j ON j.id = s.job_id WHERE s.id = $1`, [scan.id]))
@@ -182,6 +183,7 @@ suite('paid SEO lookups, from the request to the stored result', () => {
     expect(await count('seo_explorer_backlinks', 'scan_id', scan.id)).toBe(0);
     expect(await tick(config)).toBe(false);
     expect(vendor.asked).toHaveLength(1);
+    await q(`ALTER TABLE public.seo_explorer_backlinks DROP CONSTRAINT test_refused_row`);
 
     // The workspace is free for its next lookup.
     vendor.items = [ranked('shoes', 1)];

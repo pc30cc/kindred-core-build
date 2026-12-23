@@ -246,11 +246,20 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
     let everOpened = false;
     let subscription: RealtimeSubscription | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    let checking = false;
+    let changedMeanwhile = false;
 
     const onChanged = () => {
       if (debounce) return;
+      // The check that is running may have read the cursor before this change
+      // (and holds the lock): one more follows it.
+      if (checking) {
+        changedMeanwhile = true;
+        return;
+      }
       debounce = setTimeout(() => {
         debounce = undefined;
+        checking = true;
         void asLeader(scope, async () => {
           const cursor = (await readEntry<string>(cursorKey(scope)))?.value;
           if (!cursor) {
@@ -285,6 +294,11 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
           } catch (err) {
             forgetOnRevoked(err, scope);
           }
+        }).finally(() => {
+          checking = false;
+          if (!changedMeanwhile || cancelled) return;
+          changedMeanwhile = false;
+          onChanged();
         });
       }, 1_500);
     };

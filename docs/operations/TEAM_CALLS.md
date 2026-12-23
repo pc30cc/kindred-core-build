@@ -328,6 +328,9 @@ uncounted time.
   without one).
 - Answer → `POST accept` → `POST token` → LiveKit. Decline → `POST decline`
   from the notification, without opening the app.
+- A ring the server says nothing about is given up one ring (45 s) and 15 s
+  after it started on this phone, by the phone's own clock, never by comparing
+  `expires_at` with it.
 - Outgoing from the thread's top bar (phone and video), with a ringback tone
   until the answer (`feature/call/Ringback.kt`). It plays on the
   loudspeaker (the media stream, so a headset carries it) while the phone is

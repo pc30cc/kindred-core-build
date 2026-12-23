@@ -65,8 +65,14 @@ const ENDPOINT_BY_KIND: Record<ParsedChannel['kind'], string> = {
  * Returns null on any refusal / failure (never throws).
  */
 export async function fetchSupabaseTopic(channel: string): Promise<string | null> {
+  const answer = await askForTopic(channel);
+  return typeof answer === 'string' ? answer : null;
+}
+
+/** The topic, or whether the server refused it (403: final) or it could not be had. */
+async function askForTopic(channel: string): Promise<string | { refused: boolean }> {
   const parsed = parseSupabaseChannel(channel);
-  if (!parsed) return null;
+  if (!parsed) return { refused: false };
   const body: Record<string, string> = { workspace_id: parsed.workspaceId, transport: 'supabase' };
   if (parsed.kind === 'conversation') body.conversation_id = parsed.conversationId;
   try {
@@ -76,15 +82,15 @@ export async function fetchSupabaseTopic(channel: string): Promise<string | null
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { refused: res.status === 403 };
     const data = (await res.json()) as { vendor?: string; channel?: string; topic?: string } | null;
-    if (!data || data.vendor !== 'supabase' || typeof data.topic !== 'string' || !data.topic) return null;
+    if (!data || data.vendor !== 'supabase' || typeof data.topic !== 'string' || !data.topic) return { refused: false };
     // The topic must be an extension of the channel we asked for — never
     // join something the server did not derive for THIS channel.
-    if (!data.topic.startsWith(`${channel}:`)) return null;
+    if (!data.topic.startsWith(`${channel}:`)) return { refused: false };
     return data.topic;
   } catch {
-    return null;
+    return { refused: false };
   }
 }
 
@@ -185,9 +191,9 @@ export class SupabaseRealtimeClientProvider implements ClientRealtimeProvider {
   async subscribe(channel: string, handlers: RealtimeHandlers): Promise<RealtimeSubscription> {
     handlers.onStatus?.('connecting');
 
-    const topic = await fetchSupabaseTopic(channel);
-    if (!topic) {
-      handlers.onStatus?.('error', { reason: 'topic_unavailable' });
+    const topic = await askForTopic(channel);
+    if (typeof topic !== 'string') {
+      handlers.onStatus?.('error', { reason: topic.refused ? 'refused' : 'topic_unavailable' });
       return { unsubscribe: () => { /* nothing was joined */ } };
     }
 

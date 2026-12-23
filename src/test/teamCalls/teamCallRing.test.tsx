@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   /** How many of the next subscribes fail on their way (they say 'error', then answer a handle). */
   failJoins: 0,
   subscribes: 0,
+  vendor: 'centrifugo',
   requests: [] as Array<{ method: string; path: string; body: Record<string, unknown> }>,
   planOn: true,
   route: (() => ({ status: 404, body: { error: 'not_found' } })) as (req: { method: string; path: string; body: Record<string, unknown> }) => { status: number; body: unknown },
@@ -66,12 +67,12 @@ vi.mock('@/hooks/usePlatformRegion', () => ({
 }));
 vi.mock('@/realtime', () => ({
   resolveClientRealtimeProvider: async () => ({
-    vendor: 'centrifugo',
+    vendor: h.vendor,
     subscribe: async (channel: string, handlers: { onStatus?: (s: string) => void }) => {
       h.subscribes += 1;
       if (h.failJoins > 0) {
-        // As the Centrifugo provider does when no token comes: it says so,
-        // and answers with a handle all the same.
+        // As a provider does when no token comes: it says so, and answers
+        // with a handle all the same.
         h.failJoins -= 1;
         handlers.onStatus?.('error');
         return { unsubscribe: () => { /* nothing joined */ } };
@@ -160,6 +161,7 @@ beforeEach(() => {
   h.channels.clear();
   h.failJoins = 0;
   h.subscribes = 0;
+  h.vendor = 'centrifugo';
   h.requests = [];
   h.route = () => ({ status: 404, body: { error: 'not_found' } });
   h.planOn = true;
@@ -304,6 +306,9 @@ describe('the ringing card and the listener', () => {
 
   it('joins the member\'s channel again when a join failed on its way', async () => {
     h.failJoins = 1;
+    // The Centrifugo provider joins again behind the same handle
+    // (centrifugoChannelLifecycle.test.ts); this one's handle stays silent.
+    h.vendor = 'supabase';
     h.route = () => ({ status: 200, body: { call: call() } });
     mount();
     // The first join said 'error' and answered a handle; the retry (2 s) joins.

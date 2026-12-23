@@ -8,8 +8,10 @@ import { render, act } from '@testing-library/react';
  * which polled again at once: two requests on every mount.
  */
 const invalidate = vi.fn();
+const renegotiate = vi.fn();
 vi.mock('@/realtime/resolveClientRealtimeProvider', () => ({
   invalidateClientRealtimeCache: (ws: string) => invalidate(ws),
+  renegotiateClientRealtime: (ws: string) => renegotiate(ws),
 }));
 vi.mock('@/realtime/policySnapshot', () => ({ setEffectivePolicySnapshot: () => undefined }));
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   epoch = 'epoch-1';
   fetchMock.mockClear();
   invalidate.mockClear();
+  renegotiate.mockClear();
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -59,7 +62,7 @@ describe('useEffectivePolicy', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('drops the cached realtime provider when the epoch changes, and only then', async () => {
+  it('drops the cached realtime provider at first, and moves the live subscribers when the epoch changes, and only then', async () => {
     render(<Host ws="ws-1" />);
     await flush();
     expect(invalidate).toHaveBeenCalledTimes(1); // first sighting, as before
@@ -69,13 +72,15 @@ describe('useEffectivePolicy', () => {
     });
     await flush();
     expect(invalidate).toHaveBeenCalledTimes(1); // same epoch: nothing to do
+    expect(renegotiate).not.toHaveBeenCalled();
 
     epoch = 'epoch-2';
     await act(async () => {
       vi.advanceTimersByTime(30_000);
     });
     await flush();
-    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(renegotiate).toHaveBeenCalledTimes(1);
+    expect(renegotiate).toHaveBeenCalledWith('ws-1');
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

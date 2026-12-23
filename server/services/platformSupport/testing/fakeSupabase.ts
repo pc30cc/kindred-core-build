@@ -30,6 +30,12 @@ const UNIQUE: Record<string, (a: Row, b: Row) => boolean> = {
   platform_support_settings: (a, b) => a.id === b.id,
 };
 
+/** 23505, naming the index as Postgres does where the code reads it. */
+function duplicateKey(table: string): { message: string; code: string } {
+  const index = table === 'contacts' ? 'contacts_workspace_email_unique_not_blank' : `${table}_unique`;
+  return { message: `duplicate key value violates unique constraint "${index}"`, code: '23505' };
+}
+
 export class FakeDb {
   tables: Record<string, Row[]> = {};
   /** Every RPC call, in order. */
@@ -183,7 +189,7 @@ class Query implements PromiseLike<Result> {
         for (const raw of input) {
           const row = this.db.withDefaults(this.name, raw);
           if (unique && table.some((existing) => unique(existing, row))) {
-            return { data: null, error: { message: 'duplicate key value violates unique constraint', code: '23505' } };
+            return { data: null, error: duplicateKey(this.name) };
           }
           table.push(row);
           created.push(row);
@@ -192,6 +198,12 @@ class Query implements PromiseLike<Result> {
       }
       case 'update': {
         const rows = this.matching();
+        for (const row of rows) {
+          const next = { ...row, ...(this.payload as Row) };
+          if (unique && table.some((existing) => existing !== row && unique(existing, next))) {
+            return { data: null, error: duplicateKey(this.name) };
+          }
+        }
         for (const row of rows) Object.assign(row, this.payload as Row);
         return this.returning ? this.shape(rows) : { data: null, error: null };
       }

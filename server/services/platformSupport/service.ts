@@ -46,6 +46,7 @@ import {
   type ClientPlatform,
 } from './text.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
+import { findContactByProvenIdentifiers, isContactIdentityConflict } from '../widget/claimedIdentity.js';
 import { resolveAvailability } from '../widget/availability.js';
 import { applyInboundConversationLifecycle } from '../conversationLifecycle.js';
 import { patchConversationMetadata } from '../conversationMetadata.js';
@@ -352,9 +353,14 @@ async function loadRequester(
 
 /**
  * The operator's contact in the support workspace: found by their user id,
- * else adopted by their email (someone who once wrote through the website
- * widget with the same address is the same person), else created. Name,
+ * else the contact the team keeps under their email, else created. Name,
  * email, photo and the app they last wrote from follow them.
+ *
+ * A contact somebody else holds is never theirs, whatever address is on it:
+ * a website visitor's (the browser it belongs to would share the operator's
+ * contact), another channel's, or another operator's. An address a visitor
+ * only typed goes to the operator (widget/claimedIdentity.ts); any other
+ * stays where it is, and the operator's contact is kept without it.
  */
 async function ensureRequesterContact(sb: ServiceClient, supportWorkspaceId: string, requester: Requester): Promise<string> {
   const identity = `${SUPPORT_CHANNEL}:${requester.userId}`;
@@ -387,22 +393,23 @@ async function ensureRequesterContact(sb: ServiceClient, supportWorkspaceId: str
       .contains('metadata', { channel_identity: identity })
       .limit(1)
       .maybeSingle()).data as ContactRow | null;
-  const findByEmail = async () =>
+  /** Who has their email on their contact, once a visitor's typed claim to it is given up. */
+  const emailHolder = async (ownContactId: string | null) =>
     requester.email
-      ? ((await sb
-          .from('contacts')
-          .select(columns)
-          .eq('workspace_id', supportWorkspaceId)
-          .eq('email', requester.email)
-          .limit(1)
-          .maybeSingle()).data as ContactRow | null)
+      ? findContactByProvenIdentifiers(sb, supportWorkspaceId, requester.email, null, ownContactId)
       : null;
+  const findByEmail = async () => {
+    const holder = await emailHolder(null);
+    const held = holder?.metadata || {};
+    if (!holder || held.visitor_id || (held.channel_identity && held.channel_identity !== identity)) return null;
+    return (await sb.from('contacts').select(columns).eq('id', holder.id).maybeSingle()).data as ContactRow | null;
+  };
 
   const refresh = async (row: ContactRow) => {
     const prev = row.metadata || {};
     const patch: Record<string, unknown> = {};
     if (row.name !== requester.name) patch.name = requester.name;
-    if (!row.email && requester.email) patch.email = requester.email;
+    if (!row.email && requester.email && !(await emailHolder(row.id))) patch.email = requester.email;
     // A photo the team uploaded for this contact stays; otherwise the
     // profile's photo follows the operator.
     if (!row.avatar_storage_key && requester.avatarUrl && row.avatar_url !== requester.avatarUrl) {
@@ -418,23 +425,27 @@ async function ensureRequesterContact(sb: ServiceClient, supportWorkspaceId: str
   const existing = (await findByIdentity()) ?? (await findByEmail());
   if (existing) return refresh(existing);
 
-  const { data: created, error } = await insertContactWithVisitorCode(
-    sb,
-    (visitorCode) => ({
-      workspace_id: supportWorkspaceId,
-      name: requester.name,
-      email: requester.email,
-      avatar_url: requester.avatarUrl,
-      visitor_code: visitorCode,
-      metadata: supportMetadata,
-    }),
-    'id',
-  );
+  const create = (email: string | null) =>
+    insertContactWithVisitorCode(
+      sb,
+      (visitorCode) => ({
+        workspace_id: supportWorkspaceId,
+        name: requester.name,
+        email,
+        avatar_url: requester.avatarUrl,
+        visitor_code: visitorCode,
+        metadata: supportMetadata,
+      }),
+      'id',
+    );
+  let { data: created, error } = await create(requester.email);
   if (!error && created?.id) return created.id as string;
-  // Lost a race with the operator's other device, or the email was taken
-  // between the read and the insert: the row that won is theirs.
+  // Lost a race with the operator's other device: the row that won is theirs.
   const winner = (await findByIdentity()) ?? (await findByEmail());
   if (winner) return refresh(winner);
+  // The email is on somebody else's contact: theirs goes without it.
+  if (isContactIdentityConflict(error)) ({ data: created, error } = await create(null));
+  if (!error && created?.id) return created.id as string;
   console.error('[platform-support] contact creation failed:', error?.message);
   throw new SupportError(500, 'contact_failed');
 }

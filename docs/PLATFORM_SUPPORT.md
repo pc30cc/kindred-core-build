@@ -91,7 +91,16 @@ own inbox, with the tools it already has.
     operator's language.
 - **The operator is the conversation's contact** in the support workspace:
   - Their name, email and photo come from their profile and follow it.
-  - An existing contact with the same email is adopted rather than duplicated.
+  - A contact the team already keeps under the same email is adopted rather
+    than duplicated, unless somebody else holds it: a website visitor
+    (`metadata.visitor_id`), another channel's user or another operator. An
+    address a visitor only typed in the widget
+    (`metadata.unverified_email`) goes to the operator's contact; any other
+    stays on the contact that has it, and the operator's is kept without one
+    (the requester card always shows it).
+  - The website widget never reads or writes a support conversation, whoever
+    its contact is: it serves its own channel only (`isWidgetConversation`,
+    migration `334_widget_contact_match_own_channel`).
   - `contacts.metadata` records `platform_user_id`, `platform_workspace_id`,
     `platform_workspace_name` and `client_platform`.
   - The inbox labels these conversations **"Site user · ‹app›"** — fa

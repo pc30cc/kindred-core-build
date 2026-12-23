@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { getServiceClient } from '../../supabase.js';
 import type { ServerConfig } from '../../config.js';
 import { readVisitorCookie } from './visitorIdentity.js';
+import { isWidgetConversation } from './visitorConversations.js';
 import { platformSigningSecret } from '../../lib/platformSecret.js';
 import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
 
@@ -616,7 +617,9 @@ export function resolveWorkspaceId(req: Request, res: Response, candidateWorkspa
 // visitor of `req` (the HttpOnly `dvsid` cookie, or the visitor credential
 // header a browser without that cookie carries; readVisitorCookie), bound to
 // `workspaceId`. It owns a conversation whose metadata.visitor_id is theirs,
-// whose contact is theirs, or whose visitor session is theirs.
+// whose contact is theirs, or whose visitor session is theirs. Never another
+// channel's conversation of that contact (isWidgetConversation), a platform
+// support one above all: the widget reads and writes its own channel only.
 //
 // `visitorId` and `visitorSessionId` are kept in the signature for older
 // callers and prove NOTHING (audit widgetapi-4, 2026-11-04): a visitor id or
@@ -651,6 +654,7 @@ export async function verifyConversationOwnership(
 
   if (!conv) return { valid: false, conversation: null };
   if (conv.workspace_id !== workspaceId) return { valid: false, conversation: null };
+  if (!isWidgetConversation(conv.metadata)) return { valid: false, conversation: null };
 
   // The signed visitor only (see above): never a caller-supplied id.
   let cookieVisitorId: string | null = null;

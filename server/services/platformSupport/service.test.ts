@@ -424,6 +424,76 @@ describe('writing', () => {
   });
 });
 
+describe('the operator as the team\'s contact', () => {
+  const contacts = () => db.table('contacts').filter((c) => c.workspace_id === 'ws-support');
+  const meta = (row: Record<string, unknown>) => row.metadata as Record<string, unknown>;
+  const contactOf = (conversationId: string) =>
+    contacts().find((c) => c.id === db.table('conversations').find((conv) => conv.id === conversationId)!.contact_id)!;
+
+  function addContact(fields: Record<string, unknown>) {
+    const row = {
+      id: `contact-${Math.random().toString(36).slice(2, 10)}`,
+      workspace_id: 'ws-support', name: null, email: null, avatar_url: null, avatar_storage_key: null, metadata: {}, ...fields,
+    };
+    db.table('contacts').push(row);
+    return row;
+  }
+
+  it('is the contact the team already keeps under their email', async () => {
+    const { userId, email } = operator();
+    const kept = addContact({ name: 'S. Ahmadi', email, metadata: { source: 'import', city: 'Shiraz' } });
+    const { conversation } = await say(userId, 'hello');
+    expect(contacts()).toHaveLength(1);
+    expect(contactOf(conversation.id)).toMatchObject({ id: kept.id, name: 'Sara Ahmadi', email });
+    expect(meta(contactOf(conversation.id))).toMatchObject({ platform_user_id: userId, city: 'Shiraz' });
+  });
+
+  it('is never a website visitor\'s, who only typed that email: theirs is a new one, and the address goes to it', async () => {
+    const { userId, email } = operator();
+    const visitor = addContact({ name: 'Somebody', email, metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email } });
+    const { conversation } = await say(userId, 'about my account');
+    const mine = contactOf(conversation.id);
+    expect(mine.id).not.toBe(visitor.id);
+    expect(mine).toMatchObject({ name: 'Sara Ahmadi', email });
+    expect(meta(mine).visitor_id).toBeUndefined();
+    // The visitor keeps their own contact, and the team what they typed.
+    expect(contacts().find((c) => c.id === visitor.id)).toMatchObject({
+      name: 'Somebody', email: null,
+      metadata: { source: 'widget', visitor_id: 'visitor-1', unverified_email: email },
+    });
+    // The next message stays with the operator's contact.
+    await say(userId, 'and one more', nextId(), { conversationId: conversation.id });
+    expect(contacts()).toHaveLength(2);
+  });
+
+  it.each([
+    ['a website visitor\'s contact', { source: 'widget', visitor_id: 'visitor-2' }],
+    ['a website visitor\'s contact that last typed another address', { source: 'widget', visitor_id: 'visitor-2', unverified_email: 'other@customer.example' }],
+    ['another channel\'s contact', { source: 'telegram', channel: 'telegram', channel_identity: 'telegram:42' }],
+    ['another operator\'s contact', { source: 'platform_support', channel: 'platform_support', channel_identity: 'platform_support:user-other' }],
+  ])('is not %s, whoever put the email on it: that one is left as it is', async (_whose, metadata) => {
+    const { userId, email } = operator();
+    const theirs = addContact({ name: 'Somebody', email, metadata });
+    const before = structuredClone(theirs);
+    const { conversation } = await say(userId, 'hello');
+    const mine = contactOf(conversation.id);
+    expect(mine.id).not.toBe(theirs.id);
+    expect(mine).toMatchObject({ name: 'Sara Ahmadi', email: null });
+    expect(meta(mine)).toMatchObject({ platform_user_id: userId, channel_identity: `platform_support:${userId}` });
+    expect(theirs).toEqual(before);
+
+    // Their profile still follows them while the address stays taken…
+    db.table('profiles').find((p) => p.id === userId)!.full_name = 'Sara A.';
+    await say(userId, 'again', nextId(), { conversationId: conversation.id });
+    expect(contactOf(conversation.id)).toMatchObject({ id: mine.id, name: 'Sara A.', email: null });
+    // …and the address joins it once it is free.
+    theirs.email = null as never;
+    await say(userId, 'and again', nextId(), { conversationId: conversation.id });
+    expect(contactOf(conversation.id)).toMatchObject({ id: mine.id, email });
+    expect(contacts()).toHaveLength(2);
+  });
+});
+
 describe('history', () => {
   it('shows who joined, never an internal notice, and the team by name', async () => {
     const { userId } = operator();

@@ -4,7 +4,8 @@
  * conversations, conversation_messages, contact_verifications, ...), plus the
  * two RPCs they rely on with their real SQL semantics:
  *   - merge_visitor_into_contact (migration 20260418170914)
- *   - ensure_active_conversation (simplified: thread key → session → contact)
+ *   - ensure_active_conversation (simplified: thread key → session → the contact's
+ *     widget conversations)
  * It also enforces the workspace email/phone unique indexes on contacts so an
  * "adopt the other contact on conflict" bug is observable.
  */
@@ -215,9 +216,10 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
     if (fn === 'ensure_active_conversation') {
       const live = (c: Row) => c.workspace_id === args.p_workspace_id && c.status !== 'closed';
       const meta = (c: Row) => (c.metadata as Row | undefined) ?? {};
+      const widgets = (c: Row) => ['', 'widget'].includes(String(meta(c).channel ?? '').trim().toLowerCase());
       const found = (args.p_match_thread_key && t('conversations').find((c) => live(c) && meta(c).channel_thread_key === args.p_match_thread_key))
         || (args.p_match_session_id && t('conversations').find((c) => live(c) && c.visitor_session_id === args.p_match_session_id))
-        || (args.p_match_contact_id && t('conversations').find((c) => live(c) && c.contact_id === args.p_match_contact_id));
+        || (args.p_match_contact_id && t('conversations').find((c) => live(c) && widgets(c) && c.contact_id === args.p_match_contact_id));
       if (found) return { data: [{ id: found.id, created: false }], error: null };
       const now = new Date().toISOString();
       const row: Row = {

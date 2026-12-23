@@ -1398,11 +1398,11 @@ widgetRouter.post('/conversations/:id/read', widgetRateLimit('poll'), async (req
   try {
     const { data: convo } = await supabase
       .from('conversations')
-      .select('id, visitor_session_id, contact_id')
+      .select('id, visitor_session_id, contact_id, metadata')
       .eq('workspace_id', workspaceId)
       .eq('id', conversationId)
       .maybeSingle();
-    if (!convo) return res.status(404).json({ error: 'not found' });
+    if (!convo || !isWidgetConversation(convo.metadata)) return res.status(404).json({ error: 'not found' });
 
     const { data: sessions } = await supabase
       .from('visitor_sessions')
@@ -2362,10 +2362,12 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           // returning visitors land in the same conversation instead of
           // spawning a new one each visit.
           // open / pending / resolved are continuable; `closed` is archived
-          // and deliberately excluded so it spawns a new conversation.
+          // and deliberately excluded so it spawns a new conversation. So is
+          // another channel's conversation of the same contact.
           const { data: existingConv } = await supabase
             .from('conversations').select('id')
             .eq('workspace_id', workspaceId).eq('contact_id', contact.id)
+            .or(WIDGET_CHANNEL_FILTER)
             .in('status', INBOUND_REUSABLE_STATUSES as unknown as string[])
             .order('updated_at', { ascending: false }).limit(1).maybeSingle();
           if (existingConv) {

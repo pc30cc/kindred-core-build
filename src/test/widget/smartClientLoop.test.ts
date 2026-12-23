@@ -82,12 +82,13 @@ function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unkn
   win.document.body.appendChild(shell);
   const listeners: Array<() => void> = [];
   let loaded = false;
+  let online = false;
   const surfaces: Surface[] = [];
   const host: Dict = {
     startedAt: Date.now() - 60_000,
     configData: { _apiBase: 'https://api.test', locale: 'fa', position: 'bottom-right', templateId: 'default', brandName: 'نیلوفر' },
     workspaceId: 'ws-1', isOpen: () => false, runtimeLoaded: () => loaded, sessionToken: () => 'tok-1',
-    shellContentEl: () => shell, visitorIsNew: () => false, online: () => true,
+    shellContentEl: () => shell, visitorIsNew: () => false, online: () => online,
     warn: vi.fn(), log: () => {}, tracks: () => true, vh: (h: Dict) => h,
     recoverPost: vi.fn(() => Promise.resolve({ ok: true })),
     lt: (k: string) => k, widgetLang: () => 'fa', detectBrowser: () => 'Chrome', detectOS: () => 'macOS',
@@ -118,6 +119,8 @@ function visit(opts: { rules?: Dict[]; ai?: boolean; answer?: () => Promise<unkn
       win.history[fn]({ k: Math.random() }, '', address);
       listeners.forEach((l) => l());
     },
+    /** The team is there: a rule waiting for it matches from the next pass. */
+    teamComesOnline() { online = true; },
     popstate() { win.dispatchEvent(new win.Event('popstate')); },
   };
 }
@@ -184,10 +187,10 @@ describe('a message meant for the panel, while the runtime loads', () => {
     const page = visit({
       ai: true,
       answer: () => new Promise((r) => { answer = r; }),
-      rules: [rule('announcement', { trigger_config: { type: 'time_on_page', seconds: 60.3 } })],
+      rules: [rule('announcement', { audience_config: { match: 'all', conditions: [{ field: 'availability', operator: 'equals', value: 'online' }] } })],
     });
     expect(page.evaluations()).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 400)); // the rule's own time comes
+    page.teamComesOnline();
     await page.advance(1_000);
     answer({ ok: true, json: () => Promise.resolve({ decision: 'show', nudgeId: 'n1', message: 'کمک؟', topic: 'shoes' }) });
     await page.flush();

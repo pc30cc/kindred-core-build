@@ -212,9 +212,12 @@ suite('the widget help center: every article, whatever the keyboard (real Postgr
       } finally {
         await applyMigrationSql(chain.db, readFileSync(FILE_280A, 'utf8'));
       }
-      // Back with 280a (the file is re-runnable).
-      expect(slugs((await words('شرایط مرجوعی')).body.results)).toEqual(['arabic-typed']);
-    });
+      // Back with 280a (the file is re-runnable). The data layer looks for a
+      // function it does not know at most once a second (SchemaCache).
+      await vi.waitFor(async () => {
+        expect(slugs((await words('شرایط مرجوعی')).body.results)).toEqual(['arabic-typed']);
+      }, { timeout: 4_000, interval: 200 });
+    }, 30_000);
   });
 
   describe('V-29: every category with its count, every article page by page', () => {

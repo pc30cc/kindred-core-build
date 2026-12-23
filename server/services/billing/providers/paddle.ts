@@ -3,6 +3,7 @@ import type {
 } from '../types.js';
 import crypto from 'crypto';
 import { minorFromProvider, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
+import { providerFetch, readProviderJson } from './providerHttp.js';
 
 /** Currencies a transaction may be priced in (the `billing_plans.prices` keys Paddle settles). */
 export const PADDLE_CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY'] as const;
@@ -301,8 +302,13 @@ const CARD_SUBSCRIPTION_EVENTS = new Set([
   'subscription.paused', 'subscription.resumed', 'subscription.canceled',
 ]);
 
-async function paddleApi(config: BillingProviderConfig, path: string, method = 'GET', body?: unknown) {
-  const res = await fetch(`${baseUrl(config)}${path}`, {
+/**
+ * One Paddle API call (the deadline and the error text of every gateway,
+ * providerHttp.ts). Paddle's own error bodies are returned, for the caller to
+ * read (readPaddleError).
+ */
+async function paddleApi(config: BillingProviderConfig, path: string, method = 'GET', body?: unknown): Promise<unknown> {
+  const res = await providerFetch('Paddle', `${baseUrl(config)}${path}`, {
     method,
     headers: {
       'Authorization': `Bearer ${config.api_key}`,
@@ -310,7 +316,9 @@ async function paddleApi(config: BillingProviderConfig, path: string, method = '
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  return res.json();
+  const data = await readProviderJson('Paddle', res, `${method} ${path}`);
+  if (data === null && !res.ok) throw new Error(`Paddle gateway unreachable: ${method} ${path} returned no body (HTTP ${res.status})`);
+  return data;
 }
 
 /**

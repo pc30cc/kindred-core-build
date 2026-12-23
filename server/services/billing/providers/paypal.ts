@@ -3,7 +3,7 @@ import type {
 } from '../types.js';
 import crypto from 'crypto';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch } from './providerHttp.js';
+import { isSettingOn, missingSettings, providerFetch, readProviderJson } from './providerHttp.js';
 
 const baseUrl = (config: BillingProviderConfig) =>
   isSettingOn(config.sandbox) ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
@@ -142,7 +142,7 @@ async function getAccessToken(config: BillingProviderConfig, opts: { fresh?: boo
     },
     body: 'grant_type=client_credentials',
   });
-  const data = await res.json();
+  const data = await readProviderJson('PayPal', res, 'sign in');
   if (!res.ok) throw new Error(readPayPalOAuthError(data) || 'PayPal auth failed');
   const token = readPayPalAccessToken(data);
   if (!token) throw new Error('PayPal auth failed');
@@ -283,7 +283,7 @@ export const paypalProvider: BillingProviderHandler = {
         },
       }),
     });
-    const data = await res.json();
+    const data = await readProviderJson('PayPal', res, 'create order');
     // Preserve prior runtime behavior: property access on a null/undefined body threw a TypeError.
     if (data === null || data === undefined) {
       throw new TypeError("Cannot read properties of null (reading 'message')");
@@ -440,7 +440,7 @@ export const paypalProvider: BillingProviderHandler = {
       headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const data = await res.json();
+    const data = await readProviderJson('PayPal', res, 'refund payment');
     // Preserve prior runtime behavior: property access on a null/undefined body threw a TypeError.
     if (data === null || data === undefined) {
       throw new TypeError("Cannot read properties of null (reading 'id')");

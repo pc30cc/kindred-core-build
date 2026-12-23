@@ -43,6 +43,7 @@ import { usageFnForLimit } from '../services/billing/usageResolvers.js';
 import { authorizeWorkspaceAccess, serverConfigOf, type WorkspaceAuth } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { verifyAttachmentAccess } from '../services/channels/mediaOutbound.js';
+import { contentDisposition } from '../utils/contentDisposition.js';
 
 export const conversationAttachmentsRouter = Router();
 
@@ -85,10 +86,7 @@ conversationAttachmentsRouter.get('/:id/public', async (req, res) => {
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${String(row.file_name || 'file').replace(/"/g, '')}"`,
-    );
+    res.setHeader('Content-Disposition', contentDisposition('inline', row.file_name as string | null));
     return res.status(200).send(dl.data);
   } catch (err: unknown) {
     console.error('[conversationAttachments/public]', err);
@@ -452,7 +450,7 @@ conversationAttachmentsRouter.get('/:id/file', async (req, res) => {
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader(
       'Content-Disposition',
-      `${wantAttachment ? 'attachment' : 'inline'}; filename="${String(row.file_name || 'file').replace(/"/g, '')}"`,
+      contentDisposition(wantAttachment ? 'attachment' : 'inline', row.file_name as string | null),
     );
     if (dl.contentLength != null) res.setHeader('Content-Length', String(dl.contentLength));
     if (dl.status === 206 && dl.contentRange) {

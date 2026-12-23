@@ -32,6 +32,7 @@ import {
   supportStatus,
 } from '../services/platformSupport/service.js';
 import { clientPlatformOf } from '../services/platformSupport/text.js';
+import { contentDisposition } from '../utils/contentDisposition.js';
 
 export const platformSupportRouter = Router();
 
@@ -122,7 +123,7 @@ platformSupportRouter.get('/attachments/:id', async (req, res) => {
     res.setHeader('Content-Length', String(file.bytes.length));
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', `inline; filename="${file.fileName.replace(/"/g, '')}"`);
+    res.setHeader('Content-Disposition', contentDisposition('inline', file.fileName));
     return res.end(file.bytes);
   } catch (err) {
     return fail(res, err);

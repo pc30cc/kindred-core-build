@@ -45,6 +45,7 @@ import { visitorSystemPreview, type VisitorSystemPreview } from '../../shared/sy
 import { isResolveClosedLine } from '../services/widget/visitorConversations.js';
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
+import { contentDisposition } from '../utils/contentDisposition.js';
 
 export const widgetAttachmentsRouter = Router();
 
@@ -474,10 +475,7 @@ widgetAttachmentsRouter.get('/:id', widgetRateLimit('default'), async (req: Requ
 
   res.setHeader('Content-Type', row.mime_type);
   res.setHeader('Cache-Control', 'private, max-age=300');
-  res.setHeader(
-    'Content-Disposition',
-    `inline; filename="${row.file_name.replace(/"/g, '')}"`
-  );
+  res.setHeader('Content-Disposition', contentDisposition('inline', row.file_name));
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   return res.send(dl.data);

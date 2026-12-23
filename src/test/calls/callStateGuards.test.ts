@@ -576,4 +576,28 @@ describe('calls-4: through POST /api/call-widget/calls/request', () => {
     expect(Number(third.body.retry_after)).toBeGreaterThan(0);
     expect(db.call_sessions.length).toBe(made);
   }, 15_000);
+
+  it('a call\'s session lasts as long as the call can: hours on, its status, its hang-up and its rating still answer', async () => {
+    site.clearCookies();
+    const made = await request();
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const id = String(made.body.call_id);
+    // A page refreshed meanwhile resumes the call with a session of its own.
+    const page = await site.get<Dict>(`/api/call-widget/bootstrap?workspaceId=${WS}`);
+    const resumed = page.body.active_call as Dict;
+    expect(resumed.call_id).toBe(id);
+    callRow(id).connected_at = new Date().toISOString();
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5 * 3600_000 });
+    try {
+      for (const session of [made.body.session, resumed.session]) {
+        expect((await site.get(`/api/call-widget/calls/${id}/status`, { 'x-cc-session': String(session) })).status).toBe(200);
+      }
+      const mine = { 'x-cc-session': String(made.body.session) };
+      expect((await site.post(`/api/call-widget/calls/${id}/cancel`, {}, mine)).status).toBe(200);
+      expect(callRow(id).state).toBe('ended');
+      expect((await site.post(`/api/call-widget/calls/${id}/rate`, { rating: 5 }, mine)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15_000);
 });

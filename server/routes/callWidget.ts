@@ -552,7 +552,7 @@ async function buildActiveCallPayload(
     call_id: callId,
     visitor_id: visitorId,
     origin,
-  });
+  }, ACTIVE_CALL_TTL_SECONDS);
   setActiveCallCookie(res, req, config, ws.workspace_id, callId, origin);
   return {
     call_id: callId,
@@ -1424,14 +1424,16 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
     } catch { /* best-effort */ }
   }
 
-  // Issue a fresh session bound to this call_id
+  // Issue a fresh session bound to this call_id. It lasts as long as the
+  // cookie that resumes the call: its status, hang-up and rating are asked
+  // with it, however long the visitor waited and talked.
   const newSession = signWidgetSession(config, {
     workspace_id: ws.workspace_id,
     public_key: ws.public_key,
     call_id: call!.id,
     visitor_id: identity.visitorId,
     origin: session.origin || null,
-  });
+  }, ACTIVE_CALL_TTL_SECONDS);
   setActiveCallCookie(res, req, config, ws.workspace_id, call!.id, getOrigin(req));
 
   await publishQueueEvent(config, ws.workspace_id, 'call_requested', { call_id: call!.id });

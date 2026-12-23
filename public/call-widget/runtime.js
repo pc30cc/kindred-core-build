@@ -828,17 +828,29 @@
       if (self.state !== STATES.OFFLINE || --left < 0) { clearInterval(self._presenceTimer); self._presenceTimer = null; return; }
       var page = window.document;
       if (page && page.visibilityState === 'hidden') return;
-      fetch(self.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(b.workspace_id), { credentials: 'include', headers: { Accept: 'application/json' } })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) {
-          if (!j || j.status !== 'ok' || !j.presence || j.presence.any_available !== true || self.state !== STATES.OFFLINE) return;
-          self.bootstrap.presence = j.presence;
-          clearInterval(self._presenceTimer); self._presenceTimer = null;
-          self.state = STATES.ONLINE;
-          self.render();
-        })
-        .catch(function () {});
+      self._refresh().then(function (j) {
+        if (!j || !j.presence || j.presence.any_available !== true || self.state !== STATES.OFFLINE) return;
+        self.bootstrap.presence = j.presence;
+        clearInterval(self._presenceTimer); self._presenceTimer = null;
+        self.state = STATES.ONLINE;
+        self.render();
+      });
     }, 60000);
+  };
+
+  /**
+   * The bootstrap once more; null when there is none to be had. Its session
+   * replaces the page's (a page load's is short), never a call's own.
+   */
+  CallCenterWidgetCtor.prototype._refresh = function () {
+    var self = this;
+    return fetch(this.apiBase + '/api/call-widget/bootstrap?workspaceId=' + encodeURIComponent(this.bootstrap.workspace_id), { credentials: 'include', headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || j.status !== 'ok') return null;
+        if (!self.callId && j.session) self.session = j.session;
+        return j;
+      }).catch(function () { return null; });
   };
 
   // Online: a call channel is on and someone takes calls. With nobody
@@ -930,12 +942,19 @@
         if (activeSession) headers['x-cc-active-call'] = activeSession;
       }
     } catch (_) {}
+    var self = this;
     return fetch(this.apiBase + path, {
       method: opts.method || 'GET',
       headers: Object.assign(headers, opts.headers || {}),
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       credentials: 'include',
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; }); });
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; }); }).then(function (r) {
+      // The page outlived its session (outside a call): a new one, and the same request once more.
+      if (r.status !== 401 || opts.again || opts.headers || self.callId) return r;
+      return self._refresh().then(function (j) {
+        return j && j.session ? self.api(path, Object.assign({ again: true }, opts)) : r;
+      });
+    });
   };
 
   CallCenterWidgetCtor.prototype.toggleOpen = function () {

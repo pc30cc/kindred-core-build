@@ -401,7 +401,9 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   thread is drawn, the composer hidden). The availability itself is read
   again while the panel is open (`GET /api/widget/availability`), so a
   template drawing it from `config.availability` and the presence store
-  follows it.
+  follows it. And, above a thread whose history did not come, Core's own
+  line with its Retry (`.wy-empty` with a `.wy-btn-outline`, in the chat
+  frame, the composer staying): a template's stylesheet styles both classes.
 - What else every chat template gets from Core (2026-10, round C3):
   - a visitor message with `threadStart: true` opened a new conversation
     under one that had ended (closed): the template draws a "New

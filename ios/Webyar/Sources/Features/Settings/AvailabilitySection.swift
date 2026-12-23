@@ -16,6 +16,9 @@ final class AvailabilityModel {
     private(set) var status: AvailabilityStatus?
     private(set) var isSaving = false
     private(set) var failed = false
+    /// The last read did not land. Until one has, there is nothing to draw but
+    /// that and a way to ask again.
+    private(set) var loadFailed = false
 
     private let api: any WebyarAPI
 
@@ -26,9 +29,14 @@ final class AvailabilityModel {
     var isOnline: Bool { status?.isOnline == true }
 
     func load() async {
-        guard let response = try? await api.availability() else { return }
-        prefs = response.prefs
-        status = response.status
+        loadFailed = false
+        do {
+            let response = try await api.availability()
+            prefs = response.prefs
+            status = response.status
+        } catch {
+            loadFailed = true
+        }
     }
 
     /// One field per request, because each toggle is one decision and a PATCH
@@ -95,6 +103,19 @@ struct AvailabilitySection: View {
                         .font(Theme.Typo.meta)
                         .foregroundStyle(Theme.Palette.danger)
                 }
+            } else if model.loadFailed {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text(Str.availabilityLoadFailed(language))
+                        .font(.app(.footnote))
+                        .foregroundStyle(Theme.Palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(Str.retry(language)) {
+                        Task { await model.load() }
+                    }
+                    .font(.app(.subheadline, .semibold))
+                    .frame(minHeight: Theme.Size.minTouchTarget - 8)
+                }
+                .padding(.vertical, Theme.Space.xs)
             } else {
                 HStack {
                     Text(Str.availability(language))

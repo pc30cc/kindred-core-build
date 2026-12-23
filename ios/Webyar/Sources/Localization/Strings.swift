@@ -934,6 +934,15 @@ enum Str {
         }
     }
 
+    static func availabilityLoadFailed(_ l: Language) -> String {
+        switch l {
+        case .en: "Your availability could not be loaded."
+        case .fa: "وضعیت دسترس‌پذیری بارگذاری نشد."
+        case .tr: "Uygunluk durumunuz yüklenemedi."
+        case .ar: "تعذّر تحميل حالة التوفّر."
+        }
+    }
+
     static func availabilitySaveFailed(_ l: Language) -> String {
         switch l {
         case .en: "That did not save. Try again."

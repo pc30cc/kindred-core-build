@@ -10,7 +10,7 @@ package com.platform.app.i18n
 // product never reads the device language — the operator picks one and it
 // sticks — so locale resolution is not wanted here either.
 //
-// 467 of 487 strings are generated.
+// 468 of 488 strings are generated.
 // These are hand-written in StringsManual.kt because they are logic rather
 // than copy:
 //   resetSentDetail — takes more than a language
@@ -628,6 +628,12 @@ object Str {
         Language.EN -> "The hours themselves are set in the web console."
         Language.FA -> "خود ساعت‌ها را در کنسول وب تنظیم می‌کنید."
         Language.TR -> "Saatlerin kendisi web konsolundan ayarlanır."
+    }
+
+    fun availabilityLoadFailed(l: Language): String = when (l) {
+        Language.EN -> "Your availability could not be loaded."
+        Language.FA -> "وضعیت دسترس‌پذیری بارگذاری نشد."
+        Language.TR -> "Uygunluk durumunuz yüklenemedi."
     }
 
     fun availabilitySaveFailed(l: Language): String = when (l) {

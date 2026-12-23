@@ -2,11 +2,9 @@
 --
 -- billing_account_grant_month(...) grants a month of a period the plan's AI
 -- credit once per source: 'plan' for the plan's own month, 'upgrade:<plan>'
--- for what an upgrade adds in the middle of it (261, 267). The two only add
--- up to the new plan's credit when the plan before had an AI credit, whose
--- 'plan' lot is written before the upgrade's. A plan without AI credit
--- leaves no 'plan' lot, so after an upgrade to a plan with it the hourly job
--- found none and granted the month again on top of the upgrade's lot.
+-- for what an upgrade adds in the middle of it (261, 267). A plan without AI
+-- credit leaves no 'plan' lot, so the source alone does not say whether the
+-- month has its credit already: the month's lots do.
 --
 -- The rule now, for one month (one `cycle:account:<month start>`):
 --   * the plan's own lot is not written once an upgrade's lot is there;
@@ -88,10 +86,10 @@ BEGIN
   ) THEN
     RETURN 0;
   END IF;
-  -- (310) A month has one AI credit: its plan's. The month of an upgrade was
-  -- given it by the upgrade: the whole of it when the plan before had none,
-  -- else what was missing on top of that plan's lot. So the plan's own lot
-  -- never follows an upgrade's.
+  -- (310) A month has one AI credit: its plan's. The upgrade gave it to the
+  -- month it was made in: the whole of it when the plan before had none, else
+  -- what that plan's lot was short of. So the plan's own lot never follows an
+  -- upgrade's.
   IF p_source = 'plan' AND EXISTS (
     SELECT 1 FROM public.workspace_ai_balance_lots
      WHERE workspace_id = p_workspace_id

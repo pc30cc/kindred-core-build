@@ -371,6 +371,66 @@ describe('POST /offline-messages with client_message_id (the away thread)', () =
   });
 });
 
+describe('POST /offline-messages: the field only a script fills', () => {
+  it.each([
+    ['the leave-a-message form', {}],
+    ['the away thread', { client_message_id: 'local_1760778000000_ab12cd' }],
+  ])('%s: a quiet success, nothing stored, pushed or mailed, whatever is in it', async (_name, extra) => {
+    for (const honeypot of ['http://spam.example', 'x'.repeat(20_000)]) {
+      const res = await leave({ message: 'buy now', honeypot, ...extra });
+      expect(res).toMatchObject({ status: 200, body: { ok: true, captured: false, conversation_id: null } });
+    }
+    await tick();
+    expect(state.db.inserts).toHaveLength(0);
+    expect(state.pushes).toHaveLength(0);
+    expect(state.sent).toHaveLength(0);
+  });
+});
+
+describe('POST /offline-messages: a message that could not be stored', () => {
+  const CMID = 'local_1760778000000_ab12cd';
+  const failed = { code: '57014', message: 'canceling statement due to statement timeout' };
+
+  it.each([
+    ['the leave-a-message form', {}],
+    ['the away thread', { client_message_id: CMID }],
+  ])('%s: refused so it can be sent again, no empty conversation, nobody told', async (_name, extra) => {
+    state.db.failInserts = { conversation_messages: failed };
+    const res = await leave({ message: 'سلام', ...extra });
+    expect(res).toMatchObject({ status: 500, body: { error: 'capture_failed' } });
+    await tick();
+    expect(state.db.tables.conversations).toEqual([]);
+    expect(state.pushes).toHaveLength(0);
+    expect(state.routed).toHaveLength(0);
+    expect(state.events).toHaveLength(0);
+    expect(state.sent).toHaveLength(0);
+
+    // Sent again, it is captured as any other.
+    state.db.failInserts = undefined;
+    const again = await leave({ message: 'سلام', ...extra });
+    expect(again).toMatchObject({ status: 200, body: { ok: true, captured: true } });
+    expect(state.db.tables.conversations).toHaveLength(1);
+    expect(state.db.tables.conversation_messages).toEqual([expect.objectContaining({ conversation_id: again.body.conversation_id, body: 'سلام' })]);
+  });
+
+  it('a retry never takes an empty conversation for its message: the message goes in', async () => {
+    // Left by an earlier try whose conversation could not be taken back.
+    const empty = randomUUID();
+    state.db.tables.conversations = [{
+      id: empty, workspace_id: WS, status: 'open', contact_id: null, visitor_session_id: null, created_at: new Date(NOW - 1000).toISOString(),
+      metadata: { source: 'offline_capture', visitor_id: 'visitor-1', channel_thread_key: `widget_cmid:${CMID}` },
+    }];
+    const res = await leave({ message: 'سلام', client_message_id: CMID });
+    expect(res).toMatchObject({ status: 200, body: { ok: true, captured: true } });
+    const stored = state.db.tables.conversation_messages!;
+    expect(stored).toEqual([expect.objectContaining({ conversation_id: res.body.conversation_id, body: 'سلام' })]);
+    expect(res.body.message_id).toBe(stored[0].id);
+    // And the retry after that finds it.
+    expect((await leave({ message: 'سلام', client_message_id: CMID })).body).toMatchObject({ conversation_id: res.body.conversation_id, message_id: stored[0].id });
+    expect(state.db.tables.conversation_messages).toHaveLength(1);
+  });
+});
+
 describe('the away thread of a visitor who is not tracked (no session, no contact): theirs like any other', () => {
   const VISITOR = '77777777-7777-4777-8777-777777777777';
   const OTHER = '88888888-8888-4888-8888-888888888888';

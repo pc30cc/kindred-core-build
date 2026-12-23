@@ -4178,7 +4178,9 @@ const offlineMessageSchema = z.object({
   name: z.string().max(120).optional(),
   phone: z.string().max(40).optional(),
   locale: z.string().min(2).max(10).optional(),
-  honeypot: z.string().max(0).optional(),
+  // A field people never see: whatever a script writes in it passes here and
+  // gets the route's quiet answer, never a refusal that names it.
+  honeypot: z.unknown().optional(),
 });
 
 /**
@@ -4208,10 +4210,13 @@ const OFFLINE_REPLAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The conversation and visitor message an earlier request with this client
- * id captured for this visitor within OFFLINE_REPLAY_MS, or null. The
- * visitor must be the same one exactly: a capture made with the cookie never
- * answers a request without it (nor one without it a request with another
- * cookie), so a client id alone finds nobody else's conversation.
+ * id captured for this visitor within OFFLINE_REPLAY_MS, or null (a
+ * conversation without that message captured nothing: the retry writes it).
+ * A failed read throws: the widget sends the message again later, and it is
+ * never captured twice. The visitor must be the same one exactly: a capture
+ * made with the cookie never answers a request without it (nor one without
+ * it a request with another cookie), so a client id alone finds nobody
+ * else's conversation.
  */
 async function priorOfflineCapture(
   supabase: ReturnType<typeof getServiceClient>,
@@ -4219,8 +4224,8 @@ async function priorOfflineCapture(
   threadKey: string,
   clientMessageId: string,
   visitorId: string | null,
-): Promise<{ conversationId: string; messageId: string | null } | null> {
-  const { data: convs } = await supabase
+): Promise<{ conversationId: string; messageId: string } | null> {
+  const { data: convs, error: convsErr } = await supabase
     .from('conversations')
     .select('id, metadata')
     .eq('workspace_id', workspaceId)
@@ -4228,20 +4233,23 @@ async function priorOfflineCapture(
     .gte('created_at', new Date(Date.now() - OFFLINE_REPLAY_MS).toISOString())
     .order('created_at', { ascending: true })
     .limit(5);
-  const conv = (Array.isArray(convs) ? convs : []).find((c) => {
+  if (convsErr) throw new Error(`offline_capture_lookup_failed: ${convsErr.message}`);
+  const own = (Array.isArray(convs) ? convs : []).filter((c) => {
     const meta = (c?.metadata && typeof c.metadata === 'object' ? c.metadata : {}) as Record<string, unknown>;
     return (typeof meta.visitor_id === 'string' ? meta.visitor_id : null) === visitorId;
   });
-  if (!conv?.id) return null;
-  const { data: msg } = await supabase
+  if (!own.length) return null;
+  const { data: msg, error: msgErr } = await supabase
     .from('conversation_messages')
-    .select('id')
-    .eq('conversation_id', conv.id)
+    .select('id, conversation_id')
+    .in('conversation_id', own.map((c) => c.id as string))
     .eq('sender_type', 'contact')
     .filter('metadata->>client_message_id', 'eq', clientMessageId)
+    .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle();
-  return { conversationId: conv.id as string, messageId: (msg?.id as string | undefined) ?? null };
+  if (msgErr) throw new Error(`offline_capture_lookup_failed: ${msgErr.message}`);
+  return msg?.id ? { conversationId: msg.conversation_id as string, messageId: msg.id as string } : null;
 }
 
 /**
@@ -4376,7 +4384,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   }
 
   // Honeypot — silently 200 so bots don't learn anything.
-  if (parsed.data.honeypot && parsed.data.honeypot.length > 0) {
+  if (parsed.data.honeypot) {
     return res.json({ ok: true, captured: false, conversation_id: null });
   }
 
@@ -4609,31 +4617,37 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     return res.status(500).json({ error: 'capture_failed' });
   }
 
-  // Insert visitor message.
-  const { data: offlineMessage } = await supabase.from('conversation_messages').insert({
+  // Insert visitor message. One that cannot be stored is refused (the widget
+  // keeps it and sends it again), and the conversation made for it goes: it
+  // would stay in the Inbox empty.
+  const { data: offlineMessage, error: messageErr } = await supabase.from('conversation_messages').insert({
     conversation_id: conv.id,
     sender_type: 'contact',
     body: message,
     metadata: { source: 'offline_capture', visitor_id: visitorId, ...(clientMessageId ? { client_message_id: clientMessageId } : {}) },
   }).select('id').single();
+  if (messageErr || !offlineMessage?.id) {
+    console.error('[offline-messages] message insert failed:', messageErr?.message);
+    const { error: undoErr } = await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
+    if (undoErr) console.error('[offline-messages] empty conversation not removed:', conv.id, undoErr.message);
+    return res.status(500).json({ error: 'capture_failed' });
+  }
 
   // A message left while nobody was there is still a customer's message: on
   // the phones of those who follow the workspace, like any other — the email
   // to the owners below is for whoever is not carrying one.
-  if (offlineMessage?.id) {
-    void notifyInboundMessage(config, {
-      workspaceId: workspace_id,
-      conversationId: conv.id,
-      messageId: offlineMessage.id,
-      text: message,
-      senderName: name || email || null,
-      channel: 'widget',
-    });
-  }
+  void notifyInboundMessage(config, {
+    workspaceId: workspace_id,
+    conversationId: conv.id,
+    messageId: offlineMessage.id,
+    text: message,
+    senderName: name || email || null,
+    channel: 'widget',
+  });
 
   // A person has to answer it: routing gives it to whoever can take it now,
   // else it waits for the ticker (or in the manual queue). Fire-and-forget.
-  if (offlineMessage?.id) void routeOfflineCapture(config, { workspaceId: workspace_id, conversationId: conv.id });
+  void routeOfflineCapture(config, { workspaceId: workspace_id, conversationId: conv.id });
 
   // Record the timeline event so operators can see it was offline-captured.
   await recordConversationEvent(config, {
@@ -4661,7 +4675,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // offline would be wrong.
   void notifyOfflineCapture(config, workspace_id, {
     conversationId: conv.id,
-    messageId: (offlineMessage?.id as string | undefined) ?? null,
+    messageId: offlineMessage.id as string,
     message,
     email: email || null,
     name: typedName,
@@ -4677,7 +4691,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     transitioning: transitioning && !overQuota,
     ...(overQuota ? { over_quota: true } : {}),
     // The away thread's bubble becomes this message (runtime-late.js).
-    ...(clientMessageId ? { message_id: offlineMessage?.id ?? null } : {}),
+    ...(clientMessageId ? { message_id: offlineMessage.id } : {}),
   });
 });
 

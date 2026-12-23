@@ -2431,6 +2431,8 @@ const tr: TranslationKeys = {
     assignedTitle: 'Size bir sohbet atandı',
     assignedBody: 'Bir ziyaretçi yanıtınızı bekliyor.',
     assignedOpen: 'Aç',
+    handoffTitle: 'Bir temsilci gerekiyor',
+    handoffBody: 'Yapay zekâ bu sohbeti ekibinize devretti.',
   },
   account: {
     title: 'Hesap bilgileri',

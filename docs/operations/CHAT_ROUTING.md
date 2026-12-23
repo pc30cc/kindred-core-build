@@ -213,7 +213,9 @@ arriving at the same moment spread out instead of all landing on one person.
   `assigned`, the wording of the phone and desktop apps) is their own
   conversations only. "The AI handed this conversation to your team" is sent
   only for a real handoff (`ai_handoff_at`), never for a chat the AI never
-  had.
+  had. The web panel (chime, and a browser banner in the background) follows
+  the same rule: silent for spam and while the AI answers a chat nobody holds,
+  and one alert when the AI hands it over and routing gave it to nobody new.
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release

@@ -2427,6 +2427,8 @@ const fa: TranslationKeys = {
     assignedTitle: 'گفتگویی به شما سپرده شد',
     assignedBody: 'یک بازدیدکننده منتظر پاسخ شماست.',
     assignedOpen: 'باز کردن',
+    handoffTitle: 'نیاز به اپراتور',
+    handoffBody: 'هوش مصنوعی این گفتگو را به تیم شما سپرد.',
   },
   account: {
     title: 'اطلاعات حساب',

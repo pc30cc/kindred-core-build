@@ -205,7 +205,7 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
         if (!payload || typeof payload !== 'object') return;
         if (payload.workspace_id && payload.workspace_id !== workspaceId) return;
         // Surface every operator event too: the "assigned to you" alert
-        // (operatorAssignmentAlert.ts) and the assignee it remembers.
+        // (operatorAssignmentAlert.ts) and who it remembers has a conversation.
         try {
           window.dispatchEvent(new CustomEvent('inbox:conversation-event', {
             detail: { workspaceId, payload },

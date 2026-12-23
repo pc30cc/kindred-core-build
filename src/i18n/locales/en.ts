@@ -2441,6 +2441,8 @@ const en = {
     assignedTitle: 'A conversation was assigned to you',
     assignedBody: 'A visitor is waiting for your answer.',
     assignedOpen: 'Open',
+    handoffTitle: 'Needs a person',
+    handoffBody: 'The AI handed this conversation to your team.',
   },
   account: {
     title: 'Account information',

@@ -4,7 +4,8 @@
  * Fires a soft 2-note Web Audio chime when a visitor writes in a
  * conversation that is this operator's to answer: their own, an unassigned
  * one, or — for a supervisor watching "All conversations" — anyone's (the
- * banner's rule, passesScope). It used to chime for every visitor message in
+ * banner's rule, concernsOperator: never spam, nor what the AI is answering).
+ * It used to chime for every visitor message in
  * the workspace, a colleague's chats included. Listens for the
  * `inbox:new-message` CustomEvent that `useInboxListRealtime` dispatches,
  * from the app shell, so it rings on every page, not only on the Inbox.
@@ -25,7 +26,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { NotificationPrefs } from '@/lib/notifications-api';
-import { passesScope, resolveAssignee } from './operatorBrowserNotification';
+import { concernsOperator, resolveHolder } from './operatorBrowserNotification';
 
 const LS_KEY = 'operator_message_sound_enabled';
 const THROTTLE_MS = 1500;
@@ -185,10 +186,10 @@ export function useOperatorMessageChime(
       // Whose conversation it is: a colleague's chats are theirs.
       const { viewerId, othersVisible } = optionsRef.current;
       const conversationId = detail.conversation_id ? String(detail.conversation_id) : '';
-      const assignee = conversationId
-        ? await resolveAssignee(qc, wsRef.current, conversationId)
+      const holder = conversationId
+        ? await resolveHolder(qc, wsRef.current, conversationId)
         : undefined;
-      if (!passesScope(prefs?.push_scope ?? 'all', assignee, viewerId, othersVisible?.() ?? false)) return;
+      if (!concernsOperator(prefs?.push_scope ?? 'all', holder, viewerId, othersVisible?.() ?? false)) return;
 
       playOperatorChime();
     };

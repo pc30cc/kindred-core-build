@@ -18,7 +18,8 @@
 
 - اپ ویندوز از یک کد دو برنامه‌ی جدا می‌سازد: **وب‌یار** (پیش‌فرض، دقیقاً مثل قبل) و **RESPOK** (`-p:Brand=Respok`).
 - هر کدام نام، آیکون، فایل اجرایی (`Webyar.exe` / `Respok.exe`)، پوشه‌ی نصب و داده (`WebyarWindows` / `RespokWindows`)، سرور (`api.webyar.ai` / `api.respok.app`) و فید آپدیت خودش را دارد؛ هر دو روی یک کامپیوتر کنار هم نصب می‌شوند.
-- متن‌ها مشترک‌اند؛ هر خطی که نام محصول را دارد، برای RESPOK در `src/Webyar.Core/Localization/strings.respok.json` آمده است (تست‌ها اجازه نمی‌دهند خطی با نام وب‌یار در RESPOK بماند). متن جدیدی که نام محصول را دارد، نسخه‌ی RESPOK اش را هم در همان فایل بگذارید.
+- متن‌ها مشترک‌اند؛ هر خطی که نام محصول را دارد، برای RESPOK در `src/Webyar.Core/Localization/strings.respok.json` آمده است (تست‌ها اجازه نمی‌دهند خطی با نام وب‌یار در RESPOK بماند). متن جدیدی که نام محصول را دارد، نسخه‌ی RESPOK اش را هم در همان فایل بگذارید؛ همین‌طور متنی که کانالی را نام می‌برد که RESPOK ندارد (بله).
+- `strings.json` ساخته‌ی `scripts/export-strings.mjs` است: متن جدید یا تغییر متن را در `scripts/native-strings.json` بنویسید و اسکریپت را اجرا کنید (`node windows-native/scripts/export-strings.mjs`).
 - آیکون‌ها: `src/Webyar.App/Assets/Brand/<Brand>/` (`icon.png`، `app.ico`، `app-calls.ico`)؛ آیکون‌های RESPOK از کیت برند (Thread / Signal)، همان که سایت respok.app دارد.
 - هر اپ فقط به فید برند خودش اعتماد می‌کند. سوپر ادمین هر سایت فید همان برند را نشان می‌دهد؛ اگر در دیتابیس RESPOK هنوز فید وب‌یار باشد، سرور آن را به فید RESPOK تبدیل می‌کند (`shared/nativeAppBrands.ts`).
 

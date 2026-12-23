@@ -44,6 +44,13 @@ public partial class BrandTests
     }
 
     [Fact]
+    public void The_respok_sign_in_screen_offers_only_its_own_channels()
+    {
+        foreach (var language in Languages)
+            Assert.DoesNotMatch(language == Language.Fa ? "بله" : "Bale", new Strings(language)["loginFeatureInbox"]);
+    }
+
+    [Fact]
     public void Respok_starts_in_the_systems_language_or_english()
     {
         Assert.Equal(Language.Tr, Strings.FirstLaunch(CultureInfo.GetCultureInfo("tr-TR")));

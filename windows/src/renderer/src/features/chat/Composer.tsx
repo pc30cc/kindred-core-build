@@ -69,8 +69,6 @@ export function Composer({
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [sayNowBusy, setSayNowBusy] = useState(false)
   const used = useRef<{ id: string; snippet: string }[]>([])
-  /** The last send that failed: the same words with the same file, sent again, keep their key. */
-  const attempt = useRef<{ text: string; fileId?: string; key: string } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const recorder = useRecorder()
 
@@ -202,10 +200,11 @@ export function Composer({
 
   function keyOf(body: string, first?: PendingFile): string {
     if (!body && first) return first.id
-    const last = attempt.current
+    const last = attempts.get(draftKey)
     if (last && last.text === body && last.fileId === first?.id) return last.key
-    attempt.current = { text: body, fileId: first?.id, key: newClientMessageId() }
-    return attempt.current.key
+    const key = newClientMessageId()
+    attempts.set(draftKey, { text: body, fileId: first?.id, key })
+    return key
   }
 
   async function submit() {
@@ -217,8 +216,10 @@ export function Composer({
       const ok = await onSayNow(body, voice, keyOf(`${voice}: ${body}`))
       setSayNowBusy(false)
       if (ok) {
-        attempt.current = null
-        drafts.set(draftKey, '')
+        attempts.delete(draftKey)
+        // What was written after it while the AI worked stays.
+        const now = drafts.get(draftKey) ?? ''
+        drafts.set(draftKey, now.startsWith(text) ? now.slice(text.length).trimStart() : '')
         shown.get(draftKey)?.()
       }
       return
@@ -231,7 +232,7 @@ export function Composer({
     if (unsent) handBack(unsent)
     // The words themselves did not go; what follows is about words that did.
     if (unsent?.text) return
-    attempt.current = null
+    attempts.delete(draftKey)
     if (canned) {
       const recorded = new Set<string>()
       for (const u of used.current) {
@@ -358,7 +359,7 @@ export function Composer({
             value={text}
             onChange={(e) => {
               // Emptied by hand: whatever comes next is a new message.
-              if (!e.target.value) attempt.current = null
+              if (!e.target.value) attempts.delete(draftKey)
               setText(e.target.value)
             }}
             onKeyDown={onKeyDown}
@@ -448,11 +449,14 @@ export function Composer({
 /** What is written and attached in each thread and not sent, and how to show it again in the composer that is on screen. */
 const drafts = new Map<string, string>()
 const fileDrafts = new Map<string, PendingFile[]>()
+/** The last send of each thread that failed: the same words with the same file, sent again, keep their key. */
+const attempts = new Map<string, { text: string; fileId?: string; key: string }>()
 const shown = new Map<string, () => void>()
 forgetWithAccount(() => {
   for (const files of fileDrafts.values()) for (const f of files) if (f.previewUrl) URL.revokeObjectURL(f.previewUrl)
   drafts.clear()
   fileDrafts.clear()
+  attempts.clear()
 })
 
 function SendButton({ enabled, busy, onClick, label }: { enabled: boolean; busy: boolean; onClick: () => void; label: string }) {

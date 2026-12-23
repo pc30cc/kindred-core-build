@@ -215,4 +215,28 @@ describe('Windows (Electron): "Send with AI" while the person moves on', () => {
     await show('c-1', 'ai_managed');
     expect(box().value).toBe('');
   });
+
+  it('keeps what was written after it while the AI worked', async () => {
+    await open('c-1', 'ai_managed');
+    const said = later<WindowsAnswer>();
+    sayNow = () => said.promise;
+    type('we are on it');
+    await press('Send with AI');
+    type('we are on it\nit left today');
+    await said.give(answer());
+    expect(box().value).toBe('it left today');
+  });
+
+  it('keeps the key of a message whose answer was lost when the person comes back to send it again', async () => {
+    await open('c-1', 'ai_managed');
+    sayNow = () => offline;
+    type('we are on it');
+    await press('Send with AI');
+    await show('c-2');
+    await show('c-1', 'ai_managed');
+    await press('Send with AI');
+    const keys = page.requests.filter((r) => SAY.test(r.path)).map((r) => r.body!.client_message_id);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
 });

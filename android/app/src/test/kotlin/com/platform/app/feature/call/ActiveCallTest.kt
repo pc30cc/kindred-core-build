@@ -124,6 +124,41 @@ class ActiveCallTest {
     }
 
     @Test
+    fun `a call placed during another is the one spoken on once it is taken`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = ActiveCalls()
+        backgroundScope.launch { calls.keepOneMicrophone() }
+        val first = calls.publish(incoming = true, at(ActiveCallStage.LIVE))
+        val placed = calls.publish(incoming = false, at(ActiveCallStage.OUTGOING))
+        assertFalse(first.value.muted)
+
+        placed.value = ActiveCallState(ActiveCallStage.CONNECTING)
+        assertTrue(first.value.muted)
+        assertFalse(placed.value.muted)
+    }
+
+    @Test
+    fun `an answer that never connected gives the first call its microphone back`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = ActiveCalls()
+        backgroundScope.launch { calls.keepOneMicrophone() }
+        val first = calls.publish(incoming = true, at(ActiveCallStage.LIVE))
+        val taken = calls.publish(incoming = true, at(ActiveCallStage.CONNECTING))
+        assertTrue(first.value.muted)
+        taken.value = ActiveCallState(ActiveCallStage.OVER)
+        assertFalse(first.value.muted)
+
+        // One that did connect does not: it is unmuted by hand.
+        val second = calls.publish(incoming = true, at(ActiveCallStage.CONNECTING))
+        second.value = ActiveCallState(ActiveCallStage.LIVE)
+        second.value = ActiveCallState(ActiveCallStage.OVER)
+        assertTrue(first.value.muted)
+
+        // Nor a call its own member had muted.
+        val third = calls.publish(incoming = true, at(ActiveCallStage.CONNECTING))
+        third.value = ActiveCallState(ActiveCallStage.OVER)
+        assertTrue(first.value.muted)
+    }
+
+    @Test
     fun `one call alone keeps its microphone as the member left it`() = runTest(UnconfinedTestDispatcher()) {
         val calls = ActiveCalls()
         backgroundScope.launch { calls.keepOneMicrophone() }

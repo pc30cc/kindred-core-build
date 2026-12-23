@@ -140,8 +140,8 @@ selected via `WORKER_KIND`:
 | `WORKER_KIND`            | Source                      | Purpose                                                                                                  |
 | ------------------------ | --------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `intelligence` (default) | `worker/intelligence/`      | AI knowledge-base builder (`public.ai_kb_jobs`)                                                          |
-| `source-sync`            | `worker/source-sync/`       | Data Hub source sync (`public.ai_source_sync_jobs`)                                                      |
-| `file-ingest`            | `worker/source-sync/`       | Alias of `source-sync` (production isolation)                                                            |
+| `source-sync`            | `worker/source-sync/`       | Data Hub website syncs and uploaded AI files (`public.ai_source_sync_jobs`)                              |
+| `file-ingest`            | `worker/source-sync/`       | The uploaded AI files of the same queue only (a dedicated container beside `source-sync`)                |
 | `regression-runner`      | `worker/regression-runner/` | AI agent regression batches/schedules                                                                    |
 | `seo-crawler`            | `worker/seo-crawler/`       | SEO / Website Audit crawler (`public.background_jobs`, `job_type='seo_crawl'`) — see `docs/SEO_AUDIT.md` |
 | `all`                    | all of the above            | Dev / small deploys only                                                                                 |

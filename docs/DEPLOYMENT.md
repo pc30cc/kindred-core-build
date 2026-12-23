@@ -208,7 +208,7 @@ never delivered.
 | `WORKER_KIND` | Queue | Purpose |
 |---|---|---|
 | `intelligence` | `ai_kb_jobs` | AI KB Builder generation |
-| `source-sync` | `ai_source_sync_jobs` | Data Hub source sync / crawling |
+| `source-sync` | `ai_source_sync_jobs` | Data Hub website crawling and uploaded AI files |
 | `all` | both | dev and small deployments only |
 
 `intelligence` additionally requires `AI_RUNTIME_URL` and

@@ -3714,6 +3714,11 @@ widgetRouter.post('/calls/:id/visitor-token', widgetRateLimit('default'), async 
       ),
     );
   }
+  // A call that is over takes no token, as on the other token routes.
+  const { isTerminalCallState } = await import('../services/calls/callStateGuards.js');
+  if (isTerminalCallState(session.state)) {
+    return res.status(409).json({ error: 'call_not_active', state: session.state });
+  }
 
   try {
     // Lazy import to avoid pulling provider modules into the widget request

@@ -49,9 +49,11 @@ phone (Iran) ──UDP/TCP 3478──▶ relay (Iran) ──UDP──▶ LiveKit
   credentials (`use-auth-secret`), and may send only to `PEER_IPS`: every
   other peer is denied, so nobody can use it as an open relay. No TLS (no
   domain yet). 1 MB/s per session each way, 3000 allocations in total (the
-  840 relay ports run out first) and 32 per username, that is per call token:
-  a credential valid for hours, an anonymous widget visitor's included, can
-  then never hold the whole port range, and 32 still leaves room for a phone
+  840 relay ports run out first) and 32 per username, that is per caller:
+  coturn counts by the part of the username after its expiry, and the backend
+  gives every token of one caller the same part (below), so nobody holds the
+  whole port range, whatever number of tokens they ask for, an anonymous
+  widget visitor included. 32 still leaves room for a phone
   that changes network several times in 10 minutes, the longest an
   allocation nobody refreshes is kept (`max-allocate-lifetime`; `configure.sh`
   says why).
@@ -62,7 +64,7 @@ phone (Iran) ──UDP/TCP 3478──▶ relay (Iran) ──UDP──▶ LiveKit
   relay, so it was never shown in clear; the one-time key was deleted. Never
   write it in the repo, the knowledge base or the database by hand.
 - Logs: `journalctl -u coturn` (simple log, no secrets; a username is
-  `<expiry>:r<random>`, nothing about the call or the member).
+  `<expiry>:r<16 hex>`, which names neither the call nor the member).
 
 A new server, in this order: the drop-in, `apt-get install coturn`, the
 secret in `/etc/webyar-turn/secret` (directory 0700, file 0600),
@@ -100,9 +102,12 @@ Every call token is built by `buildTokenNetworkBundle`
 calls, the chat widget's visitor calls and invitations, the call-centre
 widget's visitor and its operator console. A caller whose country is listed
 gets `turn` with the relay's URLs and a credential minted for that token
-(`server/services/calls/turnAuth.ts`): username `<expiry>:r<16 random hex>`,
-password `base64(HMAC-SHA1(secret, username))`. Every other caller gets
-`turn.urls` empty. The country is the one Cloudflare saw
+(`server/services/calls/turnAuth.ts`): username `<expiry>:r<16 hex>`,
+password `base64(HMAC-SHA1(secret, username))`. The 16 hex are a keyed hash of
+the caller and the UTC day (`turnHolderName`): the same on every token of one
+caller, which is a member on all their calls or a visitor on one call, so the
+relay's quota per username holds for the caller, not for each token. Every
+other caller gets `turn.urls` empty. The country is the one Cloudflare saw
 (`getClientCountry`, `server/utils/clientIp.ts`, believed only from a
 Cloudflare hop); an unknown country is not on the list.
 
@@ -180,8 +185,8 @@ never a value. The next call uses it (the backend caches the setting for
   LiveKit's own TURN away from all of them.
 - **The lifetime**: longer for calls that run longer, up to 24 hours. A
   credential that leaks is good for that long, but only to reach LiveKit (the
-  peer rules), for at most 32 relay ports at once (`user-quota`), and it is
-  one token's.
+  peer rules), and only for the 32 relay ports at once its caller has
+  (`user-quota`).
 - **LiveKit moved**: run `configure.sh` with the new `PEER_IPS`, or the relay
   refuses to forward (403), and change the firewall rule for the relay ports.
 - **Turn it off**: remove the URLs in Super Admin (every caller then uses

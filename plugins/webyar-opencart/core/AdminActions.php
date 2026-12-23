@@ -88,7 +88,8 @@ trait AdminActions {
 		foreach ($this->wyStores() as $store) {
 			$record = $settings->get($store['store_id'], 'conn');
 			$connected = is_array($record) && (int)($record['store_id'] ?? -1) === $store['store_id'] && $key !== null && Connection::fromRecord($record, $key) !== null;
-			$widget = (int)$settings->get($store['store_id'], 'widget', 0);
+			// A connected store without a row of its own runs on store 0's value.
+			$widget = (int)$settings->get($store['store_id'], 'widget', $connected ? $settings->get(0, 'widget', 0) : 0);
 			$connectedCount += $connected ? 1 : 0;
 			$widgetCount += ($connected && $widget) ? 1 : 0;
 			$data['stores'][] = $store + [

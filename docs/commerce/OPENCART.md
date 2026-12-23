@@ -60,7 +60,7 @@ price SQL fragments, because how a percentage discount becomes a price
    - OpenCart 3: the installer copies the files.
 3. **Extensions → Extensions → Modules → Web Yar** → **Install**, then **Edit**.
 4. Next to each store, click **Connect to Web Yar**. Pick the workspace and permissions on the Web Yar consent screen, then approve. You land on a result page on the store's own address, in the owner's language, with a **Back to the module** button; after a successful connection it returns to the module by itself after a few seconds.
-5. Turn on the chat widget switch for the store (saved at once).
+5. Turn on the chat widget switch for the store (saved at once). Every newly connected store starts with it off, also when another store's widget is on.
 
 The Web Yar addresses (`https://app.webyar.ai`, `https://api.webyar.ai`) are
 part of the package (`core/Endpoints.php`); there is nothing to type. A

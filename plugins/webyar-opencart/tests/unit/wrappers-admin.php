@@ -84,3 +84,41 @@ if ($major === 3) {
 }
 
 check('a store without any https address is asked for one', isset($plain['error']) && !isset($plain['redirect']) && $webyar->requests() === [], $plain);
+
+// ── the widget switch of a store added later ────────────────────────
+$third = ['store_id' => 2, 'name' => 'Third', 'url' => 'https://third.example/', 'ssl' => ''];
+$pair = function (MiniShop $shop, int $storeId) use ($settingsOf): void {
+	$pairing = new WebYar\OpenCart\Pairing($settingsOf($shop), (string)WebYar\OpenCart\LocalKey::load(DIR_STORAGE, true));
+	parse_str((string)parse_url($pairing->start($storeId, 'https://second.example/', 'https://second.example/callback'), PHP_URL_QUERY), $query);
+	$pairing->complete($query['state'], 'code', $storeId);
+};
+$switches = function (MiniShop $shop): array {
+	$shop->request()->index();
+
+	return array_column($shop->view['stores'], 'widget', 'store_id');
+};
+// What the storefront of a store runs on: OpenCart's merged config.
+$live = fn (MiniShop $shop, int $storeId): int => (int)($shop->db->configFor($storeId)['module_webyar_widget'] ?? 0);
+$scene = function () use ($second, $third, $settingsOf, $webyar): MiniShop {
+	$shop = new MiniShop([$second, $third]);
+	$shop->request()->install();
+	connect_store($shop, 0, $webyar->url);
+	$settingsOf($shop)->set(0, 'widget', '1');
+
+	return $shop;
+};
+
+$shop = $scene();
+$pair($shop, 1);
+check('a newly connected store starts with its widget off, whatever the default store has', $live($shop, 1) === 0 && $live($shop, 0) === 1 && $switches($shop) === [0 => 1, 1 => 0, 2 => 0], $switches($shop));
+
+$shop = $scene();
+$settingsOf($shop)->set(1, 'widget', '1');
+$pair($shop, 1);
+check('a store that has its own choice keeps it', $live($shop, 1) === 1 && $switches($shop)[1] === 1);
+
+$shop = $scene();
+connect_store($shop, 1, $webyar->url);
+check('a connected store without a choice of its own shows what its storefront runs on', $live($shop, 1) === 1 && $switches($shop) === [0 => 1, 1 => 1, 2 => 0], $switches($shop));
+$pair($shop, 1);
+check('reconnecting does not take a running widget away', $live($shop, 1) === 1);

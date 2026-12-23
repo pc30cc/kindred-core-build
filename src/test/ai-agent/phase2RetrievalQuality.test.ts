@@ -120,6 +120,9 @@ describe('2.7 — conflicting sources in Persian, in Turkish and with grouped nu
     ['refund days in Persian digits', 'بازگشت وجه تا ۷ روز ممکن است.', 'ضمانت ۳۰ روزهٔ بازگشت وجه', 'policy_days', 'refund', ['30', '7']],
     ['a plan in Toman', 'قیمت پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان در ماه است.', 'پلن حرفه ای ماهانه ۷۰۰٬۰۰۰ تومان', 'price', 'pro', ['500000', '700000']],
     ['a plan in Toman and in Rial', 'پلن تجاری ۵۰۰,۰۰۰ تومان', 'پلن تجاری ۷٬۰۰۰٬۰۰۰ ریال', 'price', 'business', ['500000', '700000']],
+    ['refund days counted from the delivery', 'بازگشت کالا تا ۷ روز پس از تحویل', 'Returns are accepted within 14 days of delivery.', 'policy_days', 'refund', ['14', '7']],
+    ['refund days beside delivery days', 'ارسال ۳ روزه است. بازگشت کالا تا ۷ روز ممکن است.', 'ارسال ۳ روزه است. بازگشت کالا تا ۱۴ روز ممکن است.', 'policy_days', 'refund', ['14', '7']],
+    ['refund days in Turkish', 'İade süresi 14 gün.', 'İade için 30 gün', 'policy_days', 'refund', ['14', '30']],
     ['a plan in lira', 'Pro paketi aylık 1.500 TL', 'Pro paketi aylık 1.750,00 TL', 'price', 'pro', ['1500', '1750']],
   ])('flags %s', (_name, a, b, field, entity, values) => {
     expect(conflict(a, b)).toEqual([{ field, entity, values, sourceIds: ['s1', 's2'] }]);
@@ -137,6 +140,9 @@ describe('2.7 — conflicting sources in Persian, in Turkish and with grouped nu
       'پلن نقره‌ای ۳۰۰٬۰۰۰ تومان. پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان.', 'پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان. پلن طلایی ۹۰۰٬۰۰۰ تومان.'],
     ['everyday words that are also plan names',
       'هزینهٔ دوربین حرفه‌ای ۵٬۰۰۰٬۰۰۰ تومان است.', 'هزینهٔ آموزش حرفه‌ای ۷٬۰۰۰٬۰۰۰ تومان است.'],
+    ['delivery days beside refund days', 'ارسال ۳ روزه، بازگشت کالا تا ۷ روز.', 'بازگشت کالا تا ۷ روز، ارسال به شهرستان ۵ روزه.'],
+    ['delivery days beside refund days, in English', 'Ships in 3 days. Free returns within 14 days.', 'Free returns within 14 days. Delivery takes 5 days.'],
+    ['delivery days beside refund days, in Turkish', 'Kargo 3 gün, iade süresi 14 gün.', 'İade süresi 14 gün, kargo 5 gün.'],
     ['calendar days and working days', 'بازگشت وجه تا ۷ روز ممکن است.', 'وجه پس از بازگشت ظرف ۳ روز کاری واریز می‌شود.'],
   ])('does not flag %s', (_name, a, b) => {
     expect(conflict(a, b)).toEqual([]);

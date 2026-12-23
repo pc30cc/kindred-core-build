@@ -75,7 +75,13 @@ const DAYS_RE = new RegExp(
 const FA_PLAN = '(?:پلن|طرح|بسته|اشتراک|پکیج|نسخه)(?:\\u0654|[\\s\\u200c]?ی)?[\\s\\u200c«"]+';
 const FA_GAP = '[\\s\\u200c]?';
 
-interface Label { key: string | null; re: RegExp }
+interface Label {
+  /** Null: the number is of something that is not compared. */
+  key: string | null;
+  re: RegExp;
+  /** Counts only in front of the number. */
+  before?: boolean;
+}
 
 /** Recognised plan/product identities used to scope price comparisons. */
 const PLAN_NAMES: Label[] = [
@@ -99,9 +105,12 @@ const PERIODS: Label[] = [
 
 /** Recognised policy-duration categories. */
 const POLICY_CATEGORIES: Label[] = [
-  { key: 'refund', re: /\b(refund|refunds|return|returns|money[- ]back)\b|بازگشت|مرجوع|iade/i },
+  { key: 'refund', re: /\b(refund|refunds|return|returns|money[- ]back)\b|بازگشت|مرجوع|[iİ]ade/i },
   { key: 'trial', re: /\b(trial|free trial|evaluation)\b|آزمایشی|deneme/i },
-  { key: 'cancellation', re: /\b(cancel|cancellation|terminate|termination)\b|لغو|iptal/i },
+  { key: 'cancellation', re: /\b(cancel|cancellation|terminate|termination)\b|لغو|[iİ]ptal/i },
+  // «ارسال ۳ روزه» beside a refund's days is not a refund's; "14 days after
+  // delivery" is.
+  { key: null, before: true, re: /\b(ship|ships|shipped|shipping|deliver|delivers|delivered|delivery|warranty)\b|ارسال|تحویل|گارانتی|kargo|teslim|garanti/i },
 ];
 
 /** Characters of context scanned on each side of a number for its label. */
@@ -130,6 +139,7 @@ function labelFor(
   for (const l of labels) {
     for (const m of window.matchAll(new RegExp(l.re.source, `${l.re.flags}g`))) {
       const from = start + m.index;
+      if (l.before && from > index) break;
       const distance = Math.max(0, from - end, index - (from + m[0].length));
       if (!best || distance < best.distance) best = { key: l.key, distance };
     }
@@ -243,7 +253,7 @@ export function detectSourceConflicts(
   };
 
   const PRICE_CONTEXT = /(price|pricing|plan|cost|subscription|fee|fiyat|paket|قیمت|تعرفه|هزینه|پلن|طرح|بسته|اشتراک|پکیج|نسخه)/i;
-  const POLICY_CONTEXT = /(refund|return|trial|cancel|guarantee|iade|deneme|بازگشت|مرجوع|آزمایشی|لغو)/i;
+  const POLICY_CONTEXT = /(refund|return|trial|cancel|guarantee|[iİ]ade|deneme|بازگشت|مرجوع|آزمایشی|لغو)/i;
 
   check('price', MONEY_RE, PLAN_NAMES, PRICE_CONTEXT, priceOf);
   check('policy_days', DAYS_RE, POLICY_CATEGORIES, POLICY_CONTEXT, (m) => ({ unit: 'day', value: Number(m[1]) }));

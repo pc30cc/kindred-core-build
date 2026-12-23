@@ -29,6 +29,7 @@
  * resolve Provider A (resolveStorageConfig / resolveStorageConfigForOwner).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { db, fakeClient } from '../callWidget/fakeDb';
 
 const PROVIDER_A = { provider: 's3' as const, bucket: 'attachments-a', accessKeyId: 'a-key', secretAccessKey: 'a-secret' };
 const PROVIDER_B = { provider: 's3' as const, bucket: 'livekit-b', accessKeyId: 'b-key', secretAccessKey: 'b-secret' };
@@ -78,32 +79,12 @@ describe('recordingStorageResolver — Provider A / Provider B isolation', () =>
 });
 
 describe('retention deletion (retentionJanitor.ts) — deletes Provider B', () => {
+  const path = 'workspace/ws-1/calls/recordings/sess-1/x.mp4';
+  const expired = () => ({ id: 'rec-1', call_session_id: 'sess-1', storage_path: path, legal_hold: false, retention_expires_at: '2026-01-01T00:00:00.000Z', call_sessions: { workspace_id: 'ws-1' } });
+
   it('resolves Provider B once and deletes the expired recording through it, never touching Provider A', async () => {
-    const sbMock = {
-      from: (table: string) => {
-        if (table === 'call_recordings') {
-          return {
-            select: () => ({
-              eq: () => ({
-                not: () => ({
-                  lte: () => ({
-                    order: () => ({
-                      limit: async () => ({
-                        data: [{ id: 'rec-1', call_session_id: 'sess-1', storage_path: 'workspace/ws-1/calls/recordings/sess-1/x.mp4', call_sessions: { workspace_id: 'ws-1' } }],
-                        error: null,
-                      }),
-                    }),
-                  }),
-                }),
-              }),
-            }),
-            delete: () => ({ eq: async () => ({ error: null }) }),
-          };
-        }
-        throw new Error(`unexpected table ${table}`);
-      },
-    };
-    vi.doMock('../../../server/supabase.js', () => ({ getServiceClient: () => sbMock }));
+    db.call_recordings = [expired()];
+    vi.doMock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient }));
     deleteWithConfigMock.mockResolvedValue({ success: true });
 
     const { sweepRecordingRetention } = await import('../../../server/services/recordings/retentionJanitor');
@@ -112,47 +93,24 @@ describe('retention deletion (retentionJanitor.ts) — deletes Provider B', () =
     expect(result).toEqual({ scanned: 1, storage_deleted: 1, rows_deleted: 1, failures: 0 });
     expect(deleteWithConfigMock).toHaveBeenCalledWith(
       expect.objectContaining({ bucket: 'livekit-b' }),
-      'workspace/ws-1/calls/recordings/sess-1/x.mp4',
+      path,
     );
+    expect(db.call_recordings).toEqual([]);
     expect(resolveStorageConfigMock).not.toHaveBeenCalled();
     vi.doUnmock('../../../server/supabase.js');
   });
 
   it('skips the entire sweep (never deletes a DB row) when Provider B is not configured, rather than risking an orphaned delete', async () => {
     loadLiveKitConfigMock.mockResolvedValue({ recording_storage: { bucket: null, access_key: null, secret_key: null, region: null, endpoint: null } });
-    let rowDeleteCalled = false;
-    const sbMock = {
-      from: (table: string) => {
-        if (table === 'call_recordings') {
-          return {
-            select: () => ({
-              eq: () => ({
-                not: () => ({
-                  lte: () => ({
-                    order: () => ({
-                      limit: async () => ({
-                        data: [{ id: 'rec-1', call_session_id: 'sess-1', storage_path: 'workspace/ws-1/calls/recordings/sess-1/x.mp4', call_sessions: { workspace_id: 'ws-1' } }],
-                        error: null,
-                      }),
-                    }),
-                  }),
-                }),
-              }),
-            }),
-            delete: () => ({ eq: async () => { rowDeleteCalled = true; return { error: null }; } }),
-          };
-        }
-        throw new Error(`unexpected table ${table}`);
-      },
-    };
-    vi.doMock('../../../server/supabase.js', () => ({ getServiceClient: () => sbMock }));
+    db.call_recordings = [expired()];
+    vi.doMock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient }));
 
     const { sweepRecordingRetention } = await import('../../../server/services/recordings/retentionJanitor');
     const result = await sweepRecordingRetention({} as never);
 
     expect(result).toEqual({ scanned: 1, storage_deleted: 0, rows_deleted: 0, failures: 1 });
     expect(deleteWithConfigMock).not.toHaveBeenCalled();
-    expect(rowDeleteCalled).toBe(false);
+    expect(db.call_recordings).toEqual([expired()]);
     vi.doUnmock('../../../server/supabase.js');
   });
 });

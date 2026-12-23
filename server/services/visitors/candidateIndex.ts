@@ -49,6 +49,21 @@ import {
   VISITOR_PRESENCE_MAX_CANDIDATES,
 } from '../realtime/types.js';
 
+/**
+ * Durable candidate horizon used in realtime mode: sessions that produced a
+ * durable write (creation, navigation, message) within this window are the
+ * pool whose live status realtime is asked about.
+ *
+ * SEMANTICS: this is a DEGRADED-MODE horizon only. Silent-but-connected
+ * visitors are normally discovered through the ephemeral candidate index
+ * below, which costs PostgreSQL nothing. This wide window is used solely when
+ * no index could answer (no Redis configured in Mode 2/3, or the index is
+ * momentarily unreadable), so degraded discovery never silently loses
+ * visitors. Neither the liveness heartbeat nor a PostgreSQL "candidacy touch"
+ * is coming back.
+ */
+export const CANDIDATE_WINDOW_MS = 6 * 60 * 60_000;
+
 export type CandidateIndexBackend = 'redis' | 'centrifugo_channels' | 'none';
 
 export interface CandidateListResult {

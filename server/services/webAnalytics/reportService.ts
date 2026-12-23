@@ -20,6 +20,9 @@ import { classifyChannel, referrerDomain, type Channel } from './channels.js';
 import { continentForCountry, CONTINENT_NAMES } from './continents.js';
 import { analyticsTimeZone, dayReader, rangeBounds, trendDays, type DateRange } from './days.js';
 import { getCrawlPages } from '../seo/canonicalRepository.js';
+import { resolveVisitorPresenceForSessions, resolveVisitorPresenceMode } from '../visitors/presenceSource.js';
+import { CANDIDATE_WINDOW_MS, listVisitorCandidates } from '../visitors/candidateIndex.js';
+import { VISITOR_PRESENCE_MAX_CANDIDATES } from '../realtime/types.js';
 
 const ROW_CAP = 20_000;
 
@@ -162,7 +165,11 @@ export interface OverviewStats {
   uniqueVisitors: number;
   /** Percentage (0-100) of sessions with a single pageview. */
   bounceRate: number;
-  /** Average time between a session's first and most recent tracked activity. */
+  /**
+   * Average time between a session's first and most recent tracked activity.
+   * Under realtime presence that activity is the last page opened, so the
+   * time spent on that page is not in it (a visit of one page counts as 0).
+   */
   avgVisitDurationSeconds: number;
   trend: Array<{ date: string; sessions: number; pageviews: number }>;
   topChannels: BreakdownRow[];
@@ -245,17 +252,47 @@ export async function getSessionCount(config: ServerConfig, workspaceId: string,
 
 const LIVE_VISITOR_WINDOW_MS = 5 * 60 * 1000;
 
-/** Distinct sessions with tracking activity in the last 5 minutes — the same "active now" signal the Visitors page uses (visitor_sessions.last_seen_at, bumped on every /track hit). */
+/**
+ * Visitors on the site now, by the rule of the Visitors page
+ * (docs/VISITOR_PRESENCE_ARCHITECTURE.md). While realtime holds a visitor's
+ * presence, last_seen_at moves only when they open another page, so realtime
+ * is asked which candidates are connected. Without it the heartbeat keeps
+ * last_seen_at moving, and those seen in the last 5 minutes are counted.
+ */
 export async function getLiveVisitorCount(config: ServerConfig, workspaceId: string): Promise<number> {
   const sb = getServiceClient(config);
-  const since = new Date(Date.now() - LIVE_VISITOR_WINDOW_MS).toISOString();
-  const { count, error } = await sb
+  const since = (windowMs: number) => new Date(Date.now() - windowMs).toISOString();
+  const seenLately = async (): Promise<number> => {
+    const { count, error } = await sb
+      .from('visitor_sessions')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', workspaceId)
+      .gte('last_seen_at', since(LIVE_VISITOR_WINDOW_MS));
+    if (error) throw new Error(`web_analytics_live_visitor_count_failed: ${error.message}`);
+    return count || 0;
+  };
+  if ((await resolveVisitorPresenceMode(config, workspaceId)) !== 'realtime') return seenLately();
+
+  const index = await listVisitorCandidates(config, workspaceId);
+  const { data, error } = await sb
     .from('visitor_sessions')
-    .select('id', { count: 'exact', head: true })
+    .select('id')
     .eq('workspace_id', workspaceId)
-    .gte('last_seen_at', since);
+    .gte('last_seen_at', since(index.authoritative ? LIVE_VISITOR_WINDOW_MS : CANDIDATE_WINDOW_MS))
+    .order('last_seen_at', { ascending: false })
+    .limit(VISITOR_PRESENCE_MAX_CANDIDATES);
   if (error) throw new Error(`web_analytics_live_visitor_count_failed: ${error.message}`);
-  return count || 0;
+  const candidates = [...new Set([...index.session_ids, ...((data || []) as Array<{ id: string }>).map((s) => s.id)])];
+  if (candidates.length === 0) return 0;
+
+  const presence = await resolveVisitorPresenceForSessions(config, workspaceId, candidates);
+  if (presence.mode !== 'realtime') return seenLately();
+  // Not every candidate was answered for, or there are more than one read
+  // asks about: the connected ones are then the least there are.
+  if (!presence.authoritative || candidates.length >= VISITOR_PRESENCE_MAX_CANDIDATES) {
+    return Math.max(presence.online.size, await seenLately());
+  }
+  return presence.online.size;
 }
 
 // ─── Traffic sources ────────────────────────────────────────────────────

@@ -183,7 +183,7 @@ describe('an address that gave no page', () => {
     }
     expect(await report.affected('missing_title')).toBeNull();
     expect(Object.fromEntries(['/gone', '/slow', '/list.pdf', '/private.pdf'].map((p) => [p, report.pages[p].is_indexable])))
-      .toEqual({ '/gone': true, '/slow': true, '/list.pdf': true, '/private.pdf': false });
+      .toEqual({ '/gone': false, '/slow': false, '/list.pdf': true, '/private.pdf': false });
   });
 
   it('is served over HTTP only when it answered there', async () => {

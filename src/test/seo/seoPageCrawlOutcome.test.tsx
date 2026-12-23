@@ -3,7 +3,8 @@
  * the panel's three languages:
  *   · a site no page of which could be read: why, in words;
  *   · any other failure keeps its own message;
- *   · a report on a part of the site says so, and which limit it met.
+ *   · a report on a part of the site says so, and which limit it met;
+ *   · a site has a sitemap when one could be read.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -96,5 +97,16 @@ describe.each(['en', 'fa', 'tr'] as const)('an audit that a limit cut short (%s)
     expect(screen.queryByRole('note')).toBeNull();
     show(language, { status: 'completed', pages_crawled: 100, score: 80 });
     expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
+describe('the technical overview', () => {
+  it('has the sitemap in order only when one could be read', () => {
+    // The menu has the same word.
+    const row = () => screen.getAllByText(en.seo.overview.sitemapStatus).map((label) => label.nextElementSibling).find((mark) => mark?.tagName === 'svg');
+    for (const [validSitemapCount, mark] of [[1, 'text-emerald-500'], [0, 'text-amber-500']] as const) {
+      show('en', { status: 'completed', pages_crawled: 100, score: 80, sitemap_summary: { sitemapCount: 1, validSitemapCount, invalidSitemapCount: 1 - validSitemapCount } });
+      expect(row()).toHaveClass(mark);
+    }
   });
 });

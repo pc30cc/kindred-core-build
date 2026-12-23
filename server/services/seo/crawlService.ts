@@ -208,8 +208,11 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
 
+  // Only an address that answered with something of its own can be indexed.
+  const answered = (status: unknown) => typeof status === 'number' && status >= 200 && status < 300;
   let rows = (await getCrawlPages(config, crawlId)).map((entry) => ({
     ...entry.page,
+    is_indexable: entry.page.is_indexable !== false && answered(entry.page.http_status),
     id: entry.legacyPageId,
     url_id: entry.urlId,
     url: entry.url,
@@ -220,7 +223,7 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
     const base = { '2xx': 200, '3xx': 300, '4xx': 400, '5xx': 500 }[filters.httpStatusClass];
     rows = rows.filter((r) => typeof r.http_status === 'number' && (r.http_status as number) >= base && (r.http_status as number) < base + 100);
   }
-  if (typeof filters.indexable === 'boolean') rows = rows.filter((r) => (r.is_indexable !== false) === filters.indexable);
+  if (typeof filters.indexable === 'boolean') rows = rows.filter((r) => r.is_indexable === filters.indexable);
   if (filters.search) {
     const needle = filters.search.toLowerCase();
     rows = rows.filter((r) => String(r.url || '').toLowerCase().includes(needle));

@@ -552,7 +552,7 @@ function OverviewTab({ crawl, issues }: { crawl: SeoCrawl; issues: SeoIssue[] })
         <CardHeader><CardTitle className="text-sm">{t('seo.overview.technicalOverview')}</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm">
           <TechRow label={t('seo.overview.robotsStatus')} ok={!!crawl.robots_summary?.exists} />
-          <TechRow label={t('seo.overview.sitemapStatus')} ok={(crawl.sitemap_summary?.sitemapCount || 0) > 0} />
+          <TechRow label={t('seo.overview.sitemapStatus')} ok={(crawl.sitemap_summary?.validSitemapCount || 0) > 0} />
           <TechRow label={t('seo.overview.brokenLinksSummary')} ok={!issues.some((i) => i.issue_type === 'broken_internal_links')} />
           <TechRow label={t('seo.overview.metadataHealth')} ok={!issues.some((i) => i.issue_type === 'missing_title' || i.issue_type === 'missing_meta_description')} />
         </CardContent>

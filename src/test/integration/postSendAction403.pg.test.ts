@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * "Send & wait" and "Send & resolve" on a real database built by the whole
- * chain (migration 394): the function moves the conversation itself, only from
+ * chain (migration 403): the function moves the conversation itself, only from
  * a status it may leave, and never past a customer who has written again.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -15,7 +15,7 @@ const suite = DSN ? describe : describe.skip;
 
 type Row = Record<string, unknown>;
 
-suite('the status after a reply (migration 394)', () => {
+suite('the status after a reply (migration 403)', () => {
   let chain: FullChainDatabase;
   const q = async (sql: string, params: unknown[] = []): Promise<Row[]> => (await chain.db.query(sql, params)).rows as Row[];
   const owner = randomUUID();

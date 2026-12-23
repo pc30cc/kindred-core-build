@@ -1,4 +1,4 @@
--- 394 — "Send & wait" and "Send & resolve" move the conversation in one step.
+-- 403 — "Send & wait" and "Send & resolve" move the conversation in one step.
 --
 -- APPLIED BY HAND on WebYar's database (host.respok.app), per CLAUDE.md
 -- "Migrations": a dry run inside BEGIN … ROLLBACK first. RESPOK's migrator

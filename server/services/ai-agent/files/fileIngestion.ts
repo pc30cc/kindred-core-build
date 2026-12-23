@@ -231,19 +231,6 @@ async function markFileSourceFailedIfStillSyncing(
     .neq('status', 'deleted');
 }
 
-export async function countActiveFileSources(
-  config: ServerConfig, workspaceId: string,
-): Promise<number> {
-  const sb = getServiceClient(config);
-  const { count } = await sb
-    .from('ai_data_sources')
-    .select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId)
-    .eq('source_type', 'file')
-    .neq('status', 'deleted');
-  return count || 0;
-}
-
 export interface ResolvedFileLimits {
   maxFiles: number;
   maxFileSizeMB: number;

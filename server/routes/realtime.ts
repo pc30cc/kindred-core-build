@@ -1385,8 +1385,18 @@ realtimeRouter.get('/admin/resolved', requireAdmin, async (req, res) => {
 realtimeRouter.get('/admin/audit', requireAdmin, async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data, error } = await sb.rpc('admin_list_realtime_audit', { _limit: 50 });
-  if (error) return res.status(500).json({ error: error.message });
+  // Read here, not through admin_list_realtime_audit(): that function asks
+  // auth.uid() for the admin, which is nobody for the server's own role.
+  // requireAdmin has already checked.
+  const { data, error } = await sb
+    .from('realtime_provider_audit')
+    .select('id, action, vendor, prev_vendor, config_diff, result, error_message, changed_by, created_at')
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) {
+    console.error('[realtime] change log read failed:', error.message);
+    return res.status(500).json({ error: 'change_log_read_failed' });
+  }
   res.json({ entries: data ?? [] });
 });
 

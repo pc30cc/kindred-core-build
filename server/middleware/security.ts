@@ -862,8 +862,8 @@ export async function checkBruteForce(req: Request, email: string): Promise<Brut
 // never reaches it, and a stranger who knows the address can at most keep
 // password logins of that one account waiting for 15 minutes at a time
 // (no web or native client can show a captcha, so no sign-in asks for one).
-// One process: the backend runs
-// as a single instance; a restart forgets the counts.
+// One process: the backend runs as a single instance; a restart forgets the
+// counts.
 const accountFailureTracker = new Map<string, { count: number; windowStart: number }>();
 const ACCOUNT_WINDOW = 15 * 60_000;
 export const ACCOUNT_LOCK_AFTER = 30;

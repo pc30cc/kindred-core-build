@@ -32,7 +32,7 @@ describe('ordinary articles and shop texts', () => {
     expect(normalizeArticleHtml(ARTICLE)).toBe(
       '<h2>راهنمای بازگشت کالا</h2><p>تا <strong>۷ روز</strong> فرصت دارید.<br>شرایط:</p><ul><li>بسته باز نشده باشد</li>'
       + '<li>فاکتور <a href="https://example.ir/invoice" rel="nofollow noopener" target="_blank">همراه</a> باشد\n    <ol><li>چاپی</li></ol></li></ul>'
-      + '\n\n\nنسبی</a><a href="https://example.com/x" rel="nofollow noopener" target="_blank">بی‌نقل</a><p>a &lt; b &amp; c</p><blockquote>نقل</blockquote>',
+      + '\n\n\nنسبی</a> <a href="https://example.com/x" rel="nofollow noopener" target="_blank">بی‌نقل</a><p>a &lt; b &amp; c</p><blockquote>نقل</blockquote>',
     );
     expect(normalizeArticleHtml(MARKDOWN_ARTICLE)).toBe(
       '<h2>بازگشت کالا</h2><p>متن <strong>مهم</strong> و <em>کج</em> با <code>کد</code> و '

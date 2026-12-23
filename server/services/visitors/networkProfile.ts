@@ -182,6 +182,7 @@ export async function resolveIpVisibilityPolicy(
       config.supabaseServiceRoleKey,
       workspaceId,
       'contact_ip_visibility',
+      { selfHostBillingUnlimited: config.selfHostBillingUnlimited === true },
     );
     entitled = r.allowed === true;
   } catch {

@@ -44,6 +44,7 @@ import { parseWorkspaceDomainInput, type DomainInputResult } from '../utils/work
 import { dropPlatformWebsite, isPlatformHost, isPlatformWorkspace } from '../services/platformHosts.js';
 import { fixedDomainIds, isOwnerWebsiteTaken, storeWebsite, storedWebsite, websiteEdit, type DomainRowKey } from '../services/ownerWebsite.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
+import { maySeeModelNames, withoutModelNames } from '../services/ai/modelNames.js';
 
 export const workspacesRouter = Router();
 
@@ -778,7 +779,10 @@ workspacesRouter.get(`/${WORKSPACE_ID_PARAM}/usage/ai`, async (req: WorkspaceIdR
   if (parsed.data.since) q = q.gte('created_at', parsed.data.since);
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ logs: data ?? [] });
+  const logs = (data ?? []) as Array<Record<string, unknown>>;
+  if (await maySeeModelNames(config, auth, req.params.workspaceId)) return res.json({ logs });
+  // `metadata` lists the models that were tried.
+  return res.json({ logs: logs.map((log) => ({ ...withoutModelNames(log), provider_name: null, metadata: {} })) });
 });
 
 workspacesRouter.get(`/${WORKSPACE_ID_PARAM}/usage/storage`, async (req: WorkspaceIdRequest, res) => {

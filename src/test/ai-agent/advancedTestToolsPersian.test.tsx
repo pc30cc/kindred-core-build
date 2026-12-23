@@ -132,6 +132,7 @@ const { default: RunInspectorPage } = await import('@/pages/app/ai-agent/RunInsp
 
 /** What a test may change of the answers below. */
 let enabledCases = 1;
+let inspected: unknown = INSPECTED;
 
 function resetApi() {
   api.listTestCases.mockResolvedValue({ items: [CASE, DISABLED_CASE] });
@@ -141,14 +142,14 @@ function resetApi() {
     last_24h_errored: 0, pass_rate: 0.33, failures_by_reason: {}, coverage_by_source_type: {},
   });
   api.getTestRun.mockResolvedValue({ item: RUN, test_case: CASE });
-  api.inspectRun.mockResolvedValue(INSPECTED);
+  api.inspectRun.mockResolvedValue(inspected);
   api.runTestCase.mockResolvedValue({ run: RUN, result: {}, evaluation: { passed: false, failure_reasons: RUN.failure_reasons } });
   api.runBulkTests.mockResolvedValue({ total: 30, passed: 20, failed: 8, errored: 2, capped: true, max: 30, total_enabled: 45, runs: [] });
   api.seedRecommendedTests.mockResolvedValue({ inserted: 2, skipped: 2, created: [], skipped_reasons: ['qna:no_active_chunks', 'web_page:no_active_parent_website'] });
   api.suggestTestCaseFromTestRun.mockRejectedValue(Object.assign(new Error('duplicate'), { code: 'duplicate' }));
 }
 
-afterEach(() => { cleanup(); toastSpy.mockReset(); vi.clearAllMocks(); enabledCases = 1; });
+afterEach(() => { cleanup(); toastSpy.mockReset(); vi.clearAllMocks(); enabledCases = 1; inspected = INSPECTED; });
 
 function mount(ui: React.ReactElement, path: string, route: string, locale: 'fa' | 'en' | 'tr' = 'fa') {
   resetApi();
@@ -337,6 +338,17 @@ describe('The run inspector in Persian', () => {
     expect(screen.getByRole('link', { name: new RegExp(I.back) })).toHaveAttribute('href', '/acme/ai-agent/analytics');
     document.querySelectorAll('pre[data-latin-digits]').forEach((pre) => expect(pre).toHaveAttribute('dir', 'ltr'));
     expect(englishWords(document.body)).toEqual([]);
+  });
+
+  it('no line for a provider and a model the server did not send', async () => {
+    mount(<RunInspectorPage />, '/acme/ai-agent/runs/ai-run-1', '/acme/ai-agent/runs/:id');
+    const named = (await screen.findByText('openai · gpt-4o-mini')).parentElement?.textContent;
+    cleanup();
+    inspected = { ...INSPECTED, run: { ...INSPECTED.run, provider: null, model: null } };
+    mount(<RunInspectorPage />, '/acme/ai-agent/runs/ai-run-1', '/acme/ai-agent/runs/:id');
+    await screen.findByText(fa.aiAgent.adv.runInspector.title);
+    const date = String(named).replace('openai · gpt-4o-mini · ', '');
+    expect(screen.getByText(date).textContent).toBe(date);
   });
 });
 

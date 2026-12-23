@@ -15,7 +15,7 @@ import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js'
 import { requireModule } from '../../middleware/featureGating.js';
 import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
 import { isValidModelId } from '../../../shared/ai/modelCatalog.js';
-import { workspacePlanAllowsChoice } from '../../services/ai/workspaceModelChoice.js';
+import { maySeeModelNames, reasonWithoutModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
@@ -160,10 +160,9 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
       modelConfig,
     });
     // Without the plan key a workspace is never told which model answers
-    // (owner decision 5, shared/aiModelChoice.ts): no provider, no model, and
-    // no raw AI error (a failover error names the models it tried). The
-    // Super Admin always sees them.
-    if (!auth.isAdmin && !(await workspacePlanAllowsChoice(config, workspaceId))) {
+    // (services/ai/modelNames.ts): no provider, no model, and no raw AI error
+    // (a failover error names the models it tried).
+    if (!(await maySeeModelNames(config, auth, workspaceId))) {
       const { provider: _provider, model: _model, ...rest } = result;
       const debug = { ...(rest.debug ?? {}) };
       if ('error' in debug) debug.error = 'ai_call_failed';
@@ -368,7 +367,7 @@ internalQaRouter.post('/debug/run-test', async (req: Request, res: Response) => 
       pageContext: pageContext || null,
       callLLM: callLLM !== false,
     });
-    return res.json(result);
+    return res.json(await maySeeModelNames(config, auth, workspaceId) ? result : withoutModelNames(result));
   } catch (err) {
     return res.status(500).json({ error: 'dry_run_failed', details: errorMessage(err) });
   }
@@ -537,7 +536,8 @@ internalQaRouter.post('/test-cases/:id/run', async (req: Request, res: Response)
       min_confidence: tc.min_confidence,
     });
     const run = await e6PersistTestRun(sb, tc.workspace_id, tc.id, auth.userId, result, evalResult, tc.input_message);
-    return res.json({ run, result, evaluation: evalResult });
+    if (await maySeeModelNames(config, auth, tc.workspace_id)) return res.json({ run, result, evaluation: evalResult });
+    return res.json({ run: run && withoutModelNames(run), result: withoutModelNames(result), evaluation: evalResult });
   } catch (err) {
     return res.status(500).json({ error: 'run_failed', details: errorMessage(err) });
   }
@@ -584,6 +584,7 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
     capped, max: E6_BULK_MAX_CASES, total_enabled: totalEnabled,
     runs: [] as Array<{ test_case_id: string; name: string; status: string | undefined; failure_reasons: string[] | null | undefined }>,
   };
+  const reasonOf = await maySeeModelNames(config, auth, workspaceId) ? String : reasonWithoutModelNames;
   // Every case is billed: none starts once nobody waits for the answer (a
   // closed tab, a proxy that gave up).
   let gone = false;
@@ -610,10 +611,10 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
       if (run?.status === 'passed') summary.passed += 1;
       else if (run?.status === 'errored') summary.errored += 1;
       else summary.failed += 1;
-      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: run?.status, failure_reasons: run?.failure_reasons });
+      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: run?.status, failure_reasons: run?.failure_reasons?.map(reasonOf) });
     } catch (err) {
       summary.errored += 1;
-      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: 'errored', failure_reasons: [errorMessage(err) || 'errored'] });
+      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: 'errored', failure_reasons: [reasonOf(errorMessage(err) || 'errored')] });
     }
   }
   return res.json(summary);
@@ -633,7 +634,8 @@ internalQaRouter.get('/test-runs', async (req: Request, res: Response) => {
   const limit = Math.min(Number(req.query.limit) || 100, 500);
   const { data, error } = await q.limit(limit);
   if (error) return res.status(500).json({ error: 'list_failed', details: error.message });
-  return res.json({ items: data || [] });
+  const runs = (data || []) as E6TestRunRow[];
+  return res.json({ items: await maySeeModelNames(config, auth, workspaceId) ? runs : runs.map(withoutModelNames) });
 });
 
 // GET single run (with linked test case for context)
@@ -649,7 +651,8 @@ internalQaRouter.get('/test-runs/:id', async (req: Request, res: Response) => {
     const { data: tc } = await sb.from('ai_agent_test_cases').select('*').eq('id', run.test_case_id).maybeSingle();
     testCase = tc || null;
   }
-  return res.json({ item: run, test_case: testCase });
+  const item = await maySeeModelNames(config, auth, run.workspace_id) ? run : withoutModelNames(run);
+  return res.json({ item, test_case: testCase });
 });
 
 // The recommended "no answer" case asks about the business itself, something no
@@ -834,11 +837,12 @@ internalQaRouter.get('/test-summary', async (req: Request, res: Response) => {
   const last24Passed = recent.filter((r: { status: string }) => r.status === 'passed').length;
   const last24Failed = recent.filter((r: { status: string }) => r.status === 'failed').length;
   const last24Errored = recent.filter((r: { status: string }) => r.status === 'errored').length;
+  const reasonOf = await maySeeModelNames(config, auth, workspaceId) ? String : reasonWithoutModelNames;
   const failuresByReason: Record<string, number> = {};
   for (const r of recent) {
     if (r.status === 'passed') continue;
     for (const reason of (r.failure_reasons || [])) {
-      const key = String(reason).split(':')[0];
+      const key = reasonOf(String(reason)).split(':')[0];
       failuresByReason[key] = (failuresByReason[key] || 0) + 1;
     }
   }
@@ -1097,7 +1101,9 @@ internalQaRouter.get('/regression/batches/:id', async (req: Request, res: Respon
     if (!auth) return;
     // E11.1 — enrich runs with selected_source_summary, build runs_by_status
     // map, expose progress + retry_of_batch_id from batch metadata.
-    const rawRuns = detail.runs || [];
+    const rawRuns = await maySeeModelNames(config, auth, detail.batch.workspace_id)
+      ? (detail.runs || [])
+      : (detail.runs || []).map(withoutModelNames);
     type EnrichedRun = (typeof rawRuns)[number] & { selected_source_summary: { source_types: string[]; top_titles: string[]; count: number } };
     const runs_by_status: { errored: EnrichedRun[]; failed: EnrichedRun[]; passed: EnrichedRun[] } = {
       errored: [], failed: [], passed: [],
@@ -1256,7 +1262,9 @@ internalQaRouter.get('/regression/overview', async (req: Request, res: Response)
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   try {
-    const overview = await e11_getOverview(config, workspaceId);
+    const overview = await e11_getOverview(
+      config, workspaceId, await maySeeModelNames(config, auth, workspaceId) ? undefined : reasonWithoutModelNames,
+    );
     return res.json(overview);
   } catch (e) {
     return res.status(500).json({ error: 'overview_failed', details: errorMessage(e) });
@@ -1267,10 +1275,15 @@ internalQaRouter.get('/regression/batches/:id/export.csv', async (req: Request, 
   const config = serverConfigOf(req);
   const id = String(req.params.id);
   if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: 'invalid_id' });
-  const r = await e11_exportBatchCsv(config, id);
-  if (!r) return res.status(404).json({ error: 'not_found' });
-  const auth = await authorizeMember(req, res, config, r.workspaceId);
+  const { data: batch } = await getServiceClient(config)
+    .from('ai_agent_regression_batches').select('workspace_id').eq('id', id).maybeSingle();
+  if (!batch) return res.status(404).json({ error: 'not_found' });
+  const auth = await authorizeMember(req, res, config, batch.workspace_id);
   if (!auth) return;
+  const r = await e11_exportBatchCsv(
+    config, id, await maySeeModelNames(config, auth, batch.workspace_id) ? undefined : reasonWithoutModelNames,
+  );
+  if (!r) return res.status(404).json({ error: 'not_found' });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${r.filename}"`);
   return res.send(r.csv);

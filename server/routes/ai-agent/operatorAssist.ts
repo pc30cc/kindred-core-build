@@ -37,6 +37,7 @@ import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
 import { resolveClarificationPolicy } from '../../services/ai-agent/clarification.js';
 import { logRun } from '../../services/ai-agent/logs.js';
+import { errorWithoutModelNames, maySeeModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
 
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
@@ -606,7 +607,7 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     // reservation still held — the operator got the answer for free and the
     // audit trail showed no charge. closeAssistRun logs instead of swallowing.
     await closeAssistRun();
-    return res.json(out);
+    return res.json(await maySeeModelNames(config, auth, workspaceId) ? out : withoutModelNames(out));
   } catch (err) {
     const notes = [`llm_error:${err?.message || 'unknown'}`, ...safetyNotes];
     await e7PersistAssistRun(config, {
@@ -618,7 +619,11 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
       error: err?.message || 'llm_failed',
     });
     await closeAssistRun(err?.message || 'llm_failed');
-    return res.status(502).json({ error: 'llm_failed', details: redactSecrets(err?.message) || 'unknown_error' });
+    const message = redactSecrets(err?.message) || 'unknown_error';
+    return res.status(502).json({
+      error: 'llm_failed',
+      details: await maySeeModelNames(config, auth, workspaceId) ? message : errorWithoutModelNames(message),
+    });
   }
 });
 

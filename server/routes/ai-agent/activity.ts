@@ -12,6 +12,7 @@ import { getServiceClient } from '../../supabase.js';
 import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js';
 import { routeParam } from '../../lib/routeParams.js';
 import { listRuns, listRunsPaged, summarize } from '../../services/ai-agent/logs.js';
+import { maySeeModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import { takeOverConversation } from '../../services/conversationAssignment.js';
 import { authorizeInboxAccess } from '../../lib/inboxAccess.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
@@ -31,6 +32,7 @@ activityRouter.get('/runs', async (req: Request, res: Response) => {
   const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
   const limit = parseInt(String(req.query.limit || '50'), 10);
+  const namesModels = await maySeeModelNames(config, auth, workspaceId);
   const hasPaging = req.query.page !== undefined || req.query.pageSize !== undefined
     || req.query.search !== undefined || req.query.filter !== undefined;
   if (hasPaging) {
@@ -40,10 +42,10 @@ activityRouter.get('/runs', async (req: Request, res: Response) => {
       search: req.query.search ? String(req.query.search) : undefined,
       filter: req.query.filter ? String(req.query.filter) : undefined,
     });
-    return res.json(result);
+    return res.json(namesModels ? result : { ...result, runs: result.runs.map(withoutModelNames) });
   }
   const runs = await listRuns(config, workspaceId, { limit });
-  return res.json({ runs });
+  return res.json({ runs: namesModels ? runs : runs.map(withoutModelNames) });
 });
 
 // ─── E5 — Answer Inspector ───
@@ -174,6 +176,7 @@ activityRouter.get('/runs/:id/inspect', async (req: Request, res: Response) => {
     actorUserId: auth.userId,
   });
 
+  const namesModels = await maySeeModelNames(config, auth, String(run.workspace_id));
   return res.json(redactDeep({
     run: {
       id: run.id,
@@ -185,8 +188,8 @@ activityRouter.get('/runs/:id/inspect', async (req: Request, res: Response) => {
       input_text: truncate(run.input_text, 4000),
       output_text: truncate(run.output_text, 4000),
       confidence: run.confidence,
-      provider: run.provider,
-      model: run.model,
+      provider: namesModels ? run.provider : null,
+      model: namesModels ? run.model : null,
       created_at: run.created_at,
     },
     conversation,

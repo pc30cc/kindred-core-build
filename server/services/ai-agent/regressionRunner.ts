@@ -878,6 +878,8 @@ interface OverviewRunRow {
 export async function getRegressionOverview(
   config: ServerConfig,
   workspaceId: string,
+  /** How a failure reason is written (services/ai/modelNames.ts). */
+  reasonOf: (reason: string) => string = String,
 ): Promise<RegressionOverview> {
   const sb = getServiceClient(config);
   const now = Date.now();
@@ -934,7 +936,8 @@ export async function getRegressionOverview(
     for (const r of (runs || []) as OverviewRunRow[]) {
       if (r.status === 'errored') erroredRunsCount += 1;
       for (const reason of (r.failure_reasons || []) as string[]) {
-        const key = String(reason).split(':')[0] || String(reason);
+        const text = reasonOf(String(reason));
+        const key = text.split(':')[0] || text;
         counts.set(key, (counts.get(key) || 0) + 1);
       }
       const seen = new Set<string>();
@@ -1013,6 +1016,8 @@ interface CsvRunRow {
 export async function exportRegressionBatchCsv(
   config: ServerConfig,
   batchId: string,
+  /** How a failure reason is written (services/ai/modelNames.ts). */
+  reasonOf: (reason: string) => string = String,
 ): Promise<{ workspaceId: string; filename: string; csv: string } | null> {
   const sb = getServiceClient(config);
   const { data: batch } = await sb.from('ai_agent_regression_batches').select('id,workspace_id,created_at').eq('id', batchId).maybeSingle();
@@ -1040,7 +1045,7 @@ export async function exportRegressionBatchCsv(
       csvEscape(tc.expected_behavior || ''),
       csvEscape(r.actual_status),
       csvEscape(r.confidence ?? ''),
-      csvEscape(r.failure_reasons || []),
+      csvEscape((r.failure_reasons || []).map(reasonOf)),
       csvEscape(types),
       csvEscape(titles),
       csvEscape(r.created_at),

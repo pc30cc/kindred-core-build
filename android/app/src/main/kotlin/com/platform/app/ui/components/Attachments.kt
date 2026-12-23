@@ -153,7 +153,8 @@ private fun ImageAttachment(
     var tapped by remember(attachment.id) { mutableStateOf(false) }
     // Asked once per bubble, not on every recomposition: it is a system call.
     val autoLoad = remember(source) { source.autoLoadImages }
-    val bytes = rememberImageBytes(attachment, source, allowNetwork = autoLoad || tapped)
+    var attempt by remember(attachment.id) { mutableIntStateOf(0) }
+    val bytes = rememberImageBytes(attachment, source, allowNetwork = autoLoad || tapped, attempt = attempt)
     val density = LocalDensity.current
     // Decoded for the bubble, not for the photo: the box is at most
     // 240x260dp, and a 4000px camera frame decoded whole for it is 64 MB of
@@ -205,7 +206,8 @@ private fun ImageAttachment(
         // Both the failure and the not-yet keep the card, so nothing jumps
         // when the bytes land.
         bytes is AttachmentBytes.Failed ->
-            FileCard(attachment, language, Str.attachmentFailed(language))
+            // A tap asks again, as it does for a voice note and a document.
+            FileCard(attachment, language, Str.attachmentFailed(language)) { attempt++ }
         bytes is AttachmentBytes.Ready ->
             // Bytes that are not a picture this phone can decode.
             FileCard(attachment, language, Str.attachmentFailed(language))
@@ -215,7 +217,7 @@ private fun ImageAttachment(
         // A box roughly the size the photo will be, so the bubble does not
         // jump when the bytes land — iOS draws the same placeholder for the
         // same reason. The transcript re-pins itself either way
-        // ([StickToNewest]); this is what keeps it from being visible.
+        // ([rememberStickToNewest]); this is what keeps it from being visible.
         else -> PhotoPlaceholder(Str.receivingFile(language))
     }
 }
@@ -635,9 +637,10 @@ private fun rememberImageBytes(
     attachment: MessageAttachment,
     source: AttachmentSource,
     allowNetwork: Boolean,
+    attempt: Int,
 ): AttachmentBytes {
     var state by remember(attachment.id) { mutableStateOf<AttachmentBytes>(AttachmentBytes.Loading) }
-    LaunchedEffect(attachment.id, allowNetwork) {
+    LaunchedEffect(attachment.id, allowNetwork, attempt) {
         if (state is AttachmentBytes.Ready) return@LaunchedEffect
         if (!allowNetwork) {
             val local = runCatchingUnlessCancelled { source.cachedBytes(attachment) }.getOrNull()

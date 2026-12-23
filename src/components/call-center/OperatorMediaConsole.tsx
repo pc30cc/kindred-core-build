@@ -3,9 +3,12 @@
  *
  * Hardened (CC-2D):
  *   - Explicit lifecycle: waiting_for_visitor / visitor_connected /
- *     visitor_disconnected / reconnecting / reconnect_failed /
- *     ended_by_operator / ended_by_visitor / backend_end_failed /
- *     token_expired.
+ *     visitor_away / visitor_disconnected / reconnecting /
+ *     reconnect_failed / ended_by_operator / ended_by_visitor /
+ *     backend_end_failed / token_expired.
+ *   - A visitor who drops out of the room (a page reload, another network)
+ *     is waited for (VISITOR_RETURN_MS); a colleague's coming and going
+ *     never moves the call.
  *   - Robust remote participant + track handling (existing participants,
  *     unsubscribe cleanup, no duplicate elements).
  *   - Compact device picker (mic / camera + refresh).
@@ -32,7 +35,7 @@ import type { LocalParticipant, Participant, Room, Track, TrackPublication } fro
 import { OperatorSilhouette } from '@/components/ui/avatar-glyphs';
 import { useTranslation } from '@/i18n';
 import { consoleErrorMessage } from '@/features/calls/callLabels';
-import { remoteTileFace } from '@/features/calls/remoteTileFace';
+import { isTeamIdentity, remoteTileFace } from '@/features/calls/remoteTileFace';
 
 export interface OperatorConnectInfo {
   supported: boolean;
@@ -102,6 +105,8 @@ type Phase =
   | 'connecting'
   | 'waiting_for_visitor'
   | 'visitor_connected'
+  /** The visitor dropped out while the room is up: they may be on their way back. */
+  | 'visitor_away'
   | 'visitor_disconnected'
   | 'reconnecting'
   | 'reconnect_failed'
@@ -111,6 +116,14 @@ type Phase =
   | 'backend_end_failed'
   | 'token_expired'
   | 'error';
+
+/**
+ * How long the console waits for a visitor who dropped out. The call widget
+ * rejoins by itself after a page reload or a network change.
+ */
+const VISITOR_RETURN_MS = 30_000;
+/** How long "Try again" / "Reconnect" stays on screen before the console closes. */
+const RECONNECT_OFFER_MS = 30_000;
 
 function fmtDur(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -213,6 +226,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     if (phase === 'ended_by_operator' || phase === 'backend_end_failed') return;
     const r = externalEndedReason;
     try { roomRef.current?.disconnect(); } catch { /* noop */ }
+    if (r !== 'failed') setErrorCode(null);
     if (r === 'ended_by_visitor') setPhase('ended_by_visitor');
     else if (r === 'ended_by_operator') setPhase('ended_by_operator');
     else if (r === 'cancelled') setPhase('ended_by_visitor');
@@ -221,7 +235,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
   // Tick for call timer
   useEffect(() => {
-    if (phase !== 'visitor_connected' && phase !== 'waiting_for_visitor' && phase !== 'reconnecting') return;
+    if (phase !== 'visitor_connected' && phase !== 'visitor_away' && phase !== 'waiting_for_visitor' && phase !== 'reconnecting') return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [phase]);
@@ -369,6 +383,16 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       const supportsSwitch = !!(lp?.switchActiveDevice || (LK?.LocalParticipant?.prototype as SdkLocalParticipant | undefined)?.switchActiveDevice);
       setDeviceSwitchSupported(!!supportsSwitch);
 
+      // Whether the visitor is in the room, whoever else is (a colleague
+      // after a transfer, a supervisor). `leaving` is on its way out.
+      let visitorSeen = false;
+      const phaseByVisitor = (leaving?: SdkParticipant): Phase => {
+        const here = Array.from<SdkParticipant>(room.remoteParticipants?.values?.() || [])
+          .some((p) => p !== leaving && !isTeamIdentity(p?.identity || ''));
+        if (here) visitorSeen = true;
+        return here ? 'visitor_connected' : visitorSeen ? 'visitor_away' : 'waiting_for_visitor';
+      };
+
       const handleParticipantTracks = (participant: SdkParticipant) => {
         try {
           const pubs = participant.trackPublications || participant.tracks;
@@ -387,7 +411,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       });
       room.on(RoomEvent.ParticipantConnected, (p) => {
         setRemoteIdentities((cur) => Array.from(new Set([...cur, p?.identity || 'remote'])));
-        setPhase((cur) => (cur === 'waiting_for_visitor' || cur === 'connecting' ? 'visitor_connected' : cur));
+        if (!isTeamIdentity(p?.identity || '')) {
+          visitorSeen = true;
+          setPhase((cur) => (
+            cur === 'waiting_for_visitor' || cur === 'connecting' || cur === 'visitor_away' || cur === 'visitor_disconnected'
+              ? 'visitor_connected' : cur));
+        }
         handleParticipantTracks(p);
       });
       room.on(RoomEvent.ParticipantDisconnected, (p) => {
@@ -405,9 +434,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         });
         setHasRemoteVideo(stillVideo);
         setRemoteIdentities((cur) => cur.filter((x) => x !== id));
-        // If room still connected but visitor left, mark visitor_disconnected
+        // The room is still up: the call goes on, or the visitor is waited for.
         if (room.state === 'connected' || room.state === 'reconnecting') {
-          setPhase((cur) => (cur === 'visitor_connected' ? 'visitor_disconnected' : cur));
+          const next = phaseByVisitor(p);
+          setPhase((cur) => (cur === 'visitor_connected' ? next : cur));
         }
       });
       room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
@@ -421,11 +451,14 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           setPhase('token_expired');
           setErrorCode('token_expired');
         } else {
-          setPhase((cur) =>
-            cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed'
-              ? cur
-              : 'visitor_disconnected'
-          );
+          // No reason: nobody closed the room, this side's own connection was
+          // lost for good. The visitor may still be on the line, so the
+          // operator is offered to join again.
+          const lost = reason === undefined;
+          const over = (cur: Phase) =>
+            cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed' || cur === 'error';
+          if (lost) setErrorCode((cur) => cur ?? 'reconnect_failed');
+          setPhase((cur) => (over(cur) ? cur : lost ? 'reconnect_failed' : 'visitor_disconnected'));
         }
         stopMicAnalyser();
       });
@@ -444,7 +477,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
             });
           } catch { /* noop */ }
         });
-        setPhase(ids.length > 0 ? 'visitor_connected' : 'waiting_for_visitor');
+        setPhase(phaseByVisitor());
       });
       if (RoomEvent.ConnectionQualityChanged) {
         room.on(RoomEvent.ConnectionQualityChanged, (q, p) => {
@@ -517,7 +550,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       const existingRemotes: SdkParticipant[] = Array.from(room.remoteParticipants?.values?.() || []);
       existingRemotes.forEach((p) => handleParticipantTracks(p));
       setRemoteIdentities(existingRemotes.map((p) => p.identity).filter(Boolean));
-      setPhase(existingRemotes.length > 0 ? 'visitor_connected' : 'waiting_for_visitor');
+      setPhase(phaseByVisitor());
       setStartedAt(Date.now());
     })();
 
@@ -646,6 +679,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const onEndedConfirmedRef = useRef(onEndedConfirmed);
   useEffect(() => { onEndedConfirmedRef.current = onEndedConfirmed; }, [onEndedConfirmed]);
   const firedEndedRef = useRef(false);
+  // The visitor's time to come back; then the call reads as left.
+  useEffect(() => {
+    if (phase !== 'visitor_away') return;
+    const t = setTimeout(() => setPhase('visitor_disconnected'), VISITOR_RETURN_MS);
+    return () => clearTimeout(t);
+  }, [phase]);
   useEffect(() => {
     const terminal =
       phase === 'ended_by_operator' ||
@@ -657,9 +696,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'error';
     if (!terminal) return;
     if (firedEndedRef.current) return;
-    // backend_end_failed gives the operator a chance to Retry — wait longer.
+    // A phase that offers a button gives the operator time to press it.
     const delay =
       phase === 'backend_end_failed' ? 6000
+      : phase === 'reconnect_failed' || phase === 'token_expired' ? RECONNECT_OFFER_MS
       : phase === 'visitor_disconnected' ? 2500
       : phase === 'error' ? 4000
       : 1600;
@@ -672,7 +712,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
   // ── Derived UI bits ───────────────────────────────────────
   const duration = startedAt ? Math.floor((now - startedAt) / 1000) : 0;
-  const isLive = phase === 'visitor_connected' || phase === 'waiting_for_visitor' || phase === 'reconnecting';
+  const isLive = phase === 'visitor_connected' || phase === 'visitor_away' || phase === 'waiting_for_visitor' || phase === 'reconnecting';
   const showEndedOverlay =
     phase === 'ended_by_operator' || phase === 'ended_by_visitor' ||
     phase === 'backend_end_failed' || phase === 'token_expired' ||
@@ -698,7 +738,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           {phase === 'visitor_connected' ? <Wifi className="h-3.5 w-3.5 text-success" />
             : phase === 'reconnecting' || phase === 'connecting' || phase === 'loading_sdk'
               ? <Loader2 className="h-3.5 w-3.5 animate-spin text-warning" />
-            : phase === 'waiting_for_visitor' ? <Wifi className="h-3.5 w-3.5 text-warning/80" />
+            : phase === 'waiting_for_visitor' || phase === 'visitor_away' ? <Wifi className="h-3.5 w-3.5 text-warning/80" />
             : <WifiOff className="h-3.5 w-3.5 text-destructive" />}
           <span className="font-medium uppercase tracking-wide">{phaseLabel}</span>
           {isLive && <span className="ms-2 tabular-nums text-call-stage-foreground/80">{fmtDur(duration)}</span>}
@@ -751,6 +791,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
                 <div className="text-sm text-call-stage-foreground/80">
                   {phase === 'waiting_for_visitor' && t('callCenter.console.waitingVisitorJoin')}
                   {phase === 'visitor_connected' && t('callCenter.console.waitingVisitorVideo')}
+                  {phase === 'visitor_away' && t('callCenter.console.visitorAway')}
                   {phase === 'visitor_disconnected' && t('callCenter.console.visitorLeft')}
                   {(phase === 'connecting' || phase === 'loading_sdk') && t('callCenter.console.establishing')}
                   {phase === 'reconnecting' && t('callCenter.console.reconnecting')}
@@ -787,7 +828,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
               <span className={cn(
                 'absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full border-2 border-call-stage',
                 phase === 'visitor_connected' ? 'bg-success'
-                  : phase === 'waiting_for_visitor' ? 'bg-warning'
+                  : phase === 'waiting_for_visitor' || phase === 'visitor_away' ? 'bg-warning'
                   : phase === 'reconnecting' ? 'bg-warning animate-pulse'
                   : 'bg-call-stage-foreground/35',
               )} />
@@ -800,6 +841,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
                 <span>{phase === 'visitor_connected'
                   ? (remoteSpeaking ? t('callCenter.console.speaking') : t('callCenter.console.onTheLine'))
                   : phase === 'waiting_for_visitor' ? t('callCenter.console.waitingVisitorJoin')
+                  : phase === 'visitor_away' ? t('callCenter.console.visitorAway')
                   : phase === 'visitor_disconnected' ? t('callCenter.console.visitorLeft')
                   : phase === 'reconnecting' ? t('callCenter.console.reconnecting')
                   : (phase === 'connecting' || phase === 'loading_sdk') ? t('callCenter.console.establishing')

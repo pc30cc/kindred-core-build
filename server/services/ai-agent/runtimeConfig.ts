@@ -164,7 +164,11 @@ export async function loadAiAgentRuntimeConfig(
         .select('id,rule_type,title,description,instruction,condition_json,priority,enabled')
         .eq('workspace_id', workspaceId)
         .eq('enabled', true)
-        .order('priority', { ascending: true }),
+        .order('priority', { ascending: true })
+        // As the page lists them. Most rules share one priority, and which of
+        // them come first decides what the prompt has room for (prompt.ts).
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true }),
       sb
         .from('ai_agent_routing_rules')
         .select('id,name,trigger_type,conditions_json,action_type,action_json,priority,enabled')

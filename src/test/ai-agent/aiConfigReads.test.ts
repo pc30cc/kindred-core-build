@@ -83,6 +83,12 @@ describe("the workspace's rules for a turn", () => {
   });
   const topicsDown = (call: Call): Result => (call.table === 'ai_agent_topics' ? { data: null, error: TIMEOUT } : healthy(call));
 
+  it('the rules come in one order, also those of one priority', async () => {
+    h.answer = healthy;
+    await loadAiAgentRuntimeConfig(CONFIG, 'ws-1');
+    expect(h.calls.find((c) => c.table === 'ai_agent_guidance_rules')?.order?.column).toBe('id');
+  });
+
   it('a list that was not read is not kept as an empty one', async () => {
     h.answer = topicsDown;
     expect((await loadAiAgentRuntimeConfig(CONFIG, 'ws-1')).warnings).toContain('runtime_config_partial');

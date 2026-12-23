@@ -12795,9 +12795,13 @@ export type Database = {
         Row: {
           changed: boolean
           crawl_id: string
+          depth: number | null
+          discovered_via: string | null
           effective_observation_id: string | null
+          incoming_internal_links_count: number | null
           observation_id: string | null
           observed_at: string
+          response_time_ms: number | null
           site_id: string
           state: string
           status_code: number | null
@@ -12807,9 +12811,13 @@ export type Database = {
         Insert: {
           changed?: boolean
           crawl_id: string
+          depth?: number | null
+          discovered_via?: string | null
           effective_observation_id?: string | null
+          incoming_internal_links_count?: number | null
           observation_id?: string | null
           observed_at?: string
+          response_time_ms?: number | null
           site_id: string
           state?: string
           status_code?: number | null
@@ -12819,9 +12827,13 @@ export type Database = {
         Update: {
           changed?: boolean
           crawl_id?: string
+          depth?: number | null
+          discovered_via?: string | null
           effective_observation_id?: string | null
+          incoming_internal_links_count?: number | null
           observation_id?: string | null
           observed_at?: string
+          response_time_ms?: number | null
           site_id?: string
           state?: string
           status_code?: number | null

@@ -188,6 +188,11 @@ function applyFilters(rows: any[], filters: Array<{ col: string; op: string; val
 function projectJoins(row: any, selectCols: string | undefined): any {
   if (!selectCols) return row;
   const out = { ...row };
+  // `alias:column->>key` reads one key of a JSON column, as text.
+  for (const [, alias, column, key] of selectCols.matchAll(/(\w+):(\w+)->>(\w+)/g)) {
+    const value = row[column]?.[key];
+    out[alias] = value === null || value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value);
+  }
   const joinRe = /(\w+):(\w+)\(([^)]+)\)/g;
   let m: RegExpExecArray | null;
   while ((m = joinRe.exec(selectCols)) !== null) {

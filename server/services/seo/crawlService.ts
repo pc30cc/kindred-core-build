@@ -221,7 +221,9 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
     const needle = filters.search.toLowerCase();
     rows = rows.filter((r) => String(r.url || '').toLowerCase().includes(needle));
   }
-  rows.sort((a, b) => ((a.depth as number) ?? 0) - ((b.depth as number) ?? 0));
+  // Nearest to the start page first; pages no link leads to (no depth) last.
+  const depthOf = (row: Record<string, unknown>) => (row.depth as number | null | undefined) ?? Number.MAX_SAFE_INTEGER;
+  rows.sort((a, b) => depthOf(a) - depthOf(b));
 
   return { pages: rows.slice(offset, offset + limit), total: rows.length };
 }

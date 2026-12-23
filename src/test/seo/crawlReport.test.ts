@@ -1,0 +1,171 @@
+/**
+ * What a whole crawl says about a site: the real worker pipeline
+ * (processCrawl) over a small fake site, with only the database, the plan
+ * lookup and the network faked. Each case is a site whose right report is
+ * known.
+ *
+ *   · a link is broken when its target answers with an error or cannot be
+ *     reached, not when the site's robots.txt closes it to crawlers or when it
+ *     leads to another public site;
+ *   · a page's depth is its clicks from the home page, unknown (null) when no
+ *     link leads to it, and it is this crawl's, not an older one's.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
+
+process.env.WORKER_ID = 'worker-1';
+
+const WS = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const SITE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const USER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const ORIGIN = 'https://example.com';
+
+type Row = Record<string, unknown>;
+type Answer = Row;
+
+let tables: FakeTables;
+let fakeSb: ReturnType<typeof makeFakeSupabase>;
+/** The site: path → what it answers. */
+let site: Record<string, Answer>;
+let robots: { disallow: string[]; sitemaps: string[] };
+let limits: Record<string, number>;
+const fetched: string[] = [];
+
+vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
+vi.mock('../../../server/middleware/featureGating.js', () => ({ getWorkspacePlanInfo: vi.fn(async () => null) }));
+vi.mock('../../../server/services/ai-agent/crawler/robots.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/ai-agent/crawler/robots.js')>()),
+  getRobotsRules: async () => ({ allow: [], disallow: robots.disallow }),
+}));
+vi.mock('../../../server/services/seo/crawler/seoFetch.js', () => ({
+  seoFetch: vi.fn(async (url: string) => {
+    fetched.push(url);
+    const base = { finalUrl: url, redirectChain: [], responseTimeMs: 5, headers: {} };
+    const path = url.slice(ORIGIN.length);
+    if (path === '/robots.txt') {
+      return { ...base, ok: true, status: 200, html: ['User-agent: *', ...robots.sitemaps.map((s) => `Sitemap: ${s}`)].join('\n') };
+    }
+    return { ...base, ...(site[path] ?? { ok: false, status: 404, error: 'http_404' }) };
+  }),
+}));
+
+const { createCrawl, getCrawl, listCrawlPages, listCrawlIssues, listCrawlLinks, getIssueAffectedUrls } = await import('../../../server/services/seo/crawlService.js');
+const { claimNextJob } = await import('../../../server/services/jobs/queue.js');
+const { processCrawl } = await import('../../../worker/seo-crawler/index.js');
+
+const config = {} as unknown as Parameters<typeof createCrawl>[0];
+
+/** A page with links to other paths (or whole addresses). */
+const page = (...links: string[]): Answer => ({
+  ok: true, status: 200, contentType: 'text/html',
+  html: `<html><head><title>A page</title></head><body>${links.map((to) => `<a href="${to}">x</a>`).join(' ')}</body></html>`,
+});
+const sitemap = (...paths: string[]): Answer => ({
+  ok: true, status: 200, html: `<urlset>${paths.map((p) => `<url><loc>${ORIGIN}${p}</loc></url>`).join('')}</urlset>`,
+});
+const redirect = (path: string, to: string): Answer => ({
+  ok: false, error: 'redirect_blocked', finalUrl: to, redirectChain: [{ url: `${ORIGIN}${path}`, status: 302 }],
+});
+
+async function crawlTheSite() {
+  for (const row of tables.seo_crawls) row.created_at = new Date(Date.parse(String(row.created_at)) - 25 * 3_600_000).toISOString();
+  const { id } = await createCrawl(config, { workspaceId: WS, siteId: SITE, userId: USER });
+  const job = await claimNextJob(config, { jobTypes: ['seo_crawl'], workerId: 'worker-1', lockTtlSeconds: 120 });
+  const row = tables.seo_crawls.find((c) => c.id === id)!;
+  Object.assign(row.limits, limits);
+  // The worker loads the row; what it writes later does not change its copy.
+  await processCrawl(config, job!.id, { ...row });
+  const crawl = await getCrawl(config, WS, id);
+  expect(crawl?.status).toBe('completed');
+
+  const { pages } = await listCrawlPages(config, WS, id, { limit: 200 });
+  const { issues } = await listCrawlIssues(config, WS, id, { limit: 200 });
+  const { links: brokenLinks } = await listCrawlLinks(config, WS, id, { brokenOnly: true, limit: 200 });
+  const path = (url: unknown) => String(url).replace(ORIGIN, '');
+  return {
+    id,
+    depths: (pages as Row[]).map((p) => [path(p.url), p.depth]),
+    pages: Object.fromEntries((pages as Row[]).map((p) => [path(p.url), p])),
+    broken: brokenLinks.map((l) => path(l.target_url)).sort(),
+    sitemaps: tables.seo_sitemaps.filter((s) => s.crawl_id === id).map((s) => [path(s.url), s.status]),
+    sitemapSummary: crawl!.sitemap_summary as { sitemapCount: number; validSitemapCount: number; invalidSitemapCount: number },
+    summary: tables.seo_crawl_summaries.find((s) => s.crawl_id === id)!,
+    affected: async (type: string) => {
+      const issue = (issues as Row[]).find((i) => i.issue_type === type);
+      if (!issue) return null;
+      return (await getIssueAffectedUrls(config, WS, id, String(issue.id), { limit: 200 })).urls.map((u: Row) => path(u.url)).sort();
+    },
+  };
+}
+
+beforeEach(() => {
+  tables = {
+    workspace_domains: [{ id: SITE, workspace_id: WS, domain: 'example.com', verified: false, is_primary: true, created_at: new Date().toISOString() }],
+    seo_crawls: [], seo_sitemaps: [], seo_crawl_summaries: [],
+  };
+  fakeSb = makeFakeSupabase(tables);
+  site = {};
+  robots = { disallow: [], sitemaps: [] };
+  limits = { seo_crawl_delay_ms: 0 };
+  fetched.length = 0;
+});
+
+describe('broken internal links', () => {
+  it('are links to an error or to nothing, not to a closed page or to another site', async () => {
+    robots.disallow = ['/cart'];
+    site = {
+      '/': page('/cart', '/login', '/dead', '/unreachable', '/inside', '/pdf', '/fine'),
+      '/login': redirect('/login', 'https://app.example.com/login?client_id=1&scope=a&state=b&nonce=c&d=1&e=2&f=3&g=4&h=5'),
+      '/unreachable': { ok: false, error: 'timeout' },
+      '/inside': redirect('/inside', 'http://10.0.0.5/admin'),
+      '/pdf': { ok: false, status: 200, error: 'unsupported_content_type' },
+      '/fine': page('/'),
+    };
+    const report = await crawlTheSite();
+    expect(report.broken).toEqual(['/dead', '/inside', '/unreachable']);
+    expect(await report.affected('broken_internal_links')).toEqual(['/']);
+    expect(report.pages['/login'].fetch_error).toBe('redirect_external');
+
+    // Without the three, no page of the site carries a broken link.
+    site['/'] = page('/cart', '/login', '/pdf', '/fine');
+    const clean = await crawlTheSite();
+    expect(clean.broken).toEqual([]);
+    expect(await clean.affected('broken_internal_links')).toBeNull();
+  });
+
+  it('are what this crawl saw: a verdict of an earlier crawl does not stay on a link not visited again', async () => {
+    site = { '/': page('/a', '/b'), '/a': page('/') };
+    expect((await crawlTheSite()).broken).toEqual(['/b']);
+    limits.seo_max_pages_per_crawl = 2;
+    expect((await crawlTheSite()).broken).toEqual([]);
+  });
+});
+
+describe('depth', () => {
+  it('is the clicks from the home page, for a page of the sitemap too, and unknown without a link', async () => {
+    site = {
+      '/': page('/a'), '/a': page('/b', '/'), '/b': page('/c'), '/c': page(), '/lonely': page(),
+      '/sitemap.xml': sitemap('/lonely', '/c', '/b', '/a', '/'),
+    };
+    // Nearest first; the page no link leads to comes last.
+    const expected = [['/', 0], ['/a', 1], ['/b', 2], ['/c', 3], ['/lonely', null]];
+    expect((await crawlTheSite()).depths).toEqual(expected);
+
+    // A shorter way to an unchanged page counts in the next crawl.
+    site['/'] = page('/a', '/c');
+    expect(Object.fromEntries((await crawlTheSite()).depths)).toEqual({ '/': 0, '/a': 1, '/c': 1, '/b': 2, '/lonely': null });
+  });
+
+  it('limits how far links are followed from the home page, also through pages of the sitemap', async () => {
+    site = {
+      '/': page('/a'), '/a': page('/b'), '/b': page('/c'), '/c': page(),
+      '/sitemap.xml': sitemap('/', '/a', '/b'),
+    };
+    limits.seo_max_depth = 2;
+    limits.seo_crawl_concurrency = 1;
+    // /b is two clicks away: its links are beyond the limit.
+    expect((await crawlTheSite()).depths).toEqual([['/', 0], ['/a', 1], ['/b', 2]]);
+    limits.seo_max_depth = 3;
+    expect((await crawlTheSite()).depths).toEqual([['/', 0], ['/a', 1], ['/b', 2], ['/c', 3]]);
+  });
+});

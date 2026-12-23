@@ -21,7 +21,9 @@
  */
 import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
+import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
+import { readEveryRow } from './everyRow.js';
 
 export type UrlChangeType = 'new' | 'changed' | 'unchanged' | 'removed' | 'restored';
 
@@ -62,7 +64,8 @@ export function computeObservationHash(f: ObservationFields, payload: Record<str
   return createHash('sha256').update(parts.join('\u0000')).digest('hex');
 }
 
-// Timing/discovery metrics belong to the crawl, not the content identity.
+// Timing/discovery metrics belong to the crawl, not the content identity: the
+// crawl's own membership row keeps the ones that are read back.
 const VOLATILE_PAGE_FIELDS = new Set(['id', 'crawl_id', 'workspace_id', 'created_at', 'updated_at', 'crawled_at', 'response_time_ms', 'response_bytes', 'html_size_bytes', 'depth', 'discovered_via', 'incoming_internal_links_count']);
 
 function stableValue(value: unknown): unknown {
@@ -201,7 +204,7 @@ export async function recordObservation(args: RecordObservationArgs): Promise<Re
     observationId = (data as { id: string } | null)?.id ?? null;
   }
 
-  await sb.from('seo_crawl_url_membership').upsert(
+  const { error: membershipError } = await sb.from('seo_crawl_url_membership').upsert(
     {
       crawl_id: crawlId,
       url_id: urlId,
@@ -213,9 +216,16 @@ export async function recordObservation(args: RecordObservationArgs): Promise<Re
       observation_id: observationId,
       effective_observation_id: observationId ?? prev?.id ?? null,
       observed_at: observedAt,
+      // Measured by this crawl, whether or not the content changed.
+      discovered_via: (args.payload?.discovered_via as string | undefined) ?? null,
+      depth: (args.payload?.depth as number | undefined) ?? null,
+      response_time_ms: (args.payload?.response_time_ms as number | undefined) ?? null,
+      incoming_internal_links_count: fields.incomingInternalLinksCount ?? null,
     },
     { onConflict: 'crawl_id,url_id' },
   );
+  // Without its row the URL would be missing from this crawl without a word.
+  if (membershipError) throw new Error(`seo_canonical_write_failed: ${membershipError.message}`);
 
   const effectiveObservationId = observationId ?? prev?.id ?? null;
 
@@ -247,18 +257,8 @@ export async function finalizeCrawlUrlModel(
   const sb = getServiceClient(config);
   const observedAt = new Date().toISOString();
 
-  const present = new Set<string>();
-  const CHUNK = 1000;
-  for (let from = 0; ; from += CHUNK) {
-    const { data, error } = await sb
-      .from('seo_crawl_url_membership')
-      .select('url_id')
-      .eq('crawl_id', args.crawlId)
-      .range(from, from + CHUNK - 1);
-    if (error || !data || data.length === 0) break;
-    for (const row of data as { url_id: string }[]) present.add(row.url_id);
-    if (data.length < CHUNK) break;
-  }
+  const present = new Set((await readEveryRow<{ url_id: string }>('seo_crawl_url_membership', 'url_id', (after, size) => keyPage(
+    sb.from('seo_crawl_url_membership').select('url_id').eq('crawl_id', args.crawlId), 'url_id', after, size))).map((row) => row.url_id));
 
   const { data: active } = await sb
     .from('seo_urls')

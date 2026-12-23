@@ -7,52 +7,38 @@
  * `is_external = false` rows.
  */
 import type { ServerConfig } from '../../../config.js';
+import { keyPage } from '../../../lib/pagedRows.js';
 import { getServiceClient } from '../../../supabase.js';
+import { isBrokenTarget } from '../canonicalRepository.js';
+import { readEveryRow } from '../everyRow.js';
 
-const PAGE_FETCH_CHUNK = 1000;
 const UPDATE_CHUNK = 500;
 
 export async function finalizeLinkGraph(config: ServerConfig, crawlId: string): Promise<void> {
   const sb = getServiceClient(config);
 
-  const pageByUrl = new Map<string, { id: string; httpStatus: number | null }>();
-  let from = 0;
-  for (;;) {
-    const { data, error } = await sb
-      .from('seo_pages')
-      .select('id, normalized_url, http_status')
-      .eq('crawl_id', crawlId)
-      .range(from, from + PAGE_FETCH_CHUNK - 1);
-    if (error || !data || data.length === 0) break;
-    for (const row of data as { id: string; normalized_url: string; http_status: number | null }[]) {
-      pageByUrl.set(row.normalized_url, { id: row.id, httpStatus: row.http_status });
-    }
-    if (data.length < PAGE_FETCH_CHUNK) break;
-    from += PAGE_FETCH_CHUNK;
-  }
+  type Page = { id: string; normalized_url: string; http_status: number | null; fetch_error: string | null };
+  const pages = await readEveryRow<Page>('seo_pages', 'id', (after, size) => keyPage(
+    sb.from('seo_pages').select('id, normalized_url, http_status, fetch_error').eq('crawl_id', crawlId), 'id', after, size));
+  const pageByUrl = new Map(pages.map((page) => [page.normalized_url, page]));
 
   const incomingCounts = new Map<string, number>();
   const linkUpdates: { id: string; target_page_id: string | null; http_status: number | null; is_broken: boolean }[] = [];
 
-  from = 0;
-  for (;;) {
-    const { data, error } = await sb
-      .from('seo_links')
-      .select('id, target_normalized_url')
-      .eq('crawl_id', crawlId)
-      .eq('is_external', false)
-      .range(from, from + PAGE_FETCH_CHUNK - 1);
-    if (error || !data || data.length === 0) break;
-    for (const row of data as { id: string; target_normalized_url: string | null }[]) {
-      const target = row.target_normalized_url ? pageByUrl.get(row.target_normalized_url) : undefined;
-      if (target) {
-        incomingCounts.set(target.id, (incomingCounts.get(target.id) || 0) + 1);
-        const isBroken = target.httpStatus === null || target.httpStatus >= 400;
-        linkUpdates.push({ id: row.id, target_page_id: target.id, http_status: target.httpStatus, is_broken: isBroken });
-      }
-    }
-    if (data.length < PAGE_FETCH_CHUNK) break;
-    from += PAGE_FETCH_CHUNK;
+  type Link = { id: string; source_page_id: string; target_normalized_url: string | null };
+  const links = await readEveryRow<Link>('seo_links', 'id', (after, size) => keyPage(sb
+    .from('seo_links')
+    .select('id, source_page_id, target_normalized_url')
+    .eq('crawl_id', crawlId)
+    .eq('is_external', false), 'id', after, size));
+  for (const link of links) {
+    const target = link.target_normalized_url ? pageByUrl.get(link.target_normalized_url) : undefined;
+    if (!target) continue;
+    if (target.id !== link.source_page_id) incomingCounts.set(target.id, (incomingCounts.get(target.id) || 0) + 1);
+    linkUpdates.push({
+      id: link.id, target_page_id: target.id, http_status: target.http_status,
+      is_broken: isBrokenTarget(target.http_status, target.fetch_error),
+    });
   }
 
   for (let i = 0; i < linkUpdates.length; i += UPDATE_CHUNK) {

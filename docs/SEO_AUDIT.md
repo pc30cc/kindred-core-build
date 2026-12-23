@@ -15,7 +15,7 @@ Web App → Core API (server/routes/seo.ts)
             → generic job queue (server/services/jobs/*, background_jobs)
                 → SEO Crawler Worker (worker/seo-crawler/, WORKER_KIND=seo-crawler)
                     → server/services/seo/crawler/* (fetch, HTML parse, robots, sitemap, BFS)
-                    → server/services/seo/crawler/linkGraph.ts (link-graph finalize)
+                    → server/services/seo/canonicalRepository.ts (pages, links, link-graph finalize)
                     → server/services/seo/rules/* (issue rules)
                     → server/services/seo/scoring/score.ts (SEO Health Score)
             → Supabase/Postgres (seo_crawls, seo_pages, seo_links, seo_issues,
@@ -60,6 +60,26 @@ the actual crawl happens in a separate worker process/container.
   `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` — the same two secrets every
   other worker in this repo already has. It carries no platform secrets it
   doesn't use.
+
+## Links, depth and sitemaps
+
+- **Broken internal link**: its target answered with an error (4xx, 5xx) or
+  could not be reached at all (DNS, timeout, a redirect loop, a redirect to a
+  private address). A target that robots.txt closes to crawlers
+  (`robots_blocked`), or that redirects to a public page of another site
+  (`redirect_external`), is not opened and is not broken. The verdict is this
+  crawl's: a link whose target was not visited this time has none
+  (`isBrokenTarget`, `finalizeCanonicalLinkGraph`).
+- **Links to a page** (`incoming_internal_links_count`): the links other pages
+  have to it, or to an address that redirects to it; its links to itself do not
+  count.
+- **Depth**: the fewest clicks from the home page; null (shown as a dash) when
+  no link leads to the page. The plan's `seo_max_depth` counts the same clicks;
+  the links of a sitemap page no link has led to so far are followed from there.
+- These, `discovered_via` and `response_time_ms` are measured by each crawl, so
+  they are kept on that crawl's row of the page (`seo_crawl_url_membership`,
+  migration 399) and not with the stored content, which an unchanged page
+  shares with earlier crawls.
 
 ## Scoring
 

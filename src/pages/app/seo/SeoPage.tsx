@@ -788,7 +788,7 @@ function PagesTab({ workspaceId, crawlId }: { workspaceId: string; crawlId: stri
                   <TableCell>{p.http_status ?? '—'}</TableCell>
                   <TableCell>{p.is_indexable ? t('seo.pages.indexable') : t('seo.pages.nonIndexable')}</TableCell>
                   <TableCell className="max-w-xs truncate">{p.title || '—'}</TableCell>
-                  <TableCell>{p.depth}</TableCell>
+                  <TableCell>{p.depth ?? '—'}</TableCell>
                   <TableCell>{p.response_time_ms ? `${p.response_time_ms}ms` : '—'}</TableCell>
                 </TableRow>
               ))}

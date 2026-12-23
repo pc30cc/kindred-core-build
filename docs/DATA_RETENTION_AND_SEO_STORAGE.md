@@ -107,7 +107,9 @@ observation:
 
 - `seo_urls` — canonical URL per (workspace, site), stored once, never deleted
   by retention;
-- `seo_crawl_url_membership` — which URLs were seen in which crawl (tiny row);
+- `seo_crawl_url_membership` — which URLs were seen in which crawl (tiny row),
+  with what that crawl measured: how the URL was found, its depth, its response
+  time and the links to it (migration 399);
 - `seo_crawl_observations` — a full observation row written **only** when the
   content hash of the comparison-relevant fields changes
   (`new | changed | unchanged | removed | restored`).

@@ -23,14 +23,15 @@
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import type { SeoCrawlLimits } from '../limits.js';
-import { seoFetch } from './seoFetch.js';
+import { isSafeOutboundUrl } from '../../../../shared/net/hostGuard.js';
+import { seoFetch, type SeoFetchResult } from './seoFetch.js';
 import { parseHtml } from './htmlParse.js';
 import { fetchRobotsInfo, type RobotsInfo } from './robotsInfo.js';
 import { discoverAndFetchSitemaps, type SitemapResult } from './sitemap.js';
 import { getRobotsRules, isPathAllowedByRobots } from '../../ai-agent/crawler/robots.js';
 import { canonicalize, isSameDomain, normalizeHost } from '../../ai-agent/crawler/urlRules.js';
 import { heartbeatJob } from '../../jobs/queue.js';
-import { persistPage, type LinkEdgeInput } from '../canonicalRepository.js';
+import { persistPage, REDIRECT_EXTERNAL, type LinkEdgeInput } from '../canonicalRepository.js';
 
 type DiscoveredVia = 'start' | 'link' | 'sitemap';
 
@@ -77,7 +78,8 @@ export interface CrawlSiteResult {
 
 interface QueueItem {
   url: string;
-  depth: number;
+  /** Links followed since the start page, or since the sitemap address the walk went on from. */
+  level: number;
   discoveredVia: DiscoveredVia;
 }
 
@@ -131,7 +133,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   const rootCanon = canonicalize(args.canonicalUrl);
   const rootUrl = rootCanon.ok && rootCanon.url ? rootCanon.url : args.canonicalUrl;
   seen.add(rootUrl);
-  queue.push({ url: rootUrl, depth: 0, discoveredVia: 'start' });
+  queue.push({ url: rootUrl, level: 0, discoveredVia: 'start' });
 
   // Seed additional sitemap-declared URLs so pages with no internal inlink
   // (orphans from a link-graph perspective) still get audited.
@@ -141,9 +143,15 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     if (seeded >= sitemapSeedBudget) break;
     if (seen.has(u)) continue;
     seen.add(u);
-    queue.push({ url: u, depth: 0, discoveredVia: 'sitemap' });
+    queue.push({ url: u, level: 0, discoveredVia: 'sitemap' });
     seeded++;
   }
+
+  // Clicks from the start page, as far as the walk knows them by now: what the
+  // depth limit counts. A sitemap address has none until a page links to it,
+  // and its links are followed from there meanwhile. The figure that is kept is
+  // worked out on the finished link graph (finalizeCanonicalLinkGraph).
+  const clicks = new Map<string, number>([[rootUrl, 0]]);
 
   const crawledNormalizedUrls = new Set<string>();
   let pagesCrawled = 0;
@@ -174,7 +182,7 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
     const batchSize = Math.max(1, Math.min(limits.seo_crawl_concurrency, limits.seo_max_pages_per_crawl - pagesCrawled));
     const batch = queue.splice(0, batchSize);
 
-    const outcomes = await Promise.all(batch.map((item) => processPage(args, item, canonicalHost, robotsRules, siteId)));
+    const outcomes = await Promise.all(batch.map((item) => processPage(args, item, clicks.get(item.url) ?? null, canonicalHost, robotsRules, siteId)));
 
     for (let i = 0; i < outcomes.length; i++) {
       const outcome = outcomes[i];
@@ -186,12 +194,19 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
       totalBytes += outcome.responseBytes;
       crawledNormalizedUrls.add(outcome.normalizedUrl);
 
-      if (item.depth < limits.seo_max_depth) {
+      const known = clicks.get(item.url);
+      if (known !== undefined) {
+        for (const link of outcome.internalLinks) {
+          if ((clicks.get(link) ?? Infinity) > known + 1) clicks.set(link, known + 1);
+        }
+      }
+      const level = known ?? item.level;
+      if (level < limits.seo_max_depth) {
         for (const link of outcome.internalLinks) {
           if (seen.has(link)) continue;
           if (pagesCrawled + queue.length >= limits.seo_max_pages_per_crawl) break;
           seen.add(link);
-          queue.push({ url: link, depth: item.depth + 1, discoveredVia: 'link' });
+          queue.push({ url: link, level: level + 1, discoveredVia: 'link' });
         }
       }
     }
@@ -224,6 +239,13 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   };
 }
 
+/** True when the redirects end at a public page of another site (`seoFetch` never opens it). */
+function redirectsToAnotherSite(res: SeoFetchResult, canonicalHost: string): boolean {
+  if (res.error !== 'redirect_blocked' || !res.redirectChain.length || isSameDomain(res.finalUrl, canonicalHost)) return false;
+  // The outbound check asks for https; a page served over http is a working link too.
+  return isSafeOutboundUrl(res.finalUrl.replace(/^http:/i, 'https:'));
+}
+
 interface PageOutcome {
   status: 'crawled' | 'failed' | 'skipped';
   normalizedUrl: string;
@@ -234,6 +256,8 @@ interface PageOutcome {
 async function processPage(
   args: CrawlSiteArgs,
   item: QueueItem,
+  /** Clicks from the start page, null when no link has led here so far. */
+  depth: number | null,
   canonicalHost: string,
   robotsRules: { allow: string[]; disallow: string[] },
   siteId: string | null,
@@ -251,7 +275,7 @@ async function processPage(
   let path = '/';
   try { path = new URL(url).pathname || '/'; } catch { /* keep default */ }
   if (!isPathAllowedByRobots(path, robotsRules)) {
-    await persist(args, url, url, { discovered_via: item.discoveredVia, depth: item.depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
+    await persist(args, url, url, { discovered_via: item.discoveredVia, depth, fetch_error: 'robots_blocked', is_indexable: false }, siteId, []);
     return { status: 'skipped', normalizedUrl: url, responseBytes: 0, internalLinks: [] };
   }
 
@@ -265,11 +289,11 @@ async function processPage(
   if (!res.ok || !res.html) {
     await persist(args, url, res.finalUrl || url, {
       discovered_via: item.discoveredVia,
-      depth: item.depth,
+      depth,
       http_status: res.status ?? null,
       response_time_ms: res.responseTimeMs,
       redirect_chain: res.redirectChain,
-      fetch_error: res.error || 'fetch_failed',
+      fetch_error: redirectsToAnotherSite(res, canonicalHost) ? REDIRECT_EXTERNAL : res.error || 'fetch_failed',
     }, siteId, []);
     return { status: 'failed', normalizedUrl: url, responseBytes: res.contentLength || 0, internalLinks: [] };
   }
@@ -311,7 +335,7 @@ async function processPage(
 
   await persist(args, url, res.finalUrl || url, {
     discovered_via: item.discoveredVia,
-    depth: item.depth,
+    depth,
     http_status: res.status ?? null,
     content_type: res.contentType || null,
     response_time_ms: res.responseTimeMs,

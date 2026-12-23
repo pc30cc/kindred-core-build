@@ -52,7 +52,8 @@ export interface SeoPage {
   title: string | null;
   meta_description: string | null;
   canonical_status: string | null;
-  depth: number;
+  /** Clicks from the home page; null for a page no link leads to (found through the sitemap). */
+  depth: number | null;
   response_time_ms: number | null;
   word_count: number;
 }

@@ -89,12 +89,14 @@ struct VisitorsList: View {
 
     @ViewBuilder private func rowMenu(_ v: LiveVisitor) -> some View {
         let s = app.strings
-        Button {
-            model.chat(with: v)
-        } label: {
-            Label(v.conversation == nil ? s["visitorStartChat"] : s["visitorOpenChat"], systemImage: "bubble.left.and.bubble.right")
+        if app.plan.canUseInbox {
+            Button {
+                model.chat(with: v)
+            } label: {
+                Label(v.conversation == nil ? s["visitorStartChat"] : s["visitorOpenChat"], systemImage: "bubble.left.and.bubble.right")
+            }
+            .disabled(model.chatBusy)
         }
-        .disabled(model.chatBusy)
         Button {
             model.copySession(v.id)
         } label: {

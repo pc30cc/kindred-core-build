@@ -119,6 +119,12 @@ final class InboxModel {
         guard let ws = app.workspace, let lists = app.lists, lists.workspaceId == ws.id else { return }
         let gen = generation
         defer { if gen == generation { loading = false } }
+        // Never this role's to read (WorkspacePlan.inboxRoles): the page says so instead.
+        guard app.plan.canUseInbox else {
+            conversations = []
+            error = nil
+            return
+        }
         // Nothing on show yet (a launch, another queue): the list saved on this Mac first, while the server is asked.
         if conversations.isEmpty, let saved = await lists.cached(filter), !saved.isEmpty, gen == generation, conversations.isEmpty {
             apply(saved)

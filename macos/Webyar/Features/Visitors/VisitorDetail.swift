@@ -97,23 +97,25 @@ struct VisitorPanel: View {
 
     private func actions(_ v: LiveVisitor, _ s: Strings) -> some View {
         HStack(spacing: 8) {
-            Button {
-                model.chat(with: v)
-            } label: {
-                Label {
-                    Text(v.conversation == nil ? s["visitorStartChat"] : s["visitorOpenChat"]).appFont(13, .semibold)
-                } icon: {
-                    if model.chatBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "bubble.left.and.bubble.right.fill")
+            if app.plan.canUseInbox {
+                Button {
+                    model.chat(with: v)
+                } label: {
+                    Label {
+                        Text(v.conversation == nil ? s["visitorStartChat"] : s["visitorOpenChat"]).appFont(13, .semibold)
+                    } icon: {
+                        if model.chatBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "bubble.left.and.bubble.right.fill")
+                        }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .prominentButton()
+                .controlSize(.large)
+                .disabled(model.chatBusy)
             }
-            .prominentButton()
-            .controlSize(.large)
-            .disabled(model.chatBusy)
             Button {
                 model.copySession()
             } label: {

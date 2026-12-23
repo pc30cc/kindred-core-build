@@ -14,7 +14,9 @@ Everything the Windows app does, section for section:
   conversation list with the visitor's OS, flag, city and unread count, and
   the thread with attachments, voice notes, saved replies (`/`), emoji,
   drag and drop / paste to attach, AI take-over and "say now", status,
-  priority, transfer, tags and internal notes in the details inspector.
+  priority, transfer, tags and internal notes in the details inspector. Only for
+  the roles that answer chats (`WorkspacePlan.inboxRoles`, held to
+  `shared/chatRoles.ts`): other staff open on Colleagues, Contacts or Visitors.
 - **Calls** — voice and video with the visitor over LiveKit, from a
   conversation or from the call center, in their own window.
 - **Call center** — the waiting line, the log, the numbers and your

@@ -49,7 +49,7 @@ struct ContactProfileView: View {
                 ContactHeaderCard(model: model, item: item, contact: contact)
                 Picker("", selection: $model.tab) {
                     Text(s["contactOverview"]).tag(ContactTab.overview)
-                    Text(s["contactConversations"]).tag(ContactTab.chats)
+                    if app.plan.canUseInbox { Text(s["contactConversations"]).tag(ContactTab.chats) }
                     Text(s["contactCalls"]).tag(ContactTab.calls)
                     Text(s["contactNotes"]).tag(ContactTab.notes)
                 }
@@ -139,12 +139,14 @@ struct ContactHeaderCard: View {
                 .glassButton()
                 .controlSize(.large)
             }
-            Button { model.openLatest() } label: {
-                Label(s["ccOpenConversation"], systemImage: "bubble.left.and.bubble.right")
+            if app.plan.canUseInbox {
+                Button { model.openLatest() } label: {
+                    Label(s["ccOpenConversation"], systemImage: "bubble.left.and.bubble.right")
+                }
+                .prominentButton()
+                .controlSize(.large)
+                .disabled((model.chats ?? []).isEmpty)
             }
-            .prominentButton()
-            .controlSize(.large)
-            .disabled((model.chats ?? []).isEmpty)
         }
     }
 
@@ -155,7 +157,7 @@ struct ContactHeaderCard: View {
         let first: String = contact.createdAt.map { Display.shortDate($0, s.language) } ?? "—"
         let updated: String = (contact.updatedAt ?? contact.createdAt).map { Display.listStamp($0, s) } ?? "—"
         return HStack(spacing: 10) {
-            ContactStat(value: chats, label: s["contactConversations"], valueSize: 18, foreground: Palette.brand, background: Palette.brandSoft)
+            if app.plan.canUseInbox { ContactStat(value: chats, label: s["contactConversations"], valueSize: 18, foreground: Palette.brand, background: Palette.brandSoft) }
             ContactStat(value: calls, label: s["contactCalls"], valueSize: 18, foreground: Palette.success, background: Palette.successSoft)
             ContactStat(value: first, label: s["firstSeen"], valueSize: 14, foreground: Palette.ai, background: Palette.aiSoft)
             ContactStat(value: updated, label: s["contactUpdated"], valueSize: 14, foreground: Palette.text, background: Palette.elevated)

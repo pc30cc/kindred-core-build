@@ -38,6 +38,13 @@ struct WorkspacePlan: Sendable, Equatable {
 
     var isAdmin: Bool { role == "owner" || role == "admin" }
 
+    /// Roles that answer chats: shared/chatRoles.ts INBOX_ROLES. The server refuses the inbox to the other
+    /// staff roles (403 inbox_not_allowed), so the app does not offer it to them, as the web does not.
+    static let inboxRoles: Set<String> = ["owner", "admin", "agent", "team_lead", "support_agent", "sales_agent"]
+
+    /// Shown while the role is unknown (loading, or it could not be read): only a role that says so has no inbox.
+    var canUseInbox: Bool { role.map(Self.inboxRoles.contains) ?? true }
+
     static func parse(_ root: JSONValue) -> WorkspacePlan {
         var p = WorkspacePlan(state: .loaded)
         p.features = flags(root["features"])

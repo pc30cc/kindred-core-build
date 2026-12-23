@@ -145,7 +145,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(app.strings["menuOpenInbox"]) {
                 openWindow(id: "main")
-                app.route = .inbox(.open)
+                app.route = Route.home(app.plan)
             }
             .keyboardShortcut("0", modifiers: .command)
         }
@@ -155,9 +155,9 @@ struct AppCommands: Commands {
             }
         }
         CommandMenu(app.strings["tabInbox"]) {
-            Button(app.strings["navInboxOpen"]) { app.route = .inbox(.open) }.keyboardShortcut("1", modifiers: .command)
-            Button(app.strings["navInboxPending"]) { app.route = .inbox(.pending) }.keyboardShortcut("2", modifiers: .command)
-            Button(app.strings["navInboxResolved"]) { app.route = .inbox(.resolved) }.keyboardShortcut("3", modifiers: .command)
+            Button(app.strings["navInboxOpen"]) { app.route = .inbox(.open) }.keyboardShortcut("1", modifiers: .command).disabled(!app.plan.canUseInbox)
+            Button(app.strings["navInboxPending"]) { app.route = .inbox(.pending) }.keyboardShortcut("2", modifiers: .command).disabled(!app.plan.canUseInbox)
+            Button(app.strings["navInboxResolved"]) { app.route = .inbox(.resolved) }.keyboardShortcut("3", modifiers: .command).disabled(!app.plan.canUseInbox)
             Divider()
             Button(app.strings["tabContacts"]) { app.route = .contacts }.keyboardShortcut("4", modifiers: .command).disabled(!app.plan.contacts)
             Button(app.strings["navVisitors"]) { app.route = .visitors }.keyboardShortcut("5", modifiers: .command).disabled(!app.plan.visitors)

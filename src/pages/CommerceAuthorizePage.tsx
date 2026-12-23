@@ -96,7 +96,9 @@ export default function CommerceAuthorizePage() {
       });
       window.location.href = result.redirectUrl;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('commerceAuthorize.genericError'));
+      const code = err instanceof Error ? err.message : '';
+      setError(code === 'plan_locked' ? t('plugins.error.plan_locked')
+        : !code || code === 'entitlement_status_unavailable' ? t('commerceAuthorize.genericError') : code);
       setSubmitting(false);
     }
   };

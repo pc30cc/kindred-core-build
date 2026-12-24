@@ -113,6 +113,16 @@ describe('the full reply', () => {
     expect(state.hybridInput).toMatchObject({ workspaceId: WS, originalMessage: 'What are the shipping times to Canada?', responseLanguage: 'en' });
   });
 
+  it('its run names the website page among the sources, and no page among the article ids', async () => {
+    const article = '22222222-2222-4222-8222-222222222222';
+    state.hybrid = [source(), source({ source_id: article, source_type: 'kb_article', kind: 'kb_article' })];
+    await play('What are the shipping times to Canada?');
+    expect(state.runs[0]).toMatchObject({
+      status: 'replied', kbArticleIds: [article],
+      metadata: { retrieval: { selected_sources: [{ id: 'page-1', source_type: 'web_page', title: 'Shipping times' }, { id: article, source_type: 'kb_article' }] } },
+    });
+  });
+
   it('a greeting with no source is answered by the model, told that nothing is verified', async () => {
     state.text = 'Hello! How can I help?';
     const result = await play('hello there');

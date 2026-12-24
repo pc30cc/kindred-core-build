@@ -22,6 +22,7 @@ import { postValidateAnswer, type PostValidateContext } from '../policy.js';
 import type { InternalToolRecord } from '../runtimeConfig.js';
 import { resolveClarificationPolicy, classifyClarifyingReply } from '../clarification.js';
 import { logRun } from '../logs.js';
+import { articleIdsOf } from '../runSources.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
 import { markHandoffRequested } from '../conversationState.js';
@@ -139,7 +140,7 @@ export async function runGenerationStage(
       status: 'failed',
       inputText: question,
       errorMessage: 'no_ai_provider_configured',
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
     });
@@ -484,7 +485,7 @@ export async function runGenerationStage(
       errorMessage: err?.message || 'ai_call_failed',
       provider: aiConfig.provider,
       model: failover ? attemptedModels.join(', ') : aiConfig.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: {
         ...baseRuntimeMeta(),
@@ -808,9 +809,9 @@ export async function runGenerationStage(
       ...outcome.row, mode: settings.mode,
       inputText: question, outputText: aiResult.text,
       provider: aiResult.provider, model: aiResult.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
-      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), ...outcome.metadata, locale, language: languageMeta },
+      metadata: { ...baseRuntimeMeta(), ...vnextMeta, ...freshnessMeta(freshPost), ...outcome.metadata, locale, language: languageMeta, retrieval: queryMeta },
     });
     return { terminal: { ...outcome.result, runId } };
   }
@@ -856,7 +857,7 @@ export async function runGenerationStage(
       model: aiResult.model,
       promptTokens: aiResult.promptTokens,
       completionTokens: aiResult.completionTokens,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: {
         ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta,

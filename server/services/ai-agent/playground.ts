@@ -18,6 +18,7 @@ import {
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveClarificationPolicy } from './clarification.js';
 import { logRun } from './logs.js';
+import { articleIdsOf, namedSources } from './runSources.js';
 
 export interface PlaygroundInput {
   workspaceId: string;
@@ -73,6 +74,8 @@ export async function runPlayground(
   });
 
   const retrievedSummary = previewSourceRows(sources);
+  const kbArticleIds = articleIdsOf(sources);
+  const retrieval = { selected_sources: namedSources(sources) };
 
   // Branches that don't need an LLM call
   if (decision.action !== 'answer') {
@@ -86,9 +89,9 @@ export async function runPlayground(
       skipReason: decision.reason,
       provider: aiConfig?.provider ?? null,
       model: aiConfig?.model || null,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
-      metadata: { decision },
+      metadata: { decision, retrieval },
     });
     return {
       action: decision.action,
@@ -112,8 +115,9 @@ export async function runPlayground(
       status: 'failed',
       inputText: input.question,
       errorMessage: 'no_ai_provider_configured',
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
+      metadata: { retrieval },
     });
     return {
       action: 'blocked',
@@ -162,8 +166,9 @@ export async function runPlayground(
         model: result.model,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
-        kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+        kbArticleIds,
         confidence: decision.confidence,
+        metadata: { retrieval },
       });
       return {
         action: 'handoff',
@@ -190,9 +195,9 @@ export async function runPlayground(
       model: result.model,
       promptTokens: result.promptTokens,
       completionTokens: result.completionTokens,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
-      metadata: { latencyMs: result.latencyMs },
+      metadata: { latencyMs: result.latencyMs, retrieval },
     });
 
     return {
@@ -218,8 +223,9 @@ export async function runPlayground(
       errorMessage: message,
       provider: aiConfig.provider,
       model: aiConfig.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
+      metadata: { retrieval },
     });
     return {
       action: 'blocked',

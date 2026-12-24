@@ -10,11 +10,12 @@ let finalizeResult: any = { ok: true, attempts: 1 };
 let insertResult: any = { id: 'msg_1' };
 let suggestionInsert: any = { data: { id: 'sug_1' }, error: null };
 let logRunResult: any = 'run_1';
+const logRunCalls: any[] = [];
 const insertMessageCalls: any[] = [];
 const suggestionInsertCalls: any[] = [];
 
 vi.mock('../../../server/services/ai-agent/logs.js', () => ({
-  logRun: async () => logRunResult,
+  logRun: async (_c: any, row: any) => { logRunCalls.push(row); return logRunResult; },
   finalizeRun: async (_c: any, runId: any, patch: any) => {
     finalizeCalls.push({ runId, ...patch });
     return finalizeResult;
@@ -82,6 +83,7 @@ function args(canAutoReply: boolean) {
 beforeEach(() => {
   sbRef.current = sb;
   finalizeCalls.length = 0;
+  logRunCalls.length = 0;
   insertMessageCalls.length = 0;
   suggestionInsertCalls.length = 0;
   logRunResult = 'run_1';
@@ -163,5 +165,39 @@ describe('suggestion delivery accounting', () => {
     expect(suggestionInsertCalls.filter((c) => c.table === 'ai_agent_suggestions')).toHaveLength(0);
     expect(finalizeCalls).toHaveLength(0);
     expect(r.suggestionId).toBeUndefined();
+  });
+});
+
+describe('the sources a delivered answer names', () => {
+  const ARTICLE = '22222222-2222-4222-8222-222222222222';
+  const LEARNED = '33333333-3333-4333-8333-333333333333';
+  const PAGE = '44444444-4444-4444-8444-444444444444:f8e388da';
+  const sources = [
+    { kind: 'kb_article', source_type: 'web_page', id: PAGE },
+    { kind: 'kb_article', source_type: 'kb_article', id: ARTICLE },
+    { kind: 'kb_article', source_type: 'learned_qna', id: LEARNED },
+    { kind: 'qna', source_type: 'qna', id: 'q1' },
+  ];
+  const withSources = (canAutoReply: boolean) => {
+    const a = [...args(canAutoReply)] as any[];
+    a[6] = { sources, queryMeta: { selected_sources: sources } };
+    return a;
+  };
+
+  it('only help articles go into the uuid columns; the run metadata names every source', async () => {
+    await (runDeliveryStage as any)(...withSources(true));
+    await (runDeliveryStage as any)(...withSources(false));
+    for (const row of logRunCalls) {
+      expect(row.kbArticleIds).toEqual([ARTICLE]);
+      expect(row.metadata.retrieval.selected_sources).toHaveLength(4);
+    }
+    expect(suggestionInsertCalls[0].row.source_article_ids).toEqual([ARTICLE]);
+  });
+
+  it('the message still says that the answer stood on knowledge, also from a website page alone', async () => {
+    const a = withSources(true);
+    a[6] = { sources: [sources[0]], queryMeta: {} };
+    await (runDeliveryStage as any)(...a);
+    expect(insertMessageCalls[0].kbArticleIds).toEqual([PAGE]);
   });
 });

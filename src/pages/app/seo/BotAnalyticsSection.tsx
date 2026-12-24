@@ -530,7 +530,7 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => deleteImport.mutate(imp.id)}>{t('seo.botAnalytics.import.delete')}</AlertDialogAction>
+                          <AlertDialogAction onClick={() => deleteImport.mutate(imp.id, { onError: (err) => toast.error(botAnalyticsErrorMessage(err, t)) })}>{t('seo.botAnalytics.import.delete')}</AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>

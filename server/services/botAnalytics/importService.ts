@@ -138,7 +138,8 @@ export async function listImports(config: ServerConfig, workspaceId: string): Pr
 
 export async function deleteImport(config: ServerConfig, workspaceId: string, importId: string): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('bot_log_imports').delete().eq('workspace_id', workspaceId).eq('id', importId);
+  const { error } = await sb.from('bot_log_imports').delete().eq('workspace_id', workspaceId).eq('id', importId);
+  if (error) throw new Error(`delete_bot_import_failed: ${error.message}`);
 }
 
 export async function hasAnyImport(config: ServerConfig, workspaceId: string): Promise<boolean> {

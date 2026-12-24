@@ -228,7 +228,8 @@ export async function createFunnel(
 
 export async function deleteFunnel(config: ServerConfig, workspaceId: string, funnelId: string): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('web_analytics_funnels').delete().eq('workspace_id', workspaceId).eq('id', funnelId);
+  const { error } = await sb.from('web_analytics_funnels').delete().eq('workspace_id', workspaceId).eq('id', funnelId);
+  if (error) throw new Error(`delete_funnel_failed: ${error.message}`);
 }
 
 export interface FunnelStepResult {

@@ -145,7 +145,9 @@ export async function checkTrackedKeywordNow(
 export async function removeTrackedKeyword(config: ServerConfig, workspaceId: string, keywordId: string): Promise<{ ok: boolean }> {
   const sb = getServiceClient(config);
   const { error } = await sb.from('seo_tracked_keywords').delete().eq('id', keywordId).eq('workspace_id', workspaceId);
-  return { ok: !error };
+  // Thrown, so the request fails: an answer of 200 reads as removed.
+  if (error) throw new Error(`remove_tracked_keyword_failed: ${error.message}`);
+  return { ok: true };
 }
 
 export async function listTrackedKeywordsForSite(

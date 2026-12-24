@@ -4,7 +4,7 @@
  * mirroring usePrivacyJobs.ts's polling pattern, and stops automatically once
  * the crawl reaches a terminal state.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl, getCrawl,
   cancelCrawl, listCrawlPages, listCrawlIssues, listIssueAffectedUrls, listCrawlLinks,
@@ -116,17 +116,20 @@ export function useCrawlIssues(workspaceId?: string, crawlId?: string, filters: 
   });
 }
 
-export function useIssueAffectedUrls(
-  workspaceId?: string,
-  crawlId?: string,
-  issueId?: string,
-  opts: { limit?: number; offset?: number } = {},
-) {
-  return useQuery({
-    queryKey: ['seo-issue-pages', workspaceId, crawlId, issueId, opts],
-    queryFn: () => listIssueAffectedUrls(workspaceId!, crawlId!, issueId!, opts),
+/** Rows the server returns per read of an issue's addresses, at most. */
+const AFFECTED_URLS_PAGE = 200;
+
+/** The addresses an issue concerns, page after page. */
+export function useIssueAffectedUrls(workspaceId?: string, crawlId?: string, issueId?: string) {
+  return useInfiniteQuery({
+    queryKey: ['seo-issue-pages', workspaceId, crawlId, issueId],
+    queryFn: ({ pageParam }) => listIssueAffectedUrls(workspaceId!, crawlId!, issueId!, { limit: AFFECTED_URLS_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const read = pages.reduce((n, p) => n + p.urls.length, 0);
+      return last.urls.length > 0 && read < last.total ? read : undefined;
+    },
     enabled: !!workspaceId && !!crawlId && !!issueId,
-    placeholderData: (prev) => prev,
   });
 }
 

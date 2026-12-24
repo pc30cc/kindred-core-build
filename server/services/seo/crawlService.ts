@@ -254,6 +254,9 @@ export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: st
     .from('seo_issue_pages')
     .select('url, page_id', { count: 'exact' })
     .eq('issue_id', issueId)
+    // One order for every page of the list: none repeats a row or skips one.
+    .order('url')
+    .order('id')
     .range(offset, offset + limit - 1);
   if (error) throw new Error(`list_issue_pages_failed: ${error.message}`);
   return { urls: data || [], total: count || 0 };

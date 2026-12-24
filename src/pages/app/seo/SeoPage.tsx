@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { prettyUrl } from '@/lib/prettyUrl';
@@ -573,24 +574,31 @@ function TechRow({ label, ok }: { label: string; ok: boolean }) {
 /**
  * Affected-URL list for a single issue. URLs are always rendered LTR (they are
  * never RTL text, even on a Persian page), split into origin + path so long
- * paths stay readable, and paginated against the API's own limit/offset so a
- * 500-URL issue never renders as one truncated blob.
+ * paths stay readable, and read page after page. A search and Copy all are
+ * about every address of the issue, so they read the pages left first.
  */
 function AffectedUrlsPanel({
   workspaceId, crawlId, issue,
 }: { workspaceId: string; crawlId: string; issue: SeoIssue }) {
   const { t } = useTranslation();
-  const PAGE = 50;
-  const [limit, setLimit] = useState(PAGE);
   const [search, setSearch] = useState('');
-  const { data, isLoading } = useIssueAffectedUrls(workspaceId, crawlId, issue.id, { limit, offset: 0 });
+  const [copying, setCopying] = useState(false);
+  const query = useIssueAffectedUrls(workspaceId, crawlId, issue.id);
+  const { data, isLoading, isError, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
 
-  const urls = data?.urls || [];
-  const total = data?.total ?? issue.affected_count;
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? urls.filter((u) => u.url.toLowerCase().includes(q)) : urls;
-  }, [urls, search]);
+  const searched = search.trim().toLowerCase();
+  const matching = (pages: typeof data) => {
+    const urls = pages?.pages.flatMap((p) => p.urls) ?? [];
+    return searched ? urls.filter((u) => u.url.toLowerCase().includes(searched)) : urls;
+  };
+  const total = data?.pages.at(-1)?.total ?? issue.affected_count;
+  const filtered = matching(data);
+
+  // `read` is what moves the search on: a quick answer changes nothing else here.
+  const read = data?.pages.length;
+  useEffect(() => {
+    if (read && searched && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) fetchNextPage();
+  }, [read, searched, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   function split(raw: string): { origin: string; path: string } {
     try {
@@ -602,11 +610,20 @@ function AffectedUrlsPanel({
   }
 
   async function copyAll() {
+    setCopying(true);
     try {
-      await navigator.clipboard.writeText(filtered.map((u) => u.url).join('\n'));
+      let last: Pick<typeof query, 'data' | 'hasNextPage'> = query;
+      while (last.hasNextPage) {
+        const next = await fetchNextPage();
+        if (next.isError) throw next.error;
+        last = next;
+      }
+      await navigator.clipboard.writeText(matching(last.data).map((u) => u.url).join('\n'));
       toast.success(t('seo.issues.urlsCopied'));
     } catch {
       toast.error(t('common.error'));
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -630,15 +647,17 @@ function AffectedUrlsPanel({
               dir="ltr"
             />
           </div>
-          <Button variant="outline" size="sm" className="h-8 gap-1" onClick={copyAll} disabled={filtered.length === 0}>
+          <Button variant="outline" size="sm" className="h-8 gap-1" onClick={copyAll} disabled={filtered.length === 0 || copying}>
             <Copy className="h-3.5 w-3.5" /> {t('seo.issues.copyAll')}
           </Button>
         </div>
       </div>
 
-      {isLoading && urls.length === 0 ? (
+      {isLoading || (filtered.length === 0 && isFetchingNextPage) ? (
         <SkeletonTable rows={5} />
-      ) : filtered.length === 0 ? (
+      ) : isError && !data ? (
+        <LoadFailed title={t('seo.errors.loadFailed')} onRetry={() => query.refetch()} />
+      ) : filtered.length === 0 ? !isFetchNextPageError && (
         <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
           {t('seo.issues.noUrls')}
         </p>
@@ -678,8 +697,10 @@ function AffectedUrlsPanel({
         </ul>
       )}
 
-      {urls.length < total && (
-        <Button variant="outline" size="sm" className="w-full" onClick={() => setLimit((n) => n + PAGE)}>
+      {isFetchNextPageError ? (
+        <LoadFailed title={t('seo.errors.loadFailed')} onRetry={() => fetchNextPage()} />
+      ) : hasNextPage && (
+        <Button variant="outline" size="sm" className="w-full" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
           {t('seo.issues.loadMoreUrls')}
         </Button>
       )}
@@ -1219,8 +1240,8 @@ const NOFOLLOW_COLOR = 'hsl(var(--muted-foreground))';
 
 function rankTierClass(rank: number | null): string {
   if (rank === null) return 'border-border text-muted-foreground';
-  if (rank >= 500) return 'border-emerald-500/40 text-emerald-500 bg-emerald-500/10';
-  if (rank >= 200) return 'border-sky-500/40 text-sky-500 bg-sky-500/10';
+  if (rank >= 50) return 'border-emerald-500/40 text-emerald-500 bg-emerald-500/10';
+  if (rank >= 20) return 'border-sky-500/40 text-sky-500 bg-sky-500/10';
   return 'border-border text-muted-foreground';
 }
 
@@ -1910,7 +1931,10 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
                     </Button>
                     <Button
                       size="sm" variant="ghost" className="text-destructive"
-                      onClick={(e) => { e.stopPropagation(); removeKeyword.mutate(k.id); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeKeyword.mutate(k.id, { onError: () => toast.error(t('seo.rankTracking.errors.removeFailed')) });
+                      }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>

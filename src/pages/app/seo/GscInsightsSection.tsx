@@ -294,7 +294,7 @@ function GscPropertyPicker({ workspaceId, connectionEmail }: { workspaceId: stri
           </div>
         )}
         <div className="mt-4 border-t border-border/60 pt-4">
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => disconnect.mutate()} disabled={disconnect.isPending}>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => disconnect.mutate(undefined, { onError: (err) => toast.error(gscErrorMessage(err, t)) })} disabled={disconnect.isPending}>
             <Unlink className="me-1.5 h-3.5 w-3.5" />{t('seo.gsc.disconnect')}
           </Button>
         </div>
@@ -341,7 +341,15 @@ function GscPropertyBar({
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {properties.length < maxProps && linkable.length > 0 && (
-          <Select onValueChange={(v) => linkProperty.mutate({ siteUrl: v })}>
+          // Holds no choice of its own: a site that was not linked is not shown as picked.
+          <Select
+            value=""
+            disabled={linkProperty.isPending}
+            onValueChange={(siteUrl) => linkProperty.mutate({ siteUrl }, {
+              onSuccess: () => toast.success(t('seo.gsc.property.linked')),
+              onError: (err) => toast.error(gscErrorMessage(err, t)),
+            })}
+          >
             <SelectTrigger className="h-8 w-[170px] text-xs">
               <Plus className="me-1 h-3 w-3" />
               <SelectValue placeholder={t('seo.gsc.property.addAnother')} />
@@ -364,7 +372,7 @@ function GscPropertyBar({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
-              <AlertDialogAction onClick={() => disconnect.mutate()}>{t('seo.gsc.disconnect')}</AlertDialogAction>
+              <AlertDialogAction onClick={() => disconnect.mutate(undefined, { onError: (err) => toast.error(gscErrorMessage(err, t)) })}>{t('seo.gsc.disconnect')}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

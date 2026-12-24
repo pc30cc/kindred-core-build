@@ -922,7 +922,7 @@ function FunnelResultsPanel({ workspaceId, funnelId, range }: { workspaceId: str
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
-              <AlertDialogAction onClick={() => deleteFunnel.mutate(funnelId)}>{t('seo.webAnalytics.funnels.delete')}</AlertDialogAction>
+              <AlertDialogAction onClick={() => deleteFunnel.mutate(funnelId, { onError: (err) => toast.error(webAnalyticsErrorMessage(err, t)) })}>{t('seo.webAnalytics.funnels.delete')}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

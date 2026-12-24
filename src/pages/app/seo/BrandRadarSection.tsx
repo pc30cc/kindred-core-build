@@ -613,7 +613,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; m
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel' as any)}</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => deleteTopic.mutate(topic.id)}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
+                      <AlertDialogAction onClick={() => deleteTopic.mutate(topic.id, { onError: (err) => toast.error(brandRadarErrorMessage(err, t)) })}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>

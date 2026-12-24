@@ -19,11 +19,13 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    const err: Error & { code?: string; status?: number } = new Error(
+    const err: Error & { code?: string; status?: number; capability?: string } = new Error(
       body?.error || body?.message || ('API ' + res.status),
     );
     err.code = body?.error;
     err.status = res.status;
+    // Which plan limit refused it, when one did.
+    if (typeof body?.capability === 'string') err.capability = body.capability;
     throw err;
   }
   return res.json();

@@ -128,6 +128,13 @@ function listParams(key: QueryKey) {
   };
 }
 
+const LINKED = 'linked';
+
+/** The one conversation a link opened (useLinkedConversation), kept beside the lists. */
+export function linkedConversationKey(workspaceId: string, conversationId: string) {
+  return ['conversations', workspaceId, LINKED, conversationId] as const;
+}
+
 async function flush(qc: QueryClient, workspaceId: string, p: Pending): Promise<void> {
   const ids = [...p.ids].slice(0, MAX_IDS_PER_REQUEST);
   for (const id of ids) p.ids.delete(id);
@@ -137,6 +144,11 @@ async function flush(qc: QueryClient, workspaceId: string, p: Pending): Promise<
     const queries = qc.getQueryCache().findAll({ queryKey: ['conversations', workspaceId] });
     await Promise.all(
       queries.map(async (query) => {
+        // Not a list the server can narrow: read again on its own, when named.
+        if (query.queryKey[2] === LINKED) {
+          if (ids.includes(String(query.queryKey[3]))) void qc.invalidateQueries({ queryKey: query.queryKey, exact: true });
+          return;
+        }
         const params = listParams(query.queryKey);
         const rows = query.state.data as Row[] | undefined;
         // A list nobody is showing, or one that never loaded: just mark it

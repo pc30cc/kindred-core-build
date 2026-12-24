@@ -247,14 +247,20 @@ export async function replyNowWithGuidance(
         await new Promise((r) => setTimeout(r, PEER_POLL_MS));
         const peer = await readReplyNowClaim<ReplyNowResult>(config, scope);
         if (peer.status === 'completed' && peer.result) return asDeduplicated(peer.result);
-        if (peer.status === 'failed') break;
+        if (peer.status === 'failed') {
+          if (peer.result) return peer.result;
+          break;
+        }
       }
       return { ok: false, reason: 'reply_now_in_progress' };
     }
 
     try {
       const result = await runReplyNow(config, input);
-      await completeReplyNowClaim(config, scope, result);
+      // Only an answer is final for its key. A refusal wrote nothing to the
+      // visitor and its cause passes, so the same key may ask again.
+      if (result.ok) await completeReplyNowClaim(config, scope, result);
+      else await failReplyNowClaim(config, scope, result);
       return result;
     } catch (err) {
       await failReplyNowClaim(config, scope);
@@ -263,9 +269,10 @@ export async function replyNowWithGuidance(
   })();
 
   inFlight.set(localKey, { promise, at: now });
-  void promise.catch(() => undefined).finally(() => {
-    const entry = inFlight.get(localKey);
-    if (entry) inFlight.set(localKey, { ...entry, at: Date.now() });
+  void promise.catch(() => null).then((result) => {
+    if (inFlight.get(localKey)?.promise !== promise) return;
+    if (result?.ok) inFlight.set(localKey, { promise, at: Date.now() });
+    else inFlight.delete(localKey);
   });
   return promise;
 }

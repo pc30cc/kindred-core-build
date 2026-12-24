@@ -39,9 +39,9 @@ vi.mock("../../../server/services/billing/usageResolvers.js", () => ({
 
 import {
   checkPlanConcurrencyCeiling,
-  planCeilingStatus,
   planConcurrencyDenialBody,
 } from "../../../server/services/calls/concurrencyLimit";
+import { planCeilingStatus } from "../../../server/services/calls/planAnswers";
 
 const config: any = { supabaseUrl: "http://x", supabaseServiceRoleKey: "k" };
 const WS = "11111111-1111-1111-1111-111111111111";
@@ -97,10 +97,10 @@ describe("max_concurrent_calls — dual-knob plan ceiling helper", () => {
     entitlementResult.value = { allowed: false, reason: "rpc_error", plan: "error" };
     const d = await checkPlanConcurrencyCeiling(config, WS);
     expect(d).toMatchObject({ allowed: false, reason: "usage_unavailable" });
-    expect(planCeilingStatus(d)).toBe(503);
+    expect(planCeilingStatus(d.reason)).toBe(503);
     expect(planConcurrencyDenialBody(d)).toMatchObject({ error: "usage_unavailable", upgrade_required: false, retryable: true });
-    expect(planCeilingStatus({ reason: "plan_limit_reached" })).toBe(429);
-    expect(planCeilingStatus({ reason: "plan_forbidden" })).toBe(403);
+    expect(planCeilingStatus("plan_limit_reached")).toBe(429);
+    expect(planCeilingStatus("plan_forbidden")).toBe(403);
   });
 
   it("denial body shape is distinct from the widget-knob shape", async () => {

@@ -110,12 +110,6 @@ export async function checkPlanConcurrencyCeiling(
   return { allowed: true, limit, used: usage.value, plan: ent.plan };
 }
 
-/** The HTTP status of a ceiling's denial (this one's and the monthly minutes'). */
-export function planCeilingStatus(decision: { reason?: PlanConcurrencyDenialReason }): 403 | 429 | 503 {
-  if (decision.reason === 'usage_unavailable') return 503;
-  return decision.reason === 'plan_limit_reached' ? 429 : 403;
-}
-
 /**
  * Stable denial body shape for HTTP responses. Distinct from the
  * widget-knob denial (`{ error: 'limit_reached', kind: 'concurrent' }`,

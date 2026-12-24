@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /**
  * Keeps a message list pinned to its newest message.
@@ -16,13 +16,22 @@ import { useEffect, useRef, type RefObject } from 'react';
  *     through a thousand messages is a long, useless animation.
  *   - A message arriving while you are already at the bottom scrolls
  *     smoothly. One arriving while you are reading history does NOT — being
- *     yanked away mid-sentence is worse than missing a scroll.
+ *     yanked away mid-sentence is worse than missing a scroll. The reader's
+ *     own message is the exception: they are shown what they sent.
+ *
+ * The inbox renders its thread pane only once something is selected, and
+ * again after the Colleagues view, while the refs keep their identity. So the
+ * hook follows the ELEMENTS: a pane that appears later is listened to and
+ * observed like one that was there from the start, and it opens at its
+ * newest message.
  */
 export interface StickToBottomOptions {
   /** Changing this is "a different conversation opened" — jump, don't glide. */
   conversationKey: string | null | undefined;
   /** Changing this is "the messages changed" — glide, if we were pinned. */
   revision: unknown;
+  /** The newest message is the reader's own: they wrote it, so they are shown it. */
+  own?: boolean;
   /** Treated as "at the bottom" within this many pixels. */
   threshold?: number;
 }
@@ -30,57 +39,51 @@ export interface StickToBottomOptions {
 export function useStickToBottom(
   containerRef: RefObject<HTMLElement | null>,
   contentRef: RefObject<HTMLElement | null>,
-  { conversationKey, revision, threshold = 80 }: StickToBottomOptions,
+  { conversationKey, revision, own = false, threshold = 80 }: StickToBottomOptions,
 ): void {
   /** False once the reader scrolls up; true again when they come back down. */
   const pinnedRef = useRef(true);
-  const lastKeyRef = useRef<string | null | undefined>(undefined);
+  /** What the last jump was for: this conversation, in this pane. */
+  const openedRef = useRef<{ key: string | null | undefined; pane: HTMLElement } | null>(null);
+  const [pane, setPane] = useState<HTMLElement | null>(null);
+  const [content, setContent] = useState<HTMLElement | null>(null);
 
-  const scrollToBottom = (behavior: ScrollBehavior) => {
-    const el = containerRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior });
-  };
+  // After every commit, before the paint: a no-op unless an element changed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a ref's element changes without telling
+  useLayoutEffect(() => {
+    setPane(containerRef.current);
+    setContent(contentRef.current);
+  });
 
   // Track whether the reader is at the bottom. Passive: never blocks scroll.
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    if (!pane) return;
     const onScroll = () => {
-      pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
+      pinnedRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < threshold;
     };
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
-  }, [containerRef, threshold]);
+    pane.addEventListener('scroll', onScroll, { passive: true });
+    return () => pane.removeEventListener('scroll', onScroll);
+  }, [pane, threshold]);
 
   // Re-pin whenever the content grows under us — a late image, a file card,
   // a font swap. Only while pinned, so it never fights a reader who has
   // deliberately scrolled up.
-  //
-  // `conversationKey` is in the deps for a reason that has nothing to do with
-  // the conversation: the inbox renders its thread pane only once something
-  // is selected, so on the first run there is no element to observe and refs
-  // never change identity to trigger a retry. Without this the observer was
-  // attached exactly once, before the pane existed, and never again — which
-  // is precisely the case it was written for.
   useEffect(() => {
-    const content = contentRef.current;
-    if (!content || typeof ResizeObserver !== 'function') return;
+    if (!pane || !content || typeof ResizeObserver !== 'function') return;
     const observer = new ResizeObserver(() => {
-      if (pinnedRef.current) scrollToBottom('auto');
+      if (pinnedRef.current) pane.scrollTo({ top: pane.scrollHeight, behavior: 'auto' });
     });
     observer.observe(content);
     return () => observer.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contentRef, containerRef, conversationKey]);
+  }, [pane, content]);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const opened = lastKeyRef.current !== conversationKey;
-    lastKeyRef.current = conversationKey;
+    if (!pane) return;
+    const scrollToBottom = (behavior: ScrollBehavior) => pane.scrollTo({ top: pane.scrollHeight, behavior });
+    const last = openedRef.current;
+    openedRef.current = { key: conversationKey, pane };
 
-    if (opened) {
+    if (!last || last.key !== conversationKey || last.pane !== pane) {
       // A freshly opened conversation always starts at its newest message,
       // whatever the reader was doing in the previous one.
       pinnedRef.current = true;
@@ -91,7 +94,7 @@ export function useStickToBottom(
       const raf = requestAnimationFrame(() => scrollToBottom('auto'));
       return () => cancelAnimationFrame(raf);
     }
+    if (own) pinnedRef.current = true;
     if (pinnedRef.current) scrollToBottom('smooth');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationKey, revision]);
+  }, [pane, conversationKey, revision, own]);
 }

@@ -22,7 +22,9 @@ import {
   INVITE_TTL_MAX_SECONDS,
 } from '../services/calls/invitations.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
-import { checkPlanConcurrencyCeiling, planCeilingStatus, planConcurrencyDenialBody } from '../services/calls/concurrencyLimit.js';
+import { checkPlanConcurrencyCeiling, planConcurrencyDenialBody } from '../services/calls/concurrencyLimit.js';
+import { checkPlanMonthlyMinutesCeiling, planMinutesDenialBody } from '../services/calls/monthlyMinutesLimit.js';
+import { CALL_PLAN_UNREADABLE_BODY, planCeilingStatus } from '../services/calls/planAnswers.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 
 export const callInvitationsRouter = Router();
@@ -83,6 +85,7 @@ callInvitationsRouter.post('/', async (req, res) => {
   const eff = await loadEffectiveCallEntitlements(config, workspace_id);
   const allowed = channel === 'audio' ? eff.voice_enabled : eff.video_enabled;
   if (!allowed) {
+    if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
     return res.status(403).json({
       error: 'plan_forbidden',
       capability: channel === 'audio' ? 'voice' : 'video',
@@ -95,7 +98,14 @@ callInvitationsRouter.post('/', async (req, res) => {
   // widgetCallInvitations.ts).
   const conc = await checkPlanConcurrencyCeiling(config, workspace_id);
   if (!conc.allowed) {
-    return res.status(planCeilingStatus(conc)).json(planConcurrencyDenialBody(conc));
+    return res.status(planCeilingStatus(conc.reason)).json(planConcurrencyDenialBody(conc));
+  }
+  // The plan's max_call_minutes_per_month too: an invitation starts a new
+  // call. The accept does not ask again: one already sent (ten minutes at
+  // most) is still answered.
+  const mins = await checkPlanMonthlyMinutesCeiling(config, workspace_id);
+  if (!mins.allowed) {
+    return res.status(planCeilingStatus(mins.reason)).json(planMinutesDenialBody(mins));
   }
   const result = await createInvitation(config, {
     workspaceId: workspace_id,

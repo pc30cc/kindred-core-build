@@ -29,6 +29,7 @@ import {
   adminGetSmsProvider, adminSaveSmsProvider, adminDeleteSmsProvider, adminTestSmsProvider,
   type AdminSmsProviderInfo, type AdminSmsTestResult,
 } from '@/lib/api';
+import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
 import { SettingsUnread } from './SettingsUnread';
 
 const VERIFY_TEMPLATE_PATTERN = /^[A-Za-z0-9]{1,64}$/;
@@ -114,6 +115,8 @@ export function AdminSmsProviderCard() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [testResult, setTestResult] = useState<AdminSmsTestResult | null>(null);
 
   // Form state. `apiKey` always starts empty — the stored secret is never
@@ -292,6 +295,7 @@ export function AdminSmsProviderCard() {
   };
 
   const handleDisable = async () => {
+    setRemoving(true);
     try {
       setInfo(await adminDeleteSmsProvider());
       setTestResult(null);
@@ -302,6 +306,8 @@ export function AdminSmsProviderCard() {
         description: err instanceof Error ? err.message : 'Unknown error',
         variant: 'destructive',
       });
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -460,7 +466,7 @@ export function AdminSmsProviderCard() {
                 Test Connection
               </Button>
               {info?.configured && (
-                <Button size="sm" variant="ghost" className="text-destructive" onClick={handleDisable}>
+                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setRemoveOpen(true)} disabled={removing}>
                   Remove
                 </Button>
               )}
@@ -685,6 +691,14 @@ export function AdminSmsProviderCard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmRemoveDialog
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
+        title={t('adminProviders.confirmRemove.title', { name: t('adminProviders.types.sms.label') })}
+        description={t('adminProviders.confirmRemove.credentials')}
+        onConfirm={() => void handleDisable()}
+      />
     </Card>
   );
 }

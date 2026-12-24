@@ -24,6 +24,7 @@ import {
   adminGetPerformanceProvider, adminSavePerformanceProvider, adminDeletePerformanceProvider, adminTestPerformanceProvider,
   type AdminPerformanceProviderInfo, type AdminPerformanceTestResult,
 } from '@/lib/api';
+import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
 import { SettingsUnread } from './SettingsUnread';
 
 export function AdminPerformanceProviderCard() {
@@ -34,6 +35,8 @@ export function AdminPerformanceProviderCard() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [testResult, setTestResult] = useState<AdminPerformanceTestResult | null>(null);
 
   // Form state. `apiKey` always starts empty — the stored secret is never
@@ -102,6 +105,7 @@ export function AdminPerformanceProviderCard() {
   };
 
   const handleDisable = async () => {
+    setRemoving(true);
     try {
       setInfo(await adminDeletePerformanceProvider());
       setTestResult(null);
@@ -112,6 +116,8 @@ export function AdminPerformanceProviderCard() {
         description: err instanceof Error ? err.message : t('adminPages.plugins.seo.unknownError'),
         variant: 'destructive',
       });
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -186,7 +192,7 @@ export function AdminPerformanceProviderCard() {
                 {t('adminPages.plugins.seo.testConnection')}
               </Button>
               {info?.configured && (
-                <Button size="sm" variant="ghost" className="text-destructive" onClick={handleDisable}>
+                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setRemoveOpen(true)} disabled={removing}>
                   {t('adminPages.plugins.seo.remove')}
                 </Button>
               )}
@@ -238,6 +244,14 @@ export function AdminPerformanceProviderCard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmRemoveDialog
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
+        title={t('adminProviders.confirmRemove.title', { name: t('adminPages.plugins.seo.performance.title') })}
+        description={t('adminProviders.confirmRemove.credentials')}
+        onConfirm={() => void handleDisable()}
+      />
     </Card>
   );
 }

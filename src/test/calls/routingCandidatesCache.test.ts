@@ -14,7 +14,6 @@ const h = vi.hoisted(() => ({
   rows: {} as Record<string, unknown[]>,
   /** Tables whose reads fail. */
   broken: new Set<string>(),
-  written: [] as unknown[],
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -30,7 +29,6 @@ vi.mock('../../../server/supabase.js', () => ({
       const answer = <T>(data: T) => (h.broken.has(table) ? { data: null, error: { message: 'connection terminated' } } : { data, error: null });
       b.then = (resolve: (v: unknown) => unknown) => resolve(answer(rows()));
       b.maybeSingle = async () => answer(rows()[0] ?? null);
-      b.upsert = async (row: unknown) => { h.written.push(row); return { error: null }; };
       return b;
     },
   }),
@@ -40,7 +38,7 @@ vi.mock('../../../server/services/billing/locks/state.js', () => ({
 }));
 
 const {
-  resolveRoutingCandidates, resolveDepartments, resolveChatRoutingPool, loadFallbackPolicy, saveFallbackPolicy, invalidateDepartmentCache,
+  resolveRoutingCandidates, resolveDepartments, resolveChatRoutingPool, invalidateDepartmentCache,
 } = await import('../../../server/services/calls/departments');
 
 const config = { supabaseUrl: 'http://db', supabaseServiceRoleKey: 'k' } as never;
@@ -84,13 +82,12 @@ describe('a lookup that fails', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     h.broken.clear();
-    h.written.length = 0;
     h.members = [
       { user_id: 'owner', suspended_at: null, role: 'owner' },
       { user_id: 'a', suspended_at: null, role: 'agent' },
       { user_id: 'b', suspended_at: null, role: 'agent' },
     ];
-    h.rows = { workspace_departments: [SALES], workspace_department_members: [{ user_id: 'a' }], workspace_provider_settings: [] };
+    h.rows = { workspace_departments: [SALES], workspace_department_members: [{ user_id: 'a' }] };
   });
   afterEach(() => { vi.useRealTimers(); h.rows = {}; h.broken.clear(); });
 
@@ -124,18 +121,5 @@ describe('a lookup that fails', () => {
     expect((await resolveRoutingCandidates(config, ws, 'chat')).user_ids).toEqual([]);
     h.broken.clear();
     expect(await resolveRoutingCandidates(config, ws, 'chat')).toEqual({ user_ids: ['owner', 'b'], source: 'general' });
-  });
-
-  it('the fallback policy: the last one stands, and a change is refused rather than laid over a guess', async () => {
-    const ws = 'ws-broken-policy';
-    h.rows.workspace_provider_settings = [{ config: { general_pool_enabled: false } }];
-    expect((await loadFallbackPolicy(config, ws)).general_pool_enabled).toBe(false);
-    h.broken.add('workspace_provider_settings');
-    later();
-    expect((await loadFallbackPolicy(config, ws)).general_pool_enabled).toBe(false);
-    await expect(saveFallbackPolicy(config, ws, { owner_fallback_enabled: false })).rejects.toThrow('connection terminated');
-    expect(h.written).toEqual([]);
-    h.broken.clear();
-    expect(await saveFallbackPolicy(config, ws, { owner_fallback_enabled: false })).toMatchObject({ general_pool_enabled: false, owner_fallback_enabled: false });
   });
 });

@@ -112,7 +112,7 @@ describe('the deletion of a workspace or an account', () => {
     state.db.failing.add('app_runtime_config');
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000);
     expect(await loadLiveKitConfig(config)).toEqual(known);
-    await expect(loadLiveKitConfig(config, true)).rejects.toThrow(/could not be read/);
+    await expect(loadLiveKitConfig(config, false, { strict: true })).rejects.toThrow(/could not be read/);
   });
 });
 

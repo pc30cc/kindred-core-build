@@ -15,8 +15,8 @@
  *       minutes = CEIL((ended_at - connected_at) / 60); UTC month bucket.
  *
  * Why a dedicated helper (mirrors concurrencyLimit.ts):
- *   Create-time call routes (`POST /api/calls/create`, widget
- *   `POST /api/widget/calls/request`) have bespoke auth/identity
+ *   Create-time call routes (`POST /api/calls/create`, `/api/call-invitations`,
+ *   `/api/team-calls`, widget `POST /api/widget/calls/request`) have bespoke auth/identity
  *   resolution that runs inside the handler. Reusing `requireLimit`
  *   middleware would either bypass those guards or duplicate
  *   workspace-id extraction. This helper composes the two existing

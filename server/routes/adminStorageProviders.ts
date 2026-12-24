@@ -59,13 +59,18 @@ function fail(res: Response, err: unknown): void {
 }
 
 // ─── Test / sync rate limit: 5 per minute per admin ──────────────
+//
+// For a sync it is the START of a walk that counts. A walk is many small
+// batches, sent one after another by the panel (up to 20 per click), so its
+// continuation batches have a wider bucket of their own.
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX = 5;
+const SYNC_BATCH_RATE_MAX = 60;
 const rateHits = new Map<string, number[]>();
 
-function allowExpensiveCall(key: string, now = Date.now()): boolean {
+function allowExpensiveCall(key: string, max = RATE_MAX, now = Date.now()): boolean {
   const hits = (rateHits.get(key) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (hits.length >= RATE_MAX) {
+  if (hits.length >= max) {
     rateHits.set(key, hits);
     return false;
   }
@@ -250,7 +255,11 @@ adminStorageProvidersRouter.post('/sync', async (req, res) => {
     if (!SUPPORTED_STORAGE_PROVIDERS.includes(body.target)) {
       return res.status(400).json({ error: 'Unsupported storage provider' });
     }
-    if (!allowExpensiveCall(`sync:${adminId(req) ?? 'unknown'}`)) {
+    const admin = adminId(req) ?? 'unknown';
+    const allowed = body.restart
+      ? allowExpensiveCall(`sync:${admin}`)
+      : allowExpensiveCall(`sync-batch:${admin}`, SYNC_BATCH_RATE_MAX);
+    if (!allowed) {
       return res.status(429).json({ error: 'Too many sync runs — try again in a minute' });
     }
     const result = await syncStorageReplica(ctx(req).serverConfig, {

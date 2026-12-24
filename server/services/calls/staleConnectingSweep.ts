@@ -51,7 +51,7 @@ import { clearInCallOf } from './availability.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
 import { CALL_PROVIDER_CLASSIFICATION } from './providers/types.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
-import { publishCallEvent as publishCallCenterCallEvent } from '../callCenter/realtime.js';
+import { publishQueueEvent } from '../callCenter/realtime.js';
 
 /**
  * A call `connecting` this long with nobody connected is stale. A join needs
@@ -154,11 +154,7 @@ async function afterFailed(config: ServerConfig, row: StaleConnectingRow, endedA
       ended_at: endedAt,
     }, { skipConversationChannel: true }).catch(() => {});
   }
-  await publishCallCenterCallEvent(config, row.workspace_id, row.id, 'call_ended', {
-    call_id: row.id,
-    state: 'failed',
-    reason: 'stale_connecting',
-  });
+  await publishQueueEvent(config, row.workspace_id, 'call_ended', { call_id: row.id });
 }
 
 /** One pass. Exported for its tests; startStaleConnectingSweep's timer runs it. Never throws. */

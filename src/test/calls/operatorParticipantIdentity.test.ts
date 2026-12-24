@@ -23,13 +23,14 @@ import { db, fakeClient } from '../callWidget/fakeDb';
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
 
 const h = vi.hoisted(() => ({
-  inCall: [] as Array<{ op: 'mark' | 'clear'; workspaceId: string; userId: string; callId?: string }>,
+  inCall: [] as Array<{ op: 'mark' | 'clear' | 'over'; workspaceId: string; userId?: string; callId: string }>,
 }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => fakeClient }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient }));
 vi.mock('../../../server/services/calls/availability.js', () => ({
   markInCall: async (_c: unknown, workspaceId: string, userId: string, callId: string) => { h.inCall.push({ op: 'mark', workspaceId, userId, callId }); },
-  clearInCall: async (_c: unknown, workspaceId: string, userId: string) => { h.inCall.push({ op: 'clear', workspaceId, userId }); },
+  clearInCall: async (_c: unknown, workspaceId: string, userId: string, callId: string) => { h.inCall.push({ op: 'clear', workspaceId, userId, callId }); },
+  clearInCallOf: async (_c: unknown, workspaceId: string, callId: string) => { h.inCall.push({ op: 'over', workspaceId, callId }); },
 }));
 vi.mock('../../../server/services/calls/livekitConfig.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/calls/livekitConfig.js')>()),
@@ -162,7 +163,7 @@ describe('the webhook: from a room identity back to the user', () => {
     expect(rowOf(identity)!.left_at).toBeTruthy();
     expect(db.call_events.at(-1)).toMatchObject({ event_type: 'lk.participant_left', payload: { identity, user_id: A } });
     await Promise.resolve();
-    expect(h.inCall.at(-1)).toEqual({ op: 'clear', workspaceId: WS, userId: A });
+    expect(h.inCall.at(-1)).toEqual({ op: 'clear', workspaceId: WS, userId: A, callId: CALL });
   });
 
   it('a call from before the deploy: operator:<uuid> is still the user (rolling deploy)', async () => {
@@ -173,7 +174,7 @@ describe('the webhook: from a room identity back to the user', () => {
     await Promise.resolve();
     expect(h.inCall).toEqual([
       { op: 'mark', workspaceId: WS, userId: A, callId: CALL },
-      { op: 'clear', workspaceId: WS, userId: A },
+      { op: 'clear', workspaceId: WS, userId: A, callId: CALL },
     ]);
   });
 
@@ -185,14 +186,14 @@ describe('the webhook: from a room identity back to the user', () => {
     expect(rowOf(refId(B))).toMatchObject({ participant_id: B });
     await applyEvent(CONFIG as never, event('participant_left', refId(A)));
     await Promise.resolve();
-    expect(h.inCall.at(-1)).toEqual({ op: 'clear', workspaceId: WS, userId: A });
+    expect(h.inCall.at(-1)).toEqual({ op: 'clear', workspaceId: WS, userId: A, callId: CALL });
 
     // The join was never delivered (or came before this release): the transfer's columns still name A.
     db.call_participants = [];
     h.inCall = [];
     await applyEvent(CONFIG as never, event('participant_left', refId(A)));
     await Promise.resolve();
-    expect(h.inCall).toEqual([{ op: 'clear', workspaceId: WS, userId: A }]);
+    expect(h.inCall).toEqual([{ op: 'clear', workspaceId: WS, userId: A, callId: CALL }]);
   });
 
   it('someone the call no longer names (A → B → C, A\'s join lost): the workspace\'s members', async () => {
@@ -200,7 +201,7 @@ describe('the webhook: from a room identity back to the user', () => {
     Object.assign(db.call_queue_entries[0], { assigned_agent_id: C, offered_to_user_id: C });
     await applyEvent(CONFIG as never, event('participant_left', refId(A)));
     await Promise.resolve();
-    expect(h.inCall).toEqual([{ op: 'clear', workspaceId: WS, userId: A }]);
+    expect(h.inCall).toEqual([{ op: 'clear', workspaceId: WS, userId: A, callId: CALL }]);
   });
 
   it('a reference of nobody here (another call\'s, a non-member\'s): a row without a user, no lock', async () => {
@@ -222,16 +223,13 @@ describe('the webhook: from a room identity back to the user', () => {
     expect(h.inCall).toEqual([]);
   });
 
-  it('the room ends: every operator whose row names them is released', async () => {
+  it('the room ends: every operator still in this call is released', async () => {
     await applyEvent(CONFIG as never, event('participant_joined', refId(A)));
     await applyEvent(CONFIG as never, event('participant_joined', `operator:${B}`));
     h.inCall = [];
     await applyEvent(CONFIG as never, event('room_finished'));
     await Promise.resolve();
-    expect(h.inCall).toEqual([
-      { op: 'clear', workspaceId: WS, userId: A },
-      { op: 'clear', workspaceId: WS, userId: B },
-    ]);
+    expect(h.inCall).toEqual([{ op: 'over', workspaceId: WS, callId: CALL }]);
   });
 });
 

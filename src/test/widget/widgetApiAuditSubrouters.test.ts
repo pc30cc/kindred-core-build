@@ -338,6 +338,16 @@ describe('widgetapi-5 — a file no conversation holds is its uploader’s only'
     // The operator panel's own send (routes/conversations.ts) passes no visitor.
     const operatorFile = attachment({ uploaded_by_type: 'agent', uploaded_by_visitor_id: null });
     expect(await attachments.attachUploadedFileToMessage(config, String(operatorFile.id), WS, String(conv.id), 'm2')).toBe(true);
+    // One the operator uploaded in a conversation goes to that conversation only.
+    const elsewhere = conversation({ metadata: { visitor_id: OTHER_VISITOR } });
+    const madeHere = attachment({ uploaded_by_type: 'agent', uploaded_by_visitor_id: null, conversation_id: conv.id });
+    expect(await attachments.attachUploadedFileToMessage(config, String(madeHere.id), WS, String(elsewhere.id), 'm3')).toBe(false);
+    expect(madeHere).toMatchObject({ status: 'uploaded', conversation_id: conv.id });
+    expect(await attachments.attachUploadedFileToMessage(config, String(madeHere.id), WS, String(conv.id), 'm3')).toBe(true);
+    // A visitor's file follows them into the conversation that took over the closed one.
+    const visitorFile = attachment({ conversation_id: conv.id });
+    const next = conversation({ metadata: { visitor_id: VISITOR } });
+    expect(await attachments.attachUploadedFileToMessage(config, String(visitorFile.id), WS, String(next.id), 'm4', { visitorId: VISITOR })).toBe(true);
   });
 
   it('isVisitorsOwnUpload: before 301 a visitor upload passes only where allowed, an operator’s never', () => {

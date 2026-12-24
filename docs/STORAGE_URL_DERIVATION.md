@@ -275,8 +275,11 @@ mirrored data for availability, while this would trade away the links
 themselves.
 
 Today that means `gcs` and `azure_blob` (routed to the S3 upload handler for
-interop, but with no URL builder) and a `local` provider with no `public_url`
-cannot be promoted. They may still be configured as mirrors. The pool listing
+interop, but with no URL builder), a `cloudflare_r2` entry with no `public_url`
+(its S3 host serves signed requests only) and a `local` provider with no
+`public_url` cannot be promoted. Super Admin → Providers → Storage lists `gcs`
+and `azure_blob` as not available yet (no adapter takes their credentials); an
+entry saved before keeps its controls. The pool listing
 exposes `canServePublicUrls` so the admin screen can say so up front.
 
 ## If you are adding an upload

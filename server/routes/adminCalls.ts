@@ -95,7 +95,7 @@ const PROVIDERS: CallProviderId[] = ['livekit', 'jitsi', 'janus', 'agora_cloud',
 
 adminCallsRouter.get('/control-plane', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
-  const cp = await loadCallControlPlane(config, true);
+  const cp = await loadCallControlPlane(config, true, { strict: true });
   const network = await getCallNetworkBundle(config);
   // Probe readiness for each provider id (no DB writes).
   const readiness: Record<string, boolean> = {};
@@ -299,7 +299,7 @@ adminCallsRouter.get('/probe/:workspace_id', async (req, res) => {
 // ────────────────────────────────────────────────────────────────────────
 adminCallsRouter.get('/agora', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
-  const cfg = await loadAgoraConfig(config, true);
+  const cfg = await loadAgoraConfig(config, true, { strict: true });
   res.json({ agora: toPublicView(cfg) });
 });
 
@@ -342,7 +342,7 @@ adminCallsRouter.put('/agora', async (req, res) => {
 // ────────────────────────────────────────────────────────────────────────
 adminCallsRouter.get('/livekit', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
-  const cfg = await loadLiveKitConfig(config, true);
+  const cfg = await loadLiveKitConfig(config, true, { strict: true });
   res.json({ livekit: toLiveKitPublicView(cfg) });
 });
 
@@ -415,7 +415,7 @@ adminCallsRouter.put('/livekit', async (req, res) => {
 adminCallsRouter.post('/livekit/test', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
   try {
-    const cfg = await loadLiveKitConfig(config, true);
+    const cfg = await loadLiveKitConfig(config, true, { strict: true });
     if (!cfg.enabled) {
       return res.status(400).json({ ok: false, error: 'LiveKit is disabled. Enable it first.' });
     }

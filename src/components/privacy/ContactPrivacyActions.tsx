@@ -6,7 +6,7 @@
  * Delete: re-auth REQUIRED by backend, plus typed confirmation.
  */
 import { useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import { useCreatePrivacyJob, usePrivacyJobs } from '@/hooks/usePrivacyJobs';
@@ -51,8 +51,8 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
         scope: { include_notes: false },
       });
       toast({ title: t('privacy.toast.exportQueued'), description: t('privacy.toast.exportQueuedDesc') });
-    } catch (e: any) {
-      toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('privacy.toast.failed'), description: (e as Error)?.message, variant: 'destructive' });
     }
   };
 
@@ -74,8 +74,8 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
       });
       toast({ title: t('privacy.toast.deleteQueued'), description: t('privacy.toast.deleteQueuedDesc') });
       setDeleteOpen(false);
-    } catch (e: any) {
-      toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('privacy.toast.failed'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
       setReauthToken(null);
     }
@@ -105,7 +105,7 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
 
         {lastJob && (
           <div className="text-xs text-muted-foreground flex items-center gap-2">
-            {t('privacy.contact.lastJob', { action: t(`privacy.action.${lastJob.action}` as any) })}
+            {t('privacy.contact.lastJob', { action: t(`privacy.action.${lastJob.action}` as TranslationKey) })}
             <PrivacyJobStatusBadge status={lastJob.status} />
           </div>
         )}

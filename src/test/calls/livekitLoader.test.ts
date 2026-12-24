@@ -23,7 +23,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); delete window.LivekitClient; });
 
-const client = { Room: class {} };
+const client = { Room: class {} } as unknown as Window['LivekitClient'];
 
 it.each([
   ['the script did not load', 'error', undefined, 'livekit_client_load_failed'],

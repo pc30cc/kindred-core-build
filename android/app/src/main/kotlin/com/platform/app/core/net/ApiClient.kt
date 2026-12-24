@@ -1147,6 +1147,7 @@ class ApiClient(
         val workspace_id: String,
         val recipient_id: String,
         val body: String,
+        val client_message_id: String,
         val attachment_id: String? = null,
     )
 
@@ -1154,12 +1155,13 @@ class ApiClient(
         workspaceId: String,
         recipientId: String,
         body: String,
+        clientMessageId: String,
         attachmentId: String?,
     ) {
         build(
             HttpMethod.Post,
             "/api/team-chat/messages",
-            body = TeamMessageBody(workspaceId, recipientId, body, attachmentId),
+            body = TeamMessageBody(workspaceId, recipientId, body, clientMessageId, attachmentId),
         ).orThrow()
     }
 

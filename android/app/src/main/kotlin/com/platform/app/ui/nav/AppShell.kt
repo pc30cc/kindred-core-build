@@ -226,11 +226,14 @@ fun AppShell(
     // from another tab counts the new workspace's Open queue at once.
     //
     // Removed from the last workspace they had, the operator is left with
-    // none: its rows leave the screen, and what was opened from them with it.
+    // none: the rows of every tab go, and what was opened from them with
+    // them. The screens themselves only bind to a workspace.
     LaunchedEffect(workspace?.id) {
         val id = workspace?.id
         if (id != null) conversations.bind(id)
-        else if (conversations.unbind()) AppTab.entries.forEach(navigator::popToRoot)
+        else if (listOf(conversations, colleagues, contacts, email, visitors, analytics).count { it.unbind() } > 0) {
+            AppTab.entries.forEach(navigator::popToRoot)
+        }
     }
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val plan by appState.entitlements.collectAsStateWithLifecycle()

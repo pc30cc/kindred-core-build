@@ -2,7 +2,9 @@
  * Phase 8C — Workspace overrides for call channel role permissions.
  *
  * Each cell shows three states: "inherit" (platform default), "allow",
- * "deny". Switching to inherit clears the workspace override row.
+ * "deny". Switching to inherit clears the workspace override row. A fixed
+ * cell (shared/callPermissions.ts: what the owner and admins may always do,
+ * what a viewer never can) says its value and cannot be changed.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -19,6 +21,7 @@ import type { CallPermissionKey, RoleSlug } from '@/lib/admin-calls-api';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
+import { fixedCallPermission } from '../../../shared/callPermissions';
 
 type Tri = 'inherit' | 'allow' | 'deny';
 
@@ -150,6 +153,14 @@ export function WorkspaceRolePermissionsCard({ workspaceId }: { workspaceId: str
                     const tri = readTri(data.workspace[r][p]);
                     const platformValue = data.platform[r][p];
                     const cellKey = `${r}::${p}`;
+                    const fixed = fixedCallPermission(r, p);
+                    if (fixed !== null) {
+                      return (
+                        <td key={r} className="px-2 py-2 text-center text-[11px] text-muted-foreground">
+                          {t(fixed ? 'settings.providersPage.permissions.always' : 'settings.providersPage.permissions.never')}
+                        </td>
+                      );
+                    }
                     return (
                       <td key={r} className="px-2 py-2 text-center">
                         <Button

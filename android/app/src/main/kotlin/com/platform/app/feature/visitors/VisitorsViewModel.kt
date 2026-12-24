@@ -2,6 +2,7 @@ package com.platform.app.feature.visitors
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.LiveVisitor
 import com.platform.app.core.model.VisitorMapConfig
 import com.platform.app.core.model.VisitorMarker
@@ -157,7 +158,7 @@ data class VisitorHistoryState(
 class VisitorsViewModel(
     private val api: ServerApi,
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow(VisitorsState())
     val state: StateFlow<VisitorsState> = _state.asStateFlow()
@@ -185,6 +186,15 @@ class VisitorsViewModel(
         _state.value = VisitorsState()
         _history.value = null
         refresh()
+    }
+
+    override fun unbind(): Boolean {
+        if (workspaceId == null) return false
+        workspaceId = null
+        historyJob?.cancel()
+        _state.value = VisitorsState()
+        _history.value = null
+        return true
     }
 
     /**
@@ -259,7 +269,7 @@ class VisitorsViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (_state.value.visitors.isEmpty()) _state.update { it.copy(loading = false, failed = true) }
+            if (workspaceId == ws && _state.value.visitors.isEmpty()) _state.update { it.copy(loading = false, failed = true) }
         }
     }
 

@@ -9070,7 +9070,7 @@ export type Database = {
           id: string
           message_id: string
           size_bytes: number | null
-          storage_key: string
+          storage_key: string | null
           workspace_id: string
         }
         Insert: {
@@ -9081,7 +9081,7 @@ export type Database = {
           id?: string
           message_id: string
           size_bytes?: number | null
-          storage_key: string
+          storage_key?: string | null
           workspace_id: string
         }
         Update: {
@@ -9092,7 +9092,7 @@ export type Database = {
           id?: string
           message_id?: string
           size_bytes?: number | null
-          storage_key?: string
+          storage_key?: string | null
           workspace_id?: string
         }
         Relationships: [

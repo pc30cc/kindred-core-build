@@ -26,7 +26,7 @@
  * interactive OAuth consent flow here). Re-verify on first live test.
  */
 
-import { ImapFlow, type FetchMessageObject } from 'imapflow';
+import { ImapFlow, type FetchMessageObject, type MessageAddressObject, type MessageEnvelopeObject } from 'imapflow';
 import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { YahooError } from '../../../server/services/channels/yahoo/types.js';
@@ -222,6 +222,8 @@ export interface YahooParsedMessage {
    */
   date: string | null;
   attachments: YahooAttachmentRef[];
+  /** The parser refused the mail (its header is past any sane size, say): only who sent it and when is known. */
+  unreadable?: boolean;
 }
 
 function flattenAddresses(addr: AddressObject | AddressObject[] | undefined): string[] {
@@ -270,6 +272,29 @@ export function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt
       contentId: att.cid || att.contentId || null,
       content: att.content,
     })),
+  };
+}
+
+/** What is known of a mail without its content: the server's envelope of it. */
+function unreadableMessage(uid: number, envelope: MessageEnvelopeObject | undefined, receivedAt?: Date | string): YahooParsedMessage {
+  const addresses = (list: MessageAddressObject[] | undefined) => (list ?? []).flatMap((a) => (a.address ? [a.address] : []));
+  return {
+    uid,
+    messageIdHeader: envelope?.messageId || null,
+    inReplyTo: envelope?.inReplyTo || null,
+    references: [],
+    subject: withoutNul(envelope?.subject) || null,
+    fromAddress: addresses(envelope?.from)[0] || null,
+    replyToAddresses: addresses(envelope?.replyTo),
+    toAddresses: addresses(envelope?.to),
+    ccAddresses: [],
+    bccAddresses: [],
+    textBody: null,
+    htmlBody: null,
+    snippet: null,
+    date: toIsoDate(receivedAt),
+    attachments: [],
+    unreadable: true,
   };
 }
 
@@ -387,7 +412,17 @@ async function readNewMail(
       const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
       const source = message ? message.source : undefined;
       if (source) {
-        result.messages.push(toYahooParsedMessage(uid, await simpleParser(source), head.internalDate));
+        const parsed = await simpleParser(source).catch((err: Error) => {
+          console.error(`[yahoo] a mail could not be parsed (uid ${uid}):`, err?.message || err);
+          return null;
+        });
+        if (parsed) {
+          result.messages.push(toYahooParsedMessage(uid, parsed, head.internalDate));
+        } else {
+          // It would be refused again by every poll: the folder goes on past it.
+          const envelope = head.envelope ?? (await client.fetchOne(String(uid), { envelope: true, uid: true }, { uid: true }) || undefined)?.envelope;
+          result.messages.push(unreadableMessage(uid, envelope, head.internalDate));
+        }
         bytes += size || source.byteLength;
       } else {
         assertConnected(client);

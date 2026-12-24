@@ -53,6 +53,7 @@ import {
 } from './gmailLive.js';
 import { TABLE_FOLDERS, type EmailFolder, type MailFolderSummary, type SystemFolder } from './folders.js';
 import { cutText } from '../../../shared/cutText.js';
+import { operatorLocale, type OperatorLocale } from '../operatorLocale.js';
 
 /** A mailbox provider the inbox can serve; `?provider=` on every `/api/email-inbox` route. */
 export type EmailProvider = 'gmail' | 'yahoo';
@@ -93,6 +94,8 @@ export interface EmailAttachmentView {
    * buckets, and survives a provider or CDN change without anything stored.
    */
   downloadPath: string;
+  /** The mail had this file and it could not be stored: `filename` says so, and there is nothing to download. */
+  missing?: boolean;
 }
 
 interface EmailThreadRow {
@@ -118,9 +121,33 @@ interface EmailAttachmentRow {
   filename: string;
   content_type: string | null;
   size_bytes: number | null;
-  storage_key: string;
+  /** Null since migration 414 for a file of the mail that could not be stored. */
+  storage_key: string | null;
   content_id: string | null;
 }
+
+/** `delivery_error` of a received mail whose content could not be stored: the row stands for it. */
+export const CONTENT_NOT_STORED = 'content_not_stored';
+
+/**
+ * What the thread says where something of a received mail is missing. The
+ * server writes it, in the reader's language, because every app prints a
+ * message's text and a file's name as they come.
+ */
+const MISSING_TEXT: Record<OperatorLocale, { mail: string; file: (name: string) => string }> = {
+  fa: {
+    mail: 'این ایمیل ذخیره نشد. برای خواندن آن صندوق یاهو میل را باز کنید.',
+    file: (name) => `${name} (ذخیره نشد)`,
+  },
+  en: {
+    mail: 'This email could not be saved here. Open the Yahoo mailbox to read it.',
+    file: (name) => `${name} (not saved)`,
+  },
+  tr: {
+    mail: 'Bu e-posta buraya kaydedilemedi. Okumak için Yahoo posta kutusunu açın.',
+    file: (name) => `${name} (kaydedilemedi)`,
+  },
+};
 
 interface EmailMessageRow {
   id: string;
@@ -319,11 +346,13 @@ async function resolveAttachmentUrls(
   config: ServerConfig,
   workspaceId: string,
   attachments: EmailAttachmentRow[],
+  missing: (typeof MISSING_TEXT)[OperatorLocale],
 ): Promise<EmailAttachmentView[]> {
   return Promise.all(
     attachments.map(async (a) => ({
       id: a.id,
-      filename: a.filename,
+      filename: a.storage_key ? a.filename : missing.file(a.filename),
+      ...(a.storage_key ? {} : { missing: true }),
       contentType: a.content_type,
       sizeBytes: a.size_bytes,
       contentId: a.content_id,
@@ -331,7 +360,7 @@ async function resolveAttachmentUrls(
       // workspace/<id>/attachments/email/ migration may still carry the old
       // key shape until backfilled — the storage service recognizes that
       // legacy shape automatically (see server/services/storage/keys.ts).
-      url: await getFileUrl(config, workspaceId, a.storage_key).catch(() => null),
+      url: a.storage_key ? await getFileUrl(config, workspaceId, a.storage_key).catch(() => null) : null,
       downloadPath: `/api/email-inbox/${encodeURIComponent(workspaceId)}/attachments/${encodeURIComponent(a.id)}/file`,
     })),
   );
@@ -403,6 +432,8 @@ export async function getThread(
   provider?: EmailProvider,
   /** The folder it was opened from (Gmail): Spam, Trash and Drafts show their own messages. */
   folder?: EmailFolder,
+  /** Whose language the server's own words in the thread are in. */
+  readerId?: string | null,
 ): Promise<{ thread: EmailThreadSummary; messages: EmailMessageView[] }> {
   const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
   if (mailbox.provider === 'gmail') {
@@ -446,6 +477,9 @@ export async function getThread(
     }
   }
 
+  const incomplete = messageRows.some((m) => m.delivery_error === CONTENT_NOT_STORED)
+    || [...attachmentsByMessage.values()].flat().some((a) => !a.storage_key);
+  const missing = MISSING_TEXT[incomplete ? await operatorLocale(config, readerId) : 'en'];
   const views: EmailMessageView[] = await Promise.all(
     messageRows.map(async (m) => ({
       id: m.id,
@@ -456,14 +490,14 @@ export async function getThread(
       toAddresses: m.to_addresses,
       ccAddresses: m.cc_addresses,
       bccAddresses: m.bcc_addresses,
-      textBody: m.text_body,
+      textBody: m.delivery_error === CONTENT_NOT_STORED ? missing.mail : m.text_body,
       htmlBody: m.html_body,
       snippet: m.snippet,
       isRead: m.is_read,
       deliveryStatus: m.delivery_status,
-      deliveryError: m.delivery_error,
+      deliveryError: m.delivery_error === CONTENT_NOT_STORED ? null : m.delivery_error,
       sentAt: m.sent_at,
-      attachments: await resolveAttachmentUrls(config, workspaceId, attachmentsByMessage.get(m.id) ?? []),
+      attachments: await resolveAttachmentUrls(config, workspaceId, attachmentsByMessage.get(m.id) ?? [], missing),
     })),
   );
 

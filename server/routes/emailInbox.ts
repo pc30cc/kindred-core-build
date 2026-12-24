@@ -171,7 +171,7 @@ emailInboxRouter.get('/:workspaceId/threads/:threadId', async (req, res) => {
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
-    const result = await getThread(serverConfigOf(req), workspaceId, threadId, provider, folder);
+    const result = await getThread(serverConfigOf(req), workspaceId, threadId, provider, folder, auth.userId);
     res.json(result);
   } catch (err) {
     sendEmailInboxError(res, err);

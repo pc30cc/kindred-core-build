@@ -119,6 +119,19 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   anew, its old checkpoint says nothing and the folder is read as at the first
   poll: its newest 25 mails, those already stored recognised by their
   Message-ID.
+- **A mail that could not be stored** holds its folder's checkpoint back when
+  the reason may pass (Core or the storage did not answer), and the next poll
+  reads it again: 12 polls at most (`worker/channels/yahooMail.ts`), counted
+  per mail in the job, next to the checkpoint. One the database can never take
+  (Core answers 422), one the parser refuses and one that ran out of tries are
+  passed; a row without content stands in the thread for each, and the Worker's
+  log names the mailbox and the UID. Text, dates and message ids are cleaned
+  by Core first, so few mails come to that.
+- **Files** follow the mail one by one, once per message, name and content id
+  (`/internal/channels/yahoo/attachment-ingest`), also when Core knew the mail
+  already. A file that ran out of tries, or that Core refuses, keeps a row
+  without a `storage_key` (migration 414), and the thread shows its name as
+  not saved.
 - **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
   and never later than now. A thread's `last_message_at` only moves forward.
 - **One row, one address.** The stored mail belongs to the

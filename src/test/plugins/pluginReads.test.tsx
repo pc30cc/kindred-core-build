@@ -134,6 +134,16 @@ describe('uninstalling a plugin', () => {
   });
 });
 
+describe("a plugin's page on a phone", () => {
+  it('scrolls its tab strip alone, and puts the button of its header under the text', async () => {
+    answers = [[/catalog|\/plugins(\?|$)/, { items: [TELEGRAM] }], [/status/, { installed: true, hasToken: false, integration: null }]];
+    show(<PluginDetailPage />);
+    const strip = await screen.findByRole('tablist');
+    expect(strip).toHaveClass('max-w-full', 'overflow-x-auto', 'justify-start');
+    expect(document.querySelector('[data-hero-tools]')).toHaveClass('w-full', 'sm:w-auto');
+  });
+});
+
 describe('the Meta app secret', () => {
   const token = 'EAAG'.repeat(8);
   it.each([

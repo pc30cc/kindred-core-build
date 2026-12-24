@@ -143,7 +143,8 @@ export default function PluginDetailPage() {
           </div>
           <p className="mt-1 text-sm text-muted-foreground">{description}</p>
         </div>
-        <div data-hero-tools className="flex items-center gap-2">
+        {/* On a phone the button takes a line of its own: beside the text it left the text a column of a word per line. */}
+        <div data-hero-tools className="flex w-full items-center gap-2 sm:w-auto">
           {item.installed ? (
             <Button
               variant="ghost"
@@ -179,7 +180,8 @@ export default function PluginDetailPage() {
 
       {(pluginId === 'telegram' || pluginId === 'bale' || pluginId === 'whatsapp' || pluginId === 'instagram' || pluginId === 'x') && !blocked ? (
         <Tabs defaultValue="connection" className="space-y-4" dir={dir}>
-          <TabsList>
+          {/* The strip scrolls in its own place, never the page with it. */}
+          <TabsList className="max-w-full justify-start overflow-x-auto [scrollbar-width:none]">
             <TabsTrigger value="connection">{t('plugins.tab.connection')}</TabsTrigger>
             {supportsBotProfile && <TabsTrigger value="branding">{t('plugins.tab.branding')}</TabsTrigger>}
             <TabsTrigger value="messages">{t('plugins.tab.messages')}</TabsTrigger>

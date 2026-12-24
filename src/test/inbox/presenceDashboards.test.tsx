@@ -279,6 +279,13 @@ describe('the operator\'s own status', () => {
     fireEvent.click(document.querySelector('button')!);
     expect(document.querySelector('[data-my-status-menu]')).toBeNull();
   });
+
+  it('has no "What\'s new?" entry: there is no such page to open', async () => {
+    mountWith(<UserMenu />);
+    fireEvent.click(screen.getAllByRole('button')[0]);
+    await screen.findByText(en.nav.manageAccount);
+    expect(screen.queryByText("What's new?")).toBeNull();
+  });
 });
 
 describe('the Overview\'s conversation pills', () => {
@@ -309,6 +316,15 @@ describe('the Overview\'s conversation pills', () => {
     expect(pill('data-auto-closed')!.getAttribute('title')).toContain('Not counted as resolved');
     // Every chat channel closes for quiet (migration 286), not only the widget.
     expect(pill('data-auto-closed')!.getAttribute('title')).toContain('Conversations (any channel) the system closed');
+  });
+
+  it('links only to what the member may open', async () => {
+    state.role = 'agent';
+    state.conversations = [];
+    mountWith(<OverviewPage />);
+    await waitFor(() => expect(pill('data-resolved')).not.toBeNull());
+    const links = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(new Set(links)).toEqual(new Set(['/acme/inbox', '/acme/knowledge-base', '/acme/team']));
   });
 
   it('no automatic close: no pill', async () => {

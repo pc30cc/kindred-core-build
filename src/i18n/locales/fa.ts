@@ -1018,7 +1018,6 @@ const fa: TranslationKeys = {
     workspaceSettings: 'تنظیمات فضای کاری',
     inviteOperator: 'دعوت از اپراتور',
     getHelp: 'دریافت کمک',
-    whatsNew: 'تازه‌ها',
     search: 'جستجو',
   },
   public: {

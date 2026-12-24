@@ -1016,7 +1016,6 @@ const en = {
     workspaceSettings: 'Workspace settings',
     inviteOperator: 'Invite an operator',
     getHelp: 'Get help',
-    whatsNew: "What's new?",
     search: 'Search',
   },
   public: {

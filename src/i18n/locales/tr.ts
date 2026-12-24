@@ -1018,7 +1018,6 @@ const tr: TranslationKeys = {
     workspaceSettings: 'Çalışma alanı ayarları',
     inviteOperator: 'Operatör davet et',
     getHelp: 'Yardım al',
-    whatsNew: 'Yenilikler',
     search: 'Ara',
   },
   public: {

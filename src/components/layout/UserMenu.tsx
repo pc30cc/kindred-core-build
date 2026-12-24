@@ -3,7 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Bell, Check, Clock, UserCog, Building2,
-  UserPlus, HelpCircle, Sparkles, LogOut, ChevronDown, ShieldCheck, Compass,
+  UserPlus, HelpCircle, LogOut, ChevronDown, ShieldCheck, Compass,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -233,10 +233,6 @@ export function UserMenu() {
               <span>{t('onboarding.menu')}</span>
             </button>
           )}
-          <button className={itemCls}>
-            <Sparkles className="h-5 w-5 text-muted-foreground" />
-            <span>{t('nav.whatsNew') || "What's new?"}</span>
-          </button>
 
           <div className="my-1 border-t border-border" />
 

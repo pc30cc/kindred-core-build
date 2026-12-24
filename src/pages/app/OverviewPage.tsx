@@ -268,7 +268,7 @@ export default function OverviewPage() {
     ...(contactsInPlan
       ? [{ label: tr('dashboard.statContacts'), value: contactUsed, icon: Users, accent: 'amber' as AiAccent, path: '/contacts' }]
       : []),
-    { label: tr('dashboard.statTeamOnline'), value: teamOnline, icon: ShieldCheck, accent: 'rose', path: '/settings/team' },
+    { label: tr('dashboard.statTeamOnline'), value: teamOnline, icon: ShieldCheck, accent: 'rose', path: '/team' },
   ];
 
   const recent = list.slice(0, 6);
@@ -310,9 +310,9 @@ export default function OverviewPage() {
         <div data-hero-actions className={cn('relative flex flex-wrap gap-2', canSeeBilling && 'mt-5')}>
           {[
             { label: tr('dashboard.openInbox'), icon: Inbox, path: '/inbox', accent: 'emerald' as AiAccent, hidden: !inboxOk },
-            { label: tr('dashboard.manageContacts'), icon: Users, path: '/contacts', accent: 'amber' as AiAccent },
+            { label: tr('dashboard.manageContacts'), icon: Users, path: '/contacts', accent: 'amber' as AiAccent, hidden: !contactsInPlan },
             { label: tr('dashboard.manageKb'), icon: BookOpen, path: '/knowledge-base', accent: 'cyan' as AiAccent },
-            { label: tr('dashboard.aiAgent'), icon: Bot, path: '/ai-agent', accent: 'violet' as AiAccent },
+            { label: tr('dashboard.aiAgent'), icon: Bot, path: '/ai-agent', accent: 'violet' as AiAccent, hidden: !sections.visible('aiAgent') },
           ].filter((a) => !a.hidden).map((a) => (
             <Link
               key={a.label}

@@ -389,15 +389,27 @@ const APPROVE_ERRORS: Record<string, [string, number]> = {
   billing_account_currency_mismatch: ['CURRENCY_CHANGED', 409],
 };
 
+/** What an approved request was credited with, and its receipt; null for what cannot be read. */
+async function bookedFor(config: ServerConfig, requestId: string, ledgerId: string | null): Promise<{ net_minor: number | null; receipt_number: string | null }> {
+  const sb = getServiceClient(config);
+  const [request, entry] = await Promise.all([
+    sb.from(TABLE).select('net_minor').eq('id', requestId).maybeSingle(),
+    ledgerId ? sb.from('billing_account_ledger').select('receipt_number').eq('id', ledgerId).maybeSingle() : null,
+  ]);
+  const net = Number(asRecord(request.data).net_minor);
+  return { net_minor: Number.isSafeInteger(net) && net > 0 ? net : null, receipt_number: str(asRecord(entry?.data).receipt_number) };
+}
+
 /**
  * Credits the wallet with `netMinor` (default: what was asked for), plus its
  * receipt. The admin may credit a different amount when the transfer did not
- * match; VAT is recomputed on it. Idempotent.
+ * match; VAT is recomputed on it. Idempotent: a request that is approved
+ * already is answered `replayed`, with what was credited for it then.
  */
 export async function approveCardTransfer(
   config: ServerConfig,
   input: { requestId: string; adminId: string; netMinor?: number; ipAddress?: string | null },
-): Promise<{ replayed: boolean; ledger_id: string | null; receipt_number: string | null; balance_minor: number | null }> {
+): Promise<{ replayed: boolean; ledger_id: string | null; receipt_number: string | null; balance_minor: number | null; net_minor: number | null }> {
   const sb = getServiceClient(config);
   const { data: reqRow, error: readError } = await sb.from(TABLE).select(COLUMNS).eq('id', input.requestId).maybeSingle();
   if (readError) dbFail(readError, 'approve read');
@@ -449,11 +461,13 @@ export async function approveCardTransfer(
       ip_address: input.ipAddress ?? null,
     }).catch(() => undefined);
   }
+  const booked = replayed ? await bookedFor(config, input.requestId, str(result.ledger_id)) : null;
   return {
     replayed,
     ledger_id: str(result.ledger_id),
-    receipt_number: str(result.receipt_number),
+    receipt_number: booked ? booked.receipt_number : str(result.receipt_number),
     balance_minor: typeof result.balance_minor === 'number' ? result.balance_minor : null,
+    net_minor: booked ? booked.net_minor : charge.net,
   };
 }
 

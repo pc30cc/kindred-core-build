@@ -5061,6 +5061,8 @@ const fa: TranslationKeys = {
         approveCredit: 'مبلغ شارژ (تومان، بدون مالیات)',
         approveConfirm: 'شارژ کیف پول',
         approved: 'شارژ شد — رسید {{receipt}}',
+        alreadyApproved: 'این درخواست پیش‌تر تأیید شده بود: {{amount}} شارژ شد — رسید {{receipt}}',
+        alreadyApprovedPlain: 'این درخواست پیش‌تر تأیید شده بود و اکنون چیزی شارژ نشد.',
         rejectTitle: 'رد این فیش',
         rejectReason: 'دلیل (به فضای کاری نشان داده می‌شود)',
         rejectConfirm: 'رد فیش',

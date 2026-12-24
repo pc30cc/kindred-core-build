@@ -5065,6 +5065,8 @@ const tr: TranslationKeys = {
         approveCredit: 'Yüklenecek tutar (Toman, KDV hariç)',
         approveConfirm: 'Cüzdanı yükle',
         approved: 'Yüklendi — makbuz {{receipt}}',
+        alreadyApproved: 'Bu talep zaten onaylanmıştı: {{amount}} yüklendi — makbuz {{receipt}}',
+        alreadyApprovedPlain: 'Bu talep zaten onaylanmıştı. Şimdi yeni bir yükleme yapılmadı.',
         rejectTitle: 'Bu dekontu reddet',
         rejectReason: 'Neden (çalışma alanına gösterilir)',
         rejectConfirm: 'Reddet',

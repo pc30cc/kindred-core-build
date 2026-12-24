@@ -5079,6 +5079,8 @@ const en = {
         approveCredit: 'Credit (Toman, before VAT)',
         approveConfirm: 'Credit the wallet',
         approved: 'Credited — receipt {{receipt}}',
+        alreadyApproved: 'Already approved: {{amount}} was credited — receipt {{receipt}}',
+        alreadyApprovedPlain: 'This request was already approved. Nothing was credited now.',
         rejectTitle: 'Reject this receipt',
         rejectReason: 'Reason (shown to the workspace)',
         rejectConfirm: 'Reject',

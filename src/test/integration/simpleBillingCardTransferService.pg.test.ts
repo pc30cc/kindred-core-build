@@ -245,6 +245,9 @@ suite('card-to-card service against the real chain', () => {
     const row = await one(`SELECT net_minor, tax_minor FROM public.billing_card_transfers WHERE id = $1`, [other.id]);
     expect([Number(row.net_minor), Number(row.tax_minor)]).toEqual([3_000_000, 300_000]);
     expect(r2.balance_minor).toBe(8_000_000);
+    // Approved again with another amount: nothing is credited, and the answer names what was.
+    await expect(svc.approveCardTransfer(config, { requestId: other.id, adminId: admin, netMinor: 4_000_000 }))
+      .resolves.toMatchObject({ replayed: true, net_minor: 3_000_000, receipt_number: r2.receipt_number });
     expect(await codeOf(svc.approveCardTransfer(config, { requestId: randomUUID(), adminId: admin }))).toBe('CARD_TRANSFER_NOT_FOUND');
   });
 

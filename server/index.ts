@@ -147,6 +147,7 @@ import { startAiCatalogCheckTicker } from './services/ai/catalogSync.js';
 import { startSourceRefreshTicker } from './services/ai-agent/sourceRefreshTicker.js';
 import { startTeamCallTicker } from './services/teamCallTicker.js';
 import { startAppReviewVisitorsTicker } from './services/appReview/visitorsTicker.js';
+import { startExpiredRowsCleanup } from './services/expiredRowsCleanup.js';
 import { startDatabaseBackupScheduler } from './services/backup/databaseBackup.js';
 import { invalidateManifestCache, getManifestDiagnostics } from './services/widget/manifest.js';
 import { widgetCorsMiddleware } from './middleware/widgetCors.js';
@@ -1075,6 +1076,10 @@ const httpServer = app.listen(config.port, () => {
   // account may sign in (migration 248). See
   // server/services/appReview/visitorsTicker.ts.
   startAppReviewVisitorsTicker(config);
+
+  // Sessions, tokens and verification codes that expired are deleted once a
+  // day (leased). See server/services/expiredRowsCleanup.ts.
+  startExpiredRowsCleanup(config);
 
   // Scheduled database backups from Super Admin → Database → Backup (checked
   // every 5 min). A no-op until a schedule is switched on there. See

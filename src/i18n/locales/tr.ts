@@ -885,7 +885,7 @@ const tr: TranslationKeys = {
     acceptTerms: 'Şartları ve koşulları kabul ediyorum',
     mustAcceptTerms: 'Şartları ve koşulları kabul etmelisiniz',
     otpTitle: 'E-postanızı doğrulayın',
-    otpDesc: 'E-postanıza gönderdiğimiz 6 haneli kodu girin.',
+    otpDesc: 'E-postanıza gönderdiğimiz kodu girin.',
     otpVerifyButton: 'Kodu doğrula',
     otpVerifyNow: 'Kodla doğrula',
     otpResend: 'Kodu yeniden gönder',
@@ -7568,8 +7568,8 @@ const tr: TranslationKeys = {
         description: 'Etkin amaçlar:',
       },
       banner: {
-        title: 'Etkin değil — hiçbir tüketici bağlı değil',
-        description: 'Bu alt sistem üretimde hiçbir şey göndermez. Buradaki ayarlar yalnızca gelecekteki bir entegrasyon öncesinde politika değerlerini sıkılaştırabilir; tek başına bir amacı etkinleştiremez.',
+        title: 'Hiçbir amaç etkin değil',
+        description: 'Hiçbir amaç etkin değilken kod gönderilmez. Bir amaç, anahtarı açıkken ve bu kurulumda onu kullanan bir özellik varken etkindir.',
       },
       readiness: {
         title: 'Sistem durumu',

@@ -20,6 +20,10 @@ type PgTestClient = PgQueryable & { connect(): Promise<void>; end(): Promise<voi
 const HASH = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo';
 
 let db: PgTestClient;
+let regionBefore = 'multi';
+
+/** The edition the seed writes for (platform_edition()). */
+const setRegion = (mode: string) => db.query('UPDATE public.platform_settings SET region_mode = $1', [mode]);
 
 async function one<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T> {
   const { rows } = await db.query(sql, params);
@@ -31,7 +35,8 @@ async function cleanUp() {
     DELETE FROM public.workspaces WHERE slug = 'ws_appreview';
     DELETE FROM public.accounts WHERE slug = 'acc_appreview';
     DELETE FROM public.profiles
-     WHERE email IN ('apple@webyar.ai', 'emma.wilson@demo.webyar.ai', 'daniel.carter@demo.webyar.ai');
+     WHERE email IN ('apple@webyar.ai', 'emma.wilson@demo.webyar.ai', 'daniel.carter@demo.webyar.ai',
+                     'emma.wilson@demo.respok.app', 'daniel.carter@demo.respok.app');
     DELETE FROM public.billing_plans WHERE slug = 'app-review';
   `);
 }
@@ -43,11 +48,14 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
     await db.connect();
     await ensureAuthChainInstalled(db);
     await cleanUp();
+    regionBefore = (await one<{ m: string }>('SELECT region_mode AS m FROM public.platform_settings')).m;
+    await setRegion('iran');
   }, 120_000);
 
   afterAll(async () => {
     if (!db) return;
     await cleanUp();
+    await setRegion(regionBefore);
     await db.end();
   });
 
@@ -192,6 +200,35 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
         JOIN public.workspaces w ON w.id = m.workspace_id
        WHERE w.slug = 'ws_appreview' AND p.email = 'apple@webyar.ai'`);
     expect(role.role).toBe('admin');
+  });
+
+  it('is RESPOK\'s demo in the International edition, with the same people and the same sign-in', async () => {
+    const people = () => db.query(`
+      SELECT p.id, p.email FROM public.workspace_members m
+        JOIN public.profiles p ON p.id = m.user_id JOIN public.workspaces w ON w.id = m.workspace_id
+       WHERE w.slug = 'ws_appreview' ORDER BY p.email`).then((r) => r.rows as Array<{ id: string; email: string }>);
+    const said = () => one<{ t: string }>(`
+      SELECT concat_ws(' ', w.name, (SELECT string_agg(a.name, ' ') FROM public.accounts a WHERE a.slug = 'acc_appreview'),
+               (SELECT string_agg(m.body, ' ') FROM public.conversation_messages m JOIN public.conversations c ON c.id = m.conversation_id WHERE c.workspace_id = w.id),
+               (SELECT string_agg(r.body, ' ') FROM public.canned_responses r WHERE r.workspace_id = w.id)) AS t
+        FROM public.workspaces w WHERE w.slug = 'ws_appreview'`).then((r) => r.t);
+    const before = await people();
+    expect(await said()).toContain('webyar.ai/pricing');
+
+    await setRegion('multi');
+    try {
+      const { s } = await one<{ s: { email: string; workspace_name: string } }>('SELECT public.app_review_seed() AS s');
+      expect(s).toMatchObject({ email: 'apple@webyar.ai', workspace_name: 'RESPOK Demo' });
+      const after = await people();
+      expect(after.map((p) => p.email)).toEqual(['apple@webyar.ai', 'daniel.carter@demo.respok.app', 'emma.wilson@demo.respok.app']);
+      expect(after.map((p) => p.id)).toEqual(before.map((p) => p.id));
+      const text = await said();
+      expect(text).not.toMatch(/webyar/i);
+      expect(text).toContain('respok.app/pricing');
+      expect(text).toContain('help.respok.app/');
+    } finally {
+      await setRegion('iran');
+    }
   });
 
   it('is for the service role only', async () => {

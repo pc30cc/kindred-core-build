@@ -143,7 +143,7 @@ import { widgetIdentityRouter } from './widgetIdentity.js';
 import { widgetAttachmentsRouter, attachUploadedFileToMessage, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
 import { widgetCallbacksRouter } from './widgetCallbacks.js';
 import { widgetDepartmentsRouter } from './widgetDepartments.js';
-import { departmentSupportsChannel, resolveDepartments } from '../services/calls/departments.js';
+import { departmentSupportsChannel, resolveKnownDepartments } from '../services/calls/departments.js';
 import { widgetCallInvitationsRouter } from './widgetCallInvitations.js';
 import { recordConversationEvent } from '../services/conversationEvents.js';
 import {
@@ -1952,7 +1952,7 @@ async function widgetChatDepartmentId(config: ServerConfig, workspaceId: string,
   if (!id) return null;
   try {
     const wanted = id.toLowerCase();
-    const dept = (await resolveDepartments(config, workspaceId))
+    const dept = (await resolveKnownDepartments(config, workspaceId))
       .find((d) => String(d.id).toLowerCase() === wanted && departmentSupportsChannel(d, 'chat'));
     return dept ? String(dept.id) : null;
   } catch {

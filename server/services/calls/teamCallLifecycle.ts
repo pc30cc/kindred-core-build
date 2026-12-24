@@ -484,15 +484,21 @@ async function completeTeamCall(config: ServerConfig, row: TeamCallRow, ender: E
  * Either member hangs up: before an answer it is the caller's cancel or the
  * callee's decline; after it, the call is completed for both. Idempotent: a
  * call already over is answered as it is.
+ *
+ * A caller's hang-up that meets the answer on its way ends the answered call:
+ * the caller has left, so nobody else would. The callee's does not: a decline
+ * on one of their devices leaves the call another of them answered.
  */
 export async function hangUpTeamCall(config: ServerConfig, row: TeamCallRow, userId: string): Promise<TeamCallMove> {
   const meta = readTeamCallMeta(row);
+  let answered = row;
   if (row.state === 'ringing') {
-    return meta.caller_user_id === userId
-      ? cancelTeamCall(config, row, userId)
-      : declineTeamCall(config, row, userId);
+    if (meta.caller_user_id !== userId) return declineTeamCall(config, row, userId);
+    const cancelled = await cancelTeamCall(config, row, userId);
+    if (cancelled.moved) return cancelled;
+    answered = cancelled.row;
   }
-  return completeTeamCall(config, row, { by: 'operator', userId, reason: 'operator_ended' });
+  return completeTeamCall(config, answered, { by: 'operator', userId, reason: 'operator_ended' });
 }
 
 /**

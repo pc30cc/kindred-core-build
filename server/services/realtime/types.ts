@@ -279,6 +279,9 @@ export function isVisitorsChannel(channel: string, workspaceId: string): boolean
  * is hidden or closed. Centrifugo's presence API over this channel is the
  * primary source of truth for "who is connected right now" — PostgreSQL is
  * only a fallback. Widget/visitor tokens MUST NEVER be issuable here.
+ *
+ * It also carries the call centre's events, ids only (callCenter/realtime.ts):
+ * its members are the workspace's, of any role.
  */
 export function buildOperatorPresenceChannelName(workspaceId: string): string {
   return `ws:${workspaceId}:operators`;

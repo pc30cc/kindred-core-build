@@ -48,6 +48,11 @@ export async function getDeploymentMode(config: ServerConfig): Promise<Centrifug
   return resolveDeploymentMode(cfg.centrifugo);
 }
 
+/** The registry an edit starts from: read now, never a cached or a default one. */
+async function storedNodes(config: ServerConfig): Promise<CentrifugoNode[]> {
+  return normalizeNodes((await readRealtimeConfig(config)).centrifugo?.nodes);
+}
+
 async function writeNodes(config: ServerConfig, nodes: CentrifugoNode[]): Promise<CentrifugoNode[]> {
   const cfg = await readRealtimeConfig(config);
   await saveRealtimeConfig(config, {
@@ -68,7 +73,7 @@ function slugId(name: string): string {
 }
 
 export async function addNode(config: ServerConfig, input: NodeInput): Promise<CentrifugoNode[]> {
-  const nodes = await listNodes(config);
+  const nodes = await storedNodes(config);
   const id = (input.id?.trim() || slugId(input.name?.trim() || `rt-node-${nodes.length + 1}`));
   if (nodes.some((n) => n.id === id)) throw new Error(`Node id "${id}" already exists`);
   const now = new Date().toISOString();
@@ -94,7 +99,7 @@ export async function updateNode(
   id: string,
   patch: Partial<NodeInput>
 ): Promise<CentrifugoNode[]> {
-  const nodes = await listNodes(config);
+  const nodes = await storedNodes(config);
   const idx = nodes.findIndex((n) => n.id === id);
   if (idx === -1) throw new Error(`Node "${id}" not found`);
   const prev = nodes[idx];
@@ -124,7 +129,7 @@ export async function updateNode(
 }
 
 export async function removeNode(config: ServerConfig, id: string): Promise<CentrifugoNode[]> {
-  const nodes = await listNodes(config);
+  const nodes = await storedNodes(config);
   if (!nodes.some((n) => n.id === id)) throw new Error(`Node "${id}" not found`);
   invalidateNodeHealth(id);
   return writeNodes(config, nodes.filter((n) => n.id !== id));

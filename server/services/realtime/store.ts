@@ -8,6 +8,7 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { RuntimeSettingsReadError } from './settingsReadError.js';
 import { normalizeNodes, resolveDeploymentMode, type RealtimeProviderConfig } from './types.js';
 
 const CACHE_TTL_MS = 30_000;
@@ -22,6 +23,32 @@ const DEFAULT_CONFIG: RealtimeProviderConfig = {
   fallback_vendor: 'polling_builtin',
 };
 
+/**
+ * The stored settings for a screen that shows them or a save that merges a
+ * change into them: read now, and a failed read throws. The lenient loader
+ * below answers with something older or with the defaults instead, which a
+ * save would then write over the real settings, credentials and nodes included.
+ */
+export async function readRealtimeConfig(config: ServerConfig): Promise<RealtimeProviderConfig> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('app_runtime_config')
+    .select('value, updated_at')
+    .eq('key', RUNTIME_KEY)
+    .maybeSingle();
+
+  if (error) throw new RuntimeSettingsReadError('realtime', error.message);
+
+  // Stored shape from existing setGlobalDefaultProvider(): { provider_name, config }
+  const raw = data?.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> } | RealtimeProviderConfig | undefined;
+  const value = raw ? normalize(raw) : null;
+  const savedAt = Date.parse(String((data as { updated_at?: string } | null)?.updated_at ?? ''));
+  if (value && Number.isFinite(savedAt)) value.saved_at = savedAt;
+  cache = { value, loadedAt: Date.now() };
+  return value ?? DEFAULT_CONFIG;
+}
+
+/** For the connect and publish paths: never throws; after a failed read the last one read stands. */
 export async function loadRealtimeConfig(
   config: ServerConfig,
   forceRefresh = false
@@ -29,38 +56,14 @@ export async function loadRealtimeConfig(
   if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
     return cache.value ?? DEFAULT_CONFIG;
   }
-
   try {
     return await readRealtimeConfig(config);
   } catch (err) {
-    console.warn('[Realtime] failed to load config:', err instanceof Error ? err.message : err);
-    // The last one read stands: a read that fails once must not move every
-    // client to polling and back.
+    console.warn('[Realtime] failed to load config:', err instanceof RuntimeSettingsReadError ? err.detail : err);
+    // A read that fails once must not move every client to polling and back.
     cache = { value: cache?.value ?? null, loadedAt: Date.now() };
     return cache.value ?? DEFAULT_CONFIG;
   }
-}
-
-/**
- * The stored configuration, read now; throws when it cannot be read. For a
- * save that is built on what is stored: the default in place of an unread row
- * would be written over it.
- */
-export async function readRealtimeConfig(config: ServerConfig): Promise<RealtimeProviderConfig> {
-  const { data, error } = await getServiceClient(config)
-    .from('app_runtime_config')
-    .select('value, updated_at')
-    .eq('key', RUNTIME_KEY)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-
-  // Stored shape from existing setGlobalDefaultProvider(): { provider_name, config }
-  const raw = data?.value as { provider_name?: string; config?: Partial<RealtimeProviderConfig> & { centrifugo?: any } } | RealtimeProviderConfig | undefined;
-  const value = raw ? normalize(raw) : null;
-  const savedAt = Date.parse(String((data as { updated_at?: string } | null)?.updated_at ?? ''));
-  if (value && Number.isFinite(savedAt)) value.saved_at = savedAt;
-  cache = { value, loadedAt: Date.now() };
-  return value ?? DEFAULT_CONFIG;
 }
 
 export function invalidateRealtimeCache(): void {
@@ -92,14 +95,14 @@ export async function saveRealtimeConfig(
 }
 
 function normalize(
-  raw: { provider_name?: string; config?: any } | RealtimeProviderConfig
+  raw: { provider_name?: string; config?: Partial<RealtimeProviderConfig> } | RealtimeProviderConfig
 ): RealtimeProviderConfig {
   // Two possible shapes:
   //   (a) modern: { vendor, enabled, fallback_policy, ... }
   //   (b) legacy: { provider_name, config: { ... } }
-  let src: any = raw;
-  if (src && 'provider_name' in src) {
-    src = { vendor: src.provider_name, ...(src.config || {}) };
+  let src = raw as Omit<Partial<RealtimeProviderConfig>, 'vendor'> & { vendor?: string };
+  if (raw && 'provider_name' in raw) {
+    src = { vendor: raw.provider_name, ...(raw.config || {}) };
   }
   const vendor = (src?.vendor === 'centrifugo' || src?.vendor === 'supabase' || src?.vendor === 'disabled' || src?.vendor === 'polling_builtin')
     ? src.vendor
@@ -119,7 +122,7 @@ function normalize(
  * and no `nodes` — it normalizes to `single_memory` with an empty registry,
  * so every existing installation keeps working with zero manual changes.
  */
-function normalizeCentrifugo(raw: any): RealtimeProviderConfig['centrifugo'] {
+function normalizeCentrifugo(raw: RealtimeProviderConfig['centrifugo']): RealtimeProviderConfig['centrifugo'] {
   if (!raw || typeof raw !== 'object') return undefined;
   const nodes = normalizeNodes(raw.nodes);
   return {

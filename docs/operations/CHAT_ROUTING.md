@@ -128,7 +128,10 @@ transfer, a take-over or a claim that raced the wait's own start). Until such
 a run, those leave the flag; since 287 it no longer holds the inactivity
 close back on a conversation somebody holds. A claim that fails (a database blip) is retried
 by the ticker. If the plan cannot be read for a moment, the stored mode
-stands rather than Manual.
+stands rather than Manual. If the workspace's settings, members or
+departments cannot be read, the last answer stands (departments and members);
+with none, nothing is decided or told: a chat keeps its operator, and one
+nobody holds waits for the ticker.
 
 **Who gets it**, in this order:
 

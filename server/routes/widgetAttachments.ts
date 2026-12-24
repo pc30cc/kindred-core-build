@@ -762,13 +762,16 @@ export async function attachUploadedFileToMessage(
   visitor?: { visitorId: string | null },
 ): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string }>(
-    config, attachmentId, 'id, workspace_id, status',
+  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string; conversation_id: string | null }>(
+    config, attachmentId, 'id, workspace_id, status, conversation_id',
   );
 
   if (!row || row.workspace_id !== workspaceId) return false;
   if (row.status !== 'uploaded') return false;
   if (visitor && !isVisitorsOwnUpload(row, visitor.visitorId, legacy, true)) return false;
+  // An operator's file goes to the conversation it was uploaded in. (A
+  // visitor's may follow them into the one that took over a closed thread.)
+  if (!visitor && row.conversation_id && row.conversation_id !== conversationId) return false;
 
   // Of two messages naming one file at once, the write that found it still
   // free has it.

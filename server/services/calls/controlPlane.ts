@@ -83,25 +83,38 @@ export const DEFAULT_CALL_CONTROL_PLANE: CallControlPlaneConfig = {
 
 let cache: { value: CallControlPlaneConfig; loadedAt: number } | null = null;
 
+/** The next load reads again; the value stays as the last known one, for a read that fails. */
 export function invalidateCallControlPlaneCache(): void {
-  cache = null;
+  if (cache) cache = { value: cache.value, loadedAt: 0 };
 }
 
 // Another backend process saved it (lib/cacheBus.ts 'platform' / 'all').
 onInvalidate('platform', () => invalidateCallControlPlaneCache());
 
+/**
+ * A read that failed is not "nothing is stored". It answers with the last
+ * settings read, else the defaults (calls off), and is never kept: the next
+ * call reads again. With `strict` it throws instead: a save merges into what
+ * it reads, and the Super Admin must see what is stored.
+ */
 export async function loadCallControlPlane(
   config: ServerConfig,
   forceRefresh = false,
+  opts: { strict?: boolean } = {},
 ): Promise<CallControlPlaneConfig> {
   if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) return cache.value;
 
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
+  if (error) {
+    if (opts.strict) throw new Error(error.message);
+    console.warn('[calls] the call control plane could not be read:', error.message);
+    return cache?.value ?? { ...DEFAULT_CALL_CONTROL_PLANE };
+  }
 
   const merged: CallControlPlaneConfig = {
     ...DEFAULT_CALL_CONTROL_PLANE,
@@ -117,7 +130,7 @@ export async function saveCallControlPlane(
   next: Partial<CallControlPlaneConfig>,
 ): Promise<CallControlPlaneConfig> {
   const sb = getServiceClient(config);
-  const current = await loadCallControlPlane(config, true);
+  const current = await loadCallControlPlane(config, true, { strict: true });
   const merged: CallControlPlaneConfig = { ...current, ...next };
   const { error } = await sb
     .from('app_runtime_config')
@@ -170,17 +183,23 @@ const DEFAULT_WORKSPACE_OVERRIDES: WorkspaceCallOverrides = {
   default_video_quality: 'auto',
 };
 
+/**
+ * The workspace's own call switches; the defaults when it saved none. Throws
+ * when they cannot be read: the defaults are "on", and a workspace that
+ * turned calls off must not read as on (nor a save write them over the rest).
+ */
 export async function loadWorkspaceCallOverrides(
   config: ServerConfig,
   workspaceId: string,
 ): Promise<WorkspaceCallOverrides> {
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_provider_settings')
     .select('config, enabled')
     .eq('workspace_id', workspaceId)
     .eq('provider_type', 'call')
     .maybeSingle();
+  if (error) throw new Error(error.message);
 
   if (!data) return { ...DEFAULT_WORKSPACE_OVERRIDES };
   const cfg = (data.config as Partial<WorkspaceCallOverrides>) || {};
@@ -222,7 +241,9 @@ export async function saveWorkspaceCallOverrides(
  * Effective channel state = (platform global AND workspace setting).
  * This is the single source clients should consult for "is this channel
  * actually usable right now". UI gates and queue admission both read
- * from here so there is no chance of drift.
+ * from here so there is no chance of drift. Throws when the switches cannot
+ * be read, so that nobody stores "off" (or "on") for a workspace from an
+ * outage (the widget's snapshot is then not kept).
  */
 export interface EffectiveCallChannels {
   voice_enabled: boolean;
@@ -240,7 +261,7 @@ export async function loadEffectiveCallChannels(
   // The platform switch first (cached): while calls are off platform-wide —
   // the default — the workspace's overrides cannot change the answer, and
   // reading them anyway cost every widget bootstrap a round trip.
-  const cp = await loadCallControlPlane(config);
+  const cp = await loadCallControlPlane(config, false, { strict: !cache });
   if (!cp.enabled) {
     return {
       voice_enabled: false,

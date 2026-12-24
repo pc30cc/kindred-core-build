@@ -122,6 +122,17 @@ describe('the Email panel', () => {
     expect(input(slot('default'), e.fields.smtp_host.label).value).toBe('mail-relay');
   });
 
+  it('a refresh that failed keeps the form and what is typed into it', async () => {
+    replies.push(on('GET', '/api/admin/providers/email', state()));
+    const qc = renderPanel();
+    await waitFor(() => expect(document.querySelector('[data-email-slot="default"]')).toBeTruthy());
+    fireEvent.change(input(slot('default'), e.fields.smtp_host.label), { target: { value: 'relay-2' } });
+    await qc.refetchQueries({ queryKey: ['admin-email-providers'] });
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/admin/providers/email').length).toBe(2));
+    expect(screen.queryByText(e.loadFailed)).toBeNull();
+    expect(input(slot('default'), e.fields.smtp_host.label).value).toBe('relay-2');
+  });
+
   it('a save leaves a blank password out, and sends a typed one exactly as typed', async () => {
     replies.push(on('GET', '/api/admin/providers/email', state()));
     renderPanel();

@@ -174,3 +174,32 @@ export function flagEmoji(code: string | null | undefined): string {
   const cc = code.toUpperCase();
   return String.fromCodePoint(A + cc.charCodeAt(0) - base) + String.fromCodePoint(A + cc.charCodeAt(1) - base);
 }
+
+interface NetworkRow {
+  id: string;
+  locked_by_retention?: boolean;
+  visitor_network?: VisitorNetworkProfile | null;
+  visitor_os?: string | null;
+  visitor_device?: string | null;
+  visitor_country_code?: string | null;
+  visitor_country_name?: string | null;
+}
+
+/** Puts the visitor's network profile on conversation rows (in place), in one request. */
+export async function addVisitorNetwork(workspaceId: string, rows: NetworkRow[]): Promise<void> {
+  // A chat locked by the plan's retention shows nothing about its visitor.
+  const ids = rows.filter((c) => !c.locked_by_retention).map((c) => c.id).filter(Boolean);
+  try {
+    const netByConv = await fetchVisitorNetworkForConversations(workspaceId, ids);
+    for (const c of rows) {
+      const p = netByConv[c.id] ?? null;
+      c.visitor_network = p;
+      c.visitor_os = p?.device.os ?? null;
+      c.visitor_device = p?.device.device ?? null;
+      c.visitor_country_code = p?.geo.country_code ?? null;
+      c.visitor_country_name = p?.geo.country ?? null;
+    }
+  } catch {
+    // Enrichment is decorative for the list — never block the inbox.
+  }
+}

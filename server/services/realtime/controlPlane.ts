@@ -13,6 +13,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { RuntimeSettingsReadError } from './settingsReadError.js';
 
 const RUNTIME_KEY = 'realtime_control_plane';
 const CACHE_TTL_MS = 30_000;
@@ -165,6 +166,25 @@ function normalize(raw: unknown): RealtimeControlPlaneConfig {
   };
 }
 
+/**
+ * The stored settings for a screen that shows them or a save that merges a
+ * change into them: read now, and a failed read throws, because the defaults
+ * would clear the provider lock and every threshold.
+ */
+export async function readControlPlane(config: ServerConfig): Promise<RealtimeControlPlaneConfig> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('app_runtime_config')
+    .select('value')
+    .eq('key', RUNTIME_KEY)
+    .maybeSingle();
+  if (error) throw new RuntimeSettingsReadError('realtime control', error.message);
+  const merged = normalize(data?.value ?? {});
+  cache = { value: merged, loadedAt: Date.now() };
+  return merged;
+}
+
+/** For the connect and publish paths: never throws on a failed read. */
 export async function loadControlPlane(
   config: ServerConfig,
   forceRefresh = false,
@@ -172,21 +192,15 @@ export async function loadControlPlane(
   if (!forceRefresh && cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) {
     return cache.value;
   }
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('app_runtime_config')
-    .select('value')
-    .eq('key', RUNTIME_KEY)
-    .maybeSingle();
-  if (error) {
-    console.warn('[realtime/control-plane] load failed:', error.message);
+  try {
+    return await readControlPlane(config);
+  } catch (err) {
+    if (!(err instanceof RuntimeSettingsReadError)) throw err;
+    console.warn('[realtime/control-plane] load failed:', err.detail);
     // The last policy read stands (a lock above all), not the default.
     cache = { value: cache?.value ?? DEFAULT_CONTROL_PLANE, loadedAt: Date.now() };
     return cache.value;
   }
-  const merged = normalize(data?.value ?? {});
-  cache = { value: merged, loadedAt: Date.now() };
-  return merged;
 }
 
 export async function saveControlPlane(

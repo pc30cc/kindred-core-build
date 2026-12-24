@@ -30,7 +30,7 @@ const patchSchema = z.object({
 
 adminAdvancedRoutingRouter.get('/', async (req, res) => {
   try {
-    const policy = await loadGlobalAdvancedRouting(serverConfigOf(req));
+    const policy = await loadGlobalAdvancedRouting(serverConfigOf(req), { strict: true });
     res.json({ policy });
   } catch (e) {
     res.status(500).json({ error: (e instanceof Error && e.message) || 'failed_to_load' });

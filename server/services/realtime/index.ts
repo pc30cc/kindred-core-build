@@ -24,6 +24,7 @@ import { snapshotClusterHealth } from './nodeHealth.js';
 
 export * from './types.js';
 export { CentrifugoDriver } from './centrifugo.js';
+export { settingsErrorStatus } from './settingsReadError.js';
 export { loadRealtimeConfig, readRealtimeConfig, saveRealtimeConfig, invalidateRealtimeCache, maskedConfig } from './store.js';
 export {
   getNodeHealth,

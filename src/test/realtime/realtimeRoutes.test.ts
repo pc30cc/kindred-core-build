@@ -140,7 +140,7 @@ describe('the Super Admin\'s save', () => {
   it('writes nothing over a row it could not read', async () => {
     state.readError = 'timeout';
     const before = JSON.stringify(state.runtime);
-    expect((await call('PUT', '/admin/config', { vendor: 'polling_builtin' })).status).toBe(500);
+    expect((await call('PUT', '/admin/config', { vendor: 'polling_builtin' })).status).toBe(503);
     expect(JSON.stringify(state.runtime)).toBe(before);
   });
 });

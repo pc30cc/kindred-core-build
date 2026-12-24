@@ -131,7 +131,8 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
  * The workspace's routing settings (widget_settings, migration 278), the
  * plan's `widget_assignment_routing` (the panel shows a plan without it as
  * locked to Manual, and so does routing), and the Super Admin's global
- * advanced-routing policy.
+ * advanced-routing policy. Throws when the workspace's settings could not be
+ * read: a Manual workspace's chat is never given out on a guess.
  */
 export async function loadRoutingSettings(
   config: ServerConfig,
@@ -146,7 +147,7 @@ export async function loadRoutingSettings(
   // must not turn routing Manual, forget the chat's wait and tell the visitor
   // they are in the queue).
   let planUnreadable = false;
-  const [{ data }, planAllows, global] = await Promise.all([
+  const [stored, planAllows, global] = await Promise.all([
     // Before migration 278 only the mode is there.
     readWithColumnFallback(
       (columns) => sb.from('widget_settings').select(columns).eq('workspace_id', workspaceId).maybeSingle(),
@@ -158,15 +159,18 @@ export async function loadRoutingSettings(
       .catch(() => { planUnreadable = true; return false; }),
     loadGlobalAdvancedRouting(config),
   ]);
-  const row = data as {
+  if (stored.error) {
+    throw new Error(`routing settings unavailable: ${(stored.error as { message?: string }).message || 'read failed'}`);
+  }
+  const row = stored.data as {
     assignment_mode?: string | null;
     last_agent_routing_enabled?: boolean | null;
     last_agent_window_days?: number | null;
   } | null;
   const raw = row?.assignment_mode;
-  const stored: AssignmentMode = raw === 'round_robin' || raw === 'manual' ? raw : 'auto';
+  const mode: AssignmentMode = raw === 'round_robin' || raw === 'manual' ? raw : 'auto';
   const settings: ChatRoutingSettings = {
-    mode: planAllows || planUnreadable ? stored : 'manual',
+    mode: planAllows || planUnreadable ? mode : 'manual',
     lastAgentEnabled: row?.last_agent_routing_enabled !== false && global.last_agent_routing_enabled !== false,
     lastAgentWindowDays: clampInt(row?.last_agent_window_days, 1, 365, 30),
     generalPoolEnabled: global.general_pool_enabled !== false,
@@ -1206,7 +1210,8 @@ export async function routeConversationToOperator(
     return { outcome, assignedTo: null, ...(pick.departmentPoolOnly ? { departmentPoolOnly: true } : {}) };
   } catch (err) {
     console.warn('[chat-routing] routeConversationToOperator failed:', err instanceof Error ? err.message : err);
-    // The ticker tries again (a wait on a chat someone has by now ends there).
+    // What it needed could not be read, so nothing was decided or told: the
+    // ticker tries again (a wait on a chat somebody has by now is dropped).
     await recordWait(config, args.workspaceId, args.conversationId, 'all_busy', opts.fromTicker === true);
     return { outcome: 'error', assignedTo: null };
   }

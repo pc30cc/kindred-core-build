@@ -83,7 +83,7 @@ suite('312 — a full catalogue sync on a real database', () => {
   }
 
   beforeAll(async () => {
-    chain = await createFullChainDatabase(DSN!, `commerce_sync_310b_${Date.now()}`);
+    chain = await createFullChainDatabase(DSN!, `commerce_sync_312_${Date.now()}`);
     Object.assign(process.env, {
       DATABASE_URL: chain.url,
       PLATFORM_SIGNING_SECRET: 'signing-secret-for-this-test-only-0123456789',

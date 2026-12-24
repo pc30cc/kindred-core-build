@@ -81,6 +81,13 @@ export interface StrategyInput {
    */
   businessSignalDetected?: boolean;
   /**
+   * The knowledge was searched though nothing says the message is about the
+   * business (retrievalDecision.ts, 'open_question'). A search by meaning
+   * always has a nearest passage: a weak one is then no evidence, neither
+   * that the turn is about the business nor that its answer is uncertain.
+   */
+  openSearch?: boolean;
+  /**
    * The workspace's own settings answer this turn (the business hours set in
    * its panel, for an hours question). That is verified business data even
    * with no knowledge-base entry; knowledge-base evidence still comes first.
@@ -313,7 +320,8 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   //
   // "Does this turn need trusted business knowledge?" is answered from
   // REAL EVIDENCE the system already produced — never from phrase lists:
-  //   * retrieval surfaced at least one trusted source, or
+  //   * retrieval surfaced at least one trusted source (after an open search,
+  //     one that is more than the nearest passage: StrategyInput.openSearch), or
   //   * a genuinely semantic business signal exists (owner-configured topic
   //     matched, the visitor explicitly referred to the page, or this is a
   //     follow-up to a previously business-grounded turn).
@@ -325,8 +333,9 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   // optimization only (see BUSINESS_EVIDENCE_REASONS in ./retrievalDecision.ts).
   // A retrieval ATTEMPT is an execution signal and is deliberately not used
   // here: retrieval may be speculative. Only real evidence counts.
+  const nearestOnly = input.openSearch === true && strength === 'weak';
   const requiresBusinessKnowledge =
-    sources.length > 0
+    (sources.length > 0 && !nearestOnly)
     || input.businessSignalDetected === true;
 
   // Escalation on missing evidence happens ONLY when the owner explicitly
@@ -370,7 +379,7 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   // no verified information — without dragging in a human.
   return {
     decisionType: 'answer',
-    reason: strength === 'none' ? 'no_verified_evidence' : 'weak_evidence_only',
+    reason: strength === 'none' || nearestOnly ? 'no_verified_evidence' : 'weak_evidence_only',
     handoffRequired: false,
     handoffReason: null,
     requiresBusinessKnowledge,

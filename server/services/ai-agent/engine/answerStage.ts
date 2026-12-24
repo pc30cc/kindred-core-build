@@ -254,6 +254,7 @@ export async function runAnswerStage(
     // Semantic evidence only — a retrieval ATTEMPT never makes a turn
     // business-specific (page context alone must not force strict-KB).
     businessSignalDetected: retrieval.businessSignalDetected,
+    openSearch: retrieval.retrievalDecisionReason === 'open_question',
     answeredBySettings: answersBusinessHoursFromSettings(availability, question),
   });
   console.log('[ai-agent] strategy decision', {

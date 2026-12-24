@@ -517,7 +517,7 @@ function EmailProviderHistoryCard({ history }: { history: EmailProviderChange[] 
 
 export function AdminEmailProvidersPanel() {
   const { t } = useI18n();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: EMAIL_PROVIDERS_QUERY_KEY,
     queryFn: fetchEmailProviders,
   });

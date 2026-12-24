@@ -149,6 +149,9 @@ export default function TestCasesPage() {
   };
 
   const { run: runSave } = useOneAtATime();
+  // Every run is billed: a double click starts one (a refusal is said by the mutation's onError).
+  const { run: runOnce } = useOneAtATime();
+  const { run: seedOnce } = useOneAtATime();
   const saveMut = useMutation({
     mutationFn: async ({ id, payload }: { id?: string; payload: Partial<TestCase> }) => {
       if (id) return aiAgentApi.updateTestCase(id, payload);
@@ -244,10 +247,10 @@ export default function TestCasesPage() {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <Button variant="outline" onClick={() => seedMut.mutate()} disabled={seedMut.isPending}>
+          <Button variant="outline" onClick={() => void seedOnce(() => seedMut.mutateAsync()).catch(() => {})} disabled={seedMut.isPending}>
             <Sparkles className="h-4 w-4 me-1" /> {seedLabel}
           </Button>
-          <Button variant="outline" onClick={() => runAll.mutate()} disabled={runAll.isPending}>
+          <Button variant="outline" onClick={() => void runOnce<unknown>(() => runAll.mutateAsync()).catch(() => {})} disabled={runAll.isPending}>
             <Play className="h-4 w-4 me-1" /> {t('aiAgent.adv.testCases.runAll')}
           </Button>
           <Button onClick={() => setForm({ ...emptyForm })}>
@@ -316,7 +319,7 @@ export default function TestCasesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => runMut.mutate(c.id)}
+                          onClick={() => void runOnce(() => runMut.mutateAsync(c.id)).catch(() => {})}
                           disabled={runMut.isPending}
                           aria-label={t('aiAgent.adv.testCases.actions.run')}
                           title={t('aiAgent.adv.testCases.actions.run')}

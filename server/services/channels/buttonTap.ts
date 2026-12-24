@@ -2,9 +2,10 @@
  * What a tapped button means, on the providers whose taps come back as an id
  * (WhatsApp, Instagram).
  */
+import { cutText } from '../../../shared/cutText.js';
 import { TELEGRAM_CALLBACK_PREFIX } from './telegram/menu.js';
 
-/** How much of a button's label either provider shows (channels/providers/{whatsapp,instagram}/client.ts). */
+/** How much of a button's label either provider shows; the label is cut as they cut it (channels/providers/{whatsapp,instagram}/client.ts). */
 const SHOWN_LABEL_LENGTH = 20;
 
 /**
@@ -23,6 +24,6 @@ export function readButtonTap(id: unknown, title: unknown): { callback?: string;
   const shown = String(title ?? '').trim();
   if (!value) return shown ? { text: shown } : null;
   if (value.startsWith(TELEGRAM_CALLBACK_PREFIX)) return { callback: value };
-  const isLabel = value.slice(0, SHOWN_LABEL_LENGTH).trim() === shown;
+  const isLabel = cutText(value, SHOWN_LABEL_LENGTH).trim() === shown;
   return { text: shown && !isLabel ? shown : value };
 }

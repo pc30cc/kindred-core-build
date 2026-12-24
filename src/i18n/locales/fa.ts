@@ -9172,6 +9172,8 @@ const fa: TranslationKeys = {
         updateFailed: 'به‌روزرسانی انجام نشد',
         toolRemoved: 'ابزار حذف شد',
         toolAdded: 'ابزار اضافه شد',
+        serverAdded: 'سرور اضافه شد',
+        serverRemoved: 'سرور حذف شد',
         failed: 'انجام نشد',
       },
       internal: {
@@ -9248,7 +9250,7 @@ const fa: TranslationKeys = {
         oauth: 'ورود با OAuth',
       },
       check: {
-        endpoint_url: 'آدرس را کامل بنویسید، مثلاً https://mcp.example.com.',
+        endpoint_url: 'یک آدرس کامل https بنویسید که از اینترنت باز شود، مثلاً https://mcp.example.com.',
         auth_config: 'این سرور کلید می‌خواهد و فعلاً نمی‌شود کلیدی ذخیره کرد. آن را حذف کنید یا بدون احراز هویت دوباره اضافه کنید.',
       },
       lastError: {

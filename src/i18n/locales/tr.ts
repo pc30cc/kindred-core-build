@@ -9174,6 +9174,8 @@ const tr: TranslationKeys = {
         updateFailed: 'Güncelleme başarısız',
         toolRemoved: 'Araç kaldırıldı',
         toolAdded: 'Araç eklendi',
+        serverAdded: 'Sunucu eklendi',
+        serverRemoved: 'Sunucu kaldırıldı',
         failed: 'Başarısız',
       },
       internal: {
@@ -9250,7 +9252,7 @@ const tr: TranslationKeys = {
         oauth: 'OAuth',
       },
       check: {
-        endpoint_url: 'Adresi tam yazın, ör. https://mcp.example.com.',
+        endpoint_url: 'İnternetten açılan tam bir https adresi yazın, ör. https://mcp.example.com.',
         auth_config: 'Bu sunucu bir anahtar istiyor ve anahtarlar henüz kaydedilemiyor. Sunucuyu kaldırın ya da kimlik doğrulaması olmadan yeniden ekleyin.',
       },
       lastError: {

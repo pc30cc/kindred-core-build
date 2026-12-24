@@ -55,6 +55,7 @@ const ERROR: Record<string, TranslationKey> = {
   owner_or_admin_required: 'aiAgent.integrations.error.owner_or_admin_required',
   high_risk_confirmation_required: 'aiAgent.integrations.error.high_risk_confirmation_required',
   invalid_params: 'aiAgent.integrations.error.invalid_params',
+  address_not_public: 'aiAgent.integrations.check.endpoint_url',
   not_found: 'aiAgent.integrations.error.not_found',
   network_error: 'aiAgent.integrations.error.network_error',
 };
@@ -141,7 +142,7 @@ export default function IntegrationsPage() {
 
   const createServer = useMutation({
     mutationFn: (input: NewServerInput) => aiAgentApi.createToolServer({ workspaceId: wsId!, server_type: 'mcp', ...input }),
-    onSuccess: refreshAll,
+    onSuccess: () => { refreshAll(); toast({ title: t('aiAgent.integrations.toast.serverAdded') }); },
     onError: (e) => toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' }),
   });
 
@@ -361,6 +362,7 @@ function ServerRow({ server, onChange }: { server: ToolServerRecord; onChange: (
     try {
       await aiAgentApi.deleteToolServer(server.id);
       onChange();
+      toast({ title: t('aiAgent.integrations.toast.serverRemoved') });
     } catch (e) {
       toast({ title: t('aiAgent.integrations.toast.failed'), description: errorText(t, e), variant: 'destructive' });
     }

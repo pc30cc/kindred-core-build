@@ -22,6 +22,7 @@ import {
 import { pickTranslated } from '../../services/ai-agent/runtime/triggerRuntime.js';
 import { stepsToStore } from '../../services/ai-agent/runtime/workflowSteps.js';
 import { DEFAULT_INTERNAL_TOOLS } from '../../services/ai-agent/overview.js';
+import { isEmptyOrPublicToolAddress, isPublicToolAddress } from '../../services/ai-agent/toolAddress.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 
 export const automationRouter: Router = express.Router();
@@ -760,6 +761,7 @@ automationRouter.post('/tools', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (!(await isEmptyOrPublicToolAddress(row.config_json.url))) return res.status(400).json({ error: 'address_not_public' });
   // High-risk tools cannot be enabled at creation time
   const safeRow = { ...row, enabled: row.risk_level === 'high' ? false : !!row.enabled };
   const sb = getServiceClient(config);
@@ -779,6 +781,7 @@ automationRouter.patch('/tools/:id', async (req: Request, res: Response) => {
   const allowed = ['name','description','tool_type','provider','server_id','config_json','enabled','permissions_json','risk_level'];
   const patch: Record<string, unknown> = {};
   for (const k of allowed) if (k in req.body) patch[k] = (req.body as Record<string, unknown>)[k];
+  if (!(await isEmptyOrPublicToolAddress((patch.config_json as { url?: unknown } | null | undefined)?.url))) return res.status(400).json({ error: 'address_not_public' });
   // Explicit confirmation required to enable a high-risk tool
   const finalRisk = (patch.risk_level as string | undefined) ?? existing.risk_level;
   if (patch.enabled === true && finalRisk === 'high' && req.body?.confirm_high_risk !== true) {
@@ -844,6 +847,7 @@ automationRouter.post('/tool-servers', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (!(await isEmptyOrPublicToolAddress(row.endpoint_url))) return res.status(400).json({ error: 'address_not_public' });
   // Enforce: status cannot be 'enabled' until platform admin enables MCP runtime
   const safeRow = { ...row, status: row.status === 'enabled' && process.env.AI_AGENT_MCP_TEST_ENABLED !== '1' ? 'disabled' : row.status };
   const sb = getServiceClient(config);
@@ -863,6 +867,7 @@ automationRouter.patch('/tool-servers/:id', async (req: Request, res: Response) 
   const allowed = ['name','server_type','endpoint_url','status','auth_type','encrypted_config','allowed_tools','permissions_json'];
   const patch: Record<string, unknown> = {};
   for (const k of allowed) if (k in req.body) patch[k] = (req.body as Record<string, unknown>)[k];
+  if (!(await isEmptyOrPublicToolAddress(patch.endpoint_url))) return res.status(400).json({ error: 'address_not_public' });
   if (patch.status === 'enabled' && process.env.AI_AGENT_MCP_TEST_ENABLED !== '1') {
     patch.status = 'disabled';
   }
@@ -884,7 +889,7 @@ automationRouter.delete('/tool-servers/:id', async (req: Request, res: Response)
   return res.json({ ok: true });
 });
 
-// Safe test: validate URL/config shape only; never execute external tools
+// Safe test: validate the address and the config's shape only; never execute external tools
 // unless AI_AGENT_MCP_TEST_ENABLED=1.
 automationRouter.post('/tool-servers/:id/test', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -898,9 +903,8 @@ automationRouter.post('/tool-servers/:id/test', async (req: Request, res: Respon
   const validations: Array<{ key: string; ok: boolean; message?: string }> = [];
   validations.push({ key: 'name', ok: !!srv.name });
   if (srv.server_type !== 'internal') {
-    let urlOk = false;
-    try { if (srv.endpoint_url) { new URL(srv.endpoint_url); urlOk = true; } } catch { /* */ }
-    validations.push({ key: 'endpoint_url', ok: urlOk, message: urlOk ? undefined : 'A valid endpoint URL is required.' });
+    const urlOk = await isPublicToolAddress(srv.endpoint_url);
+    validations.push({ key: 'endpoint_url', ok: urlOk, message: urlOk ? undefined : 'A public https address is required.' });
   }
   if (srv.auth_type && srv.auth_type !== 'none') {
     validations.push({ key: 'auth_config', ok: !!srv.encrypted_config, message: srv.encrypted_config ? undefined : 'Auth config is required for the selected auth type.' });

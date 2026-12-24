@@ -9191,6 +9191,8 @@ const en = {
         updateFailed: 'Update failed',
         toolRemoved: 'Tool removed',
         toolAdded: 'Tool added',
+        serverAdded: 'Server added',
+        serverRemoved: 'Server removed',
         failed: 'Failed',
       },
       internal: {
@@ -9267,7 +9269,7 @@ const en = {
         oauth: 'oauth',
       },
       check: {
-        endpoint_url: 'Enter a full address, e.g. https://mcp.example.com.',
+        endpoint_url: 'Enter a full https address that is open on the internet, e.g. https://mcp.example.com.',
         auth_config: 'This server needs a key, and keys cannot be saved yet. Remove it, or add it again without authentication.',
       },
       lastError: {

@@ -480,7 +480,6 @@ export function TelegramConfigPanel({
         type="password"
         autoComplete="off"
         maxLength={256}
-        placeholder="(optional)"
         value={appSecret}
         onChange={(e) => setAppSecret(e.target.value)}
       />

@@ -52,8 +52,6 @@ export interface ArtQueueItem extends ArtNavItem {
 
 type Entry = { key: string; path: string; icon: LucideIcon; section?: AppSection };
 
-/** Settings' Team & Departments page (and its old aliases), where `/team` leads owners. */
-
 // Top-level destinations by priority; a plan-gated one carries its section.
 const PRIMARY: Entry[] = [
   { key: 'dashboard', path: '', icon: LayoutDashboard },

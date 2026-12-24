@@ -24,7 +24,7 @@ import { evaluateMessageTriggers, type TriggerEvaluationResult } from '../runtim
 import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent, type WorkflowEvaluationResult } from '../runtime/workflowRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
-import { isFirstVisitorTurn } from '../conversationState.js';
+import { isFirstVisitorTurn, readVisitorContactEmail } from '../conversationState.js';
 import { stoodDownMessages } from '../coalescing.js';
 import { applySafeRoutingSideEffects } from './helpers.js';
 import type { MaybeRunInput } from './types.js';
@@ -97,6 +97,14 @@ export async function runAutomationStage(
   }
 
   // ─── C2B — message triggers + workflow planned (pre-retrieval) ──────
+  // The contact is read only when a condition of the owner asks for its e-mail.
+  const conditions = JSON.stringify([
+    (runtimeCfg?.messageTriggers || []).filter((t) => t.enabled).map((t) => t.conditions_json),
+    (runtimeCfg?.workflows || []).filter((w) => w.enabled && w.status === 'active').map((w) => [w.trigger_json, w.steps_json]),
+  ]);
+  const prechat = /"(?:visitor_email_exists|has_email)"/.test(conditions)
+    ? await readVisitorContactEmail(config, { workspaceId, conversationId }).catch(() => null)
+    : null;
   // Build a shared evaluation context once.
   const buildEvalCtx = (extra?: { answerStrategy?: any }) => ({
     workspaceId,
@@ -112,6 +120,8 @@ export async function runAutomationStage(
     settings,
     runtimeConfig: runtimeCfg,
     conversationState: state,
+    currentPageUrl: pre.pageContext?.currentPageUrl ?? null,
+    prechat,
     answerStrategy: extra?.answerStrategy ?? null,
     now: Date.now(),
   });

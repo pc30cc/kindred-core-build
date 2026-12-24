@@ -165,8 +165,9 @@ export function conditionMet(condition: unknown, ctx: RuntimeEvaluationContext):
     case 'page_url_contains':
       return pageAddressContains(ctx.currentPageUrl, String(val || ''));
     case 'visitor_email_exists':
+      if (!ctx.prechat) return null; // not read
       // Named without a value, it asks for one that exists.
-      return !!(ctx.prechat as { email?: unknown } | null | undefined)?.email === (val === undefined || val === null ? true : !!val);
+      return !!ctx.prechat.email === (val === undefined || val === null ? true : !!val);
     case 'ai_confidence_below': {
       const th = Number(val);
       const confidence = ctx.answerStrategy?.confidence;

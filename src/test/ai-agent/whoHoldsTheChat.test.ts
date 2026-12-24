@@ -626,6 +626,58 @@ describe('the visitor\'s first message, for the owner\'s automations', () => {
   });
 });
 
+describe('conditions on the page and on the visitor\'s e-mail', () => {
+  const PRICING = 'https://acme.example/pricing?plan=pro';
+  const ask = (pageUrl?: string) => maybeRunAiAssistantAfterVisitorMessage(CONFIG, {
+    workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(say('contact', 'Hello, a question').id), question: 'Hello, a question', locale: 'en',
+    ...(pageUrl ? { pageContext: { currentPageUrl: pageUrl } } : {}),
+  });
+  const withRule = (type: string, value?: unknown) => {
+    const condition = { type, ...(value === undefined ? {} : { value }) };
+    h.runtime = {
+      topics: [], guidanceRules: [], internalTools: [], warnings: [], routingRules: [],
+      messageTriggers: [{ id: 'mt1', name: 'Line', enabled: true, event_type: 'visitor_first_message', action_type: 'send_message', conditions_json: { [type]: value ?? true }, action_json: { message: 'Triggered', continue_ai: true } }],
+      workflows: [{ id: 'wf1', name: 'Priority', enabled: true, status: 'active', trigger_json: { type: 'visitor_first_message' }, steps_json: [{ type: 'condition', condition }, { type: 'action', action: { type: 'mark_priority', priority: 'urgent' } }] }],
+    };
+  };
+  const ran = () => ({ trigger: thread().includes('ai: Triggered'), workflow: conv.priority === 'urgent' });
+  const contact = (email: string | null, metadata: Row = {}) => {
+    conv.contact_id = 'c-1';
+    h.db.tables.contacts = [{ id: 'c-1', workspace_id: WS, email, metadata }];
+  };
+
+  it.each([[PRICING, true], ['https://acme.example/blog', false], [undefined, false]])('the page address contains "/pricing": %s', async (url, met) => {
+    withRule('page_url_contains', '/pricing');
+    await ask(url);
+    expect(ran()).toEqual({ trigger: met, workflow: met });
+  });
+
+  it.each([
+    ['one on the contact', 'v@example.com', undefined, true],
+    ['one they typed that another contact holds', null, undefined, true, { unverified_email: 'v@example.com' }],
+    ['none on the contact', null, undefined, false],
+    ['none, and none is asked for', null, false, true],
+    ['one, and none is asked for', 'v@example.com', false, false],
+  ] as Array<[string, string | null, boolean | undefined, boolean, Row?]>)('the visitor has an e-mail: %s', async (_name, email, value, met, metadata) => {
+    withRule('visitor_email_exists', value);
+    contact(email, metadata);
+    await ask();
+    expect(ran()).toEqual({ trigger: met, workflow: met });
+  });
+
+  it('a contact that cannot be read meets neither, and nobody\'s contact is read without such a condition', async () => {
+    withRule('visitor_email_exists', false);
+    contact(null);
+    h.db.failing.add('contacts');
+    await ask();
+    expect(ran()).toEqual({ trigger: false, workflow: false });
+    withRule('page_url_contains', '/pricing');
+    h.db.reads.length = 0;
+    await ask(PRICING);
+    expect(h.db.reads).not.toContain('contacts');
+  });
+});
+
 describe('the row is read again before anything is written', () => {
   it('an answer the AI is not sure of does not take the chat from the operator who stepped in', async () => {
     h.answer = "I don't know the answer to that, I'm not sure.";

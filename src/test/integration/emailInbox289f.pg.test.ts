@@ -264,14 +264,14 @@ suite('289f — Email Inbox replies queued once, with their files checked (real 
 
     // Whether it answers one of ours could not be read: the poll asks again, it does not pass the reply.
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await q('ALTER TABLE public.email_messages RENAME TO email_messages_away');
+    await q('ALTER TABLE public.email_threads RENAME TO email_threads_away');
     try {
       expect((await post('/yahoo/upsert-thread-message', {
         integration_id: integration, workspace_id: ws, subject: 'Re: Spam reply', reply_only: true,
         message: message('<answer-2@example.test>', { in_reply_to: ours.external_message_id }),
       })).status).toBe(500);
     } finally {
-      await q('ALTER TABLE public.email_messages_away RENAME TO email_messages');
+      await q('ALTER TABLE public.email_threads_away RENAME TO email_threads');
       logged.mockRestore();
     }
   });

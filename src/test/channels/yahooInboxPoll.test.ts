@@ -426,8 +426,8 @@ describe('the worker', () => {
     refused.add('<mail-1001@example.test>');
     expect(await run(1000)).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
     // So does the other folder's backlog: the tries of the mail held back last as long as they should.
-    imap.folders = { INBOX: mails(1001, 1001), Bulk: mails(1, 60, { inReplyTo: '<ours@acme.test>' }) };
-    expect(await run(1000, { spam_since_uid: 0 })).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
+    imap.folders = { INBOX: mails(1001, 1001), Bulk: mails(1, 400, { inReplyTo: '<ours@acme.test>' }) };
+    expect(await run(1000, { spam_since_uid: 1 })).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
   });
 
   it('keeps each checkpoint with the numbering it was read under', async () => {

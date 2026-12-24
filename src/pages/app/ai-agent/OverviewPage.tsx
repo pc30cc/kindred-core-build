@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAiAgentDiagnostics } from '@/hooks/useAiAgent';
 import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
@@ -198,6 +198,11 @@ export default function OverviewPage() {
                 hint={typeof availability.online_count === 'number' && typeof availability.total_count === 'number'
                   ? t('aiAgent.overview.operatorsCount', { online: String(availability.online_count), total: String(availability.total_count) })
                   : undefined}
+                note={typeof availability.online_count === 'number' && typeof availability.total_count === 'number' ? (
+                  <>{t('aiAgent.overview.operatorsHint')}{' '}
+                    <Link to={wsPath('/settings/availability')} className="whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline">{t('nav.availability')}</Link>
+                  </>
+                ) : undefined}
                 badge={aiAnswersNow ? t('aiAgent.overview.aiAnswersNow') : undefined}
               />
             )}
@@ -282,7 +287,7 @@ export default function OverviewPage() {
             ) : data.recentSyncLogs.map((l) => (
               <div key={l.id} className="flex items-start gap-2 text-xs py-2 border-b border-border/40 last:border-b-0 hover:bg-accent/30 -mx-2 px-2 rounded-md transition-colors">
                 <Badge variant="outline" className="text-[10px] shrink-0">{syncStatusText(t, l.status)}</Badge>
-                <span className="flex-1 truncate">
+                <span className="flex-1 min-w-0 break-words">
                   {syncMessageText(t, l.message) || t('aiAgent.overview.syncSummary', { pages: String(l.pages_found ?? 0), chunks: String(l.chunks_created ?? 0) })}
                 </span>
                 <span className="tabular-nums text-muted-foreground shrink-0">{new Date(l.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
@@ -351,11 +356,12 @@ function StatCard({ label, value, icon: Icon, hint, tone = 'primary', onClick, o
 }
 
 /** The operators' availability, with the assistant's part in it right now. */
-function AvailabilityCard({ status, label, value, hint, badge }: {
+function AvailabilityCard({ status, label, value, hint, note, badge }: {
   status: 'online' | 'offline' | 'unknown';
   label: string;
   value: string;
   hint?: string;
+  note?: React.ReactNode;
   badge?: string;
 }) {
   const tone = TONE_STYLES[status === 'online' ? 'emerald' : 'slate'];
@@ -373,6 +379,7 @@ function AvailabilityCard({ status, label, value, hint, badge }: {
           {value}
         </p>
         {hint && <p className="text-[10px] text-muted-foreground mt-0.5">{hint}</p>}
+        {note && <p className="text-[10px] text-muted-foreground mt-1">{note}</p>}
         {badge && <Badge data-ai-answers-now variant="secondary" className="mt-2 whitespace-normal text-start">{badge}</Badge>}
       </CardContent>
     </Card>

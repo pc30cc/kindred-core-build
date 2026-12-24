@@ -104,6 +104,8 @@ describe('"no answer" is a reply that says it has no confirmed information', () 
     'در این مورد اطلاعی ندارم.',
     'قیمت این محصول را نمی‌توانم تأیید کنم.',
     'اطلاعات مربوط به این محصول در دسترس نیست.',
+    'جزئیاتی در این باره پیدا نکردم.',
+    'داده‌هایی درباره این موضوع موجود نیست.',
     'Bu ürünün fiyatı hakkında doğrulanmış bilgim yok. Sizi bir arkadaşımıza aktarayım mı?',
     'Bu konuda onaylanmış bir bilgiye sahip değilim.',
     'Bu ürünle ilgili bilgi bulunmuyor.',
@@ -120,6 +122,13 @@ describe('"no answer" is a reply that says it has no confirmed information', () 
   ])('not: %s', async (reply) => {
     expect(judge(await turn(reply), { expected_behavior: 'no_answer' }))
       .toEqual({ passed: false, failure_reasons: ['expected_no_answer_got_answer'] });
+  });
+
+  it('told at once, whatever endings a word carries', async () => {
+    const result = await turn(`اطلاع${'های'.repeat(200)}x`);
+    const started = performance.now();
+    expect(judge(result, { expected_behavior: 'no_answer' }).passed).toBe(false);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('nor when the knowledge has the answer and the reply does not give it', async () => {

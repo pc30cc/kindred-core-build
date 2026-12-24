@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { applySeoHead } from '@/lib/seoHead';
+import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
 import { searchKbArticles, type KbSearchResult } from '@/lib/kb-api';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { KbSearchBox } from './KbSearchBox';
@@ -40,6 +40,7 @@ export default function HelpSearchPage() {
     return () => ctrl.abort();
   }, [valid, q, attempt]);
 
+  useEffect(() => clearSeoHead, []);
   useEffect(() => {
     if (!valid) return;
     const origin = window.location.origin;

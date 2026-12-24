@@ -14,8 +14,9 @@
  *     (UIDVALIDITY): once the server numbers a folder anew, it is read as if
  *     for the first time;
  *   - while a backlog lasts the worker polls again soon;
- *   - a mail that can never be read or stored is passed over, counted, and the
- *     mail behind it is read.
+ *   - a mail or a file Core cannot take for a passing reason is tried again a
+ *     limited number of times, and one it can never take is passed: the poll
+ *     goes on, and a row says what is missing.
  */
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -35,6 +36,8 @@ interface FakeMail {
   breaks?: boolean;
   /** The connection closes once it has been read. */
   closesAfter?: boolean;
+  /** Files, by name; every one of them holds its own name. */
+  files?: string[];
 }
 
 const imap = vi.hoisted(() => ({
@@ -47,7 +50,11 @@ const imap = vi.hoisted(() => ({
 }));
 
 function sourceOf(mail: FakeMail): Buffer {
+  const parts = (mail.files ?? []).map((name) => [
+    '--part', 'Content-Type: application/json', `Content-Disposition: attachment; filename="${name}"`, '', name,
+  ].join('\r\n'));
   return Buffer.from([
+    ...(parts.length ? ['Content-Type: multipart/mixed; boundary=part'] : []),
     ...(mail.headers ?? [`Message-ID: <mail-${mail.uid}@example.test>`]),
     `Date: ${mail.date ?? 'Tue, 01 Dec 2026 10:00:00 +0000'}`,
     'From: ali@example.test',
@@ -55,7 +62,7 @@ function sourceOf(mail: FakeMail): Buffer {
     `Subject: Mail ${mail.uid}`,
     ...(mail.inReplyTo ? [`In-Reply-To: ${mail.inReplyTo}`] : []),
     '',
-    `Body ${mail.uid}`,
+    ...(parts.length ? ['--part', 'Content-Type: text/plain', '', `Body ${mail.uid}`, ...parts, '--part--'] : [`Body ${mail.uid}`]),
   ].join('\r\n'));
 }
 
@@ -80,12 +87,12 @@ vi.mock('imapflow', () => ({
       const found = uids.filter((uid) => uid >= from);
       return (found.length ? found : uids.slice(-1)).reverse();
     }
-    async fetchAll(range: string) {
+    async fetchAll(range: string, query: { envelope?: boolean }) {
       if (this.closed) return [];
       this.check();
       const wanted = new Set(range.split(',').map(Number));
       return this.mails.filter((m) => wanted.has(m.uid)).map((m) => ({
-        uid: m.uid, size: m.size ?? 1000, internalDate: m.internalDate, envelope: { inReplyTo: m.inReplyTo },
+        uid: m.uid, size: m.size ?? 1000, internalDate: m.internalDate, ...(query.envelope ? { envelope: { inReplyTo: m.inReplyTo } } : {}),
       }));
     }
     async fetchOne(uid: string, query: { source?: boolean }) {
@@ -93,7 +100,7 @@ vi.mock('imapflow', () => ({
       this.check();
       const mail = this.mails.find((m) => m.uid === Number(uid));
       if (!mail) return false;
-      if (!query.source) return { uid: mail.uid, size: mail.size ?? 1000, internalDate: mail.internalDate, envelope: { inReplyTo: mail.inReplyTo } };
+      if (!query.source) return { uid: mail.uid, size: mail.size ?? 1000, internalDate: mail.internalDate, envelope: { inReplyTo: mail.inReplyTo, messageId: `<mail-${mail.uid}@example.test>`, from: [{ address: 'ali@example.test' }] } };
       if (mail.breaks) { this.broken = true; this.check(); }
       imap.downloads.push(`${this.path}:${mail.uid}`);
       this.closed = !!mail.closesAfter;
@@ -209,17 +216,22 @@ describe('one poll of the inbox', () => {
 });
 
 describe('a mail unlike the others', () => {
-  it('is passed over when it cannot be parsed, and the mail behind it is read', async () => {
+  it('is handed on as its envelope when it cannot be parsed, and the mail behind it is read', async () => {
     // A header block past what the parser takes.
     const headers = Array.from({ length: 1_200 }, (_, i) => `X-Filler-${i}: ${'y'.repeat(900)}`);
+    const read = (folder: { messages: Array<{ uid: number; unreadable?: boolean }> }) => folder.messages.map((m) => [m.uid, !!m.unreadable]);
     imap.folders = { INBOX: [{ uid: 1, headers }, ...mails(2, 3)], Bulk: [{ uid: 7, headers, inReplyTo: '<ours@acme.test>' }] };
     const result = await poll({ sinceUid: null, spam: { sinceUid: null } });
-    expect(result.messages.map((m) => m.uid)).toEqual([2, 3]);
-    expect(result).toMatchObject({ lastUid: 3, unreadable: [1], spam: { messages: [], lastUid: 7, unreadable: [7] } });
+    expect(read(result)).toEqual([[1, true], [2, false], [3, false]]);
+    expect(result.messages[0]).toMatchObject({ messageIdHeader: '<mail-1@example.test>', fromAddress: 'ali@example.test', textBody: null });
+    expect(read(result.spam!)).toEqual([[7, true]]);
+    expect(result).toMatchObject({ lastUid: 3, spam: { lastUid: 7 } });
 
     // Alone, and with the connection lost right after it.
     imap.folders.INBOX = [{ uid: 1, headers }, { uid: 2, breaks: true }];
-    expect(await poll({ sinceUid: null })).toMatchObject({ messages: [], lastUid: 1, unreadable: [1], more: true });
+    const alone = await poll({ sinceUid: null });
+    expect(read(alone)).toEqual([[1, true]]);
+    expect(alone).toMatchObject({ lastUid: 1, more: true });
   });
 
   it('is read without the NULs in its ids and addresses, and an empty id is none', async () => {
@@ -298,8 +310,12 @@ describe('the worker', () => {
   const calls: Array<{ path: string; body: any }> = [];
   /** Message ids Core cannot store just now. */
   const refused = new Set<string>();
-  /** Message ids Core can never store. */
+  /** Message ids whose content Core can never store. */
   const unstorable = new Set<string>();
+  /** File names whose upload fails just now, and the files Core has. */
+  const refusedFiles = new Set<string>();
+  const files: Array<{ message: string; name: string; type: string; sentAs: string; missing: boolean; bytes: string }> = [];
+  const known = new Set<string>();
   let server: { url: string; close: () => Promise<void> };
   let job: Record<string, any> | null;
 
@@ -334,11 +350,23 @@ describe('the worker', () => {
     app.get('/internal/channels/ready', (_req, res) => {
       res.json({ ok: true, service: CORE_INTERNAL_SERVICE_NAME, build: 'test', routes: INTERNAL_CHANNEL_ROUTES });
     });
+    app.post('/internal/channels/yahoo/attachment-ingest', express.raw({ type: '*/*' }), (req, res) => {
+      const { message_id: message, filename: name, content_type: type, failed } = req.query as Record<string, string>;
+      if (refusedFiles.has(name) && !failed) return void res.status(502).json({ error: 'attachment_upload_failed' });
+      files.push({ message, name, type, sentAs: req.header('content-type')!, missing: failed === '1', bytes: Buffer.isBuffer(req.body) ? String(req.body) : '' });
+      res.json({ ok: true });
+    });
     app.post(/^\/internal\/channels\/.+/, (req, res) => {
       calls.push({ path: req.path.replace('/internal/channels/yahoo/', ''), body: req.body });
-      if (unstorable.has(req.body?.message?.external_message_id)) return void res.status(422).json({ error: 'mail_not_storable' });
       if (refused.has(req.body?.message?.external_message_id)) return void res.status(500).json({ error: 'yahoo_upsert_failed' });
-      res.json({ ok: true, thread_id: 't', message_id: 'm', is_new_message: true });
+      const id = req.body?.message?.external_message_id;
+      if (unstorable.has(id) && !req.body.content_missing) return void res.status(422).json({ error: 'mail_not_storable' });
+      if (known.has(id)) {
+        const stored_attachments = files.filter((f) => f.message === id && !f.missing).map((f) => ({ filename: f.name, content_id: null }));
+        return void res.json({ thread_id: 't', message_id: id, is_new_message: false, stored_attachments });
+      }
+      if (id) known.add(id);
+      res.json({ ok: true, thread_id: 't', message_id: id ?? 'm', is_new_message: true });
     });
     server = await new Promise((resolve) => {
       const s = app.listen(0, () => resolve({
@@ -352,6 +380,9 @@ describe('the worker', () => {
     calls.length = 0;
     refused.clear();
     unstorable.clear();
+    refusedFiles.clear();
+    known.clear();
+    files.length = 0;
     __channelsWorkerTesting.configure({ sb, coreBaseUrl: server.url, coreSecret: 'internal-secret-value' });
   });
 
@@ -363,8 +394,17 @@ describe('the worker', () => {
       payload: { email_address: 'support@acme.test', since_uid: sinceUid, ...extra },
     };
     await __channelsWorkerTesting.processBatch();
-    return calls.filter((c) => c.path === 'reschedule-poll').at(-1)!.body as { since_uid: number; delay_ms: number };
+    return calls.filter((c) => c.path === 'reschedule-poll').at(-1)!.body as { since_uid: number; delay_ms: number; held: Array<{ uid: number; tries: number }> };
   }
+  /** Poll after poll, each with what the one before scheduled, until the checkpoint reaches `uid`; answers how many. */
+  async function runUntil(uid: number, sinceUid: number) {
+    let next: Record<string, unknown> & { since_uid: number } = await run(sinceUid);
+    let polls = 1;
+    for (; next.since_uid < uid && polls < 40; polls++) next = await run(next.since_uid, next);
+    return polls;
+  }
+  const stored = () => calls.filter((c) => c.path === 'upsert-thread-message')
+    .map((c) => [c.body.message.external_message_id, !!c.body.content_missing] as const);
   const checkpoints = () => calls.filter((c) => c.path === 'poll-checkpoint').map((c) => c.body);
 
   it('stores all of it in order, polling again soon until it is done', async () => {
@@ -381,18 +421,13 @@ describe('the worker', () => {
     expect(next.map((n) => n.delay_ms)).toEqual([5_000, 5_000, 75_000]);
   });
 
-  it('goes past a mail that can never be stored, and says how many it passed over', async () => {
-    imap.folders.INBOX = mails(1001, 1060);
-    unstorable.add('<mail-1001@example.test>');
-    expect(await run(1000)).toMatchObject({ since_uid: 1025, delay_ms: 5_000 });
-    const lines = vi.mocked(console.error).mock.calls.map((args) => args.join(' ')).filter((line) => line.includes('passed over'));
-    expect(lines).toEqual([`[channels-worker] yahoo mailbox ${INTEGRATION_ID}: 1 mail(s) passed over, they can never be stored (inbox UIDs: 1001; spam UIDs: none)`]);
-  });
-
   it('waits the usual time when the next mail is one Core could not store', async () => {
     imap.folders.INBOX = mails(1001, 1060);
     refused.add('<mail-1001@example.test>');
     expect(await run(1000)).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
+    // So does the other folder's backlog: the tries of the mail held back last as long as they should.
+    imap.folders = { INBOX: mails(1001, 1001), Bulk: mails(1, 400, { inReplyTo: '<ours@acme.test>' }) };
+    expect(await run(1000, { spam_since_uid: 1 })).toMatchObject({ since_uid: 1000, delay_ms: 75_000 });
   });
 
   it('keeps each checkpoint with the numbering it was read under', async () => {
@@ -421,5 +456,65 @@ describe('the worker', () => {
     refused.add('<mail-1@example.test>');
     expect(await run(1200, { uid_validity: 200 })).toMatchObject({ since_uid: 1200, uid_validity: 200 });
     expect(checkpoints()).toEqual([]);
+  });
+
+  it('goes past a mail Core can never store, and leaves a row in its place', async () => {
+    imap.folders.INBOX = mails(1001, 1003);
+    unstorable.add('<mail-1002@example.test>');
+    expect(await run(1000)).toMatchObject({ since_uid: 1003, held: [] });
+    expect(stored()).toEqual([
+      ['<mail-1001@example.test>', false],
+      ['<mail-1002@example.test>', false],
+      ['<mail-1002@example.test>', true],
+      ['<mail-1003@example.test>', false],
+    ]);
+    const row = calls.find((c) => c.body.content_missing)!.body;
+    expect(row).toMatchObject({ subject: 'Mail 1002', message: { from_address: 'ali@example.test', text_body: null, html_body: null, snippet: null } });
+    expect(vi.mocked(console.error).mock.calls.map((c) => c.join(' ')).filter((line) => line.includes('uid 1002')))
+      .toEqual([expect.stringContaining(`mailbox ${INTEGRATION_ID}`)]);
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).not.toMatch(/Body 1002|Mail 1002/);
+  });
+
+  it('tries a mail Core fails on a limited number of times, counted with the checkpoint', async () => {
+    imap.folders.INBOX = mails(1001, 1003);
+    refused.add('<mail-1002@example.test>');
+    const first = await run(1000);
+    expect(first).toMatchObject({ since_uid: 1001, held: [{ uid: 1002, uid_validity: 100, tries: 1 }] });
+    expect(await run(1001, first)).toMatchObject({ since_uid: 1001, held: [{ uid: 1002, uid_validity: 100, tries: 2 }] });
+    // Stored on a later try: nothing is held any more.
+    refused.clear();
+    expect(await run(1001, { ...first, held: [{ uid: 1002, uid_validity: 100, tries: 2 }] })).toMatchObject({ since_uid: 1003, held: [] });
+
+    calls.length = 0;
+    known.clear();
+    refused.add('<mail-1002@example.test>');
+    expect(await runUntil(1003, 1000)).toBe(12);
+    // A count belongs to the numbering it was made under.
+    known.clear();
+    imap.validity.INBOX = 101;
+    expect(await run(1001, { uid_validity: 100, held: [{ uid: 1002, uid_validity: 100, tries: 11 }] }))
+      .toMatchObject({ held: [{ uid: 1002, uid_validity: 101, tries: 1 }] });
+  });
+
+  it('sends a file again after a failed upload, also of a mail Core knows, and each file once', async () => {
+    imap.folders.INBOX = [{ uid: 1001, files: ['invoice.pdf', 'data.json', 'data.json'] }];
+    refusedFiles.add('data.json');
+    const first = await run(1000);
+    expect(first).toMatchObject({ since_uid: 1000, held: [{ uid: 1001, tries: 1 }] });
+    refusedFiles.clear();
+    expect(await run(1000, first)).toMatchObject({ since_uid: 1001, held: [] });
+    expect(files.map((f) => [f.name, f.bytes])).toEqual([
+      ['invoice.pdf', 'invoice.pdf'], ['data (2).json', 'data.json'], ['data.json', 'data.json'],
+    ]);
+    // The bytes as they are: a .json file is not a body for the server to parse.
+    expect(files.every((f) => f.sentAs === 'application/octet-stream' && f.type === 'application/json')).toBe(true);
+  });
+
+  it('notes a file it could never send, and goes on', async () => {
+    imap.folders.INBOX = [{ uid: 1001, files: ['invoice.pdf'] }, { uid: 1002 }];
+    refusedFiles.add('invoice.pdf');
+    expect(await runUntil(1002, 1000)).toBe(12);
+    expect(files.map((f) => [f.name, f.missing])).toEqual([['invoice.pdf', true]]);
+    expect(stored().some(([, missing]) => missing)).toBe(false);
   });
 });

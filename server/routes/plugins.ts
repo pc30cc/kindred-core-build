@@ -11,6 +11,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { redactSecrets } from '../lib/redactSecrets.js';
 import { checkChannelAccess, checkModuleAccess } from '../middleware/featureGating.js';
@@ -731,10 +732,7 @@ const telegramProfileSchema = z.object({
   name: z.string().min(1).max(64).optional(),
   short_description: z.string().max(120).optional(),
   description: z.string().max(512).optional(),
-  commands: z
-    .array(z.object({ command: z.string().min(1).max(32), description: z.string().min(1).max(256) }))
-    .max(100)
-    .optional(),
+  commands: boundedArray(z.object({ command: z.string().min(1).max(32), description: z.string().min(1).max(256) }), 100).optional(),
 });
 
 pluginsRouter.post(botPaths('profile'), async (req, res) => {
@@ -1105,7 +1103,7 @@ adminPluginsRouter.get('/channels/health', async (req, res) => {
 });
 
 const retryChannelJobsSchema = z.object({
-  job_ids: z.array(z.string().uuid()).min(1).max(100),
+  job_ids: boundedArray(z.string().uuid(), 100, 1),
 });
 
 /**

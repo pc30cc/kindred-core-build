@@ -14,7 +14,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation, useParams } from 'react
 
 const state = vi.hoisted(() => ({ slugs: [] as string[] }));
 
-vi.mock('@/lib/seoHead', () => ({ applySeoHead: () => {} }));
+vi.mock('@/lib/seoHead', () => ({ applySeoHead: () => {}, clearSeoHead: () => {} }));
 vi.mock('@/lib/kb-api', () => ({
   fetchKbCategories: async () => [
     { id: 'cat-0', name: 'Category', slug: 'cat' },

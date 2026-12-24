@@ -14,7 +14,7 @@ vi.mock('@/i18n', () => ({
   }),
 }));
 vi.mock('@/hooks/useContacts', () => ({
-  useBulkCreateContacts: () => ({ mutateAsync: async (rows: unknown[]) => ({ inserted: rows.length }) }),
+  useBulkCreateContacts: () => ({ mutateAsync: async (rows: unknown[]) => ({ inserted: rows.length, duplicates: 0, failed: 0 }) }),
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
 
@@ -43,21 +43,24 @@ describe.each([['fa', fa, 'rtl'], ['tr', tr, 'ltr']])('ContactImportWizard in %s
     expect(screen.getByRole('dialog').getAttribute('dir')).toBe(dir);
     noEnglish();
 
-    const csv = 'name,phone,other\n۱,0912,x\n,,x\n';
+    const csv = `name,phone,other\n۱,0912,x\n,,x\n۲,${'9'.repeat(65)},x\n`;
     const file = Object.assign(new File([csv], 'list.csv', { type: 'text/csv' }), { text: async () => csv });
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
     await waitFor(() => expect(screen.getByText('list.csv')).toBeTruthy());
-    expect(screen.getByText(w.rows.replace('{{count}}', '2'))).toBeTruthy();
+    expect(screen.getByText(w.rows.replace('{{count}}', '3'))).toBeTruthy();
     noEnglish();
 
     fireEvent.click(screen.getByRole('button', { name: w.stepPreview }));
     expect(screen.getByText(w.valid.replace('{{count}}', '1'))).toBeTruthy();
     expect(screen.getByText(w.skipped.replace('{{count}}', '1'))).toBeTruthy();
+    expect(screen.getByText(w.refused.replace('{{count}}', '1'))).toBeTruthy();
+    expect(screen.getByText(w.refusedField.replace('{{field}}', dict.contacts.phone))).toBeTruthy();
     noEnglish();
 
     fireEvent.click(screen.getByRole('button', { name: w.importCount.replace('{{count}}', '1') }));
     await waitFor(() => expect(screen.getByText(dict.contacts.importDoneTitle)).toBeTruthy());
     expect(screen.getByText(dict.contacts.importDoneCount.replace('{{count}}', '1'))).toBeTruthy();
+    expect(screen.getByText(w.doneRefused.replace('{{count}}', '1'))).toBeTruthy();
     noEnglish();
   });
 });

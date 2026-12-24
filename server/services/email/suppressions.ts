@@ -17,6 +17,7 @@
 import type { ServerConfig } from '../../config.js';
 import { serviceClientFor } from '../../lib/serviceClient.js';
 import { parseEmailAddress } from '../../../shared/emailProviders.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type EmailSuppressionReason = 'hard_bounce' | 'complaint' | 'manual';
 
@@ -139,9 +140,8 @@ export async function listEmailSuppressions(
     .from('email_suppressions')
     .select(COLUMNS, { count: 'exact' });
   if (search) query = query.ilike('address', `%${search}%`);
-  const { data, error, count } = await query
-    .order('last_seen_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+  const { data, error, count } = await readCountedPage(query
+    .order('last_seen_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`email_suppression_list_failed: ${error.message}`);
   return { rows: (data ?? []) as unknown as EmailSuppressionRow[], total: count ?? 0 };
 }

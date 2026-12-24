@@ -11,6 +11,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray, boundedRecord } from '../lib/boundedZod.js';
 import { FAB_ICON_IDS, FAB_SHAPES } from '../../shared/launcherStyles.js';
 import { WIDGET_COLOR_PATTERN, widgetOwnColor } from '../../shared/widgetColor.js';
 import { resolveWelcomeMessage } from '../../shared/widgetTextDefaults.js';
@@ -327,19 +328,19 @@ async function withDerivedFabImageUrl(
  * resolver does not read are dropped.
  */
 const hoursInterval = z.object({ from: z.string().max(8), to: z.string().max(8) });
-const hoursDay = z.array(hoursInterval).max(MAX_INTERVALS_PER_DAY);
+const hoursDay = boundedArray(hoursInterval, MAX_INTERVALS_PER_DAY);
 const businessHoursSchema = z.object({
   enabled: z.boolean().optional(),
   timezone: z.string().max(64).optional(),
   weekly: z.object(
     Object.fromEntries(DAY_KEYS.map((day) => [day, hoursDay.optional()])) as Record<(typeof DAY_KEYS)[number], z.ZodOptional<typeof hoursDay>>,
   ).optional(),
-  overrides: z.array(z.object({
+  overrides: boundedArray(z.object({
     date: z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/),
     closed: z.boolean().optional(),
     intervals: hoursDay.optional(),
     label: z.string().max(120).optional(),
-  })).max(366).optional(),
+  }), 366).optional(),
 }).superRefine((hours, ctx) => {
   if (hours.enabled !== true) return;
   if (hours.timezone !== undefined && !isValidTimeZone(hours.timezone)) {
@@ -420,7 +421,7 @@ const widgetSettingsPatchSchema = z.object({
   tracking_keep_query: z.boolean().optional(),
   visitor_data_retention_days: z.number().int().min(30).max(1095).nullable().optional(),
   // Domains
-  allowed_domains: z.array(z.string().max(255)).max(1000).optional(),
+  allowed_domains: boundedArray(z.string().max(255), 1000).optional(),
   allow_subdomains: z.boolean().optional(),
   // Assignment / availability
   assignment_mode: z.enum(['auto', 'round_robin', 'manual']).optional(),
@@ -437,8 +438,8 @@ const widgetSettingsPatchSchema = z.object({
   offline_mode: z.enum(['hide_widget', 'show_offline_message', 'capture_message']).optional(),
   // The panel's fields carry the same caps (maxLength), so a save is never
   // refused for a length the field allowed.
-  offline_message_localized: z.record(z.string(), z.string().max(2000)).nullable().optional(),
-  availability_labels: z.record(z.string(), z.record(z.string(), z.string().max(100))).nullable().optional(),
+  offline_message_localized: boundedRecord(z.string().max(2000), 50).nullable().optional(),
+  availability_labels: boundedRecord(boundedRecord(z.string().max(100), 50), 50).nullable().optional(),
   business_hours: businessHoursSchema.optional(),
 }).strict();
 

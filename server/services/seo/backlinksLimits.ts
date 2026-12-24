@@ -31,11 +31,12 @@ export const SEO_BACKLINKS_PLAN_KEYS = [
 
 export interface ResolvedSeoBacklinksLimits {
   limits: SeoBacklinksLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveBacklinksLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoBacklinksLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_BACKLINKS_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, SEO_BACKLINKS_PLAN_KEYS) };
 }

@@ -32,6 +32,7 @@ import { API_BASE } from '@/lib/apiBase';
 import { INTL_BRAND, useInternationalMode } from '@/lib/internationalMode';
 import { WEBYAR_BRAND, isUncustomisedColor, useWebyarKit } from '@/lib/webyarBrand';
 import { setPlatformBrand } from '@/lib/brand';
+import { setBaseTitle } from '@/lib/seoHead';
 import { brandAssetsView, normalizeBrandAssets } from '@/lib/brandAssets';
 import { resolveEdition } from '../../../shared/edition';
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
@@ -103,7 +104,7 @@ export function PlatformBrandingGate({ children }: { children: React.ReactNode }
     // Single source of truth for the browser title: platform_branding_localized
     const title = locRow?.meta_title || locRow?.platform_name || '';
     if (title) {
-      document.title = title;
+      setBaseTitle(title);
       try {
         localStorage.setItem(`gs_title:${locale}`, title);
       } catch {

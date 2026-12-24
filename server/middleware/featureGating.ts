@@ -14,9 +14,10 @@ import {
   isUnreadableEntitlementReason,
   isRelationMissing,
 } from '../services/billing/entitlementParse.js';
-import { getCapability } from '../services/billing/capabilityRegistry.js';
+import { CAPABILITY_REGISTRY, getCapability } from '../services/billing/capabilityRegistry.js';
 import { assignedPlanApplies, type SubscriptionPlanState } from '../services/billing/planSelection.js';
 import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.js';
+import { SELF_HOST_UNLIMITED_PLAN, UNLIMITED } from '../../shared/planLimits.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
 import { selfHostBillingUnlimited } from '../lib/selfHostMode.js';
 
@@ -194,9 +195,9 @@ export async function checkEntitlementFromDB(
   if (unlimited) {
     const result: EntitlementResult = {
       allowed: true,
-      limit: -1,
+      limit: UNLIMITED,
       limitValid: true,
-      plan: 'self-host-unlimited',
+      plan: SELF_HOST_UNLIMITED_PLAN,
       reason: SELF_HOST_UNLIMITED,
     };
     cache.set(key, { result, expiresAt: Date.now() + CACHE_TTL });
@@ -565,6 +566,24 @@ export interface WorkspacePlanInfo {
   limitOverrides: Record<string, { value: number; note: string | null }>;
 }
 
+/** The plan of an install that runs without plan limits: everything on, every limit unlimited. */
+function selfHostPlanInfo(): WorkspacePlanInfo {
+  const entitlements: Record<string, boolean> = {};
+  const limits: Record<string, number> = {};
+  for (const cap of CAPABILITY_REGISTRY) {
+    if (cap.type === 'limit') limits[cap.key] = UNLIMITED;
+    else entitlements[cap.key] = true;
+  }
+  return {
+    plan: { id: SELF_HOST_UNLIMITED_PLAN, name: 'Unlimited', slug: SELF_HOST_UNLIMITED_PLAN, is_free: false },
+    subscription: null,
+    entitlements,
+    limits,
+    planLimits: limits,
+    limitOverrides: {},
+  };
+}
+
 /**
  * The plan a workspace is on, as every client is shown it and as
  * `check_workspace_entitlement` enforces it (see planSelection.ts).
@@ -575,6 +594,7 @@ export async function getWorkspacePlanInfo(
   serviceRoleKey: string,
   workspaceId: string
 ): Promise<WorkspacePlanInfo> {
+  if (selfHostBillingUnlimited()) return selfHostPlanInfo();
   return workspacePlanInfoFrom(serviceClientFor(supabaseUrl, serviceRoleKey), workspaceId);
 }
 

@@ -1,6 +1,7 @@
 /**
  * Super Admin → Finance → AI, the pricing coverage tab: "all priced" is only
- * shown for a report that was read.
+ * shown for a report that was read. The price form gives an embedding model
+ * its one component.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -45,5 +46,33 @@ describe('the pricing coverage tab', () => {
     coverage = { status: 200, body: { runtimePaths: [], missingRates: [] } };
     await openCoverage();
     expect(await screen.findByText(en.aiBilling.coverageComplete)).toBeInTheDocument();
+  });
+});
+
+describe('the price form', () => {
+  const publish = async (model: string, input: string, output?: string) => {
+    coverage = { status: 200, body: { runtimePaths: [], missingRates: [] } };
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AiBillingPage /></I18nProvider>);
+    const tab = await screen.findByRole('tab', { name: en.aiBilling.pricing });
+    fireEvent.mouseDown(tab, { button: 0 });
+    fireEvent.focus(tab);
+    const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    type(en.aiBilling.provider, 'openai');
+    type(en.aiBilling.model, model);
+    type(en.aiBilling.inputPerMillion, input);
+    if (output) type(en.aiBilling.outputPerMillion, output);
+    else expect(screen.getByLabelText(en.aiBilling.outputPerMillion)).toBeDisabled();
+    const form = screen.getByLabelText(en.aiBilling.model).parentElement!;
+    fireEvent.click(form.querySelector('button')!);
+    const sent = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/admin/pricing/rate-cards'));
+    return (JSON.parse(String(sent![1]!.body)).components as Array<{ component_type: string; unit_amount: string }>).map((c) => [c.component_type, c.unit_amount]);
+  };
+
+  it('an embedding model has one price', async () => {
+    expect(await publish('text-embedding-3-small', '0.02')).toEqual([['EMBEDDING_TOKENS', '0.02']]);
+  });
+
+  it('a chat model has an input and an output price', async () => {
+    expect(await publish('gpt-6-luna', '0.10', '0.50')).toEqual([['INPUT_TOKENS', '0.10'], ['OUTPUT_TOKENS', '0.50']]);
   });
 });

@@ -14,6 +14,24 @@
  * every plan, so the fallbacks only matter for a plan saved by older code.
  */
 
+/** The value of a numeric plan limit that means no limit (docs/USAGE_LIMIT_OVERRIDE_MODEL.md). */
+export const UNLIMITED = -1;
+
+/** True when a resolved limit means "no limit". */
+export function isUnlimited(limit: number | null | undefined): boolean {
+  return typeof limit === 'number' && limit < 0;
+}
+
+/** True when a limit exists and `used` has reached it. */
+export function limitReached(used: number, limit: number): boolean {
+  return !isUnlimited(limit) && used >= limit;
+}
+
+/** A limit as a number work can be bounded by: unlimited is the most the platform does. */
+export function limitOrCeiling(limit: number, ceiling: number): number {
+  return isUnlimited(limit) ? ceiling : limit;
+}
+
 /** The storage limit key (megabytes). */
 export const STORAGE_LIMIT_KEY = 'storage_mb';
 /** Megabytes in one gigabyte (for compatibility values computed from MB). */
@@ -42,16 +60,14 @@ export function underPlanLimit(value: number, limit: number): number {
   return limit < 0 ? value : Math.min(value, limit);
 }
 
-/** A plan limit as people read it: ∞ for an unlimited one (-1). */
-export function planLimitText(limit: number): string {
-  return limit < 0 ? '∞' : String(limit);
-}
-
 /** Bytes in megabytes (fractional; 0 for nothing or an unreadable value). */
 export function bytesToMb(bytes: number): number {
   if (!Number.isFinite(bytes) || bytes <= 0) return 0;
   return bytes / BYTES_PER_MB;
 }
+
+/** The plan slug of an install that runs without plan limits (SELF_HOST_BILLING_MODE=unlimited). */
+export const SELF_HOST_UNLIMITED_PLAN = 'self-host-unlimited';
 
 /** The suffix of a Human + AI plan's slug (startup-ai, pro-ai, business-ai; owner, 2026-12-02). */
 export const AI_PLAN_SLUG_SUFFIX = '-ai';
@@ -60,16 +76,25 @@ export const AI_PLAN_SLUG_SUFFIX = '-ai';
  * The slug a per-slug fallback table is read under: lower-cased, and a Human
  * + AI plan's slug (`<base>-ai`) as its base plan's, so startup-ai, pro-ai
  * and business-ai get exactly what startup, pro and business get when they
- * do not set a key. Only the fallback lookup uses it; a plan's own values
- * always win. '' for a missing slug.
+ * do not set a key. An install without plan limits reads business. Only the
+ * fallback lookup uses it; a plan's own values always win. '' for a missing slug.
  */
 export function planFallbackSlug(slug: string | null | undefined): string {
   const s = typeof slug === 'string' ? slug.trim().toLowerCase() : '';
   if (s.length > AI_PLAN_SLUG_SUFFIX.length && s.endsWith(AI_PLAN_SLUG_SUFFIX)) {
     return s.slice(0, -AI_PLAN_SLUG_SUFFIX.length);
   }
+  if (s === SELF_HOST_UNLIMITED_PLAN) return 'business';
   return s;
 }
+
+/**
+ * The limit that holds the monthly AI credit. It is an amount of money, the
+ * one limit that is never unlimited: -1 is refused in a plan and in an
+ * override, and a stored one grants nothing.
+ */
+export const AI_CREDIT_LIMIT_KEY = 'included_ai_allowance_irr';
+export const AI_CREDIT_NOT_UNLIMITED = 'The monthly AI credit is an amount: it must be 0 or more and cannot be unlimited (-1)';
 
 /** The AI wallet's unit: monthly AI credit and every lot count in it. */
 export const AI_WALLET_UNIT = 'IRR';

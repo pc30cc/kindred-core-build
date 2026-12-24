@@ -21,6 +21,7 @@
  *     remain authoritative — see docs/ENTITLEMENT_ARCHITECTURE.md.
  * ============================================================
  */
+import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED } from '../../../shared/planLimits.js';
 
 export type CapabilityType = 'feature' | 'module' | 'channel' | 'limit';
 export type CapabilityUnit =
@@ -466,6 +467,7 @@ export interface PlanValidationIssue {
     | 'limit_in_entitlements'
     | 'unknown_limit'
     | 'limit_not_number'
+    | 'credit_not_unlimited'
     | 'not_a_limit';
   message: string;
 }
@@ -542,6 +544,8 @@ export function validatePlanPayload(payload: {
 
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       issues.push({ level: 'error', key, code: 'limit_not_number', message: `Limit '${key}' must be a finite number (use -1 for unlimited)` });
+    } else if (key === AI_CREDIT_LIMIT_KEY && value < 0) {
+      issues.push({ level: 'error', key, code: 'credit_not_unlimited', message: AI_CREDIT_NOT_UNLIMITED });
     }
   }
 

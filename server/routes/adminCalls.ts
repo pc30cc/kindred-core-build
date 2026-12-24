@@ -4,6 +4,7 @@
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { insertAuditLogRows, recordAudit } from '../services/auditLog.js';
 import {
@@ -66,6 +67,7 @@ import {
   getManifestDiagnostics,
 } from '../services/widget/manifest.js';
 import { resolveCallProvider } from '../services/calls/providerResolver.js';
+import { readCountedPage } from '../lib/pageParams.js';
 
 export const adminCallsRouter = Router();
 
@@ -224,7 +226,7 @@ const rtcSchema = z.object({
   ice_policy: z.enum(['all', 'relay']).optional(),
   region: z.string().max(64).nullable().optional(),
   turn: z.object({
-    urls: z.array(z.string().min(1)).max(20),
+    urls: boundedArray(z.string().min(1), 20),
     username: z.string().nullable().optional(),
     credential: z.string().nullable().optional(),
     credential_type: z.enum(['password', 'oauth']).optional(),
@@ -233,10 +235,9 @@ const rtcSchema = z.object({
     static_secret_present: z.boolean().optional(),
     // Write-only: absent keeps the stored secret, '' removes it.
     shared_secret: z.string().max(256, 'The TURN shared secret is longer than 256 characters.').optional(),
-    countries: z
-      .array(z.string().trim().regex(/^[A-Za-z]{2}$|^\*$/, 'A relay country is a two-letter code (IR) or *.'))
-      .max(60, 'At most 60 relay countries.')
-      .optional(),
+    countries: boundedArray(
+      z.string().trim().regex(/^[A-Za-z]{2}$|^\*$/, 'A relay country is a two-letter code (IR) or *.'), 60, 0, 'At most 60 relay countries.',
+    ).optional(),
     credential_ttl_seconds: z
       .number()
       .int('The credential lifetime is a whole number of seconds.')
@@ -567,8 +568,7 @@ adminCallsRouter.get('/recordings', async (req, res) => {
       'id, call_session_id, provider, recording_type, storage_provider, storage_path, duration_seconds, size_bytes, retention_policy, retention_expires_at, legal_hold, created_at, call_sessions!inner(workspace_id)',
       { count: 'exact' },
     )
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false });
 
   if (workspace_id) {
     q = q.eq('call_sessions.workspace_id', workspace_id);
@@ -580,7 +580,7 @@ adminCallsRouter.get('/recordings', async (req, res) => {
   if (status === 'expires_at') q = q.not('retention_expires_at', 'is', null).eq('legal_hold', false).gt('retention_expires_at', new Date().toISOString());
   if (status === 'expired') q = q.not('retention_expires_at', 'is', null).eq('legal_hold', false).lte('retention_expires_at', new Date().toISOString());
 
-  const { data, error, count } = await q;
+  const { data, error, count } = await readCountedPage(q, offset, limit);
   if (error) return res.status(500).json({ error: error.message });
   const rows = (data || []) as unknown as CallRecordingRow[];
   const items = rows.map((r) => ({
@@ -627,7 +627,7 @@ const LegalHoldBody = z.object({
 //     the same action keys as the per-row endpoint so existing audit
 //     consumers don't need any change.
 const BulkLegalHoldBody = z.object({
-  ids: z.array(z.string().uuid()).min(1).max(200),
+  ids: boundedArray(z.string().uuid(), 200, 1),
   enabled: z.boolean(),
   reason: z.string().trim().max(500).optional(),
 });

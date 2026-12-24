@@ -5,7 +5,8 @@
  *
  *  - the signup trial (Super Admin → Core settings → Signup) starts with the
  *    workspace that first-run provisioning creates, and never later: a
- *    workspace that already exists keeps what it has (319c);
+ *    workspace that already exists keeps what it has (319c), and it is as long
+ *    as the pricing page says, or not given at all (414b);
  *  - an account never gets more workspaces than its plan's `max_workspaces`,
  *    however many requests arrive together (319d).
  *
@@ -141,6 +142,33 @@ suite('creating a workspace on a real database (the whole chain, the real routes
       expect((await post(user, '/provision-account')).status).toBe(200);
       expect(await workspacesOf(user)).toMatchObject([{ account_id: accountId }]);
       expect(await subscriptionsOf(user)).toEqual([{ status: 'trialing', slug: 'trial' }]);
+    });
+  });
+
+  describe('the length of the signup trial', () => {
+    const trialPlan = (set: string) => q(`UPDATE public.billing_plans SET ${set} WHERE slug = 'trial'`);
+    beforeAll(async () => { await signupsStartOn('trial'); });
+    afterAll(async () => { await trialPlan('trial_days = 14, is_free = false'); });
+
+    it.each([
+      ['30 days', 'trial_days = 30, is_free = false', 30],
+      ['0 days', 'trial_days = 0, is_free = false', null],
+      ['no length', 'trial_days = NULL, is_free = false', null],
+      ['a free plan', 'trial_days = 14, is_free = true', null],
+    ])('%s: a new workspace gets what the pricing page says', async (_name, set, days) => {
+      await trialPlan(set);
+      const { signupTrialDays } = await import('../../../server/services/billing/signupPlan.js');
+      const { loadConfig } = await import('../../../server/config.js');
+      expect(await signupTrialDays(loadConfig())).toBe(days);
+
+      const user = await signUp();
+      expect((await post(user, '/provision-account')).status).toBe(200);
+      const [ws] = await workspacesOf(user);
+      const given = await q(
+        `SELECT round(extract(epoch FROM trial_end - current_period_start) / 86400)::int AS days
+           FROM public.workspace_subscriptions WHERE workspace_id = $1`, [ws.id]);
+      expect(given).toEqual(days === null ? [] : [{ days }]);
+      expect(await q(`SELECT 1 FROM public.plan_change_log WHERE workspace_id = $1`, [ws.id])).toHaveLength(days === null ? 0 : 1);
     });
   });
 

@@ -5515,7 +5515,7 @@ const en = {
         backgroundRemoteHint: 'Lets a notification wake the app to sync before the banner is shown.',
         backgroundFetch: 'Background fetch',
         backgroundFetchHint: 'Only enable if the app really does periodic background work; Apple checks.',
-        pushNotConfigured: 'Push is enabled for the app but this server has no Firebase credentials, so no notification can be delivered. Set FIREBASE_SERVICE_ACCOUNT_JSON on the backend.',
+        pushNotConfigured: 'Push is on for the app, but this server cannot reach Apple\'s push service for the published app: its APNs key is missing, unreadable or set to the sandbox. Set APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY and APNS_BUNDLE_ID on the backend, and do not set APNS_ENVIRONMENT to sandbox.',
         device: 'Device access',
         deviceHint: 'Each one you enable needs a purpose string on the Privacy tab.',
         camera: 'Camera',
@@ -6340,6 +6340,7 @@ const en = {
       common: {
         saved: 'Saved',
         saveFailed: 'Save failed',
+        deleteFailed: 'Could not delete it',
         loadFailed: 'Could not load the desktop app settings.',
         unsaved: 'You have unsaved changes.',
         discard: 'Discard',

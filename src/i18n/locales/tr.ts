@@ -5502,7 +5502,7 @@ const tr: TranslationKeys = {
         backgroundRemoteHint: 'Bir bildirimin, başlık gösterilmeden önce uygulamayı senkronizasyon için uyandırmasına izin verir.',
         backgroundFetch: 'Arka planda getirme',
         backgroundFetchHint: 'Yalnızca uygulama gerçekten düzenli arka plan işi yapıyorsa açın; Apple kontrol eder.',
-        pushNotConfigured: 'Push uygulama için etkin ancak bu sunucuda Firebase kimlik bilgisi yok, bu yüzden bildirim iletilemez. Arka uçta FIREBASE_SERVICE_ACCOUNT_JSON değerini ayarlayın.',
+        pushNotConfigured: 'Uygulama için bildirimler açık, ancak bu sunucu yayımlanan uygulamaya bildirim gönderemiyor: APNs anahtarı eksik, okunamıyor veya Sandbox\'a ayarlı. Arka uçta APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY ve APNS_BUNDLE_ID değerlerini ayarlayın ve APNS_ENVIRONMENT değerini sandbox yapmayın.',
         device: 'Cihaz erişimi',
         deviceHint: 'Etkinleştirdiğiniz her biri için Gizlilik sekmesinde bir amaç metni gerekir.',
         camera: 'Kamera',
@@ -6327,6 +6327,7 @@ const tr: TranslationKeys = {
       common: {
         saved: 'Kaydedildi',
         saveFailed: 'Kaydetme başarısız',
+        deleteFailed: 'Silinemedi',
         loadFailed: 'Masaüstü uygulaması ayarları yüklenemedi.',
         unsaved: 'Kaydedilmemiş değişiklikleriniz var.',
         discard: 'Vazgeç',

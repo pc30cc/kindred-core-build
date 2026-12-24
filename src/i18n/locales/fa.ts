@@ -5499,7 +5499,7 @@ const fa: TranslationKeys = {
         backgroundRemoteHint: 'اجازه می‌دهد اعلان پیش از نمایش بنر اپ را برای همگام‌سازی بیدار کند.',
         backgroundFetch: 'دریافت در پس‌زمینه',
         backgroundFetchHint: 'فقط اگر اپ واقعاً کار دوره‌ای در پس‌زمینه انجام می‌دهد فعال کنید؛ اپل بررسی می‌کند.',
-        pushNotConfigured: 'پوش برای اپ فعال است اما این سرور کلید Firebase ندارد، پس هیچ اعلانی تحویل نمی‌شود. مقدار FIREBASE_SERVICE_ACCOUNT_JSON را روی بک‌اند تنظیم کنید.',
+        pushNotConfigured: 'اعلان برای اپ روشن است، اما این سرور نمی‌تواند به اپ منتشرشده اعلان بفرستد: کلید APNs تنظیم نشده، خوانا نیست یا روی Sandbox است. مقدارهای APNS_KEY_ID، APNS_TEAM_ID، APNS_PRIVATE_KEY و APNS_BUNDLE_ID را روی بک‌اند تنظیم کنید و APNS_ENVIRONMENT را روی sandbox نگذارید.',
         device: 'دسترسی به دستگاه',
         deviceHint: 'برای هر مورد فعال، متن دلیل در تب حریم خصوصی لازم است.',
         camera: 'دوربین',
@@ -6324,6 +6324,7 @@ const fa: TranslationKeys = {
       common: {
         saved: 'ذخیره شد',
         saveFailed: 'ذخیره انجام نشد',
+        deleteFailed: 'حذف انجام نشد',
         loadFailed: 'بارگیری تنظیمات اپلیکیشن ویندوز ممکن نشد.',
         unsaved: 'تغییرات ذخیره‌نشده دارید.',
         discard: 'لغو تغییرات',

@@ -340,9 +340,17 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={async () => {
+                // The click has closed the dialog already.
                 if (!deleting) return;
-                await remove.mutateAsync(deleting.id);
-                setDeleting(null);
+                try {
+                  await remove.mutateAsync(deleting.id);
+                } catch (e) {
+                  toast({
+                    title: t('admin.desktopApp.common.deleteFailed'),
+                    description: e instanceof Error ? e.message : undefined,
+                    variant: 'destructive',
+                  });
+                }
               }}
             >
               {t('admin.desktopApp.campaigns.delete')}

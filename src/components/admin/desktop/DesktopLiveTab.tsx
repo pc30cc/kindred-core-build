@@ -71,6 +71,14 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
     }
   };
 
+  const onRemove = (id: string) => remove.mutate(id, {
+    onError: (e) => toast({
+      title: t('admin.desktopApp.common.deleteFailed'),
+      description: e instanceof Error ? e.message : undefined,
+      variant: 'destructive',
+    }),
+  });
+
   return (
     <div className="space-y-4">
       <SettingsSection
@@ -195,7 +203,7 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
                   </div>
                   {b.body && <p className="mt-1 text-sm text-muted-foreground">{b.body}</p>}
                 </div>
-                <Button size="icon" variant="ghost" className="rounded-full text-destructive" onClick={() => remove.mutate(b.id)}>
+                <Button size="icon" variant="ghost" className="rounded-full text-destructive" onClick={() => onRemove(b.id)}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>

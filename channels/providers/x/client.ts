@@ -524,16 +524,12 @@ export async function setMyCommands(): Promise<void> {
   /* not applicable */
 }
 
-/** Contact avatar: the X user profile image URL, used directly. */
+/** Contact avatar: the X user profile image URL, used directly. An error of the API is thrown, as every provider's lookup does. */
 export async function getUserProfilePhotoFileId(credential: BotCredential, userId: string | number): Promise<string | null> {
-  try {
-    const cred = parseXCredential(credential);
-    const result = await apiV2<XDataResult<{ profile_image_url?: unknown }>>(cred, 'GET', `users/${percentEncode(String(userId))}`, {
-      query: { 'user.fields': 'profile_image_url' },
-    });
-    const url = result?.data?.profile_image_url ? String(result.data.profile_image_url) : null;
-    return url && /^https:\/\//i.test(url) ? url : null;
-  } catch {
-    return null;
-  }
+  const cred = parseXCredential(credential);
+  const result = await apiV2<XDataResult<{ profile_image_url?: unknown }>>(cred, 'GET', `users/${percentEncode(String(userId))}`, {
+    query: { 'user.fields': 'profile_image_url' },
+  });
+  const url = result?.data?.profile_image_url ? String(result.data.profile_image_url) : null;
+  return url && /^https:\/\//i.test(url) ? url : null;
 }

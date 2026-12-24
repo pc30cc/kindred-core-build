@@ -55,6 +55,7 @@ import {
 } from '@/lib/webAnalytics-api';
 import { GradientStatCard } from './SeoPage';
 import { useReportFormat } from './reportFormat';
+import { ADDRESS } from './address';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtChartLegend } from '@/themes/art/charts/ArtChartLegend';
@@ -214,7 +215,7 @@ function BreakdownTable({ query, keyLabel, dimension, limit }: { query: ReportQu
             <TableCell className="max-w-[280px]">
               <div className="flex items-center gap-2">
                 <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate font-medium" title={f.rowLabel(dimension, r)}>{f.rowLabel(dimension, r)}</span>
+                <span {...(dimension === 'source' ? ADDRESS : undefined)} className="truncate font-medium" title={f.rowLabel(dimension, r)}>{f.rowLabel(dimension, r)}</span>
               </div>
               <div data-chart-meter="" className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted">
                 <div data-chart-meter-fill="" data-zero={r.sessions > 0 ? undefined : ''} className="h-full rounded-full bg-primary" style={{ width: `${(r.sessions / max) * 100}%` }} />

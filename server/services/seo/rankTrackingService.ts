@@ -13,6 +13,7 @@ import { checkOneKeyword, MANUAL_RANK_CHECK_COOLDOWN_HOURS } from './rankTrackin
 import { cooldownRetryAfterSeconds } from './cooldown.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { readCountedPage } from '../../lib/pageParams.js';
+import { hasWord } from '../../../shared/sameWord.js';
 
 export type TrackedKeywordLimitReason =
   | 'module_not_available'
@@ -74,8 +75,20 @@ export async function addTrackedKeyword(
   if (!keyword) throw new TrackedKeywordLimitError('duplicate_keyword', 'Keyword is required');
   const device = args.device === 'mobile' ? 'mobile' : 'desktop';
 
+  // The same keyword in another spelling is tracked already; the unique index
+  // holds back only the very same text.
+  const sb = getServiceClient(config);
+  const { data: tracked, error: trackedError } = await readRows<{ id: string; keyword: string }>((from, to) => sb
+    .from('seo_tracked_keywords').select('id, keyword')
+    .eq('workspace_id', args.workspaceId).eq('website_id', site.id).eq('device', device)
+    .order('id').range(from, to));
+  if (trackedError) throw new Error(`tracked_keywords_read_failed: ${trackedError.message}`);
+  if (hasWord(tracked.map((row) => row.keyword), keyword)) {
+    throw new TrackedKeywordLimitError('duplicate_keyword', 'This keyword is already tracked for this site and device');
+  }
+
   // Counted and written in one step, under the website's lock (migration 390c).
-  const { data, error } = await getServiceClient(config).rpc('seo_tracked_keyword_add', {
+  const { data, error } = await sb.rpc('seo_tracked_keyword_add', {
     p_workspace_id: args.workspaceId,
     p_website_id: site.id,
     p_keyword: keyword,

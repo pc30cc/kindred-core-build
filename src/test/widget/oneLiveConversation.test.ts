@@ -813,7 +813,7 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(res.body).toMatchObject({ conversation_id: live.id, continued: true });
     const [row] = messagesOf(live.id);
     await new Promise((r) => setTimeout(r, 20));
-    expect(state.aiRuns).toEqual([expect.objectContaining({ conversationId: live.id, visitorMessageId: row.id, question: 'کسی هست؟', locale: 'fa' })]);
+    expect(state.aiRuns).toEqual([expect.objectContaining({ conversationId: live.id, visitorMessageId: row.id, question: 'کسی هست؟', shownLocale: 'fa' })]);
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, platformAiOff: false, quiet: true })]);
     // Still the AI's, nobody assigned, no routing notice posted.
     expect(live).toMatchObject({ assigned_to: null, metadata: { ai_state: 'ai_managed' } });

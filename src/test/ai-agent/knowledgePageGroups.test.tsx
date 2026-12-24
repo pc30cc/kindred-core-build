@@ -119,9 +119,11 @@ describe('KnowledgePage — every summary row lands in its group', () => {
 
   it('a file that failed says so and why; one that waits is being indexed', async () => {
     await renderPage();
-    const row = (title: string) => screen.getByText(title).parentElement!;
+    const row = (title: string) => screen.getByText(title).closest<HTMLElement>('.py-2')!;
     expect(within(row('broken.pdf')).getByText('Failed')).toBeInTheDocument();
     expect(within(row('broken.pdf')).getByText('Failed to parse PDF (file may be corrupted).')).toBeInTheDocument();
+    // On a phone too, under the name.
+    expect(within(row('broken.pdf')).getByText('Failed to parse PDF (file may be corrupted).').className).not.toMatch(/\bhidden\b/);
     expect(within(row('broken.pdf')).queryByText('Indexing')).toBeNull();
     expect(within(row('new.pdf')).getByText('Indexing')).toBeInTheDocument();
   });

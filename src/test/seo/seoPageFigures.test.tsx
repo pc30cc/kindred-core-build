@@ -11,7 +11,9 @@
  *   · a site chosen among several stays chosen after a reload;
  *   · without audit pages on the plan no audit can be started, and it says so;
  *   · links are read page by page, with their total;
- *   · "not on your plan" and "nothing yet" are said only of what was read.
+ *   · "not on your plan" and "nothing yet" are said only of what was read;
+ *   · a list or a count that was not read is a retry or a dash, never "none";
+ *   · an address from a crawl or the vendor is a link only when it is a web one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -26,7 +28,7 @@ const t = (key: string, params: Record<string, unknown> = {}) => {
   const text = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en);
   return typeof text === 'string' ? text.replace(/\{\{(\w+)\}\}/g, (_m, name) => String(params[name])) : key;
 };
-const h = vi.hoisted(() => ({ crawl: {} as Record<string, unknown>, issues: [] as string[], sites: [] as Array<Record<string, unknown>>, limits: {} as Record<string, number>, links: 0, unchecked: false, seeds: vi.fn(), chart: [] as unknown[], explored: [] as string[], tracked: 0, refuse: new Set<string>(), removed: vi.fn() }));
+const h = vi.hoisted(() => ({ crawl: {} as Record<string, unknown>, issues: [] as string[], sites: [] as Array<Record<string, unknown>>, limits: {} as Record<string, number>, links: 0, unchecked: false, seeds: vi.fn(), chart: [] as unknown[], explored: [] as string[], tracked: 0, refuse: new Set<string>(), removed: vi.fn(), ran: null as true | null, sourceUrl: 'https://linking.example/' }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t, dir: 'ltr', locale: 'en' }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -52,23 +54,29 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   getSeoLimits: async () => ({ limits: h.limits }),
   getLatestCrawl: read('crawl', () => ({ crawl: { ...h.crawl } })),
   listCrawlHistory: async () => ({ crawls: [{ ...h.crawl }], total: 1 }),
-  compareCrawl: async () => ({ hasPrevious: false, newIssues: [], resolvedIssues: [], persistentIssues: [] }),
-  listCrawlIssues: async () => ({
+  compareCrawl: read('comparison', () => ({ hasPrevious: false, newIssues: [], resolvedIssues: [], persistentIssues: [] })),
+  listCrawlIssues: read('issues', () => ({
     issues: h.issues.map((issue_type) => ({ id: issue_type, issue_type, title: issue_type, severity: 'medium', category: 'content', affected_count: 6 })),
     total: h.issues.length, checks_total: 33,
-  }),
-  listCrawlLinks: async (_ws: string, _crawl: string, { limit = 50, offset = 0 } = {}) => ({
+  })),
+  listCrawlPages: read('pages', () => ({ pages: [], total: 0 })),
+  listCrawlSitemaps: read('sitemaps', () => ({ sitemaps: [] })),
+  listRankChecks: read('checks', () => ({ checks: [] })),
+  listBacklinks: read('lists', () => ({ backlinks: [], total: 0 })),
+  listKeywordResults: read('lists', () => ({ results: [], total: 0 })),
+  listPerformanceResults: read('lists', () => ({ results: [] })),
+  listCrawlLinks: read('links', (_ws: string, _crawl: string, { limit = 50, offset = 0 } = {}) => ({
     links: Array.from({ length: h.links }, (_, i) => ({ target_url: `https://site.example/gone${i}`, http_status: 404, source_page: { url: 'https://site.example/%D9%85' } })).slice(offset, offset + limit),
     total: h.links,
-  }),
+  })),
   getKeywordsLimits: read('limits', () => ({ limits: { seo_keywords_max_per_lookup: 20 } })),
-  getLatestKeywordRun: async () => ({ run: null }),
+  getLatestKeywordRun: async () => ({ run: h.ran && { id: 'run', status: 'completed', total_keywords: 7 } }),
   startKeywordRun: h.seeds,
   getRankTrackingLimits: read('limits', () => ({ limits: { seo_rank_tracking_max_keywords: 2000 } })),
   getBacklinksLimits: read('limits', () => ({ limits: { seo_backlinks_max_per_scan: 5 } })),
   getPerformanceLimits: read('limits', () => ({ limits: { seo_performance_max_pages_per_audit: 5 } })),
-  getLatestBacklinkScan: async () => ({ scan: null }),
-  getLatestPerformanceAudit: async () => ({ audit: null }),
+  getLatestBacklinkScan: async () => ({ scan: h.ran && { id: 'scan', status: 'completed', total_backlinks: 7, dofollow_count: 7, dofollow_backlinks: 7 } }),
+  getLatestPerformanceAudit: async () => ({ audit: h.ran && { id: 'audit', status: 'completed' } }),
   getRankTrackingOverview: async () => ({ totalKeywords: 0 }),
   getRankTrackingCompetitors: async () => ({ rows: [] }),
   getGscConnection: read('gsc', () => ({ connection: null, platformConfigured: true })),
@@ -82,8 +90,12 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   getRankTrackingLandscape: async () => ({ points: [{ date: '2026-12-20', avgPosition: 4, top10Count: 2 }] }),
   getLatestExplorerBacklinkScan: read('explorer', (_ws: string, domain: string) => { h.explored.push(domain); return { scan: { id: 'scan', status: 'completed', total_backlinks: 1, referring_domains: 1 } }; }),
   getLatestExplorerKeywordScan: async () => ({ scan: { id: 'words', status: 'completed', total_keywords: 1 } }),
-  listExplorerBacklinks: async () => ({ backlinks: [{ id: 'b', source_domain: 'linking.example', source_url: 'https://linking.example/', target_url: 'https://site.example/', is_dofollow: true, domain_rank: 9 }], total: 1 }),
-  listExplorerReferringDomains: async () => ({ rows: [], total: 0 }),
+  getLatestExplorerCompetitorScan: async () => ({ scan: { id: 'rivals', status: 'completed', total_domains: 1 } }),
+  listExplorerTopPages: read('explorerLists', () => ({ rows: [], total: 0 })),
+  listExplorerKeywords: read('explorerLists', () => ({ results: [{ id: 'k', keyword: 'word', ranking_url: '/relative' }], total: 1 })),
+  listExplorerCompetitors: read('explorerLists', () => ({ results: [], total: 0 })),
+  listExplorerBacklinks: read('explorerLists', () => ({ backlinks: [{ id: 'b', source_domain: 'linking.example', source_url: h.sourceUrl, target_url: 'https://site.example/', is_dofollow: true, domain_rank: 9 }], total: 1 })),
+  listExplorerReferringDomains: read('explorerLists', () => ({ rows: [], total: 0 })),
 }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
@@ -107,6 +119,8 @@ beforeEach(() => {
   h.tracked = 0;
   h.unchecked = false;
   h.refuse.clear();
+  h.ran = null;
+  h.sourceUrl = 'https://linking.example/';
   h.seeds.mockReset().mockResolvedValue({ run: { id: 'run', status: 'queued' } });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); setAppTimeZone(null); });
@@ -275,5 +289,82 @@ describe('the SEO pages', () => {
     fireEvent.click(screen.getByRole('button', { name: en.seo.explorer.search.cta }));
     expect(await screen.findByText(en.seo.errors.loadFailed)).toBeInTheDocument();
     expect(screen.queryByText(en.seo.explorer.cta.backlinksTitle)).toBeNull();
+  });
+
+  const failedOnce = async (page: string, name: string, notSaid: string, explore = false) => {
+    h.refuse.add(name);
+    open(page);
+    if (explore) {
+      await waitFor(() => expect(screen.getByRole('button', { name: en.seo.explorer.search.cta })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: en.seo.explorer.search.cta }));
+    }
+    const retry = await screen.findByRole('button', { name: en.common.retry });
+    expect(screen.queryByText(notSaid)).toBeNull();
+    h.refuse.clear();
+    fireEvent.click(retry);
+  };
+
+  it.each<[string, string, string]>([
+    ['site-audit/overview', 'issues', en.seo.overview.noIssues],
+    ['site-audit/issues', 'issues', en.seo.issues.empty],
+    ['site-audit/pages', 'pages', en.seo.pages.empty],
+    ['site-audit/links', 'links', en.seo.links.empty],
+    ['site-audit/sitemap', 'sitemaps', en.seo.sitemap.empty],
+    ['site-audit/backlinks', 'lists', en.seo.backlinks.empty.noBacklinks],
+    ['site-audit/keywords', 'lists', en.seo.keywords.empty.noResults],
+    ['site-audit/performance', 'lists', en.seo.performance.empty.noResults],
+  ])('%s: a list that was not read is not an empty one', async (page, name, empty) => {
+    h.ran = true;
+    await failedOnce(page, name, empty);
+    expect((await screen.findAllByText(empty)).length).toBeGreaterThan(0);
+  });
+
+  it.each(['referringDomains', 'topPages', 'competingDomains'])('Site Explorer, %s: a list that was not read is not an empty one', async (page) => {
+    await failedOnce(`site-explorer/${page}`, 'explorerLists', en.seo.explorer.noData, true);
+    expect(await screen.findByText(en.seo.explorer.noData)).toBeInTheDocument();
+  });
+
+  it('a count that was not read is a dash, not a zero', async () => {
+    const figures = (...labels: string[]) => labels.map((label) => screen.getByText(label).parentElement!.textContent!.replace(label, ''));
+    const { summary, history } = en.seo;
+    h.refuse.add('issues').add('comparison');
+    open('site-audit/history');
+    await screen.findByText(history.newIssues);
+    await waitFor(() => expect(figures(summary.criticalIssues, summary.warnings, summary.passedChecks)).toEqual(['—', '—', '—']));
+    expect(figures(history.newIssues, history.resolvedIssues, history.persistentIssues)).toEqual(['—', '—', '—']);
+  });
+
+  it('on a phone the figures take the width, and "run again" its own line', async () => {
+    open('site-audit/overview');
+    const button = await screen.findByRole('button', { name: en.seo.runAgain });
+    const tiles = screen.getByText(en.seo.summary.seoScore).closest('.grid')!;
+    expect(tiles.parentElement).toBe(button.closest('.flex-wrap'));
+    expect(tiles.className).toMatch(/(^| )basis-full .*sm:basis-0/);
+  });
+
+  it("a keyword's history that was not read is not an empty one", async () => {
+    h.tracked = 1;
+    h.refuse.add('checks');
+    open('rank-tracker/trackedKeywords');
+    fireEvent.click(await screen.findByText('word 0'));
+    expect(await screen.findByRole('button', { name: en.common.retry })).toBeInTheDocument();
+    expect(screen.queryByText(en.seo.rankTracking.empty.noHistory)).toBeNull();
+    expect(screen.getByRole('button', { name: `${en.seo.rankTracking.checkNow}: word 0` })).toBeInTheDocument();
+  });
+
+  it('an address is a link only when it is a web address', async () => {
+    for (const [page, address, text, linked] of [
+      ['backlinks', 'https://linking.example/', 'linking.example', true],
+      ['backlinks', 'data:text/html,x', 'linking.example', false],
+      ['organicKeywords', '', '/relative', false],
+    ] as const) {
+      h.sourceUrl = address;
+      open(`site-explorer/${page}`);
+      await waitFor(() => expect(screen.getByRole('button', { name: en.seo.explorer.search.cta })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: en.seo.explorer.search.cta }));
+      const shown = await screen.findByText(text);
+      expect(shown.closest('a')?.getAttribute('href') ?? null).toBe(linked ? address : null);
+      cleanup();
+    }
   });
 });

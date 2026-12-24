@@ -385,7 +385,10 @@ function changesHands(call: CallSessionRow, previousAgentId: string | null, agen
  * Null for a call nobody has answered yet. Who moved the call, a lead or a
  * colleague passing it on, is in its `call_events`.
  */
-async function operatorOnCall(config: ServerConfig, workspaceId: string, call: CallSessionRow): Promise<string | null> {
+export async function operatorOnCall(
+  config: ServerConfig, workspaceId: string,
+  call: Pick<CallSessionRow, 'id' | 'state' | 'connected_at' | 'assigned_agent_id' | 'transfer_from_agent_id'>,
+): Promise<string | null> {
   if (isUnansweredCall(call)) return null;
   const assigned = call.assigned_agent_id || null;
   const before = call.transfer_from_agent_id || null;

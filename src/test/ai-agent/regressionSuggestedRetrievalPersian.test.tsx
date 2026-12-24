@@ -503,3 +503,13 @@ describe('the words of these pages in the three languages', () => {
     }
   });
 });
+
+describe('a double click', () => {
+  it('starts one run', async () => {
+    mount(<RegressionRunsPage />, '/acme/ai-agent/regression', 'en', () => api.runRegressionNow.mockReturnValue(new Promise(() => {})));
+    const button = await screen.findByRole('button', { name: en.aiAgent.adv.regression.schedule.runNow });
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(api.runRegressionNow).toHaveBeenCalled());
+    expect(api.runRegressionNow).toHaveBeenCalledTimes(1);
+  });
+});

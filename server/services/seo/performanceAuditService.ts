@@ -143,6 +143,21 @@ export function getLatestPerformanceAuditForCrawl(config: ServerConfig, workspac
   return readLatestRuns<SeoPerformanceAuditRow>(config, 'seo_performance_audits', { workspace_id: workspaceId, crawl_id: crawlId });
 }
 
+/**
+ * For a crawl with no completed audit of its own: the last completed one of
+ * the same website, with the start of the crawl whose pages it measured.
+ */
+export async function getSitePerformanceAudit(
+  config: ServerConfig,
+  workspaceId: string,
+  websiteId: string,
+): Promise<(SeoPerformanceAuditRow & { crawl_created_at: string }) | null> {
+  const { completed } = await readLatestRuns<SeoPerformanceAuditRow>(config, 'seo_performance_audits', { workspace_id: workspaceId, website_id: websiteId });
+  if (!completed) return null;
+  const crawl = await getCrawl(config, workspaceId, completed.crawl_id);
+  return { ...completed, crawl_created_at: crawl?.created_at ?? completed.created_at };
+}
+
 export async function listPerformanceResults(config: ServerConfig, workspaceId: string, auditId: string) {
   const sb = getServiceClient(config);
   const { data, error } = await sb

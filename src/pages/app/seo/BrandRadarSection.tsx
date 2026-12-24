@@ -29,7 +29,9 @@ import {
   AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
+import { hasWord } from '../../../../shared/sameWord';
 import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
@@ -233,7 +235,7 @@ function AiVisibilityCard({ row }: { row: import('@/lib/brandRadar-api').AiVisib
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{row.prompt}</p>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-            <span>{row.provider} · {row.model}</span>
+            <span data-latin-digits="">{row.provider} · {row.model}</span>
             <span>·</span>
             <span>{formatDateTime(row.createdAt)}</span>
             {row.competitorsMentioned.length > 0 && (
@@ -266,7 +268,7 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
-      toast.success(t('seo.brandRadar.aiVisibility.runComplete', { count: result.results.length }));
+      if (result.results.length > 0) toast.success(t('seo.brandRadar.aiVisibility.runComplete', { count: result.results.length }));
       if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors', {
         count: result.errors.length, names: result.errors.map((e) => topics.find((topic) => topic.id === e.topicId)?.label ?? e.topicId).join(', '),
       }));
@@ -323,7 +325,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
-      toast.success(t('seo.brandRadar.webVisibility.runComplete', { count: result.results.length }));
+      if (result.results.length > 0) toast.success(t('seo.brandRadar.webVisibility.runComplete', { count: result.results.length }));
       if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors', {
         count: result.errors.length, names: result.errors.map((e) => e.term).join(', '),
       }));
@@ -371,7 +373,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
               <TableRow key={r.id}>
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
-                    {r.term}
+                    <span data-latin-digits="">{r.term}</span>
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
@@ -429,7 +431,7 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
               <TableRow key={r.term}>
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
-                    {r.term}
+                    <span data-latin-digits="">{r.term}</span>
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
@@ -500,11 +502,11 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const { data: settingsData } = useBrandRadarSettings(workspaceId);
   const limitsQuery = useBrandRadarLimits(workspaceId);
   const limitsData = limitsQuery.data;
-  const { data: sitesData } = useSeoSites(workspaceId);
+  const sitesQuery = useSeoSites(workspaceId);
   const saveSettings = useSaveBrandRadarSettings(workspaceId);
 
   const settings = settingsData?.settings;
-  const sites = sitesData?.sites || [];
+  const sites = sitesQuery.data?.sites || [];
   // A limit that was not read holds nothing back here: the server refuses what is over it.
   const maxCompetitors = limitsData?.limits.brand_radar_max_competitors ?? UNLIMITED;
   const maxLabel = (key: string) => (limitsData ? limitLabel(limitsData, key, t('seo.limits.unlimited')) : '—');
@@ -517,7 +519,11 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const competitorsFull = limitReached(competitorNames.length, maxCompetitors);
   const addCompetitor = () => {
     const name = competitorInput.trim();
-    if (!name || competitorNames.includes(name) || competitorsFull) return;
+    if (!name || competitorsFull) return;
+    if (hasWord(competitorNames, name)) {
+      toast.error(t('seo.brandRadar.errors.duplicate_competitor'));
+      return;
+    }
     setCompetitorNames((prev) => [...prev, name]);
     setCompetitorInput('');
   };
@@ -570,7 +576,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
                 placeholder={t('seo.brandRadar.settings.competitorPlaceholder')}
                 disabled={competitorsFull}
               />
-              <Button size="sm" variant="outline" onClick={addCompetitor} disabled={!competitorInput.trim() || competitorsFull}>
+              <Button size="sm" variant="outline" aria-label={t('seo.brandRadar.settings.addCompetitor')} onClick={addCompetitor} disabled={!competitorInput.trim() || competitorsFull}>
                 <Plus className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -578,12 +584,12 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
 
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.siteLabel')}</label>
-            <Select value={siteId} onValueChange={setSiteId}>
+            {!sitesQuery.data ? <ReadPending query={sitesQuery} skeleton={<Skeleton className="h-9 w-full" />} /> : <Select value={siteId} onValueChange={setSiteId}>
               <SelectTrigger className="h-9 text-sm"><SelectValue placeholder={t('seo.brandRadar.settings.sitePlaceholder')} /></SelectTrigger>
               <SelectContent>
                 {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.domain}</SelectItem>)}
               </SelectContent>
-            </Select>
+            </Select>}
             <p className="text-[11px] text-muted-foreground">{t('seo.brandRadar.settings.siteHint')}</p>
           </div>
 
@@ -617,7 +623,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <div>
           <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle')}</CardTitle>
-          <CardDescription>{t('seo.brandRadar.settings.topicsDescription', { current: topics.length, max: maxTopicsLabel })}</CardDescription>
+          <CardDescription>{t('seo.brandRadar.settings.topicsDescription', { current: topicsQuery.data ? topics.length : '—', max: maxTopicsLabel })}</CardDescription>
         </div>
         <CreateTopicDialog workspaceId={workspaceId} disabled={!topicsQuery.data || limitReached(topics.length, maxTopics)} />
       </CardHeader>

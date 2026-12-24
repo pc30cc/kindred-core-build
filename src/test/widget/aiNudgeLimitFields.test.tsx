@@ -51,6 +51,8 @@ describe('messages per session and cooldown', () => {
     const { perSession, cooldown } = await fields();
     expect([perSession.min, perSession.max, perSession.value]).toEqual(['0', '3', '2']);
     expect([cooldown.min, cooldown.max, cooldown.value]).toEqual(['60', '3600', '120']);
+    expect(perSession).toHaveAccessibleDescription('From 0 to 3');
+    expect(cooldown).toHaveAccessibleDescription('From 60 to 3600');
   });
 
   it('save once, the number typed, within the limits', async () => {

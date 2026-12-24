@@ -68,7 +68,7 @@ import { notifyAssignment, notifyHandoff } from './push/index.js';
 import { onSupportConversationChanged } from './platformSupport/changes.js';
 import { resolveLockState } from './billing/locks/state.js';
 import { isMemberLocked } from './billing/locks/predicates.js';
-import { deferRoutingForPrechat, PRECHAT_ROUTING_GRACE_MS, shouldDeferRoutingForPrechat } from './chatRoutingPrechat.js';
+import { deferRoutingForPrechat, PRECHAT_ROUTING_GRACE_MS, shouldDeferRoutingForPrechat, visitorAlreadyAnswered } from './chatRoutingPrechat.js';
 import { chatHolder } from './ai-agent/conversationHold.js';
 import { canUseInbox, isRoutableChatRole } from '../../shared/chatRoles.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
@@ -1406,8 +1406,8 @@ export async function aiWillAnswer(
  * online. While the AI answers, its handoff routes it as before. When the
  * workspace's pre-chat asks for details the visitor has not given yet,
  * routing waits for the form, and routes anyway two minutes later (the
- * ticker). Runs once at a time per conversation; never throws; null when it
- * did not route.
+ * ticker); never once the visitor was answered in the conversation. Runs
+ * once at a time per conversation; never throws; null when it did not route.
  *
  * Before that, what this message changes about who has the conversation:
  *   - a thread the AI holds but will not answer leaves the AI's queue for
@@ -1520,7 +1520,10 @@ async function routeHumanBoundConversationNow(
     if (args.quiet === true && metadata.routing_notice_sent !== true) {
       await patchConversationMetadata(config, args.conversationId, { routing_notice_sent: true }, args.workspaceId);
     }
-    if (await shouldDeferRoutingForPrechat(config, args.workspaceId, args.conversationId)) {
+    // The assistant (or a person) already answered here and the team is back:
+    // the visitor's page asks nothing in the middle of it, so nothing is waited for.
+    if (await shouldDeferRoutingForPrechat(config, args.workspaceId, args.conversationId)
+      && !(await visitorAlreadyAnswered(config, args.conversationId))) {
       await deferRoutingForPrechat(config, args.workspaceId, args.conversationId);
       return { outcome: 'routing_deferred', assignedTo: null };
     }

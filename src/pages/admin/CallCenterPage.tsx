@@ -15,6 +15,8 @@ import { AlertCircle, ShieldCheck, Server, Building2, Search, Activity, Loader2,
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useTranslation } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Link } from 'react-router-dom';
 import { refusalText } from '@/lib/refusedFields';
 import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
@@ -55,9 +57,10 @@ function uploadedFields(kind: 'music' | 'announcement' | 'queue', saved: Setting
 
 export default function AdminCallCenterPage() {
   const { t } = useTranslation();
-  const { data, isLoading } = useCallCenterAdminPlatform();
+  const platform = useCallCenterAdminPlatform();
+  const { data } = platform;
   const update = useUpdateCallCenterAdminPlatform();
-  const { data: ws } = useCallCenterAdminWorkspaces();
+  const { data: ws, isError: wsFailed, refetch: readWs } = useCallCenterAdminWorkspaces();
   const WIDGET_LOCALES: Array<{ code: 'en' | 'fa' | 'tr'; label: string; native: string }> = [
     { code: 'en', label: t('callCenter.adminPage.languages.names.en'), native: 'English' },
     { code: 'fa', label: t('callCenter.adminPage.languages.names.fa'), native: 'فارسی' },
@@ -141,7 +144,7 @@ export default function AdminCallCenterPage() {
 
   useUnsavedChanges(Object.keys(unsaved(draft, base.current)).length > 0);
 
-  if (isLoading || !data) return <p className="text-sm text-muted-foreground">{t('callCenter.common.loading')}</p>;
+  if (!data) return <ReadPending query={platform} skeleton={<p className="text-sm text-muted-foreground">{t('callCenter.common.loading')}</p>} />;
 
   async function save() {
     const labels = Object.fromEntries([...LIMITS, ...CALLBACK_NUMBERS, ...QUEUE_NUMBERS].map(([field, label]) => [field, label]));
@@ -605,7 +608,12 @@ export default function AdminCallCenterPage() {
                     <TableCell data-label={t('callCenter.adminPage.workspacesPanel.headers.updated')} className="text-muted-foreground">{w.updated_at ? new Date(w.updated_at).toLocaleDateString() : '—'}</TableCell>
                   </TableRow>
                 ))}
-                {(!ws || ws.workspaces.length === 0) && (
+                {!ws && (
+                  <TableRow><TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                    {wsFailed ? <LoadFailed onRetry={() => void readWs()} /> : t('callCenter.common.loading')}
+                  </TableCell></TableRow>
+                )}
+                {ws?.workspaces.length === 0 && (
                   <TableRow><TableCell colSpan={9} className="py-8 text-center text-muted-foreground">{t('callCenter.adminPage.workspacesPanel.empty')}</TableCell></TableRow>
                 )}
               </TableBody>

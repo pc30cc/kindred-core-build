@@ -11,6 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { coalesce } from '../../lib/inflight.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { carriesCredential } from '../../lib/credentialShapes.js';
 import { csvFile } from '../../../shared/csv.js';
@@ -417,6 +418,33 @@ export async function getRegressionBatchDetail(
     .contains('metadata', { retry_of_batch_id: batchId })
     .order('created_at', { ascending: false });
   return { batch: batch as RegressionBatch, runs: sortedRuns, retryChildren: (children || []) as RetryChildBatch[] };
+}
+
+/** A batch still to finish of the same tests: `retryOf`, or the whole set of the schedule. */
+async function unfinishedBatch(
+  sb: SupabaseClient,
+  args: { workspaceId: string; scheduleId: string | null; retryOf: string | null },
+): Promise<RegressionBatch | null> {
+  let q = sb.from('ai_agent_regression_batches').select('*')
+    .eq('workspace_id', args.workspaceId).in('status', ['queued', 'running']);
+  q = args.scheduleId ? q.eq('schedule_id', args.scheduleId) : q.is('schedule_id', null);
+  const { data, error } = await q.order('created_at', { ascending: false }).limit(50);
+  if (error) throw new Error(error.message);
+  return ((data || []) as RegressionBatch[])
+    .find((b) => ((b.metadata as { retry_of_batch_id?: string } | null)?.retry_of_batch_id ?? null) === args.retryOf) ?? null;
+}
+
+/**
+ * "Run now": every test of a batch is billed, so pressed again while the same
+ * tests still wait or run it answers with that batch.
+ */
+export function runRegressionNow(
+  config: ServerConfig,
+  args: { workspaceId: string; scheduleId: string | null; actorId: string | null },
+): Promise<RegressionBatch> {
+  return coalesce(`regression-run-now:${args.workspaceId}:${args.scheduleId || ''}`, async () => (
+    await unfinishedBatch(getServiceClient(config), { workspaceId: args.workspaceId, scheduleId: args.scheduleId, retryOf: null })
+      ?? await enqueueRegressionBatch(config, { ...args, triggerType: 'manual' })));
 }
 
 /**
@@ -839,11 +867,14 @@ export async function cancelRegressionBatch(
   return { ok: true, status: (ended?.status as RegressionBatch['status']) || 'completed', idempotent: true };
 }
 
-export async function retryFailedRegressionBatch(
-  config: ServerConfig,
-  batchId: string,
-  actorId: string,
-): Promise<{ ok: boolean; batch?: RegressionBatch; error?: string }> {
+type RetryResult = { ok: boolean; batch?: RegressionBatch; error?: string };
+
+/** Pressed again while its retry still waits or runs, it answers with that one. */
+export function retryFailedRegressionBatch(config: ServerConfig, batchId: string, actorId: string): Promise<RetryResult> {
+  return coalesce(`regression-retry:${batchId}`, () => retryFailed(config, batchId, actorId));
+}
+
+async function retryFailed(config: ServerConfig, batchId: string, actorId: string): Promise<RetryResult> {
   const sb = getServiceClient(config);
   const { data: orig } = await sb.from('ai_agent_regression_batches')
     .select('*').eq('id', batchId).maybeSingle();
@@ -861,6 +892,9 @@ export async function retryFailedRegressionBatch(
     if (r.status === 'failed' || r.status === 'errored') failedCaseIds.push(r.test_case_id);
   }
   if (!failedCaseIds.length) return { ok: false, error: 'no_failed_cases' };
+  const waiting = await unfinishedBatch(sb, { workspaceId: orig.workspace_id, scheduleId: orig.schedule_id || null, retryOf: batchId })
+    .catch(() => null);
+  if (waiting) return { ok: true, batch: waiting };
   const { data: created, error } = await sb.from('ai_agent_regression_batches')
     .insert({
       workspace_id: orig.workspace_id,

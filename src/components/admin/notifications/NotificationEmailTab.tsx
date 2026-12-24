@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
 import { API_BASE } from '@/lib/apiBase';
 
 type EmailType =
@@ -119,10 +120,11 @@ export function NotificationEmailTab() {
   const { t, locale } = useTranslation();
   const qc = useQueryClient();
 
-  const { data } = useQuery({
+  const state = useQuery({
     queryKey: ['admin-notification-email'],
     queryFn: () => api<AdminEmailState>('/api/admin/notification-email'),
   });
+  const { data } = state;
 
   const save = useMutation({
     mutationFn: (patch: Partial<Settings>) =>
@@ -215,11 +217,16 @@ export function NotificationEmailTab() {
 
   if (!data || !local) {
     return (
-      <Card>
-        <CardContent className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-        </CardContent>
-      </Card>
+      <ReadPending
+        query={state}
+        skeleton={(
+          <Card>
+            <CardContent className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+            </CardContent>
+          </Card>
+        )}
+      />
     );
   }
 

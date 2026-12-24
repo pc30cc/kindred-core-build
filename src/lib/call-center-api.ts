@@ -479,6 +479,8 @@ export interface CallSession {
   visitor_session_id?: string | null;
   contact_id?: string | null;
   assigned_agent_id?: string | null;
+  /** A call handed over: the operator who was on it, and stays until a colleague comes. */
+  transfer_from_agent_id?: string | null;
   department_id?: string | null;
   recording_enabled?: boolean;
   recording_state?: string;
@@ -670,7 +672,8 @@ export const callCenterApi = {
     jsonFetch<CallCenterOverview>(`/api/call-center/overview?workspaceId=${encodeURIComponent(workspaceId)}`),
   listQueue: (workspaceId: string) =>
     // `handed_over`: calls in progress a colleague gave to this operator by name.
-    jsonFetch<{ queue: QueueEntry[]; handed_over?: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
+    // `still_on`: those this operator handed over, until a colleague takes them.
+    jsonFetch<{ queue: QueueEntry[]; handed_over?: QueueEntry[]; still_on?: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
   listCalls: (workspaceId: string, filters?: CallLogFilters & { limit?: number; offset?: number }) => {
     const p = new URLSearchParams({ workspaceId });
     if (filters?.status) p.set('status', filters.status);

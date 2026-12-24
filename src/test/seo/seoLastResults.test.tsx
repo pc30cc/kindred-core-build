@@ -5,7 +5,9 @@
  *     that says how the newest run stands;
  *   · backlinks, keywords and the history are there whatever the audit's state,
  *     also for a site never audited;
- *   · a completed audit of the history opens its report.
+ *   · a completed audit of the history opens its report;
+ *   · Site Explorer keeps the last completed lookup of the domain the same way,
+ *     and a refused one says how long to wait.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -21,7 +23,9 @@ type Run = Record<string, unknown> | null;
 const h = vi.hoisted(() => ({
   locale: 'en' as 'en' | 'fa' | 'tr',
   latest: {} as Record<'crawl' | 'scan' | 'run' | 'audit', { newest: Run; completed: Run }>,
+  ofAnotherCrawl: null as Run,
   history: [] as Record<string, unknown>[],
+  explore: vi.fn(),
 }));
 const t = (key: string, params: Record<string, unknown> = {}) => {
   const text = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], locales[h.locale]);
@@ -50,7 +54,16 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   getLatestCrawl: latest('crawl'),
   getLatestBacklinkScan: latest('scan'),
   getLatestKeywordRun: latest('run'),
-  getLatestPerformanceAudit: latest('audit'),
+  getLatestPerformanceAudit: async () => ({ ...(await latest('audit')()), ofAnotherCrawl: h.ofAnotherCrawl }),
+  getLatestExplorerBacklinkScan: async () => ({ scan: h.latest.scan.newest, completed: h.latest.scan.completed }),
+  getLatestExplorerKeywordScan: async () => ({ scan: h.latest.run.newest, completed: h.latest.run.completed }),
+  getLatestExplorerCompetitorScan: async () => ({ scan: h.latest.audit.newest, completed: h.latest.audit.completed }),
+  startExplorerBacklinkScan: h.explore,
+  listExplorerBacklinks: async (_ws: string, scan: string) => ({ backlinks: [{ id: 'b', source_domain: `${scan}.example`, source_url: `https://${scan}.example/` }], total: 1 }),
+  listExplorerReferringDomains: async (_ws: string, scan: string) => ({ rows: [{ domain: `${scan}.example`, backlinkCount: 1, dofollowCount: 1 }], total: 1 }),
+  listExplorerTopPages: async (_ws: string, scan: string) => ({ rows: [{ url: `https://${scan}.example/`, backlinkCount: 1, referringDomainCount: 1 }], total: 1 }),
+  listExplorerKeywords: async (_ws: string, scan: string) => ({ results: [{ id: 'k', keyword: `word of ${scan}` }], total: 1 }),
+  listExplorerCompetitors: async (_ws: string, scan: string) => ({ results: [{ id: 'c', domain: `${scan}.example` }], total: 1 }),
   listCrawlHistory: async () => ({ crawls: h.history, total: h.history.length }),
   compareCrawl: async () => ({ hasPrevious: true, newIssues: [], resolvedIssues: [], persistentIssues: [] }),
   listCrawlIssues: async () => ({ issues: [], total: 0, checks_total: 33 }),
@@ -61,9 +74,11 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
 const SeoPage = (await import('@/pages/app/seo/SeoPage')).default;
-const open = (tab: string) => render(
+const { SeoApiError } = await import('@/lib/seo-api');
+const { toast } = await import('@/lib/toast');
+const open = (tab: string, section = 'site-audit') => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={[`/ws-1/seo/site-audit/${tab}`]}>
+    <MemoryRouter initialEntries={[`/ws-1/seo/${section}/${tab}`]}>
       <Routes><Route path="/:slug/seo/:section/:subsection" element={<SeoPage />} /></Routes>
     </MemoryRouter>
   </QueryClientProvider>,
@@ -75,6 +90,7 @@ beforeEach(() => {
   h.locale = 'en';
   h.latest = { crawl: none, scan: none, run: none, audit: none };
   h.history = [];
+  h.ofAnotherCrawl = null;
 });
 afterEach(cleanup);
 
@@ -112,6 +128,72 @@ describe.each(['en', 'fa', 'tr'] as const)('the Site Audit pages while the newes
       expect(screen.getByRole('status'), tab).toHaveTextContent(`${why} ${words.empty.lastResult}`);
       cleanup();
     }
+  });
+
+  it("shows the site's last page speed for an audit not measured yet, and says whose it is", async () => {
+    h.latest.crawl = { newest: done, completed: done };
+    h.ofAnotherCrawl = run('older-audit', 'completed', { crawl_created_at: '2026-11-05T10:00:00Z' });
+    const date = new Date('2026-11-05T10:00:00Z').toLocaleString();
+    for (const newest of [null, run('new', 'running'), run('new', 'failed')]) {
+      h.latest.audit = { newest, completed: null };
+      open('performance');
+      expect(await screen.findByText(/older-audit/)).toBeInTheDocument();
+      expect(screen.getByRole('note')).toHaveTextContent(words.performance.ofAnotherAudit.replace('{{date}}', date));
+      expect(screen.queryAllByRole('status')).toHaveLength(newest ? 1 : 0);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: words.performance.newAudit }).disabled).toBe(newest?.status === 'running');
+      cleanup();
+    }
+  });
+});
+
+describe.each(['en', 'fa', 'tr'] as const)('Site Explorer (%s)', (locale) => {
+  const words = locales[locale].seo;
+  const explore = async (tab: string) => {
+    open(tab, 'site-explorer');
+    const button = await screen.findByRole('button', { name: words.explorer.search.cta });
+    await vi.waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+  };
+  beforeEach(() => {
+    h.locale = locale;
+    h.latest = {
+      ...h.latest,
+      scan: { newest: run('new', 'failed', { error_category: 'backlinks_insufficient_credit' }), completed: run('links', 'completed', { total_backlinks: 137, referring_domains: 61 }) },
+      run: { newest: run('new', 'running'), completed: run('words', 'completed', { total_keywords: 48, max_keywords: 100, total_traffic_estimate: 9 }) },
+      audit: { newest: run('new', 'cancelled'), completed: run('rivals', 'completed', { total_domains: 3 }) },
+    };
+  });
+
+  it('keeps the last completed lookup of the domain under a line on the newest one', async () => {
+    for (const [tab, title, result] of [
+      ['backlinks', words.backlinks.empty.failedTitle, 'links.example'],
+      ['referringDomains', words.backlinks.empty.failedTitle, 'links.example'],
+      ['topPages', words.backlinks.empty.failedTitle, 'https://links.example/'],
+      ['organicKeywords', words.keywords.empty.runningTitle, 'word of words'],
+      ['competingDomains', words.explorer.competitors.failedTitle, 'rivals.example'],
+    ] as const) {
+      await explore(tab);
+      expect(await screen.findByText(result), tab).toBeInTheDocument();
+      expect(screen.getByRole('status'), tab).toHaveTextContent(title);
+      expect(screen.getByRole('status'), tab).toHaveTextContent(words.empty.lastResult);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: words.explorer.cta.refresh }).disabled, tab).toBe(tab === 'organicKeywords');
+      cleanup();
+    }
+  });
+
+  it('keeps the figures of the overview too', async () => {
+    await explore('overview');
+    expect(await screen.findByText('137')).toBeInTheDocument();
+    expect(screen.getByText('61')).toBeInTheDocument();
+    expect(screen.getAllByText('48')).toHaveLength(2);
+    expect(screen.getAllByRole('status').map((note) => note.querySelector('h3')!.textContent)).toEqual([words.backlinks.empty.failedTitle, words.keywords.empty.runningTitle]);
+  });
+
+  it('says how long to wait before the next lookup', async () => {
+    h.explore.mockRejectedValueOnce(new SeoApiError(429, { error: 'frequency_limit', retryAfterSeconds: 7200 }));
+    await explore('backlinks');
+    fireEvent.click(await screen.findByRole('button', { name: words.explorer.cta.refresh }));
+    await vi.waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(`${words.explorer.errors.frequency_limit} ${words.backlinks.limits.retryAfter.replace('{{hours}}', '2')}`));
   });
 });
 

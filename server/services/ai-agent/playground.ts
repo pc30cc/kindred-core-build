@@ -23,11 +23,13 @@ import { articleIdsOf, namedSources } from './runSources.js';
 import { ownerFallbackMessage } from './engine/helpers.js';
 import { pickTemplate } from './runtime/templates.js';
 import { plainAnswer } from './plainAnswer.js';
+import { firstMessageReplyLocale } from './replyLanguage.js';
 
 export interface PlaygroundInput {
   workspaceId: string;
   question: string;
-  locale: string;
+  /** Not given: the language a visitor who asks this would be answered in. */
+  locale?: string;
   guidanceOverride?: 'conservative' | 'balanced' | 'creative';
   /**
    * A model to test with, already checked against what the workspace may
@@ -60,18 +62,19 @@ export async function runPlayground(
   input: PlaygroundInput,
 ): Promise<PlaygroundResult> {
   const settings = await getOrCreateSettings(config, input.workspaceId);
+  const locale = input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.question);
   const effectiveSettings = input.guidanceOverride
     ? { ...settings, answer_guidance: input.guidanceOverride }
     : settings;
 
   const aiConfig = input.modelConfig ?? (await resolveAIConfig(config, input.workspaceId));
   const { promptOptions, topicMatched } = await loadPromptInputs(config, {
-    workspaceId: input.workspaceId, settings: effectiveSettings, message: input.question, locale: input.locale,
+    workspaceId: input.workspaceId, settings: effectiveSettings, message: input.question, locale,
   });
   const { sources, hybridUsed } = await loadPreviewSources(config, {
     workspaceId: input.workspaceId,
     question: input.question,
-    locale: input.locale,
+    locale,
   });
 
   const { strategy, ...decision } = decidePreview({
@@ -84,8 +87,8 @@ export async function runPlayground(
 
   // The hand-over line as a visitor of this language gets it (answerStage.ts):
   // the owner's own where they read its language, else the built-in one.
-  const fallbackMessage = ownerFallbackMessage(settings.fallback_message, input.locale)
-    || pickTemplate('no_answer_handoff', input.locale);
+  const fallbackMessage = ownerFallbackMessage(settings.fallback_message, locale)
+    || pickTemplate('no_answer_handoff', locale);
 
   const retrievedSummary = previewSourceRows(sources);
   const kbArticleIds = articleIdsOf(sources);
@@ -117,7 +120,7 @@ export async function runPlayground(
       creditsUsed: 0,
       runId,
       fallbackMessage,
-      debug: { decision, locale: input.locale },
+      debug: { decision, locale },
     };
   }
 
@@ -148,7 +151,7 @@ export async function runPlayground(
     };
   }
 
-  const systemPrompt = buildSystemPrompt(effectiveSettings, input.locale, promptOptions);
+  const systemPrompt = buildSystemPrompt(effectiveSettings, locale, promptOptions);
   const userPrompt = buildUserPrompt(input.question, sources, strategy, {
     conflictDetected: strategy.conflictDetected,
     clarifyingQuestionAllowed: resolveClarificationPolicy(effectiveSettings, 0).canAskNow,

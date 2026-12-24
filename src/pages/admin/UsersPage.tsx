@@ -64,6 +64,7 @@ import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { isolateLtr } from '@/lib/bidi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
 import {
   assignExpiresAt, assignExpiryPrefill, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText, type ExpiryPrefill,
@@ -208,20 +209,25 @@ export default function AdminUsersPage() {
   }, [selectedUserId]);
 
   // Filtering happens server-side so the count and pagination stay truthful.
-  const { data: profiles, isLoading, isFetching } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
+  const { data: profiles, isLoading, isFetching, isError: listFailed, refetch: readList } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
   // One count per phone state, for the summary cards (they follow the search).
-  const { data: countAll } = useAdminProfileCount(deferredSearch, 'all');
-  const { data: countVerified } = useAdminProfileCount(deferredSearch, 'verified');
-  const { data: countUnverified } = useAdminProfileCount(deferredSearch, 'unverified');
-  const { data: countNoPhone } = useAdminProfileCount(deferredSearch, 'no_phone');
-  const counts: Record<AdminPhoneStatusFilter, number | undefined> = {
-    all: countAll, verified: countVerified, unverified: countUnverified, no_phone: countNoPhone,
+  const allCount = useAdminProfileCount(deferredSearch, 'all');
+  const verifiedCount = useAdminProfileCount(deferredSearch, 'verified');
+  const unverifiedCount = useAdminProfileCount(deferredSearch, 'unverified');
+  const noPhoneCount = useAdminProfileCount(deferredSearch, 'no_phone');
+  /** Not here yet is `undefined`; could not be read is `null`, a dash. */
+  const figure = (q: { data?: number; isError: boolean }) => q.data ?? (q.isError ? null : undefined);
+  const countAll = allCount.data;
+  const counts: Record<AdminPhoneStatusFilter, number | null | undefined> = {
+    all: figure(allCount), verified: figure(verifiedCount), unverified: figure(unverifiedCount), no_phone: figure(noPhoneCount),
   };
-  const total = counts[phoneStatus] ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-  const hasNextPage = (page + 1) * limit < total;
-  const from = total === 0 ? 0 : page * limit + 1;
-  const to = Math.min(total, (page + 1) * limit);
+  // Without the total the rows still page: a full page may have a next one.
+  const total = counts[phoneStatus] ?? null;
+  const rowCount = profiles?.length;
+  const totalPages = total === null ? '—' : Math.max(1, Math.ceil(total / limit));
+  const hasNextPage = total === null ? rowCount === limit : (page + 1) * limit < total;
+  const from = total === 0 || rowCount === 0 ? 0 : total === null && !rowCount ? '—' : page * limit + 1;
+  const to = total === null ? (rowCount === undefined ? '—' : page * limit + rowCount) : Math.min(total, (page + 1) * limit);
   const filtered = search.trim() !== '' || phoneStatus !== 'all';
 
   const clearFilters = () => update({ q: null, phone: null });
@@ -332,7 +338,7 @@ export default function AdminUsersPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && Array.from({ length: 6 }).map((_, i) => (
+              {!profiles && !listFailed && Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={`sk${i}`} className="hover:bg-transparent">
                   <TableCell>
                     <div className="flex items-center gap-3">
@@ -350,7 +356,12 @@ export default function AdminUsersPage() {
                   <TableCell />
                 </TableRow>
               ))}
-              {!isLoading && (!profiles || profiles.length === 0) && (
+              {listFailed && !profiles && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6}><LoadFailed onRetry={() => void readList()} /></TableCell>
+                </TableRow>
+              )}
+              {profiles?.length === 0 && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={6}>
                     <div className="flex flex-col items-center gap-2 py-12 text-center">
@@ -370,7 +381,7 @@ export default function AdminUsersPage() {
                   </TableCell>
                 </TableRow>
               )}
-              {!isLoading && profiles?.map(p => {
+              {profiles?.map(p => {
                 const staffRoles = (p.roles ?? []).filter((r: string) => r !== 'user');
                 return (
                   <TableRow
@@ -453,7 +464,7 @@ export default function AdminUsersPage() {
         <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span className="tabular-nums">
-              {t('admin.users.showing', { from: String(from), to: String(to), total: String(total) })}
+              {t('admin.users.showing', { from: String(from), to: String(to), total: total === null ? '—' : String(total) })}
             </span>
             <Select value={String(limit)} onValueChange={v => update({ size: v === '30' ? null : v })}>
               <SelectTrigger className="h-8 w-[120px] text-xs">
@@ -504,7 +515,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   const label = useLabel();
   // A member's preferred language is a panel language (shared/panelLanguages.ts).
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
-  const { data: detail, isLoading, refetch } = useAdminUserDetail(userId);
+  const { data: detail, isLoading, isError, refetch } = useAdminUserDetail(userId);
   // The website is registered (server/services/ownerWebsite.ts): fixed for good.
   const websiteFixed = !!(detail as { website_fixed?: boolean } | undefined)?.website_fixed;
   const { data: roles } = useAdminUserRoles(userId);
@@ -807,6 +818,10 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
     );
   }
 
+  if (!detail && isError) {
+    return <div className="space-y-6" dir={dir}>{backButton}<LoadFailed onRetry={() => void refetch()} /></div>;
+  }
+
   if (!detail) {
     return (
       <div className="space-y-6" dir={dir}>
@@ -929,7 +944,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className={cn('gap-2', !isBanned && 'text-destructive focus:text-destructive')}
-                  disabled={blockLoading}
+                  // Which of the two it would do is not known without the status.
+                  disabled={blockLoading || !authStatus}
                   onSelect={() => setBlockConfirm(true)}
                 >
                   <Ban className="h-4 w-4" /> {isBanned ? t('admin.users.unblockUser') : t('admin.users.blockUser')}
@@ -949,7 +965,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         {/* Key figures */}
         <div className="grid grid-cols-2 divide-x divide-y border-t bg-muted/20 rtl:divide-x-reverse sm:grid-cols-4 sm:divide-y-0">
           <HeaderFigure label={t('admin.users.statWorkspaces')} value={String(workspaces.length)} />
-          <HeaderFigure label={t('admin.users.colPhone')} value={<PhoneStatusCell masked={phoneState?.phoneMasked ?? null} verified={phoneState?.verified ?? null} />} />
+          <HeaderFigure label={t('admin.users.colPhone')} value={phoneState ? <PhoneStatusCell masked={phoneState.phoneMasked ?? null} verified={phoneState.verified ?? null} /> : '—'} />
           <HeaderFigure label={t('admin.users.preferredLocale')} value={localeName(p.preferred_locale) || '—'} />
           <HeaderFigure label={t('admin.users.company')} value={p.company_name || '—'} />
         </div>
@@ -1057,8 +1073,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
               <div className="divide-y">
                 <SettingRow
                   label={t('admin.users.status')}
-                  hint={isBanned ? t('admin.users.blockConfirmDesc') : t('admin.users.activeHint')}
-                  value={isBanned
+                  hint={!authStatus ? undefined : isBanned ? t('admin.users.blockConfirmDesc') : t('admin.users.activeHint')}
+                  value={!authStatus ? '—' : isBanned
                     ? <StatusPill tone="danger" icon={Ban}>{t('admin.users.blocked')}</StatusPill>
                     : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.active')}</StatusPill>}
                   action={(
@@ -1076,7 +1092,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 />
                 <SettingRow
                   label={t('admin.users.emailVerified')}
-                  value={emailVerified
+                  value={!authStatus ? '—' : emailVerified
                     ? <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.yes')}</StatusPill>
                     : <StatusPill tone="warning" icon={XCircle}>{t('admin.users.no')}</StatusPill>}
                   action={(
@@ -1406,7 +1422,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
 /* ─── Recent sign-ins ─── */
 function LoginHistoryCard({ email, className }: { email: string; className?: string }) {
   const { t } = useTranslation();
-  const { data: logs, isLoading } = useQuery({
+  const { data: logs, isError, refetch } = useQuery({
     queryKey: ['admin-login-logs', email],
     queryFn: async () => {
       const body = await adminFetch<{ attempts: LoginAttempt[] }>(
@@ -1430,11 +1446,11 @@ function LoginHistoryCard({ email, className }: { email: string; className?: str
         </span>
       ) : undefined}
     >
-      {isLoading ? (
+      {!logs && isError ? <LoadFailed onRetry={() => void refetch()} /> : !logs && email ? (
         <div className="space-y-2">
           {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
         </div>
-      ) : !logs || logs.length === 0 ? (
+      ) : !logs?.length ? (
         <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.noLoginAttempts')}</p>
       ) : (
         <div className="max-h-[360px] overflow-y-auto rounded-md border">
@@ -1671,6 +1687,7 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
           ...(!subscriptions && !subscriptionsLoading ? [t('admin.plans.assign.unknown')] : paidPeriodWarnings(t, running)),
         ]}
         destructive
+        checking={subscriptionsLoading}
         onConfirm={handleRevoke}
       />
 

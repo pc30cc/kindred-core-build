@@ -24,6 +24,7 @@ import {
 import { useAiAgentCapabilities } from '@/hooks/useAiAgentCapabilities';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { toast } from '@/hooks/use-toast';
+import { readableError } from '@/lib/errorText';
 import type { PostSendAction } from '@/lib/send-action-pref';
 
 interface Props {
@@ -114,7 +115,7 @@ export function AiSuggestionCard({
     try {
       await dismissMut.mutateAsync(suggestion.id);
     } catch (e) {
-      toast({ title: 'Error', description: (e as Error | undefined)?.message, variant: 'destructive' });
+      toast({ title: readableError(e, tr('common.error', 'Something went wrong')), variant: 'destructive' });
     }
   };
 

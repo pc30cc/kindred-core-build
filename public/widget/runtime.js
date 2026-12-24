@@ -71,6 +71,15 @@
     return closedRow(m) && (!(p.closedNotice || (p.features || {}).closedNotice) ||
       typeof p.pastBarHtml === 'function' && m.metadata.status === 'resolved');
   }
+  /**
+   * A call invitation's status now: the server marks one that ran out only
+   * every half minute, and until then its row still says 'pending'.
+   */
+  function invitationStatus(meta) {
+    var bus = window.__gs_token;
+    var over = new Date(meta.expires_at || NaN).getTime() <= (bus && bus.now ? bus.now() : Date.now());
+    return meta.status === 'pending' && over ? 'expired' : meta.status;
+  }
 
   /**
    * The privacy line of the visitor's forms (`p`: { text, url, consent }, `t`:
@@ -4206,9 +4215,9 @@
             for (var sm = 0; sm < messages.length; sm++) {
               if (messages[sm].__id === id) {
                 var prevMeta = messages[sm].metadata || {};
-                if (!prevMeta || prevMeta.status !== m.metadata.status
-                    || prevMeta.expires_at !== m.metadata.expires_at) {
-                  messages[sm].metadata = m.metadata;
+                var statusNow = invitationStatus(m.metadata);
+                if (prevMeta.status !== statusNow || prevMeta.expires_at !== m.metadata.expires_at) {
+                  messages[sm].metadata = Object.assign({}, m.metadata, { status: statusNow });
                   changed = true;
                 }
                 break;
@@ -12102,7 +12111,7 @@
           var rmSender = rm.role || rm.sender || rm.sender_type || '';
           var rmMeta = rm.metadata || (rm.message && rm.message.metadata) || null;
           if (rmSender !== 'system' || !rmMeta || rmMeta.kind !== 'call_invitation') continue;
-          if (rmMeta.status === 'pending') {
+          if (invitationStatus(rmMeta) === 'pending') {
             if (notify.playRingtone) notify.playRingtone();
           } else if (notify.stopRingtone) {
             notify.stopRingtone();

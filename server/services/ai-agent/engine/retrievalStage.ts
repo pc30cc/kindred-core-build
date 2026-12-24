@@ -20,6 +20,7 @@ import { buildRetrievalQuery } from '../queryBuilder.js';
 import { decideKnowledgeRetrieval, isBusinessEvidenceReason } from '../retrievalDecision.js';
 import { isPlainSmallTalk } from '../smallTalk.js';
 import { detectTopics } from '../queryExpansion.js';
+import { topicEvidence } from '../topics/detector.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -97,7 +98,7 @@ export async function runRetrievalStage(
       ? built.topics
       : detectTopics(question)) as string[],
     addedTerms: built.addedTerms || [],
-    workspaceTopicSlugs: (ctxStage.detectedTopicsMeta?.detectedTopics || [])
+    workspaceTopicSlugs: topicEvidence(ctxStage.detectedTopicsMeta?.detectedTopics || [])
       .map((t) => t?.slug).filter(Boolean),
     // Ambient availability vs. the visitor actually referring to the page.
     pageContextAvailable: !!pageContext?.currentPageUrl,

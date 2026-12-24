@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   whileWriting: null as null | (() => void | Promise<void>),
   settled: 0,
   failed: [] as string[],
+  runError: null as Error | null,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(h.db) }));
@@ -30,7 +31,7 @@ vi.mock('../../../server/services/ai/index.js', () => ({
   },
 }));
 vi.mock('../../../server/services/ai-billing/runContext.js', () => ({
-  beginAiRunGuarded: async () => ({ runId: 'r-1', stepSeq: 1 }),
+  beginAiRunGuarded: async () => { if (h.runError) throw h.runError; return { runId: 'r-1', stepSeq: 1 }; },
   settleAiRun: async () => { h.settled++; },
   failAiRun: async (_c: unknown, _r: unknown, why: string) => { h.failed.push(why); },
 }));
@@ -51,6 +52,7 @@ vi.mock('../../../server/services/platformRegion.js', async (orig) => ({
   getPlatformAllowedLocales: async () => ['en'],
 }));
 
+const { AiBillingError } = await import('../../../server/services/ai-billing/errors.js');
 const { operatorSayNow } = await import('../../../server/services/ai-agent/sayNow.js');
 
 const WS = 'ws-1';
@@ -69,7 +71,7 @@ const TAKEN: Array<[string, () => void]> = [
 
 beforeEach(() => {
   h.db = createFakeServiceDb();
-  Object.assign(h, { modelCalls: 0, whileWriting: null, settled: 0, failed: [] });
+  Object.assign(h, { modelCalls: 0, whileWriting: null, settled: 0, failed: [], runError: null });
   conv = { id: 'conv-1', workspace_id: WS, status: 'open', assigned_to: null, metadata: { ai_state: 'ai_managed', managed_by_ai: true } };
   h.db.tables.conversations = [conv];
   h.db.tables.conversation_messages = [
@@ -111,6 +113,24 @@ describe('Say Now speaks only in a chat the AI has', () => {
     expect(conv).toEqual(after);
     expect(h.settled + h.failed.length).toBe(1);
     expect((h.db.tables.ai_agent_runs || []).map((r) => r.status)).toEqual(['skipped']);
+  });
+});
+
+describe('the AI credit is used up', () => {
+  const REFUSED = { ok: false, reason: 'ai_allowance_exhausted', httpStatus: 403 };
+
+  it('before the message or while it is written: the code says so, nothing is sent', async () => {
+    h.runError = new AiBillingError('ai_allowance_exhausted', 'refused', 403);
+    expect(await say()).toEqual(REFUSED);
+    h.runError = null;
+    h.whileWriting = () => { throw new AiBillingError('ai_allowance_exhausted', 'refused', 403); };
+    expect(await say()).toEqual(REFUSED);
+    expect(aiLines()).toEqual([]);
+  });
+
+  it('another refusal keeps its own', async () => {
+    h.runError = new AiBillingError('billing_rate_not_configured', 'refused', 503);
+    expect(await say()).toMatchObject({ ok: false, reason: 'llm_failed', httpStatus: 503 });
   });
 });
 

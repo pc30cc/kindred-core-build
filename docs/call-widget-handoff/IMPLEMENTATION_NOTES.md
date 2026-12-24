@@ -462,7 +462,9 @@ below are ones the shipped clients already handle):
   the operator out of the room. The desk answers one call at a time (Answer is off on the others while a call is on),
   and the browser asks before the page is closed or reloaded. After a reload the desk leads back: a call in progress
   assigned to this operator (`GET /calls?status=active`) that is not open there and not in the line shows "Return to
-  the call", an ordinary accept. End in that console only leaves a call a colleague has taken (`takeover: false`),
+  the call", an accept with `takeover: false`. So does one they handed over, until a colleague takes it (additive
+  `still_on` of `GET /queue`; on the other pages `ReturnToDeskCall.tsx`): there the same accept only gives them the room
+  again, the call and its entry in the line stay as they are, and the offer to the colleagues goes on. End in that console only leaves a call a colleague has taken (`takeover: false`),
   whatever the operator's role, and its Reconnect never takes one back from them. The window opens by itself when the
   console asks something of the operator. A note typed and not saved is kept in the tab until sign-out
   (`callNoteDrafts.ts`): a call that ended on another page then has its wrap-up at the desk. The console's time runs

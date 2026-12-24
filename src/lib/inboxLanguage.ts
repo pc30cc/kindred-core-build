@@ -6,7 +6,7 @@
  *
  * In order, as the AI agent decides its reply language (visitor first,
  * server/services/ai-agent/language.ts):
- *   1. the language the visitor writes in (their latest messages);
+ *   1. the language the visitor writes in (their latest message that says it);
  *   2. the widget's language (`workspaces.widget_locale`), unless automatic;
  *   3. the workspace's language (`default_locale`);
  *   4. the operator's own language.
@@ -52,7 +52,7 @@ const VISITOR_TEXTS_READ = 5;
 
 export function conversationReplyLocale(src: ReplyLocaleSources): CannedLocale {
   const texts = (src.visitorTexts ?? []).filter((x): x is string => typeof x === 'string' && !!x.trim());
-  const fromVisitor = detectReplyLocale(texts.slice(0, VISITOR_TEXTS_READ).join('\n'));
+  const fromVisitor = texts.slice(0, VISITOR_TEXTS_READ).map(detectReplyLocale).find(Boolean);
   return fromVisitor
     ?? replyLocaleOf(src.widgetLocale)
     ?? replyLocaleOf(src.workspaceLocale)

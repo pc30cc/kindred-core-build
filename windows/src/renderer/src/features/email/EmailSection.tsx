@@ -154,7 +154,8 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
   const [data, setData] = useState<{ thread: EmailThreadSummary; messages: EmailMessageView[] } | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [starred, setStarred] = useState(!!summary.isStarred)
-  const { draft: { body: reply }, sending, write, clear, setSending } = useMailDraft(workspaceId, summary.id)
+  const { draft, sending, write, sent, setSending } = useMailDraft(workspaceId, summary.id)
+  const reply = draft.body
 
   const load = useCallback(async () => {
     try {
@@ -188,7 +189,7 @@ function EmailThread({ summary, workspaceId, mailbox, onChanged }: { summary: Em
       const mail = { threadId: summary.id, to: replyTo, subject, body: reply.trim() }
       await api.sendEmail(workspaceId, mail, sendIds.idFor(workspaceId, mail))
       sendIds.sent(workspaceId, mail)
-      clear()
+      sent(draft)
       toast.success(t('emailSent'))
       await load()
       onChanged()
@@ -305,7 +306,8 @@ function EmailMessage({ message: m }: { message: EmailMessageView }) {
 function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; onClose: () => void; workspaceId: string; onSent: () => void }) {
   const t = useT()
   const language = useApp((s) => s.language)
-  const { draft: { to, subject, body }, sending, write, clear, setSending } = useMailDraft(workspaceId)
+  const { draft, sending, write, sent, setSending } = useMailDraft(workspaceId)
+  const { to, subject, body } = draft
   const recipients = to.split(/[,;\s]+/).map((s) => s.trim()).filter((s) => /.+@.+\..+/.test(s))
 
   async function send() {
@@ -315,8 +317,7 @@ function ComposeDialog({ open, onClose, workspaceId, onSent }: { open: boolean; 
       await api.sendEmail(workspaceId, mail, sendIds.idFor(workspaceId, mail))
       sendIds.sent(workspaceId, mail)
       toast.success(t('emailSent'))
-      clear()
-      onClose()
+      if (sent(draft)) onClose()
       onSent()
     } catch (e) {
       toast.error(t('emailSendFailed'), { description: errorText(e, language) })

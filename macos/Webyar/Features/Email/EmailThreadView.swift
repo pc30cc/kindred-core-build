@@ -447,7 +447,14 @@ struct EmailComposeSheet: View {
             // Closed meanwhile: the one open now, if any, is another mail's.
             guard model.composeWindow == window else { return }
             sending = false
-            if let failure { error = failure } else { dismiss() }
+            if let failure {
+                error = failure
+            } else if let left = NewMailDraft(to: to, cc: cc, bcc: bcc, subject: subject, text: text, files: files).added(since: draft) {
+                text = left.text
+                files = left.files
+            } else {
+                dismiss()
+            }
         }
     }
 }

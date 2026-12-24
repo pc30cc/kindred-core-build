@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   invalidated: [] as string[],
   avatarUrl: null as string | null,
   removedFiles: [] as unknown[],
+  released: [] as unknown[],
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -72,6 +73,11 @@ vi.mock('../../../server/services/storage/index.js', async (orig) => ({
   deleteFile: async (_c: unknown, workspaceId: string, key: string) => { h.removedFiles.push([workspaceId, key]); return { success: true }; },
 }));
 
+vi.mock('../../../server/services/chatRouting.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/chatRouting.js')>()),
+  afterMemberReleased: async (_c: unknown, a: unknown) => { h.released.push(a); },
+}));
+
 const { backgroundTasksSettled } = await import('../../../server/services/jobs/background.js');
 const { accountRouter } = await import('../../../server/routes/account.js');
 const app = express();
@@ -100,6 +106,7 @@ beforeEach(() => {
   h.endedCalls = 0;
   h.avatarUrl = null;
   h.removedFiles.length = 0;
+  h.released.length = 0;
 });
 
 describe('DELETE /api/account', () => {
@@ -117,6 +124,19 @@ describe('DELETE /api/account', () => {
     expect(res.status).toBe(500);
     expect(res.json).toEqual({ error: 'Failed to delete account' });
     expect(h.writes).toEqual([]);
+  });
+
+  it('in each workspace they were in, their open chats are routed again and the seat is free', async () => {
+    h.deletion = () => ({
+      data: { ok: true, workspaces_left: [
+        { workspace_id: 'w1', released_conversation_ids: ['c1', 'c2'] }, { workspace_id: 'w2', released_conversation_ids: [] },
+      ] },
+      error: null,
+    });
+    expect((await remove('right')).status).toBe(200);
+    await backgroundTasksSettled();
+    expect(h.released).toEqual([{ workspaceId: 'w1', userId: USER, conversationIds: ['c1', 'c2'], method: 'member_removed' }]);
+    expect(h.invalidated).toEqual([`user:${USER}`, 'entitlements:w1', 'widget:w1', 'entitlements:w2', 'widget:w2']);
   });
 
   // The files under users/<id>/ are the deletion worker's (migration 317c).

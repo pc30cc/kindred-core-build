@@ -13,6 +13,9 @@
  *     (317c), written in the same transaction;
  *   - an owner and the last platform admin are refused, nothing changed;
  *   - a deletion that fails half way leaves every row as it was;
+ *   - their open chats, and only those, are released to routing in every
+ *     workspace they were in, which the answer names (413), on both paths;
+ *   - a row of the audit log may name nobody (413b);
  *   - admin_delete_user goes through the same definition and answers as before;
  *   - the grants, and a second run of the file.
  *
@@ -144,6 +147,66 @@ suite('316 — delete_own_account', () => {
     for (const row of audits) expect(await one(`SELECT * FROM public.audit_logs WHERE id = $1`, [row.id])).toEqual(row);
   });
 
+  it.each(['their own account', 'a Super Admin'])('deleted by %s: their open chats are released in every workspace they were in, and the answer says which', async (by) => {
+    const member = await makeUser();
+    const spaces: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const owner = await makeUser();
+      spaces.push(await makeWorkspace(owner));
+      await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'agent')`, [spaces[i], member]);
+    }
+    const chat = async (status: string): Promise<string> => String((await one(
+      `INSERT INTO public.conversations (workspace_id, assigned_to, status) VALUES ($1, $2, $3) RETURNING id`, [spaces[0], member, status])).id);
+    const [open, pending, closed] = [await chat('open'), await chat('pending'), await chat('closed')];
+
+    const admin = await makeUser(true);
+    const answer = by === 'a Super Admin'
+      ? (await asService(() => one(`SELECT public.admin_delete_user($1, $2) AS r`, [admin, member]))).r as Row
+      : await deleteOwn(member);
+
+    const left = answer.workspaces_left as Array<{ workspace_id: string; released_conversation_ids: string[] }>;
+    expect(left.map((w) => w.workspace_id)).toEqual([...spaces].sort());
+    const released = new Map(left.map((w) => [w.workspace_id, [...w.released_conversation_ids].sort()]));
+    expect(released.get(spaces[0])).toEqual([open, pending].sort());
+    expect(released.get(spaces[1])).toEqual([]);
+    expect(await q(`SELECT assigned_to FROM public.conversations WHERE id = ANY ($1)`, [[open, pending, closed]]))
+      .toEqual([{ assigned_to: null }, { assigned_to: null }, { assigned_to: null }]);
+  });
+
+  it('waits for the routing of their workspaces before it holds their row', async () => {
+    const owner = await makeUser();
+    const workspace = await makeWorkspace(owner);
+    const member = await makeUser();
+    await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'agent')`, [workspace, member]);
+    const { Client } = await import('pg');
+    const routing = new Client({ connectionString: chain.url });
+    await routing.connect();
+    try {
+      await routing.query('BEGIN');
+      await routing.query(`SELECT pg_advisory_xact_lock(hashtextextended('chat_route_claim:' || $1, 0))`, [workspace]);
+      const deleting = deleteOwn(member);
+      for (let i = 0; i < 100; i++) {
+        const { n } = (await routing.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`)).rows[0] as { n: number };
+        if (n) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // Routing names them on a chat: its key check needs their row.
+      await routing.query(`SET LOCAL lock_timeout = '3s'`);
+      const chat = (await routing.query(
+        `INSERT INTO public.conversations (workspace_id, assigned_to, status) VALUES ($1, $2, 'open') RETURNING id`, [workspace, member])).rows[0] as { id: string };
+      await routing.query('COMMIT');
+      expect(await deleting).toMatchObject({ ok: true, workspaces_left: [{ workspace_id: workspace, released_conversation_ids: [chat.id] }] });
+    } finally {
+      await routing.end();
+    }
+  });
+
+  it('the audit log takes a row about something no person did', async () => {
+    const workspace = await makeWorkspace(await makeUser());
+    await expect(q(`INSERT INTO public.audit_logs (workspace_id, user_id, action, entity_type) VALUES ($1, NULL, 'commerce.connection.disconnected', 'commerce_connection')`, [workspace]))
+      .resolves.toEqual([]);
+  });
+
   const jobs = async (user: string): Promise<Row[]> => q(
     `SELECT user_id, user_email, requested_by, status, workspace_ids, next_retry_at FROM public.user_deletion_jobs WHERE user_id = $1`, [user]);
 
@@ -234,7 +297,7 @@ suite('316 — delete_own_account', () => {
     await makeWorkspace(member);
     const r = (await asService(() => one(`SELECT public.admin_delete_user($1, $2) AS r`, [admin, member]))).r as Row;
     expect(Object.keys(r).sort()).toEqual([
-      'accounts_kept', 'deleted_user_id', 'references_cleared', 'rows_deleted', 'statements_executed', 'workspaces_deleted',
+      'accounts_kept', 'deleted_user_id', 'references_cleared', 'rows_deleted', 'statements_executed', 'workspaces_deleted', 'workspaces_left',
     ]);
     expect(r).toMatchObject({ deleted_user_id: member, workspaces_deleted: 1 });
     for (const [table, column] of OWN) expect(await count(table, column, member), table).toBe(0);
@@ -263,8 +326,11 @@ suite('316 — delete_own_account', () => {
     const keys = await constraints();
     await applyMigrationSql(chain.db, readFileSync('database/migrations/316_delete_own_account.sql', 'utf8'));
     await applyMigrationSql(chain.db, readFileSync('database/migrations/316b_shared_rows_outlive_their_author.sql', 'utf8'));
-    // 317c holds the final text of delete_own_account.
     await applyMigrationSql(chain.db, readFileSync('database/migrations/317c_own_account_deletion_files.sql', 'utf8'));
+    // 413 holds the final text of _delete_user_rows and delete_own_account; 413b asks for it.
+    await expect(applyMigrationSql(chain.db, readFileSync('database/migrations/413b_audit_rows_without_an_actor.sql', 'utf8'))).rejects.toThrow(/apply 413 first/);
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/413_deleted_person_releases_chats.sql', 'utf8'));
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/413b_audit_rows_without_an_actor.sql', 'utf8'));
     expect(await defs()).toEqual(before);
     expect(await constraints()).toEqual(keys);
     await check();
